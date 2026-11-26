@@ -438,8 +438,21 @@ async function killedLook(sd, project, tmp, jobs, root) {
   // Windows keeps the early listing: a second CIM query could outlast the job.
   const workers = WIN && warm.length > 0 ? warm : mediaWorkers(root);
   if (workers.length === 0) throw new Error("no fin-workers media process to kill");
-  for (const pid of workers) process.kill(pid, "SIGKILL");
-  log(`killed media worker(s) ${workers.join(", ")}`);
+  // A listed worker may exit before the kill (#382: an idle warm worker, or one the engine
+  // replaced): ESRCH is "already gone". The retry below is what proves the job's own worker died.
+  const gone = [];
+  const killed = workers.filter((pid) => {
+    try {
+      process.kill(pid, "SIGKILL");
+      return true;
+    } catch (e) {
+      if (e?.code !== "ESRCH") throw e;
+      gone.push(pid);
+      return false;
+    }
+  });
+  if (killed.length === 0) throw new Error(`every listed media worker (${workers.join(", ")}) had exited before the kill`);
+  log(`killed media worker(s) ${killed.join(", ")}${gone.length > 0 ? `; already gone: ${gone.join(", ")}` : ""}`);
   const r = await pending;
   if (r.status !== 0) throw new Error(`the killed look did not succeed (exit ${r.status}): ${r.text} ${r.stderr}`);
   assertEqual(r.json.stills.length, 64, "frames after the retry");
