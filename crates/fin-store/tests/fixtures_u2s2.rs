@@ -1,16 +1,17 @@
 //! The `u2s2` fixture (U2 stage 3 plan Task 0): a folder written by the build before stage 3
 //! (per-branch logs, project file 3, database 13, the project lease `.finisher/lease.json` and
-//! its `lease.claim-*` files), kept so stage 3 can prove that such a folder still opens with its
-//! state intact. Today it opens writable; Task 13 (project file 4) turns this test into the
-//! `OLD_LAYOUT` one.
+//! its `lease.claim-*` files), kept so stage 3 can prove that such a folder opens read-only
+//! `OLD_LAYOUT` (Task 13a: project file 4) with its state intact: reads, verify and `tx.get`
+//! work, and no lease is taken.
 //!
-//! `u2s2_opens_with_its_expected_state` opens it and matches `expected.json`. The writer,
+//! `u2s2_opens_old_layout_with_its_expected_state` opens it and matches `expected.json`. The writer,
 //! `write_u2s2_fixture`, is ignored: only a checkout from before stage 3 writes this layout, so
 //! never regenerate the committed fixture from a newer checkout. See
 //! `tests/fixtures/u2s2/README.md`.
 
 mod integration_support;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -89,17 +90,35 @@ fn state(s: &Store) -> Value {
     })
 }
 
-/// Today (project file 3, this build's own): the folder opens writable, takes the released
-/// lease at once at a fresh epoch, gives the state the build that wrote it gave, and commits.
-/// Task 13 changes this to `OLD_LAYOUT` (read-only, never leased, the same state).
+/// Every file under `dir`, by relative path, with its bytes.
+fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(root: &Path, at: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for e in fs::read_dir(at).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                out.insert(p.strip_prefix(root).unwrap().into(), fs::read(&p).unwrap());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+/// Task 13a (spec §4.9.5): project file 3 is below this build's 4, so the folder opens
+/// read-only `OLD_LAYOUT`, never takes a lease (no `leases/`, its released root `lease.json`
+/// untouched), and reads, verify and `tx.get` give the state the build that wrote it gave.
 #[test]
-fn u2s2_opens_with_its_expected_state() {
+fn u2s2_opens_old_layout_with_its_expected_state() {
     let e = env();
     let (data, folder) = fixture_u2s2(&e.root);
     let dot = folder.join(".finisher");
     let lease = record::decode(&fs::read(dot.join(record::FILE)).unwrap()).unwrap();
     assert!(lease.released, "the fixture's lease was released");
     assert_eq!(lease.holder, HOLDER);
+    let before = files(&folder);
     let opts = OpenOptions {
         relocate: true,
         ..e.opts()
@@ -109,12 +128,8 @@ fn u2s2_opens_with_its_expected_state() {
         e.advance(10);
         e.poll(&mut store);
     }
-    assert_eq!(store.read_only(), None);
-    assert_eq!(
-        held_epoch(&store),
-        Some(lease.epoch + 1),
-        "a released lease is taken at once, at a fresh epoch"
-    );
+    assert_eq!(store.read_only(), Some(ReadOnlyReason::OldLayout));
+    assert_eq!(held_epoch(&store), None, "an old layout is never leased");
     assert!(matches!(
         store.tx_status("01JCU2S2000000000000000002").unwrap(),
         TxStatus::Committed(_)
@@ -136,20 +151,34 @@ fn u2s2_opens_with_its_expected_state() {
     assert!(reasons.contains(&"SUPERSEDED"), "{reasons:?}");
     assert!(reasons.contains(&"ORPHANED"), "{reasons:?}");
     assert!(!got["dropped"].as_array().unwrap().is_empty());
+    // The project's reason comes before every branch's own (`handed`'s `REMOTE_OWNER`).
     for v in index {
         let id = v["id"].as_str().unwrap();
-        let want = (v["name"] == "handed").then_some(ReadOnlyReason::RemoteOwner);
-        assert_eq!(store.read_only_for(id), want, "{id}");
+        assert_eq!(
+            store.read_only_for(id),
+            Some(ReadOnlyReason::OldLayout),
+            "{id}"
+        );
     }
     assert_eq!(got["verify"]["ok"], true);
-    // Writable now: a commit on `main` lands.
+    // Read-only: a commit on `main` is refused, and nothing in the folder changes.
     let asset = asset_id(&store);
-    on(
-        &mut store,
-        "01JCU2S2000000000000000099",
-        MAIN,
-        vec![insert(0, &asset)],
+    let base = store.head(MAIN);
+    let err = fin_core::CoreError::from(
+        store
+            .commit(tx(
+                "01JCU2S2000000000000000099",
+                MAIN,
+                base,
+                vec![insert(0, &asset)],
+            ))
+            .unwrap_err(),
     );
+    assert_eq!(err.code, "PROJECT_READ_ONLY", "{err:?}");
+    assert_eq!(err.details["reason"], "OLD_LAYOUT");
+    drop(store);
+    assert!(!dot.join("leases").exists(), "no branch lease");
+    assert!(files(&folder) == before, "the folder is byte-identical");
 }
 
 fn tx(id: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {

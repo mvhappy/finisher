@@ -4,9 +4,9 @@ A project written by the store before U2 stage 3 (#216, plan
 `docs/superpowers/plans/2026-11-26-u2-stage3-branch-leases.md` Task 0): per-branch logs
 (`segments/<branch>/`), project file 3, database version 13, and the project lease directly in
 `.finisher/` (`lease.json`, `lease.claim-*`, `lease.probe-*`). Stage 3 moves the lease to
-`.finisher/leases/` per branch (project file 4, database 14); this folder keeps the stage-2
-layout's bytes so the stage can prove that such a folder opens (Task 13: read-only
-`OLD_LAYOUT`) with its state intact. Until Task 13 it opens writable.
+`.finisher/leases/` per branch (project file 4, database 16); this folder keeps the stage-2
+layout's bytes to prove that such a folder opens read-only `OLD_LAYOUT` (Task 13a) with its
+state intact and is never written to.
 
 Contents: `folder/` (`finisher.project.json`, `.finisher/segments/` for `main` and five
 branches, `.finisher/devices/` with the two writers' claims, a **released** `lease.json` at
