@@ -170,9 +170,9 @@ export interface Spelled {
 /**
  * Whether `spell` refuses `raw` before it touches the file system (module docs, point 2): too
  * long, a home-like spelling, `~` with no home, a Windows spelling refused outright, an odd case
- * fold. Pure; `path-rules.ts` skips probing exactly these (they are never walked).
+ * fold. Pure.
  */
-export function refusedUnread(raw: string, home: string | undefined, env: { readonly platform: NodeJS.Platform }): boolean {
+function refusedUnread(raw: string, home: string | undefined, env: { readonly platform: NodeJS.Platform }): boolean {
   if (raw.length > PATH_MAX) return true;
   const t = raw.trim();
   if (homeLike(t) || (home === undefined && (t === "~" || t.startsWith("~/")))) return true;
@@ -298,9 +298,9 @@ export function globRoot(pattern: string, base: string, cwd: string, home: strin
 /**
  * The exact text `globRoot` spells (module docs, point 3), with no file system call: the
  * pattern's literal root joined to `base`, or the literal itself when absolute or home-like;
- * null where it cannot be bounded. `path-rules.ts` probes this text before the walk.
+ * null where it cannot be bounded.
  */
-export function globRootText(pattern: string, base: string, env: { readonly platform: NodeJS.Platform; readonly path: PlatformPath }): string | null {
+function globRootText(pattern: string, base: string, env: { readonly platform: NodeJS.Platform; readonly path: PlatformPath }): string | null {
   const t = pattern.trim();
   if (t === "") return base;
   const segments = t.split(env.platform === "win32" ? /[\\/]+/ : /\/+/);

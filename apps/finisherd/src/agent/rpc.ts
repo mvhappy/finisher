@@ -184,7 +184,8 @@ export function agentHandlers(deps: AgentRpcDeps) {
       })),
     "agent.session.get": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.get", options, sessionId, (s) =>
-        sync(() => {
+        // The project's files read off the event loop first (#530 re-check).
+        Effect.flatMap(Effect.promise(() => agents.rules.prefetch({ projectIds: [s.projectId] }, { untrusted: "read" })), (files) => sync(() => {
           // A CLI session's processes run in the `agent` profile: while it is not enforced, its
           // warning is on every read of the session (F2, spec §8.9). `projectRules`: whether the
           // project's `finisher.rules.json` applies (7B Task 2: ignored while untrusted or changed).
@@ -193,10 +194,10 @@ export function agentHandlers(deps: AgentRpcDeps) {
             session: s,
             runs: store.runs(s.id),
             approvals: store.approvals(s.id).filter((a) => a.status === "open"),
-            projectRules: agents.rules.project(s.projectId).status,
+            projectRules: agents.rules.project(s.projectId, files).status,
             ...(warnings.length === 0 ? {} : { warnings }),
           };
-        }),
+        })),
       ),
     // The owner's (`agent.admin`, challenge code): ends it, abandons its unmerged transactions (Task 11), removes it;
     // `gcWorkspace` (#731) then collects its folder, now tombstoned: the delete stands whatever the gc answers.

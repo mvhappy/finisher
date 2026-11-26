@@ -35,12 +35,25 @@ import {
   readCodexProbeCache,
 } from "../src/agent/codex/probe.ts";
 import { resolveCliHome } from "../src/agent/cli-home.ts";
-import { agentRoots, checkAgentRoots, codexHomeSpellings, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, effectiveServiceTier, expectedConfig, recheckSkills } from "../src/agent/codex/probe-check.ts";
+import { type AgentPlaces, agentRoots, checkAgentRoots, codexHomeSpellings, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, effectiveServiceTier, expectedConfig, configPaths, instancePaths, isPlaces, listPaths, recheckSkills } from "../src/agent/codex/probe-check.ts";
+import { placeAgent, placerFor } from "../src/agent/codex/agent-places.ts";
 import { ALLOWED_METHODS, type CodexRpc, codexRpc, PROBE_METHODS, type ServerNotification } from "../src/agent/codex/rpc.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
+
+/** Where `plan`'s roots and `paths` resolve, as an instance's check takes them: in the path worker (`codex/agent-places.ts`, #530). */
+async function placesOf(plan: Parameters<typeof placeAgent>[0], paths: readonly string[]): Promise<AgentPlaces> {
+  const p = await placeAgent(plan, paths);
+  if (!isPlaces(p)) throw p;
+  return p;
+}
+/** `checkInstance` on the places its paths resolve to. */
+const checkInstanceAt = async (facts: Parameters<typeof checkInstance>[0], plan: Parameters<typeof checkInstance>[1]) => checkInstance(facts, plan, await placesOf(plan, instancePaths(facts)));
+/** `checkAgentRoots` on the places its paths resolve to. */
+const checkAgentRootsAt = async (skills: Parameters<typeof listPaths>[0], hooks: Parameters<typeof listPaths>[1], plan: Parameters<typeof placeAgent>[0]) => checkAgentRoots(skills, hooks, await placesOf(plan, listPaths(skills, hooks)));
+
 
 const WIN = process.platform === "win32";
 const FAKE = FAKE_CODEX;
@@ -520,7 +533,7 @@ describe("config/read", () => {
     const { facts, plan } = await factsOf(binary);
     const home = facts.codexHome as string;
     expect(checkConfig(facts.config, plan)).toBeNull();
-    expect(checkInstance(facts, plan)).toBeNull();
+    expect(await checkInstanceAt(facts, plan)).toBeNull();
     type Raw = { config: Record<string, unknown>; origins: Record<string, unknown>; layers: Record<string, unknown>[] };
     const set = (o: Record<string, unknown>, path: string, v: unknown) => {
       const ks = path.split(".");
@@ -575,28 +588,29 @@ describe("config/read", () => {
     expect(checkConfig(forced, plan)).toBeNull();
     // Layers: the user's and the system's, with content, and a trusted project outside the
     // agent's reach pass; a project layer inside the workspace or `workspace/shared/` is refused.
-    const layer = (f: (l: Record<string, unknown>[]) => void) => {
+    // Each project layer's folder placed as an instance's start places it (#530: in the path worker).
+    const layer = async (f: (l: Record<string, unknown>[]) => void) => {
       const r = clone(facts.config) as Raw;
       f(r.layers);
-      return verdictOf(checkConfig(r, plan));
+      return verdictOf(checkConfig(r, plan, await placesOf(plan, configPaths(r))));
     };
     const byType = (ls: Record<string, unknown>[], t: string) => ls.find((l) => (l.name as { type: string }).type === t)!;
     const ws = plan.startParams.cwd!;
     const shared = join(ws, "..", "shared");
     const project = (dotCodexFolder: string, extra: Record<string, unknown> = {}) => (ls: Record<string, unknown>[]) => void ls.push({ name: { type: "project", dotCodexFolder }, version: "v", config: { model: "x" }, ...extra });
-    expect(layer((ls) => (byType(ls, "system").config = { model: "x" }))).toBeNull();
-    expect(layer((ls) => (byType(ls, "user").config = { model: "x", hooks: { PreToolUse: [] } }))).toBeNull();
-    expect(layer(project(join(ws, "..", "..", ".codex")))).toBeNull();
-    for (const t of ["mdm", "enterpriseManaged", "legacyManagedConfigTomlFromMdm", "packagedDefaults"]) expect(layer((ls) => ls.push({ name: { type: t }, version: "v", config: { model: "x" } })), t).toBeNull();
+    expect(await layer((ls) => (byType(ls, "system").config = { model: "x" }))).toBeNull();
+    expect(await layer((ls) => (byType(ls, "user").config = { model: "x", hooks: { PreToolUse: [] } }))).toBeNull();
+    expect(await layer(project(join(ws, "..", "..", ".codex")))).toBeNull();
+    for (const t of ["mdm", "enterpriseManaged", "legacyManagedConfigTomlFromMdm", "packagedDefaults"]) expect(await layer((ls) => ls.push({ name: { type: t }, version: "v", config: { model: "x" } })), t).toBeNull();
     for (const at of [join(ws, ".codex"), join(ws, "sub", ".codex"), join(shared, ".codex"), ws]) {
-      expect(layer(project(at)), at).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer", kind: "configLayer" });
+      expect(await layer(project(at)), at).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "agentLayer", kind: "configLayer" });
     }
     // A project layer with no folder fails closed; one this pin does not know is refused.
-    expect(layer((ls) => ls.push({ name: { type: "project" }, version: "v", config: {} }))).toMatchObject({ missing: "configLayers" });
-    expect(layer((ls) => ls.push({ name: { type: "brandNewSource" }, version: "v", config: {} }))).toMatchObject({ item: "configLayer:brandNewSource" });
+    expect(await layer((ls) => ls.push({ name: { type: "project" }, version: "v", config: {} }))).toMatchObject({ missing: "configLayers" });
+    expect(await layer((ls) => ls.push({ name: { type: "brandNewSource" }, version: "v", config: {} }))).toMatchObject({ item: "configLayer:brandNewSource" });
     // A disabled layer contributes nothing (an untrusted workspace `.codex/`); an empty reason is no reason.
-    expect(layer(project(join(ws, ".codex"), { disabledReason: "untrusted" }))).toBeNull();
-    expect(layer(project(join(ws, ".codex"), { disabledReason: "" }))).toMatchObject({ item: "agentLayer" });
+    expect(await layer(project(join(ws, ".codex"), { disabledReason: "untrusted" }))).toBeNull();
+    expect(await layer(project(join(ws, ".codex"), { disabledReason: "" }))).toMatchObject({ item: "agentLayer" });
     // No layers at all (includeLayers ignored) fails closed.
     const noLayers = clone(facts.config) as Partial<Raw>;
     delete noLayers.layers;
@@ -675,7 +689,7 @@ describe("config/read", () => {
       mkdirSync(join(h, "skills", "y"), { recursive: true });
       writeFileSync(join(h, "skills", "y", "SKILL.md"), SKILL.replace("name: x", "name: y"));
     });
-    expect(checkInstance(facts, plan)).toBeNull();
+    expect(await checkInstanceAt(facts, plan)).toBeNull();
     const user = (facts.config as { layers: { name: { type: string }; config: Record<string, unknown> }[] }).layers.find((l) => l.name.type === "user")!;
     expect(user.config).toMatchObject({ hide_agent_reasoning: true, forced_login_method: "chatgpt" });
     const features = (facts.config as { config: { features: Record<string, unknown> } }).config.features;
@@ -754,7 +768,7 @@ describe("requirements, lists, thread", () => {
     });
     expect(facts.skills.data.flatMap((e) => e.skills).map((k) => k.name)).toEqual(expect.arrayContaining(["y", "z"]));
     expect(facts.hooks.data[0]!.hooks).toHaveLength(1);
-    expect(checkInstance(facts, plan)).toBeNull();
+    expect(await checkInstanceAt(facts, plan)).toBeNull();
     for (const k of ["plugins", "apps", "mcpServers"] as const) {
       const fake = install({ [k]: PLANTED[k] });
       expect((await run(probeCodex(probeDeps(fake.binary)))).initPending, k).toBeUndefined();
@@ -771,14 +785,14 @@ describe("requirements, lists, thread", () => {
     const hookAt = (sourcePath: string) => ({ data: [{ ...facts.hooks.data[0]!, hooks: [{ ...hook0, sourcePath }] }] }) as InstanceFacts["hooks"];
     const none = { data: [] };
     for (const at of [join(ws, ".agents", "skills", "s", "SKILL.md"), join(ws, "..", "shared", "s", "SKILL.md")]) {
-      expect(verdictOf(checkAgentRoots(skillAt(at), none, roots)), at).toMatchObject({ missing: "isolation", item: "agentLayer", kind: "skill" });
+      expect(verdictOf(await checkAgentRootsAt(skillAt(at), none, plan)), at).toMatchObject({ missing: "isolation", item: "agentLayer", kind: "skill" });
     }
     for (const at of [join(ws, ".codex", "hooks.json"), join(ws, "..", "shared", ".codex", "hooks.json")]) {
-      expect(verdictOf(checkAgentRoots(none, hookAt(at), roots)), at).toMatchObject({ missing: "isolation", item: "agentLayer", kind: "hook" });
+      expect(verdictOf(await checkAgentRootsAt(none, hookAt(at), plan)), at).toMatchObject({ missing: "isolation", item: "agentLayer", kind: "hook" });
     }
     // A sibling whose name merely starts like the workspace is not inside it.
-    expect(checkAgentRoots(skillAt(`${ws}-other/SKILL.md`), hookAt(`${ws}x/hooks.json`), roots)).toBeNull();
-    expect(checkAgentRoots(skillAt(join(homeOf(box0), "skills", "s", "SKILL.md")), hookAt("/etc/codex/hooks.json"), roots)).toBeNull();
+    expect(await checkAgentRootsAt(skillAt(`${ws}-other/SKILL.md`), hookAt(`${ws}x/hooks.json`), plan)).toBeNull();
+    expect(await checkAgentRootsAt(skillAt(join(homeOf(box0), "skills", "s", "SKILL.md")), hookAt("/etc/codex/hooks.json"), plan)).toBeNull();
     // Review 9R #1: a path outside the roots that resolves into one (a link leading into the
     // workspace or `workspace/shared/`) is the agent's; a link out of the roots is judged by both.
     if (!WIN) {
@@ -788,13 +802,13 @@ describe("requirements, lists, thread", () => {
       writeFileSync(join(ws, "..", "shared", "h", "hooks.json"), HOOKS);
       symlinkSync(join(ws, "in"), join(tmp, "alias-ws"));
       symlinkSync(join(ws, "..", "shared"), join(tmp, "alias-shared"));
-      expect(verdictOf(checkAgentRoots(skillAt(join(tmp, "alias-ws", "s", "SKILL.md")), none, roots))).toMatchObject({ item: "agentLayer", kind: "skill" });
-      expect(verdictOf(checkAgentRoots(none, hookAt(join(tmp, "alias-shared", "h", "hooks.json")), roots))).toMatchObject({ item: "agentLayer", kind: "hook" });
+      expect(verdictOf(await checkAgentRootsAt(skillAt(join(tmp, "alias-ws", "s", "SKILL.md")), none, plan))).toMatchObject({ item: "agentLayer", kind: "skill" });
+      expect(verdictOf(await checkAgentRootsAt(none, hookAt(join(tmp, "alias-shared", "h", "hooks.json")), plan))).toMatchObject({ item: "agentLayer", kind: "hook" });
       // A missing path loads nothing: it is judged as written.
-      expect(checkAgentRoots(skillAt(join(tmp, "gone", "SKILL.md")), none, roots)).toBeNull();
+      expect(await checkAgentRootsAt(skillAt(join(tmp, "gone", "SKILL.md")), none, plan)).toBeNull();
     }
     // A relative path cannot be placed: fail closed.
-    expect(verdictOf(checkAgentRoots(skillAt("skills/s/SKILL.md"), none, roots))).toMatchObject({ missing: "isolation", item: "agentLayer" });
+    expect(verdictOf(await checkAgentRootsAt(skillAt("skills/s/SKILL.md"), none, plan))).toMatchObject({ missing: "isolation", item: "agentLayer" });
   });
 
   withFake("guardian_off_by_user_in_auto_refused", async () => {
@@ -802,7 +816,7 @@ describe("requirements, lists, thread", () => {
     // `guardian_approval` off is refused with the fix (manual mode), never run unreviewed.
     const { binary } = install();
     const { facts, plan } = await factsOf(binary, undefined, (box) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\nguardian_approval = false\n"));
-    const e = checkInstance(facts, plan);
+    const e = await checkInstanceAt(facts, plan);
     expect(verdictOf(e)).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "feature:guardian_approval" });
     expect(e?.fix).toMatch(/agents\.codex\.guardian to false/);
     // In manual mode the same row is Finisher's own `--disable`: the user's `false` agrees.
@@ -889,7 +903,7 @@ describe("requirements, lists, thread", () => {
     for (const provider of ["oss", "azure", "OpenAI", ""]) {
       const v = verdictOf(checkThread({ ...facts.thread, modelProvider: provider }, plan));
       expect(v, provider).toMatchObject({ code: "PROVIDER_AUTH", harness: "codex", reason: "unsupportedProvider" });
-      expect(verdictOf(checkInstance({ ...facts, thread: { ...facts.thread, modelProvider: provider } }, plan)), provider).toMatchObject({ code: "PROVIDER_AUTH", reason: "unsupportedProvider" });
+      expect(verdictOf(await checkInstanceAt({ ...facts, thread: { ...facts.thread, modelProvider: provider } }, plan)), provider).toMatchObject({ code: "PROVIDER_AUTH", reason: "unsupportedProvider" });
     }
   });
 });
@@ -903,7 +917,7 @@ describe("the instance gate", () => {
       plant(box);
       const plan = probeLaunch(box, OS, "auto", binary);
       const i = await spawnInstance(box, mutate(plan));
-      const gate = instanceGate<ServerNotification>(plan);
+      const gate = instanceGate<ServerNotification>(plan, placerFor(plan));
       const runtime: ServerNotification[] = [];
       let held = 0;
       const pump = Effect.runFork(
@@ -918,7 +932,7 @@ describe("the instance gate", () => {
       const facts = await collectFacts(i, plan);
       // Let the thread/started notification arrive before the check.
       await new Promise((r) => setTimeout(r, 100));
-      const step = gate.verify({ kind: "facts", facts });
+      const step = gate.verify({ kind: "facts", facts, places: await placesOf(plan, instancePaths(facts)) });
       if (step.kind === "refuse") i.child.kill("SIGKILL");
       if (step.kind === "forward") runtime.push(...step.lines.flatMap((l) => (l.kind === "event" ? [l.event] : [])));
       const heldAtCheck = held;
@@ -975,13 +989,13 @@ describe("the instance gate, mid-instance", () => {
       try {
         const facts = await collectFacts(i, plan);
         // Before the check: held like any event, and a recheck is due.
-        const early = instanceGate<ServerNotification>(plan);
+        const early = instanceGate<ServerNotification>(plan, placerFor(plan));
         expect(early.push(changed).kind).toBe("hold");
         expect(early.recheckDue).toBe(true);
-        expect(early.verify({ kind: "facts", facts }).kind).toBe("forward");
-        const gate = instanceGate<ServerNotification>(plan);
+        expect(early.verify({ kind: "facts", facts, places: await placesOf(plan, instancePaths(facts)) }).kind).toBe("forward");
+        const gate = instanceGate<ServerNotification>(plan, placerFor(plan));
         expect(gate.recheckDue).toBe(false);
-        expect(gate.verify({ kind: "facts", facts }).kind).toBe("forward");
+        expect(gate.verify({ kind: "facts", facts, places: await placesOf(plan, instancePaths(facts)) }).kind).toBe("forward");
         // A user skill appears: the notification passes, the recheck passes and clears the mark.
         mkdirSync(join(homeOf(box), "skills", "y"), { recursive: true });
         writeFileSync(join(homeOf(box), "skills", "y", "SKILL.md"), SKILL.replace("name: x", "name: y"));
@@ -1010,7 +1024,7 @@ describe("the instance gate, mid-instance", () => {
     // Review 9R #2: the mid-instance recheck reads `hooks/list` too (a workspace hook may load
     // under a trusted parent); a user hook passes, one in the workspace or `workspace/shared/` refuses.
     const ws = join(tmp, "p", "workspace", "S1");
-    const roots = agentRoots({ startParams: { cwd: ws } });
+    const roots = placerFor({ startParams: { cwd: ws } });
     const hook = (sourcePath: string) => ({ key: "k", eventName: "preToolUse", handlerType: "command", command: "x", async: false, matcher: null, timeoutSec: 5, statusMessage: null, sourcePath, source: "user", pluginId: null, displayOrder: 0, enabled: true, isManaged: false, currentHash: "h", trustStatus: "untrusted", environmentId: null, additionalContextLimit: null });
     const sent: string[] = [];
     const rpc = (hookPath: string) =>
@@ -1038,7 +1052,7 @@ describe("the instance gate, mid-instance", () => {
     const dfa = { ...facts.thread, sandbox: { type: "dangerFullAccess" }, approvalPolicy: "untrusted" } as InstanceFacts["thread"];
     const forged: CodexLaunch = { ...plan, startParams: { ...plan.startParams, sandbox: "danger-full-access", approvalPolicy: "untrusted" } };
     expect(verdictOf(checkThread(dfa, forged))).toMatchObject({ code: "PROVIDER_VERSION", missing: "sandboxPlan", reason: "unprovenFallback" });
-    expect(verdictOf(checkInstance({ ...facts, thread: dfa }, forged))).toMatchObject({ missing: "sandboxPlan" });
+    expect(verdictOf(await checkInstanceAt({ ...facts, thread: dfa }, forged))).toMatchObject({ missing: "sandboxPlan" });
     for (const codexSandbox of ["unavailable", "blocksFin"] as const) {
       await withBox(sandboxDeps(), async (box) => {
         const l = probeLaunch(box, OS, "auto", binary, { codexSandbox });
@@ -1084,10 +1098,10 @@ describe("review fixes", () => {
   withFake("instance_codex_home_mismatch_refused", async () => {
     const { binary } = install();
     const { facts, plan } = await factsOf(binary);
-    expect(checkInstance(facts, plan)).toBeNull();
+    expect(await checkInstanceAt(facts, plan)).toBeNull();
     // The instance runs on another CODEX_HOME than the session's own.
-    expect(verdictOf(checkInstance({ ...facts, codexHome: "/elsewhere/provider" }, plan))).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "codexHome" });
-    expect(verdictOf(checkInstance({ ...facts, initialize: { ...facts.initialize, codexHome: "/elsewhere/provider" } }, plan))).toMatchObject({ missing: "isolation", item: "codexHome" });
+    expect(verdictOf(await checkInstanceAt({ ...facts, codexHome: "/elsewhere/provider" }, plan))).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "codexHome" });
+    expect(verdictOf(await checkInstanceAt({ ...facts, initialize: { ...facts.initialize, codexHome: "/elsewhere/provider" } }, plan))).toMatchObject({ missing: "isolation", item: "codexHome" });
     // The resolved home may be named as written or resolved (`CODEX_HOME` through a link): either
     // spelling of the one home passes, nothing else does.
     const home = facts.codexHome as string;
@@ -1115,9 +1129,9 @@ describe("review fixes", () => {
       const i = await spawnInstance(box, plan);
       try {
         const facts = await collectFacts(i, plan);
-        expect(checkInstance(facts, plan)).toBeNull();
+        expect(await checkInstanceAt(facts, plan)).toBeNull();
         const cwds = [plan.startParams.cwd!];
-        const roots = agentRoots(plan);
+        const roots = placerFor(plan);
         await run(recheckSkills(i.rpc, cwds, roots));
         // A user skill is not the agent's: it passes.
         mkdirSync(join(box.env.HOME!, ".agents", "skills", "z"), { recursive: true });
