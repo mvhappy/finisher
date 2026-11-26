@@ -16,6 +16,8 @@ Issue #113 decision 3: CPU scale + NV12 for software adapters (lavapipe, WARP), 
 - None.
 
 ## Last verification
-- 2026-11-26: `cargo test -p fin-compositor` (FIN_GPU=software, lavapipe): 25 binaries, 314
-  passed; clippy -D warnings and fmt --check clean. Max |Δ| 1 vs reference. 1080p→540: CPU
-  4.4 ms (1 thread), 1.3 ms (4, the cap), dispatched 1.5 ms; lavapipe GPU path 22.5 ms.
+- 2026-11-26 (bdaa7cb61): `FIN_REQUIRE_GPU=1 FIN_GPU=software cargo test -p fin-compositor`
+  (lavapipe): 25 binaries, 315 passed; clippy -D warnings, fmt --check clean. Max |Δ| 1.
+- Bench on a quiet host (ee8d2db27): CPU 1.34 ms at 4 threads, dispatched 1.51 ms, lavapipe
+  22.5 ms. Re-run after bdaa7cb61 only under load 6 (other agents' builds): 4-thread 4.3-4.6,
+  dispatched 5.4-5.6 ms; a quiet re-run is still open.
