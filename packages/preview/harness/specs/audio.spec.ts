@@ -4,7 +4,7 @@
 // bit-identical to the native mixer. The A0 row checks the worklet's output against the committed
 // A0 hashes themselves (`a0_corpus verify`, native). Timing is recorded, never asserted: the
 // budget row passes either way the measurement goes, as long as the player's path follows it.
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -67,6 +67,36 @@ async function audioOnlyProject(h: RunningHarness, seconds: number): Promise<{ p
   const pcm = await h.call<{ state: string }>("media.pcm", { projectId, asset });
   if (pcm.state !== "ready") throw new Error(`media.pcm answered ${JSON.stringify(pcm)}`);
   return { projectId, timeline, asset };
+}
+
+/** A project of the run's own with a generated clip that has audio (`make_fixture --audio`) on a video track; its 540 proxy made. */
+async function avProject(h: RunningHarness, seconds: number): Promise<{ projectId: string; asset: string; proxyKey: string }> {
+  const { projectId } = await h.call<{ projectId: string }>("project.create", { name: "Opus proxy", rate: "30" });
+  const { projects } = await h.call<{ projects: Array<{ projectId: string; dir?: string }> }>("project.list", {});
+  const dir = projects.find((p) => p.projectId === projectId)?.dir;
+  if (dir === undefined) throw new Error(`project.list has no folder for ${projectId}`);
+  const clip = join(dir, "clip.mp4");
+  const args = ["run", "-q", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", clip, "--frames", String(30 * seconds), "--size", "160x90", "--rate", "30", "--audio"];
+  execFileSync("cargo", args, { cwd: repo, stdio: ["ignore", "ignore", "inherit"], timeout: 900_000 });
+  const probe = await h.call<Record<string, unknown>>("asset.probe", { projectId, path: clip });
+  if (probe.audio === undefined) throw new Error(`the clip probed without audio: ${JSON.stringify(probe)}`);
+  const assetAdd: Record<string, unknown> = { op: "asset.add", id: "$a", kind: probe.kind, location: probe.location, fingerprint: probe.fingerprint };
+  for (const k of ["contentHash", "duration", "video", "audio"] as const) if (probe[k] !== undefined) assetAdd[k] = probe[k];
+  // The wire's `video.displaySize` is the model's `display` (as `project.ts` renames it, #784).
+  const video = assetAdd.video as Record<string, unknown> | undefined;
+  if (video !== undefined && "displaySize" in video) {
+    const { displaySize, ...rest } = video;
+    assetAdd.video = { ...rest, display: displaySize };
+  }
+  const snap = await h.call<Snapshot>("snapshot.get", { projectId, branch: "main" });
+  const timeline = snap.project.timelines[0]!.id;
+  const ops = [assetAdd, { op: "track.add", id: "$t", timeline, kind: "video" }, { op: "item.insert", id: "$i", track: "$t", at: "0", duration: String(seconds), mode: "overwrite", kind: "clip", asset: "$a", sourceIn: "0" }];
+  const tx = { txId: crypto.randomUUID(), author: "harness-fixture", branch: "main", baseRev: snap.rev, schemaVersion: snap.project.schemaVersion, ops };
+  const committed = await h.call<{ bindings: Record<string, string> }>("tx.commit", { projectId, tx, generation: snap.generation });
+  const asset = committed.bindings.$a!;
+  const proxy = await h.call<{ state: string; key: string }>("media.proxy", { projectId, asset, tier: "540", codec: "av1" });
+  if (proxy.state !== "ready") throw new Error(`media.proxy answered ${JSON.stringify(proxy)}`);
+  return { projectId, asset, proxyKey: proxy.key };
 }
 
 function corpus(mode: "sources" | "verify", dir: string): { ok: boolean; out: string } {
@@ -155,13 +185,21 @@ test.describe("preview audio", () => {
     }
   });
 
-  test("decoded_opus_informational", async ({ opened }, info) => {
-    const r = await opened.page.evaluate(() => window.__harness.audio.decodedOpus());
+  test("decoded_opus_informational", async ({ opened, harness }, info) => {
+    test.setTimeout(900_000);
+    const { projectId, asset, proxyKey } = await avProject(harness, 3);
+    const page = opened.page;
+    await page.exposeFunction("__finTicket", () => harness.ticket());
+    await page.exposeFunction("__finMediaPcm", (p: unknown) => harness.call("media.pcm", p));
+    const r = await page.evaluate((o) => window.__harness.audio.decodedOpus(o), { ws: `${harness.origin.replace(/^http/, "ws")}/rpc`, projectId, asset, proxyKey });
     info.annotations.push({ type: "decoded-opus", description: JSON.stringify(r) });
     test.skip(typeof r.skipped === "string", `Decision 25's decoded-Opus row needs WebCodecs Opus: ${String(r.skipped)}`);
-    console.log(`decoded_opus_informational (informational, Decision 25): ${JSON.stringify(r)}; loudness Δ ${(Number(r.loudnessDecoded) - Number(r.loudnessSource)).toFixed(3)} LU`);
-    // The edit list is ours to apply: the decoded source is the source's length, to the sample.
-    expect(r.decodedFrames).toBe(r.sourceFrames);
+    console.log(`decoded_opus_informational (Decision 25; loudness informational): ${JSON.stringify(r)}; loudness Δ ${(Number(r.loudnessDecoded) - Number(r.loudnessPcm48)).toFixed(3)} LU`);
+    // The proxy's edit list, applied by our code to the browser's decode, lines the audio up with
+    // the asset's pcm48 to the sample, at the same length.
+    expect(r.lag).toBe(0);
+    expect(r.decodedFrames).toBe(r.pcm48Frames);
+    expect(Number(r.priming)).toBeGreaterThan(0);
   });
 
   test("quantum_budget_and_mix_ahead_switch", async ({ opened }, info) => {
@@ -173,17 +211,21 @@ test.describe("preview audio", () => {
       p99Us: number;
       budgetUs: number;
       audioPath: string;
-      mixAhead: { compared: { mismatches: number; frames: number }; underrunFrames: number };
+      mixAhead: { vsWorklet: { mismatches: number; frames: number }; vsDirect: { mismatches: number; frames: number }; underrunFrames: number; workletUnderrunFrames: number };
     };
     info.annotations.push({ type: "quantum-budget", description: JSON.stringify(r) });
     console.log(`quantum_budget_and_mix_ahead_switch: 8 items × eq+compressor+gate+de-esser; ${r.clock ? "measured in the worklet" : "the worklet scope has no clock: measured in the page"}`);
     console.table(r.rows);
     console.log(`8 stretched: p99 ${r.p99Us.toFixed(1)} µs against ${r.budgetUs} µs → audioPath: ${r.audioPath}`);
-    // Within the budget the worklet mixes; past it the player reports mix-ahead. Either is a pass.
-    expect(r.audioPath).toBe(r.p99Us > r.budgetUs ? "mixAhead" : "worklet");
-    expect(r.p99Us <= r.budgetUs || r.audioPath === "mixAhead").toBe(true);
-    // Mix-ahead works whichever path this machine takes: the worklet plays the render worker's mix exactly.
+    // The costs are recorded, never gated: a loaded host passes the budget and that is mix-ahead's
+    // case. The rule that turns them into a path is unit-tested with injected costs (feeder.test.ts
+    // "mix-ahead"); switching a playing player is Task 16's (`PlayerReport.audioPath`).
+    expect(r.rows.map((x) => x.quanta)).toEqual([3750, 3750, 3750, 3750]);
+    // What is checked here: mix-ahead plays exactly what the worklet mixes (and the direct mix),
+    // without an underrun, whichever path this machine would take.
     expect(r.mixAhead.underrunFrames).toBe(0);
-    expect(r.mixAhead.compared.mismatches, JSON.stringify(r.mixAhead.compared)).toBe(0);
+    expect(r.mixAhead.workletUnderrunFrames).toBe(0);
+    expect(r.mixAhead.vsWorklet.mismatches, JSON.stringify(r.mixAhead.vsWorklet)).toBe(0);
+    expect(r.mixAhead.vsDirect.mismatches, JSON.stringify(r.mixAhead.vsDirect)).toBe(0);
   });
 });

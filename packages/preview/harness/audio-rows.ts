@@ -5,7 +5,8 @@
 // `suspend` points). Every mixed frame the worklet plays is captured into a shared buffer, the
 // reference is the same `.wasm` mixing the whole source directly (A0 holds that equal to the native
 // mixer, `crates/fin-wasm/tests/node/a0.mjs`), and the rows compare them sample by sample.
-import { AudioFeeder, type AudioPlanLike, type ChunkReads, OpusProxyReader, type OpusTrack, type PcmAnswerLike, Pcm48Reader, type SourceReader, seconds, sourcesFor } from "./audio/feeder.ts";
+import { AudioFeeder, type AudioPlanLike, type SourceReader, seconds } from "./audio/feeder.ts";
+import { type ChunkReads, OpusProxyReader, type OpusTrack, type PcmAnswerLike, Pcm48Reader, proxyOpusTrack, type ProxyDemuxLike, sourcesFor } from "./audio/sources.ts";
 import { MixAhead, measureQuanta, QuantumBudget, readCosts } from "./audio/mix-ahead.ts";
 import { PcmSpan, RATE } from "./audio/pcm-ring.ts";
 import { captureBuffer, captureView, CLOCK, instantiate, MixerCore, PLAYED, QUANTUM, STATS, STATUS_BYTES, STATUS_WORDS, type SourceRing } from "./audio/worklet.ts";
@@ -161,27 +162,6 @@ function tone(frames: number): [Float32Array, Float32Array] {
   return [l, r];
 }
 
-/** `frames` of deterministic stereo noise, low-passed twice (one pole each, about 5 kHz) like programme material: Opus keeps no band above 20 kHz. */
-function noise(frames: number): [Float32Array, Float32Array] {
-  let seed = 12345;
-  const next = () => {
-    seed = (seed * 1103515245 + 12345) % 2 ** 31;
-    return seed / 2 ** 31 - 0.5;
-  };
-  const l = new Float32Array(frames);
-  const r = new Float32Array(frames);
-  const s = [0, 0, 0, 0];
-  for (let i = 0; i < frames; i++) {
-    s[0]! += 0.5 * (next() - s[0]!);
-    s[1]! += 0.5 * (s[0]! - s[1]!);
-    s[2]! += 0.5 * (next() - s[2]!);
-    s[3]! += 0.5 * (s[2]! - s[3]!);
-    l[i] = 1.5 * s[1]!;
-    r[i] = 1.5 * s[3]!;
-  }
-  return [l, r];
-}
-
 class MemoryReader implements SourceReader {
   readonly channels: 1 | 2;
   readonly total: number;
@@ -267,7 +247,8 @@ async function audioOnly(o: { ws: string; projectId: string; timeline: string; a
     feeder.close();
     // The reference: the whole `pcm48` entry, read again by a reader of its own.
     const reader = (await open(o.asset)) as Pcm48Reader;
-    const whole = await reader.read(0, 24 * 3600 * RATE, new AbortController().signal);
+    if (reader.total < 0) throw new Error("media.pcm gave no length");
+    const whole = await reader.read(0, reader.total, new AbortController().signal);
     const want = await directMix(json, [wholeRing(o.asset, whole)], frames);
     return { compared: compare([live.l, live.r], want, frames), stats: live.stats, workletClock: live.clock, played: live.played, reads, sourceFrames: whole[0]!.length };
   } finally {
@@ -301,15 +282,6 @@ async function a0Case(o: { name: string; plan: string; sources: { asset: string;
   return { stats: live.stats, captured: live.l.length };
 }
 
-/** The `OpusHead` with its pre-skip set to 0, and the pre-skip it had. */
-function noPreSkip(head: Uint8Array): { head: Uint8Array; preSkip: number } {
-  const h = head.slice();
-  const preSkip = h[10]! | (h[11]! << 8);
-  h[10] = 0;
-  h[11] = 0;
-  return { head: h, preSkip };
-}
-
 /** BS.1770 loudness (K-weighted, ungated) of stereo planes, in LUFS. */
 function loudness(planes: readonly Float32Array[], n: number): number {
   let sum = 0;
@@ -337,67 +309,82 @@ function loudness(planes: readonly Float32Array[], n: number): number {
   return -0.691 + 10 * Math.log10(sum / n);
 }
 
-/** Decision 25's decoded-Opus row: a tone encoded by the browser, decoded by the feeder's Opus reader. */
-async function decodedOpus(): Promise<Record<string, unknown>> {
-  const config = { codec: "opus", sampleRate: RATE, numberOfChannels: 2, bitrate: 192_000 };
-  if (typeof AudioEncoder === "undefined" || !(await AudioEncoder.isConfigSupported(config)).supported) return { skipped: "AudioEncoder has no Opus here" };
-  if (!(await AudioDecoder.isConfigSupported({ codec: "opus", sampleRate: RATE, numberOfChannels: 2 })).supported) return { skipped: "AudioDecoder has no Opus here" };
-  const frames = 3 * RATE;
-  // Noise, not a tone: a periodic signal would line up at many lags.
-  const planes = noise(frames);
-  const chunks: { data: Uint8Array; ptsUs: number; durUs: number }[] = [];
-  let description: Uint8Array | undefined;
-  const enc = new AudioEncoder({
-    output: (c, meta) => {
-      const data = new Uint8Array(c.byteLength);
-      c.copyTo(data);
-      chunks.push({ data, ptsUs: c.timestamp, durUs: c.duration ?? 20_000 });
-      if (meta?.decoderConfig?.description !== undefined) description ??= new Uint8Array(meta.decoderConfig.description as ArrayBuffer);
-    },
-    error: (e) => console.warn(e),
-  });
-  enc.configure(config);
-  const all = new Float32Array(2 * frames);
-  all.set(planes[0]);
-  all.set(planes[1], frames);
-  enc.encode(new AudioData({ format: "f32-planar", sampleRate: RATE, numberOfFrames: frames, numberOfChannels: 2, timestamp: 0, data: all }));
-  await enc.flush();
-  enc.close();
-  // Without an `OpusHead` from the encoder, libopus' encoder delay at 48 kHz (312) is the priming.
-  const fromEncoder = description !== undefined && description.length >= 19;
-  const { head, preSkip } = fromEncoder ? noPreSkip(description!) : { head: Uint8Array.from([0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 1, 2, 0, 0, 0x80, 0xbb, 0, 0, 0, 0, 0]), preSkip: 312 };
-  // Packet times from the decoded index (the encoder's timestamps start at the first input sample).
-  let at = 0;
-  const packets = chunks.map((c) => {
-    const p = { ...c, ptsUs: (at * 1e6) / RATE };
-    at += Math.round((c.durUs * RATE) / 1e6);
-    return p;
-  });
-  const track: OpusTrack = { codec: "opus", description: head, sampleRate: RATE, channels: 2, priming: preSkip, segment: frames, packets: packets.length, packet: async (i) => packets[i]! };
-  const reader = new OpusProxyReader(track, { decoder: (init) => new AudioDecoder(init as unknown as AudioDecoderInit) as never, chunk: (c) => new EncodedAudioChunk(c) });
-  const decoded = await reader.read(0, frames, new AbortController().signal);
-  // Cross-correlation of the left channels over ±20 ms: the lag where they line up best.
-  let best = 0;
-  let bestLag = 0;
-  const n = Math.min(decoded[0]!.length, frames) - 2000;
-  for (let lag = -960; lag <= 960; lag++) {
-    let s = 0;
-    for (let i = 1000; i < n; i += 4) s += decoded[0]![i + lag]! * planes[0][i]!;
-    if (s > best) {
-      best = s;
-      bestLag = lag;
+interface Glue {
+  default(o: { module_or_path: URL }): Promise<unknown>;
+  ProxyDemux: new (len: number) => ProxyDemuxLike & { free(): void };
+}
+
+/** The lag in `−max..max` at which `got` best matches `want` (normalised cross-correlation of channel 0). */
+function bestLag(got: Float32Array, want: Float32Array, max: number): { lag: number; score: number } {
+  const n = Math.min(got.length, want.length);
+  let best = { lag: 0, score: -Infinity };
+  for (let lag = -max; lag <= max; lag++) {
+    let dot = 0;
+    let gg = 0;
+    let ww = 0;
+    for (let i = 2 * max; i < n - 2 * max; i += 2) {
+      const a = got[i + lag]!;
+      const b = want[i]!;
+      dot += a * b;
+      gg += a * a;
+      ww += b * b;
     }
+    const score = dot / Math.sqrt(gg * ww);
+    if (score > best.score) best = { lag, score };
   }
-  return {
-    preSkip,
-    preSkipFrom: fromEncoder ? "encoder OpusHead" : "assumed (no OpusHead from the encoder)",
-    packets: packets.length,
-    decodedFrames: decoded[0]!.length,
-    sourceFrames: frames,
-    lag: bestLag,
-    loudnessSource: +loudness(planes, frames).toFixed(3),
-    loudnessDecoded: +loudness(decoded, decoded[0]!.length).toFixed(3),
-  };
+  return best;
+}
+
+/**
+ * Decision 25's decoded-Opus row: a real proxy's Opus track (its edit list and `OpusHead` as the
+ * server wrote them, demuxed by `fin-wasm` from ranges fetched through `media.url`) decoded by
+ * the browser's `AudioDecoder` and trimmed by our code, against the asset's `pcm48`.
+ */
+async function decodedOpus(o: { ws: string; projectId: string; asset: string; proxyKey: string }): Promise<Record<string, unknown>> {
+  if (typeof AudioDecoder === "undefined" || !(await AudioDecoder.isConfigSupported({ codec: "opus", sampleRate: RATE, numberOfChannels: 2 })).supported) return { skipped: "AudioDecoder has no Opus here" };
+  const ticket = window.__finTicket;
+  const pcm = window.__finMediaPcm;
+  if (ticket === undefined || pcm === undefined) throw new Error("the spec exposes __finTicket and __finMediaPcm");
+  const client = connect({ url: o.ws, ticket: () => ticket() });
+  try {
+    const caps = new CapUrls({ rpc: client, baseUrl: location.origin });
+    const glue = (await import(new URL(WASM_GLUE, import.meta.url).href)) as Glue;
+    await glue.default({ module_or_path: new URL("./wasm/fin_wasm_bg.wasm", import.meta.url) });
+    const target = { key: o.proxyKey, file: "proxy.mp4" };
+    // The proxy's length: one byte's range answer is enough to learn it, but `CapUrls` gives bytes
+    // only, so the first read is the whole (small) proxy and later ranges come from it.
+    const len = (await caps.readAll(target)).length;
+    const demux = new glue.ProxyDemux(len);
+    let ranges = 0;
+    const track = await proxyOpusTrack(demux, len, (from, to, signal) => {
+      ranges++;
+      return caps.readRange(target, from, to, signal);
+    });
+    if (track === undefined) throw new Error("the proxy has no audio track");
+    const reader = new OpusProxyReader(track, { decoder: (init) => new AudioDecoder(init as unknown as AudioDecoderInit) as never, chunk: (c) => new EncodedAudioChunk(c) });
+    const decoded = await reader.read(0, track.segment, new AbortController().signal);
+    demux.free();
+    const open = sourcesFor({ rpc: { mediaPcm: (p) => pcm(p) }, caps, projectId: o.projectId, branch: "main", assets: { [o.asset]: { channels: 2, video: false } } });
+    const pcm48 = await open(o.asset);
+    if (pcm48.total < 0) throw new Error("media.pcm gave no length");
+    const ref = await pcm48.read(0, pcm48.total, new AbortController().signal);
+    const { lag, score } = bestLag(decoded[0]!, ref[0]!, 960);
+    return {
+      codec: track.codec,
+      priming: track.priming,
+      segment: track.segment,
+      packets: track.packets,
+      ranges,
+      decodedFrames: decoded[0]!.length,
+      pcm48Frames: ref[0]!.length,
+      lag,
+      correlation: +score.toFixed(4),
+      loudnessPcm48: +loudness(ref, ref[0]!.length).toFixed(3),
+      loudnessDecoded: +loudness(decoded, decoded[0]!.length).toFixed(3),
+    };
+  } finally {
+    client.close();
+  }
 }
 
 /** `quantum_budget_and_mix_ahead_switch`: costs for 0, 1, 4, 8 stretched of 8 items × 4 effects; the path; mix-ahead plays exactly. */
@@ -426,8 +413,17 @@ async function budget(o: { chain: string }): Promise<Record<string, unknown>> {
   const frames = 2 * RATE;
   const ahead = new MixAhead(instantiate(await workletModule()));
   const live = await renderLive({ planJson: json, sources: whole, start: seconds(chain.from), frames, ahead });
+  // The same plan mixed in the worklet itself: what the listener hears is the same either path.
+  const inWorklet = await renderLive({ planJson: json, sources: whole, start: seconds(chain.from), frames });
   const want = await directMix(json, whole, frames);
-  return { rows, clock, p99Us: worst!.p99(), budgetUs: worst!.budgetUs, audioPath: worst!.path(), mixAhead: { compared: compare([live.l, live.r], want, frames), underrunFrames: live.stats.underrunFrames } };
+  return {
+    rows,
+    clock,
+    p99Us: worst!.p99(),
+    budgetUs: worst!.budgetUs,
+    audioPath: worst!.path(),
+    mixAhead: { vsWorklet: compare([live.l, live.r], [inWorklet.l, inWorklet.r], frames), vsDirect: compare([live.l, live.r], want, frames), underrunFrames: live.stats.underrunFrames, workletUnderrunFrames: inWorklet.stats.underrunFrames },
+  };
 }
 
 function withPlan(core: MixerCore, json: string, sources: readonly SourceRing[]): MixerCore {
