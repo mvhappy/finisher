@@ -284,22 +284,22 @@ fn split_with(
     Split { b, f }
 }
 
-/// Every order in which the segments after the common one can reach a follower (one poll per
-/// arrival) ends where a follower that saw them all at once is: the same states, quarantine
-/// set, index and links, never `CHAIN_FORK`, nothing waiting. Exhaustive.
-fn all_orders_converge(e: &Env, n_files: usize, n_aside: usize) {
+/// Every order in which the segments after the `n_common` common ones (`main`'s first) can
+/// reach a follower (one poll per arrival) ends where a follower that saw them all at once is:
+/// the same states, quarantine set, index and links, never `CHAIN_FORK`, nothing waiting.
+/// Exhaustive.
+fn all_orders_converge(e: &Env, n_files: usize, n_common: usize, n_aside: usize) {
     let root = e.dir.join(".finisher").join("segments");
     let files: Vec<PathBuf> = all_segments(&e.dir)
         .into_iter()
         .map(|p| p.strip_prefix(&root).unwrap().to_path_buf())
         .collect();
     assert_eq!(files.len(), n_files, "{files:?}");
-    let first = segments(&e.dir)[0]
-        .0
-        .strip_prefix(&root)
-        .unwrap()
-        .to_path_buf();
-    let rest: Vec<&PathBuf> = files.iter().filter(|p| **p != first).collect();
+    let common: Vec<PathBuf> = segments(&e.dir)[..n_common]
+        .iter()
+        .map(|s| s.0.strip_prefix(&root).unwrap().to_path_buf())
+        .collect();
+    let rest: Vec<&PathBuf> = files.iter().filter(|p| !common.contains(p)).collect();
     let g = e.open("g");
     let want = |s: &Store| (states(s), aside(s), names(s), links(s), ignored_warning(s));
     let target = want(&g);
@@ -333,7 +333,7 @@ fn all_orders_converge(e: &Env, n_files: usize, n_aside: usize) {
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             fs::copy(root.join(rel), to).unwrap();
         };
-        put(&first);
+        common.iter().for_each(|p| put(p));
         let mut x = e.try_open_at(&format!("x{k}"), &dir).unwrap();
         for &i in order {
             put(rest[i]);
@@ -377,7 +377,7 @@ fn late_same_id_seen_first_converges() {
     e.flush(&mut b);
     e.poll(&mut f);
     assert_eq!(states(&f), states(&b));
-    all_orders_converge(&e, 5, 2);
+    all_orders_converge(&e, 5, 1, 2);
 }
 
 /// Task 10's reused-id case, every order (x1, yb, xb, y1 one poll each, …): A's late `br1`
@@ -399,7 +399,7 @@ fn reused_id_converges_in_every_arrival_order() {
             on(b, "y1", &br1, vec![insert(5, &a1)]);
         },
     );
-    all_orders_converge(&e, 5, 2);
+    all_orders_converge(&e, 5, 1, 2);
 }
 
 /// The new normal (spec 4 §4.9.1) beside [`reused_id_converges_in_every_arrival_order`]: two
@@ -491,7 +491,8 @@ fn same_id_on_different_parents_converges_in_every_order() {
     assert_verifies(&f);
     assert_verifies(&b);
     rebuild_matches(&e, &mut f);
-    all_orders_converge(&e, 6, 1);
+    // `t0` and the `branch` record are common segments of their own (#59).
+    all_orders_converge(&e, 7, 2, 1);
 }
 
 fn new_files(dir: &Path, had: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
@@ -610,7 +611,8 @@ fn winner_record_later_superseded_gives_the_id_back() {
     assert_verifies(&g);
     drop(g);
     rebuild_matches(&e, &mut f);
-    all_orders_converge(&e, 6, 2);
+    // `t0` and the `branch` record are common segments of their own (#59).
+    all_orders_converge(&e, 7, 2, 2);
 }
 
 /// Review of 008c6ba (rv_x4): as above, with a grandchild on A's `br2`. When A's `br2`

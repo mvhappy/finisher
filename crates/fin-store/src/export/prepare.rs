@@ -99,8 +99,30 @@ impl Prep {
         Some((name.to_string(), bytes, hash))
     }
 
-    /// Encodes the next segment from `rows`: as many as fit the caps, at least one.
+    /// Encodes the next segment from `rows`: as many as fit the caps, at least one, and none
+    /// from the first that raises the segment's `minReaderVersion` on (#59): the records before
+    /// it go out as their own lower-version segment, which an older follower can still read.
+    /// A record after a raise that needs no more stays (that reader stops at the raise anyway).
     pub(super) fn encode(
+        &self,
+        branch: &str,
+        rows: &[Row],
+        lease_epoch: u64,
+        prev: Option<String>,
+    ) -> Result<Attempt, StoreError> {
+        let n = if segment::cuts_at_raise() {
+            first_raise(branch, &rows[..rows.len().min(segment::max_records())])
+        } else {
+            rows.len()
+        };
+        self.encode_as_written(branch, &rows[..n], lease_epoch, prev)
+    }
+
+    /// The next segment from `rows` without the cut at a raise: as many as fit the caps, at
+    /// least one. How a segment of exactly `rows` was written, by this code or by one before
+    /// #59 (whose segments may span a raise), so a lost one is reproduced byte for byte
+    /// (`restore`).
+    pub(super) fn encode_as_written(
         &self,
         branch: &str,
         rows: &[Row],
@@ -201,6 +223,21 @@ impl Prep {
             });
         }
     }
+}
+
+/// The index of the first row of `rows` whose `minReaderVersion` alone is above the first
+/// row's (`rows.len()` when none is); never 0, so a segment holds at least one record. The
+/// first row's is the most of those before the raise, so it is the segment's version.
+fn first_raise(branch: &str, rows: &[Row]) -> usize {
+    let need = |r: &Row| segment::version_for_branch(branch, &[r.bytes.as_slice()]).1;
+    let most = rows.first().map_or(0, need);
+    for (i, row) in rows.iter().enumerate().skip(1) {
+        let v = need(row);
+        if v > most {
+            return i;
+        }
+    }
+    rows.len()
 }
 
 /// A segment already in `dir` that holds exactly our next records from the same predecessor:

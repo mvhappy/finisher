@@ -309,6 +309,8 @@ fn export_writes_parent_before_child() {
     let br1 = is::tg(&a, "br1");
     let mut b = e.open("b");
     commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
+    // Out first: an edit and the `branch` record after it are never one segment (#59).
+    e.flush(&mut a);
     new_branch(&mut a, "b1", "feature", MAIN);
     commit_on(&mut a, "c1", "feature", vec![insert(&a1, 0)]);
     // br1.as_str() sorts before "main": by name the child would go first. Export stops after the
@@ -318,7 +320,7 @@ fn export_writes_parent_before_child() {
     a.fail_next_export_at(FailPoint::AfterRename);
     a.poll_now_for_test();
     assert!(a.tick_report(e.clock.now()).is_err());
-    assert_eq!(files(&e.dir, MAIN).len(), 1, "the parent's segment first");
+    assert_eq!(files(&e.dir, MAIN).len(), 2, "the parent's segment first");
     assert!(files(&e.dir, br1.as_str()).is_empty());
 
     // The follower after the same poll: the branch record is there, nothing waits.
@@ -347,7 +349,8 @@ fn export_branch_first_segment_has_no_prev_and_parent_is_fork_hash() {
     e.flush(&mut a);
     assert_eq!(t1.rev, 1);
     let main = files(&e.dir, MAIN);
-    assert_eq!(main.len(), 1);
+    // The edits before the `branch` record are a segment of their own (#59).
+    assert_eq!(main.len(), 2);
     let main_seg = decode(&main[0]);
     let fork_hash = format!("blake3:{}", blake3::hash(&main_seg.records[0]).to_hex());
 
@@ -458,7 +461,8 @@ fn imported_branch_record_raises_a_clone_counter() {
     x.set_test_lease(1, true);
     commit_on(&mut x, "t1", MAIN, vec![asset("/m/a.mov")]);
     new_branch(&mut x, "b1", "feature", MAIN);
-    assert_eq!(export(&mut x), 1);
+    // The edits before the `branch` record are a segment of their own (#59).
+    assert_eq!(export(&mut x), 2);
     y.import().unwrap();
     let mut req = create_req("b2", "next", MAIN, None);
     req.dry_run = true;
@@ -515,7 +519,8 @@ fn child_segments_before_branch_record_wait() {
     commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
     new_branch(&mut a, "b1", "feature", MAIN);
     commit_on(&mut a, "c1", "feature", vec![insert(&a1, 0)]);
-    assert_eq!(export(&mut a), 2);
+    // The edits before the `branch` record are a segment of their own (#59).
+    assert_eq!(export(&mut a), 3);
 
     // The parent's segment has not arrived yet: the child's directory waits.
     let hidden = t.root.join("hidden");
@@ -559,7 +564,8 @@ fn set_aside_branch_record_quarantines_child_segments() {
     commit_on(&mut c, "x2", "side", vec![insert(&a1, 0)]);
     new_branch(&mut c, "xg", "deeper", "side");
     commit_on(&mut c, "x3", "deeper", vec![insert(&a1, 1)]);
-    assert_eq!(export(&mut c), 3);
+    // The edits before the `branch` record are a segment of their own (#59).
+    assert_eq!(export(&mut c), 4);
     let (xb, xg) = (row_bytes(&c, "xb"), row_bytes(&c, "xg"));
 
     a.set_test_lease(2, true);
@@ -630,7 +636,8 @@ fn ids_counter_raised_past_quarantined_ids() {
         vec![insert_as(&c1, "$c1", 0), insert_as(&c1, "$c2", 1)],
     );
     assert_eq!(new_branch(&mut c, "xb", "side", MAIN).branch.id, br1);
-    assert_eq!(export(&mut c), 1);
+    // The edits before the `branch` record are a segment of their own (#59).
+    assert_eq!(export(&mut c), 2);
     a.set_test_lease(2, true);
     commit_on(&mut a, "y1", MAIN, vec![asset("/m/y.mov")]);
     a.import().unwrap();
@@ -755,7 +762,8 @@ fn unfit_branch_records_are_inert_rows() {
         let mut f = server(&t, &a, "f");
         commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
         new_branch(&mut a, "b1", "feature", MAIN);
-        assert_eq!(export(&mut a), 1);
+        // The edits before the `branch` record are a segment of their own (#59).
+        assert_eq!(export(&mut a), 2);
         f.import().unwrap();
         // A second branch record, edited, after the exported segment.
         new_branch(&mut a, "b2", "other", MAIN);
@@ -764,7 +772,7 @@ fn unfit_branch_records_are_inert_rows() {
         v["intent"]["txId"] = "b2-edited".into();
         edit(&mut v);
         let bad = serde_json::to_vec(&v).unwrap();
-        let prev = segment::decode(&fs::read(&files(&t.dir, MAIN)[0]).unwrap())
+        let prev = segment::decode(&fs::read(files(&t.dir, MAIN).last().unwrap()).unwrap())
             .unwrap()
             .hash;
         let h = Header {
@@ -853,7 +861,8 @@ fn branch_ambiguous_after_an_import_of_two_same_named_branches() {
     x.set_test_lease(1, true);
     commit_on(&mut x, "t1", MAIN, vec![asset("/m/a.mov")]);
     let p = new_branch(&mut x, "bp", "p", MAIN).branch.id;
-    assert_eq!(export(&mut x), 1);
+    // The edits before the `branch` record are a segment of their own (#59).
+    assert_eq!(export(&mut x), 2);
     y.import().unwrap();
     y.set_test_lease(1, true);
 

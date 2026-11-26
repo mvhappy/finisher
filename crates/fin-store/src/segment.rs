@@ -13,7 +13,9 @@
 //! as format 2 ([`version_for`]), and one holding a `drop` record (sub-project 5 spec §8.3) as
 //! format 3 (`minReaderVersion` 3). So a re-export is byte-identical, a 4A follower keeps
 //! following until a 4B kind is used, and a 4C one until a `drop` is (it then opens the
-//! project read-only, `NEWER_FORMAT`). Readers accept all three.
+//! project read-only, `NEWER_FORMAT`). Readers accept all three. Export cuts a segment before
+//! the first record that raises its version (#59), so the records before it reach that older
+//! follower, and compaction never packs across such a cut.
 //!
 //! Decoding tells a file that has not fully arrived ([`SegError::Incomplete`]: retried on the
 //! next poll) from a damaged one ([`SegError::Corrupt`]). A truncated file is always
@@ -67,6 +69,29 @@ pub const MAX_BYTES: usize = 4 << 20;
 pub const FRAME_RESERVE: usize = 1024;
 /// The largest record a commit accepts (`TX_TOO_LARGE` above it).
 pub const MAX_RECORD_BYTES: usize = MAX_BYTES - FRAME_RESERVE;
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static SPAN_RAISES_FOR_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether export cuts a segment before a record that raises its `minReaderVersion` (#59):
+/// always, unless [`set_span_raises_for_test`] turned it off on this thread.
+pub(crate) fn cuts_at_raise() -> bool {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if SPAN_RAISES_FOR_TEST.with(std::cell::Cell::get) {
+        return false;
+    }
+    true
+}
+
+/// Test hook: export on the calling thread writes segments across a raise, as code before
+/// #59 did, so tests can make the files such a project holds. Thread-local.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn set_span_raises_for_test(on: bool) {
+    SPAN_RAISES_FOR_TEST.with(|c| c.set(on));
+}
 
 const MAGIC: &str = "finisher-segment";
 const HASH_ALG: &str = "blake3";

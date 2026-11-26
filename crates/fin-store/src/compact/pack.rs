@@ -97,7 +97,9 @@ fn eligible<'v>(
 /// Runs of segments that follow one another by seq with non-decreasing epochs and name the
 /// same `branch` record: a pack never mixes an epoch below one before it, so its label (the
 /// highest it replaces, that of its last segment) changes no epoch-rule verdict, and never
-/// spans two branch records (Decision 33; the view holds one record's segments already).
+/// spans two branch records (Decision 33; the view holds one record's segments already). Nor
+/// does a run go on into a segment whose `minReaderVersion` is above all before it (#59):
+/// export cut there so an older follower reads the records before, and a pack would undo it.
 fn runs<'v>(elig: &[&'v SegRef]) -> Vec<Vec<&'v SegRef>> {
     let mut runs: Vec<Vec<&SegRef>> = vec![];
     let mut cur: Vec<&SegRef> = vec![];
@@ -107,9 +109,11 @@ fn runs<'v>(elig: &[&'v SegRef]) -> Vec<Vec<&'v SegRef>> {
             if h.first_seq <= last.last_seq {
                 continue; // a duplicate of a range already covered: considered below
             }
+            let most = cur.iter().map(|c| c.header().min_reader_version).max();
             if h.first_seq == last.last_seq + 1
                 && h.epoch >= last.epoch
                 && h.branch_record == last.branch_record
+                && most.is_some_and(|m| h.min_reader_version <= m)
             {
                 cur.push(s);
                 continue;
