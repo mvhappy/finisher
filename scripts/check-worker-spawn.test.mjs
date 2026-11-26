@@ -58,6 +58,14 @@ test("skips a TEST_ONLY module only while its crate root declares it under #[cfg
     assert.equal(r.code, 1, `${JSON.stringify(rootText)}: ${r.out}`);
     assert.match(r.out, /WORKER_SPAWN crates\/fin-workers\/src\/test_alone\.rs:\d+: std::process::Command/);
   }
+  // A file naming it in a literal could compile it under another module name: no skip.
+  for (const alias of ['#[path = "test_alone.rs"]\nmod other;\n', 'include!("../test_alone.rs");\n', '#[cfg_attr(unix, path = "test_alone.rs")]\nmod other;\n']) {
+    const r = gate(fixtureRoot({ [alone]: FORBIDDEN.command, [root]: "#[cfg(test)]\nmod test_alone;\n", "crates/fin-workers/src/media/mod.rs": alias }));
+    assert.equal(r.code, 1, `${alias}: ${r.out}`);
+    assert.match(r.out, /WORKER_SPAWN crates\/fin-workers\/src\/test_alone\.rs:/);
+  }
+  // A comment naming it changes nothing.
+  assert.equal(gate(fixtureRoot({ [alone]: FORBIDDEN.command, [root]: "#[cfg(test)]\nmod test_alone;\n", "crates/fin-workers/src/a.rs": '// see "test_alone.rs"\n' })).code, 0);
   // Any other file of that name is checked as usual.
   const other = gate(fixtureRoot({ "crates/fin-jobs/src/test_alone.rs": FORBIDDEN.command, "crates/fin-jobs/src/lib.rs": "#[cfg(test)]\nmod test_alone;\n" }));
   assert.equal(other.code, 1, other.out);

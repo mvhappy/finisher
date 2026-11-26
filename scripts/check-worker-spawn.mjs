@@ -31,6 +31,14 @@ export const TEST_ONLY = {
   "crates/fin-workers/src/test_alone.rs": ["crates/fin-workers/src/main.rs", "test_alone"],
 };
 
+/** Whether `text` names the file `base` in a literal (`#[path = "…"]`, `include!("…")`,
+ * `cfg_attr(…, path = "…")`): such a file could be compiled under another module name, so its
+ * `TEST_ONLY` skip no longer holds. */
+export function aliases(text, base) {
+  const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`"[^"\\n]*\\b${escaped}"`).test(code(text, { keepStrings: true }));
+}
+
 /** Whether `rootText` (the crate root's source) declares `name` only under `#[cfg(test)]`. */
 export function testOnly(rootText, name) {
   const lines = code(rootText).split("\n").map((l) => l.trim());
@@ -120,10 +128,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       return "";
     }
   };
-  for (const path of walk(root)) {
-    if (!checked(path)) continue;
+  const paths = [...walk(root)].filter(checked);
+  const aliased = new Set(
+    Object.keys(TEST_ONLY).filter((t) => paths.some((p) => p !== t && aliases(read(p), t.split("/").pop()))),
+  );
+  for (const path of paths) {
     const only = TEST_ONLY[path];
-    if (only !== undefined && testOnly(read(only[0]), only[1])) continue;
+    if (only !== undefined && !aliased.has(path) && testOnly(read(only[0]), only[1])) continue;
     violations.push(...findings(path, read(path)));
   }
   report(violations);
