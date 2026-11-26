@@ -33,7 +33,8 @@ impl<R: Read + Seek> Demuxer<R> {
     }
 
     /// The audio track as the demuxer holds it: shared with the demuxers of the same
-    /// [`ParsedFile`] (#788).
+    /// [`ParsedFile`] (#788). For tests (`testing`: other crates' checks that it is shared).
+    #[cfg(any(test, feature = "testing"))]
     pub fn audio_arc(&self) -> Option<&Arc<AudioTrack>> {
         self.audio.as_ref()
     }
@@ -55,7 +56,9 @@ impl ParsedFile {
         }
     }
 
-    /// The audio track its demuxers share.
+    /// The audio track its demuxers share. For tests (`testing`: `fin-codecs`'
+    /// `AudioShare::same_table`).
+    #[cfg(any(test, feature = "testing"))]
     pub fn audio_arc(&self) -> Option<&Arc<AudioTrack>> {
         self.audio.as_ref()
     }

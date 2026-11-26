@@ -299,9 +299,10 @@ describe("a mix's audio readers", () => {
     expect(mixItems([soloed], soloed, 0, 20).map((i) => i.track)).toEqual(["A2", "A2"]);
   });
 
-  test("an interview edit of one 2 h source passes an 8 GiB host's rules (review of e425fa4f0)", () => {
+  test("an interview edit of one 2 h MP4 source passes an 8 GiB host's rules (review of e425fa4f0, #788)", () => {
     // 300 cuts of 24 s of one 25 fps source with 48 kHz audio, linked or not, straight or jumping.
-    const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 } };
+    const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 }, location: { root: "r", path: "interview.mp4" } };
+    const listened: number[] = [];
     let seed = 7;
     const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648);
     const render = allowedOn(BATCH_MEMORY, 8 * GiB);
@@ -320,8 +321,12 @@ describe("a mix's audio readers", () => {
         const src = (n: number) => ({ ...sourceTables(facts, "a")!, readers: n });
         expect(check("media.render", [src(renderReaders(items).get("a")!), exportTables(7200 * 25, 7200 * 48_000)], render), `render jump ${jump} av ${av}`).toBeUndefined();
         expect(checkPrepared("media.listen", [src(listenReaders(items).get("a")!)], render), `listen jump ${jump} av ${av}`).toBeUndefined();
+        if (!av) listened.push(Math.round(tableMemory([src(listenReaders(items).get("a")!)], { audio: 1 }) / MiB));
       }
     }
+    // The spec's figures: straight cuts on whole seconds (one decoder in the mix and one in the
+    // track's pass) 550 MiB, every cut random (64 decoders) 674 MiB, one table between them.
+    expect(listened).toEqual([550, 578, 594, 674]);
     // A source at the cap is still refused there.
     expect(check("media.render", [{ ...atCap, readers: 1 }], render)?.code).toBe("MEDIA_LIMIT");
     expect(checkPrepared("media.listen", [{ ...atCap, readers: 2 }], render)?.code).toBe("MEDIA_LIMIT");
@@ -356,6 +361,9 @@ describe("a mix's audio readers", () => {
           const a1 = items.filter((i) => i.track === "A1");
           expect(poolSize(a1.slice(0, 299))).toBe(2);
           expect(poolSize(a1)).toBe(3);
+          // The spec's figure for frame-aligned cuts on one track of an MP4: three decoders in
+          // the mix and three in the track's pass, 558 MiB.
+          if (path === "a.mp4") expect(Math.round(tableMemory([{ ...sourceTables(facts, "a")!, readers: listenReaders(a1).get("a")! }], { audio: 1 }) / MiB)).toBe(558);
         }
         const src = (n: number) => ({ ...sourceTables(facts, "a")!, readers: n });
         const profile = { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true };
