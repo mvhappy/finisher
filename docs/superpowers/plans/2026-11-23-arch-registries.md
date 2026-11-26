@@ -432,6 +432,11 @@ Can run any time after Task 3; a feature whose contract module does not exist ye
 - [ ] 4. Verify: `pnpm test:gates`; `pnpm gates`.
 - [ ] 5. Commit `build(scripts): per-crate clippy allow lists`.
 
+**As built (2026-11-26, `xcut-t9-build-lists`).**
+- Step 1: replaying every merge reachable from `home/sp4c-edit-breadth` whose two sides both changed `scripts/e2e.mjs` found the 7 conflicted merges (2026-11-08 to 2026-11-14: `1fb6c4927`, `6614de826`, `cf70f5939`, `09d6e70a9`, `618807b5a`, `a922802d6`, `780d0d38b`). All 25 hunks were in the scenario list: the `Usage` line (7 merges of 7), the `SCENARIOS` map (7), the scenario's `import` (5), its paragraph in the head comment (4) and its `names.includes` build line (2); none in a shared helper. The scenario bodies were already `scripts/e2e/<scenario>.mjs`; the list was not, so the split applies.
+- Scenarios: a module of `scripts/e2e/` with a line starting `export const SCENARIO = { order, builds?, deadlineFactor? }` is the scenario named after its file (`scripts/e2e/scenarios.mjs`, which never imports a helper). `order` (steps of 10) reproduces today's run order; two equal orders are `E2E_SCENARIO_ORDER`, a bad declaration `E2E_SCENARIO_FORM`. The `names.includes` builds became each scenario's `builds` (the five drawing scenarios share `FIXTURE_BUILDS`; a command runs once, after the shared builds); the claude scenario's doubled deadline is its `deadlineFactor: 2`. Each head-comment paragraph moved above its scenario's declaration. `scripts/e2e.mjs` names no scenario.
+- Clippy: the 74 entries went to eight `crates/<crate>/clippy-allow.json` (fin-node 47, fin-workers 19, fin-library 3, and one each in fin-media, fin-codecs, fin-audio, fin-speech, fin-graphics), paths relative to the crate, order kept. A path that leaves its crate (`../`, absolute, or `crates/…`) is `CLIPPY_ALLOW_WRONG_CRATE`; a `scripts/clippy-allow.json` is `CLIPPY_ALLOW_CENTRAL`; a list that is not an array is `CLIPPY_CONFIG`. The check scans only `crates/`, as before, and no Rust outside it allows the lint, so no list lives elsewhere. The crates' comments that cited the central file now cite their own list.
+
 ---
 
 ## Task 10: `fin-node` barrel (#230)
