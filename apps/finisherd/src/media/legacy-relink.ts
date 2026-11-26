@@ -1,6 +1,7 @@
 // Converting `legacy` assets (arch D40, plan arch-schema9 Task 15). A layout-2 project made at
 // schema 8 opens writable with each asset's schema-8 path upcast to a `legacy` location and its
-// `fp1` fingerprint (Task 8 point 8). At open (every live branch of a writable project) and from
+// `fp1` fingerprint (Task 8 point 8). At open (every live branch of a writable project: never a
+// merged or archived one, whose record would make it active again, #639) and from
 // `fin asset relink <id>` (`asset.relink`), each `legacy` asset whose file is where schema 8
 // found it, unchanged (its `fp1` still matches), is re-rooted:
 //
@@ -107,14 +108,15 @@ export class LegacyRelink {
     this.#log = deps.log ?? (() => undefined);
   }
 
-  /** At open: every live branch of a writable project (module docs). Never fails: refusals are logged. */
+  /** At open: every active branch of a writable project (module docs). Never fails: refusals are logged. */
   async atOpen(projectId: string): Promise<void> {
     try {
       const status = await run(this.#deps.registry.status(projectId));
       if (status.readOnly != null) return;
       const held = catchingUp(status);
       const { branches } = await run(this.#deps.registry.branches(projectId, false));
-      for (const b of branches) if (b.state !== "archived" && !held.has(b.id)) await this.branch(projectId, b.id);
+      // Live branches only: a merged one stays merged (#639), an archived one as it is.
+      for (const b of branches) if (b.state === "active" && !held.has(b.id)) await this.branch(projectId, b.id);
     } catch (e) {
       this.#log(`media: legacy assets of a project were not converted: ${e instanceof Error ? e.message : String(e)}`);
     }

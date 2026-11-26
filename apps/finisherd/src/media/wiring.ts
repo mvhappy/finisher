@@ -231,7 +231,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     await legacyRelink.atOpen(id);
     const projects = registry as Pick<ProjectRegistryShape, "branches">;
     const branches = await Effect.runPromise(Effect.orElseSucceed(projects.branches(id, false), () => ({ branches: [] })));
-    for (const b of branches.branches) if (b.state !== "archived") await hashFill.used(id, b.id);
+    for (const b of branches.branches) if (b.state === "active") await hashFill.used(id, b.id);
   };
   /**
    * One file work run per project at a time (#762): a call while one runs joins it. An open that

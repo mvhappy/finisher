@@ -12,6 +12,9 @@
 //   branch catching up on a seed rebuild (#578: `SEED_DIFFERS` `details.readOnly`, refused
 //   `CATCHING_UP`): its job's hash is marked only, and the store's `rebuilt` event runs the open's
 //   fill again (`wiring.ts`), which records it from the mark (#762).
+//   Nor does the fill write on a merged or archived branch (#639): a record there would make a
+//   merged branch active again, and its merge would only find it already present. Only an explicit
+//   `hashNow` on that branch records it (a deliberate edit, as any other).
 // - **One read per file** (review B1): one job per project, asset and record fingerprint, whichever
 //   branches ask; each branch that asked while it ran gets its own commit when it ends (they
 //   merge clean: fin-core skips a copied `asset.hash` whose result the target has). A file this
@@ -94,7 +97,7 @@ export interface HashLibrary {
 }
 
 export interface HashFillDeps {
-  readonly registry: Pick<ProjectRegistryShape, "snapshot" | "commit" | "dirOf" | "status"> & { readonly rootsOf?: ((projectId: string) => Roots | undefined) | undefined };
+  readonly registry: Pick<ProjectRegistryShape, "snapshot" | "commit" | "dirOf" | "status" | "branches"> & { readonly rootsOf?: ((projectId: string) => Roots | undefined) | undefined };
   /** Submits and waits for the job (the engine's); absent: nothing is hashed in the background. */
   readonly engine?: Pick<JobEngine, "submit" | "wait">;
   readonly marks?: HashMarkStore;
@@ -120,7 +123,7 @@ export interface HashNowOptions {
 /** One branch's outcome of a read hash (the job's result's `settled`). */
 export type Settled =
   | { readonly contentHash: string; readonly rev?: number; readonly txId?: string }
-  | { readonly skipped: "changed" | "moved" | "readOnly" }
+  | { readonly skipped: "changed" | "moved" | "readOnly" | "inactive" }
   | { readonly error: FinErrorData };
 
 interface AssetJson {
@@ -136,10 +139,11 @@ interface Snap {
   readonly project: { readonly schemaVersion?: number; readonly assets?: Record<string, AssetJson> };
 }
 
-/** A job in flight for one project, asset and fingerprint: its id once submitted, and every branch that asked. */
+/** A job in flight for one project, asset and fingerprint: its id once submitted, every branch that asked, and those that asked by `hashNow`. */
 interface InFlight {
   readonly started: Promise<FillResult>;
   readonly branches: Set<string>;
+  readonly explicit: Set<string>;
   id?: string;
 }
 
@@ -214,7 +218,7 @@ export class HashFill {
    */
   async used(projectId: string, branch: string, assets?: ReadonlyArray<string>, missingOnly = false): Promise<void> {
     try {
-      if (await this.#readOnly(projectId, branch)) return;
+      if ((await this.#readOnly(projectId, branch)) || !(await this.#active(projectId, branch))) return;
       const snap = await this.#snapshot(projectId, branch);
       const all = snap.project.assets ?? {};
       for (const id of assets ?? Object.keys(all)) {
@@ -267,8 +271,8 @@ export class HashFill {
       if (file === undefined) return yield* Effect.fail(missing);
       // Already read whole at this stat (another branch's job): recorded now, nothing is read.
       const known = self.#known(projectId, asset, a.fingerprint ?? "", file);
-      if (known !== undefined) return yield* answerOf(asset, yield* attempt(() => self.#record(projectId, branch, asset, a.fingerprint ?? "", known, file)));
-      const r = yield* attempt(() => self.#fill(projectId, branch, asset, a, path, file));
+      if (known !== undefined) return yield* answerOf(asset, yield* attempt(() => self.#record(projectId, branch, asset, a.fingerprint ?? "", known, file, true)));
+      const r = yield* attempt(() => self.#fill(projectId, branch, asset, a, path, file, undefined, true));
       if (r === "missing") return yield* Effect.fail(missing);
       if (r === "changed") return yield* Effect.fail(changedError(asset));
       if (r === "noEngine" || self.#deps.engine === undefined) return yield* Effect.fail(finError("SERVER_UNAVAILABLE", "this server runs no media jobs", {}, "start finisherd with its job engine"));
@@ -306,10 +310,11 @@ export class HashFill {
       const { projectId, asset, fingerprint } = host;
       const f = this.#inflight.get(keyOf(projectId, asset, fingerprint));
       const branches = new Set([host.branch, ...(f?.id === job ? f.branches : [])]);
+      const explicit = f?.id === job ? f.explicit : new Set<string>();
       this.#marks.put(projectId, asset, { ...host.file, fingerprint, contentHash: hash });
       const out: Record<string, Settled> = {};
       for (const b of branches) {
-        out[b] = await this.#record(projectId, b, asset, fingerprint, hash, host.file).catch((e: unknown) => {
+        out[b] = await this.#record(projectId, b, asset, fingerprint, hash, host.file, explicit.has(b)).catch((e: unknown) => {
           const err = toFinError(e);
           this.#log(`media: the hash of asset ${asset} was not recorded on ${b}: ${err.code} ${err.message}`);
           return { error: dataOf(err) };
@@ -323,21 +328,23 @@ export class HashFill {
    * Records `hash`, the whole hash of the file the record's `fingerprint` names (stat `file`),
    * on `branch`: `asset.hash` for a record without one; for a sampled fingerprint whose recorded
    * hash is another, `asset.update` to the `blake3:` fingerprint (module docs); nothing for a
-   * `blake3:` fingerprint the bytes no longer have, a record that moved on, or a read-only project.
+   * `blake3:` fingerprint the bytes no longer have, a record that moved on, a read-only project,
+   * or (unless `explicit`: asked by `hashNow`) a merged or archived branch (#639).
    */
-  async #record(projectId: string, branch: string, asset: string, fingerprint: string, hash: string, file: FileStat): Promise<Settled> {
+  async #record(projectId: string, branch: string, asset: string, fingerprint: string, hash: string, file: FileStat, explicit = false): Promise<Settled> {
     // On the head it was decided at: a head that moved meanwhile is read again.
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.#recordOnce(projectId, branch, asset, fingerprint, hash, file);
+        return await this.#recordOnce(projectId, branch, asset, fingerprint, hash, file, explicit);
       } catch (e) {
         if (attempt >= 2 || !headMoved(toFinError(e))) throw e;
       }
     }
   }
 
-  async #recordOnce(projectId: string, branch: string, asset: string, fingerprint: string, hash: string, file: FileStat): Promise<Settled> {
+  async #recordOnce(projectId: string, branch: string, asset: string, fingerprint: string, hash: string, file: FileStat, explicit: boolean): Promise<Settled> {
     if (await this.#readOnly(projectId, branch)) return { skipped: "readOnly" };
+    if (!explicit && !(await this.#active(projectId, branch))) return { skipped: "inactive" };
     const snap = await this.#snapshot(projectId, branch);
     const a = snap.project.assets?.[asset];
     if (a === undefined || a.fingerprint !== fingerprint) return { skipped: "moved" };
@@ -365,6 +372,12 @@ export class HashFill {
   async #readOnly(projectId: string, branch: string): Promise<boolean> {
     const status = await Effect.runPromise(this.#deps.registry.status(projectId));
     return status.readOnly != null || catchingUp(status).has(branch);
+  }
+
+  /** Whether `branch` is active: neither merged nor archived (#639). An unknown branch is not. */
+  async #active(projectId: string, branch: string): Promise<boolean> {
+    const { branches } = await Effect.runPromise(this.#deps.registry.branches(projectId, true));
+    return branches.some((b) => b.id === branch && b.state === "active");
   }
 
   /** The hash this server read of the file `fingerprint` names, when its stat is still `file`'s. */
@@ -406,15 +419,16 @@ export class HashFill {
    * is another file: one per project, asset and fingerprint, joined by every branch that asks
    * while it is in flight.
    */
-  async #fill(projectId: string, branch: string, id: string, a: AssetJson, path: string, file: FileStat, prior?: string): Promise<FillResult> {
+  async #fill(projectId: string, branch: string, id: string, a: AssetJson, path: string, file: FileStat, prior?: string, explicit = false): Promise<FillResult> {
     const fingerprint = a.fingerprint ?? "";
     const key = keyOf(projectId, id, fingerprint);
     const running = this.#inflight.get(key);
     if (running !== undefined) {
       running.branches.add(branch);
+      if (explicit) running.explicit.add(branch);
       return running.started;
     }
-    const f: InFlight = { started: this.#submit(projectId, branch, id, a, path, file, prior), branches: new Set([branch]) };
+    const f: InFlight = { started: this.#submit(projectId, branch, id, a, path, file, prior), branches: new Set([branch]), explicit: new Set(explicit ? [branch] : []) };
     this.#inflight.set(key, f);
     const r = await f.started.catch((e: unknown) => {
       this.#inflight.delete(key);
@@ -470,5 +484,8 @@ function answerOf(asset: string, s: Settled): Effect.Effect<{ readonly asset: st
       return Effect.fail(finError("PROJECT_READ_ONLY", "the project is read-only: its assets are not hashed", { asset }, "open a writable copy of the project"));
     case "moved":
       return Effect.fail(finError("ASSET_CHANGED", `asset ${asset} was changed while its file was read`, { asset, reason: "record" }, `run fin asset hash ${asset} again`));
+    case "inactive":
+      // Never for a branch `hashNow` asked on (recorded there): a job another branch started.
+      return Effect.fail(finError("INVALID_REQUEST", `the hash of asset ${asset} is not recorded on a merged or archived branch`, { asset, reason: "branchInactive" }, `run fin asset hash ${asset} on an active branch`));
   }
 }

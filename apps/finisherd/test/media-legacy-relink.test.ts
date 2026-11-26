@@ -62,7 +62,7 @@ async function setup(readOnly = false) {
   const commits: Array<{ author: string; branch: string; ops: Array<Record<string, unknown>> }> = [];
   let rev = 4;
   /** Branches the store answers CATCHING_UP for (status `SEED_DIFFERS` `details.readOnly`, #578). */
-  const state: { catchingUp?: string[] | undefined } = {};
+  const state: { catchingUp?: string[] | undefined; mainState?: string | undefined } = {};
   /** Each runs once, before the next snapshot or commit: another writer's edit landing then. */
   const hooks: { beforeSnapshot?: (() => void) | undefined; beforeCommit?: (() => void) | undefined } = {};
   const apply = (ops: Array<Record<string, unknown>>) => {
@@ -96,7 +96,7 @@ async function setup(readOnly = false) {
         ...(readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
         warnings: state.catchingUp === undefined ? [] : [{ code: "SEED_DIFFERS", message: "", details: { readOnly: state.catchingUp } }],
       }),
-    branches: () => Effect.succeed({ branches: [{ id: "main", state: "active" }] }),
+    branches: () => Effect.succeed({ branches: [{ id: "main", state: state.mainState ?? "active" }] }),
   } as never;
   const locate = async (_p: string, path: string) =>
     // The host's separator: on Windows the paths carry `\` (#707).
@@ -143,6 +143,19 @@ describe("legacy assets (Task 15)", () => {
     state.catchingUp = undefined;
     await relink.atOpen("p");
     expect(commits.map((c) => c.ops[0]!.id)).toEqual(["a1", "a2"]);
+  });
+
+  test("a merged or archived branch is never converted at open (#639): its conversion would make it active again", async () => {
+    for (const mainState of ["merged", "archived"]) {
+      const { relink, commits, assets, state } = await setup();
+      state.mainState = mainState;
+      await relink.atOpen("p");
+      expect(commits).toHaveLength(0);
+      expect(assets.a1!.location.root.kind).toBe("legacy");
+      state.mainState = "active";
+      await relink.atOpen("p");
+      expect(commits.map((c) => c.ops[0]!.id)).toEqual(["a1", "a2"]);
+    }
   });
 
   test("asset.relink converts one asset and says why it cannot", async () => {
