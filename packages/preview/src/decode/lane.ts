@@ -100,6 +100,8 @@ export class Lane {
   /** The last tick the owner used the lane in; a borrower's request in flight. */
   ownerTick: number | undefined;
   borrowing: Promise<FrameLike> | undefined;
+  /** Owner requests waiting for a borrower's to end: a borrow yields to them. */
+  ownerWaiting = 0;
   readonly #deps: LaneDeps;
   /** Bumped by each reset of the decoder (and by `shut`): older decodes see it changed. */
   #gen = 0;
@@ -108,6 +110,7 @@ export class Lane {
   readonly #waiters = new Map<number, Waiter[]>();
   /** Frames handed out that outlived the ring, with how many readers still hold each. */
   readonly #orphans = new Map<FrameLike, number>();
+  #removed = false;
   /** The last sample queued since the last configure; the highest index output. */
   #queuedTo = -1;
   #outputTo = -1;
@@ -141,6 +144,7 @@ export class Lane {
    * `attached` is served only what the lane reaches without a reset, else `Stalled`.
    */
   async frame(index: number, latency: boolean, mode: "owner" | "attached" | "borrow"): Promise<FrameLike> {
+    if (this.#removed) throw new Superseded("the lane was removed");
     const owner = mode !== "attached";
     const req = owner ? ++this.#req : this.#req;
     if (owner) this.ring.setPlayhead(index);
@@ -176,7 +180,8 @@ export class Lane {
       this.ring.unpin(index);
       return;
     }
-    const n = this.#orphans.get(frame) ?? 1;
+    const n = this.#orphans.get(frame);
+    if (n === undefined) return; // given back already (closed by its last holder)
     if (n > 1) this.#orphans.set(frame, n - 1);
     else {
       this.#orphans.delete(frame);
@@ -192,6 +197,16 @@ export class Lane {
     this.#rejectWaiters(new Superseded("closed"));
     this.#closeDecoder();
     for (const { frame, pins } of this.ring.clear()) this.#orphans.set(frame, (this.#orphans.get(frame) ?? 0) + pins);
+  }
+
+  /** `shut` for good: the pool forgot the lane, and no request opens a decoder on it again. */
+  retire(): void {
+    this.#removed = true;
+    this.shut();
+  }
+
+  get removed(): boolean {
+    return this.#removed;
   }
 
   /** `shut`, and every frame handed out closed too (the pool closing). */
@@ -216,7 +231,7 @@ export class Lane {
     const end = Math.min(index + AHEAD, Math.max(index, planned), fetcher.samples - 1);
     const samples = await fetcher.samplesFor(key, end, this.#deps.signal);
     // A newer request (any path), a lane shut or removed meanwhile, or a closed pool: this seek gives way, the decoder untouched.
-    if (req !== this.#req || gen !== this.#gen || this.entry !== entry || this.#deps.signal.aborted) throw new Superseded("a newer request");
+    if (req !== this.#req || gen !== this.#gen || this.#removed || this.entry !== entry || this.#deps.signal.aborted) throw new Superseded("a newer request");
     this.#gen++;
     this.#rejectWaiters(new Superseded("a newer seek"));
     const decoder = this.#decoder();
@@ -318,6 +333,7 @@ export class Lane {
   }
 
   #decoder(): DecoderLike {
+    if (this.#removed) throw new Superseded("the lane was removed");
     if (this.decoder !== undefined && this.decoder.state !== "closed") return this.decoder;
     const decoder: DecoderLike = this.#deps.createDecoder({
       output: (frame) => {

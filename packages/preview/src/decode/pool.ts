@@ -127,6 +127,8 @@ interface Reader {
   /** When the reader last got a fresh frame. */
   lastFresh: number | undefined;
   idle: ReturnType<typeof setTimeout> | undefined;
+  /** Its requests in flight (the idle forgetting waits for none). */
+  inFlight: number;
 }
 
 const defaultDecoder = (init: DecoderInit): DecoderLike => new VideoDecoder(init as VideoDecoderInit) as unknown as DecoderLike;
@@ -168,15 +170,20 @@ export class DecoderPool {
     if (this.#closed) throw finError("INVALID_REQUEST", "the decoder pool is closed");
     const r = this.#reader(asset, opts.reader);
     if (r.idle !== undefined) clearTimeout(r.idle);
+    r.idle = undefined;
+    r.inFlight++;
     try {
       const a = await this.#seek(r, asset, t, opts);
       if (!a.stale) r.lastFresh = this.#now();
       return a;
     } finally {
-      // A reader with no lane of its own (only ever shared or refused) is forgotten once idle.
-      if (!this.#closed && this.#readers.get(r.key) === r) {
+      r.inFlight--;
+      // A reader with no lane of its own (only ever shared or refused) is forgotten 5 s after its last request ends.
+      if (r.inFlight === 0 && !this.#closed && this.#readers.get(r.key) === r) {
+        if (r.idle !== undefined) clearTimeout(r.idle);
         r.idle = setTimeout(() => {
-          if (this.#readers.get(r.key) === r && r.own.size === 0) this.release(r.key);
+          r.idle = undefined;
+          if (this.#readers.get(r.key) === r && r.inFlight === 0 && r.own.size === 0) this.release(r.key);
         }, this.#idleMs);
       }
     }
@@ -196,9 +203,18 @@ export class DecoderPool {
       const slot = this.#slot(r, entry, index, opts.tick);
       if (slot === undefined) return this.#stale(r, "stalled");
       const { lane, owner } = slot;
-      // An owner waits for a borrower's request in flight: neither cancels the other's.
-      while (owner && lane.borrowing !== undefined) await lane.borrowing.catch(() => undefined);
+      // An owner waits for a borrower's request in flight: neither cancels the other's (and no new borrow overtakes it).
+      if (owner && lane.borrowing !== undefined) {
+        lane.ownerWaiting++;
+        try {
+          while (lane.borrowing !== undefined) await lane.borrowing.catch(() => undefined);
+        } finally {
+          lane.ownerWaiting--;
+        }
+      }
       if (this.#closed || seq !== r.seq || this.#readers.get(r.key) !== r) return this.#stale(r, "superseded");
+      // Its lane went meanwhile (evicted): ask for a lane again.
+      if (!this.#lanes.has(lane)) continue;
       lane.busy++;
       lane.lastUse = ++this.#uses;
       if (opts.tick !== undefined) {
@@ -253,8 +269,10 @@ export class DecoderPool {
     try {
       return await lane.frame(index, latency, "attached");
     } catch (e) {
-      if (!(e instanceof Stalled) || lane.busy !== 1 || (tick !== undefined && lane.ownerTick === tick)) throw e;
+      if (!(e instanceof Stalled) || lane.busy !== 1 || lane.ownerWaiting > 0 || (tick !== undefined && lane.ownerTick === tick)) throw e;
     }
+    // The lane may have gone while the attached request settled (its owner released, it evicted).
+    if (!this.#lanes.has(lane)) throw new Superseded("the lane was removed");
     const p = lane.frame(index, latency, "borrow");
     lane.borrowing = p;
     try {
@@ -307,7 +325,7 @@ export class DecoderPool {
       this.release(key); // the id now reads another asset: start over
       r = undefined;
     }
-    if (r === undefined) this.#readers.set(key, (r = { key, asset, own: new Map(), shared: new Map(), seq: 0, last: undefined, good: undefined, stalledSince: undefined, lastFresh: undefined, idle: undefined }));
+    if (r === undefined) this.#readers.set(key, (r = { key, asset, own: new Map(), shared: new Map(), seq: 0, last: undefined, good: undefined, stalledSince: undefined, lastFresh: undefined, idle: undefined, inFlight: 0 }));
     return r;
   }
 
@@ -377,7 +395,7 @@ export class DecoderPool {
 
   /** Closes a lane and forgets it; its owner and attached readers lose it. */
   #remove(lane: Lane): void {
-    lane.shut(); // frames handed out stay valid, counted, until their readers give them back
+    lane.retire(); // frames handed out stay valid, counted, until their readers give them back
     this.#lanes.delete(lane);
     const owner = this.#readers.get(lane.owner);
     if (owner?.own.get(lane.tier) === lane) owner.own.delete(lane.tier);

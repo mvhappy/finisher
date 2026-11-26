@@ -422,12 +422,15 @@ describe("DecoderPool", () => {
 
   it("capped_reader_borrows_once_the_owner_is_idle_this_tick", async () => {
     const { pool } = setup();
-    for (const [k, f] of [0, 20, 40, 60].entries()) await pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 });
+    const firsts = [];
+    for (const [k, f] of [0, 20, 40, 60].entries()) firsts.push(await pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 }));
     // Far from every lane, in the owners' tick: stalled, no frame yet.
     expect(await pool.seek("a1", T(110), { reader: "r4", tick: 1 })).toMatchObject({ frame: null, stale: true, reason: "stalled" });
     // Next tick, before the owners: it borrows the nearest lane (r3's) with one reset.
     expect(await pool.seek("a1", T(110), { reader: "r4", tick: 2 })).toMatchObject({ stale: false, index: 110 });
     expect(log.filter((l) => l.endsWith(":reset"))).toHaveLength(1);
+    // The owner's shown frame stayed pinned through the reset.
+    expect((firsts[3]!.frame as FakeFrame).closed).toBe(false);
     // The owner takes it back the same way; its last good frame survived the borrow.
     const owner = await pool.seek("a1", T(61), { reader: "r3", tick: 2 });
     expect(owner).toMatchObject({ stale: false, index: 61 });
@@ -678,6 +681,125 @@ describe("DecoderPool", () => {
     expect(unavailable.at(-1)).toMatchObject({ details: { asset: "a1", tier: "1080", state: "failed" } });
     await pool.seek("a1", T(1));
     expect(rpc.proxyCalls.filter((c) => c.tier === "1080").length).toBe(2);
+    pool.close();
+  });
+
+  it("a borrow on a lane removed meanwhile opens no decoder (any microtask delay)", async () => {
+    for (let delay = 0; delay <= 12; delay++) {
+      resetFakes();
+      const { pool } = setup();
+      for (const [k, f] of [0, 20, 40, 60].entries()) await pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 });
+      expect((await pool.seek("a1", T(110), { reader: "r4", tick: 1 })).reason).toBe("stalled");
+      const p = pool.seek("a1", T(110), { reader: "r4", tick: 2 });
+      for (let i = 0; i < delay; i++) await Promise.resolve();
+      pool.release("r3");
+      await p;
+      await settle();
+      await pool.seek("a1", T(111), { reader: "r4", tick: 3 });
+      expect(pool.report().decoders, `delay ${delay}`).toBe(FakeDecoder.all.filter((d) => d.state !== "closed").length);
+      pool.close();
+      expect(FakeDecoder.all.filter((d) => d.state !== "closed").map((d) => d.n), `delay ${delay}`).toEqual([]);
+      expect(FakeFrame.all.filter((f) => !f.closed), `delay ${delay}`).toEqual([]);
+    }
+  });
+
+  it("overlapping seeks of a shared-only reader never forget it mid-use", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool } = setup();
+    for (const [k, f] of [0, 20, 40, 80].entries()) await pool.seek("a1", T(f), { reader: `r${k}` });
+    FakeDecoder.hold = true;
+    const p1 = pool.seek("a1", T(88), { reader: "r4" }); // shares r3's lane; queued, held
+    await settle();
+    expect(await pool.seek("a1", T(82), { reader: "r4" })).toMatchObject({ stale: false, index: 82 }); // ends first
+    vi.advanceTimersByTime(3_000);
+    const d = FakeDecoder.all[3]!;
+    d.release();
+    expect((await p1).index).toBe(82); // superseded by the newer one: the last good frame
+    vi.advanceTimersByTime(1_000);
+    const p3 = pool.seek("a1", T(89), { reader: "r4" }); // in flight past 5 s after the first end
+    await settle();
+    vi.advanceTimersByTime(2_000);
+    d.release();
+    expect(await p3).toMatchObject({ stale: false, index: 89 });
+    pool.close();
+  });
+
+  it("a stall-only reader is forgotten 5 s after its last request", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool, events } = setup();
+    for (let k = 1; k <= 8; k++) await pool.seek(`a${k}`, T(1), { tick: 1 });
+    const stalls = () => events.filter((e) => e.type === "notice" && e.notice.code === "PREVIEW_STALLED").length;
+    expect((await pool.seek("a9", T(1), { tick: 1 })).reason).toBe("stalled");
+    expect((await pool.seek("a9", T(2), { tick: 1 })).reason).toBe("stalled");
+    expect(stalls()).toBe(1); // one episode
+    vi.advanceTimersByTime(4_000);
+    for (let k = 1; k <= 8; k++) await pool.seek(`a${k}`, T(2), { tick: 2 }); // the 8 lanes stay in use
+    vi.advanceTimersByTime(1_000);
+    // Forgotten: its next request is a new reader, a new episode.
+    expect((await pool.seek("a9", T(3), { tick: 2 })).reason).toBe("stalled");
+    expect(stalls()).toBe(2);
+    pool.close();
+  });
+
+  it("an owner waiting on a borrower's request in flight goes after it; neither is cancelled", async () => {
+    const { pool, caps } = setup();
+    for (const [k, f] of [0, 20, 40, 60].entries()) await pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 });
+    let open!: () => void;
+    caps.gate = () => new Promise<void>((r) => (open = r));
+    const borrower = pool.seek("a1", T(110), { reader: "r4", tick: 2 }); // borrows r3's lane; its fetch held
+    await settle();
+    let ownerDone = false;
+    const owner = pool.seek("a1", T(100), { reader: "r3", tick: 2 }).then((a) => ((ownerDone = true), a));
+    await settle();
+    expect(ownerDone).toBe(false);
+    caps.gate = undefined;
+    open();
+    expect(await borrower).toMatchObject({ stale: false, index: 110 });
+    expect(await owner).toMatchObject({ stale: false, index: 100 });
+    pool.close();
+  });
+
+  it("an omitted tick does not erase the owner's use of the lane this tick", async () => {
+    const { pool } = setup();
+    for (const [k, f] of [0, 20, 40, 60].entries()) await pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 });
+    await pool.seek("a1", T(61), { reader: "r3", tick: 2 });
+    await pool.seek("a1", T(62), { reader: "r3" }); // no tick
+    // The owner used the lane in tick 2: no borrow in tick 2.
+    expect(await pool.seek("a1", T(110), { reader: "r4", tick: 2 })).toMatchObject({ stale: true, reason: "stalled" });
+    pool.close();
+  });
+
+  it("PREVIEW_STALLED reports how long the reader went without a fresh frame", async () => {
+    const { pool, events, clock } = setup();
+    for (const r of ["p", "q", "r", "x"]) await pool.seek("a1", T(r === "x" ? 90 : 10 * r.charCodeAt(0) - 1110), { reader: r, tick: 1 });
+    for (let k = 2; k <= 5; k++) await pool.seek(`a${k}`, T(1), { tick: 1 });
+    clock.t += 250;
+    for (const r of ["p", "q", "r"]) await pool.seek("a1", T(5), { reader: r, tick: 2 });
+    for (let k = 2; k <= 5; k++) await pool.seek(`a${k}`, T(2), { tick: 2 });
+    expect((await pool.seek("a6", T(1), { tick: 2 })).stale).toBe(false); // x's lane, idle this tick, closes
+    await pool.seek("a1", T(91), { reader: "x", tick: 2 }); // over the pool's cap: shares
+    const n = events.flatMap((e) => (e.type === "notice" && e.notice.code === "PREVIEW_STALLED" ? [e.notice] : []));
+    expect(n).toMatchObject([{ details: { reason: "decoders", millis: 250 } }]);
+    pool.close();
+  });
+
+  it("only the owner or a borrower makes the after-flush jump", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool } = setup();
+    FakeDecoder.holdBack = 8; // every target is flushed out
+    const drive = async <A>(p: Promise<A>): Promise<A> => {
+      let done = false;
+      void p.then(() => (done = true), () => (done = true));
+      for (let i = 0; i < 20 && !done; i++) {
+        await settle();
+        vi.advanceTimersByTime(500);
+      }
+      return p;
+    };
+    for (const [k, f] of [0, 4, 8, 26].entries()) expect((await drive(pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 }))).stale).toBe(false);
+    // r3's lane is flushed (queued to 32); 50 is in a later GOP. A sharer may not jump the owner's lane there.
+    expect(await drive(pool.seek("a1", T(50), { reader: "r4", tick: 1 }))).toMatchObject({ stale: true, reason: "stalled" });
+    expect(log.filter((l) => l.startsWith("d3:decode 45"))).toEqual([]);
     pool.close();
   });
 });
