@@ -16,4 +16,5 @@ Arch D55 Task 6 (plan `docs/superpowers/plans/2026-11-23-arch-store-seam.md`): t
 - none
 
 ## Last verification
-- see commit message of the head commit
+- 2026-11-26: cargo test -p fin-store (1268 passed, 0 failed); clippy fin-store +
+  fin-store-xhost -D warnings clean; pnpm gates 57/57. Task 6 done; review pending.
