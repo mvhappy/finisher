@@ -1589,12 +1589,14 @@ export interface ManifestTooLarge {
 }
 /**
  * One violation of a validation report (`fin-plugin-api::Invalid`), carried in `errors` or
- * `problems`: its code, message and that code's details.
+ * `problems`: its code, message and that code's details; `class` is the server's wire stamp
+ * (#323 Task 3b), which reaches nested errors.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ManifestProblem".
  */
 export interface ManifestProblem {
+  class?: string | null;
   code: string;
   details: unknown;
   message: string;
@@ -2111,12 +2113,13 @@ export interface PluginTxInvalid {
 }
 /**
  * One of fin-core's refusals of a plugin's transaction: an error, `{code, message, details,
- * fix?}`.
+ * fix?, class?}` (`class`: the server's wire stamp, #323 Task 3b, which reaches nested errors).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "TxProblem".
  */
 export interface TxProblem {
+  class?: string | null;
   code: string;
   details?: unknown;
   fix?: string | null;
@@ -2534,6 +2537,7 @@ export const LoginPathUnreadSchema = Schema.Struct({
 });
 export const loginPathUnreadMatches: Same<typeof LoginPathUnreadSchema.Type, LoginPathUnread> = true;
 export const ManifestProblemSchema = Schema.Struct({
+  class: Schema.optionalKey(Schema.NullOr(Schema.String)),
   code: Schema.String,
   details: Schema.Unknown,
   message: Schema.String,
@@ -2768,6 +2772,7 @@ export const PluginRuntimeUnavailableSchema = Schema.Struct({
 });
 export const pluginRuntimeUnavailableMatches: Same<typeof PluginRuntimeUnavailableSchema.Type, PluginRuntimeUnavailable> = true;
 export const TxProblemSchema = Schema.Struct({
+  class: Schema.optionalKey(Schema.NullOr(Schema.String)),
   code: Schema.String,
   details: Schema.optionalKey(Schema.Unknown),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),

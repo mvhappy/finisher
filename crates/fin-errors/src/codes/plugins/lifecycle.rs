@@ -124,7 +124,7 @@ pub struct PluginTxInvalid {
 }
 
 /// One of fin-core's refusals of a plugin's transaction: an error, `{code, message, details,
-/// fix?}`.
+/// fix?, class?}` (`class`: the server's wire stamp, #323 Task 3b, which reaches nested errors).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TxProblem {
@@ -134,6 +134,8 @@ pub struct TxProblem {
     pub details: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 impl Details for PluginTxInvalid {

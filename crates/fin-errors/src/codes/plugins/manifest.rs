@@ -16,13 +16,16 @@ use serde_json::Value;
 use crate::Details;
 
 /// One violation of a validation report (`fin-plugin-api::Invalid`), carried in `errors` or
-/// `problems`: its code, message and that code's details.
+/// `problems`: its code, message and that code's details; `class` is the server's wire stamp
+/// (#323 Task 3b), which reaches nested errors.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestProblem {
     pub code: String,
     pub message: String,
     pub details: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// `PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON

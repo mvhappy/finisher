@@ -382,8 +382,14 @@
     },
     "ManifestProblem": {
       "additionalProperties": false,
-      "description": "One violation of a validation report (`fin-plugin-api::Invalid`), carried in `errors` or\n`problems`: its code, message and that code's details.",
+      "description": "One violation of a validation report (`fin-plugin-api::Invalid`), carried in `errors` or\n`problems`: its code, message and that code's details; `class` is the server's wire stamp\n(#323 Task 3b), which reaches nested errors.",
       "properties": {
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "code": {
           "type": "string"
         },
@@ -2066,8 +2072,14 @@
     },
     "TxProblem": {
       "additionalProperties": false,
-      "description": "One of fin-core's refusals of a plugin's transaction: an error, `{code, message, details,\nfix?}`.",
+      "description": "One of fin-core's refusals of a plugin's transaction: an error, `{code, message, details,\nfix?, class?}` (`class`: the server's wire stamp, #323 Task 3b, which reaches nested errors).",
       "properties": {
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "code": {
           "type": "string"
         },
