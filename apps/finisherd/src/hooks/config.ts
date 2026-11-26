@@ -120,6 +120,12 @@ export interface ConfiguredHook {
   readonly unreadable?: true;
   /** The synthetic hook of a trusted project whose hooks were not read in time (#781): it blocks. */
   readonly late?: true;
+  /**
+   * A stand-in that binds a person's `PreCommand` too (`engine.ts`): a `project.late` whose
+   * project, as last resolved at the same trusted hash, had a `principals: "all"` hook for the
+   * event (`event-index.ts`). Otherwise a stand-in binds commands of agents only, as rules do.
+   */
+  readonly persons?: true;
   /** A plugin handler's plugin id (`id` is then its handler), its timeout and its `onTimeout`. */
   readonly plugin?: string;
   readonly timeoutS?: number;
@@ -542,9 +548,8 @@ export class HookConfig {
     };
   }
 
-  /** `start` (a session's start, a spawn, a saved prompt's run) with `warnings(projectId)` added to its warnings. */
   /**
-   * `start` with the project's hooks warnings added (`warnings`), the project read in the path
+   * `start` (a session's start, a spawn, a saved prompt's run) with the project's hooks warnings added (`warnings`), the project read in the path
    * worker (#781 review): never on the event loop; not read in time, a warning says so (the start stands).
    */
   withWarnings<A extends { readonly warnings: readonly AgentWarning[] }, E>(projectId: string, start: Effect.Effect<A, E>): Effect.Effect<A, E> {
@@ -566,7 +571,7 @@ export class HookConfig {
         {
           code: "PROJECT_HOOKS_UNTRUSTED",
           message: `the project's ${HOOKS_FILE} could not be read in time: its hooks were not checked (while they are trusted, its blocking events are refused until it answers)`,
-          details: { projectId, reason: "late" },
+          details: { projectId, status: this.#d.trustOf(projectId)?.hooksHash === undefined ? "untrusted" : "trusted", reason: "late" },
           fix: "the project's folder did not answer (a network share or a mount that stopped responding?): make it reachable again",
         },
       ];

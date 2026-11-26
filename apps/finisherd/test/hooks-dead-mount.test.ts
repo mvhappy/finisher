@@ -34,7 +34,7 @@ const at: HookAt = { projectId: P1, principal: AGENT, session: SESSION };
 /** A read's bound in these tests (ms). */
 const LATE_MS = 400;
 
-const hook = (id: string, event: HookEvent, args: readonly string[]) => ({ id, event, run: ["node", "fake-hook.mjs", ...args], file: "fake-hook.mjs" });
+const hook = (id: string, event: HookEvent, args: readonly string[], more: Record<string, unknown> = {}) => ({ id, event, run: ["node", "fake-hook.mjs", ...args], file: "fake-hook.mjs", ...more });
 const mark = (marker: string) => ["--write", marker];
 
 let tmp: string;
@@ -132,10 +132,12 @@ describe.skipIf(process.platform === "win32")("a trusted project's hooks on a de
     expect(await fire(f.engine, "PreCommand")).toEqual({ ran: 0, blocked: LATE_BLOCK });
     expect(performance.now() - t0).toBeLessThan(LATE_MS);
     expect(w.stuck).toBe(1);
-    // A person's command too, though the project's own hook is kept to agents (#781 review).
-    expect(await fire(f.engine, "PreCommand", { projectId: P1, principal: PERSON })).toEqual({ ran: 0, blocked: LATE_BLOCK });
+    // A person's command is not: the project's own hook binds agents only (and its file was never read here).
+    expect(await fire(f.engine, "PreCommand", { projectId: P1, principal: PERSON })).toEqual({ ran: 0 });
+    // A person's merge is.
+    expect(await fire(f.engine, "PreMerge", { projectId: P1, principal: PERSON })).toEqual({ ran: 0, blocked: LATE_BLOCK });
     // A session's start: the hooks warning says the project did not answer; the start stands.
-    expect(await hookWarnings(f)).toEqual([expect.objectContaining({ code: "PROJECT_HOOKS_UNTRUSTED", details: { projectId: P1, reason: "late" } })]);
+    expect(await hookWarnings(f)).toEqual([expect.objectContaining({ code: "PROJECT_HOOKS_UNTRUSTED", details: { projectId: P1, status: "trusted", reason: "late" } })]);
     // An observe event: the user layer's hook runs, the project's does not; said once.
     f.engine.observe("JobDone", at, {});
     await f.engine.settled();
@@ -164,7 +166,7 @@ describe.skipIf(process.platform === "win32")("the session start's hooks warning
     let ticks = 0;
     const tick = setInterval(() => ticks++, 10);
     cleanups.push(() => clearInterval(tick));
-    expect(await hookWarnings(f)).toEqual([expect.objectContaining({ code: "PROJECT_HOOKS_UNTRUSTED", details: { projectId: P1, reason: "late" } })]);
+    expect(await hookWarnings(f)).toEqual([expect.objectContaining({ code: "PROJECT_HOOKS_UNTRUSTED", details: { projectId: P1, status: "untrusted", reason: "late" } })]);
     expect(ticks).toBeGreaterThan(LATE_MS / 10 / 4);
   });
 });
@@ -188,6 +190,34 @@ describe("observe events of a slow project (#781 review)", () => {
     // In turn with the slow project, not behind its 256.
     const p1 = readFileSync(log, "utf8").split("\n").filter((l) => l.includes(`"${P1}"`)).length;
     expect(p1).toBeLessThan(10);
+  });
+});
+
+describe("a late project and a person's command (#781 review)", () => {
+  /** A project whose hooks are read live, then late from `late()` on. */
+  function lateLater(hooks: unknown[]) {
+    const real = new PathWorker();
+    cleanups.push(() => real.close());
+    let late = false;
+    const worker = { run: (...a: Parameters<PathWorker["run"]>) => (late ? Promise.resolve(LATE) : real.run(...a)) } as unknown as PathWorker;
+    return { f: fixture(worker, hooks, []), late: () => void (late = true) };
+  }
+
+  test("a principals: all PreCommand hook, last read at the same trusted hash: a person's command is refused late", { timeout: 30_000 }, async () => {
+    const { f, late } = lateLater([hook("guard", "PreCommand", ["--reply", "allow"], { principals: "all" })]);
+    expect(await fire(f.engine, "PreCommand", { projectId: P1, principal: PERSON })).toEqual({ ran: 1 });
+    late();
+    expect(await fire(f.engine, "PreCommand", { projectId: P1, principal: PERSON })).toEqual({ ran: 0, blocked: { ...LATE_BLOCK } });
+    expect(await fire(f.engine, "PreCommand")).toEqual({ ran: 0, blocked: LATE_BLOCK });
+  });
+
+  test("an agents-only PreCommand hook: a person's command passes, an agent's is refused, a person's merge is refused", { timeout: 30_000 }, async () => {
+    const { f, late } = lateLater([hook("guard", "PreCommand", ["--reply", "allow"])]);
+    expect(await fire(f.engine, "PreCommand")).toEqual({ ran: 1 });
+    late();
+    expect(await fire(f.engine, "PreCommand", { projectId: P1, principal: PERSON })).toEqual({ ran: 0 });
+    expect(await fire(f.engine, "PreCommand")).toEqual({ ran: 0, blocked: LATE_BLOCK });
+    expect(await fire(f.engine, "PreMerge", { projectId: P1, principal: PERSON })).toEqual({ ran: 0, blocked: LATE_BLOCK });
   });
 });
 

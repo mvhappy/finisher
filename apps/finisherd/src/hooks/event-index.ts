@@ -8,7 +8,10 @@
 //   comes from the path worker (`HookConfig.head`), so such a project's index is a promise; on a
 //   changed key the files its hooks name are read there too (`HookConfig.files`) before
 //   `resolve`. Not read in time, the project's hooks are its `project.late` hooks (they block its
-//   `blockingBefore` events), logged once until it answers again, and never kept.
+//   `blockingBefore` events), logged once until it answers again, and never kept. A `project.late`
+//   binds a person's command (`ConfiguredHook.persons`) only where the project, as last resolved
+//   at the same trusted hash, had a `principals: "all"` hook for that event; unknown (none resolved
+//   at that hash since the server started), agents only, as rules.
 // - **Not kept**: a file changed within `RACY_MS`, a trusted project file whose hooks do not apply
 //   as trusted (`projectChanged`), a late resolution, and plugin rows that changed during it.
 import type { HookEvent, HookLayer } from "@finisher/contracts";
@@ -45,6 +48,8 @@ export class EventIndexes {
   readonly unreadable = new Map<string, readonly HookLayer[]>();
   /** The projects whose hooks were late at their last resolution (said once until they answer). */
   readonly #late = new Set<string>();
+  /** Per project: the trusted hash it was last read at, and the events a `principals: "all"` hook of its file had then (module docs). */
+  readonly #forAll = new Map<string, { readonly trusted: string; readonly events: ReadonlySet<HookEvent> }>();
 
   constructor(d: EventIndexDeps) {
     this.#d = d;
@@ -95,7 +100,7 @@ export class EventIndexes {
     const key = parts.join("\0");
     const kept = this.#memo.get(slot);
     if (kept?.key === key && files?.late !== true) return kept.index;
-    const resolved = this.#d.config.resolve(projectId, files);
+    const resolved = this.#persons(projectId, parts[0] ?? "", this.#d.config.resolve(projectId, files));
     // The plugin rows changed between the key's digest and the resolution (a store folder went): not kept under that key (#192 review).
     const moved = (this.#d.plugins?.digest() ?? "") !== parts[2];
     this.#d.credentials?.retain(projectId, resolved.hooks);
@@ -115,6 +120,20 @@ export class EventIndexes {
       this.#memo.set(slot, { key, index });
     }
     return index;
+  }
+
+  /** Records the events a trusted project's own hooks bind persons on; late, marks the stand-ins of those events (module docs). */
+  #persons<R extends { readonly hooks: readonly ConfiguredHook[]; readonly late?: true }>(projectId: string | undefined, trusted: string, r: R): R {
+    if (projectId === undefined || trusted === "") return r;
+    if (r.late !== true) {
+      const events = new Set(r.hooks.filter((h) => h.layer === "project" && h.spec?.principals === "all").map((h) => h.event));
+      if (this.#forAll.size >= MEMO_MAX) this.#forAll.clear();
+      this.#forAll.set(projectId, { trusted, events });
+      return r;
+    }
+    const known = this.#forAll.get(projectId);
+    if (known?.trusted !== trusted || known.events.size === 0) return r;
+    return { ...r, hooks: r.hooks.map((h) => (h.late === true && known.events.has(h.event) ? { ...h, persons: true as const } : h)) };
   }
 
   /** Logs a project's late hooks once, until a resolution reads them again. */

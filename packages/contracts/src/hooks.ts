@@ -43,7 +43,7 @@ export const HOOK_LIMITS = {
   timeoutS: { default: 10, max: 60 },
   /** Hook processes at once per server. */
   processes: 8,
-  /** Observe-only events waiting per project (a server-scoped event: in the server's own queue; #781 review). */
+  /** Observe-only events waiting per project (a server-scoped event: in the server's own queue; #781 review); four times this in all. */
   queue: 256,
 } as const;
 
