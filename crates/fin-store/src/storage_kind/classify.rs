@@ -195,43 +195,7 @@ pub fn find_markers(
 /// The file-system type of the mount containing `path` in `/proc/self/mountinfo` text (the
 /// deepest mount point wins; `\040`-style escapes are decoded).
 pub fn mount_fstype(mountinfo: &str, path: &Path) -> Option<String> {
-    fn unescape(s: &str) -> String {
-        let (b, mut out, mut i) = (s.as_bytes(), Vec::new(), 0);
-        while i < b.len() {
-            let oct = (b[i] == b'\\' && i + 3 < b.len())
-                .then(|| std::str::from_utf8(&b[i + 1..i + 4]).ok())
-                .flatten()
-                .and_then(|o| u8::from_str_radix(o, 8).ok());
-            match oct {
-                Some(v) => {
-                    out.push(v);
-                    i += 4;
-                }
-                None => {
-                    out.push(b[i]);
-                    i += 1;
-                }
-            }
-        }
-        String::from_utf8_lossy(&out).into_owned()
-    }
-    let mut best: Option<(usize, String)> = None;
-    for line in mountinfo.lines() {
-        let mut f = line.split(' ');
-        let Some(mount_point) = f.nth(4) else {
-            continue;
-        };
-        let mut rest = f.skip_while(|x| *x != "-");
-        let Some(fstype) = rest.nth(1) else { continue };
-        let mp = PathBuf::from(unescape(mount_point));
-        if path_under(path, &mp, false) {
-            let depth = mp.components().count();
-            if best.as_ref().is_none_or(|(d, _)| depth >= *d) {
-                best = Some((depth, fstype.to_string()));
-            }
-        }
-    }
-    best.map(|(_, t)| t)
+    super::mount_of(mountinfo, path).map(|m| m.fstype)
 }
 
 /// `/mnt/<drive>/Users/<user>/...` (WSL): the Windows home folder rules apply.

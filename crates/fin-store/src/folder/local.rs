@@ -295,7 +295,7 @@ impl SegmentStore for LocalFolder {
             return missing_retry(up, StorageKind::Network, true, w);
         }
         let kind = storage_kind::detect(existing, None);
-        let slow = storage_kind::slow_dir_cache(kind);
+        let slow = storage_kind::dir_cache(existing, kind).refresh;
         missing_retry(up, kind, slow, crate::project_file::NETWORK_RETRY)
     }
 
@@ -335,7 +335,7 @@ fn root_and_above(root: &Path) -> (PathBuf, Option<PathBuf>, Option<PathBuf>) {
 /// How long a missing project file is retried, and whether listings are refreshed meanwhile,
 /// when the nearest directory that exists is `up` levels above the folder (0: the folder, 1:
 /// its parent, 2: its grandparent) on storage `kind` (`slow_cache`:
-/// [`storage_kind::slow_dir_cache`]); `window` is the network retry. On network storage a
+/// [`storage_kind::DirCache::refresh`]); `window` is the network retry. On network storage a
 /// folder or a parent the client's cache hides is retried (spec 4 §3.4). A hidden parent is
 /// retried only where its grandparent's listing can be refreshed (macOS shares, whose cache
 /// hides a directory another host just made for up to 60 s: spec 4 §4.8 item 4, #58);

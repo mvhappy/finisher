@@ -302,6 +302,28 @@
       ],
       "type": "object"
     },
+    "MountCacheUnsafe": {
+      "additionalProperties": false,
+      "description": "`MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its\nclient serve the lease files and listings from a cache longer than the lease's timing allows\n(cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,\n`vers=1.0`; NFS `nocto`). The fix is a remount.",
+      "properties": {
+        "fsType": {
+          "description": "The mount's file-system type (`cifs`, `smb3`, `nfs`, `nfs4`).",
+          "type": "string"
+        },
+        "options": {
+          "description": "The offending options, as the mount table spells them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "fsType",
+        "options"
+      ],
+      "type": "object"
+    },
     "NameChange": {
       "additionalProperties": false,
       "description": "One change the window refuses.",
@@ -2731,6 +2753,14 @@
         "type": "object"
       },
       "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "MOUNT_CACHE_UNSAFE",
+      "details": {
+        "$ref": "#/$defs/MountCacheUnsafe"
+      },
+      "feature": "store"
     },
     {
       "class": "validation",

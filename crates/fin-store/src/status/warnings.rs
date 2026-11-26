@@ -14,6 +14,17 @@ impl Store {
     ) -> Vec<Warning> {
         let f = &self.follow;
         let mut warnings = vec![];
+        if let Some(u) = &self.mount.unsafe_cache {
+            warnings.push(Warning {
+                code: "MOUNT_CACHE_UNSAFE".into(),
+                message: u.message(),
+                details: Some(serde_json::json!({
+                    "fsType": u.fstype,
+                    "options": u.options,
+                })),
+                fix: Some(u.fix().into()),
+            });
+        }
         let mut warn = |code: &str, message: String| {
             warnings.push(Warning {
                 code: code.to_string(),

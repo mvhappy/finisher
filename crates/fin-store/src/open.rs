@@ -336,6 +336,7 @@ impl Store {
             export: export::ExportState::default(),
             import: import::ImportState::with_kind(kind),
             storage_warning,
+            mount: storage_kind::mount_facts(project_dir),
             ctl,
             follow: status::Follow::default(),
             file_newer: false,

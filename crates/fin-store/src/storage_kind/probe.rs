@@ -335,3 +335,16 @@ pub(super) fn fallback(_dir: &Path) -> StorageKind {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(super) use self::fallback as probe;
+
+/// What the mount table says about the mount `dir` is on (Linux; elsewhere nothing, and an
+/// unreadable table is nothing too).
+pub(super) fn mount_facts(dir: &Path) -> super::MountFacts {
+    #[cfg(target_os = "linux")]
+    if let Ok(info) = std::fs::read_to_string("/proc/self/mountinfo")
+        && let Some(m) = super::mount_of(&info, &real_path(dir))
+    {
+        return super::MountFacts::of(&m);
+    }
+    let _ = dir;
+    super::MountFacts::default()
+}

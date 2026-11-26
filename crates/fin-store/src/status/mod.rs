@@ -3,6 +3,10 @@
 //! [`Store::read_only`] combines the import's verdict with the lease (precedence in
 //! [`ReadOnlyReason`]). [`Store::status`] adds the branches, export and import state,
 //! quarantine and warnings:
+//! - `MOUNT_CACHE_UNSAFE`: the project folder's Linux mount (cifs `cache=loose`,
+//!   `actimeo`/`closetimeo` above 1 s, `vers=1.0`, ...; NFS `nocto`) lets the client serve the
+//!   lease files from a cache longer than the lease's timing allows
+//!   (`storage_kind::unsafe_cache_options`; `details`: `fsType`, `options`);
 //! - `STORAGE_OVERRIDE`: the `storageOverride` was ignored or weakens a sync folder;
 //! - `CLOCK_IGNORES_SLEEP`: this machine's monotonic clock does not count time asleep, so a
 //!   machine that slept wakes with its self-fence deadline not yet passed (the record compare

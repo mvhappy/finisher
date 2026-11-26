@@ -18,7 +18,7 @@ use crate::lease::MonoClock;
 use crate::project_file::ProjectFile;
 use crate::scan::{Entry, ForeignContent, NotArrivedWhy, Scanner};
 use crate::segment::Segment;
-use crate::storage_kind::StorageKind;
+use crate::storage_kind::DirCache;
 use crate::{Store, StoreError};
 
 /// The lease-file read's key: the segment hashes listed and the lease held then.
@@ -28,7 +28,8 @@ pub(super) type LeaseSeen = (BTreeSet<String>, Option<u64>);
 pub(crate) struct ImportPlan {
     project_dir: PathBuf,
     folder: Arc<dyn SegmentStore>,
-    kind: StorageKind,
+    /// The folder's directory cache (whether the scan refreshes listings first).
+    dir_cache: DirCache,
     scanner: Scanner,
     segrefs: HashMap<String, SegRef>,
     hydrate_from: Option<PathBuf>,
@@ -95,7 +96,7 @@ impl Store {
         Ok(ImportPlan {
             project_dir: self.project_dir.clone(),
             folder: self.folder.clone(),
-            kind: self.import.kind,
+            dir_cache: self.dir_cache(),
             scanner: std::mem::take(&mut self.import.scanner),
             // Cloned (shared segments): status and compaction read it meanwhile.
             segrefs: self.import.segrefs.clone(),
@@ -143,7 +144,7 @@ impl ImportPlan {
         let folder = folder.as_ref();
         self.scanner.cancel = self.cancel.clone();
         let listed = if folder.is_dir(&FolderKey::dot()) {
-            self.scanner.scan_folder_for(folder, self.kind)
+            self.scanner.scan_folder_for(folder, self.dir_cache)
         } else {
             // The folder vanished (unmounted, renamed): never read that as "empty".
             Err(std::io::Error::new(

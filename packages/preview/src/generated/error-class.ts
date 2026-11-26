@@ -237,6 +237,7 @@ export const ERROR_CLASS = {
   MODEL_UNKNOWN: "validation",
   MODE_FORBIDS: "denied",
   MODE_INVALID: "validation",
+  MOUNT_CACHE_UNSAFE: "unavailable",
   MOVE_INTO_ITSELF: "validation",
   NAMESPACE_UNCLAIMED: "internal",
   NAME_COLLISION: "validation",

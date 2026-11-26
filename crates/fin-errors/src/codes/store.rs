@@ -62,6 +62,9 @@ pub const CODES: &[Entry] = &[
     // in full (`details.importError`); the next open tries again (SYNC-7).
     Entry::open(F, "REBUILD_DEFERRED", Unavailable),
     Entry::typed::<ServerTooOld>(F, Validation),
+    // A status warning (#43, #54): the project folder's mount lets its client cache what the
+    // lease reads longer than the lease's timing allows; the fix is a remount.
+    Entry::typed::<MountCacheUnsafe>(F, Unavailable),
     // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
     // (exit 6), details `Open`; another class is a listed break (D39).
     Entry::open(F, "DB_ERROR", Internal),
@@ -105,4 +108,21 @@ pub struct ServerTooOld {
 
 impl Details for ServerTooOld {
     const CODE: &'static str = "SERVER_TOO_OLD";
+}
+
+/// `MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its
+/// client serve the lease files and listings from a cache longer than the lease's timing allows
+/// (cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,
+/// `vers=1.0`; NFS `nocto`). The fix is a remount.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MountCacheUnsafe {
+    /// The mount's file-system type (`cifs`, `smb3`, `nfs`, `nfs4`).
+    pub fs_type: String,
+    /// The offending options, as the mount table spells them.
+    pub options: Vec<String>,
+}
+
+impl Details for MountCacheUnsafe {
+    const CODE: &'static str = "MOUNT_CACHE_UNSAFE";
 }

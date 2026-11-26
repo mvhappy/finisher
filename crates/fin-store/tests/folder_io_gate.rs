@@ -274,6 +274,7 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("storage_kind/probe.rs", "markers", ".is_dir", 1, LocalImpl),
     ("storage_kind/probe.rs", "markers", "fs::read_dir", 1, LocalImpl),
     ("storage_kind/probe.rs", "markers", "fs::symlink_metadata", 1, LocalImpl),
+    ("storage_kind/probe.rs", "mount_facts", "fs::read_to_string", 1, LocalImpl),
     ("storage_kind/probe.rs", "probe", ".file_type", 1, LocalImpl),
     ("storage_kind/probe.rs", "probe", ".is_symlink", 1, LocalImpl),
     ("storage_kind/probe.rs", "probe", "fs::read_dir", 1, LocalImpl),

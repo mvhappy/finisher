@@ -260,6 +260,8 @@ pub struct Store {
     export: export::ExportState,
     import: import::ImportState,
     storage_warning: Option<String>,
+    /// What the mount table says about the project folder's mount (`storage_kind::mount_facts`).
+    mount: storage_kind::MountFacts,
     /// The lease as this store drives it: acquisition, re-checks, the ordering rule.
     ctl: tick::LeaseCtl,
     /// What the last import passes found, for status.

@@ -702,6 +702,7 @@ export interface ErrorDetails {
   MODE_INVALID: {
     [k: string]: unknown;
   };
+  MOUNT_CACHE_UNSAFE: MountCacheUnsafe;
   MOVE_INTO_ITSELF: {
     [k: string]: unknown;
   };
@@ -1588,6 +1589,25 @@ export interface LibraryIdTaken {
   id: string;
 }
 /**
+ * `MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its
+ * client serve the lease files and listings from a cache longer than the lease's timing allows
+ * (cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,
+ * `vers=1.0`; NFS `nocto`). The fix is a remount.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MountCacheUnsafe".
+ */
+export interface MountCacheUnsafe {
+  /**
+   * The mount's file-system type (`cifs`, `smb3`, `nfs`, `nfs4`).
+   */
+  fsType: string;
+  /**
+   * The offending options, as the mount table spells them.
+   */
+  options: string[];
+}
+/**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
  * pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
  * of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
@@ -1922,6 +1942,11 @@ export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
 export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
+export const MountCacheUnsafeSchema = Schema.Struct({
+  fsType: Schema.String,
+  options: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const mountCacheUnsafeMatches: Same<typeof MountCacheUnsafeSchema.Type, MountCacheUnsafe> = true;
 export const NameChangeReasonSchema = Schema.Literals(["dropped", "retiredEarly", "revived", "noAlias", "removedEarly", "notRemoved"]);
 export const nameChangeReasonMatches: Same<typeof NameChangeReasonSchema.Type, NameChangeReason> = true;
 export const NameChangeSchema = Schema.Struct({
@@ -2018,6 +2043,7 @@ export const ERROR_DETAILS_SCHEMA = {
   FONT_MISSING: FontMissingSchema,
   JOB_ENDED: JobEndedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
+  MOUNT_CACHE_UNSAFE: MountCacheUnsafeSchema,
   PENDING_FULL: PendingFullSchema,
   PLUGIN_COMMAND_RENAMED: PluginCommandRenamedSchema,
   PLUGIN_COMMAND_REPOINTED: PluginCommandRepointedSchema,
