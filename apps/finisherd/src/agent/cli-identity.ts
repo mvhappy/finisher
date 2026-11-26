@@ -8,7 +8,7 @@
 //   whatever its link count; a request whose target has one is refused, by any spelling.
 // - **Folders** (`protectedFolders`): each guarded root (the CLI homes, the Anthropic store, the
 //   unconfined deny-read roots), each top-level folder of a CLI home (path-only or walked), each
-//   walked folder, and every ancestor of a root up to the file-system root, each mapped to its own
+//   nested path-only folder (Codex's `.tmp/plugins/`, #793), each walked folder, and every ancestor of a root up to the file-system root, each mapped to its own
 //   path. `rebase` walks a request's path up to the first ancestor whose identity is one of them
 //   and answers that folder's path with the rest appended: a bind mount or firmlink of a home (or
 //   of an ancestor, for a search) is then judged by the path rules at the home's own path, so the

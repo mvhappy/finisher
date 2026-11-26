@@ -4,7 +4,7 @@
 // and the clone's `.git` `config` stays an identity as every plugin clone's does. Before #793 every
 // file-tool decision listed the whole clone (~7,900 entries, up to 0.65 s under load).
 // All files and links are dummy fixtures under a temporary fake home; never invokes a CLI.
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -125,4 +125,59 @@ test("two claims of the Codex home merge its nested entry, fail-closed", () => {
   const claude = at({ CLAUDE_SECURESTORAGE_CONFIG_DIR: codex });
   expect(claude.nested).toBeUndefined();
   expect(claude.pathOnly).not.toContain(".tmp");
+});
+
+// Review of #793. A folder aliased elsewhere is refused at its own path through its identity
+// (`cli-identity.ts` `rebase`); unconfined only, since confined the OS refuses what lies outside.
+for (const kind of [".tmp", ".tmp/plugins"] as const) test(`${kind} linked elsewhere: its contents are refused there, read and write`, async () => {
+  const elsewhere = join(root, "elsewhere");
+  const contents = kind === ".tmp" ? join(elsewhere, "plugins") : elsewhere;
+  put(join(contents, "skills", "README.md"));
+  mkdirSync(kind === ".tmp" ? codex : tmp, { recursive: true });
+  symlinkSync(elsewhere, kind === ".tmp" ? tmp : plugins);
+  const r = await rule(true);
+  expect(inventory(r, hostEnv()).incomplete).toEqual([]);
+  expect(cliHomeVerdict(r, ws, "Read", { file_path: join(contents, "skills", "README.md") })).not.toBe(false);
+  expect(cliHomeVerdict(r, ws, "Write", { file_path: join(contents, "new") })).not.toBe(false);
+  expect(cliHomeVerdict(r, ws, "Write", { file_path: join(plugins, "new") })).toBe("home");
+});
+
+for (const mode of [false, true]) {
+  test(`a write into .tmp/plugins/ is refused by the home rule (${mode})`, async () => {
+    mkdirSync(plugins, { recursive: true });
+    const r = await rule(mode);
+    expect(cliHomeVerdict(r, ws, "Write", { file_path: join(plugins, "new") })).toBe("home");
+    expect(cliHomeVerdict(r, ws, "Write", { file_path: join(plugins, "a", "b", "new") })).toBe("home");
+  });
+
+  test(`only .tmp/plugins/ is path-only: a deeper plugins/ is walked (${mode})`, async () => {
+    mkdirSync(plugins, { recursive: true });
+    const deep = put(join(tmp, "x", "plugins", "f"));
+    expect(inventory(await rule(mode), hostEnv()).ids.has(idOf(deep))).toBe(true);
+  });
+
+  // A file where a clone's folder is expected is what the listing met: an identity. It never makes
+  // the inventory incomplete (a path through a file no walk can take is not a per-process path).
+  for (const at of [".tmp/plugins", "plugins", "plugins/marketplaces", "plugins/cache"]) test(`a file at Codex ${at} stays an identity, the inventory complete (${mode})`, async () => {
+    const file = put(join(codex, ...at.split("/")));
+    const r = await rule(mode);
+    const inv = inventory(r, hostEnv());
+    expect(inv.incomplete).toEqual([]);
+    if (!at.startsWith("plugins/")) expect(inv.ids.has(idOf(file))).toBe(true);
+    expect(cliHomeVerdict(r, ws, "Read", { file_path: put(join(ws, "plain")) })).toBe(false);
+  });
+}
+
+// Classification folds case as the platform does; the clone's `.git` is found by the folder's own
+// entry, so on a case-sensitive volume a folded `PLUGINS/` keeps its `config` an identity. Linux
+// folds nothing: there `.TMP/PLUGINS/` is no nested entry and is walked whole.
+for (const platform of ["linux", "darwin", "win32"] as const) test(`nested classification folds under ${platform} policy, the .git identity follows the real entry`, async () => {
+  const upper = join(codex, ".TMP", "PLUGINS");
+  const file = put(join(upper, "skills", "README.md"));
+  const config = put(join(upper, ".git", "config"));
+  const r = await rule(true);
+  const inv = inventory(r, { ...hostEnv(), platform });
+  expect(inv.incomplete).toEqual([]);
+  expect(inv.ids.has(idOf(file))).toBe(platform === "linux");
+  expect(inv.ids.has(idOf(config))).toBe(true);
 });
