@@ -193,6 +193,35 @@ fn a_conflict_with_another_record_is_not_because_of_the_head() {
     assert_converged(&sess, &s);
 }
 
+/// [`a_conflict_with_another_record_is_not_because_of_the_head`] with p1 refused: p2, rebased
+/// as if p1 had never been, is still dropped `SAME_EDGE` against the other author's record, and
+/// p1 is not its `because` (#599). (A head the seen-rev judgment drops is rebased past from the
+/// head, with no record after it to conflict with.)
+#[test]
+fn a_conflict_with_another_record_is_not_because_of_a_refused_head() {
+    let mut s = server();
+    let mut sess = measuring(&mut s);
+    let (a1, c2) = (s.id("a1"), s.id("c2"));
+    let p1 = [bait(&s), op(clip(&a1, "$c", 12, 1))];
+    sess.propose(&proposal("p1", &p1)).unwrap();
+    sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(trim(&c2, 1))])).unwrap();
+    overflow_and(&mut s, trim(&c2, 1));
+    catch_up(&mut sess, &s);
+    assert_eq!(
+        states(&sess),
+        json!([["p1", "sentUnpredicted"], ["p2", "queued"]])
+    );
+    sess.take_events();
+    let refused = fin_core::CoreError::new("CONFLICT", "refused");
+    sess.reject("p1", refused).unwrap();
+    let ev = events(&mut sess);
+    let expect = vec![(json!("p2"), Value::Null, json!("f1"))];
+    assert_eq!(dropped(&ev)[1..], expect, "{ev}");
+    assert_eq!(states(&sess), json!([]));
+    assert_converged(&sess, &s);
+}
+
 /// p1 ripple-inserts `$c` [4, 7); p2 overwrite-inserts a clip 1 s into it. The server refuses
 /// p1: p2, rebased as if p1 had never been, is `REMOVED` against p1, `because` it.
 #[test]

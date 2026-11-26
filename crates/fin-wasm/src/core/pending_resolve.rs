@@ -53,10 +53,18 @@ fn same_modulo_ids(
 }
 
 /// Whether a conflict `e` found past the answered head `head` follows from it (the drop's
-/// `because`): the head was refused (`real` `None`, the rest rebased as if it had never been),
-/// or `e` names the head (`againstTx`) or one of its entities (`real`, its record's ids). A
-/// conflict with another author's record, or with the state at the head, does not.
-fn follows_from(e: &CoreError, head: &str, real: Option<&BTreeMap<String, String>>) -> bool {
+/// `because`), judged by its first conflict (the one its message names; the error's whole
+/// `details` when it lists none). Past a committed head (`real`, its record's ids): when that
+/// conflict names the head (`againstTx`) or one of its entities. Past a refused one (`real`
+/// `None`, the rest rebased as if it had never been): unless it is against another record, as
+/// it is `REMOVED` against the head's inverse, or a conflict with the state with nothing else
+/// to blame. A conflict with another author's record never follows from the head, nor, past a
+/// committed head, one with the state there.
+pub(crate) fn follows_from(
+    e: &CoreError,
+    head: &str,
+    real: Option<&BTreeMap<String, String>>,
+) -> bool {
     fn names(v: &Value, hit: &dyn Fn(&str) -> bool) -> bool {
         match v {
             Value::String(s) => hit(s),
@@ -65,12 +73,11 @@ fn follows_from(e: &CoreError, head: &str, real: Option<&BTreeMap<String, String
             _ => false,
         }
     }
+    let first = e.details["conflicts"].get(0).unwrap_or(&e.details);
     let Some(real) = real else {
-        return true;
+        return first["againstTx"].as_str().is_none_or(|t| t == head);
     };
-    names(&e.details, &|s| {
-        s == head || real.values().any(|id| id == s)
-    })
+    names(first, &|s| s == head || real.values().any(|id| id == s))
 }
 
 impl Pending {

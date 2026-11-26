@@ -163,10 +163,11 @@ pub enum Event {
     Rebased { tx_id: String },
     /// The tx was removed: `error` is why. `because`, when present, is the tx the drop follows
     /// from: an earlier one dropped, withdrawn or refused (whose entities it names, or past
-    /// whose removal it conflicts), or the answered sent one when the conflict names it
-    /// (`againstTx`) or its entities, its record binds no placeholder the tx names, or it holds
-    /// the queue past the record window. Absent for a conflict with another author's record or
-    /// with the state at the head, and for the seen-rev judgment (#599).
+    /// whose removal it conflicts), or the answered sent one when the conflict (its first, the
+    /// one the message names) names it (`againstTx`) or its entities, or, refused, is with the
+    /// state with no record to blame; when its record binds no placeholder the tx names, or it
+    /// holds the queue past the record window. Absent for a conflict with another author's
+    /// record, or with the state at a committed head, and for the seen-rev judgment (#599).
     Dropped {
         tx_id: String,
         error: CoreError,
