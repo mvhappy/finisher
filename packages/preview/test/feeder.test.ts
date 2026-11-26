@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { type AudioDataLike, AudioFeeder, type AudioPlanLike, type DecoderInit, OpusProxyReader, type OpusTrack, Pcm48Reader, PCM48_CHUNK_BYTES, type SourceReader, sourcesFor } from "../src/audio/feeder.ts";
+import { AudioFeeder, type AudioPlanLike, type SourceReader } from "../src/audio/feeder.ts";
+import { type AudioDataLike, type DecoderInit, OpusProxyReader, type OpusTrack, Pcm48Reader, PCM48_CHUNK_BYTES, sourcesFor } from "../src/audio/sources.ts";
 import { fillWindow, RATE } from "../src/audio/pcm-ring.ts";
 import { BUDGET_MIN, BUDGET_WINDOW, MixAhead, QuantumBudget } from "../src/audio/mix-ahead.ts";
 import { MixerCore, QUANTUM, type StallNotice } from "../src/audio/worklet.ts";
@@ -94,15 +95,76 @@ describe("AudioFeeder", () => {
     feeder.close();
   });
 
-  test("a 17th cursor on one asset is PREVIEW_STALLED {reason: cursors}; the 16 nearest keep their spans", async () => {
+  test("past 16 merged spans on one asset the 16 nearest are kept; the silence is the mixer's to report, not the feeder's", async () => {
     const a1 = new RampReader(2, 2000 * RATE);
     const notices: unknown[] = [];
     const feeder = feederOver({ a1 }, notices);
-    await feeder.setPlan(plan(Array.from({ length: 17 }, (_, i) => item(`c${i}`, "a1", 0, 20, i * 100))));
+    // 17 cuts across the 8 s window, one after the other (never more than one read at once).
+    await feeder.setPlan(plan(Array.from({ length: 17 }, (_, i) => item(`c${i}`, "a1", i * 0.4, (i + 1) * 0.4, i * 100))));
     feeder.setPlayhead(1);
     expect(feeder.cursors()).toHaveLength(16);
-    expect(notices).toContainEqual(expect.objectContaining({ code: "PREVIEW_STALLED", details: expect.objectContaining({ what: "audio", reason: "cursors", item: "c16", asset: "a1" }) }));
+    expect(notices).toEqual([]);
+    // Cuts whose spans overlap merge before they are counted: 20 of them are one span.
+    await feeder.setPlan(plan(Array.from({ length: 20 }, (_, i) => item(`d${i}`, "a1", i * 0.3, (i + 1) * 0.3, i * 0.3))));
+    feeder.setPlayhead(1);
+    expect(feeder.cursors()).toHaveLength(1);
+    expect(notices).toEqual([]);
     feeder.close();
+  });
+
+  test("a span that outgrows its capacity keeps the frames being played: a 1.5× item, the playhead stepped 50 ms", async () => {
+    const a1 = new RampReader(2, 200 * RATE);
+    const spans: number[][] = [];
+    const feeder = new AudioFeeder({ open: async () => a1, onSpans: (_a, s) => spans.push(s.map((x) => x.capacity)) });
+    await feeder.setPlan(plan([item("c1", "a1", 10, 40, 0, "3/2")]));
+    const dst = new Float32Array(2 * QUANTUM);
+    let checked = 0;
+    for (let k = 0; k < 60; k++) {
+      const t = 9 + k * 0.05;
+      feeder.setPlayhead(t);
+      if (t >= 10) {
+        // The frame playing now, right after the layout (before any refill).
+        const at = Math.floor((t - 10) * 1.5 * RATE);
+        expect(fillWindow(feeder.ring("a1")!, at, QUANTUM, dst), `t ${t.toFixed(2)}: source frame ${at}`).toBe(QUANTUM);
+        expect(dst[0]).toBe(at);
+        checked++;
+      }
+      await feeder.pump();
+    }
+    expect(checked).toBeGreaterThan(30);
+    feeder.close();
+  });
+
+  test("an asset still being made never holds up the plan: it joins through onSource; close stops asking", async () => {
+    const a1 = new RampReader(2, 90 * RATE);
+    let release: (r: SourceReader) => void = () => undefined;
+    const late = new Promise<SourceReader>((done) => (release = done));
+    const joined: unknown[] = [];
+    const feeder = new AudioFeeder({ open: (asset) => (asset === "a1" ? Promise.resolve(a1) : late), onSource: (s) => joined.push(s.asset), openGraceMs: 10 });
+    const sources = await feeder.setPlan(plan([item("c1", "a1", 0, 60, 0), item("c2", "a2", 0, 60, 0)]));
+    expect(sources.map((s) => s.asset)).toEqual(["a1"]);
+    feeder.setPlayhead(1);
+    await feeder.pump();
+    release(new RampReader(2, 90 * RATE));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(joined).toEqual(["a2"]);
+    await feeder.pump();
+    expect(holds(feeder, "a2", 0.5 * RATE, 8.5 * RATE)).toBe(true);
+    feeder.close();
+
+    // `media.pcm` still making: the open polls until the feeder closes, then stops.
+    let asked = 0;
+    const making = { mediaPcm: async () => (asked++, { key: "k", state: "making" as const, job: "j" }) };
+    const open = sourcesFor({ rpc: making, caps: { readAll: async () => new Uint8Array(0) }, projectId: "p", branch: "main", assets: { a3: { channels: 2, video: false } }, retryMs: 5 });
+    const notices: unknown[] = [];
+    const f2 = new AudioFeeder({ open, onNotice: (n) => notices.push(n), openGraceMs: 10 });
+    expect(await f2.setPlan(plan([item("c1", "a3", 0, 10, 0)]))).toEqual([]);
+    await new Promise((r) => setTimeout(r, 40));
+    f2.close();
+    const at = asked;
+    await new Promise((r) => setTimeout(r, 40));
+    expect(asked).toBe(at);
+    expect(notices.filter((n) => (n as { details: { reason: string } }).details.reason === "source")).toEqual([]);
   });
 });
 
@@ -228,6 +290,10 @@ describe("sources", () => {
     const end = await r.read(frames - 10, frames + 10, new AbortController().signal);
     expect(end[0]!.length).toBe(10);
     expect(r.total).toBe(frames);
+    // A chunk that is not there is an error, never the end of the source.
+    const known = new Pcm48Reader({ readAll: async () => Promise.reject({ code: "NOT_FOUND", message: "no such media file" }) }, "k", 2, frames);
+    await expect(known.read(PCM48_CHUNK_BYTES / 8, PCM48_CHUNK_BYTES / 8 + 10, new AbortController().signal)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(known.total).toBe(frames);
     // A video asset is not read from pcm48 (its Opus proxy is).
     await expect(sourcesFor({ rpc, caps, projectId: "p1", branch: "main", assets: { v1: { channels: 2, video: true } } })("v1")).rejects.toMatchObject({ code: "PROXY_UNAVAILABLE" });
   });
@@ -274,6 +340,32 @@ describe("the copy loop", () => {
     expect(l[99]).toBe(span.hi - 1);
     expect(l[100]).toBe(0);
     expect(core.stats()[2]! - before).toBe(28);
+    feeder.close();
+  });
+});
+
+describe("a failing mixer", () => {
+  test("is reported once with the mixer's own code, then left alone (no render, no error text) until a seek", async () => {
+    const a1 = new RampReader(2, 90 * RATE);
+    const feeder = feederOver({ a1 });
+    const p = plan([item("c1", "a1", 0, 60, 0)]);
+    const sources = await feeder.setPlan(p);
+    feeder.setPlayhead(0);
+    await feeder.pump();
+    const x = fakeMixer();
+    const core = new MixerCore(x);
+    core.load(JSON.stringify(p), sources);
+    const l = new Float32Array(QUANTUM).fill(1);
+    const r = new Float32Array(QUANTUM).fill(1);
+    x.control.fail = 1000;
+    expect(() => core.quantum(l, r)).toThrow(expect.objectContaining({ code: "AUDIO_NON_FINITE" }));
+    expect(l.every((v) => v === 0)).toBe(true);
+    for (let i = 0; i < 100; i++) expect(core.quantum(l, r)).toBe(1);
+    expect([x.control.renders, x.control.errors]).toEqual([1, 1]);
+    x.control.fail = 0;
+    core.seek(0);
+    expect(core.quantum(l, r)).toBe(0);
+    expect(l[3]).toBe(3);
     feeder.close();
   });
 });

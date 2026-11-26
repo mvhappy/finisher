@@ -28,7 +28,8 @@ const num = (r: string): number => {
   return Number(n) / Number(d ?? 1);
 };
 
-export function fakeMixer(): WorkletExports & { readonly windows: Array<[number, number, number, number]> } {
+/** `control.fail`: renders that fail (answer −3) from now on; `control.renders`: render calls; `control.errors`: error texts formatted. */
+export function fakeMixer(): WorkletExports & { readonly windows: Array<[number, number, number, number]>; readonly control: { fail: number; renders: number; errors: number } } {
   const memory = new WebAssembly.Memory({ initial: 16, maximum: 4096 });
   let top = 1024;
   const alloc = (len: number): number => {
@@ -46,11 +47,13 @@ export function fakeMixer(): WorkletExports & { readonly windows: Array<[number,
   let position = 0;
   const stats = { quanta: 0, underrunFrames: 0, underrunReads: 0 };
   const windows: Array<[number, number, number, number]> = [];
+  const control = { fail: 0, renders: 0, errors: 0 };
   const active = () => items.filter((i) => i.from <= position && position < i.to && byId[i.source] !== undefined);
 
   return {
     memory,
     windows,
+    control,
     fin_arena_alloc: alloc,
     fin_arena_reset: () => undefined,
     fin_mix_new(ptr, len) {
@@ -96,6 +99,11 @@ export function fakeMixer(): WorkletExports & { readonly windows: Array<[number,
       return s.ptr;
     },
     fin_mix_render(outL, outR, frames) {
+      control.renders++;
+      if (control.fail > 0) {
+        control.fail--;
+        return -3;
+      }
       const l = new Float32Array(memory.buffer, outL, frames).fill(0);
       const r = new Float32Array(memory.buffer, outR, frames).fill(0);
       for (const i of active()) {
@@ -129,6 +137,11 @@ export function fakeMixer(): WorkletExports & { readonly windows: Array<[number,
       new Uint32Array(memory.buffer, out, 15).set([stats.quanta, 0, stats.underrunFrames, stats.underrunReads, 0, 0, 0, position % 2 ** 32, Math.floor(position / 2 ** 32), 0, 0, 0, 0, 0, 15]);
       return 15;
     },
-    fin_mix_error: () => 0,
+    fin_mix_error(out, cap) {
+      control.errors++;
+      const text = new TextEncoder().encode("AUDIO_NON_FINITE: a test failure");
+      new Uint8Array(memory.buffer, out, Math.min(cap, text.length)).set(text.subarray(0, cap));
+      return text.length;
+    },
   };
 }

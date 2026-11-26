@@ -16,7 +16,6 @@
  * mixer reads what the worklet copies out of these rings (`worklet.ts`); a frame they do not hold
  * is an underrun, counted and reported there.
  */
-import type { CapTarget } from "../session/cap-urls.ts";
 import type { FinErrorLike } from "../session/rpc.ts";
 import { type Interval, MAX_SPANS, PcmRing, type PcmSpan, RATE } from "./pcm-ring.ts";
 import type { SourceRing } from "./worklet.ts";
@@ -45,8 +44,15 @@ export interface FeederNotice {
 }
 
 export interface FeederOptions {
-  /** The reader of an asset (`sourcesFor`); a rejection leaves the asset out (missing, as natively). */
-  readonly open: (asset: string) => Promise<SourceReader>;
+  /** The reader of an asset (`sourcesFor`); a rejection leaves the asset out (missing, as natively). `signal` aborts at `close`. */
+  readonly open: (asset: string, signal: AbortSignal) => Promise<SourceReader>;
+  /**
+   * An asset that opened after `setPlan` answered (its audio was still being made): post it to
+   * the worklet (`{type: "source"}`, `MixerCore.addSource`).
+   */
+  readonly onSource?: (s: SourceRing) => void;
+  /** How long `setPlan` waits for new assets to open before answering without them (200 ms). */
+  readonly openGraceMs?: number;
   /** A ring's buffers changed: post them to the worklet (`{type: "spans"}`). */
   readonly onSpans?: (asset: string, spans: readonly PcmSpan[]) => void;
   readonly onNotice?: (n: FeederNotice) => void;
@@ -90,7 +96,9 @@ export class AudioFeeder {
   #abort = new AbortController();
   #pumping: Promise<void> | undefined;
   #again = false;
-  readonly #crowded = new Set<string>();
+  readonly #opening = new Map<string, Promise<void>>();
+  readonly #told = new Map<string, number>();
+  #playhead: number | undefined;
 
   constructor(o: FeederOptions) {
     this.#o = o;
@@ -100,31 +108,53 @@ export class AudioFeeder {
     this.#block = o.block ?? RATE / 2;
   }
 
-  /** A new plan: opens the assets it has not seen (one ring each) and answers the mixer's sources. */
+  /**
+   * A new plan: opens the assets it has not seen (one ring each) and answers the mixer's sources:
+   * those open within `openGraceMs`. One still opening (a `pcm48` being made) never holds up the
+   * rest: it comes later through `onSource`, and its items are missing from the mix until then.
+   */
   async setPlan(plan: AudioPlanLike): Promise<SourceRing[]> {
     this.#plan = plan;
-    this.#crowded.clear();
     const assets = [...new Set(plan.items.map((i) => i.asset))];
-    await Promise.all(
-      assets
-        .filter((a) => !this.#sources.has(a))
-        .map(async (asset) => {
-          try {
-            const reader = await this.#o.open(asset);
-            const ring = new PcmRing(asset, reader.channels);
-            if (reader.total >= 0) ring.setTotal(reader.total);
-            this.#sources.set(asset, { ring, reader, wanted: [] });
-          } catch (e) {
-            const err = e as Partial<FinErrorLike>;
-            this.#notice("PREVIEW_STALLED", `asset ${asset} has no audio source here: it is missing from the mix`, { what: "audio", asset, reason: "source", cause: err.code ?? String(e) });
-          }
-        }),
-    );
-    return assets.flatMap((asset) => {
+    const signal = this.#abort.signal;
+    for (const asset of assets) {
+      if (this.#sources.has(asset) || this.#opening.has(asset)) continue;
+      const opened = this.#o.open(asset, signal).then(
+        (reader) => {
+          this.#opening.delete(asset);
+          if (signal.aborted) return;
+          const ring = new PcmRing(asset, reader.channels);
+          if (reader.total >= 0) ring.setTotal(reader.total);
+          this.#sources.set(asset, { ring, reader, wanted: [] });
+          if (!this.#answered.has(asset)) return;
+          // Late: lay its spans out at the playhead, then hand it to the mixer.
+          if (this.#playhead !== undefined) this.setPlayhead(this.#playhead);
+          if (this.#plan?.items.some((i) => i.asset === asset)) this.#o.onSource?.({ asset, channels: ring.channels, spans: ring.spans });
+          void this.pump();
+        },
+        (e: unknown) => {
+          this.#opening.delete(asset);
+          if (signal.aborted) return;
+          this.#notice("PREVIEW_STALLED", `asset ${asset} has no audio source here: it is missing from the mix`, { what: "audio", asset, reason: "source", millis: 0, cause: (e as Partial<FinErrorLike>).code ?? String(e) });
+        },
+      );
+      this.#opening.set(asset, opened);
+    }
+    const pending = assets.flatMap((a) => this.#opening.get(a) ?? []);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all(pending), new Promise<void>((done) => (timer = setTimeout(done, this.#o.openGraceMs ?? 200)))]);
+    clearTimeout(timer);
+    const ready = assets.flatMap((asset) => {
       const s = this.#sources.get(asset);
       return s === undefined ? [] : [{ asset, channels: s.ring.channels, spans: s.ring.spans }];
     });
+    // The ones not in this answer come through `onSource` when they open.
+    this.#answered = new Set(assets.filter((a) => !this.#sources.has(a)));
+    return ready;
   }
+
+  /** Assets of the plan that were still opening when `setPlan` answered. */
+  #answered = new Set<string>();
 
   ring(asset: string): PcmRing | undefined {
     return this.#sources.get(asset)?.ring;
@@ -167,14 +197,13 @@ export class AudioFeeder {
     }
     const all: Cursor[] = [];
     for (const [asset, list] of byAsset) {
-      // The 16 nearest cursors keep a span; a 17th is that item's stall, as in the mixer.
-      const kept = [...list].sort((x, y) => x.distance - y.distance).slice(0, MAX_SPANS);
-      for (const c of list) {
-        if (kept.includes(c) || this.#crowded.has(c.item)) continue;
-        this.#crowded.add(c.item);
-        this.#notice("PREVIEW_STALLED", `more than ${MAX_SPANS} read cursors on asset ${asset}: item ${c.item} is silent`, { what: "audio", reason: "cursors", asset, item: c.item, millis: 0 });
-      }
-      const merged = merge(kept);
+      // Cursors whose spans overlap share one; past 16 spans the nearest are kept. Whether an
+      // item goes silent is the mixer's to say (its cursors at one quantum, `cursorStalls`):
+      // over a window of 8 s far more cursors can pass than are ever read at once.
+      const merged = merge(list)
+        .sort((x, y) => x.distance - y.distance)
+        .slice(0, MAX_SPANS)
+        .sort((x, y) => x.lo - y.lo);
       all.push(...merged);
       const s = this.#sources.get(asset)!;
       const { spans, changed } = s.ring.layout(merged);
@@ -187,6 +216,7 @@ export class AudioFeeder {
       s.wanted = [];
     }
     this.#cursors = all.sort((x, y) => (x.asset < y.asset ? -1 : x.asset > y.asset ? 1 : x.lo - y.lo));
+    this.#playhead = t;
   }
 
   /** Fills every span up to its want; one pump at a time (a call during one runs it again after). */
@@ -228,7 +258,7 @@ export class AudioFeeder {
             planes = await s.reader.read(from, to, signal);
           } catch (e) {
             if (signal.aborted) return;
-            this.#notice("PREVIEW_STALLED", `the audio of asset ${asset} could not be read`, { what: "audio", asset, reason: "read", cause: (e as Partial<FinErrorLike>).code ?? String(e) });
+            this.#notice("PREVIEW_STALLED", `the audio of asset ${asset} could not be read`, { what: "audio", asset, reason: "read", millis: 0, cause: (e as Partial<FinErrorLike>).code ?? String(e) });
             continue;
           }
           // The writes since the read began may have moved this span: append only where it still ends.
@@ -244,7 +274,12 @@ export class AudioFeeder {
     }
   }
 
+  /** A notice, at most once a second for one asset and reason (a failing read is retried every pump). */
   #notice(code: string, message: string, details: Record<string, unknown>): void {
+    const key = `${code}\0${String(details.asset)}\0${String(details.reason)}`;
+    const now = Date.now();
+    if (now - (this.#told.get(key) ?? -Infinity) < 1000) return;
+    this.#told.set(key, now);
     this.#o.onNotice?.({ code, message, details });
   }
 
@@ -267,299 +302,3 @@ function merge(list: readonly Cursor[]): Cursor[] {
   return out;
 }
 
-// ---- Audio-only assets: the `pcm48` entry ----
-
-/** A `pcm48` chunk's bytes (all but the last): `fin-media::jobs::pcm::CHUNK_BYTES`. */
-export const PCM48_CHUNK_BYTES = 8 << 20;
-/** Decoded chunks kept per reader (planar), least recently used out. */
-const KEPT_CHUNKS = 3;
-
-/** `media.pcm`'s answer, as far as the reader uses it. */
-export interface PcmAnswerLike {
-  readonly key: string;
-  readonly state: "ready" | "making";
-  readonly job?: string | null;
-  readonly result?: { readonly frames: number; readonly layout: string; readonly chunks: number } | undefined;
-}
-
-export interface PcmRpc {
-  mediaPcm(p: { projectId: string; asset: string; branch?: string; wait?: boolean }): Promise<PcmAnswerLike>;
-}
-
-export interface ChunkReads {
-  readAll(target: CapTarget, signal?: AbortSignal): Promise<Uint8Array>;
-}
-
-export const chunkName = (i: number): string => `chunk-${String(i).padStart(6, "0")}.f32`;
-
-/**
- * An asset's `pcm48` entry: interleaved little-endian `f32` chunks of [`PCM48_CHUNK_BYTES`], read
- * whole through capability URLs and kept planar. Its length is the answer's `result.frames` when
- * the entry was just made; a cache hit gives none, so it is found when a read reaches the short
- * last chunk, or a chunk past it (`NOT_FOUND`).
- */
-export class Pcm48Reader implements SourceReader {
-  readonly channels: 1 | 2;
-  readonly #caps: ChunkReads;
-  readonly #key: string;
-  readonly #chunkFrames: number;
-  #total: number;
-  readonly #kept = new Map<number, Promise<Float32Array[] | null>>();
-
-  constructor(caps: ChunkReads, key: string, channels: 1 | 2, total = -1) {
-    this.#caps = caps;
-    this.#key = key;
-    this.channels = channels;
-    this.#chunkFrames = PCM48_CHUNK_BYTES / (4 * channels);
-    this.#total = total;
-  }
-
-  get total(): number {
-    return this.#total;
-  }
-
-  /** Chunk `i` planar; `null` past the entry's end. */
-  #chunk(i: number, signal: AbortSignal): Promise<Float32Array[] | null> {
-    const hit = this.#kept.get(i);
-    if (hit !== undefined) {
-      this.#kept.delete(i);
-      this.#kept.set(i, hit);
-      return hit;
-    }
-    const ch = this.channels;
-    const p = this.#caps.readAll({ key: this.#key, file: chunkName(i) }, signal).then(
-      (bytes) => {
-        const n = Math.floor(bytes.byteLength / (4 * ch));
-        // Copied out first: the fetched bytes may not be 4-byte aligned in their buffer.
-        const f = new Float32Array(bytes.slice(0, n * 4 * ch).buffer);
-        const planes = Array.from({ length: ch }, () => new Float32Array(n));
-        for (let k = 0; k < n; k++) for (let c = 0; c < ch; c++) planes[c]![k] = f[k * ch + c]!;
-        if (n < this.#chunkFrames && this.#total < 0) this.#total = i * this.#chunkFrames + n;
-        return planes;
-      },
-      (e: unknown) => {
-        this.#kept.delete(i);
-        if ((e as Partial<FinErrorLike>).code === "NOT_FOUND" && i > 0) {
-          if (this.#total < 0) this.#total = i * this.#chunkFrames;
-          return null;
-        }
-        throw e;
-      },
-    );
-    this.#kept.set(i, p);
-    while (this.#kept.size > KEPT_CHUNKS) this.#kept.delete(this.#kept.keys().next().value!);
-    return p;
-  }
-
-  async read(from: number, to: number, signal: AbortSignal): Promise<Float32Array[]> {
-    const out = Array.from({ length: this.channels }, () => new Float32Array(Math.max(0, to - from)));
-    let p = from;
-    while (p < to && (this.#total < 0 || p < this.#total)) {
-      const i = Math.floor(p / this.#chunkFrames);
-      const planes = await this.#chunk(i, signal);
-      if (planes === null) break;
-      const first = i * this.#chunkFrames;
-      const k = Math.min(to, first + (planes[0]?.length ?? 0)) - p;
-      if (k <= 0) break;
-      for (let c = 0; c < this.channels; c++) out[c]!.set(planes[c]!.subarray(p - first, p - first + k), p - from);
-      p += k;
-    }
-    return out.map((plane) => plane.subarray(0, p - from));
-  }
-}
-
-// ---- Assets with video: the Opus proxy track ----
-
-/** The proxy's Opus track as the demuxer gives it (`ProxyDemux.audioTiming`, `audioDescription`, `chunk(i, true)`). */
-export interface OpusTrack {
-  readonly codec: string;
-  /** The `OpusHead` (pre-skip 0: the priming is ours to trim). */
-  readonly description: Uint8Array;
-  readonly sampleRate: number;
-  readonly channels: number;
-  /** Decoded samples to drop at the start (the edit list). */
-  readonly priming: number;
-  /** Samples to present after them: the source's length. */
-  readonly segment: number;
-  readonly packets: number;
-  packet(i: number, signal?: AbortSignal): Promise<{ data: Uint8Array; ptsUs: number; durUs: number }>;
-}
-
-/** What the reader uses of an `AudioData`. */
-export interface AudioDataLike {
-  readonly numberOfFrames: number;
-  readonly numberOfChannels: number;
-  copyTo(dst: Float32Array, o: { planeIndex: number; format: "f32-planar" }): void;
-  close(): void;
-}
-
-export interface DecoderInit {
-  output(d: AudioDataLike): void;
-  error(e: unknown): void;
-}
-
-export interface AudioDecoderLike {
-  configure(c: { codec: string; sampleRate: number; numberOfChannels: number; description: Uint8Array }): void;
-  decode(chunk: never): void;
-  flush(): Promise<void>;
-  reset(): void;
-  close(): void;
-}
-
-export interface OpusDecoding {
-  /** `(init) => new AudioDecoder(init)` in a browser. */
-  readonly decoder: (init: DecoderInit) => AudioDecoderLike;
-  /** `(c) => new EncodedAudioChunk(c)` in a browser. */
-  readonly chunk: (c: { type: "key"; timestamp: number; duration: number; data: Uint8Array }) => unknown;
-}
-
-/** Packets decoded before a read that does not continue the last one (Opus converges in 80 ms). */
-const PREROLL_PACKETS = 4;
-/** Packets sent to the decoder before waiting for its output (0.5 s at 20 ms). */
-const BATCH = 25;
-
-/**
- * The Opus proxy track as source PCM: decoded sample `s + priming` is source sample `s`, and
- * the source has `segment` samples (6C Decision 22; 6F Decision 13). A read that continues the
- * previous one continues the decoder; any other restarts it [`PREROLL_PACKETS`] early.
- */
-export class OpusProxyReader implements SourceReader {
-  readonly channels: 1 | 2;
-  readonly total: number;
-  readonly #t: OpusTrack;
-  readonly #d: OpusDecoding;
-  #dec: AudioDecoderLike | undefined;
-  #out: AudioDataLike[] = [];
-  #failure: unknown;
-  /** Decoded sample index of `#buf`'s first frame, and the decoded frames held (planar). */
-  #pos = 0;
-  #buf: Float32Array[] = [];
-  #next = 0;
-  #per = 0;
-
-  constructor(track: OpusTrack, decoding: OpusDecoding) {
-    if (track.sampleRate !== RATE || !(track.channels === 1 || track.channels === 2)) throw { code: "CODEC_UNAVAILABLE", message: "the proxy's audio is not 48 kHz mono or stereo Opus", details: { direction: "decode", where: "client", sampleRate: track.sampleRate, channels: track.channels } };
-    this.#t = track;
-    this.#d = decoding;
-    this.channels = track.channels;
-    this.total = track.segment;
-  }
-
-  #held(): number {
-    return this.#buf[0]?.length ?? 0;
-  }
-
-  async #restart(at: number, signal: AbortSignal): Promise<void> {
-    if (this.#per === 0) this.#per = Math.round(((await this.#t.packet(0, signal)).durUs * RATE) / 1e6) || 960;
-    let k = Math.min(this.#t.packets - 1, Math.floor(at / this.#per));
-    // Step to the packet holding `at` by its pts (packets may vary in length).
-    for (;;) {
-      const p = await this.#t.packet(k, signal);
-      const s = Math.round((p.ptsUs * RATE) / 1e6);
-      if (s > at && k > 0) k--;
-      else if (s + Math.round((p.durUs * RATE) / 1e6) <= at && k + 1 < this.#t.packets) k++;
-      else break;
-    }
-    k = Math.max(0, k - PREROLL_PACKETS);
-    const first = await this.#t.packet(k, signal);
-    this.#dec?.close();
-    this.#out = [];
-    this.#failure = undefined;
-    this.#dec = this.#d.decoder({ output: (d) => this.#out.push(d), error: (e) => (this.#failure = e) });
-    this.#dec.configure({ codec: this.#t.codec, sampleRate: this.#t.sampleRate, numberOfChannels: this.#t.channels, description: this.#t.description });
-    this.#pos = Math.round((first.ptsUs * RATE) / 1e6);
-    this.#buf = Array.from({ length: this.channels }, () => new Float32Array(0));
-    this.#next = k;
-  }
-
-  /** Decodes packets until decoded sample `end` is held or the track ends. */
-  async #decodeTo(end: number, signal: AbortSignal): Promise<void> {
-    while (this.#pos + this.#held() < end && this.#next < this.#t.packets) {
-      const dec = this.#dec!;
-      const stop = Math.min(this.#t.packets, this.#next + BATCH);
-      for (; this.#next < stop; this.#next++) {
-        const p = await this.#t.packet(this.#next, signal);
-        dec.decode(this.#d.chunk({ type: "key", timestamp: p.ptsUs, duration: p.durUs, data: p.data }) as never);
-      }
-      await dec.flush();
-      if (this.#failure !== undefined) throw this.#failure;
-      const got = this.#out.splice(0);
-      const n = got.reduce((s, d) => s + d.numberOfFrames, 0);
-      const held = this.#held();
-      const next = this.#buf.map((old) => {
-        const b = new Float32Array(held + n);
-        b.set(old);
-        return b;
-      });
-      let o = held;
-      const tmp = new Float32Array(Math.max(0, ...got.map((d) => d.numberOfFrames)));
-      for (const d of got) {
-        for (let c = 0; c < this.channels; c++) {
-          d.copyTo(tmp, { planeIndex: Math.min(c, d.numberOfChannels - 1), format: "f32-planar" });
-          next[c]!.set(tmp.subarray(0, d.numberOfFrames), o);
-        }
-        o += d.numberOfFrames;
-        d.close();
-      }
-      this.#buf = next;
-    }
-  }
-
-  async read(from: number, to: number, signal: AbortSignal): Promise<Float32Array[]> {
-    const end = Math.min(to, this.total);
-    if (end <= from) return Array.from({ length: this.channels }, () => new Float32Array(0));
-    const a = from + this.#t.priming;
-    const b = end + this.#t.priming;
-    const continues = this.#dec !== undefined && a >= this.#pos && a <= this.#pos + this.#held() + this.#per;
-    if (!continues) await this.#restart(a, signal);
-    await this.#decodeTo(b, signal);
-    const off = a - this.#pos;
-    const n = Math.max(0, Math.min(b, this.#pos + this.#held()) - a);
-    const out = this.#buf.map((p) => p.slice(off, off + n));
-    // Keep what follows the read for the next one.
-    this.#buf = this.#buf.map((p) => p.subarray(off + n));
-    this.#pos = a + n;
-    return out;
-  }
-}
-
-// ---- Routing ----
-
-export interface SourcesOptions {
-  readonly rpc: PcmRpc;
-  readonly caps: ChunkReads;
-  readonly projectId: string;
-  readonly branch: string;
-  /** Per asset: its canonical channel count and whether it has video (from the snapshot). */
-  readonly assets: Readonly<Record<string, { readonly channels: number; readonly video: boolean }>>;
-  /** The Opus track of a video asset's proxy (Task 13's fetcher); `undefined`: `audioSkipped`, no audio. */
-  readonly proxyAudio?: (asset: string) => Promise<OpusTrack | undefined>;
-  readonly decoding?: OpusDecoding;
-  readonly onNotice?: (n: FeederNotice) => void;
-  /** Between `media.pcm` asks while the entry is being made (1 s). */
-  readonly retryMs?: number;
-}
-
-/** The feeder's `open`: the Opus proxy for a video asset, the `pcm48` entry for an audio-only one. */
-export function sourcesFor(o: SourcesOptions): (asset: string) => Promise<SourceReader> {
-  return async (asset) => {
-    const a = o.assets[asset];
-    if (a === undefined) throw { code: "ASSET_NOT_FOUND", message: `no asset ${asset}`, details: { asset } };
-    const channels: 1 | 2 = a.channels === 1 ? 1 : 2;
-    if (a.video) {
-      const track = o.proxyAudio === undefined ? undefined : await o.proxyAudio(asset);
-      if (track === undefined || o.decoding === undefined) throw { code: "PROXY_UNAVAILABLE", message: `asset ${asset} has no proxy audio here`, details: { asset, reason: o.proxyAudio === undefined ? "noFetcher" : "audioSkipped" } };
-      return new OpusProxyReader(track, o.decoding);
-    }
-    let told = false;
-    for (;;) {
-      const r = await o.rpc.mediaPcm({ projectId: o.projectId, asset, branch: o.branch, wait: false });
-      if (r.state === "ready") return new Pcm48Reader(o.caps, r.key, channels, r.result?.frames ?? -1);
-      if (!told) {
-        told = true;
-        o.onNotice?.({ code: "PREVIEW_STALLED", message: `the audio of asset ${asset} is still being made`, details: { what: "audio", asset, reason: "making", millis: 0, ...(r.job ? { job: r.job } : {}) } });
-      }
-      await new Promise((done) => setTimeout(done, o.retryMs ?? 1000));
-    }
-  };
-}

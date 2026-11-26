@@ -5,17 +5,21 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { fillWindow, PcmSpan } from "../../src/audio/pcm-ring.ts";
 
-const { role, span: buffer, done: doneBuffer, frames } = workerData as { role: "writer" | "reader"; span: SharedArrayBuffer; done: SharedArrayBuffer; frames: number };
+const { role, span: buffer, done: doneBuffer, frames } = workerData as { role: "writer" | "reader" | "behind"; span: SharedArrayBuffer; done: SharedArrayBuffer; frames: number };
 const span = new PcmSpan(buffer);
 const done = new Int32Array(doneBuffer);
 
 if (role === "writer") {
-  const l = new Float32Array(5000);
-  const r = new Float32Array(5000);
+  // Blocks of varying size; `frames < 0` writes half-second blocks back to back for −frames ms.
+  const big = frames < 0;
+  const l = new Float32Array(big ? 24_000 : 5000);
+  const r = new Float32Array(big ? 24_000 : 5000);
+  const until = Date.now() - frames;
   let f = 0;
   let blocks = 0;
-  while (f < frames) {
-    const n = Math.min(frames - f, 500 + ((blocks * 7919) % 4500));
+  // (Below 2²⁴ frames: a frame number is exact in f32.)
+  while (big ? Date.now() < until && f < 16_000_000 : f < frames) {
+    const n = big ? 24_000 : Math.min(frames - f, 500 + ((blocks * 7919) % 4500));
     for (let i = 0; i < n; i++) {
       l[i] = f + i;
       r[i] = -(f + i);
@@ -26,6 +30,22 @@ if (role === "writer") {
   }
   Atomics.store(done, 0, 1);
   parentPort?.postMessage({ blocks, frames: f });
+} else if (role === "behind") {
+  // 2 s behind the head of a span that holds 12 s: frames the writer's next block never touches.
+  const dst = new Float32Array(256);
+  let reads = 0;
+  let refused = 0;
+  let wrong = 0;
+  while (Atomics.load(done, 0) === 0) {
+    const hi = span.hi;
+    if (hi < 4 * 48_000) continue;
+    const at = hi - 2 * 48_000;
+    const got = fillWindow({ channels: 2, spans: [span] }, at, 128, dst);
+    reads++;
+    if (got < 128) refused++;
+    for (let i = 0; i < got; i++) if (dst[i] !== at + i || dst[128 + i] !== -(at + i)) wrong++;
+  }
+  parentPort?.postMessage({ reads, refused, wrong });
 } else {
   const n = 256;
   const dst = new Float32Array(2 * n);

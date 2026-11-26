@@ -6,7 +6,7 @@ import { fillWindow, MAX_SPANS, PcmRing, PcmSpan } from "../src/audio/pcm-ring.t
 // seqlock is checked across two real threads (`node:worker_threads` over one
 // `SharedArrayBuffer`, no browser): every frame a reader is served is the frame it asked for.
 
-function run(role: "writer" | "reader", span: PcmSpan, done: SharedArrayBuffer, frames: number): Promise<Record<string, number>> {
+function run(role: "writer" | "reader" | "behind", span: PcmSpan, done: SharedArrayBuffer, frames: number): Promise<Record<string, number>> {
   const w = new Worker(new URL("./fixtures/ring-thread.ts", import.meta.url), { workerData: { role, span: span.buffer, done, frames } });
   return new Promise((resolve, reject) => {
     w.once("message", (m: Record<string, number>) => {
@@ -32,6 +32,16 @@ describe("PcmRing", () => {
     expect(reader.reads).toBeGreaterThan(0);
     expect(reader.served).toBeGreaterThan(0);
     console.log(`ring_seqlock_writer_reader: ${writer.blocks} writes of ${frames} frames; ${reader.reads} reads, ${reader.served} frames served, ${reader.short} short (raced or evicted), 0 wrong`);
+  });
+
+  test("appends never refuse a reader of frames they do not touch: 2 s behind the head while half-second blocks land back to back", { timeout: 120_000 }, async () => {
+    const span = PcmSpan.create(2, 12 * 48_000);
+    const done = new SharedArrayBuffer(4);
+    const [reader, writer] = await Promise.all([run("behind", span, done, 0), run("writer", span, done, -3000)]);
+    expect(writer.blocks).toBeGreaterThan(10);
+    expect(reader.reads).toBeGreaterThan(100);
+    expect(reader.wrong).toBe(0);
+    expect(reader.refused, JSON.stringify(reader)).toBe(0);
   });
 
   test("a span wraps, keeps its last `capacity` frames and serves only those", () => {
@@ -76,7 +86,7 @@ describe("PcmRing", () => {
     // An interval bigger than every span: a bigger buffer replaces the smallest free one.
     const c = ring.layout([{ lo: 300, hi: 1100 }, { lo: 0, hi: 96_000 }]);
     expect(c.spans[0]).toBe(a.spans[0]);
-    expect(c.spans[1]!.capacity).toBe(96_000);
+    expect(c.spans[1]!.capacity).toBe(144_000); // the interval and half again, for growth
     expect(ring.spans).toHaveLength(2);
     expect(() => ring.layout(Array.from({ length: MAX_SPANS + 1 }, (_, i) => ({ lo: i * 10_000, hi: i * 10_000 + 10 })))).toThrow(/at most 16/);
   });

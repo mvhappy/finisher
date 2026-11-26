@@ -19,7 +19,8 @@
  *
  * Messages to the processor (its port): `init {module}` (a `WebAssembly.Module`, or its bytes:
  * an `AudioWorkletGlobalScope` has no `fetch`), `plan {json, sources: [{asset, channels,
- * spans}]}`, `spans {asset, spans}` (new span buffers of one asset's ring), `seek {sample}`,
+ * spans}]}`, `spans {asset, spans}` (new span buffers of one asset's ring), `source {asset, channels,
+ * spans}` (an asset that opened after the plan), `seek {sample}`,
  * `play {out, at}` (mix-ahead: copy from the output span from timeline sample `at`) and `mix`
  * (back to mixing here). Options: `processorOptions.status` (a `SharedArrayBuffer` of
  * [`STATUS_BYTES`]: the stats, the quanta played and the measured quantum costs) and
@@ -100,6 +101,11 @@ function utf8(s: string): Uint8Array {
   return Uint8Array.from(out);
 }
 
+/** The first `n` samples of `from` into `to`, by index (no view is made in a quantum). */
+function copy(from: Float32Array, to: Float32Array, n: number): void {
+  for (let i = 0; i < n; i++) to[i] = from[i]!;
+}
+
 /** The wants → window copies → render loop over one worklet instance. */
 export class MixerCore {
   readonly x: WorkletExports;
@@ -121,6 +127,8 @@ export class MixerCore {
   #ids = new Map<string, number>();
   readonly statsCopy = new Uint32Array(STATS.length);
   #loaded = false;
+  /** The mixer failed: silence, without calling it (nor formatting its error), until a plan, seek or source. */
+  #failed = false;
   #underrun = 0;
   #cursorStalls = 0;
   #sinceStall = STALL_SPACING;
@@ -136,7 +144,10 @@ export class MixerCore {
   #check(r: number, what: string): number {
     if (r < 0) {
       this.#views();
-      throw { code: r === FAILED ? "AUDIO_MIX_FAILED" : "INVALID_ARGUMENT", message: `${what}: ${r === FAILED ? errorText(this.x) : r === INVALID ? "invalid argument" : "no plan"}`, details: { call: what, status: r } };
+      // A mixer failure carries the mixer's own code (`fin_mix_error`: "<CODE>: <message>").
+      const text = r === FAILED ? errorText(this.x) : r === INVALID ? "invalid argument" : "no plan";
+      const relayed = r === FAILED ? /^([A-Z][A-Z0-9_]+): /.exec(text)?.[1] : undefined;
+      throw { code: relayed ?? (r === INVALID ? "INVALID_ARGUMENT" : "INTERNAL"), message: `${what}: ${text}`, details: { call: what, status: r } };
     }
     return r;
   }
@@ -184,7 +195,34 @@ export class MixerCore {
     this.#views();
     this.#underrun = 0;
     this.#cursorStalls = 0;
+    this.#failed = false;
     this.#loaded = true;
+  }
+
+  /**
+   * A source that opened after the plan (an asset whose audio was still being made): registered
+   * now, which rebuilds the mixer at its position (allocates, as a plan change does).
+   */
+  addSource(s: SourceRing): void {
+    const x = this.x;
+    if (!this.#loaded) return;
+    const a = utf8(s.asset);
+    const id = this.#check(x.fin_mix_source(this.#bytes(a), a.length, s.channels), "fin_mix_source");
+    this.#rings[id] = { channels: s.channels, spans: s.spans };
+    this.#ids.set(s.asset, id);
+    this.#grow();
+    this.#failed = false;
+  }
+
+  /** A bigger wants region when the mixer can now want more (a seek or a source changed it). */
+  #grow(): void {
+    const max = this.#check(this.x.fin_mix_wants_max(), "fin_mix_wants_max");
+    if (max > this.#cap) {
+      this.#cap = max;
+      this.#wantsPtr = this.x.fin_arena_alloc(this.#cap * 20);
+      this.#buffer = undefined;
+    }
+    this.#views();
   }
 
   /** The spans of `asset`'s ring changed (new buffers). */
@@ -198,13 +236,8 @@ export class MixerCore {
   seek(sample: number): void {
     const x = this.x;
     this.#check(x.fin_mix_seek(sample % 2 ** 32 >>> 0, Math.floor(sample / 2 ** 32)), "fin_mix_seek");
-    const max = this.#check(x.fin_mix_wants_max(), "fin_mix_wants_max");
-    if (max > this.#cap) {
-      this.#cap = max;
-      this.#wantsPtr = x.fin_arena_alloc(this.#cap * 20);
-      this.#buffer = undefined;
-    }
-    this.#views();
+    this.#grow();
+    this.#failed = false;
   }
 
   /**
@@ -212,12 +245,24 @@ export class MixerCore {
    * written). Frames the rings could not serve are underruns (zeros, counted, a stall raised).
    */
   quantum(l: Float32Array, r: Float32Array, frames = QUANTUM): number {
-    const x = this.x;
-    if (!this.#loaded) {
+    if (!this.#loaded || this.#failed) {
       l.fill(0, 0, frames);
       r.fill(0, 0, frames);
       return 1;
     }
+    try {
+      return this.#quantum(l, r, frames);
+    } catch (e) {
+      // Reported once by the caller; later quanta are silence until a plan, seek or source.
+      this.#failed = true;
+      l.fill(0, 0, frames);
+      r.fill(0, 0, frames);
+      throw e;
+    }
+  }
+
+  #quantum(l: Float32Array, r: Float32Array, frames: number): number {
+    const x = this.x;
     this.#views();
     const n = x.fin_mix_wants(this.#wantsPtr, this.#cap);
     if (n < 0) this.#check(n, "fin_mix_wants");
@@ -246,8 +291,8 @@ export class MixerCore {
     const st = x.fin_mix_render(this.#outL, this.#outR, frames);
     if (st < 0) this.#check(st, "fin_mix_render");
     this.#views();
-    l.set(this.#l.subarray(0, frames));
-    r.set(this.#r.subarray(0, frames));
+    copy(this.#l, l, frames);
+    copy(this.#r, r, frames);
     this.#watch(frames);
     return st;
   }
@@ -365,6 +410,13 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
             this.port.postMessage({ type: "loaded" });
             return;
           }
+          case "source": {
+            const src = { asset: m.asset as string, channels: m.channels as number, spans: (m.spans as SharedArrayBuffer[]).map((b) => new PcmSpan(b)) };
+            this.sources.push(src);
+            this.failed = false;
+            this.core?.addSource(src);
+            return;
+          }
           case "spans": {
             const spans = (m.spans as SharedArrayBuffer[]).map((b) => new PcmSpan(b));
             const s = this.sources.find((x) => x.asset === m.asset);
@@ -419,8 +471,8 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
         const k = Atomics.add(this.status, COST_COUNT, 1);
         this.costs[k % COST_SLOTS] = (clock!.now() - t) * 1000;
       }
-      l.set(this.l.subarray(0, n));
-      if (r !== l) r.set(this.r.subarray(0, n));
+      copy(this.l, l, n);
+      if (r !== l) copy(this.r, r, n);
       if (st === 0) {
         this.played += n;
         this.record(n);
@@ -433,8 +485,8 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
     playAhead(l: Float32Array, r: Float32Array, n: number): void {
       const p = this.play!;
       const got = fillWindow({ channels: 2, spans: [p.out] }, p.at, n, this.pair);
-      l.set(this.pair.subarray(0, n));
-      r.set(this.pair.subarray(n, 2 * n));
+      copy(this.pair, l, n);
+      for (let i = 0; i < n; i++) r[i] = this.pair[n + i]!;
       if (got < n) {
         l.fill(0, got);
         r.fill(0, got);
@@ -442,8 +494,8 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
       }
       p.at += n;
       this.played += n;
-      this.l.set(l);
-      this.r.set(r);
+      copy(l, this.l, n);
+      copy(r, this.r, n);
       this.record(n);
       if (this.status !== undefined) {
         Atomics.store(this.status, PLAYED, this.played);
@@ -458,8 +510,10 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
       const at = Atomics.load(c.head, 0);
       const k = Math.min(n, c.l.length - at);
       if (k <= 0) return;
-      c.l.set(this.l.subarray(0, k), at);
-      c.r.set(this.r.subarray(0, k), at);
+      for (let i = 0; i < k; i++) {
+        c.l[at + i] = this.l[i]!;
+        c.r[at + i] = this.r[i]!;
+      }
       Atomics.store(c.head, 0, at + k);
     }
 
