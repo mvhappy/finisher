@@ -7,7 +7,8 @@
 //! locked without unlocking it, because `keyring` unlocks a locked collection and unlocking
 //! prompts; a locked or absent Secret Service, or any error, picks the file store, and
 //! `choose` reports why. `keychain` mode insists on the keychain and fails instead. Every later
-//! call checks the lock again and runs under a 2 s deadline (`bounded`). Napi-free,
+//! call checks the lock again and runs under a 2 s deadline (`bounded`); on macOS a call past it
+//! is waiting on the Keychain's access dialog (`keychainPrompt`, #76). Napi-free,
 //! so `tests/vault.rs` includes it by path and drives `choose` with a fake.
 
 use fin_core::CoreError;
@@ -23,6 +24,10 @@ pub enum KcError {
     Locked,
     /// No keychain answers (no Secret Service on a headless host, no session bus).
     Absent(String),
+    /// The keychain is there and waiting for the person: a call past its deadline on macOS,
+    /// where the Keychain asks whether Finisher may read its item (after a signature change) and
+    /// nothing else blocks it (#76).
+    Prompt,
     /// Anything else the backend reported.
     Other(String),
 }
@@ -33,6 +38,7 @@ impl KcError {
         match self {
             KcError::Locked => "keychainLocked",
             KcError::Absent(_) => "keychainAbsent",
+            KcError::Prompt => "keychainPrompt",
             KcError::Other(_) => "keychainError",
         }
     }
@@ -94,9 +100,20 @@ pub fn choose(mode: Mode, kc: &dyn Keychain) -> Result<Choice, CoreError> {
 
 /// `SECRET_STORE_UNAVAILABLE` for a keychain that `keychain` mode insisted on, or that failed later.
 pub fn unavailable(e: &KcError) -> CoreError {
-    CoreError::new("SECRET_STORE_UNAVAILABLE", "the system keychain cannot be used now")
-        .with_details(json!({ "reason": e.reason() }))
-        .with_fix("Unlock the system keychain, or let the server keep its secrets in files in its private data folder.")
+    let fix = match e {
+        KcError::Prompt => {
+            "Answer the Keychain dialog on this Mac (Always Allow lets the server in from now on), then retry."
+        }
+        _ => {
+            "Unlock the system keychain, or let the server keep its secrets in files in its private data folder."
+        }
+    };
+    CoreError::new(
+        "SECRET_STORE_UNAVAILABLE",
+        "the system keychain cannot be used now",
+    )
+    .with_details(json!({ "reason": e.reason() }))
+    .with_fix(fix)
 }
 
 /// The keychain account of `name` in `env_id`.
@@ -119,9 +136,31 @@ fn kc_err(e: keyring::Error) -> KcError {
 /// activation, a daemon waiting for a confirmation): the server never blocks on it.
 pub const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// What a keychain call past `DEADLINE` is. On macOS the Keychain is local and answers at once
+/// unless it shows its access dialog (a new signature asks again), so a call that waits is
+/// waiting for the person: `Prompt`. Elsewhere nothing prompts (Linux asks the lock first and
+/// never unlocks; Windows' Credential Manager never asks), so it is a backend that does not
+/// answer (a hung D-Bus activation): `Absent`.
+pub fn timed_out() -> KcError {
+    if cfg!(target_os = "macos") {
+        KcError::Prompt
+    } else {
+        KcError::Absent("timeout".into())
+    }
+}
+
 /// Runs `f` on its own thread and waits at most `DEADLINE` for it; past it the call is
-/// `Absent("timeout")` (the thread is left to finish on its own).
+/// [`timed_out`] (the thread is left to finish on its own).
 fn bounded<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, KcError> + Send + 'static,
+) -> Result<T, KcError> {
+    within(DEADLINE, timed_out(), f)
+}
+
+/// [`bounded`] with its deadline and its answer past it given (tests: a short one).
+pub fn within<T: Send + 'static>(
+    deadline: std::time::Duration,
+    past: KcError,
     f: impl FnOnce() -> Result<T, KcError> + Send + 'static,
 ) -> Result<T, KcError> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -131,8 +170,7 @@ fn bounded<T: Send + 'static>(
             let _ = tx.send(f());
         })
         .map_err(|e| KcError::Other(e.to_string()))?;
-    rx.recv_timeout(DEADLINE)
-        .unwrap_or_else(|_| Err(KcError::Absent("timeout".into())))
+    rx.recv_timeout(deadline).unwrap_or(Err(past))
 }
 
 /// Before every keychain call: on Linux the default collection must be unlocked now (it may

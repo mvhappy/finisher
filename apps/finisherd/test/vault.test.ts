@@ -164,6 +164,11 @@ describe("the identity key", () => {
     expect(keychainMissing("keychain", { kind: "file" })).toBeUndefined();
     expect(keychainMissing("keychain", { kind: "keychain" })).toBeUndefined();
     expect(keychainMissing("file", { kind: "file", reason: "keychainAbsent" })).toBeUndefined();
+    // The macOS Keychain's access dialog (#76): a reason of its own, and a fix that says to answer it.
+    expect(keychainMissing("keychain", { kind: "file", reason: "keychainPrompt" })).toBe("keychainPrompt");
+    expect(keychainWarning("keychainPrompt")).toMatchObject({ details: { reason: "keychainPrompt" }, fix: "Answer the Keychain dialog on this Mac (Always Allow), then restart the server." });
+    expect(keychainWarning("keychainAbsent")).toMatchObject({ fix: "Unlock the system keychain, then restart the server." });
+    expect(secretsWarnings({ kind: "file", reason: "keychainPrompt" })[0]).toMatchObject({ details: { reason: "keychainPrompt" }, fix: expect.stringMatching(/^Answer the Keychain dialog/) });
     // The first start records the store.
     const deps = open();
     openSecrets({ ...deps, serverData, env: fileEnv });

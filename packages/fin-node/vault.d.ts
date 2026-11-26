@@ -1,9 +1,12 @@
 // The vault and the identity key (5B Task 2, Decisions 4–6).
 
-/** Which store a vault uses; `reason` says why a file store stands in for the keychain. */
+/**
+ * Which store a vault uses; `reason` says why a file store stands in for the keychain
+ * (`keychainPrompt`: the macOS Keychain is showing its access dialog, #76).
+ */
 export interface VaultBackend {
   kind: "keychain" | "file" | "fileWrapped";
-  reason?: "keychainLocked" | "keychainAbsent" | "keychainError";
+  reason?: "keychainLocked" | "keychainAbsent" | "keychainPrompt" | "keychainError";
 }
 
 /**

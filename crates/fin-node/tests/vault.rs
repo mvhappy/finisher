@@ -269,6 +269,60 @@ fn locked_secret_service_falls_back_without_prompt() {
     );
 }
 
+/// #76: a keychain call past its deadline is the Keychain's access dialog on macOS
+/// (`keychainPrompt`, whose fix says to answer it), a backend that does not answer elsewhere
+/// (`keychainAbsent`); a keychain that answers "absent" is `keychainAbsent` everywhere. The
+/// deadline is injected (`within`): no real Keychain is asked.
+#[test]
+fn a_keychain_call_past_its_deadline_is_a_prompt_on_macos() {
+    let short = std::time::Duration::from_millis(20);
+    let waits = || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        Ok(())
+    };
+    let e = keychain::within(short, KcError::Prompt, waits).unwrap_err();
+    assert_eq!(e.reason(), "keychainPrompt");
+    let err = keychain::unavailable(&e);
+    assert_eq!(err.code.to_string(), "SECRET_STORE_UNAVAILABLE");
+    assert_eq!(err.details["reason"], "keychainPrompt");
+    assert!(
+        err.fix
+            .as_deref()
+            .unwrap()
+            .starts_with("Answer the Keychain dialog"),
+        "{err:?}"
+    );
+    // In time, the call's own answer stands: an absent keychain stays absent.
+    let absent = keychain::within(short * 50, KcError::Prompt, || -> Result<(), KcError> {
+        Err(KcError::Absent("no session bus".into()))
+    });
+    assert_eq!(absent.unwrap_err().reason(), "keychainAbsent");
+    // What a real call past its deadline is on this platform.
+    let past = keychain::timed_out();
+    let want = if cfg!(target_os = "macos") {
+        "keychainPrompt"
+    } else {
+        "keychainAbsent"
+    };
+    assert_eq!(past.reason(), want);
+    // `auto` falls back with the reason; `keychain` mode fails with it.
+    let kc = fake(Err(KcError::Prompt));
+    assert_eq!(
+        choose(Mode::Auto, &kc).unwrap(),
+        Choice::File {
+            reason: Some("keychainPrompt")
+        }
+    );
+    let e = choose(Mode::Keychain, &kc).unwrap_err();
+    assert_eq!(e.details["reason"], "keychainPrompt");
+    assert!(
+        keychain::unavailable(&KcError::Absent("x".into()))
+            .fix
+            .unwrap()
+            .starts_with("Unlock")
+    );
+}
+
 #[test]
 fn keychain_error_falls_back() {
     let kc = fake(Err(KcError::Other("backend said no".into())));

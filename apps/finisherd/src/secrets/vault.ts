@@ -151,7 +151,9 @@ export function secretsWarnings(backend: VaultBackend): ReadonlyArray<Record<str
       fix:
         backend.reason === "keychainLocked"
           ? "Unlock the system keychain and restart the server to keep secrets there."
-          : "Keep the server-data folder private to your account; give the server a secrets key file to encrypt them.",
+          : backend.reason === "keychainPrompt"
+            ? "Answer the Keychain dialog on this Mac (Always Allow), then restart the server to keep secrets there."
+            : "Keep the server-data folder private to your account; give the server a secrets key file to encrypt them.",
     },
   ];
 }
@@ -208,10 +210,18 @@ function unavailableBox(reason: string): SecretBox {
       "SECRET_STORE_UNAVAILABLE",
       "the system keychain that holds this server's secrets does not answer",
       { reason },
-      "Unlock the system keychain, then restart the server.",
+      keychainFix(reason),
     );
   };
   return { seal: refuse, open: refuse };
+}
+
+/** What the person does when the keychain holding the secrets does not answer for `reason` (the vault's). */
+export function keychainFix(reason: string): string {
+  // The macOS Keychain is showing its access dialog (#76): unlocking is not the step.
+  return reason === "keychainPrompt"
+    ? "Answer the Keychain dialog on this Mac (Always Allow), then restart the server."
+    : "Unlock the system keychain, then restart the server.";
 }
 
 /** `server.status`'s warning while the keychain recorded as holding the secrets does not answer (`reason`: the vault's). */
@@ -220,7 +230,7 @@ export function keychainWarning(reason: string): Record<string, unknown> {
     code: "SECRETS_KEYCHAIN_UNAVAILABLE",
     details: { reason },
     message: "the system keychain that holds this server's identity and secrets does not answer: paired devices, remote access and stored provider keys are unavailable",
-    fix: "Unlock the system keychain, then restart the server.",
+    fix: keychainFix(reason),
   };
 }
 
@@ -234,7 +244,7 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
     // The keychain holds this environment's secrets and does not answer: never a rotation.
     const warning = keychainWarning(reason);
     const refuse = (): never => {
-      throw finError("SECRET_STORE_UNAVAILABLE", "the server's secrets are not available now", { reason }, "Unlock the system keychain, then restart the server.");
+      throw finError("SECRET_STORE_UNAVAILABLE", "the server's secrets are not available now", { reason }, keychainFix(reason));
     };
     return {
       vault,
