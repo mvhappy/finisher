@@ -464,15 +464,13 @@ fn keyed_style_zone_retry_echoes_the_committed_area() {
         "safeZone",
         "tiktok",
     ];
-    let mut first = t.run(&args);
+    let first = t.run(&args);
     let rev = t.rev();
     let again = t.run(&args);
     assert_eq!(t.rev(), rev, "a retry commits nothing");
     assert_eq!(again["resolved"]["safeArea"]["zone"], "tiktok", "{again}");
     assert_eq!(again["resolved"]["safeArea"]["width"], 720, "{again}");
-    // The retry echoes the commit but for `fonts`: a keyed retry of any font-planning write
-    // plans no pins and leaves `resolved.fonts` out (`builder_fonts::plan_fonts`; `style set
-    // … text.size` alike), so it is not compared here.
-    first["resolved"].as_object_mut().unwrap().remove("fonts");
+    // `resolved.fonts` too: the commit's pins and the notes, as the first answer said (#682).
+    assert!(first["resolved"]["fonts"].is_object(), "{first}");
     assert_eq!(again, first, "a retry echoes the commit");
 }

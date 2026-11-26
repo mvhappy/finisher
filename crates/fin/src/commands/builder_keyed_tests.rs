@@ -48,6 +48,14 @@ impl Backend for Imported {
     fn open_project(&self, _dir: &Path, _relocate: bool) -> Result<Value, CoreError> {
         unreachable!()
     }
+    /// What the head lacks, as `Planning` says; no pins (the commit holds them).
+    fn fonts_plan(&self, _branch: &str, ops: &[Op]) -> Result<FontPlan, CoreError> {
+        assert!(ops.is_empty(), "a replay plans no ops");
+        Ok(FontPlan {
+            ops: Vec::new(),
+            notes: vec![json!({ "code": "FONT_NOT_IN_CATALOG", "family": "Nope" })],
+        })
+    }
 }
 
 /// A keyed `caption import` answered from the log echoes the commit's blocks, items and words,
@@ -239,7 +247,8 @@ fn write_caption_as(
 /// `--dry-run`, which plans no pins offline only) looks its key up again: committed
 /// meanwhile, that commit is the answer, not the failure (#386). The pins this attempt
 /// planned before its dry-run plan failed are not that commit's: neither `resolved.fonts`
-/// nor a batch's `fonts` echoes them (Opus review of fu-l2-fin).
+/// nor a batch's `fonts` echoes them (Opus review of fu-l2-fin), only the commit's own (none
+/// here; nothing at all when `fonts.plan` fails, #682).
 #[test]
 fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
     let hash = args_hash(&[json!({ "cmd": "caption.add", "args": { "text": "Hi" } })]);
@@ -274,12 +283,18 @@ fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
         assert_eq!(doc["txId"], "k", "{doc}");
         assert!(doc.get("dryRun").is_none(), "{doc}");
         let case = format!("dry {dry_run}, fonts {fonts_fail}, batch {batch}: {doc}");
-        assert!(doc.get("fonts").is_none(), "{case}");
+        let fonts = match batch {
+            true => doc.get("fonts"),
+            false => doc["resolved"].get("fonts"),
+        };
+        let theirs = json!({ "planned": [], "notes": [] });
+        assert_eq!(fonts, (!fonts_fail).then_some(&theirs), "{case}");
         let resolved = match batch {
             true => &doc["steps"][0]["resolved"],
             false => &doc["resolved"],
         };
-        assert!(resolved.get("fonts").is_none(), "{case}");
+        assert!(batch || doc.get("fonts").is_none(), "{case}");
+        assert!(!batch || resolved.get("fonts").is_none(), "{case}");
         assert_eq!(*backend.asked.borrow(), 2);
     }
 }
@@ -434,12 +449,18 @@ fn keyed_dry_run_whose_plan_answers_the_commit_replays_it() {
             assert_eq!(doc["rev"], 2, "{case}");
             assert_eq!(doc["txId"], "k", "{case}");
             assert_eq!(doc["bindings"], json!(committed.bindings), "{case}");
-            assert!(doc.get("fonts").is_none(), "{case}");
-            let resolved = match batch {
-                true => &doc["steps"][0]["resolved"],
-                false => &doc["resolved"],
+            // The commit's font pins (none: its stand-in is no `font.pin`), never this
+            // attempt's stand-in (#682).
+            let (fonts, other) = match batch {
+                true => (doc.get("fonts"), doc["steps"][0]["resolved"].get("fonts")),
+                false => (doc["resolved"].get("fonts"), doc.get("fonts")),
             };
-            assert!(resolved.get("fonts").is_none(), "{case}");
+            assert_eq!(
+                fonts,
+                Some(&json!({ "planned": [], "notes": [] })),
+                "{case}"
+            );
+            assert!(other.is_none(), "{case}");
             assert_eq!(*backend.asked.borrow(), lookups, "{case}");
         }
     }
@@ -545,3 +566,6 @@ fn a_failed_plan_looks_its_key_up_once() {
     assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
     assert_eq!(*backend.asked.borrow(), 2);
 }
+
+#[path = "builder_replay_fonts_tests.rs"]
+mod replay_fonts;
