@@ -612,6 +612,8 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ("media.caps", By::Person, &["media", "caps"]),
     ("media.probe", By::Person, &["media", "probe", "$a1"]),
     ("cache.status", By::Person, &["cache", "status"]),
+    ("analysis.status", By::Person, &["analysis", "status"]),
+    ("models.ls", By::Person, &["models", "ls"]),
     ("asset.add", By::Setup, &["asset", "add", "v.webm"]),
     (
         "media.proxy",
@@ -830,6 +832,36 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
 /// Typed outputs no `fin` invocation can produce in a test, and why. Their types mirror the
 /// server's answers to a person (the console).
 const UNRUN: &[(&str, &str)] = &[
+    // 8C Task 20a: nothing on integration produces a transcript, so these need one seeded
+    // into the analysis cache: `cli_transcript.rs` runs each (switch on) on its seeded project.
+    (
+        "analysis.get",
+        "needs a cached transcript: cli_transcript.rs seeds one and runs it",
+    ),
+    (
+        "analysis.marks",
+        "needs a cached transcript: cli_transcript.rs seeds one and runs it",
+    ),
+    (
+        "transcript.show",
+        "needs a cached transcript: cli_transcript.rs seeds one and runs it",
+    ),
+    (
+        "transcript.cut",
+        "needs a cached transcript: cli_transcript.rs seeds one and runs it",
+    ),
+    (
+        "transcript.keep",
+        "needs a cached transcript: cli_transcript.rs seeds one and runs it",
+    ),
+    (
+        "caption.resync",
+        "needs captions from a cached transcript: cli_transcript.rs runs it",
+    ),
+    (
+        "models.fetch",
+        "no enabled plugin names a model on integration until 8C Task 21 (the bundled speech package)",
+    ),
     (
         "server.reset-id",
         "offline only: SERVER_RUNNING while a finisherd holds the server data; cli_server.rs runs it, switch on",

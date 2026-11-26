@@ -93,9 +93,11 @@ fn page_of(t: &Transcript, k: usize) -> Value {
     })
 }
 
+type Answer = Box<dyn Fn(&Value) -> Result<Value, CoreError>>;
+
 /// A fake answering `analysis.get` page by page through `pages`, recording each payload.
 struct Pages {
-    pages: Box<dyn Fn(&Value) -> Result<Value, CoreError>>,
+    pages: Answer,
     asked: RefCell<Vec<Value>>,
 }
 

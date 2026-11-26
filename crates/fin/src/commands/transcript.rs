@@ -241,7 +241,7 @@ fn shown(
         at.is_some_and(|x| from.is_none_or(|f| x >= f) && to.is_none_or(|e| x < e))
     });
     let first = picked.next();
-    let last = picked.last().or(first);
+    let last = picked.next_back().or(first);
     Ok(first
         .zip(last)
         .map(|(first, last)| WordRange { first, last }))
@@ -259,7 +259,7 @@ pub fn show(
     let (item, asset, rate) = match addr::item(project, &a.of) {
         Ok((tl, _, it)) => (Some(it), clip_asset(it)?.to_string(), tl.rate),
         Err(_) if project.assets.contains_key(&a.of) => (None, a.of.clone(), project.rate),
-        Err(e) => return Err(e.with_fix("name a clip (c3) or an asset (a1) of the project")),
+        Err(e) => return Err(e),
     };
     let fetched = fetch(
         backend,

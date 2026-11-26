@@ -118,6 +118,9 @@ resolved! {
         pub captions: Vec<Resynced>,
         #[serde(default)]
         pub outcome: Option<String>,
+        /// The font pins the server planned for the new words.
+        #[serde(default)]
+        pub fonts: Option<super::super::caption::out::FontsEcho>,
     }
 
     /// A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),
