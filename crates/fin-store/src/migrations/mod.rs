@@ -19,7 +19,9 @@
 //!   refuses (`DB_TOO_NEW`, `NOT_A_PROJECT_DB`) is never written to.
 //! - Each step has a class (arch D39, as the model's steps in `fin_core::upgrade`): a
 //!   [`StepClass::Breaking`] step raises `minReaderVersion` to its target, an
-//!   [`StepClass::Additive`] one (a new derived table older code does not read) leaves it.
+//!   [`StepClass::Additive`] one (a new derived table older code does not read) leaves it,
+//!   and installs [`crate::derived_stale`]'s marks for that table, since an older binary
+//!   writes without maintaining it.
 //!   [`check`] refuses `DB_TOO_NEW` only on a `minReaderVersion` above [`DB_VERSION`] (absent:
 //!   the `user_version`); a newer `user_version` at a floor this code meets opens as it is,
 //!   never migrated or re-stamped. An additive model step adds no migration; a breaking one
