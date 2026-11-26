@@ -113,28 +113,7 @@ pub struct Proposed {
     pub bindings: BTreeMap<String, String>,
 }
 
-/// What the sender transmits (what `mark_sent` returned): the tx and the snapshot's generation.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SendForm {
-    pub tx: Tx,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub generation: Option<Generation>,
-    /// The generation `tx.seenRev` was read at (the session's), sent with it (arch D41).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub seen_generation: Option<Generation>,
-}
-
-impl SendForm {
-    fn new(tx: Tx, generation: Option<&Generation>) -> SendForm {
-        let seen_generation = tx.seen_rev.and(generation.cloned());
-        SendForm {
-            tx,
-            generation: generation.cloned(),
-            seen_generation,
-        }
-    }
-}
+pub use crate::core::pending_send::SendForm;
 
 /// The sent tx as the server's own rebase predicts it at the head: the state and its bindings
 /// (the tx's own placeholders to the client's ids).
@@ -483,6 +462,7 @@ impl Pending {
         tx_id: &str,
         rev: u64,
         generation: Option<&Generation>,
+        floor: Option<u32>,
     ) -> Result<SendForm, CoreError> {
         let i = self
             .find(tx_id)
@@ -504,7 +484,7 @@ impl Pending {
                 );
             }
         };
-        Ok(SendForm::new(tx, generation))
+        Ok(SendForm::new(tx, generation, floor))
     }
 
     /// Freezes the head's send form and returns it: the sender sends it, and every retry sends
@@ -515,6 +495,7 @@ impl Pending {
         committed: &Project,
         rev: u64,
         generation: Option<&Generation>,
+        floor: Option<u32>,
         m: Option<&dyn TextMeasurer>,
     ) -> Result<SendForm, CoreError> {
         let i = self
@@ -540,7 +521,7 @@ impl Pending {
         e.state = State::Sent;
         self.exact = Some(Exact::at(committed));
         self.predict_exact(committed, m);
-        Ok(SendForm::new(tx, generation))
+        Ok(SendForm::new(tx, generation, floor))
     }
 
     /// After the session applied the record `c` (the state was `before`, is `committed` at

@@ -145,6 +145,9 @@ pub(crate) enum Call {
     FontsPlan {
         branch: String,
         ops_json: String,
+        /// The tx's `schemaVersion` and `minSchemaVersion` (#720, `tx_input::parse_ops`).
+        schema_version: Option<u32>,
+        min_schema_version: Option<u32>,
     },
     /// `setCollect`: the project's collection flag (`default` or `never`).
     SetCollect {

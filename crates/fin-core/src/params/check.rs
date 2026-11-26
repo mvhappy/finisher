@@ -7,6 +7,27 @@ use crate::model::ParamValue;
 use crate::params::{ParamSpec, ParamType};
 use crate::time::Rational;
 
+/// The `details` key (`true`) marking a refusal that depends on this model's parameter specs
+/// alone, not on the project's data or a usage rule every model holds: a path or effect kind
+/// with no spec in its scope (`PARAM_UNKNOWN`), an enum value not among the spec's
+/// (`PARAM_TYPE`), a value outside a spec's bounds (`INVALID_RANGE`). A newer model may have
+/// that spec, add that value or widen that bound, so for an edit from a client ahead
+/// ([`crate::upgrade::too_new_at_apply`]) such a refusal is `EDIT_TOO_NEW`.
+pub const SPEC_ONLY: &str = "specOnly";
+
+/// `e` marked [`SPEC_ONLY`].
+pub(crate) fn spec_only(e: CoreError) -> CoreError {
+    e.with_detail(SPEC_ONLY, true)
+}
+
+/// `e` without the [`SPEC_ONLY`] mark: a spec's refusal standing for a rule every model holds.
+pub(crate) fn not_spec_only(mut e: CoreError) -> CoreError {
+    if let Value::Object(d) = &mut e.details {
+        d.remove(SPEC_ONLY);
+    }
+    e
+}
+
 /// [`check_shape`] then [`check_range`], at the spec's own path.
 pub fn validate(spec: &ParamSpec, value: &ParamValue) -> Result<(), CoreError> {
     check_shape(spec, spec.path, value)?;
@@ -14,7 +35,8 @@ pub fn validate(spec: &ParamSpec, value: &ParamValue) -> Result<(), CoreError> {
 }
 
 /// The value's shape (structural): its variant, an enum name, a colour's form, a canonical
-/// rational, whole pixels. `PARAM_TYPE` `{path, expected, got}` with the spec's fix text.
+/// rational, whole pixels. `PARAM_TYPE` `{path, expected, got}` with the spec's fix text; a
+/// text value an enum does not name is [`SPEC_ONLY`].
 pub fn check_shape(spec: &ParamSpec, path: &str, value: &ParamValue) -> Result<(), CoreError> {
     let ok = match (&spec.ty, value) {
         (ParamType::Number { .. }, ParamValue::Number(_))
@@ -47,23 +69,28 @@ pub fn check_shape(spec: &ParamSpec, path: &str, value: &ParamValue) -> Result<(
         (ParamType::Size { .. }, ParamValue::Vec2(v)) => vec2(*v),
         _ => value_phrase(value).to_string(),
     };
-    Err(
-        CoreError::new("PARAM_TYPE", format!("{path} takes {phrase}, not {got}"))
-            .with_details(json!({ "path": path, "expected": expected, "got": value_kind(value) }))
-            .with_fix(fill(spec, path)),
-    )
+    let e = CoreError::new("PARAM_TYPE", format!("{path} takes {phrase}, not {got}"))
+        .with_details(json!({ "path": path, "expected": expected, "got": value_kind(value) }))
+        .with_fix(fill(spec, path));
+    Err(match (&spec.ty, value) {
+        (ParamType::Enum { .. }, ParamValue::Text(_)) => spec_only(e),
+        _ => e,
+    })
 }
 
 /// The value's range (policy): numbers, each `vec2` component, times, rationals and sizes
 /// inside the spec's bounds; text no longer than its limit. `INVALID_RANGE`
-/// `{path, value, min, max, unit}` with the spec's fix text. Assumes [`check_shape`] passed.
+/// `{path, value, min, max, unit}` with the spec's fix text, [`SPEC_ONLY`]. Assumes
+/// [`check_shape`] passed.
 pub fn check_range(spec: &ParamSpec, path: &str, value: &ParamValue) -> Result<(), CoreError> {
     let unit = spec.unit.map_or(String::new(), |u| format!(" {u}"));
     let out = |shown: String, v: Value, min: Value, max: Value, bounds: String| {
-        CoreError::new("INVALID_RANGE", format!("{path} {shown} is {bounds}{unit}"))
-            .with_details(json!({ "path": path, "value": v, "min": min, "max": max,
-                                  "unit": spec.unit }))
-            .with_fix(fill(spec, path))
+        spec_only(
+            CoreError::new("INVALID_RANGE", format!("{path} {shown} is {bounds}{unit}"))
+                .with_details(json!({ "path": path, "value": v, "min": min, "max": max,
+                                      "unit": spec.unit }))
+                .with_fix(fill(spec, path)),
+        )
     };
     match (&spec.ty, value) {
         (ParamType::Number { min, max }, ParamValue::Number(x)) if x < min || x > max => Err(out(
@@ -126,13 +153,15 @@ pub fn check_range(spec: &ParamSpec, path: &str, value: &ParamValue) -> Result<(
             if s.chars().count() > *max_len as usize =>
         {
             let n = s.chars().count();
-            Err(CoreError::new(
-                "INVALID_RANGE",
-                format!("{path} is {n} characters long; the limit is {max_len}"),
-            )
-            .with_details(json!({ "path": path, "value": n, "min": 0, "max": max_len,
+            Err(spec_only(
+                CoreError::new(
+                    "INVALID_RANGE",
+                    format!("{path} is {n} characters long; the limit is {max_len}"),
+                )
+                .with_details(json!({ "path": path, "value": n, "min": 0, "max": max_len,
                                   "unit": "characters" }))
-            .with_fix(fill(spec, path)))
+                .with_fix(fill(spec, path)),
+            ))
         }
         _ => Ok(()),
     }
@@ -214,7 +243,8 @@ pub(crate) fn fill(spec: &ParamSpec, path: &str) -> String {
 }
 
 /// `PARAM_UNKNOWN`: `message`, with `details` plus `path` and the closest of `candidates`
-/// (at most three, by edit distance, ties in their order).
+/// (at most three, by edit distance, ties in their order). Unmarked: a caller whose scope has
+/// no spec for `path` marks it [`spec_only`].
 pub(crate) fn unknown(
     message: String,
     path: &str,

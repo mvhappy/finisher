@@ -20,7 +20,9 @@ export function branchReads(
     evalFrame: (projectId, requested, timeline, t, rev) => at<FramePlan>(projectId, requested, (e, b) => e.evalFrame(b, timeline, t, rev)),
     evalAudio: (projectId, requested, timeline, from, to, rev) =>
       at<AudioPlan>(projectId, requested, (e, b) => e.evalAudio(b, timeline, from, to, rev)),
-    fontsPlan: (projectId, requested, ops) => at<FontsPlan>(projectId, requested, (e, b) => e.fontsPlan(b, JSON.stringify(ops))),
+    // #720: with the tx's stamp, so a client ahead's ops are read as its commit will be.
+    fontsPlan: (projectId, requested, ops, stamp) =>
+      at<FontsPlan>(projectId, requested, (e, b) => e.fontsPlan(b, JSON.stringify(ops), stamp?.schemaVersion ?? null, stamp?.minSchemaVersion ?? null)),
     // With the registry's roots at the prepare's call (as `onBranch` hands them), which its job's materialiser binds under (#654).
     prepareMediaJob: (projectId, requested, timeline, times, inputDir, fontCache, paramsJson) =>
       at<MediaJobPrepared>(projectId, requested, async (e, b, roots) => {

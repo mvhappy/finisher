@@ -12,6 +12,8 @@ writeFileSync(join(out, "schema/fin-core.schema.json"), "{}\\n");
 writeFileSync(join(out, "src/generated/index.ts"), "export type A = 1;\\n");
 mkdirSync(join(out, "../contracts/src/generated"), { recursive: true });
 writeFileSync(join(out, "../contracts/src/generated/schemas.ts"), "export const ASchema = 1;\\n");
+mkdirSync(join(out, "../plugin-sdk/src/generated"), { recursive: true });
+writeFileSync(join(out, "../plugin-sdk/src/generated/model.ts"), "export const MODEL_FLOOR = 1;\\n");
 `;
 // The eval harness's generator (sp7h Task 1): `eval-types.ts` from the Rust types of fin-eval.
 const evalGenerator = `
@@ -37,7 +39,7 @@ writeFileSync(join(out, "../preview/src/generated/error-class.ts"), "export cons
 const ERRORS_JSON = '{"version":1}\n';
 const ERRORS_TS = 'export type ErrorCode = "CONFLICT";\n';
 const ERRORS_CLASS = "export const ERROR_CLASS = {};\n";
-const files = (ts, effect = "export const ASchema = 1;\n", evalTs = "export type EvalTask = 1;\n", errors = { json: ERRORS_JSON, ts: ERRORS_TS, cls: ERRORS_CLASS }) => ({
+const files = (ts, effect = "export const ASchema = 1;\n", evalTs = "export type EvalTask = 1;\n", errors = { json: ERRORS_JSON, ts: ERRORS_TS, cls: ERRORS_CLASS }, sdkModel = "export const MODEL_FLOOR = 1;\n") => ({
   "packages/core-types/scripts/generate-errors.mjs": errorsGenerator,
   ...(errors.json === null ? {} : { "packages/contracts/errors.json": errors.json }),
   ...(errors.ts === null ? {} : { "packages/contracts/src/generated/errors.ts": errors.ts }),
@@ -49,6 +51,7 @@ const files = (ts, effect = "export const ASchema = 1;\n", evalTs = "export type
   "packages/core-types/schema/fin-core.schema.json": "{}\n",
   "packages/core-types/src/generated/index.ts": ts,
   "packages/contracts/src/generated/schemas.ts": effect,
+  "packages/plugin-sdk/src/generated/model.ts": sdkModel,
 });
 const gate = (root) => runGate("./check-generated-types.mjs", ["--root", root]);
 
@@ -67,6 +70,12 @@ test("a stale contracts Effect schema file is drift", () => {
   const r = gate(fixtureRoot(files("export type A = 1;\n", "export const ASchema = 2;\n")));
   assert.equal(r.code, 1);
   assert.match(r.out, /GENERATED_TYPES_DRIFT: packages\/contracts\/src\/generated\/schemas\.ts/);
+});
+
+test("a stale plugin SDK model file is drift (#720: its floor is generated)", () => {
+  const r = gate(fixtureRoot(files("export type A = 1;\n", undefined, undefined, undefined, "export const MODEL_FLOOR = 2;\n")));
+  assert.equal(r.code, 1);
+  assert.match(r.out, /GENERATED_TYPES_DRIFT: packages\/plugin-sdk\/src\/generated\/model\.ts/);
 });
 
 test("eval_types_generated: the eval harness's types match the Rust output; a hand edit or a missing file is drift", () => {

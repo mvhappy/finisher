@@ -495,9 +495,47 @@ other is final, and a code the client knows keeps its own rules whatever the wir
      breaking step makes it read-only with no frame sent, and the server is unharmed. The TS
      plugin SDK's `MODEL_SCHEMA` is repinned to 10; a plugin tx stamped host + 1 is
      `SCHEMA_VERSION` naming both, with the fix "update Finisher".
-   - Waits on the owner (#720 options 1-3): the additive write path, whether an older server
-     accepts a newer client's edit that uses nothing new (its strict read), the client writes
-     down, or the client is always read-only when ahead. Until then S5 asserts today's refusal.
+   - Decided (owner, 2026-11-25, #720): option 1, server-side strict accept. Through an
+     additive step the client sends at its own version with its floor; an older server whose
+     version meets the floor reads the edit with the strict read it applies to new input and
+     stores it at its own version, or refuses that one edit as "server update needed". Through
+     a breaking step the client is read-only with one final error. No hello field.
+   - Built (2026-11-25, #720, fu-720-accept): `fin_core::upgrade::accept_ahead` takes the floor
+     (`minSchemaVersion`) off a client tx and restamps one above the server whose floor it
+     meets to the server's version; `fin-node`'s `parse_tx` (`tx.commit`, `planCommit`: the WASM
+     client, `fin` and agents) and `pluginCommandOutcome` then run their strict read, and an op
+     or key it leaves unread refuses that edit `EDIT_TOO_NEW {serverSchema, clientSchema, op?,
+     key?}` (`upgrade::edit_too_new`; fix: update the server to model schema N). Not final: a
+     distinct code from `SERVER_TOO_OLD`, so the client tells them apart by code; `commitGuarded`
+     passes it through and the copy stays writable, and the pending queue drops that edit
+     (`dropped` with the error). Without a floor, or with one above the server,
+     `SCHEMA_VERSION` stays and the client reads it as final. The client sends its floor only
+     while the served snapshot says the server is behind it (`Session.sendFloor`, carried by
+     `commitGuarded` and the pending send form), so a server at its version gets the form it
+     always got (byte for byte: the send form serializes the tx itself, the floor after its
+     fields). S5 asserts it: a plain edit is stored at the server's version, a `skew.probe`
+     edit is `EDIT_TOO_NEW` and the next plain edit is stored (the journal's accepted
+     `log.commit` count rises by exactly one across it), with no `REPLAY_FAILED`, no
+     re-snapshot and the server unharmed. S6 asserts the breaking step: the client ahead reads
+     and follows the older server's record (its state equal to a fresh snapshot) and is
+     read-only before sending, `writable()` and `commitGuarded` both one final
+     `SERVER_TOO_OLD {serverSchema, clientSchema}`, with no commit frame sent, no error event
+     and no re-snapshot. The other writers send their floor too, only where it is read: `fin`
+     beside a tx to a server whose snapshot is behind it (`backend::send_floor` of
+     `Snapshot::served_schema`, the version read off the wire; in `tx.commit`'s
+     `tx.minSchemaVersion`, and with `fonts.plan`'s ops, which the server reads as it will the
+     tx), and both plugin SDKs to a host announcing `wire:tx.minSchemaVersion`
+     (`fin_plugin_api::features::TX_FLOOR`; a host built before it refuses the key, so it gets
+     the form it always read): `CommandOut::Tx`'s `minSchemaVersion`, the Rust SDK's
+     `floor_for(SCHEMA_VERSION)` (`CommandOut::with_floor_for`), the TS SDK's `MODEL_FLOOR`
+     (`toCommandOut(result, host)`), generated with core-types into
+     `plugin-sdk/src/generated/model.ts` beside `MODEL_SCHEMA`. A restamped edit that decodes
+     but names a parameter or effect kind the server has no spec for (`PARAM_UNKNOWN` at
+     apply) is `EDIT_TOO_NEW` naming the path; a failure no op or key explains stays
+     `INVALID_OP`. Finality is the copy's core's: `Session.serverRefused` (called by
+     `commitGuarded`, and by `reject` for the pending queue) keeps a final refusal, after which
+     `writable()`, `propose`, `sendForm` and `markSent` refuse `SERVER_TOO_OLD` locally;
+     `EDIT_TOO_NEW` never makes it final.
 4. **The 9→10 step (owner, 2026-11-25, #317).** The pinned schema-9 client predates the
    tolerant read, so S1 at 9→10 asserts the strict behaviour (one final "update needed", no
    loop, no damage) through the additive step. A one-time exception: from 10→11 on S1 must

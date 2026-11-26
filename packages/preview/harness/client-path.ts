@@ -32,6 +32,8 @@ export interface WasmSession extends SessionHandle {
 }
 interface WasmGlue {
   default(o: { module_or_path: URL }): Promise<unknown>;
+  /** The model schema the module writes at (absent from a build before #720's harness rows). */
+  schemaVersion?(): number;
   Session: { fromSnapshot(projectJson: string, rev: number, generationJson: string | undefined): WasmSession };
 }
 
@@ -129,6 +131,8 @@ export interface ProbeReport {
   readonly txCommitSchemas: readonly number[];
   /** The current handle's rev, when it has one. */
   readonly rev?: number | undefined;
+  /** The subscribed wasm module's `schemaVersion()` (absent from a build without it). */
+  readonly wasmSchema?: number | undefined;
   /** The current handle's `writable()` (absent from a build without it). */
   readonly writable?: { readonly ok: true } | { readonly ok: false; readonly error: Failure } | undefined;
   /** Frames drawn: the drawn halves arrive with Task 3 (6F Tasks 9, 13, 16); 0 until then. */
@@ -433,6 +437,7 @@ async function probeStep(): Promise<ProbeReport> {
     txCommitFrames,
     txCommitSchemas: [...txCommitSchemas],
     rev: handle?.rev,
+    wasmSchema: typeof r?.wasm?.schemaVersion === "function" ? r.wasm.schemaVersion() : undefined,
     writable,
     framesDrawn: 0,
   };

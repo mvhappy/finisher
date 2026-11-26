@@ -33,6 +33,7 @@ impl Backend for Recording {
             rev: 7,
             project,
             generation: None,
+            served_schema: None,
         })
     }
     fn commit(
