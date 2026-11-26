@@ -10,8 +10,9 @@ const WAIT: Duration = Duration::from_secs(5);
 
 /// What the fake proxy answers after reading the `CONNECT`.
 enum Answer {
-    /// `200`, then relays both ways to the requested target.
-    Relay,
+    /// `200`, then relays both ways to this address whatever was asked: the sandbox's proxy
+    /// reaches the host's listener that `fin`'s own namespace cannot.
+    RelayTo(SocketAddr),
     /// `200` and the target's first bytes in the same write.
     OkThenGreeting(&'static str),
     /// This status line, then closes.
@@ -34,7 +35,6 @@ fn fake_proxy(answer: Answer) -> (SocketAddr, mpsc::Receiver<String>) {
             head.push(b[0]);
         }
         let head = String::from_utf8(head).unwrap();
-        let target: SocketAddr = head.split_whitespace().nth(1).unwrap().parse().unwrap();
         tx.send(head).unwrap();
         match answer {
             Answer::Status(s) => {
@@ -45,7 +45,7 @@ fn fake_proxy(answer: Answer) -> (SocketAddr, mpsc::Receiver<String>) {
                 client.write_all(msg.as_bytes()).unwrap();
                 thread::sleep(Duration::from_millis(200));
             }
-            Answer::Relay => {
+            Answer::RelayTo(target) => {
                 let upstream = TcpStream::connect(target).unwrap();
                 client
                     .write_all(b"HTTP/1.1 200 Connection Established\r\nVia: fake\r\n\r\n")
@@ -106,8 +106,9 @@ fn roundtrip(mut s: TcpStream) -> String {
 
 #[test]
 fn tunnels_with_connect_host_and_basic_auth() {
-    let target = echo_target();
-    let (proxy, rx) = fake_proxy(Answer::Relay);
+    // Refused directly (as in the sandbox's namespace): the tunnel is the way.
+    let target = closed_port();
+    let (proxy, rx) = fake_proxy(Answer::RelayTo(echo_target()));
     let url = format!("http://srt.x@{proxy}");
     let stream = connect_via(&target, WAIT, Some(&url)).unwrap();
     let head = rx.recv().unwrap();
@@ -124,8 +125,9 @@ fn tunnels_with_connect_host_and_basic_auth() {
 
 #[test]
 fn credentials_are_percent_decoded_and_absent_without_userinfo() {
-    let target = echo_target();
-    let (proxy, rx) = fake_proxy(Answer::Relay);
+    let target = closed_port();
+    let echo = echo_target();
+    let (proxy, rx) = fake_proxy(Answer::RelayTo(echo));
     let url = format!("HTTP://u%40x:p%3Aw@{proxy}/");
     connect_via(&target, WAIT, Some(&url)).unwrap();
     let head = rx.recv().unwrap();
@@ -134,7 +136,7 @@ fn credentials_are_percent_decoded_and_absent_without_userinfo() {
         "{head}"
     );
 
-    let (proxy, rx) = fake_proxy(Answer::Relay);
+    let (proxy, rx) = fake_proxy(Answer::RelayTo(echo));
     connect_via(&target, WAIT, Some(&format!("http://{proxy}"))).unwrap();
     assert!(!rx.recv().unwrap().contains("Proxy-Authorization"));
 }
@@ -164,20 +166,53 @@ fn refusal_names_the_status_when_the_direct_fallback_fails_too() {
 }
 
 #[test]
-fn refusal_falls_back_to_a_direct_connection() {
-    let (proxy, rx) = fake_proxy(Answer::Status("HTTP/1.1 403 Forbidden"));
+fn direct_first_a_reachable_server_never_meets_the_proxy() {
+    // Review O4: outside the sandbox a user's own loopback proxy (cntlm, mitmproxy) never sees
+    // fin's framing or credential: the direct connect succeeds and the proxy is not contacted.
     let target = echo_target();
-    let s = connect_via(&target, WAIT, Some(&format!("http://{proxy}"))).unwrap();
-    rx.recv().unwrap();
+    let proxy = watched();
+    let url = format!("http://srt.x@{}", proxy.local_addr().unwrap());
+    let s = connect_via(&target, WAIT, Some(&url)).unwrap();
     assert_eq!(roundtrip(s), "ping\n");
+    assert!(untouched(&proxy));
 }
 
 #[test]
-fn unreachable_proxy_falls_back_to_a_direct_connection() {
-    let target = echo_target();
+fn unreachable_proxy_reports_the_direct_error() {
+    let target = closed_port();
     let proxy = closed_port();
-    let s = connect_via(&target, WAIT, Some(&format!("http://{proxy}"))).unwrap();
-    assert_eq!(roundtrip(s), "ping\n");
+    let e = connect_via(&target, WAIT, Some(&format!("http://{proxy}"))).unwrap_err();
+    assert!(!is_refusal(&e));
+    assert_eq!(e.kind(), io::ErrorKind::ConnectionRefused);
+}
+
+#[test]
+fn a_slow_drip_proxy_is_held_to_the_wait() {
+    // Review O5: one deadline for the whole tunnel, not a timeout per read.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let (mut c, _) = listener.accept().unwrap();
+        for _ in 0..100 {
+            if c.write_all(b"H").is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    });
+    let start = Instant::now();
+    let e = connect_via(
+        &closed_port(),
+        Duration::from_secs(1),
+        Some(&format!("http://{proxy}")),
+    )
+    .unwrap_err();
+    assert!(
+        start.elapsed() < Duration::from_millis(2500),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(e.kind(), io::ErrorKind::TimedOut, "{e}");
 }
 
 #[test]
@@ -279,11 +314,6 @@ fn oversized_headers_are_an_error() {
         let _ = c.write_all(&vec![b'x'; MAX_HEADERS + 10]);
         thread::sleep(Duration::from_millis(200));
     });
-    let e = tunnel(
-        &parse_proxy(&format!("http://{proxy}")).unwrap(),
-        &closed_port(),
-        WAIT,
-    )
-    .unwrap_err();
+    let e = connect_via(&closed_port(), WAIT, Some(&format!("http://{proxy}"))).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::InvalidData);
 }

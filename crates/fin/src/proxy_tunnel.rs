@@ -7,6 +7,11 @@
 //! that proxy reaches the listener. The owner's decision (#296, Q2) is that `fin` tunnels
 //! through that proxy and otherwise connects directly as before.
 //!
+//! The direct connect is tried first and the tunnel only when it fails (review O4): inside the
+//! sandbox it fails at once (Linux `ECONNREFUSED`, macOS `EPERM`), and outside it a user's own
+//! loopback proxy (cntlm, mitmproxy) never sees `fin`'s framing or credential while the server
+//! answers directly. The whole attempt is held to one deadline, `wait` (review O5).
+//!
 //! Two rules are ours, on purpose:
 //! - only a loopback proxy is used, and only for a loopback target: the connection to the
 //!   server never leaves the machine, whatever `HTTP_PROXY` says;
@@ -38,9 +43,10 @@ pub fn connect(addr: &SocketAddr, wait: Duration) -> io::Result<TcpStream> {
     connect_via(addr, wait, proxy.as_deref())
 }
 
-/// [`connect`] with the proxy variable's value given. A failed tunnel falls back once to a
-/// direct connection; if that fails too, the tunnel's error is returned, as inside the
-/// sandbox it is the one that says what is wrong.
+/// [`connect`] with the proxy variable's value given: the direct connect first, the tunnel
+/// only when it fails, both within `wait`. When both fail, the tunnel's error is returned once
+/// the proxy was reached (inside the sandbox it is the one that says what is wrong, its
+/// refusal's status); an unreachable proxy returns the direct error.
 pub fn connect_via(
     addr: &SocketAddr,
     wait: Duration,
@@ -52,16 +58,34 @@ pub fn connect_via(
     else {
         return TcpStream::connect_timeout(addr, wait);
     };
-    let start = Instant::now();
-    let tunnel_err = match tunnel(&proxy, addr, wait) {
+    let deadline = Instant::now() + wait;
+    let direct_err = match TcpStream::connect_timeout(addr, wait) {
         Ok(stream) => return Ok(stream),
         Err(e) => e,
     };
-    let left = wait.saturating_sub(start.elapsed());
-    if left.is_zero() {
-        return Err(tunnel_err);
+    match tunnel(&proxy, addr, deadline) {
+        Ok(stream) => Ok(stream),
+        Err(Tunnel::Unreached) => Err(direct_err),
+        Err(Tunnel::Failed(e)) => Err(e),
     }
-    TcpStream::connect_timeout(addr, left).map_err(|_| tunnel_err)
+}
+
+/// Why a tunnel failed: the proxy itself could not be reached, or it was and the tunnel failed.
+enum Tunnel {
+    Unreached,
+    Failed(io::Error),
+}
+
+/// What is left of `deadline`, or a `TimedOut` error when nothing is.
+fn left(deadline: Instant) -> io::Result<Duration> {
+    let d = deadline.saturating_duration_since(Instant::now());
+    if d.is_zero() {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "the sandbox's proxy did not answer the tunnel in time",
+        ));
+    }
+    Ok(d)
 }
 
 /// Whether `e` is the proxy answering the `CONNECT` with something other than `200`: its
@@ -155,10 +179,22 @@ fn percent_decode(s: &str) -> Vec<u8> {
     out
 }
 
-fn tunnel(proxy: &Proxy, target: &SocketAddr, wait: Duration) -> io::Result<TcpStream> {
-    let mut stream = TcpStream::connect_timeout(&proxy.addr, wait)?;
-    stream.set_read_timeout(Some(wait))?;
-    stream.set_write_timeout(Some(wait))?;
+fn tunnel(proxy: &Proxy, target: &SocketAddr, deadline: Instant) -> Result<TcpStream, Tunnel> {
+    let wait = left(deadline).map_err(|_| Tunnel::Unreached)?;
+    let mut stream =
+        TcpStream::connect_timeout(&proxy.addr, wait).map_err(|_| Tunnel::Unreached)?;
+    handshake(&mut stream, proxy, target, deadline).map_err(Tunnel::Failed)?;
+    Ok(stream)
+}
+
+/// The `CONNECT` and its answer, within `deadline`; the stream comes back with no timeouts set.
+fn handshake(
+    stream: &mut TcpStream,
+    proxy: &Proxy,
+    target: &SocketAddr,
+    deadline: Instant,
+) -> io::Result<()> {
+    stream.set_write_timeout(Some(left(deadline)?))?;
     // `SocketAddr`'s display brackets an IPv6 address, as the request target needs.
     let mut request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
     if let Some(c) = &proxy.credentials {
@@ -167,7 +203,7 @@ fn tunnel(proxy: &Proxy, target: &SocketAddr, wait: Duration) -> io::Result<TcpS
     request.push_str("\r\n");
     stream.write_all(request.as_bytes())?;
     stream.flush()?;
-    let headers = read_headers(&mut stream)?;
+    let headers = read_headers(stream, deadline)?;
     let text = String::from_utf8_lossy(&headers);
     let status = text.lines().next().unwrap_or("").trim();
     let mut parts = status.split_whitespace();
@@ -183,12 +219,13 @@ fn tunnel(proxy: &Proxy, target: &SocketAddr, wait: Duration) -> io::Result<TcpS
     // `TimedConn` sets its own timeouts.
     stream.set_read_timeout(None)?;
     stream.set_write_timeout(None)?;
-    Ok(stream)
+    Ok(())
 }
 
-/// Reads up to and including the blank line that ends the headers, one byte at a time: the
-/// server may speak first, and its bytes right after the headers must stay in the stream.
-fn read_headers(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+/// Reads up to and including the blank line that ends the headers, one byte at a time (the
+/// server may speak first, and its bytes right after the headers must stay in the stream), each
+/// read bounded by what is left of `deadline` (review O5: a slow drip cannot stretch it).
+fn read_headers(stream: &mut TcpStream, deadline: Instant) -> io::Result<Vec<u8>> {
     let mut headers = Vec::new();
     let mut byte = [0u8; 1];
     while !headers.ends_with(b"\r\n\r\n") {
@@ -198,6 +235,7 @@ fn read_headers(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
                 format!("the sandbox's proxy sent more than {MAX_HEADERS} bytes of headers"),
             ));
         }
+        stream.set_read_timeout(Some(left(deadline)?))?;
         match stream.read(&mut byte) {
             Ok(0) => {
                 return Err(io::Error::new(
@@ -207,6 +245,17 @@ fn read_headers(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
             }
             Ok(_) => headers.push(byte[0]),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the sandbox's proxy did not answer the tunnel in time",
+                ));
+            }
             Err(e) => return Err(e),
         }
     }
