@@ -953,3 +953,134 @@ fn a_replay_reusing_our_own_recorded_orphan_keeps_its_entry() {
     assert_eq!(r.removed.len(), 1);
     assert!(!fs::exists(&path).unwrap());
 }
+
+// --- Review 2 (#363) ---
+
+#[test]
+fn a_leftover_entry_never_claims_an_identical_file_that_arrives_before_the_placement() {
+    let f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    // A crash after the record and before the placement left the entry.
+    f.store.note_placed_matte(&digest_of(&name)).unwrap();
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    // The replay: another machine's identical file arrives after its existence check.
+    let placed = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            fs::write(&target, b"own matte").unwrap();
+            store.note_placed_matte(d).map_err(Into::into)
+        },
+        |d| forget(store, d),
+    )
+    .unwrap();
+    assert!(!placed.created);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn same_bytes_arriving_between_the_check_and_the_record_are_never_recorded() {
+    let f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    let placed = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            fs::write(&target, b"own matte").unwrap();
+            store.note_placed_matte(d).map_err(Into::into)
+        },
+        |d| forget(store, d),
+    )
+    .unwrap();
+    assert!(!placed.created);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn an_undone_asset_add_whose_entry_was_dropped_keeps_its_file() {
+    let mut f = fx().on_sync_storage();
+    let (name, path) = f.place_own(b"own matte");
+    f.reference(&name);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    f.store
+        .undo(fin_store::HistoryReq {
+            tx_id: "u1".into(),
+            author: "test".into(),
+            stack: None,
+            branch: MAIN.into(),
+            dry_run: false,
+            args_hash: None,
+            to: None,
+            after_seq: None,
+        })
+        .unwrap();
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert!(r.removed.is_empty(), "{r:?}");
+    assert!(fs::exists(&path).unwrap());
+    // On local storage the undone record still names it.
+    let mut f = fx();
+    let (name, path) = f.place_own(b"own matte");
+    f.reference(&name);
+    f.store
+        .undo(fin_store::HistoryReq {
+            tx_id: "u1".into(),
+            author: "test".into(),
+            stack: None,
+            branch: MAIN.into(),
+            dry_run: false,
+            args_hash: None,
+            to: None,
+            after_seq: None,
+        })
+        .unwrap();
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.referenced, 1);
+    assert!(fs::exists(&path).unwrap());
+}
+
+#[test]
+fn a_database_restored_from_before_a_commit_keeps_the_committed_matte() {
+    let mut f = fx().on_sync_storage();
+    let (name, path) = f.place_own(b"own matte");
+    let db = f.store.db_path().to_path_buf();
+    let backup = f.root.join("backup.fdb");
+    // A backup with the entry and without the commit (VACUUM INTO: one consistent file).
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute("VACUUM INTO ?1", [backup.to_string_lossy()])
+            .unwrap();
+    }
+    f.reference(&name);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    let Fx {
+        _tmp,
+        root,
+        dir,
+        store,
+    } = f;
+    store.close().unwrap();
+    // The restore: the old database back under the same server id.
+    for ext in ["-wal", "-shm"] {
+        let p = PathBuf::from(format!("{}{ext}", db.display()));
+        if fs::exists(&p).unwrap() {
+            fs::remove_file(&p).unwrap();
+        }
+    }
+    fs::copy(&backup, &db).unwrap();
+    let mut store = Store::open(&root.join("data"), &dir).unwrap();
+    assert!(
+        store.placed_mattes().unwrap().contains(&digest_of(&name)),
+        "the restored record holds the old entry"
+    );
+    let r = sweep(&mut store, 0).unwrap();
+    // The open imported the commit's segment from the folder: the log names the matte.
+    assert_eq!((r.outcome, r.referenced), (Outcome::Swept, 1), "{r:?}");
+    assert!(r.removed.is_empty(), "{r:?}");
+    assert!(fs::exists(&path).unwrap());
+    drop(_tmp);
+}

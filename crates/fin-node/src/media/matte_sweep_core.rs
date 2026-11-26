@@ -294,8 +294,8 @@ pub fn sweep_with(
 ///   recorded: if it is ours, a replay's of our own orphan, its entry is there already (an
 ///   entry goes only with its file, or once the log names it), so recording it again could
 ///   only claim another machine's copy;
-/// - a placement that finds one only after the record (synced in between: `created` false)
-///   drops the entry it just made (`forget`);
+/// - a placement that finds one only after the check (synced in between: `created` false)
+///   drops any entry of the name (`forget`), its own or a crashed attempt's;
 /// - a failed placement drops the entry it made, and any entry of the name when the name holds
 ///   other bytes (`CONFLICT`: not our file), before it returns its error. A failed `forget`
 ///   leaves the entry (the sweep's log check still protects a named file) and the
@@ -312,7 +312,9 @@ pub fn place_own_matte(
     let fresh = !there && note(&hash)?;
     match fin_store::fsio::place_hashed(from, assets, &name, &hash) {
         Ok(placed) => {
-            if fresh && !placed.created {
+            // Not there at the check, there at the placement: another machine's file, whatever
+            // entry of the name (this call's, or a crashed attempt's) the record holds.
+            if !there && !placed.created {
                 let _ = forget(&hash);
             }
             Ok(placed)

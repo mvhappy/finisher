@@ -61,9 +61,11 @@ fn a_noted_digest_is_recorded_once_and_survives_a_reopen() {
     s.note_placed_matte(D).unwrap();
     s.note_placed_matte(D).unwrap();
     assert_eq!(s.placed_mattes().unwrap(), set(&[D, E]));
+    let raw: serde_json::Value =
+        serde_json::from_str(&meta(&s.conn, PLACED_MATTES).unwrap().unwrap()).unwrap();
     assert_eq!(
-        meta(&s.conn, PLACED_MATTES).unwrap().unwrap(),
-        format!(r#"["{D}","{E}"]"#)
+        raw,
+        serde_json::json!({ "server": s.server_id(), "digests": [D, E] })
     );
     s.close().unwrap();
     let s = Store::open(&data, &dir).unwrap();
@@ -152,4 +154,42 @@ fn a_commit_that_fails_forgets_nothing() {
     });
     assert!(r.is_err());
     assert_eq!(s.placed_mattes().unwrap(), set(&[D]));
+}
+
+#[test]
+fn a_record_written_under_another_server_id_is_no_entry() {
+    let (_t, s) = store();
+    // Another server's database copied in: its record names that server.
+    let other = serde_json::json!({ "server": "srv-other", "digests": [D] }).to_string();
+    set_meta(&s.conn, PLACED_MATTES, &other).unwrap();
+    assert!(s.placed_mattes().unwrap().is_empty());
+    // A new entry starts this server's own record; the other's entries are gone.
+    s.note_placed_matte(E).unwrap();
+    assert_eq!(s.placed_mattes().unwrap(), set(&[E]));
+    // A commit naming the other's digest changes nothing of ours.
+    let mut s = s;
+    s.note_placed_matte(D).unwrap();
+    add_matte(&mut s, "m1", D);
+    assert_eq!(s.placed_mattes().unwrap(), set(&[E]));
+}
+
+#[test]
+fn forgetting_past_server_ids_clears_the_record() {
+    let (_t, s) = store();
+    s.note_placed_matte(D).unwrap();
+    let id = s.server_id().to_owned();
+    crate::history::forget_past_server_ids(&s.conn, &id).unwrap();
+    assert_eq!(meta(&s.conn, PLACED_MATTES).unwrap(), None);
+    assert!(s.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn a_database_copied_to_another_server_holds_none_of_its_entries() {
+    let (_t, mut s) = store();
+    s.note_placed_matte(D).unwrap();
+    // The same database under another server's id (copied into its server data).
+    s.server_id = "srv-b".into();
+    assert!(s.placed_mattes().unwrap().is_empty());
+    s.forget_placed_mattes(&set(&[E])).unwrap();
+    assert!(s.placed_mattes().unwrap().is_empty());
 }
