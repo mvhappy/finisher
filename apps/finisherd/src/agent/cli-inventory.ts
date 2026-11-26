@@ -23,7 +23,7 @@
 //   between this check and the CLI's open is the race of spec §8.6.4 trade-off 8.
 // - **Scan**: a search runs it only when the path check allows the search (review 7D opus-r3 S4),
 //   and only while some identity is protected or the inventory is incomplete.
-import type { CliHomeRule, ScanDir } from "./cli-home-rule.ts";
+import type { CliHomeRule, NestedScan, ScanDir } from "./cli-home-rule.ts";
 import type { PathEnv } from "./cli-paths.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
 import { ownId, protectedFolders } from "./cli-identity.ts";
@@ -172,6 +172,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     const prefixes = d.prefixes?.map(f);
     const except = new Set((d.except ?? []).map(f));
     const pathOnly = d.pathOnly === undefined ? undefined : new Set(d.pathOnly.map(f));
+    const nested = new Map(Object.entries(d.nested ?? {}).map(([k, v]) => [f(k), v] as const));
     const counts = (name: string) => (prefixes === undefined || prefixes.some((x) => f(name).startsWith(x))) && !except.has(f(name));
     const walk = (dir: string, top: boolean, known?: string, pre?: FileId | null): void => {
       if (known === undefined && checked(dir, d.top !== true, pre !== undefined)) {
@@ -227,10 +228,11 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
           // goes through its home's classification whatever its name.
           if (top && !isDir && !counts(e.name)) continue;
           // A whole walk descends. A top-level listing descends only where its home says so: every
-          // subfolder but the path-only ones, each walked whole as its own root (review 7D codexo-7).
+          // subfolder but the path-only ones, each walked whole as its own root (review 7D codexo-7),
+          // or listed at its top where a nested entry classifies its own subfolders (#793).
           if (isDir) {
             if (whole) walk(child, false, e.isSymbolicLink ? undefined : env.path.join(real, e.name), linkId);
-            else if (top && pathOnly !== undefined && !pathOnly.has(f(e.name))) subRoots.push({ dir: child });
+            else if (top && pathOnly !== undefined && !pathOnly.has(f(e.name))) subRoots.push(subRoot(child, nested.get(f(e.name))));
             else if (top && pathOnly !== undefined) {
               // A path-only folder is not walked, but its identity is a protected folder's (its own
               // `lstat`, shared with the check; a link's, the `stat` its kind was read by).
@@ -247,6 +249,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     walk(d.dir, true);
   };
   const subRoots: ScanDir[] = [];
+  const subRoot = (dir: string, n: NestedScan | undefined): ScanDir => (n === undefined ? { dir } : { dir, top: true, pathOnly: n.pathOnly, ...(n.nested === undefined ? {} : { nested: n.nested }) });
   // A folder, or not one; a failure to tell is incomplete (review 7D codexo-9 S2).
   const isFolder = (p: string) => {
     const id = idOf(env, p);
@@ -343,8 +346,11 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
     }
     return level;
   };
-  const gitDirs = (home: string): string[] =>
-    [...expand(home, [".git"]), ...expand(home, ["plugins", "marketplaces", "*", ".git"]), ...expand(home, ["plugins", "cache", "*", "*", "*", ".git"])].filter((g) => {
+  // Each nested path-only folder's own `.git` (#793: Codex's `.tmp/plugins/` is a clone).
+  const nestedClones = (n: ScanDir["nested"], at: readonly string[] = []): string[][] =>
+    Object.entries(n ?? {}).flatMap(([k, v]) => [...v.pathOnly.map((p) => [...at, k, p, ".git"]), ...nestedClones(v.nested, [...at, k])]);
+  const gitDirs = (home: string, nested: ScanDir["nested"]): string[] =>
+    [...expand(home, [".git"]), ...expand(home, ["plugins", "marketplaces", "*", ".git"]), ...expand(home, ["plugins", "cache", "*", "*", "*", ".git"]), ...nestedClones(nested).flatMap((parts) => expand(home, parts))].filter((g) => {
       // The per-process rule before the folder test (review 7D codexo-12 B).
       if (checked(g, true)) {
         incomplete.push(`${g}: it resolves through a per-process path`);
@@ -357,10 +363,11 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   // The home subfolders the top-level listings found to walk, each under its own budget.
   for (let i = 0; i < subRoots.length; i++) walkRoot(subRoots[i]!);
   // The git metadata of the home itself and of every plugin and marketplace clone (reviews 7D
-  // codexo-8 B1, codexo-9 B1): every `config` and `config.worktree` under each `.git`, its
-  // submodules' gitdirs (`modules/**`, any depth: `yVs` clones with --recurse-submodules) and
-  // worktrees included, by a bounded walk that never enters an object store and fails closed.
-  for (const d of dirs) if (d.top === true && d.pathOnly !== undefined) for (const g of gitDirs(d.dir)) gitWalk(g);
+  // codexo-8 B1, codexo-9 B1; Codex's `.tmp/plugins/`, #793): every `config` and `config.worktree`
+  // under each `.git`, its submodules' gitdirs (`modules/**`, any depth: `yVs` clones with
+  // --recurse-submodules) and worktrees included, by a bounded walk that never enters an object
+  // store and fails closed.
+  for (const d of dirs) if (d.top === true && d.pathOnly !== undefined) for (const g of gitDirs(d.dir, d.nested)) gitWalk(g);
   const folders = protectedFolders([...rule.roots, ...(rule.protected?.roots ?? [])], folderIds, env);
   for (const u of folders.unreadable) incomplete.push(`${u}: its identity cannot be read`);
   let ids: Set<string> | undefined;

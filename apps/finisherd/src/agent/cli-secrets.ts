@@ -7,9 +7,11 @@
 // reliably** by reading it. The inventory therefore treats **every regular file at a CLI home's top
 // level** as an identity, except a documented allow-list (`TOP_LEVEL_ALLOWED`), and walks whole
 // **every subfolder** of a CLI home but those classified path-only (`CLAUDE_SUBFOLDERS`,
-// `CODEX_SUBFOLDERS`; review 7D codexo-7), each under its own budget. HOME's own top level is the user's, so
-// there only names starting `.claude` count (case and Unicode folded as the platform does). The
-// table below is the known set, each name cited in the bundle; a test (codexo-6, `table:`) holds
+// `CODEX_SUBFOLDERS`; review 7D codexo-7), each under its own budget. An entry may classify its own
+// subfolders the same way (`sub`, a nested entry; owner decision #793: Codex's `.tmp/plugins/`):
+// that subfolder is then listed at its top and walked but for its nested path-only folders. HOME's
+// own top level is the user's, so there only names starting `.claude` count (case and Unicode
+// folded as the platform does). The table below is the known set, each name cited in the bundle; a test (codexo-6, `table:`) holds
 // every entry to identity coverage in both modes, so a rule change that drops one fails.
 
 /** Where a name lives: Claude's config dir (`~/.claude` or `CLAUDE_CONFIG_DIR`), HOME, the Anthropic store, Codex's home. */
@@ -62,6 +64,12 @@ export interface Subfolder {
   /** Why: what it holds, and for `path` why that is no CLI credential (or why walking it would refuse ordinary homes). */
   readonly why: string;
   readonly cite: string;
+  /**
+   * Only on a `whole` entry: its own subfolders, classified the same way (a nested entry, owner
+   * decision #793). The folder is then listed at its top (every regular file an identity) and every
+   * subfolder walked whole but those marked `path` here; absent, it is walked whole.
+   */
+  readonly sub?: Readonly<Record<string, Subfolder>>;
 }
 
 const T = "transcripts or session data (the conversation, not a CLI credential; path-protected, a residual like any secret typed into a chat); large in a heavy home";
@@ -150,7 +158,18 @@ export const CLAUDE_SUBFOLDERS: Readonly<Record<string, Subfolder>> = {
 export const CODEX_SUBFOLDERS: Readonly<Record<string, Subfolder>> = {
   shell_snapshots: { walk: "whole", why: "the binary checks for \"a brokered credential outside exported environment\" in snapshots: they can hold credentials; one per session — flagged for the owner", cite: "263387162" },
   tmp: { walk: "whole", why: "scratch; not classified (default: walked)", cite: "strings \"tmp\"" },
-  ".tmp": { walk: "whole", why: "scratch; not classified (default: walked)", cite: "strings \".tmp\"" },
+  ".tmp": {
+    walk: "whole",
+    why: "scratch; not classified (default: walked), but for its `plugins/`: its files (`plugins.sha`, `plugins.sync.lock`) and other subfolders stay identities",
+    cite: "strings \".tmp\"",
+    sub: {
+      plugins: {
+        walk: "path",
+        why: "the plugin marketplace sync: a git clone (~7,900 entries) every unconfined decision listed, past the path worker's 1 s bound under load; " + U + "; its `.git` `config` stays an identity like every plugin clone's",
+        cite: "the plugin marketplace clone observed beside `.tmp/plugins.sha` and `.tmp/plugins.sync.lock`; owner decision #793 (2026-11-26)",
+      },
+    },
+  },
   sessions: { walk: "path", why: "rollouts; " + T, cite: "strings \"sessions\"" },
   archived_sessions: { walk: "path", why: "archived rollouts; " + T, cite: "259941024" },
   log: { walk: "path", why: "logs; " + T, cite: "strings \"log\"" },
@@ -165,7 +184,7 @@ export const CODEX_SUBFOLDERS: Readonly<Record<string, Subfolder>> = {
   ".git": { walk: "path", why: "the user's own version control: refused by path like every `.git` in a CLI home, its `config` an identity; objects not walked", cite: "not a CLI folder" },
 };
 
-/** The subfolders a top-level listing leaves to path protection (everything else is walked whole). */
+/** The subfolders a top-level listing leaves to path protection (everything else is walked, whole or as `sub` says). */
 export const pathOnly = (table: Readonly<Record<string, Subfolder>>): readonly string[] => Object.entries(table).filter(([, v]) => v.walk === "path").map(([k]) => k);
 
 /**
