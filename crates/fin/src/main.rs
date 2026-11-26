@@ -38,6 +38,7 @@ mod registry_output;
 mod registry_rpcs;
 mod registry_rpcs_edit;
 mod seen;
+mod transcripts;
 mod values;
 
 use std::ffi::OsString;
