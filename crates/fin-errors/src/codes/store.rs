@@ -95,7 +95,8 @@ pub struct EditTooNew {
     /// The op the server cannot read, or the op holding the key it cannot read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op: Option<String>,
-    /// The key the server's strict read did not read.
+    /// The key the server's strict read did not read, or, for an edit that failed at apply,
+    /// the parameter path (or effect kind) the server has no spec for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
 }

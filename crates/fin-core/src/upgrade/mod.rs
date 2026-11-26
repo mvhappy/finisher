@@ -58,7 +58,7 @@ mod tolerant;
 
 use serde_json::{Value, json};
 
-pub use ahead::{accept_ahead, edit_too_new};
+pub use ahead::{UNKNOWN_TO_THIS_MODEL, accept_ahead, edit_too_new, too_new_at_apply};
 pub use committed::upcast_committed;
 pub use floor::{
     RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format, served_floor, served_project,

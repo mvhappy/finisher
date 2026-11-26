@@ -6,7 +6,9 @@
 mod common;
 
 use common::project;
-use fin_core::upgrade::{RECORD_FLOOR_KEY, accept_ahead, edit_too_new};
+use fin_core::upgrade::{
+    RECORD_FLOOR_KEY, UNKNOWN_TO_THIS_MODEL, accept_ahead, edit_too_new, too_new_at_apply,
+};
 use fin_core::{CoreError, MemIds, SCHEMA_VERSION, Tx, apply_tx, check_tx_fields};
 use serde_json::{Value, json};
 
@@ -146,4 +148,82 @@ fn a_known_op_whose_value_does_not_decode_names_the_op() {
         &e,
         json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": NEXT, "op": "marker.add" }),
     );
+}
+
+/// Review finding 6: a floor is a model schema version, so 0 (below the first) is refused.
+#[test]
+fn a_floor_of_zero_is_invalid_op() {
+    let mut tx = sent(NEXT, Some(0), json!([marker()]));
+    let e = accept_ahead(&mut tx).unwrap_err();
+    assert_eq!(e.code, "INVALID_OP", "{e:?}");
+    assert_eq!(e.details["path"], json!("/minSchemaVersion"));
+}
+
+/// Review finding 3: a tx from a client ahead that fails for a reason no op and no key explains
+/// (a missing `txId`, a wrong-typed `baseRev`) is malformed, not newer: it keeps `INVALID_OP`.
+#[test]
+fn a_malformed_tx_ahead_keeps_invalid_op() {
+    let mut missing = sent(NEXT, Some(SCHEMA_VERSION), json!([marker()]));
+    missing.as_object_mut().unwrap().remove("txId");
+    let mut wrong = sent(NEXT, Some(SCHEMA_VERSION), json!([marker()]));
+    wrong["baseRev"] = json!("zero");
+    for mut tx in [missing, wrong] {
+        let client = accept_ahead(&mut tx).unwrap().expect("restamped");
+        let cause = strict(&tx).unwrap_err();
+        let e = edit_too_new(&tx, client, &cause);
+        assert_eq!(e.code, "INVALID_OP", "{tx}: {e:?}");
+        assert_eq!(e.message, cause.message);
+    }
+}
+
+/// A key named only by its JSON pointer (no `field`) is unescaped: `~1` then `~0` (RFC 6901).
+#[test]
+fn a_pointer_key_is_unescaped() {
+    let tx = sent(NEXT, None, json!([marker()]));
+    for (path, key) in [
+        ("/ops/0/a~1b", "a/b"),
+        ("/ops/0/a~0b", "a~b"),
+        ("/ops/0/x~01", "x~1"),
+    ] {
+        let cause = CoreError::new("INVALID_OP", "unread").with_details(json!({ "path": path }));
+        let e = edit_too_new(&tx, NEXT, &cause);
+        assert_eq!(
+            e.details,
+            json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": NEXT, "op": "marker.add",
+                    "key": key }),
+            "{path}"
+        );
+    }
+}
+
+/// Review finding 4: an edit ahead that decodes but names a parameter (or effect kind) this
+/// model has no spec for fails at apply with `PARAM_UNKNOWN`; for a restamped edit that is
+/// `EDIT_TOO_NEW` naming the path. Other apply refusals keep their code.
+#[test]
+fn an_unknown_param_at_apply_is_edit_too_new_naming_the_path() {
+    let set = json!({ "op": "timeline.set", "timeline": "tl1", "path": "futureParam",
+                      "value": 1 });
+    let mut tx = sent(NEXT, Some(SCHEMA_VERSION), json!([set]));
+    let client = accept_ahead(&mut tx).unwrap().expect("restamped");
+    let read = strict(&tx).expect("decodes at this version");
+    let p = project();
+    let cause = apply_tx(&p, &read, &mut MemIds::after(&p)).unwrap_err();
+    assert_eq!(cause.code, "PARAM_UNKNOWN", "{cause:?}");
+    let e = too_new_at_apply(client, cause);
+    assert_too_new(
+        &e,
+        json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": NEXT, "key": "futureParam" }),
+    );
+    assert!(e.message.contains("futureParam"), "{}", e.message);
+    // An effect kind this model does not know names the kind.
+    let kind = CoreError::new("PARAM_UNKNOWN", "no effect kind future.glow")
+        .with_details(json!({ "reason": "notYet", "path": "", "kind": "future.glow" }));
+    assert_eq!(
+        too_new_at_apply(NEXT, kind).details["key"],
+        json!("future.glow")
+    );
+    // Only the "unknown to this model" refusals are mapped.
+    assert_eq!(UNKNOWN_TO_THIS_MODEL, ["PARAM_UNKNOWN"]);
+    let other = CoreError::new("NOT_FOUND", "no timeline tl9");
+    assert_eq!(too_new_at_apply(NEXT, other).code, "NOT_FOUND");
 }

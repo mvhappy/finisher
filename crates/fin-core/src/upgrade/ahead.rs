@@ -20,7 +20,7 @@ use crate::tx::Op;
 /// returning the client's version: the caller then decodes it strictly and maps an unread op or
 /// key to [`edit_too_new`]. `None`: the tx is at or below this code's version, or above it
 /// without a floor this code meets (left at its own stamp, for the caller's `SCHEMA_VERSION`
-/// refusal). A floor that is not a version at or below the tx's own is `INVALID_OP`.
+/// refusal). A floor that is not a version (1 or more) at or below the tx's own is `INVALID_OP`.
 pub fn accept_ahead(tx: &mut Value) -> Result<Option<u32>, CoreError> {
     let Value::Object(map) = tx else {
         return Ok(None);
@@ -34,7 +34,7 @@ pub fn accept_ahead(tx: &mut Value) -> Result<Option<u32>, CoreError> {
         Some(f) => Some(
             f.as_u64()
                 .and_then(|v| u32::try_from(v).ok())
-                .filter(|&v| at.is_none_or(|at| v <= at))
+                .filter(|&v| v >= 1 && at.is_none_or(|at| v <= at))
                 .ok_or_else(|| bad_floor(&f))?,
         ),
     };
@@ -48,7 +48,8 @@ pub fn accept_ahead(tx: &mut Value) -> Result<Option<u32>, CoreError> {
     Ok(Some(at))
 }
 
-/// `INVALID_OP` for a floor that is not a model schema version at or below the tx's own.
+/// `INVALID_OP` for a floor that is not a model schema version (1 or more) at or below the tx's
+/// own.
 fn bad_floor(floor: &Value) -> CoreError {
     CoreError::new(
         "INVALID_OP",
@@ -63,9 +64,11 @@ fn bad_floor(floor: &Value) -> CoreError {
 /// `EDIT_TOO_NEW {serverSchema, clientSchema, op?, key?}`: an edit a client at `client` sent,
 /// restamped by [`accept_ahead`], that this code cannot read; `cause` is the strict read's
 /// refusal of `input` (the tx or plugin answer as sent, its ops under `ops`). A key nothing read
-/// (`details.path` of the strict check) names the key and the op it is in; a decode failure names
-/// the first op that does not decode. Per edit: the client stays writable, and an edit that uses
-/// nothing new still goes through.
+/// (`details.path` of the strict check, a JSON pointer) names the key and the op it is in; a
+/// decode failure names the first op that does not decode. Per edit: the client stays writable,
+/// and an edit that uses nothing new still goes through. A failure neither an op nor a key
+/// explains (a missing `txId`, a `baseRev` of the wrong type) is a malformed edit, not a newer
+/// one: `cause` itself is returned.
 pub fn edit_too_new(input: &Value, client: u32, cause: &CoreError) -> CoreError {
     let ops = input.get("ops").and_then(Value::as_array);
     let op_name = |i: usize| {
@@ -82,12 +85,10 @@ pub fn edit_too_new(input: &Value, client: u32, cause: &CoreError) -> CoreError 
                 .then(|| seg.next()?.parse().ok())
                 .flatten()
                 .and_then(op_name);
-            let key = cause
-                .details
-                .get("field")
-                .and_then(Value::as_str)
-                .or_else(|| path.rsplit('/').next())
-                .map(str::to_owned);
+            let key = match cause.details.get("field").and_then(Value::as_str) {
+                Some(field) => Some(field.to_owned()),
+                None => path.rsplit('/').next().map(unescape),
+            };
             (op, key)
         }
         None => {
@@ -102,8 +103,50 @@ pub fn edit_too_new(input: &Value, client: u32, cause: &CoreError) -> CoreError 
         (Some(op), Some(key)) => format!("`{key}` of {op}"),
         (Some(op), None) => format!("the op {op}"),
         (None, Some(key)) => format!("the field `{key}`"),
-        (None, None) => "this edit".to_owned(),
+        (None, None) => return cause.clone(),
     };
+    too_new(client, &what, op, key)
+}
+
+/// A JSON pointer segment's text (RFC 6901): `~1` is `/`, then `~0` is `~`.
+fn unescape(segment: &str) -> String {
+    segment.replace("~1", "/").replace("~0", "~")
+}
+
+/// The apply-time refusals that say an edit names something this model has no spec for, which
+/// for an edit restamped by [`accept_ahead`] is the newer model's, not a mistake:
+/// `PARAM_UNKNOWN` (a parameter path of any scope, or an effect kind, this model does not know).
+/// Nothing else at apply means "unknown to this model": `SLOT_UNKNOWN` names a template's own
+/// slots (the asset's data), and an apply-time `INVALID_OP` is a structural refusal.
+pub const UNKNOWN_TO_THIS_MODEL: &[&str] = &["PARAM_UNKNOWN"];
+
+/// An edit restamped by [`accept_ahead`] from a client at `client` that decoded but failed at
+/// apply: one of [`UNKNOWN_TO_THIS_MODEL`] is `EDIT_TOO_NEW` with the path (`key`: the
+/// parameter path, or the effect kind when the refusal names no path), since it names what only
+/// the newer model knows; any other refusal is `cause`. (An additive step keeps every older
+/// parameter's meaning, so a parameter this model knows is read as the client meant it.)
+pub fn too_new_at_apply(client: u32, cause: CoreError) -> CoreError {
+    if !UNKNOWN_TO_THIS_MODEL.contains(&cause.code.as_str()) {
+        return cause;
+    }
+    let text = |k: &str| {
+        cause
+            .details
+            .get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let (what, key) = match (text("path"), text("kind")) {
+        (Some(path), _) => (format!("the parameter `{path}`"), Some(path)),
+        (None, Some(kind)) => (format!("the effect kind `{kind}`"), Some(kind)),
+        (None, None) => return cause,
+    };
+    too_new(client, &what, None, key)
+}
+
+/// The `EDIT_TOO_NEW` error naming `what` this code cannot read of model `client`.
+fn too_new(client: u32, what: &str, op: Option<String>, key: Option<String>) -> CoreError {
     let mut details = json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": client });
     if let Some(op) = op {
         details["op"] = json!(op);
