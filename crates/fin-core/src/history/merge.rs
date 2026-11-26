@@ -273,6 +273,9 @@ pub struct MergePlan {
     /// The source txIds left out as already present because the target's assets hold the
     /// values their `asset.hash` and `asset.update` ops set ([`super::same_file`]).
     pub present: Vec<String>,
+    /// What the merge's `present` marks name (#639, [`super::present`]): `present`, and the
+    /// undos, redos and reverts excluded because of them, in source order.
+    pub marked: Vec<String>,
     /// One per item the copies put back with a ripple restore or move, each with its copy's
     /// txId, plus the `conflict` placements of skipped candidates (`rebase::placement`).
     pub placements: Vec<crate::rebase::placement::Placement>,
@@ -358,6 +361,7 @@ pub fn plan_merge_limited(
             .collect(),
         not_included: super::limits::roots_of(&left, &roots),
         present: Vec::new(),
+        marked: Vec::new(),
         placements: Vec::new(),
     };
     let mut copies: Vec<(usize, Prepared)> = Vec::new();
@@ -373,8 +377,13 @@ pub fn plan_merge_limited(
         .map(|&(i, _)| source[i].record.tx_id.as_str())
         .chain(left.iter().map(|&i| source[i].record.tx_id.as_str()))
         .collect();
-    // Records left out as present (`same_file`), and the undos, redos and reverts tied to them.
+    // Records left out as present (`same_file`, or a mark of an earlier merge: these stand for
+    // the target's own edit as this run's do), and the undos, redos and reverts tied to them.
     let mut held: HashSet<&str> = HashSet::new();
+    for i in (0..source.len()).filter(|&i| roots.marked[i]) {
+        paths.adopt(i);
+        held.insert(&source[i].record.tx_id);
+    }
     for &i in &cands.picks {
         let src = &source[i];
         let r = &src.record;
@@ -383,6 +392,7 @@ pub fn plan_merge_limited(
         if unit_record_in(&source[..i], r, |t| held.contains(t)).is_some() {
             let c = Conflict::new(&r.tx_id, 0, reasons::UNDOES_TARGET_RECORDS, None);
             plan.excluded.push(c);
+            plan.marked.push(r.tx_id.clone());
             held.insert(&r.tx_id);
             skipped.insert(&r.tx_id);
             continue;
@@ -403,6 +413,7 @@ pub fn plan_merge_limited(
         if super::same_file::held_by(&head, &r.intent.ops) {
             paths.adopt(i);
             plan.present.push(r.tx_id.clone());
+            plan.marked.push(r.tx_id.clone());
             held.insert(&r.tx_id);
             continue;
         }

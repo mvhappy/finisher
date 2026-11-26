@@ -1316,7 +1316,7 @@ export const RebuildReportSchema = Schema.Struct({
   verify: VerifyReportSchema,
 });
 export const rebuildReportMatches: Same<typeof RebuildReportSchema.Type, T.RebuildReport> = true;
-export const RecordKindSchema = Schema.Literals(["edit", "undo", "redo", "merge", "cherryPick", "revert", "checkpoint", "branch", "branchSet", "drop"]);
+export const RecordKindSchema = Schema.Literals(["edit", "undo", "redo", "merge", "cherryPick", "revert", "checkpoint", "branch", "branchSet", "drop", "present"]);
 export const recordKindMatches: Same<typeof RecordKindSchema.Type, T.RecordKind> = true;
 export const RecoverGroupSchema = Schema.Struct({
   branch: Schema.String,

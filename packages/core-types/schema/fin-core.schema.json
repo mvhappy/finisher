@@ -13927,6 +13927,37 @@
             "from"
           ],
           "type": "object"
+        },
+        {
+          "description": "Merge group `merge_id` of branch `from` left out the source records `present` as\nalready present on this record's branch (its file facts held by the target's own\nrecords), with the undos, redos and reverts it excluded because of them (#639). Counts\nas the merge of `from` here; `source_at`: the source head merged. Sorted, deduplicated,\nnon-empty ([`Link::new_present`]); record format 5 ([`super::PRESENT_FORMAT`]).",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "present",
+              "type": "string"
+            },
+            "mergeId": {
+              "type": "string"
+            },
+            "present": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sourceAt": {
+              "$ref": "#/$defs/LogPos"
+            }
+          },
+          "required": [
+            "kind",
+            "mergeId",
+            "from",
+            "present"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -22511,7 +22542,7 @@
       "type": "object"
     },
     "RecordKind": {
-      "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+      "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds\n`present` (a merge's mark of what it left out as already present, record format 5).",
       "enum": [
         "edit",
         "undo",
@@ -22522,7 +22553,8 @@
         "checkpoint",
         "branch",
         "branchSet",
-        "drop"
+        "drop",
+        "present"
       ],
       "type": "string"
     },

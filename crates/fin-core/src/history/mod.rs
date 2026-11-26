@@ -16,6 +16,7 @@
 //! - [`limits`]: merges limited to what was reviewed ([`MergeLimits`], [`plan_merge_limited`]);
 //!   [`review`]: the review plan's entries ([`ReviewEntry`]), from the merge planner itself.
 //! - [`drops`]: what a lineage's `drop` records leave dropped ([`dropped_for`]).
+//! - [`present`]: what a lineage's `present` marks name (#639, [`LogView::present_on`]).
 //! - [`origin`]: origin chains and their roots ([`root_of`]), and what they say about a
 //!   merge's records ([`Roots`]).
 
@@ -28,6 +29,7 @@ pub mod merge;
 pub mod merged;
 pub mod origin;
 pub mod pick;
+pub mod present;
 mod rerun;
 pub mod review;
 mod same_file;
@@ -136,7 +138,8 @@ pub trait LogView {
     /// Whether branch `a` descends from `of` (a child, grandchild, …; never itself).
     fn is_descendant(&self, a: &str, of: &str) -> Result<bool, CoreError>;
     /// txIds of `branch`'s own records that are the origin of a `merge` record with
-    /// `from = branch` on a branch that is not a descendant of `branch` (Decision 22).
+    /// `from = branch` on a branch that is not a descendant of `branch` (Decision 22), or that
+    /// a `present` mark with `from = branch` names there (#639: the mark counts as the merge).
     /// Cherry-picks never count.
     fn merged_away(&self, branch: &str) -> Result<HashSet<String>, CoreError>;
     /// Every origin the `drop` records on `lineage` name, in lineage order
@@ -144,6 +147,12 @@ pub trait LogView {
     /// from its `drops` index.
     fn drops_on(&self, lineage: &Lineage) -> Result<Vec<DropMark>, CoreError> {
         drops::marks_from_records(self, lineage)
+    }
+    /// The source txIds the `present` marks on `lineage` name (#639), in lineage order
+    /// ([`present::named_from_records`], the default, which reads the records). A store answers
+    /// from the records of that kind alone.
+    fn present_on(&self, lineage: &Lineage) -> Result<Vec<String>, CoreError> {
+        present::named_from_records(self, lineage)
     }
     /// The measurer the planned record's re-run at the head checks caption overflow with
     /// (plan 4C Task 20); `None` (the default) measures nothing.

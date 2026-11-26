@@ -83,8 +83,8 @@ fn write_marks(txn: &Connection, d: &Derived) -> Result<(), StoreError> {
 }
 
 /// The branches of `ix` that are `merged` (Decision 21), among `only` (all when `None`): a
-/// branch B is when a branch T, not B's descendant, holds a `merge` record from B and
-/// nothing of B's own is left to merge into T (`fin_core::history::left_to_merge`).
+/// branch B is when a branch T, not B's descendant, holds a `merge` record or a `present` mark
+/// (#639: the mark counts as the merge) from B and nothing of B's own is left to merge into T (`fin_core::history::left_to_merge`).
 /// `links`: read records from their link rows ([`crate::link_records`]), not whole.
 pub(crate) fn merged_branches(
     conn: &Connection,
@@ -95,7 +95,8 @@ pub(crate) fn merged_branches(
     let pairs: Vec<(String, String)> = conn
         .prepare_cached(
             "SELECT DISTINCT from_branch, branch FROM record_links
-             WHERE kind = 'merge' AND from_branch IS NOT NULL ORDER BY from_branch, branch",
+             WHERE kind IN ('merge', 'present') AND from_branch IS NOT NULL
+             ORDER BY from_branch, branch",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
@@ -105,6 +106,7 @@ pub(crate) fn merged_branches(
         links,
         found: Default::default(),
         drops: Default::default(),
+        present: Default::default(),
     };
     let mut out = BTreeSet::new();
     for (b, t) in pairs {
@@ -133,7 +135,7 @@ pub(crate) fn merged_branches(
 /// record of a new copy's origin root is recomputed ([`Trees::branches`]), with the copy's
 /// source branch. A `drop` record (plan 5E) changes what is left to merge into its branch and
 /// the branches forked from it later: its `from` branch and every branch holding a record of
-/// a root it names are recomputed, as for a copy. An import pass applies
+/// a root it names are recomputed, as for a copy; so does a `present` mark (#639). An import pass applies
 /// records in folder order, not in the order they were written: a copy may arrive before the
 /// records it copies, or before the `branch` record of their branch. So every branch an import
 /// gave records, and every branch an imported `branch` record makes, is recomputed whatever
@@ -189,6 +191,12 @@ impl Touched {
             None
             | Some(Link::Edit | Link::Undo { .. } | Link::Redo { .. } | Link::Revert { .. }) => {
                 own.insert(branch.to_string());
+            }
+            // What is present on `branch` (#639) changes as a drop's: the source, and every
+            // branch holding a record of a root it names.
+            Some(Link::Present { from, present, .. }) => {
+                self.sources.insert(from.clone());
+                self.origins.extend(present.iter().cloned());
             }
             // What is dropped for `branch` (and the branches forked from it after the record)
             // changes: the source, and every branch holding a record of a named root.
@@ -348,6 +356,8 @@ struct IndexLog<'a> {
     found: std::cell::RefCell<BTreeMap<String, Option<LogRec>>>,
     /// [`LogView::drops_on`] answers, by lineage: the pairs of one target share it.
     drops: std::cell::RefCell<BTreeMap<Segs, Vec<DropMark>>>,
+    /// [`LogView::present_on`] answers, by lineage, as `drops`.
+    present: std::cell::RefCell<BTreeMap<Segs, Vec<String>>>,
 }
 
 /// A lineage's segments ([`Lineage::segs`]), as a cache key.
@@ -467,6 +477,17 @@ impl LogView for IndexLog<'_> {
             .borrow_mut()
             .insert(lineage.segs.clone(), marks.clone());
         Ok(marks)
+    }
+
+    fn present_on(&self, lineage: &Lineage) -> Result<Vec<String>, CoreError> {
+        if let Some(hit) = self.present.borrow().get(&lineage.segs) {
+            return Ok(hit.clone());
+        }
+        let named = crate::present_marks::named(self.conn, lineage, self.links)?;
+        self.present
+            .borrow_mut()
+            .insert(lineage.segs.clone(), named.clone());
+        Ok(named)
     }
 }
 

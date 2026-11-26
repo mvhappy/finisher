@@ -14,11 +14,15 @@
 //! made before (4B Decision 4's "the version follows the content"): format 1 (edits only,
 //! what 4A reads), 2 (any 4B kind) and 3 (a `drop` record, sub-project 5 spec §8.3). An
 //! older reader meets a format 4 file as `NEWER_FORMAT`.
+//! The one step since: a file holding a `present` mark (#639, owner decision 2026-11-26) is
+//! format 5 ([`PRESENT_VERSION`], `fin_core::PRESENT_FORMAT`), so a reader of 4 stops at it
+//! with "update needed" rather than derive a merged state without the mark (arch D39, a
+//! breaking step).
 //! The one version rule stays a function of the records (#59): [`version_for_branch`] is the
 //! most [`reader_version_of`] its records need, from [`floor_for_branch`], and export's cut at
 //! a raise (`export::rows::chain_need`) reads records through the same two, so a segment's
-//! label and the chain's need cannot drift apart. Under one format both are 4 for every
-//! record, so export never cuts a stage 2 chain.
+//! label and the chain's need cannot drift apart. Every kind but `present` needs 4, so export
+//! cuts a chain once, before its first `present` mark: what comes before stays readable at 4.
 //!
 //! Decoding tells a file that has not fully arrived ([`SegError::Incomplete`]: retried on the
 //! next poll) from a damaged one ([`SegError::Corrupt`]). A truncated file is always
@@ -27,15 +31,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// The segment format this code writes, every file ([`version_for`]).
+/// The segment format this code writes for every file without a `present` mark
+/// ([`version_for`]).
 pub const FORMAT_VERSION: u32 = 4;
 /// The oldest reader that can read such a file.
 pub const MIN_READER_VERSION: u32 = 4;
+/// The format (and min reader) of a file holding a `present` mark (#639).
+pub const PRESENT_VERSION: u32 = fin_core::PRESENT_FORMAT;
 /// The segment format of an older file holding a `drop` record (plan 5E Decision 4); decoded
 /// only.
 pub const DROP_VERSION: u32 = 3;
-/// This code reads any segment whose `minReaderVersion` is at most this (versions 1 to 4).
-pub const READER_VERSION: u32 = 4;
+/// This code reads any segment whose `minReaderVersion` is at most this (versions 1 to 5).
+pub const READER_VERSION: u32 = PRESENT_VERSION;
 /// The format of an older file whose records are all `edit` (what 4A wrote); decoded only.
 const EDIT_ONLY_VERSION: u32 = 1;
 /// A segment holds at most this many records ([`max_records`])…
@@ -152,15 +159,16 @@ pub fn encode(header: &Header, records: &[&[u8]]) -> (Vec<u8>, String) {
 }
 
 /// `(formatVersion, minReaderVersion)` for a `main` segment holding `records`
-/// ([`version_for_branch`]): always `(`[`FORMAT_VERSION`]`, `[`MIN_READER_VERSION`]`)`.
+/// ([`version_for_branch`]): `(`[`FORMAT_VERSION`]`, `[`MIN_READER_VERSION`]`)`, or
+/// [`PRESENT_VERSION`] for both when one is a `present` mark.
 pub fn version_for(records: &[&[u8]]) -> (u32, u32) {
     version_for_branch(crate::MAIN, records)
 }
 
 /// [`version_for`] on `branch`: the most any of its records needs ([`reader_version_of`]),
 /// at least [`floor_for_branch`]. The one version rule: export's cut at a raise
-/// (`export::rows::chain_need`) reads records through the same two functions. Under one
-/// format (module docs) it is 4/4 for every branch and every record.
+/// (`export::rows::chain_need`) reads records through the same two functions: 4/4, or 5/5
+/// for a file holding a `present` mark (module docs).
 pub fn version_for_branch(branch: &str, records: &[&[u8]]) -> (u32, u32) {
     let v = kinds(records)
         .into_iter()
@@ -173,10 +181,13 @@ pub fn version_for_branch(branch: &str, records: &[&[u8]]) -> (u32, u32) {
 const _: () = assert!(FORMAT_VERSION == MIN_READER_VERSION);
 
 /// The `minReaderVersion` a single record of `kind` (`None`: unreadable) needs on `branch`:
-/// [`MIN_READER_VERSION`] for every kind on every branch (one format; later evolution goes by
-/// arch D39's schema floors, never by a segment version).
-pub(crate) fn reader_version_of(_branch: &str, _kind: Option<fin_core::RecordKind>) -> u32 {
-    MIN_READER_VERSION
+/// [`PRESENT_VERSION`] for a `present` mark, [`MIN_READER_VERSION`] for every other kind on
+/// every branch (`fin_core::record_format`).
+pub(crate) fn reader_version_of(_branch: &str, kind: Option<fin_core::RecordKind>) -> u32 {
+    match kind {
+        Some(k) => fin_core::record_format(k).1,
+        None => MIN_READER_VERSION,
+    }
 }
 
 /// The least any segment of `branch` is: [`MIN_READER_VERSION`] on every branch.
@@ -224,8 +235,8 @@ pub fn decode_with_reader(bytes: &[u8], reader_version: u32) -> Result<Segment, 
         )));
     }
     // A label below what the records need is damage: format 1 means edit-only (what 4A
-    // reads), a `drop` needs format 3 (a 4C reader would read past it), and a format 4 field
-    // needs format 4. A format 4 segment's records are format 4 (`fin_core`'s
+    // reads), a `drop` needs format 3 (a 4C reader would read past it), a format 4 field
+    // needs format 4, and a `present` mark format 5 (#639). A format 4 segment's records are format 4 (`fin_core`'s
     // `check_record_format`); a pack may carry an older folder's records verbatim.
     if header.format_version < FORMAT_VERSION || !header.pack {
         check_records(&header, &frame.lines)?;
@@ -285,7 +296,7 @@ fn check_records(header: &Header, lines: &[&[u8]]) -> Result<(), SegError> {
         }
         // Bytes that are not a record are the record decoder's to report (import).
         if kind.is_some()
-            && let Err(e) = fin_core::check_record_format(line, version.min(FORMAT_VERSION))
+            && let Err(e) = fin_core::check_record_format(line, version.min(READER_VERSION))
         {
             return Err(corrupt(e.message));
         }
@@ -505,12 +516,17 @@ mod tests {
     #[test]
     fn one_record_needs_what_its_segment_is() {
         let kinds = all_kinds();
-        assert_eq!(kinds.len(), 10);
+        assert_eq!(kinds.len(), 11);
         for branch in [crate::MAIN, "br1_abcd"] {
             for &k in &kinds {
                 let bytes = serde_json::to_vec(&serde_json::json!({ "kind": k })).unwrap();
-                // One format: every kind needs 4 on every branch, `main` included.
-                let want = MIN_READER_VERSION;
+                // One format: every kind needs 4 on every branch, `main` included, but a
+                // `present` mark, which needs 5 (#639).
+                let want = if k == fin_core::RecordKind::Present {
+                    PRESENT_VERSION
+                } else {
+                    MIN_READER_VERSION
+                };
                 assert_eq!(reader_version_of(branch, Some(k)), want, "{branch} {k:?}");
                 assert_eq!(
                     version_for_branch(branch, &[&bytes]),

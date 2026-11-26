@@ -121,6 +121,18 @@ pub enum Link {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recovers: Option<String>,
     },
+    /// Merge group `merge_id` of branch `from` left out the source records `present` as
+    /// already present on this record's branch (its file facts held by the target's own
+    /// records), with the undos, redos and reverts it excluded because of them (#639). Counts
+    /// as the merge of `from` here; `source_at`: the source head merged. Sorted, deduplicated,
+    /// non-empty ([`Link::new_present`]); record format 5 ([`super::PRESENT_FORMAT`]).
+    Present {
+        merge_id: String,
+        from: String,
+        present: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_at: Option<LogPos>,
+    },
 }
 
 impl Link {
@@ -180,6 +192,7 @@ impl Link {
             Link::Branch { .. } => RecordKind::Branch,
             Link::BranchSet { .. } => RecordKind::BranchSet,
             Link::Drop { .. } => RecordKind::Drop,
+            Link::Present { .. } => RecordKind::Present,
         }
     }
 }
@@ -207,6 +220,7 @@ struct Fields {
     appender: Option<String>,
     at: Option<LogPos>,
     source_at: Option<LogPos>,
+    present: Option<Vec<String>>,
 }
 
 impl Fields {
@@ -290,6 +304,17 @@ impl Fields {
                 f.undrops = (!undrops.is_empty()).then_some(undrops);
                 f.recovers = recovers;
             }
+            Link::Present {
+                merge_id,
+                from,
+                present,
+                source_at,
+            } => {
+                f.merge_id = Some(merge_id);
+                f.from = Some(from);
+                f.present = Some(present);
+                f.source_at = source_at;
+            }
         }
         f
     }
@@ -317,6 +342,7 @@ impl Fields {
             ("appender", self.appender.is_some()),
             ("at", self.at.is_some()),
             ("sourceAt", self.source_at.is_some()),
+            ("present", self.present.is_some()),
         ]
         .into_iter()
         .filter_map(|(name, set)| set.then_some(name))
@@ -347,6 +373,7 @@ impl Record {
             appender: self.appender.clone(),
             at: self.at.clone(),
             source_at: self.source_at.clone(),
+            present: self.present.clone(),
         }
     }
 
@@ -415,6 +442,16 @@ impl Record {
                     drops: f.drops.clone().unwrap_or_default(),
                     undrops: f.undrops.clone().unwrap_or_default(),
                     recovers: f.recovers.clone(),
+                }
+            }
+            RecordKind::Present => {
+                let present = f.present.clone().ok_or_else(|| need("present"))?;
+                super::present::check_list(&present)?;
+                Link::Present {
+                    merge_id: f.merge_id.clone().ok_or_else(|| need("mergeId"))?,
+                    from: f.from.clone().ok_or_else(|| need("from"))?,
+                    present,
+                    source_at: f.source_at.clone(),
                 }
             }
         };
@@ -487,6 +524,7 @@ impl Record {
         self.appender = f.appender;
         self.at = f.at;
         self.source_at = f.source_at;
+        self.present = f.present;
     }
 }
 

@@ -310,6 +310,7 @@ impl<'a> SqlLog<'a> {
                 out.insert(origin);
             }
         }
+        out.extend(crate::present_marks::merged_away(self.conn, &ix, branch)?);
         Ok(out)
     }
 }
@@ -439,6 +440,10 @@ impl LogView for SqlLog<'_> {
 
     fn drops_on(&self, lineage: &Lineage) -> Result<Vec<DropMark>, CoreError> {
         Ok(crate::drops_index::marks(self.conn, lineage)?)
+    }
+
+    fn present_on(&self, lineage: &Lineage) -> Result<Vec<String>, CoreError> {
+        Ok(crate::present_marks::named(self.conn, lineage, true)?)
     }
 }
 
