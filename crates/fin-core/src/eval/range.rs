@@ -13,7 +13,8 @@
 //!   asset-valued effect parameter and graphic slot its keyframes reach in the range (a step
 //!   value holds between keyframes, so the value at the range's start and at each keyframe
 //!   inside it are all it takes); the mask's matte when the matte names an asset of the
-//!   project (6D Task 4 adds `AssetKind::Matte`; before it a matte may be an artifact).
+//!   project (6D Task 4 adds `AssetKind::Matte`; before it a matte may be an artifact), and
+//!   each enabled mask list entry's matte asset (arch D47).
 //! - A drawn track's transition whose window meets the range brings the assets its params
 //!   name (arch D47): in `assets`, not in an item's row. So does a sounding audio track's
 //!   (the audio evaluator's range, mute and solo rules, through nested timelines).
@@ -283,6 +284,13 @@ impl<'a> Walk<'a> {
             && self.project.assets.contains_key(&mask.matte)
         {
             assets.insert(mask.matte.clone());
+        }
+        // An enabled mask list entry's matte (arch D47); a track matte's items are the matte
+        // track's own (Task 7 renders them).
+        for m in item.common.masks.iter().filter(|m| m.enabled) {
+            if let crate::model::MaskSource::Matte { matte } = &m.source {
+                assets.insert(matte.clone());
+            }
         }
         match &item.body {
             ItemBody::Clip { asset, .. }

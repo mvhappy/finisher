@@ -492,6 +492,31 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         &["mask", "set", "%clip", "--matte", "%asset"],
     ),
     ("mask.remove", By::Person, &["mask", "remove", "%clip"]),
+    (
+        "mask.add",
+        By::Person,
+        &[
+            "mask",
+            "add",
+            "%clip",
+            "--shape",
+            "ellipse",
+            "--feather",
+            "2",
+        ],
+    ),
+    (
+        "mask.update",
+        By::Person,
+        &["mask", "update", "%clip", "%mk", "--matte", "%asset"],
+    ),
+    (
+        "mask.move",
+        By::Person,
+        &["mask", "move", "%clip", "%mk", "--index", "0"],
+    ),
+    ("mask.ls", By::Person, &["mask", "ls"]),
+    ("mask.drop", By::Person, &["mask", "drop", "%clip", "%mk"]),
     ("clip.delete", By::Person, &["clip", "delete", "%clip"]),
     (
         "track.set",

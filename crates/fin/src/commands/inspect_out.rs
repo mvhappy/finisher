@@ -1,5 +1,5 @@
 //! The scoped reads' answers (arch D54 outputs, #325 Task 4b): `track ls`, `asset ls`, `bin
-//! ls` and `effect ls`, as [`super::inspect`] pages them: one page of rows under the
+//! ls`, `effect ls` and `mask ls`, as [`super::inspect`] pages them: one page of rows under the
 //! command's key, the `total`, the page's `offset`, the exact `next` command (`null` on the
 //! last page) and the snapshot's `rev`.
 
@@ -45,6 +45,10 @@ page!(
 page!(
     /// `fin effect ls`.
     EffectLsOutput, effects: EffectRow
+);
+page!(
+    /// `fin mask ls` (arch D47).
+    MaskLsOutput, masks: MaskRow
 );
 
 resolved! {
@@ -102,6 +106,22 @@ resolved! {
         pub index: usize,
         #[schemars(extend("x-stored" = true))]
         pub params: BTreeMap<String, fin_core::ParamValue>,
+        pub animated: Vec<String>,
+    }
+
+    /// One mask list entry: `source` is `fin_core`'s `MaskSource`, `mode` its `MaskMode`;
+    /// `animated`, the params with keyframes.
+    MaskRow {
+        pub item: String,
+        pub id: String,
+        pub index: usize,
+        #[schemars(extend("x-stored" = true))]
+        pub source: fin_core::MaskSource,
+        pub mode: fin_core::MaskMode,
+        pub feather: f64,
+        pub choke: f64,
+        pub invert: bool,
+        pub enabled: bool,
         pub animated: Vec<String>,
     }
 }

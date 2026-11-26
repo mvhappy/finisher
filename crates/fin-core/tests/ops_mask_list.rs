@@ -587,3 +587,60 @@ fn unknown_source_kind_is_kept_verbatim() {
     let b = golden_apply(&a.project, vec![set("c1", "masks.mk1.feather", json!(1.0))]);
     golden_apply(&b.project, vec![drop_mask("c1", "mk1")]);
 }
+
+fn rebase_ops(base: &Project, theirs: Vec<Op>, ours: Vec<Op>) -> Result<Project, CoreError> {
+    let mut t = tx(theirs);
+    t.tx_id = "tx-a".into();
+    let t = fin_core::canonicalize(base, &t).unwrap();
+    let a = fin_core::apply_tx(base, &t, &mut MemIds::after(base)).unwrap();
+    let c = fin_core::CommittedTx {
+        min_schema_version: None,
+        rev: 1,
+        tx: t,
+        diff: a.diff,
+        bindings: a.bindings,
+        link: None,
+    };
+    let head = a.project;
+    let mut t = tx(ours);
+    t.tx_id = "tx-b".into();
+    fin_core::rebase_tx(base, &head, &t, &[c], &mut MemIds::after(&head)).map(|r| r.applied.project)
+}
+
+fn reason<T: std::fmt::Debug>(r: Result<T, CoreError>) -> String {
+    let e = r.unwrap_err();
+    assert_eq!(e.code, "CONFLICT", "{e:?}");
+    e.details["reason"].as_str().unwrap().to_string()
+}
+
+/// Concurrent `mask.add`s on one item conflict on its mask order; on two items they merge. A
+/// matte track's removal meets a concurrent track mask reading it.
+#[test]
+fn concurrent_mask_adds_conflict_on_one_item_and_merge_on_two() {
+    let p = base();
+    let e = rebase_ops(
+        &p,
+        vec![add("c1", "$a", rect())],
+        vec![add("c1", "$b", matte("a2"))],
+    );
+    assert_eq!(reason(e), "SAME_PARAM");
+    let got = rebase_ops(
+        &p,
+        vec![add("c1", "$a", rect())],
+        vec![add("c2", "$b", matte("a2"))],
+    )
+    .unwrap();
+    assert_eq!((ids(&got, "c1").len(), ids(&got, "c2").len()), (1, 1));
+    // A param of one entry and a concurrent drop of it: the re-run fails on the gone entry.
+    let one = apply(&p, vec![add("c1", "$a", rect())]).project;
+    let e = rebase_ops(
+        &one,
+        vec![drop_mask("c1", "mk1")],
+        vec![set("c1", "masks.mk1.feather", json!(4.0))],
+    );
+    assert!(e.is_err());
+    // Their track removal, our track mask reading it.
+    let rm = op(json!({ "op": "track.remove", "track": "t3", "withItems": true }));
+    let e = rebase_ops(&p, vec![rm], vec![add("c1", "$k", track_src("t3"))]);
+    assert_eq!(reason(e), "REMOVED");
+}

@@ -111,7 +111,8 @@ pub enum MaskSource {
     Other(Value),
 }
 
-/// The kinds this build knows, as written.
+/// Where a mask's coverage comes from, tagged by `kind`: a `matte` asset, a `shape` or a
+/// `track` matte. A reader keeps a source of any other kind as it is (it draws nothing).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "kind",

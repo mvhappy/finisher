@@ -897,7 +897,8 @@ export type Interp =
  */
 export type MaskMode = "add" | "subtract" | "intersect";
 /**
- * The kinds this build knows, as written.
+ * Where a mask's coverage comes from, tagged by `kind`: a `matte` asset, a `shape` or a
+ * `track` matte. A reader keeps a source of any other kind as it is (it draws nothing).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "MaskSource".

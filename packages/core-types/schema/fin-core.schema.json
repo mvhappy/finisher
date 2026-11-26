@@ -15545,7 +15545,7 @@
       "type": "object"
     },
     "MaskSource": {
-      "description": "The kinds this build knows, as written.",
+      "description": "Where a mask's coverage comes from, tagged by `kind`: a `matte` asset, a `shape` or a\n`track` matte. A reader keeps a source of any other kind as it is (it draws nothing).",
       "oneOf": [
         {
           "properties": {
