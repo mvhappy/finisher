@@ -12,10 +12,11 @@
 //! edges a slide or roll moves along. Its start is read back to the seen frame with
 //! `Assoc::Before` and its end with `Assoc::After` ([`assoc`]), through ours' earlier ops and
 //! her records alike: across a range she closed at an edge, what abuts it is her neighbour
-//! there, not what she removed (which the span then covers, the safe side). It is compared
-//! only where the item does not overlap the span on its track on either side of a record
-//! ([`read`], [`Reads::mask`]): where it does, the neighbour read is the one that holds (a
-//! change to the far edge of a neighbour the read meets refuses nothing, #753).
+//! there, not what she removed (which the span then covers, the safe side). Where the item
+//! overlaps the span on its track it reads nothing else ([`read`]): there the neighbour read
+//! holds (a change to the far edge of a neighbour the read meets refuses nothing, #753). Where
+//! it overlaps on one side of a record only, the record changed the item, whose entity read
+//! names it first (its hit is pushed first, and ranks no lower).
 
 use crate::apply::{Applier, ApplyEnv, ApplyMode};
 use crate::error::CoreError;
@@ -26,7 +27,7 @@ use crate::time::Rational;
 use crate::tx::Tx;
 
 use super::map::Assoc;
-use super::seen_reads::{At, Plan, Reads, at_on, track};
+use super::seen_reads::{At, Plan, at_on, track};
 
 /// The range an op's edit sweeps for one item whose neighbours it reads, in the op's frame:
 /// the item, its track and the span `[from, to)`.
@@ -104,18 +105,5 @@ pub(super) fn read(project: &Project, item: &str, track_id: &str, p: Rational, t
     At {
         next,
         ..at_on(t, p, Some(to))
-    }
-}
-
-impl Reads {
-    /// `b` and `a`, `plan` read before and after a record: a swept span ([`sweeps`],
-    /// `Plan::sweep`) read where its item lies there on either side is compared on neither.
-    pub fn mask(plan: &Plan, b: &Reads, a: &mut Reads) {
-        let n = a.positions.len().min(b.positions.len());
-        for (i, item) in plan.sweep.iter().enumerate().take(n) {
-            if item.is_some() && (b.positions[i].lies || a.positions[i].lies) {
-                a.positions[i] = b.positions[i].clone();
-            }
-        }
     }
 }

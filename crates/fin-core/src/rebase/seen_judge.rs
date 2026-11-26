@@ -282,11 +282,10 @@ impl<'a> Judge<'a> {
                     .collect(),
                 false => Vec::new(),
             };
-            let (b, mut a) = (
+            let (b, a) = (
                 Reads::of(plan, before, addresses),
                 Reads::of(plan, after, addresses),
             );
-            Reads::mask(plan, &b, &mut a);
             // An entity ours writes that the record's diff names: changed, even where its value
             // came back (a move of its group that left it where it was; a set to its value).
             let named = plan.entities.iter().any(|(id, role)| {
@@ -313,7 +312,7 @@ impl<'a> Judge<'a> {
                 let len = end.map(|e| e.checked_sub(*p)).transpose()?;
                 // A position with a span is unhit there too, but read back through the shifts,
                 // not followed to the old end, so the span keeps its place over what it
-                // covers down to the seen frame (#724's closed range, #789).
+                // covers down to the seen frame (#724, #789).
                 match old.as_ref().filter(|_| len.is_none()) {
                     Some(old) => *p = *old,
                     None => back_as(c, t, p, from)?,
