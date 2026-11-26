@@ -75,12 +75,19 @@ impl Store {
     /// (#401): its project file names another project (ours moved away and another was
     /// created here), or it has none (a copy under way, whose `.finisher/` came first). A
     /// create writes its project file before `.finisher/`, so our own folder always has it.
-    /// The read retries as an open's does, so a file that briefly looks missing on network
-    /// storage (replaced over NFS or SMB) is not taken for none. `None`: ours, or the file
-    /// cannot be read now.
-    pub(crate) fn not_ours_here(&self) -> Option<String> {
+    /// `retry` (a takeover) reads as an open does, so a file that briefly looks missing on
+    /// network storage (replaced over NFS or SMB) is not taken for none; a poll reads once,
+    /// never stalling its tick, and a refusal there is looked at again by the next poll.
+    /// `None`: ours, or the file cannot be read now.
+    pub(crate) fn not_ours_here(&self, retry: bool) -> Option<String> {
         let at = self.project_dir.display();
-        match crate::project_file::read_in(self.folder.as_ref()) {
+        let folder = self.folder.as_ref();
+        let read = if retry {
+            crate::project_file::read_in(folder)
+        } else {
+            crate::project_file::read_once_in(folder)
+        };
+        match read {
             Ok(f) if f.id != self.project_id => Some(format!("{at} holds project {} now", f.id)),
             Err(e) if e.code() == "PROJECT_NOT_FOUND" => {
                 Some(format!("{at} has .finisher/ but no project file"))

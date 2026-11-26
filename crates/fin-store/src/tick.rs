@@ -296,7 +296,7 @@ impl Store {
                 .with_details(serde_json::json!({ "reason": "UNAVAILABLE" }))
                 .into());
             }
-            if let Some(why) = self.not_ours_here() {
+            if let Some(why) = self.not_ours_here(true) {
                 return Err(CoreError::new("LEASE_TAKEOVER_REFUSED", why)
                     .with_details(serde_json::json!({ "reason": "UNAVAILABLE" }))
                     .into());
@@ -398,7 +398,7 @@ impl Store {
             };
             return false;
         }
-        if let Some(why) = self.not_ours_here() {
+        if let Some(why) = self.not_ours_here(false) {
             self.release_lost();
             self.ctl.seen = LeaseState::Lost { reason: why };
             return false;
