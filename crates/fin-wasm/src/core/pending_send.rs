@@ -41,7 +41,11 @@ impl SendForm {
 /// floor these are exactly the tx's bytes, so a server at this build's version gets the form a
 /// client before #720 sent, byte for byte.
 #[derive(Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema), schemars(rename = "PendingWireTx"))]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(rename = "PendingWireTx")
+)]
 struct WireTx<'a> {
     #[serde(flatten)]
     tx: &'a Tx,
