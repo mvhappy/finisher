@@ -203,6 +203,20 @@ describe("the kind", () => {
     expect(lookDedupe({ timeline: "tl1", at: ["0"] as never, outName: "look" })).toBeUndefined();
   });
 
+  // #688: after a rewind the branch may reach the same rev again with other contents; a look
+  // there must not join a job of the earlier generation, whose frames `fin` would mark as read.
+  test("equal looks of another generation of the branch do not share a dedupe key", () => {
+    const base: LookParams = { timeline: "tl1", at: ["0"] as never, outName: "look", projectId: "p", branch: "main", rev: 1 };
+    const g = (incarnation: string, n: number) => ({ generation: { incarnation, n } });
+    const key = lookDedupe(base, g("i1", 1));
+    expect(lookDedupe({ ...base }, { generation: { n: 1, incarnation: "i1" } })).toBe(key);
+    for (const other of [g("i1", 2), g("i2", 1), undefined]) {
+      expect(lookDedupe(base, other), JSON.stringify(other)).not.toBe(key);
+    }
+    // An agent's folder still keys apart, at the same generation.
+    expect(lookDedupe(base, { ...g("i1", 1), agentOut: true })).not.toBe(key);
+  });
+
   test("frames are named for their timeline, time and plan", () => {
     const h = (c: string) => c.repeat(64);
     const hd = { width: 1920, height: 1080 };
@@ -315,7 +329,7 @@ describe("onSucceeded believes the host, not the worker (review B2)", () => {
   const h = (c: string): string => c.repeat(64);
 
   /** A kind over a fake job directory holding `out/look-0.png`, and the hook's ctx. */
-  function fixture(over: { at?: string[]; frames?: Array<Partial<LookFrame>>; samples?: string[]; size?: { width: number; height: number } } = {}) {
+  function fixture(over: { at?: string[]; frames?: Array<Partial<LookFrame>>; samples?: string[]; size?: { width: number; height: number }; rev?: number | null; workerRev?: number } = {}) {
     const dir = realpathSync(mkdtempSync(join(work, "b2-proj-")));
     const jobsRoot = realpathSync(mkdtempSync(join(work, "b2-jobs-")));
     mkdirSync(join(jobsRoot, "j1", "out"), { recursive: true });
@@ -324,12 +338,25 @@ describe("onSucceeded believes the host, not the worker (review B2)", () => {
     const at = over.at ?? ["0"];
     const params = { timeline: "tl1", at, outName: "look", projectId: "p", branch: "main", rev: 1, planSamples: [], ...(over.size ? { size: over.size } : {}) };
     const frames = (over.frames ?? [{}]).map((f) => ({ at: "0", file: "look-0.png", width: 8, height: 8, plan: h("a"), source: "original", ...f }));
-    const extra = { planSamples: (over.samples ?? [h("a")]).map((blake3, i) => ({ at: at[i] ?? "0", blake3 })), rev: 1 };
-    const ctx = { job: { id: "j1", params }, result: { frames, skipped: [], adapter: {}, stats: {} }, extra, items: new Map(), rerun: false, attempt: 1, open: () => fail(0) };
+    const extra = { planSamples: (over.samples ?? [h("a")]).map((blake3, i) => ({ at: at[i] ?? "0", blake3 })), ...(over.rev === null ? {} : { rev: over.rev ?? 1 }) };
+    const result = { frames, skipped: [], adapter: {}, stats: {}, ...(over.workerRev === undefined ? {} : { rev: over.workerRev }) };
+    const ctx = { job: { id: "j1", params }, result, extra, items: new Map(), rerun: false, attempt: 1, open: () => fail(0) };
     const run = () => Effect.runPromise(Effect.flip(k.onSucceeded!(ctx as never) as Effect.Effect<LookResult, FinError>));
     const ok = () => Effect.runPromise(k.onSucceeded!(ctx as never) as Effect.Effect<LookResult, FinError>);
     return { dir, jobsRoot, run, ok, look: join(dir, "workspace", "shared", "look") };
   }
+
+  // #688: the job's `prepare` reads the head again when it runs, which other authors may have
+  // moved past the rev the look was submitted at (`params.rev`, 1 here): the result names the
+  // rev drawn, which `fin look` marks as read; never a rev the worker says.
+  test("the result names the rev prepare drew, not the params' or the worker's", async () => {
+    expect((await fixture({ rev: 3 }).ok()).rev).toBe(3);
+    expect((await fixture({ rev: 3, workerRev: 9 }).ok()).rev).toBe(3);
+    // A job that lost the rev its prepare drew names none it did not draw: it fails, moving nothing.
+    const lost = fixture({ rev: null });
+    expect(await lost.run()).toMatchObject({ code: "JOB_FAILED" });
+    expect(existsSync(lost.look) ? readdirSync(lost.look) : []).toEqual([]);
+  });
 
   test("a hostile time in the params builds no path and moves nothing", async () => {
     for (const at of ["..\\..\\x", "/../x", "1/../2"]) {

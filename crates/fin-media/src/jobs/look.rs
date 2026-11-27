@@ -302,6 +302,11 @@ pub struct LookResult {
     pub skipped: Vec<LookSkipped>,
     pub adapter: GpuAdapter,
     pub stats: LookStats,
+    /// The branch rev of the snapshot drawn: the host's, from the snapshot its `prepare` wrote
+    /// when the job ran (`extra.rev`), which may be past the params' `rev` (#688). The worker
+    /// leaves it out; the host sets it on the result it keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u64>,
 }
 
 #[cfg(test)]

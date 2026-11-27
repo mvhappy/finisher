@@ -26,6 +26,11 @@ pub enum LookOutput {
 pub struct LookDrawn {
     pub timeline: String,
     pub times: Vec<Rational>,
+    /// The branch head the stills were drawn at: the one the job read when it ran, which may be
+    /// past the head `fin` resolved `times` against (#688). A server before #688 names none:
+    /// then it is the head `fin` read, which the stills are of or come after, and no read is
+    /// marked.
+    pub rev: u64,
     /// In `times` order: each frame's file, size, plan digest and source.
     pub stills: Vec<M::LookFrame>,
     /// The layers left out, and why.
@@ -40,6 +45,10 @@ pub struct LookDrawn {
 pub struct LookQueued {
     pub timeline: String,
     pub times: Vec<Rational>,
+    /// The branch head read as the job was submitted (#688): the job draws the head it reads
+    /// when it runs, this one or a later one, which its result names. A server before #688
+    /// names none: then it is the head `fin` read.
+    pub rev: u64,
     /// The job's id.
     pub job: String,
 }
@@ -58,6 +67,8 @@ pub enum ListenOutput {
 #[serde(deny_unknown_fields)]
 pub struct ListenLines {
     pub timeline: String,
+    /// The branch rev measured: the head the job read when it ran (#688).
+    pub rev: u64,
     pub from: Rational,
     pub to: Rational,
     /// The mix, each track and each note, one line each.
@@ -84,6 +95,10 @@ pub struct ListenResult {
 #[serde(deny_unknown_fields)]
 pub struct ListenQueued {
     pub timeline: String,
+    /// The branch head read as the job was submitted (#688): the job measures the head it reads
+    /// when it runs, this one or a later one, which its result names. A server before #688
+    /// names none: then it is the head `fin` read.
+    pub rev: u64,
     /// The job's id.
     pub job: String,
     #[serde(default)]

@@ -5,6 +5,7 @@
 
 use fin_core::CoreError;
 use fin_media::export::preflight::{self, PreflightFacts, PreflightReport};
+use fin_media::export::severity::{self, Severity};
 use fin_media::export::template;
 use serde_json::{Value, json};
 
@@ -412,7 +413,8 @@ fn preflight_aspect_warning() {
     assert_eq!(codes(&r.warnings), ["EXPORT_ASPECT_FIT"]);
     let w = &r.warnings[0];
     assert_eq!(w.details["timeline"], json!([1920, 1080]));
-    assert_eq!(w.details["template"], json!([1080, 1920]));
+    assert_eq!(w.details["frame"], json!([1080, 1920]));
+    assert_eq!(w.details["template"], "av1-vertical");
     assert_eq!(
         w.details["viewport"],
         json!({ "x": 0, "y": 656, "width": 1080, "height": 608 })
@@ -622,18 +624,37 @@ fn preflight_free_space() {
     assert_eq!(r.refusals[0].details["reasons"], json!(["exists", "space"]));
 }
 
+/// Each refusal and warning passes its code's catalogue row (strict mode, #323 Task 4c review
+/// S1), and so does a refusal as the export's first, which carries the whole report
+/// (`media/render.ts`) and `fin render --check`'s lines.
+fn assert_rows(list: &[CoreError]) {
+    for e in list {
+        let Some(row) = fin_errors::find(&e.code) else {
+            continue;
+        };
+        (row.check)(&e.details).unwrap_or_else(|why| panic!("{} {}: {why}", e.code, e.details));
+        if severity::of(&e.code) == Severity::Refuse {
+            let mut first = e.details.clone();
+            first["refusals"] = json!([]);
+            first["warnings"] = json!([]);
+            first["lines"] = json!(["a line"]);
+            (row.check)(&first).unwrap_or_else(|why| panic!("{} as the first: {why}", e.code));
+        }
+    }
+}
+
 #[test]
 fn preflight_layers_group_by_code_and_severity() {
     let mut f = base();
     f["layers"] = json!([
         { "code": "TEMPLATE_INVALID", "asset": "t1", "details": { "reason": "parse" } },
-        { "code": "LAYER_UNAVAILABLE", "item": "g1", "details": { "reason": "notYet" } },
-        { "code": "SOURCE_OUT_OF_RANGE", "item": "c1", "details": { "time": "12" } },
-        { "code": "MATTE_MISSING", "item": "c1", "details": { "matte": "m1" } },
-        { "code": "LAYER_UNAVAILABLE", "item": "g2", "details": { "reason": "notYet" } },
+        { "code": "LAYER_UNAVAILABLE", "item": "g1", "details": { "reason": "notYet", "kind": "graphic" } },
+        { "code": "SOURCE_OUT_OF_RANGE", "item": "c1", "details": { "time": "12", "at": "0" } },
+        { "code": "MATTE_MISSING", "item": "c1", "details": { "matte": "m1", "reason": "missing" } },
+        { "code": "LAYER_UNAVAILABLE", "item": "g2", "details": { "reason": "notYet", "kind": "image" } },
         { "code": "LUT_INVALID", "asset": "lut1", "details": { "line": 3, "reason": "size" } },
         { "code": "SOMETHING_NEW", "item": "x1" },
-        { "code": "COLOUR_PROFILE_UNSUPPORTED", "item": "i1" }
+        { "code": "COLOUR_PROFILE_UNSUPPORTED", "item": "i1", "details": { "reason": "icc", "format": "png" } }
     ]);
     let r = check(&f);
     assert_eq!(
@@ -648,23 +669,38 @@ fn preflight_layers_group_by_code_and_severity() {
         "{:#?}",
         r.refusals
     );
+    assert_rows(&r.refusals);
+    assert_rows(&r.warnings);
+    // Spec 6 §17's `LAYER_UNAVAILABLE {items: [{item, code}]}`: the entries' details beside them.
     let l = &r.refusals[0];
     assert_eq!(
-        l.details["items"],
-        json!([{ "code": "LAYER_UNAVAILABLE", "item": "g1", "reason": "notYet" }, { "code": "LAYER_UNAVAILABLE", "item": "g2", "reason": "notYet" }])
+        l.details,
+        json!({ "items": [
+            { "code": "LAYER_UNAVAILABLE", "item": "g1", "reason": "notYet", "kind": "graphic" },
+            { "code": "LAYER_UNAVAILABLE", "item": "g2", "reason": "notYet", "kind": "image" }
+        ] })
     );
-    // A singular-shaped code keeps its spec fields (the first entry) and lists every entry.
+    // Any other code keeps its own fields (the first entry's) and lists every entry as a skip
+    // row, its details nested, as the worker lists a frame's skips.
     let m = &r.refusals[1];
     assert_eq!(
-        (m.details["item"].clone(), m.details["matte"].clone()),
-        (json!("c1"), json!("m1"))
+        m.details,
+        json!({ "item": "c1", "matte": "m1", "reason": "missing", "items": [
+            { "code": "MATTE_MISSING", "item": "c1", "details": { "matte": "m1", "reason": "missing" } }
+        ] })
     );
-    assert_eq!(listed(m, "items", "item"), ["c1"]);
     let lut = &r.refusals[2];
-    assert_eq!(lut.details["asset"], "lut1");
-    assert_eq!(lut.details["line"], 3);
-    assert_eq!(listed(lut, "assets", "asset"), ["lut1"]);
-    assert_eq!(r.refusals[3].details["asset"], "t1");
+    assert_eq!(
+        lut.details,
+        json!({ "asset": "lut1", "line": 3, "reason": "size", "items": [
+            { "code": "LUT_INVALID", "asset": "lut1", "details": { "line": 3, "reason": "size" } }
+        ] })
+    );
+    assert_eq!(listed(&r.refusals[3], "items", "asset"), ["t1"]);
+    assert_eq!(
+        r.refusals[4].details,
+        json!({ "item": "x1", "items": [{ "code": "SOMETHING_NEW", "item": "x1" }] })
+    );
     assert_eq!(
         codes(&r.warnings),
         ["SOURCE_OUT_OF_RANGE", "COLOUR_PROFILE_UNSUPPORTED"]
@@ -762,7 +798,10 @@ fn preflight_layer_code_merges_with_earlier_refusal() {
         "{:#?}",
         r.refusals
     );
-    assert_eq!(listed(&r.refusals[0], "assets", "asset"), ["a2", "matte1"]);
+    // The check's originals stay `assets`; the layer verdicts join as `items` (skip rows).
+    assert_eq!(listed(&r.refusals[0], "assets", "asset"), ["a2"]);
+    assert_eq!(listed(&r.refusals[0], "items", "asset"), ["matte1"]);
+    assert_rows(&r.refusals);
 }
 
 /// Arch D47 (#314): a pack transition's sides (`LAYER_UNAVAILABLE {reason: notYet, transition}`,

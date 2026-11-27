@@ -599,8 +599,12 @@ fn report_round_trips() {
             code: "ENCODER_HUNG".into(),
         }];
         rep.warnings = vec![
-            CoreError::new("EXPORT_ASPECT_FIT", "bars")
-                .with_details(json!({ "timeline": [1920, 1080], "template": [1080, 1920] })),
+            CoreError::new("EXPORT_ASPECT_FIT", "bars").with_details(json!({
+                "timeline": [1920, 1080],
+                "frame": [1080, 1920],
+                "template": "av1-vertical",
+                "viewport": { "x": 0, "y": 656, "width": 1080, "height": 608 },
+            })),
         ];
         rep.text_engine = Some("fin-text 1 / swash".into());
         rep

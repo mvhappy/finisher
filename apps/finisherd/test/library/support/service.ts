@@ -143,7 +143,7 @@ export async function harness(opts: { counts?: CatalogCounts; deps?: Partial<Lib
         h.submits.push({ id, lib: p.library, kind: spec.kind, ...(p.mode === undefined ? {} : { mode: p.mode }), ...(spec.priority === undefined ? {} : { priority: spec.priority }) });
         return view;
       }),
-    get: (id) => (jobs.has(id) ? Effect.succeed(jobs.get(id)!) : Effect.fail(new FinError({ code: "JOB_NOT_FOUND", message: "no job", details: {} }))),
+    get: (id) => (jobs.has(id) ? Effect.succeed(jobs.get(id)!) : Effect.fail(new FinError({ code: "JOB_NOT_FOUND", message: "no job", details: { job: id } }))),
     cancel: (id) =>
       Effect.sync(() => {
         const v = jobs.get(id)!;

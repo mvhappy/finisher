@@ -72,7 +72,7 @@ export function svgFontsUnpinned(families: readonly string[]): FinError {
     named === undefined
       ? "give the SVG's text a font-family the project pins (fin fonts ls lists the pins)"
       : `fin fonts pin "${named}" (or change the SVG's text to a family the project pins)`;
-  return finError("FONT_UNPINNED", `the SVG's text uses ${families.join(", ")}, which no font pin of the project provides`, { families }, fix);
+  return finError("FONT_UNPINNED", `the SVG's text uses ${families.join(", ")}, which no font pin of the project provides`, { families: [...families] }, fix);
 }
 
 /**

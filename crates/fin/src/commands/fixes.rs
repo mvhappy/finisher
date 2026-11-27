@@ -100,7 +100,7 @@ pub fn seen_conflict(e: CoreError) -> CoreError {
 ///   rev and author, and each change of it that met the write. No retry is made: the author has
 ///   to look.
 /// - `HISTORY_REWOUND` with `details.seenRev` (the cursor's, not the base's): the fix says which
-///   reads move the cursor (`Mark::Sees` rows; `fin log` or `branch ls` do not).
+///   reads move the cursor (`Mark::Sees` rows; `branch ls` does not).
 ///
 /// Any other error unchanged.
 pub fn seen_conflict_then(mut e: CoreError, again: &str) -> CoreError {

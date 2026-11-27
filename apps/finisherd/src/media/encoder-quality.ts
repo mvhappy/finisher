@@ -29,7 +29,7 @@ import { dirname, join } from "node:path";
 import { FinError, type JobOwner } from "@finisher/contracts";
 import type { AdapterId, EncoderCaps, EncoderCheck, EncoderQualityResult, ExportQuality, MediaCapabilities, VideoCodec } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
-import { finError } from "../errors.ts";
+import { finErrorRaw } from "../errors.ts";
 import type { MediaRpcDeps } from "./look.ts";
 
 export const ENCODER_QUALITY_FILE = join("media", "encoder-quality.json");
@@ -191,7 +191,7 @@ export function explainChecking<E extends { readonly code: string; readonly deta
   const fix = `a quality check of ${[...new Set(names)].join(", ")} is running; retry in a minute, or \`fin media caps --requalify\``;
   const said = { details: { ...details, checking: true }, fix: e.fix === undefined ? fix : `${fix}; ${e.fix}` };
   // A `FinError` stays one (a spread would be a plain object, which `toFinError` makes `INTERNAL`).
-  if (e instanceof FinError) return finError(e.code, e.message, said.details, said.fix) as unknown as E;
+  if (e instanceof FinError) return finErrorRaw(e.code, e.message, said.details, said.fix) as unknown as E;
   return { ...e, ...said };
 }
 
