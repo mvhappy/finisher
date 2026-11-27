@@ -18,6 +18,7 @@ use super::class::BlobRef;
 pub use super::intent::{IntentTx, TxIntent};
 
 pub mod agent;
+pub mod analysis;
 pub mod agent_call;
 pub mod auth;
 pub mod cli;
@@ -42,6 +43,9 @@ pub use agent::{
     AgentApproval, AgentMode, AgentSession, AgentToolResult, AgentTurn, ApprovalDecision,
     ApprovalKind, Attribution, Capture, CostBasis, DecidedBy, Harness, MAX_TOOL_TX_IDS, Provenance,
     SessionPhase, SessionTotals, SessionTrigger, SignIn, StopReason, TurnPurpose, Weights,
+};
+pub use analysis::{
+    AnalysisProvider, AnalysisRun, AnalyzerRef, ModelFetch, ModelRef, analysis_payload,
 };
 pub use agent_call::{AgentToolCall, AgentToolCallV1, MAX_TOOL_COMMANDS};
 pub use auth::{AuthPair, PairOutcome, PairPlatform, PairRoute};
@@ -166,6 +170,7 @@ approx_fixed!(10 =>
     PluginExitReason, PluginCommandOutcome, ArgsOmitted,
     SandboxProfileName, SandboxOs, UnconfinedReason,
     PairOutcome, PairPlatform, PairRoute,
+    AnalysisProvider,
 );
 
 /// The [`BlobRef`]s of each content [`Body`] given, for `AnyPayload::blobs`.

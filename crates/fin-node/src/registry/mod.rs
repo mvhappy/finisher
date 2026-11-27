@@ -448,13 +448,16 @@ fn resolve(
                     )
                 })?;
             let dir = Path::new(&root).join(entry.folder());
-            Ok((
-                PlanInput::Bundled {
-                    dir,
-                    tree_hash: entry.tree_hash,
-                },
-                None,
-            ))
+            // An unverified build's native package stages the folder's own whole hash (8C
+            // Decision 18); a mismatch here is the plan's `PLUGIN_BUNDLED_MISMATCH`.
+            let tree_hash = crate::bundled::expected_tree_hash(&dir, &entry).map_err(|reason| {
+                RegistryError::new(
+                    "PLUGIN_BUNDLED_MISMATCH",
+                    format!("the bundled tree {} does not match the app", dir.display()),
+                    json!({ "reason": reason }),
+                )
+            })?;
+            Ok((PlanInput::Bundled { dir, tree_hash }, None))
         }
         #[cfg(feature = "test-hooks")]
         SourceReq::Package {

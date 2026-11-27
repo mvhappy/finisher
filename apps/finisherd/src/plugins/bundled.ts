@@ -11,6 +11,14 @@
 // A bundled plugin can be disabled but not removed (`PLUGIN_BUNDLED`), and updates only with
 // the app (`plugin.plan` refuses it).
 //
+//
+// Native packages (8C Decision 18): a build made from the assembled folder
+// (`FIN_BUNDLED_NATIVE_DIR`, `scripts/bundle-native-plugins.mjs`) hashes their executables too
+// (`executables: verified`; a changed one is `PLUGIN_BUNDLED_MISMATCH {reason: executable}`). A dev
+// or test build hashes only their platform-free part (`executables: unverified`, logged): an
+// assembled folder is accepted with whatever executables it holds, and the repository's own tree,
+// which holds none, leaves the package out (not listed, not installed, nothing revoked).
+//
 // Before sub-project 11's code signing nothing signs the resources: the compiled-in hashes
 // detect corruption and partial updates, not someone who rewrites both the resources and the
 // binary (Decision 25). The status says so: `integrity: "hashesOnly"`.
@@ -44,6 +52,11 @@ export interface BundledItem {
 
 export interface BundledStatus {
   readonly integrity: BundledIntegrity;
+  /**
+   * Whether the compiled-in hashes cover the bundled executables (8C Decision 18). In-process
+   * only: `plugin.list`'s contract does not carry it yet.
+   */
+  readonly executables: "verified" | "unverified";
   readonly plugins: ReadonlyArray<BundledItem>;
 }
 
@@ -53,6 +66,8 @@ interface Verified {
   readonly treeHash: string;
   readonly ok: boolean;
   readonly code?: string;
+  /** An unverified build's native package with no executable for this platform: left out. */
+  readonly omitted?: boolean;
 }
 
 /** `<repository>/resources/plugins/bundled`, or `FIN_BUNDLED_PLUGINS_DIR` (packaged apps set it). */
@@ -72,7 +87,10 @@ export interface BundledDeps {
 }
 
 export function makeBundled({ native, tables, lifecycle, audit, root }: BundledDeps) {
-  let status: BundledStatus = { integrity: bundledIntegrity(), plugins: [] };
+  const executables = native.bundledExecutables();
+  /** The compiled-in native packages (those with a platform-free hash). */
+  const nativeIds = new Set((JSON.parse(native.bundledList()) as Array<{ id: string; restHash?: string }>).filter((e) => e.restHash !== undefined).map((e) => e.id));
+  let status: BundledStatus = { integrity: bundledIntegrity(), executables, plugins: [] };
   const by = BUNDLED_BY;
   const record = (kind: "plugin.install" | "plugin.update" | "plugin.grant" | "plugin.revoke" | "plugin.enable", details: Record<string, unknown>, code?: string) =>
     audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome: "ok", ...(code === undefined ? {} : { code }), details: code === undefined ? details : { ...details, code } });
@@ -114,13 +132,19 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
       const verified = yield* attemptJson<Verified[]>(() => native.bundledVerify(root));
       const folders = new Set((yield* attemptJson<Array<{ dir: string }>>(() => native.installedDirs())).map((d) => d.dir));
       const items: BundledItem[] = [];
+      const omitted = verified.filter((v) => v.omitted === true).map((v) => v.id);
+      if (omitted.length > 0)
+        yield* Effect.logWarning(`finisherd: bundled ${omitted.join(", ")} left out: this build's resources hold no executable for this platform (assemble them with node scripts/bundle-native-plugins.mjs --out <dir> and set FIN_BUNDLED_PLUGINS_DIR)`);
+      else if (executables === "unverified" && verified.some((v) => v.ok && nativeIds.has(v.id)))
+        yield* Effect.logWarning("finisherd: the bundled executables are unverified: this build's hashes do not cover them (a dev or test build)");
       for (const v of verified) {
+        if (v.omitted === true) continue;
         const item = yield* one(v, folders).pipe(
           Effect.catch((e) => Effect.as(Effect.logWarning(`finisherd: bundled plugin ${v.id} could not be installed: ${e.code}`), { id: v.id, version: v.version, ok: false, code: e.code } as BundledItem)),
         );
         items.push(item);
       }
-      status = { integrity: bundledIntegrity(), plugins: items };
+      status = { integrity: bundledIntegrity(), executables, plugins: items };
       return status;
     });
 

@@ -561,6 +561,7 @@ pub fn validate_privacy(privacy_json: String) -> Option<String> {
 
 // After `JournalHandle`: napi expands an `impl` only once it has seen the struct (declared
 // before it, the impl's class is named `JournalHandle`, not `Journal`, in some builds).
+mod analysis;
 mod plugin_ref;
 #[cfg(feature = "test-hooks")]
 mod test_api;

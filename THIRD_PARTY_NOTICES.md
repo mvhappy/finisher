@@ -761,10 +761,9 @@ each archive). Finisher sets `ORT_DISABLE_TELEMETRY=1` for every analyzer job an
 telemetry through the C API before any session is made (sub-project 8C Tasks 11 and 15).
 
 ## Speech models (sub-project 8C) — fetched at run time, never in the repository
-status: pinned (8C Task 1), not shipped yet. `@finisher/speech` fetches these weights on demand
-into the model store, each pinned by commit and SHA-256 in its package's `models.lock.json`
-(staged in `resources/plugins/staged/speech/` until the package lands), with a data card per
-model in `cards/`. Each licence was read at the pinned upstream commit.
+status: pinned (8C Task 1); the bundled `@finisher/speech` (8C Task 21) names them and fetches
+these weights on demand into the model store, each pinned by commit and SHA-256 in its package's
+`models.lock.json` (`resources/plugins/bundled/speech/`), with a data card per model in `cards/`. Each licence was read at the pinned upstream commit.
 
 - **Silero VAD** (`snakers4/silero-vad` v6.2.3, `silero_vad.onnx`): MIT, "Copyright (c)
   2020-present Silero Team". Used as published.

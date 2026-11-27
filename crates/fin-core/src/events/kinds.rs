@@ -211,6 +211,10 @@ registry! {
     // spelling a call used, plugins §3.8 item 6) joins it only when the kind next gets a schema
     // bump for another reason (owner ruling on #747): the approval records carry the spelling.
     PluginCommand(p::PluginCommand) = "plugin.command" v 1 [Finisherd];
+    // 8C Decision 26. `analysis.run`'s provider is `cpu`: the host runs only ONNX Runtime's CPU
+    // provider in 8C.
+    AnalysisRun(p::AnalysisRun) = "analysis.run" v 1 [Finisherd];
+    ModelFetch(p::ModelFetch) = "model.fetch" v 1 [FinNode];
     ErrorInternal(p::ErrorInternal) = "error.internal" v 1 [FinNode, Finisherd];
     ErrorPanic(p::ErrorPanic) = "error.panic" v 1 via w::ErrorPanicIn [Fin, Mcp, Finisherd, FinNode];
     JobDone(p::JobDone) = "job.done" v 2 [Finisherd];
@@ -259,6 +263,8 @@ impl Payload for p::PluginCommand {
         self.args = None;
     }
 }
+impl Payload for p::AnalysisRun {}
+impl Payload for p::ModelFetch {}
 impl Payload for p::ErrorInternal {}
 impl Payload for p::JobDone {}
 impl Payload for p::WorkerExit {}

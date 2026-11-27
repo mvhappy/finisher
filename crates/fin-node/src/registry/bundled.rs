@@ -22,6 +22,14 @@ impl Registry {
         encode(&list)
     }
 
+    /// `verified` when this binary's compiled-in hashes cover the bundled executables (built from
+    /// an assembled `FIN_BUNDLED_NATIVE_DIR`, 8C Decision 18), else `unverified` (a dev or test
+    /// build).
+    #[napi(catch_unwind)]
+    pub fn bundled_executables(&self) -> String {
+        bundled::executables().into()
+    }
+
     /// Re-hashes each bundled plugin's tree under `root` and compares it with the compiled-in
     /// hash: `[{ id, version, treeHash, ok, code?, reason? }]` JSON (`code` is
     /// `PLUGIN_BUNDLED_MISMATCH` when `ok` is false). Nothing is installed or changed.
@@ -49,7 +57,10 @@ impl Registry {
         struct Row {
             id: String,
             version: String,
-            tree_hash: String,
+            #[serde(default)]
+            tree_hash: Option<String>,
+            #[serde(default)]
+            rest_hash: Option<String>,
         }
         let list = match list_json {
             None => None,
@@ -61,6 +72,7 @@ impl Registry {
                         id: r.id,
                         version: r.version,
                         tree_hash: r.tree_hash,
+                        rest_hash: r.rest_hash,
                     })
                     .collect(),
             ),
