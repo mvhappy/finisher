@@ -12,12 +12,12 @@ hooks, generated wire types, harness `pending` step. Decisions: plan Task 5 "Dec
 - Plan Task 5 ticked, "As built" added.
 
 ## Next step
-- Finish the clippy runs, `cargo test -p fin-wasm`, `pnpm check:crate-age`, `node scripts/gates.mjs`.
-- Then the branch is ready for review and merge into sp4c-edit-breadth.
+- Review, then merge into sp4c-edit-breadth.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- 2026-11-27 after merge: preview unit suite 245/245, tsc x3 clean, regen fixpoint, harness client-path
-  3/3 (pending ~0.5 s each); crate-age hit crates.io HTTP 429 (retry).
+- 2026-11-27 after merge: preview unit 245/245, tsc x3, regen fixpoint, harness client-path 3/3
+  (pending ~0.5 s each), clippy x4 (schema-only build after the fin-wasm feature-gate fix),
+  cargo test -p fin-wasm, check:crate-age, gates 57/58 then rust-fmt fixed (check-rust-fmt clean).
