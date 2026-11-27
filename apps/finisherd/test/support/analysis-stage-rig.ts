@@ -147,6 +147,10 @@ export interface StageRigOptions {
   readonly ort?: () => string;
   /** No library at start (`attach` adds one). */
   readonly noLibrary?: boolean;
+  /** The media cache's entries of a fingerprint (default: one current `pcm16m` entry). */
+  readonly entriesFor?: (fp: string) => ReadonlyArray<EntryMeta>;
+  /** The stages' log lines. */
+  readonly log?: (message: string) => void;
 }
 
 export interface StageRig {
@@ -261,11 +265,12 @@ export async function stageRig(o: StageRigOptions = {}): Promise<StageRig> {
     indexer: live.catalogs.indexer,
     analyses,
     rightsOf: (invoker, grants) => host!.rightsOf(invoker, grants),
-    entriesFor: (fp) => Promise.resolve([pcmEntry(fp)]),
+    entriesFor: (fp) => Promise.resolve(o.entriesFor?.(fp) ?? [pcmEntry(fp)]),
     ort,
     models: () => models,
     plugins: { onChange: (f) => tables!.onChange(f) },
     syncEveryMs: 0,
+    ...(o.log === undefined ? {} : { log: o.log }),
   });
   undo.push(() => stages.close());
   const attach = async (files: ReadonlyArray<string> = ["a.wav", "b.wav"], at?: string): Promise<string> => {

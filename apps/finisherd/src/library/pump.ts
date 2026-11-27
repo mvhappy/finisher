@@ -15,6 +15,9 @@
 // - Items whose file is not what the catalog says cost no attempt; their directories are
 //   listed again (`rescan`). A prioritized stage whose dependency failed for good is dropped,
 //   whether that failure came before the prioritize or after it.
+// - `inputsGone(fp)` naming dependencies (their output gone, their rows `done`) sets those rows
+//   `stale` (once an hour per file and stage) and passes over the file, so one file never holds
+//   up the stage (8C Task 18).
 // - `isDone(fp)` marks a row `done` without a job; `appliesTo` false marks it `skipped`.
 // - Completion comes from `JobEngine.onDone` (`stage-outcome.ts`); at attach the catalog's
 //   `queued`/`running` rows are reconciled with `engine.get(jobId)`.
@@ -63,6 +66,9 @@ export interface PumpDeps {
   readonly rescan?: (lib: string, fileIds: ReadonlyArray<number>) => void;
 }
 
+/** A stage row a pump turn writes. */
+type TurnRow = { fp: string; stage: string; version: string; state: "queued" | "done" | "skipped" | "stale"; code?: string; jobId?: string; at: number };
+
 const wantKey = (fp: string, stage: string): string => `${stage}\u0000${fp}`;
 
 const notFound = (fp: string): FinError => new FinError({ code: "FILE_NOT_FOUND", message: "no library holds a file with this fingerprint", details: { fp } });
@@ -73,6 +79,8 @@ export class StagePump {
   /** `stage\0fp` the caller prioritized, waiting for a dependency. */
   readonly #wanted = new Map<string, { fp: string; stage: string }>();
   readonly #turns = new Map<string, { again: boolean }>();
+  /** `stage\0fp` whose inputs were found gone, and when their rows were last set `stale`. */
+  readonly #gone = new Map<string, number>();
   #sweep: (() => void) | undefined;
   #reservations = 0;
   #closed = false;
@@ -181,7 +189,7 @@ export class StagePump {
       );
       if (files.length === 0) return submitted;
       const take: StageFile[] = [];
-      const rows: Array<{ fp: string; stage: string; version: string; state: "queued" | "done" | "skipped"; code?: string; jobId?: string; at: number }> = [];
+      const rows: TurnRow[] = [];
       const done: StageFile[] = [];
       for (const f of files) {
         if (take.length >= spec.batch) break;
@@ -200,6 +208,7 @@ export class StagePump {
           rows.push({ fp: f.fp, stage: spec.name, version: spec.version, state: "skipped", code: "NOT_APPLICABLE", at: now });
           continue;
         }
+        if (await this.#inputsGone(spec, file, rows, now)) continue;
         if (spec.isDone !== undefined && (await Effect.runPromise(spec.isDone(f.fp, file).pipe(Effect.orElseSucceed(() => false))))) {
           rows.push({ fp: f.fp, stage: spec.name, version: spec.version, state: "done", code: "CACHED", at: now });
           done.push(file);
@@ -222,6 +231,8 @@ export class StagePump {
       } finally {
         if (job !== undefined) await this.#recorded(job);
       }
+      // A dependency set `stale` is made again on the next turn.
+      if (rows.some((r) => r.state === "stale")) this.kick(id);
       for (const f of done) this.#d.files.emit({ type: "stage", library: id, fileId: f.fileId, fp: f.fp, stage: spec.name });
       if (done.length > 0) this.#dependentsReady(done.map((f) => f.fp), spec.name);
       // A stage that does not apply never becomes done: what waits on it is dropped.
@@ -229,6 +240,24 @@ export class StagePump {
       if (only !== undefined || take.length === 0 && rows.length === 0) return submitted;
     }
     return submitted;
+  }
+
+  /** `spec.inputsGone` of `file` (module docs): whether to pass over it; its dependencies' `stale` rows go into `rows`. */
+  async #inputsGone(spec: StageSpec, file: StageFile, rows: TurnRow[], now: number): Promise<boolean> {
+    if (spec.inputsGone === undefined) return false;
+    const named = await Effect.runPromise(spec.inputsGone(file.fp, file).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => [])));
+    const gone = named.filter((d) => (spec.dependsOn ?? []).includes(d) && this.#d.stages.get(d) !== undefined);
+    const key = wantKey(file.fp, spec.name);
+    if (gone.length === 0) {
+      this.#gone.delete(key);
+      return false;
+    }
+    const at = this.#gone.get(key);
+    if (at === undefined || now - at >= RETRY_AFTER_MS) {
+      this.#gone.set(key, now);
+      for (const d of gone) rows.push({ fp: file.fp, stage: d, version: this.#d.stages.get(d)!.version, state: "stale", code: "INPUT_GONE", at: now });
+    }
+    return true;
   }
 
   #applies(spec: StageSpec, file: StageFile): boolean {
@@ -426,6 +455,7 @@ export class StagePump {
   async unregister(name: string): Promise<void> {
     if (!this.#d.stages.unregister(name)) return;
     for (const [key, w] of this.#wanted) if (w.stage === name) this.#wanted.delete(key);
+    for (const key of this.#gone.keys()) if (key.startsWith(`${name}\u0000`)) this.#gone.delete(key);
     for (const row of this.#d.registry.list()) {
       for (const c of this.inflight.jobsOf(row.id)) {
         if (c.stage !== name || c.reserved) continue;

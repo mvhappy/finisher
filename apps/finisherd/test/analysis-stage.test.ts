@@ -9,12 +9,12 @@ import { afterEach, describe, expect, test } from "vitest";
 import { TRANSCRIPTS_EXTENSION, type TranscriptMatch } from "../src/analysis/catalog-ext.ts";
 import type { AnalyzerRow } from "../src/analysis/choose.ts";
 import { ModelManager } from "../src/analysis/models.ts";
-import { stageNameOf, stageVersionOf } from "../src/analysis/stage.ts";
-import { scanLibrary } from "../src/library/admin.ts";
+import { makeAnalysisStages, stageNameOf, stageVersionOf } from "../src/analysis/stage.ts";
+import { scanLibrary, setLibrary } from "../src/library/admin.ts";
 import { FREE_CODES, itemFates } from "../src/library/stage-outcome.ts";
 import { type TestStageKnobs, testStage } from "./library/support/stages.ts";
 import {
-  closeStageRigs, eventually, ID, MODEL, MODEL_B, sleeping, STAGE, STAGE_ANALYZER, type StageRig, stageRig, VERSION, WAIT,
+  ACTOR, closeStageRigs, eventually, ID, MODEL, MODEL_B, pcmEntry, sleeping, STAGE, STAGE_ANALYZER, type StageRig, stageRig, VERSION, WAIT,
 } from "./support/analysis-stage-rig.ts";
 
 afterEach(closeStageRigs, 60_000);
@@ -418,6 +418,118 @@ describe("done by artifact and the catalog", () => {
       rmSync(join(rig.root, "a.wav"));
       await scanLibrary(rig.live.svc, rig.lib, { full: true });
       await eventually(async () => (await match(rig, rig.lib, "world")).length === 1);
+    },
+    T,
+  );
+});
+
+describe("the review's fixes", () => {
+  test(
+    "a stage that is not a default one runs only in a library that names it (B1)",
+    async () => {
+      const quiet = { ...STAGE_ANALYZER, models: [MODEL.id], stage: { library: true, default: false, dependsOn: ["pcm16m"] } };
+      const rig = await stageRig({ analyzers: [quiet], models: [MODEL], ready: [MODEL.sha256], files: ["a.wav"] });
+      await rig.stages.start();
+      expect(rig.registered.map((s) => s.name)).toEqual([STAGE]);
+      expect(rig.registered[0]!.default).toBe(false);
+      const fa = await rig.fp("a.wav");
+      await eventually(async () => (await run(rig.live.svc.stageStates(fa))).some((r) => r.stage === "pcm16m" && r.state === "done"));
+      rig.live.svc.stages.kick(rig.lib);
+      await rig.live.svc.stages.idle();
+      await new Promise((r) => setTimeout(r, 1000));
+      await rig.live.svc.stages.idle();
+      // The library names no stages: a non-default one writes no rows and runs no job.
+      expect(await rig.row(fa)).toBeUndefined();
+      expect(rig.jobs()).toEqual([]);
+      // `prioritize` finds no library that runs it.
+      expect(await run(Effect.flip(rig.live.svc.prioritize(fa, STAGE)))).toMatchObject({ code: "FILE_NOT_FOUND" });
+      // Named: it runs.
+      await setLibrary(rig.live.svc, rig.lib, { stages: ["pcm16m", STAGE] }, ACTOR);
+      await done(rig, fa);
+      expect(jobsOf(rig, fa)).toHaveLength(1);
+    },
+    T,
+  );
+
+  test(
+    "a file whose pcm16m entry was evicted does not hold up the others; its feed is made again (B2)",
+    async () => {
+      // `a.wav`'s first feed is evicted from the media cache once made: its `pcm16m` row says done.
+      const evicted = new Set<string>();
+      const runs = new Map<string, number>();
+      const rig = await stageRig({
+        files: ["a.wav", "b.wav", "c.wav"],
+        entriesFor: (fp) => (evicted.has(fp) ? [] : [pcmEntry(fp)]),
+        pcm16m: (files) => {
+          const f = files[0]!;
+          const n = (runs.get(f.display) ?? 0) + 1;
+          runs.set(f.display, n);
+          if (f.display === "a.wav") {
+            if (n === 1) evicted.add(f.fp);
+            else evicted.delete(f.fp);
+          }
+          return {};
+        },
+      });
+      await rig.stages.start();
+      const [fa, fb, fc] = [await rig.fp("a.wav"), await rig.fp("b.wav"), await rig.fp("c.wav")];
+      // The others go on.
+      await done(rig, fb);
+      await done(rig, fc);
+      // `a.wav`'s `pcm16m` row went back to pending, its feed was made again, and it was analyzed.
+      await done(rig, fa);
+      expect(runs.get("a.wav")).toBe(2);
+      expect(jobsOf(rig, fa)).toHaveLength(1);
+    },
+    T,
+  );
+
+  test(
+    "a sync keeps the models of the plugin's analyzers that are not stages (optional 1)",
+    async () => {
+      const unstaged = { ...STAGE_ANALYZER, id: "plain", models: [MODEL_B.id], stage: undefined };
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id] }, unstaged], models: [MODEL, MODEL_B], noLibrary: true });
+      const control = (rig.live as unknown as { control: { db: import("node:sqlite").DatabaseSync } }).control;
+      const manager = new ModelManager({ db: control.db, store: ModelManager.openStore(rig.serverData, control.db), autoFetch: () => false });
+      // As `run-wiring.ts` registers the plugin's models: every analyzer's.
+      manager.register(ID, "registry", [MODEL, MODEL_B] as never);
+      const stages = makeAnalysisStages({
+        libraries: { list: () => [], registerStage: () => {}, unregisterStage: () => Effect.void, onFile: () => () => {} },
+        indexer: rig.live.catalogs.indexer,
+        analyses: { get: () => Effect.succeed(undefined), page: () => Effect.die("unused") } as never,
+        rightsOf: (i, g) => rig.host.rightsOf(i, g),
+        entriesFor: () => Promise.resolve([]),
+        ort: () => ({ dir: "/nowhere", version: "1.31.0" }),
+        models: () => manager,
+        plugins: { onChange: () => () => {} },
+        syncEveryMs: 0,
+      });
+      await stages.sync();
+      stages.close();
+      // `MODEL_B` is still the plugin's: asked for, it is missing (fetching is off), not unknown.
+      expect(await run(Effect.flip(manager.need(ID, [MODEL_B.id])))).toMatchObject({ code: "MODEL_MISSING" });
+      expect(manager.list().find((m) => m.sha256 === MODEL_B.sha256)?.plugins).toEqual([ID]);
+      expect(control.db.prepare("SELECT plugin_id FROM model_uses WHERE sha256 = ?").all(MODEL_B.sha256)).toEqual([{ plugin_id: ID }]);
+      manager.close();
+    },
+    T,
+  );
+
+  test(
+    "one analyzer's invalid stage does not keep the others from registering (optional 2)",
+    async () => {
+      const deps = Array.from({ length: 17 }, (_, i) => `dep${i}`);
+      const bad = { ...STAGE_ANALYZER, id: "bad", stage: { library: true, default: true, dependsOn: deps } };
+      const lines: string[] = [];
+      const rig = await stageRig({ analyzers: [bad, STAGE_ANALYZER], files: ["a.wav"], log: (m) => lines.push(m) });
+      await rig.stages.start();
+      expect(rig.stages.registered()).toEqual([STAGE]);
+      expect(lines.some((l) => l.includes(stageNameOf(ID, "bad")))).toBe(true);
+      await done(rig, await rig.fp("a.wav"));
+      // Logged once, not on every sync.
+      const before = lines.length;
+      await rig.stages.sync();
+      expect(lines.length).toBe(before);
     },
     T,
   );

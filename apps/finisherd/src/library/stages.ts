@@ -3,8 +3,8 @@
 // file, `library.probe`); every other stage is keyed by fingerprint and implicitly depends on
 // `probe` (only fingerprinted files are pending).
 //
-// A library runs every registered stage unless its `stages` list names some, then only those
-// (`library.set {stages}`).
+// A library runs every registered default stage (`StageSpec.default`, absent: true) unless its
+// `stages` list names some, then only those, default or not (`library.set {stages}`).
 import type { StageFile, StageSpec } from "./api.ts";
 import type { StagePendingFile } from "./catalog/core/stage-rows.ts";
 import { type LibraryRow, STAGE_NAME } from "./registry.ts";
@@ -66,10 +66,9 @@ export class StageRegistry {
     return [...this.#specs.values()];
   }
 
-  /** The stages `lib` runs: all, or the ones its `stages` list names. */
+  /** The stages `lib` runs (`runsStage`). */
   forLibrary(lib: Pick<LibraryRow, "stages">): StageSpec[] {
-    const only = lib.stages.length === 0 ? undefined : new Set(lib.stages);
-    return this.list().filter((s) => only === undefined || only.has(s.name));
+    return this.list().filter((s) => runsStage(lib, s));
   }
 
   /** `spec`'s dependencies with their versions; `undefined` when one is not registered (nothing is pending until it is). */
@@ -82,6 +81,11 @@ export class StageRegistry {
     }
     return out;
   }
+}
+
+/** Whether `lib` runs `spec`: the ones its `stages` list names, else every default one. */
+export function runsStage(lib: { readonly stages: ReadonlyArray<string> }, spec: Pick<StageSpec, "name" | "default">): boolean {
+  return lib.stages.length === 0 ? spec.default !== false : lib.stages.includes(spec.name);
 }
 
 /** The `StageFile` of a pending row of `lib` (Decision 39): the raw chain and `Expect` to open it with. */

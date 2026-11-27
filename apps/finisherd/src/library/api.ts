@@ -73,6 +73,17 @@ export interface StageSpec {
   readonly maxInFlight?: number;
   /** A cache hit in the owner's index: the row is `done` without a job. `file` is the row's file. */
   readonly isDone?: (fp: string, file?: StageFile) => Effect.Effect<boolean>;
+  /**
+   * Whether a library whose `stages` list is empty runs it (8C Task 18); absent: `true`. A
+   * library that names stages runs those, default or not.
+   */
+  readonly default?: boolean;
+  /**
+   * Dependencies whose output for `fp` is gone though their rows say `done` (8C Task 18: a
+   * `pcm16m` entry the media cache evicted). The pump sets those rows `stale`, so the dependency
+   * makes it again (no attempt spent), and passes over the file meanwhile.
+   */
+  readonly inputsGone?: (fp: string, file: StageFile) => Effect.Effect<ReadonlyArray<string>>;
 }
 
 /** What a plugin stage's job carries besides its params (`StageSpec.job`). */
