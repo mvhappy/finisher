@@ -9,6 +9,7 @@ import { MediaListenPayload, MediaListenSuccess, MediaPcmPayload, MediaPcmSucces
 import { FinError } from "../errors.ts";
 import { AssetProbePayload, AssetProbeSuccess } from "../workspace.ts";
 import { MediaFramesPayload, MediaFramesSuccess } from "../media-frames.ts";
+import { MediaRefreshPayload, MediaRefreshSuccess } from "../media-refresh.ts";
 import { MediaRenderPayload, MediaRenderSuccess, MediaTemplatesPayload, MediaTemplatesSuccess } from "../render.ts";
 import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCacheGcSuccess, MediaCacheStatusSuccess, MediaCapabilitiesSuccess, MediaLookPayload, MediaLookSuccess, MediaMatteEncodePayload, MediaMatteEncodeSuccess, MediaPreviewFramesPayload, MediaPreviewFramesSuccess, MediaProbeDeepPayload, MediaProbeDeepSuccess, MediaProxyPayload, MediaProxyStatusPayload, MediaProxyStatusSuccess, MediaProxySuccess, MediaThumbsPayload, MediaThumbsSuccess, MediaUrlPayload, MediaUrlSuccess } from "../media.ts";
 import { AssetHashPayload, AssetHashSuccess, AssetRelinkPayload, AssetRelinkSuccess, AudioPlanSchema, EvalAudioPayload, EvalFramePayload, FontCatalogSchema, FontStatusSchema, FontsFetchPayload, FontsPlanPayload, FontsPlanSchema, FontsUrlPayload, FramePlanSchema, MediaFolderMapPayload, MediaFolderMapSuccess, MediaSvgVerdictPayload, MediaSvgVerdictSuccess, MediaTemplateVerdictPayload, MediaTemplateVerdictSuccess } from "../media.ts";
@@ -45,6 +46,8 @@ export const RPCS = [
   Rpc.make("media.listen", { payload: MediaListenPayload, success: MediaListenSuccess, error: FinError }),
   /** 6E Task 14: an export (or a QA render) of a range, after its preflight and `PreRender` (payloads in `render.ts`). */
   Rpc.make("media.render", { payload: MediaRenderPayload, success: MediaRenderSuccess, error: FinError }),
+  /** 6E Task 28: a person refreshes changed originals (one `asset.update` each), or keeps the old file (payloads in `media-refresh.ts`). */
+  Rpc.make("media.refresh", { payload: MediaRefreshPayload, success: MediaRefreshSuccess, error: FinError }),
   /** 6E Task 15: the format templates and whether this machine can produce each (`fin render --list-templates`). */
   Rpc.make("media.templates", { payload: MediaTemplatesPayload, success: MediaTemplatesSuccess, error: FinError }),
   /** 6D Task 17: a `matte` asset made for a video asset (a producer, `media.matteEncode`, one `asset.add`). */
@@ -142,6 +145,9 @@ export const RULES: RulesFor<typeof RPCS> = {
   // branch the caller names: checked as a target (protected branches, branch limits, a
   // session's reach), as `asset.reprobe`'s write is.
   "asset.hash": { scopes: ["project.write"], resolve: BRANCH, targets: ["branch"] },
+  // 6E Task 28: a person's refresh writes the branch (one `asset.update` per asset, by the caller);
+  // an agent session or an MCP principal is refused (`SESSION_REFUSED_RPCS`, the handler).
+  "media.refresh": { scopes: ["project.write"], resolve: BRANCH, writes: ["branch"] },
   "asset.relink": { scopes: ["project.write"], resolve: BRANCH, targets: ["branch"] },
   // Protocol 2: the probe is for `projectId`; an agent or MCP principal probes only inside its folder.
   "asset.probe": { branchDefault: "main", scopes: ["project.write"], resolve: ["project", "branch", "probePath"] },

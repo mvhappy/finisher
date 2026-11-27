@@ -2672,10 +2672,20 @@
     },
     "ChangedAsset": {
       "additionalProperties": false,
-      "description": "One changed asset of an export's preflight (`ASSET_CHANGED.assets`).",
+      "description": "One changed asset of an export's preflight (`ASSET_CHANGED.assets`): with the automatic\nrefresh (6E Task 27), whether it refreshes on its own.",
       "properties": {
         "asset": {
           "type": "string"
+        },
+        "refreshable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Refreshable"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -16748,6 +16758,15 @@
         "code"
       ],
       "type": "object"
+    },
+    "Refreshable": {
+      "description": "Whether a changed original refreshes on its own (`auto`), once a person confirms it\n(`confirm`, `fin asset refresh`) or not at all (`no`: the new file is not one `asset.update`\ntakes).",
+      "enum": [
+        "auto",
+        "confirm",
+        "no"
+      ],
+      "type": "string"
     },
     "RegistryAmbiguous": {
       "additionalProperties": false,

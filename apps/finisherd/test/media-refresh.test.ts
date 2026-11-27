@@ -2,161 +2,23 @@
 // and the real vetted-originals record, with real files in a temp folder. A vetted original that
 // changed on disk is refreshed on its own only when every condition holds; each failed condition
 // commits nothing and lists the asset with its reason (Task 28's list).
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import { SCHEMA_VERSION, type FormatTemplate } from "@finisher/core-types";
-import { Engine, probe, templateFind, testHooks } from "@finisher/fin-node";
+import { copyFileSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import type { FormatTemplate } from "@finisher/core-types";
+import { type Engine, probe, templateFind, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
-import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { toFinError } from "../src/errors.ts";
 import { exportPreflightOf } from "../src/media/preflight.ts";
-import { AutoRefresh, type AutoRefreshDeps, changedOfJob, type Considered, REFRESH_AUTHOR } from "../src/media/refresh.ts";
-import { fileIdOf, UnconfinedSessions, VettedOriginals } from "../src/media/vetted.ts";
+import { refusedErrors } from "../src/strict-errors.ts";
+import { changedOfJob, type Considered, REFRESH_AUTHOR } from "../src/media/refresh.ts";
+import { fileIdOf } from "../src/media/vetted.ts";
 import { agentWritePlaces, cliWritePlaces, refreshPolicy } from "../src/media/refresh-wiring.ts";
 import { BranchLineage } from "../src/agent/reach.ts";
+import { type S, setup, useRefreshHarness, work } from "./support/refresh-harness.ts";
 
-let work: string;
-const engines: Engine[] = [];
-const stores: ControlStore[] = [];
-
-beforeAll(() => {
-  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-autorefresh-")));
-});
-afterEach(async () => {
-  for (const e of engines.splice(0)) await e.close();
-  for (const c of stores.splice(0)) c.close();
-});
-afterAll(() => rmSync(work, { recursive: true, force: true }));
-
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
-/** The linked folder the fixtures' files are named below (arch D40). */
-const FOLDER = "01jf0000000000000000000wk3";
-
-interface AssetJson {
-  readonly kind: string;
-  readonly location: unknown;
-  readonly fingerprint: string;
-  readonly duration?: string;
-}
-
-type Fixture = { readonly seconds?: number; readonly fps?: number; readonly audio?: boolean; readonly sampleRate?: number };
-
-interface Setup {
-  /** Overrides the probe fields the record holds. */
-  readonly recorded?: (p: Record<string, unknown>) => Record<string, unknown>;
-  /** How long the one clip reads (s). */
-  readonly uses?: string;
-  /** Where the file is: a linked folder (default), one reached through a link, or `workspace/shared/`. */
-  readonly place?: "folder" | "linked" | "shared";
-  /** Whether the server vetted it (a row; default yes). */
-  readonly vet?: boolean;
-  /** The fingerprint the record names (a crafted project's). */
-  readonly fingerprint?: string;
-}
-
-/** A project whose asset is a 4 s, 25 fps clip with 48 kHz stereo audio, shown by one clip on a video track. */
-async function setup(opts: Setup = {}) {
-  const base = realpathSync(mkdtempSync(join(work, "case-")));
-  const serverData = join(base, "sd");
-  mkdirSync(serverData);
-  const dir = join(base, "proj");
-  let now = 1_000;
-  const clock = () => now;
-  const engine = await Engine.create(serverData, dir, "P", "25");
-  engines.push(engine);
-  const place = opts.place ?? "folder";
-  // The folder the root names, the real folder the file is in, and the location.
-  const real = join(base, "real1");
-  mkdirSync(real);
-  const folder = place === "linked" ? join(base, "lnk") : real;
-  if (place === "linked") symlinkSync(real, folder);
-  const shared = join(dir, "workspace", "shared");
-  if (place === "shared") mkdirSync(shared, { recursive: true });
-  const clip = place === "shared" ? join(shared, "clip.mp4") : join(real, "clip.mp4");
-  const location = place === "shared" ? { root: { kind: "project" }, path: "workspace/shared/clip.mp4" } : { root: { kind: "folder", id: FOLDER }, path: basename(clip) };
-  testHooks!.writeFixtureMp4(clip, { seconds: 4, fps: 25, audio: true, sampleRate: 48_000 });
-  const p = JSON.parse(await probe(clip)) as Record<string, unknown>;
-  const fields = { duration: p.duration, video: p.video, audio: p.audio };
-  const add = { op: "asset.add", id: "$a", kind: "media", location, fingerprint: opts.fingerprint ?? p.fingerprint, ...(opts.recorded?.(fields) ?? fields) };
-  const { bindings } = JSON.parse(await engine.commit(tx("t-add", 0, [add]))) as { bindings: Record<string, string> };
-  const asset = bindings["$a"]!;
-  const snap0 = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { timelines: Array<{ id: string }> } };
-  await engine.commit(
-    tx("t-use", snap0.rev, [
-      { op: "track.add", id: "$tr", timeline: snap0.project.timelines[0]!.id, kind: "video" },
-      { op: "item.insert", id: "$i1", track: "$tr", at: "0", duration: opts.uses ?? "1", mode: "overwrite", kind: "clip", asset, sourceIn: "0" },
-    ]),
-  );
-  mkdirSync(join(base, "ctl"));
-  const control = openControlStore(join(base, "ctl"), { serverId: "sid", checkpoint: false });
-  stores.push(control);
-  const vetted = new VettedOriginals(control.db, { clock });
-  const unconfined = new UnconfinedSessions(control.db, clock);
-  if (opts.vet !== false) {
-    vetted.refreshed(engine.projectId, asset, { path: realpathSync(clip), fileId: (await fileIdOf(clip))!, fingerprint: p.fingerprint as string, by: "person" });
-  }
-  now += 1_000;
-  const roots = { project: dir, libraries: {}, folders: { [FOLDER]: folder } };
-  const commits: Array<{ author: string; ops: Array<Record<string, unknown>> }> = [];
-  const writeRoots: string[] = [];
-  const protectedIds: string[] = [];
-  const sessionBranches: string[] = [];
-  /** Runs before each head the refresh reads (the second is `refreshOp`'s, just before its probe). */
-  let snapshots = 0;
-  let onSnapshot: ((n: number) => Promise<void> | void) | undefined;
-  const setOnSnapshot = (f: typeof onSnapshot) => {
-    snapshots = 0;
-    onSnapshot = f;
-  };
-  const projects = { isOpen: () => true, dirOf: () => dir, resolveBranch: (_: string, b: string) => Effect.succeed(b), branches: () => Effect.succeed([]) } as unknown as ChainProjects;
-  const deps = {
-    registry: {
-      resolveBranch: (_: string, b: string) => Effect.succeed(b),
-      snapshot: (_: string, b: string) =>
-        Effect.tryPromise({
-          try: async () => {
-            snapshots += 1;
-            await onSnapshot?.(snapshots);
-            return JSON.parse(await engine.snapshot(b));
-          },
-          catch: toFinError,
-        }),
-      commit: (_: string, t: { author: string; ops: Array<Record<string, unknown>> }, _g: unknown, meta: unknown) =>
-        Effect.tryPromise({
-          try: async () => {
-            const done = JSON.parse(await engine.commit(JSON.stringify(t), undefined, meta === undefined ? undefined : JSON.stringify(meta)));
-            // Only what committed: a refused commit records nothing.
-            commits.push(t);
-            return done;
-          },
-          catch: toFinError,
-        }),
-      dirOf: () => dir,
-      rootsOf: () => roots,
-    },
-    projects,
-    vetted,
-    unconfined,
-    writeRoots: async () => writeRoots,
-    protectedBranches: () => protectedIds,
-    inSession: (_: string, b: string) => Effect.succeed(sessionBranches.includes(b)),
-    clock,
-  } as unknown as AutoRefreshDeps;
-  const auto = new AutoRefresh(deps);
-  const snapshot = async () => JSON.parse(await engine.snapshot("main")) as { rev: number; project: { assets: Record<string, AssetJson> } };
-  const read = async (): Promise<AssetJson> => (await snapshot()).project.assets[asset]!;
-  const rewrite = (f: Fixture) => testHooks!.writeFixtureMp4(clip, { seconds: 4, fps: 25, audio: true, sampleRate: 48_000, ...f });
-  const consider = () => auto.consider(engine.projectId, "main", [asset]);
-  const tick = (ms = 1_000) => {
-    now += ms;
-  };
-  return { base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick, setOnSnapshot };
-}
-
-type S = Awaited<ReturnType<typeof setup>>;
+useRefreshHarness();
 
 /** Nothing committed, the asset listed with `reason` (and what else `details` names). */
 async function listedWith(s: S, reason: string, details?: Record<string, unknown>): Promise<Considered> {
@@ -336,9 +198,12 @@ describe("automatic refresh (6E Task 27)", () => {
     const next = join(s.base, "next.mp4");
     testHooks!.writeFixtureMp4(next, { seconds: 5, fps: 25, audio: true, sampleRate: 48_000 });
     const fp = (JSON.parse(await probe(next)) as { fingerprint: string }).fingerprint;
-    s.control.db.prepare("UPDATE vetted_originals SET declined = ? WHERE asset = ?").run(JSON.stringify([fp]), s.asset);
+    s.declined.add(s.pid, s.asset, fp);
     copyFileSync(next, s.clip);
-    await listedWith(s, "declined", { fingerprint: fp });
+    // Not refreshed, and not listed again: the person's decision stands (Task 28).
+    expect(await s.consider()).toEqual([{ asset: s.asset, declined: true }]);
+    expect(s.auto.listed(s.pid)).toEqual([]);
+    expect(s.commits).toHaveLength(0);
   }, 60_000);
 
   test("crafted_project_never_refreshes", async () => {
@@ -399,6 +264,8 @@ describe("automatic refresh (6E Task 27)", () => {
     expect(r.facts.render.rev).toBe(before.rev);
     const changed = r.report.refusals.find((x) => x.code === "ASSET_CHANGED");
     expect(changed?.details).toMatchObject({ assets: [{ asset: s.asset, refreshable: "auto" }] });
+    // Every refusal is what its catalogue row declares (lane a: strict errors made it INTERNAL).
+    expect(refusedErrors(r.report.refusals)).toEqual([]);
     // The refresh ran in the background: the next render sees the new rev.
     await s.auto.consider(s.pid, "main", []);
     const after = await s.snapshot();
