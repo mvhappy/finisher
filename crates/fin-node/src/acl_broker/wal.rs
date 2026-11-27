@@ -187,7 +187,12 @@ impl Wal {
         let mut line = serde_json::to_string(r).map_err(io::Error::other)?;
         line.push('\n');
         self.file.write_all(line.as_bytes())?;
+        // Data only off Apple (`fdatasync`); on Apple `sync_data` is `F_FULLFSYNC` with no
+        // fallback, which macOS smbfs refuses, so the shared sync with its plain `fsync`.
+        #[cfg(target_vendor = "apple")]
         fin_store::fsio::sync_file(&self.file)?;
+        #[cfg(not(target_vendor = "apple"))]
+        self.file.sync_data()?;
         self.lines += 1;
         Ok(())
     }
