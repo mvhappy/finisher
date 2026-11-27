@@ -21,6 +21,16 @@
         "params": { "type": "object", "additionalProperties": false, "properties": {} },
         "appliesTo": { "media": ["audio"] },
         "resources": { "memoryMiB": 64, "threads": 1 }
+      },
+      {
+        "id": "rereads",
+        "version": "0.1.0",
+        "artifact": "transcript",
+        "kv": 1,
+        "inputs": { "type": "artifacts", "kinds": ["transcript"] },
+        "params": { "type": "object", "additionalProperties": false, "properties": {} },
+        "appliesTo": { "media": ["audio"] },
+        "resources": { "memoryMiB": 64, "threads": 1 }
       }
     ]
   }

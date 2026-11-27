@@ -1,7 +1,8 @@
 // An analyzer that declares an output it never wrote, for the `analyzer` profile's tests
 // (crates/fin-plugin-test/tests/profiles.rs). It speaks the fin-jobs envelope by hand: its one
 // analyzer reads the input through `media.pcm`, reports progress and answers an artifact
-// `artifact.json` of 2 bytes that is not in `out/`. It honours `cancel` (`JOB_CANCELLED`).
+// `artifact.json` of 2 bytes that is not in `out/`. It honours `cancel` (`JOB_CANCELLED`). Its
+// second analyzer, `rereads`, reads artifacts, which the harness does not store: never run.
 import { createInterface } from "node:readline";
 
 let seq = 0;

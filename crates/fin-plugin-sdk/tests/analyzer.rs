@@ -80,6 +80,20 @@ impl Plugin for Analyzers {
                 host.media_pcm(&req)?;
                 Ok(AnalyzeResult { artifacts: vec![] })
             }
+            "over-cap" => {
+                let reply = host.media_pcm(&MediaPcm {
+                    fingerprint: Some(FP.into()),
+                    asset: None,
+                    range: Some(MsRange {
+                        from_ms: 0,
+                        to_ms: 500,
+                    }),
+                    rate: 16_000,
+                    channels: 1,
+                })?;
+                host.read_whole("in", &reply.file, reply.frames * 4 - 1)?;
+                Ok(AnalyzeResult { artifacts: vec![] })
+            }
             "bad-name" => {
                 call.artifact(host, "../artifact.json", b"{}")?;
                 Ok(AnalyzeResult { artifacts: vec![] })
@@ -278,6 +292,13 @@ fn analyzer_errors_keep_one_contract() {
     assert_eq!(
         e.details,
         json!({ "reason": "params", "method": "media.pcm" })
+    );
+    // A file over the read's cap.
+    let e = error(run_one(&d, "over-cap").0);
+    assert_eq!(e.code, "PLUGIN_PROTOCOL");
+    assert_eq!(
+        e.details,
+        json!({ "reason": "size", "handle": "in", "path": "pcm-1.f32", "cap": 31_999 })
     );
     // An output that is not a plain name.
     let e = error(run_one(&d, "bad-name").0);

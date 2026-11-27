@@ -2,19 +2,16 @@
 
 ## Goal
 SDK analyzer entry, fin-plugin-test `--profile analyzer`, fin-analyze Host adapter + main.rs,
-echo-analyzer in rust-tools, real-binary rows. TS `defineAnalyzer` out of scope.
+echo-analyzer in rust-tools, real-binary rows. TS `defineAnalyzer` out of scope (box left open).
 
 ## Status
-- Done: SDK `analyzer.rs` (+ tests/analyzer.rs), fin-analyze `host_io.rs`, main.rs, tests
-  host_io.rs (progress while blocked) and binary.rs (model row needs ORT + fixtures).
-- Judge (Fable) rulings: Q1-Q9 to record in Task 26's As-built note.
+- Built and reviewed (one Opus review); review fixes in. As-built note in the plan.
 
 ## Next step
-- fin-plugin-test analyzer profile (fake host in/out, media.pcm, progress, cancel); echo-analyzer.
-- Run the model rows; Opus review; plan As-built note; land.
+- Final checks (clippy, fmt, regen, gates); merge into sp4c-edit-breadth; comment on #684.
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- cargo test -p fin-plugin-sdk --test analyzer; -p fin-analyze --test host_io --test speech --test binary (no models)
+- FIN_REQUIRE_MODELS=1 cargo test --release -p fin-analyze -- --test-threads=1 (see plan note)

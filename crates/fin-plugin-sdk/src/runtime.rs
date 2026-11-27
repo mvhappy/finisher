@@ -142,7 +142,7 @@ impl<P: Plugin> PluginFamily<P> {
                 encode(self.plugin.command(&host, c).map(|o| stamp(o, floor)))
             }
             Call::Hook(h) => encode(self.plugin.hook(&host, h)),
-            Call::Analyze(a) => encode(self.plugin.analyzer(&host, a)),
+            Call::Analyze(a) => encode(self.plugin.analyzer(&host, *a)),
         }
     }
 }
@@ -259,7 +259,7 @@ fn too_large(bytes: usize) -> JobError {
 enum Call {
     Command(CommandCall),
     Hook(HookCall),
-    Analyze(AnalyzerCall),
+    Analyze(Box<AnalyzerCall>),
 }
 
 /// The job's call and context; `PLUGIN_PROTOCOL {reason: kind | params | context}`. A
@@ -281,7 +281,7 @@ fn decode<P: Plugin>(job: &StartJob) -> Result<(Call, PluginContext), crate::Plu
     } else if P::ANALYZERS && job.kind == ANALYZE_KIND && v == ANALYZE_KIND_VERSION {
         let run: AnalyzeRun =
             serde_json::from_value(job.params.clone()).map_err(|e| bad_params("analyze run", e))?;
-        Call::Analyze(run.into())
+        Call::Analyze(Box::new(run.into()))
     } else {
         let serves: Vec<String> = kinds_of(P::HOOKS, P::ANALYZERS)
             .iter()

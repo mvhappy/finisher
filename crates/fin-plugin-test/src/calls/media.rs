@@ -1,12 +1,15 @@
-//! `media.pcm` for a cold analyzer job (plan 8C Task 16's rules, `calls-analysis.ts` the real
-//! one): the run's input is a synthetic signal (a 440 Hz sine at half scale), copied range by
-//! range into the job's `in/` as `pcm-<n>.f32` (`f32` little-endian, 16 kHz mono). In order: a
-//! job that is not cold (no `in/`) is `INVALID_REQUEST {reason: notCold}`; an `asset` (the fake
-//! host has none) `ARTIFACT_NOT_FOUND {asset}`, another fingerprint `ARTIFACT_NOT_FOUND
-//! {fingerprint}`; a rate or layout no feed recipe makes `INVALID_REQUEST {reason: feed}`; a
-//! whole-input request over 30 minutes or a longer range `MEDIA_LIMIT {limit: rangeMs, max,
-//! value?}`; a range starting at or past the end `INVALID_REQUEST {reason: pastEnd}`; copies
-//! over 4 GiB in one job `MEDIA_LIMIT {limit: inputBytes, bytes, max}`.
+//! `media.pcm` for a cold analyzer job (plan 8C Task 16; `calls-analysis.ts` `mediaPcm` is the
+//! real one, whose order and details this follows): the run's input is a synthetic signal (a
+//! 440 Hz sine at half scale), copied range by range into the job's `in/` as `pcm-<n>.f32`
+//! (`n` from 0; `f32` little-endian, 16 kHz mono). In order: a rate or layout no feed recipe
+//! makes is `INVALID_REQUEST {method, field: rate, reason: feed, rate, channels}`; a range over
+//! 30 minutes `MEDIA_LIMIT {limit: rangeMs, max}`; a job that is not cold (no `in/`)
+//! `INVALID_REQUEST {method, reason: notCold}`; an `asset` (an analyze job has no branch)
+//! `INVALID_REQUEST {method, reason: noProject}`; another fingerprint `ARTIFACT_NOT_FOUND
+//! {fingerprint}`; a whole-input request over 30 minutes `MEDIA_LIMIT {limit: rangeMs, max,
+//! value}` (the input's ms); a range starting at or past the end `INVALID_REQUEST {method,
+//! field: range, reason: pastEnd, inputMs}`; copies over 4 GiB in one job `MEDIA_LIMIT {limit:
+//! inputBytes, maxBytes, bytes}` (the bytes used before this copy).
 
 use std::path::PathBuf;
 
@@ -53,87 +56,91 @@ pub fn sample(i: u64) -> f32 {
     (0.5 * (t * 440.0 * std::f64::consts::TAU).sin()) as f32
 }
 
-fn invalid(reason: &str, message: String) -> Answer {
-    Answer::refused(err("INVALID_REQUEST", message, json!({ "reason": reason })))
+fn invalid(message: String, details: serde_json::Value) -> Answer {
+    Answer::refused(err("INVALID_REQUEST", message, details))
 }
 
 impl Calls {
     pub(super) fn pcm(&mut self, p: &MediaPcm) -> Answer {
-        let Some(m) = self.media.as_mut() else {
-            return invalid(
-                "notCold",
-                "media.pcm delivers a file, which only a cold job's in/ takes".into(),
-            );
-        };
+        let method = "media.pcm";
         if let Err(why) = p.check() {
             let e = err(
                 "INVALID_REQUEST",
                 format!("media.pcm: {why}"),
-                json!({ "reason": "params" }),
+                json!({ "method": method, "reason": "params" }),
             );
             return Answer::violation(e, "protocol", format!("media.pcm: {why}"));
         }
-        if let Some(asset) = &p.asset {
-            let asset = clip(asset);
+        if (p.rate, p.channels) != (RATE, CHANNELS) {
+            return invalid(
+                format!("only {RATE} Hz mono is served"),
+                json!({ "method": method, "field": "rate", "reason": "feed", "rate": p.rate, "channels": p.channels }),
+            );
+        }
+        if p.range
+            .is_some_and(|r| r.to_ms - r.from_ms > MAX_PCM_RANGE_MS)
+        {
             return Answer::refused(err(
-                "ARTIFACT_NOT_FOUND",
-                format!("no asset {asset} is reachable"),
-                json!({ "asset": asset }),
+                "MEDIA_LIMIT",
+                format!("one media.pcm call copies at most {MAX_PCM_RANGE_MS} ms"),
+                json!({ "limit": "rangeMs", "max": MAX_PCM_RANGE_MS }),
             ));
+        }
+        let Some(m) = self.media.as_mut() else {
+            return invalid(
+                "media.pcm delivers a file into in/, which only a cold job has".into(),
+                json!({ "method": method, "reason": "notCold" }),
+            );
+        };
+        if p.asset.is_some() {
+            return invalid(
+                "an asset is read on the job's branch, and this job has none".into(),
+                json!({ "method": method, "reason": "noProject" }),
+            );
         }
         let fp = p.fingerprint.as_deref().unwrap_or_default();
         if fp != m.fingerprint {
             let fp = clip(fp);
             return Answer::refused(err(
                 "ARTIFACT_NOT_FOUND",
-                format!("no input {fp} is reachable"),
+                "nothing in this job's reach answers that",
                 json!({ "fingerprint": fp }),
             ));
         }
-        if (p.rate, p.channels) != (RATE, CHANNELS) {
-            return invalid(
-                "feed",
-                format!(
-                    "no feed recipe makes {} Hz, {} channels",
-                    p.rate, p.channels
-                ),
-            );
-        }
-        let (from_ms, to_ms) = match p.range {
-            Some(r) => (r.from_ms, r.to_ms.min(m.duration_ms.max(r.from_ms))),
-            None => (0, m.duration_ms),
-        };
-        let asked = p.range.map_or(m.duration_ms, |r| r.to_ms - r.from_ms);
-        if asked > MAX_PCM_RANGE_MS {
-            let mut details = json!({ "limit": "rangeMs", "max": MAX_PCM_RANGE_MS });
-            if p.range.is_some() {
-                details["value"] = json!(asked);
-            }
+        let per_ms = u64::from(RATE) / 1000;
+        let total = m.frames();
+        if p.range.is_none() && total > MAX_PCM_RANGE_MS * per_ms {
             return Answer::refused(err(
                 "MEDIA_LIMIT",
-                format!("a media.pcm range is at most {MAX_PCM_RANGE_MS} ms"),
-                details,
+                "the input is longer than one media.pcm call copies: name a range",
+                json!({ "limit": "rangeMs", "max": MAX_PCM_RANGE_MS, "value": total / per_ms }),
             ));
         }
-        let per_ms = u64::from(RATE) / 1000;
-        let (start, end) = (from_ms * per_ms, (to_ms * per_ms).min(m.frames()));
-        if start >= m.frames() {
+        let start = p.range.map_or(0, |r| r.from_ms * per_ms);
+        if start >= total {
             return invalid(
-                "pastEnd",
-                format!("the range starts at {from_ms} ms, past the input's end"),
+                "the range starts past the input's end".into(),
+                json!({ "method": method, "field": "range", "reason": "pastEnd", "inputMs": total / per_ms }),
             );
         }
-        let bytes = (end - start) * 4;
+        let frames = p
+            .range
+            .map_or(total, |r| r.to_ms * per_ms - start)
+            .min(total - start);
+        let bytes = frames * 4;
         if m.bytes + bytes > MAX_JOB_INPUT_BYTES {
             return Answer::refused(err(
                 "MEDIA_LIMIT",
-                "the job's in/ copies pass 4 GiB",
-                json!({ "limit": "inputBytes", "bytes": m.bytes + bytes, "max": MAX_JOB_INPUT_BYTES }),
+                format!("a job may copy at most {MAX_JOB_INPUT_BYTES} bytes into in/"),
+                json!({ "limit": "inputBytes", "maxBytes": MAX_JOB_INPUT_BYTES, "bytes": m.bytes }),
             ));
         }
-        m.ranges.push((from_ms, to_ms));
         let file = format!("pcm-{}.f32", m.ranges.len());
-        let data: Vec<u8> = (start..end).flat_map(|i| sample(i).to_le_bytes()).collect();
+        m.ranges
+            .push((start / per_ms, (start + frames).div_ceil(per_ms)));
+        let data: Vec<u8> = (start..start + frames)
+            .flat_map(|i| sample(i).to_le_bytes())
+            .collect();
         if let Err(e) = std::fs::write(m.input.join(&file), data) {
             return Answer::refused(err(
                 "INTERNAL",
@@ -144,7 +151,7 @@ impl Calls {
         m.bytes += bytes;
         Answer::ok(json!({
             "file": file, "rate": RATE, "channels": CHANNELS,
-            "frames": end - start, "startSample": start
+            "frames": frames, "startSample": start
         }))
     }
 }

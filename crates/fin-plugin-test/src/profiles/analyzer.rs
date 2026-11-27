@@ -16,7 +16,8 @@
 //! - **calls** and **logs** as in the `command` profile.
 //!
 //! An analyzer that declares `models`, or reads artifacts rather than audio, is not run
-//! (`ANALYZER_NOT_RUN`): the harness has no model store and no analysis store.
+//! (`ANALYZER_NOT_RUN`): the harness has no model store and no analysis store. A plugin that
+//! declares no analyzer is a `USAGE` error: there is nothing to test.
 
 use std::time::{Duration, Instant};
 
@@ -183,7 +184,7 @@ impl Runner<'_> {
             self.findings.push(f);
             return summary;
         }
-        if let Err((_, message, details)) = judge_result(v, &a.artifact, out) {
+        if let Err((_, message, details)) = judge_result(v, &a.artifact, out, DURATION_MS) {
             summary.outcome = "invalid";
             summary.code = Some("PLUGIN_OUTPUT_INVALID".into());
             let f = finding(
@@ -202,6 +203,16 @@ impl Runner<'_> {
 
 pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError> {
     let m = &plugin.manifest;
+    if m.contributes.analyzers.is_empty() {
+        return Err(HarnessError::new(
+            "USAGE",
+            format!(
+                "{} declares no analyzer: nothing for the analyzer profile to test",
+                plugin.name()
+            ),
+        )
+        .with("profile", "analyzer"));
+    }
     let mut runner = Runner::new(plugin, snapshot)?;
     let mut reports = Vec::new();
     for (n, a) in m.contributes.analyzers.iter().enumerate() {
@@ -234,7 +245,23 @@ pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError>
             reports.push(report);
             continue;
         }
-        let job = analyze_run(a)?;
+        let job = match analyze_run(a) {
+            Ok(j) => j,
+            Err(e) => {
+                report.skipped = Some(format!("no run can be built: {}", e.message));
+                let details = Value::Object(e.details);
+                runner.findings.push(finding(
+                    "args",
+                    "ANALYZER_NOT_RUN",
+                    Some(&a.id),
+                    None,
+                    e.message,
+                    details,
+                ));
+                reports.push(report);
+                continue;
+            }
+        };
         if let Some((r, out)) = runner.analyze_run(a, &job, n, "cold") {
             report.cold = Some(runner.judge_analyze(a, "cold", &r, &out));
             let at: Vec<u64> = r.progress.iter().map(|(ms, _)| *ms).collect();

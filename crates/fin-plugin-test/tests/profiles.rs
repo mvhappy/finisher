@@ -578,7 +578,10 @@ fn analyzer_profile_fails_undeclared_output() {
         .collect();
     assert_eq!(
         codes,
-        [("output", "PLUGIN_OUTPUT_INVALID", Some("cold"))],
+        [
+            ("output", "PLUGIN_OUTPUT_INVALID", Some("cold")),
+            ("args", "ANALYZER_NOT_RUN", None)
+        ],
         "{}",
         serde_json::to_string_pretty(&r.findings).unwrap()
     );
@@ -591,11 +594,22 @@ fn analyzer_profile_fails_undeclared_output() {
     let a = &r.analyzers[0];
     assert_eq!(a.cold.as_ref().unwrap().outcome, "invalid");
     assert_eq!(a.progress, 1);
+    // The analyzer that reads artifacts is not run, and says why.
+    let skipped = &r.analyzers[1];
+    assert_eq!(skipped.id, "rereads");
+    assert!(skipped.cold.is_none() && skipped.skipped.is_some());
+    assert_eq!(r.findings[1].command.as_deref(), Some("rereads"));
 }
 
 #[test]
-fn analyzer_profile_skips_what_it_cannot_serve() {
-    // The command profile's fixture declares no analyzer: nothing to run, nothing found.
-    let r = analyzer_profile(ts_tools(), None);
-    assert!(r.ok && r.analyzers.is_empty(), "{:?}", r.findings);
+fn analyzer_profile_refuses_a_plugin_without_analyzers() {
+    // Nothing to test is not a pass.
+    let opts = Options {
+        profile: Profile::Analyzer,
+        node: node(),
+        ..Options::new(ts_tools())
+    };
+    let e = fin_plugin_test::run(&opts).unwrap_err();
+    assert_eq!(e.code, "USAGE");
+    assert_eq!(e.details["profile"], "analyzer");
 }

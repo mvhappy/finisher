@@ -95,7 +95,10 @@ fn output_error(reason: &str, file: &str, message: String) -> PluginError {
 }
 
 /// Sends progress for one job from any thread (`Clone + Send + Sync`): each report is the
-/// `progress` line, written by the caller's thread; none once the job is cancelled.
+/// `progress` line, written by the caller's thread; none once the job is cancelled. It is the
+/// job's: a thread that holds one must stop with the job (fin-analyze's ticker is joined
+/// before `Plugin::analyzer` returns); one kept past the job's end would report for a finished
+/// job.
 #[derive(Clone)]
 pub struct ProgressSink {
     reporter: Reporter,

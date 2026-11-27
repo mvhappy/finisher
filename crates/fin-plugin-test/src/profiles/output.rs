@@ -5,8 +5,11 @@
 //! hashes well formed (`schema`), hold exactly one artifact (`artifacts`) of the analyzer's
 //! declared kind (`kind`), and name a file the job wrote in `out/`: present (`missing`), not a
 //! link (`link`), a regular file (`notRegular`) with one link (`linked`), exactly the declared
-//! `bytes` (`size`) and that BLAKE3 (`hash`). Each failure is `PLUGIN_OUTPUT_INVALID {reason,
-//! file?}`. A file in `out/` the result does not list is ignored, as the host ignores it.
+//! `bytes` and at most [`MAX_OUTPUT_BYTES`] (`size`), that BLAKE3 (`hash`), and, for a
+//! `transcript`, the fin-core type (unknown fields refused) that `Transcript::validate` passes
+//! for the input's duration (`schema`; a pack kind's `artifactSchema` is not checked here).
+//! Each failure is `PLUGIN_OUTPUT_INVALID {reason, file?}`. A file in `out/` the result does not
+//! list is ignored, as the host ignores it.
 //!
 //! **The cadence** ([`longest_gap`]): the kind promises a `progress` message at least every
 //! 10 s ([`MAX_GAP_MS`]); the longest stretch without one, from the start to the end, is the
@@ -14,12 +17,14 @@
 
 use std::path::Path;
 
-use fin_core::analysis::ArtifactKind;
+use fin_core::analysis::{ArtifactKind, Transcript};
 use fin_plugin_api::protocol::AnalyzeResult;
 use serde_json::{Value, json};
 
 /// The longest a run may go without a `progress` message (Decision 13).
 pub const MAX_GAP_MS: u64 = 10_000;
+/// The largest artifact the host copies (`commitArtifact`'s cap, Decision 14).
+pub const MAX_OUTPUT_BYTES: u64 = 64 << 20;
 
 /// Why the host refuses a result: `(reason, message, details)`.
 pub type Refusal = (&'static str, String, Value);
@@ -32,11 +37,13 @@ fn refuse(reason: &'static str, file: Option<&str>, message: String) -> Refusal 
     (reason, message, details)
 }
 
-/// `value` as the host takes it from an analyzer of `kind` whose job's `out/` is `out`.
+/// `value` as the host takes it from an analyzer of `kind` whose job's `out/` is `out`, over an
+/// input of `duration_ms`.
 pub fn judge_result(
     value: &Value,
     kind: &ArtifactKind,
     out: &Path,
+    duration_ms: u64,
 ) -> Result<AnalyzeResult, Refusal> {
     let result: AnalyzeResult = serde_json::from_value(value.clone()).map_err(|e| {
         refuse(
@@ -92,7 +99,7 @@ pub fn judge_result(
             format!("out/{} has another link", a.file),
         ));
     }
-    if meta.len() != a.bytes {
+    if meta.len() != a.bytes || a.bytes > MAX_OUTPUT_BYTES {
         let mut r = refuse(
             "size",
             file,
@@ -105,6 +112,7 @@ pub fn judge_result(
         );
         r.2["bytes"] = json!(meta.len());
         r.2["declared"] = json!(a.bytes);
+        r.2["max"] = json!(MAX_OUTPUT_BYTES);
         return Err(r);
     }
     let bytes =
@@ -115,6 +123,18 @@ pub fn judge_result(
             file,
             format!("out/{}'s BLAKE3 is not the declared one", a.file),
         ));
+    }
+    if kind.as_str() == "transcript" {
+        let checked = serde_json::from_slice::<Transcript>(&bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|t| t.validate(duration_ms).map_err(|e| e.message));
+        if let Err(why) = checked {
+            return Err(refuse(
+                "schema",
+                file,
+                format!("out/{} is not a valid transcript: {why}", a.file),
+            ));
+        }
     }
     Ok(result)
 }
@@ -139,28 +159,36 @@ mod tests {
         serde_json::from_value(json!(k)).unwrap()
     }
 
-    /// `out/` holding `artifact.json` = `{}`, and the result that names it truly.
+    const TRANSCRIPT: &str = r#"{"language":"en","models":{"asr":"echo","aligner":"none","corrector":"none"},"words":[{"text":"echo","startMs":0,"endMs":900,"conf":1.0,"timing":"asr","filler":false}],"segments":[{"startMs":0,"endMs":900,"words":[0,1]}],"silences":[]}"#;
+
+    /// The result that names `bytes` as `artifact.json`, truly.
+    fn result_of(bytes: &[u8]) -> Value {
+        json!({ "artifacts": [{
+            "kind": "transcript", "file": "artifact.json", "bytes": bytes.len(),
+            "contentBlake3": blake3::hash(bytes).to_hex().as_str()
+        }] })
+    }
+
+    /// `out/` holding a valid `artifact.json`, and the result that names it truly.
     fn setup() -> (tempfile::TempDir, Value) {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("artifact.json"), b"{}").unwrap();
-        let v = json!({ "artifacts": [{
-            "kind": "transcript", "file": "artifact.json", "bytes": 2,
-            "contentBlake3": blake3::hash(b"{}").to_hex().as_str()
-        }] });
-        (dir, v)
+        std::fs::write(dir.path().join("artifact.json"), TRANSCRIPT).unwrap();
+        (dir, result_of(TRANSCRIPT.as_bytes()))
     }
 
     fn reason(v: &Value, out: &Path) -> &'static str {
-        judge_result(v, &kind("transcript"), out).unwrap_err().0
+        judge_result(v, &kind("transcript"), out, 1_000)
+            .unwrap_err()
+            .0
     }
 
     #[test]
     fn a_true_result_passes() {
         let (dir, v) = setup();
-        judge_result(&v, &kind("transcript"), dir.path()).unwrap();
+        judge_result(&v, &kind("transcript"), dir.path(), 1_000).unwrap();
         // A file the result does not list is ignored, as the host ignores it.
         std::fs::write(dir.path().join("scratch.bin"), b"x").unwrap();
-        judge_result(&v, &kind("transcript"), dir.path()).unwrap();
+        judge_result(&v, &kind("transcript"), dir.path(), 1_000).unwrap();
     }
 
     #[test]
@@ -185,6 +213,13 @@ mod tests {
         assert_eq!(reason(&other_kind, out), "kind");
         let unwritten = with(&|v| v["artifacts"][0]["file"] = json!("never.json"));
         assert_eq!(reason(&unwritten, out), "missing");
+        // Not a transcript, or one past the input's end, with a true size and hash.
+        let garbage = br#"{"garbage":1}"#;
+        std::fs::write(out.join("artifact.json"), garbage).unwrap();
+        assert_eq!(reason(&result_of(garbage), out), "schema");
+        std::fs::write(out.join("artifact.json"), TRANSCRIPT).unwrap();
+        let short = judge_result(&v, &kind("transcript"), out, 500).unwrap_err();
+        assert_eq!(short.0, "schema");
         let size = with(&|v| v["artifacts"][0]["bytes"] = json!(3));
         assert_eq!(reason(&size, out), "size");
         let hash = with(&|v| v["artifacts"][0]["contentBlake3"] = json!("0".repeat(64)));
@@ -199,7 +234,12 @@ mod tests {
             assert_eq!(reason(&link, out), "link");
             std::fs::hard_link(out.join("artifact.json"), out.join("hard.json")).unwrap();
             assert_eq!(reason(&v, out), "linked");
+            std::fs::remove_file(out.join("hard.json")).unwrap();
         }
+        // Over the host's 64 MiB cap, though true.
+        let big = vec![b' '; (MAX_OUTPUT_BYTES + 1) as usize];
+        std::fs::write(out.join("artifact.json"), &big).unwrap();
+        assert_eq!(reason(&result_of(&big), out), "size");
     }
 
     #[test]
