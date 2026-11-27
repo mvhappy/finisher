@@ -19,7 +19,7 @@ import { type ControlStore, ControlStoreTag, openControlStore } from "../src/con
 import type { JobEngine } from "../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
 import type { CallCtx, KindSpec } from "../src/jobs/kinds.ts";
-import { finError } from "../src/errors.ts";
+import { finError, finErrorRaw } from "../src/errors.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
 import { type CallDeps, PAGE_BYTES, storeRead } from "../src/plugins/host/calls.ts";
 import { mapPluginError, pluginProgram } from "../src/plugins/host/family.ts";
@@ -275,7 +275,7 @@ describe("host calls", () => {
     // A store error's words never reach the plugin, whatever the folder's spelling: its code
     // and ids only (`opaque`).
     for (const dir of ["/home/someone/Secret Project/p", "/Secret私用/Project", "/SecretProject", "C:SecretProject", "/;Secret"]) {
-      r.world.fail = finError("PROJECT_NOT_FOUND", `the folder ${dir} holds another project`, { projectId: "p1", dir, note: `at ${dir}` }, `open ${dir} again`);
+      r.world.fail = finErrorRaw("PROJECT_NOT_FOUND", `the folder ${dir} holds another project`, { projectId: "p1", dir, note: `at ${dir}` }, `open ${dir} again`);
       const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view" }]);
       for (const x of [snap, view]) {
         expect(x?.error?.code).toBe("PROJECT_NOT_FOUND");
@@ -284,7 +284,7 @@ describe("host calls", () => {
       }
     }
     // Free-form details (a migration's decode error under `reason`) go; literals stay.
-    r.world.fail = finError("INVALID_FORMAT", "x", { reason: "bad field at /;Secret/tx.json", projectId: "p1" });
+    r.world.fail = finErrorRaw("INVALID_FORMAT", "x", { reason: "bad field at /;Secret/tx.json", projectId: "p1" });
     const [bad] = await replies(r, [{ method: "project.snapshot" }]);
     expect(bad?.error).toMatchObject({ code: "INVALID_FORMAT", details: { projectId: "p1" } });
     expect(JSON.stringify(bad)).not.toContain("Secret");

@@ -142,7 +142,7 @@ fn check_accepts_and_refuses() {
     assert!(err.contains("extra"), "{err}");
     assert!((SAMPLE.check)(&json!({"reason": "tooShort"})).is_err());
 
-    let open = fin_errors::find("CONFLICT").unwrap();
+    let open = fin_errors::find("INTERNAL").unwrap();
     assert!(open.open);
     assert_eq!((open.check)(&json!({"anything": [1, 2]})), Ok(()));
     assert!((open.check)(&json!([1])).is_err());
@@ -167,14 +167,19 @@ fn export_is_sorted_and_complete() {
     let mut sorted = names.clone();
     sorted.sort_unstable();
     assert_eq!(names, sorted);
-    let conflict = codes.iter().find(|c| c["code"] == "CONFLICT").unwrap();
-    assert_eq!(conflict["class"], "conflict");
-    assert_eq!(conflict["feature"], "core");
+    let internal = codes.iter().find(|c| c["code"] == "INTERNAL").unwrap();
+    assert_eq!(internal["class"], "internal");
+    assert_eq!(internal["feature"], "core");
     assert_eq!(
-        conflict["details"],
+        internal["details"],
         json!({"type": "object", "additionalProperties": true})
     );
-    assert!(conflict.get("retired").is_none());
+    assert!(internal.get("retired").is_none());
+    let conflict = codes.iter().find(|c| c["code"] == "CONFLICT").unwrap();
+    assert_eq!(
+        conflict["details"],
+        json!({"$ref": "#/$defs/ConflictDetails"})
+    );
 
     let typed = fin_errors::catalogue_of(&[SAMPLE]);
     assert_eq!(
