@@ -1,0 +1,81 @@
+# Labelling guide
+
+This guide is for the owner, who labels the speech gate's reference set (8C Task 23; the rules are in `PROTOCOL.md`).
+
+- **How much:** about **600 words per language**, in en, de, es, fr, uk and pt.
+- **Time:** about 2–3 hours per language at a careful pace. Labelling is untimed.
+- **Order:** do one language at a time.
+- **No second pass:** each clip is labelled once. There is no agreement check, and nothing scores the labels until they have been on integration for 7 days.
+
+## Start
+
+You need a checkout of this branch and a browser on the same machine as the tool. Use Chrome or Firefox: Safari may not decode MLS's Ogg Opus.
+
+```sh
+export FIN_SPEECH_FIXTURES=<a cache directory outside the checkout>   # e.g. ~/models-cache/speech-fixtures
+node scripts/speech-label/serve.mjs --lang en      # then de, es, fr, uk, pt
+```
+
+The tool checks every clip of the language by SHA-256 and fetches any that is missing. The first run of a language downloads its corpus archive: LibriSpeech is 0.7 GB; MLS is 2.6–31 GB per language. Then the tool prints a link like `http://127.0.0.1:<port>/?token=…`. Open that link exactly: the token changes every run, and nothing answers without it.
+
+If the clips are cached on another machine, run the tool there with a fixed port (`--port 8737`) and forward it: `ssh -L 8737:127.0.0.1:8737 <that machine>`. The tool listens on 127.0.0.1 only.
+
+**uk and pt** also need Common Voice 27.0, which needs your account. Do this once per locale:
+
+1. Accept the Mozilla Data Collective's terms. They forbid trying to identify the speakers.
+2. Download `cv-corpus-27.0-2026-09-11-uk.tar.gz` (and the `-pt` one).
+3. Import each archive, then draw its language:
+
+```sh
+node scripts/speech-fixtures.mjs import common-voice <downloaded file>   # refused unless its SHA-256 is the pinned one
+node scripts/speech-labels.mjs draw --lang uk                             # likewise pt
+```
+
+The draw follows `PROTOCOL.md`'s fixed seed and rule, so it comes out the same for anyone who runs it. Commit the `clips.json` change it makes together with your labels. Also record in `corpora.json` the date you accepted the terms (`terms.accepted: true`, with the date).
+
+## What a word's times are
+
+- **Start** = the first audible energy of the word's first phone.
+- **End** = the last audible energy of its last phone.
+- **Whose times:** only yours. The tool never shows a model's output or an alignment, and you should not look at either for these clips.
+- **When unsure,** listen at 0.5× (tick **0.5×**; the pitch drops, which is expected) and look at the spectrogram.
+- **A word that runs into the next**, with no gap: put the boundary where the sound changes. One word's end may equal the next word's start; they may not overlap.
+- **Breaths, clicks and silence** are not part of a word.
+
+## When not to guess: skip
+
+Mark a word **skip** rather than guess, and choose a reason:
+
+- `overlap`: another voice or sound covers it;
+- `noise`: noise hides its edges;
+- `inaudible`: you cannot hear where it starts or ends;
+- `other`: anything else. Use it sparingly.
+
+A skipped word has no times. Skipped words are left out of the hit rate and reported separately.
+
+**If more than 10 % of a clip's words are skipped, the clip is excluded.** When you save it, the tool names the next clip to label in its place, marked **label this clip next**. Replacements come from a fixed order, and only that clip can be saved. At most 20 % of a language's clips may be replaced. Past that, the language is recorded as *not measurable* and is not redrawn. Do not avoid skipping to prevent an exclusion: a guess is worse than a skip.
+
+## Using the tool
+
+- **Left:** the clips, with ✓ for saved and · for not yet, and the language's progress as words labelled out of the total. You can stop and resume at any time. Each clip's unsaved work is kept in the browser as a draft, and a saved clip reopens with your times.
+- **Top:** the waveform. **Below it:** the spectrogram, up to 8 kHz. **Bottom:** the reference words in order. The current word is orange. Click a word to make it current.
+- **Mark the current word:** drag across it on the picture.
+- **Move an edge:** drag an edge of the current word. Edges stop at the neighbouring words. Click inside another marked word to make it current.
+- **Nudge by 5 ms:** <kbd>[</kbd> <kbd>]</kbd> move the start, <kbd>{</kbd> <kbd>}</kbd> move the end.
+- **Play:** <kbd>Space</kbd> plays the word, <kbd>G</kbd> the gap before it, <kbd>V</kbd> everything in view, <kbd>Esc</kbd> stops.
+- **Zoom:** <kbd>+</kbd> <kbd>−</kbd> or Ctrl+wheel. **Scroll:** the wheel. <kbd>F</kbd> fits the view to the word.
+- **Other keys:** <kbd>S</kbd> skips the word (with the reason chosen beside it), <kbd>Backspace</kbd> clears it, <kbd>Ctrl+Z</kbd> undoes, <kbd>←</kbd> <kbd>→</kbd> go to the previous or next word.
+- **Save:** <kbd>Ctrl+S</kbd> saves the clip. Every word must be marked or skipped first.
+
+The save is checked against the label schema: one entry per reference word, in order, with no overlap, inside the clip. A refused save says why.
+
+## Where saves go, and handing back
+
+Each clip's label is saved to `testdata/speech-gate/labels/<lang>/<clip>.json` in your checkout. `node scripts/speech-labels.mjs status --lang <lang>` shows what is left.
+
+When a language, or all of them, is done:
+
+1. Commit `testdata/speech-gate/labels/` (and any `clips.json` or `corpora.json` change from the Common Voice step) on a branch.
+2. Push the branch to Gitea. 23b then runs `node scripts/speech-labels.mjs check` and writes `DATA_CARD.md`.
+
+Do not edit a label by hand after it is saved; save it again through the tool.

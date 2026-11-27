@@ -9,6 +9,7 @@ import type { ClientPath } from "./client-path.ts";
 import type { DecodeRows } from "./decode-rows.ts";
 import type { IngestRows } from "./ingest-rows.ts";
 import type { LottieRows } from "./lottie-rows.ts";
+import type { T2Rows } from "./t2-rows.ts";
 import type { PlayerRows } from "./player-rows.ts";
 
 /** WebGPU as far as the smoke rows use it (no `@webgpu/types` dependency). */
@@ -96,6 +97,8 @@ export interface Harness {
   player: PlayerRows;
   /** 6F Task 17's Lottie worker rows: `lottie-rows.ts`. */
   lottie: LottieRows;
+  /** 6F Task 18's T2 rows: `t2-rows.ts`. */
+  t2: T2Rows;
   /** 6F Task 22's latency and budget rows: `budget-rows.ts`. */
   budgets: BudgetRows;
   /** 6F Task 9's ingest rows: `ingest-rows.ts`. */
@@ -316,7 +319,8 @@ const audio = lazy(() => import("./audio-rows.ts").then((m) => m.audioRows));
 const decode = lazy(() => import("./decode-rows.ts").then((m) => m.decodeRows));
 const player = lazy(() => import("./player-rows.ts").then((m) => m.playerRows));
 const lottie = lazy(() => import("./lottie-rows.ts").then((m) => m.lottieRows));
+const t2 = lazy(() => import("./t2-rows.ts").then((m) => m.t2Rows));
 const budgets = lazy(() => import("./budget-rows.ts").then((m) => m.budgetRows));
 const ingest = lazy(() => import("./ingest-rows.ts").then((m) => m.ingestRows));
 
-window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player, lottie, budgets, ingest };
+window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player, lottie, t2, budgets, ingest };

@@ -65,7 +65,7 @@ async function setup() {
   engines.push(engine);
   const submitted: Array<{ readonly kind: string; readonly params: unknown; readonly host: MediaHashHost }> = [];
   /** The project's status, and a commit refusal to answer instead of committing. */
-  const state: { readOnly: boolean; refuse?: FinError | undefined; catchingUp?: string[] | undefined; rebuildFailed?: string | undefined; branchState?: Record<string, string> | undefined } = { readOnly: false };
+  const state: { readOnly: boolean; refuse?: FinError | undefined; catchingUp?: string[] | undefined; rebuildFailed?: string | undefined; branchState?: Record<string, string> | undefined; branchReadOnly?: Record<string, string> | undefined } = { readOnly: false };
   const logged: string[] = [];
   const registry = {
     snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)), catch: toFinError }),
@@ -84,6 +84,8 @@ async function setup() {
     status: () =>
       Effect.succeed({
         ...(state.readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
+        // A branch's own reason (its lease held elsewhere, U2 stage 3): `branches[].readOnly`.
+        branches: Object.entries(state.branchReadOnly ?? {}).map(([branch, reason]) => ({ branch, readOnly: { reason, scope: branch, fix: `fix of ${reason}` } })),
         // The store's warning while a seed rebuild is due: those branches answer CATCHING_UP (#578).
         warnings:
           state.catchingUp === undefined
@@ -328,6 +330,20 @@ describe("review of Tasks 11 and 15", () => {
     await fill.used("p", "main");
     expect(submitted).toHaveLength(0);
     await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id)))).resolves.toMatchObject({ code: "PROJECT_READ_ONLY" });
+  }, 60_000);
+
+  test("a branch whose lease is held elsewhere is neither hashed nor asked to hash", async () => {
+    const { fill, submitted, addLarge, state } = await setup();
+    const { id } = await addLarge("big.bin", MiB);
+    // `status.readOnly` is the project's alone; `main`'s lease reason is `branches[].readOnly` (U2 stage 3 Task 12).
+    state.branchReadOnly = { main: "LEASE_HELD" };
+    await fill.used("p", "main");
+    expect(submitted).toHaveLength(0);
+    // The branch's reason, its fix and the branch it is (as the store's own refusal names it).
+    await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id)))).resolves.toMatchObject({ code: "PROJECT_READ_ONLY", details: { reason: "LEASE_HELD", branch: "main", projectId: "p" }, fix: "fix of LEASE_HELD" });
+    state.branchReadOnly = { other: "LEASE_HELD" };
+    await fill.used("p", "main");
+    expect(submitted).toHaveLength(1);
   }, 60_000);
 
   test("a commit that leaves an asset without a hash starts one; a hashed one is not read (N4)", async () => {

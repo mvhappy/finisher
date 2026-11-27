@@ -133,21 +133,67 @@ describe("storage", () => {
     const status = JSON.parse(await engine.status());
     expect(status.projectId).toBe(engine.projectId);
     expect(status.storage).toBe("local");
-    expect(status.lease.state).toBe("held");
+    // Per branch (U2 stage 3 Task 12): `leases` by branch id, the server's `beat`.
+    expect(status.leases.main.state).toBe("held");
+    expect(status.lease).toBeUndefined();
+    expect(status.leaseCheck).toBeUndefined();
+    expect(typeof status.beat.ageServerMs).toBe("number");
+    expect(status.beat.check).toBeNull();
     expect(status.readOnly).toBeNull();
     expect(status.branches).toEqual([expect.objectContaining({ branch: "main", head: 0 })]);
     expect(typeof status.incarnation).toBe("string");
-    // Holding already: the status, unchanged.
-    expect(JSON.parse(await engine.takeover(false)).lease).toEqual(status.lease);
+    // Holding already: the status, unchanged (`main` without a branch, or named).
+    expect(JSON.parse(await engine.takeover(false)).leases.main).toEqual(status.leases.main);
+    expect(JSON.parse(await engine.takeover(false, "main")).leases.main).toEqual(status.leases.main);
   });
+
+  test("takeover takes the named branch's lease; a branch that does not exist is BRANCH_NOT_FOUND", async () => {
+    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    const made = JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "side", from: "main" })));
+    const side = made.branchInfo.id as string;
+    // Its lease came with its create; a takeover by name or by id answers with it held.
+    expect(JSON.parse(await engine.takeover(false, "side")).leases[side].state).toBe("held");
+    expect(JSON.parse(await engine.takeover(false, side)).leases[side].state).toBe("held");
+    const refused = await rejection(engine.takeover(false, "nope"));
+    expect(refused.code).toBe("BRANCH_NOT_FOUND");
+    expect(Object.keys(JSON.parse(await engine.status()).leases).sort()).toEqual([side, "main"].sort());
+  });
+
+  test("takeover of an archived branch takes its lease (a lease writes no records; the branch is still exported and compacted)", async () => {
+    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    const made = JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "old", from: "main" })));
+    const old = made.branchInfo.id as string;
+    await engine.branchSet(JSON.stringify({ txId: "b2", author: "test", branch: old, archived: true }));
+    engine.releaseLeaseForTest(old);
+    expect(JSON.parse(await engine.status()).leases[old]).toBeUndefined();
+    // By id (a plain name never names an archived branch).
+    expect(JSON.parse(await engine.takeover(false, old)).leases[old].state).toBe("held");
+  });
+
+  test("takeover of a name two active branches hold is BRANCH_AMBIGUOUS", async () => {
+    const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    const b = keep(await Engine.open(join(tmp, "server-data-2"), projectDir));
+    // B makes its `x` before it imports A's: two servers, one name (spec 4 §4.9.1).
+    b.hangNextTickForTest("import");
+    await until(() => (b.tickHungForTest() ? true : undefined), 5_000, "B's tick to stop in its import");
+    await a.branchCreate(JSON.stringify({ txId: "ba", author: "test", name: "x", from: "main" }));
+    await b.branchCreate(JSON.stringify({ txId: "bb", author: "test", name: "x", from: "main" }));
+    b.releaseTickForTest();
+    const xs = async () => (JSON.parse(await b.branches(false)) as Array<{ name: string }>).filter((v) => v.name === "x").length;
+    await until(async () => ((await xs()) === 2 ? true : undefined), 15_000, "B to import A's x");
+    const refused = await rejection(b.takeover(false, "x"));
+    expect(refused.code).toBe("BRANCH_AMBIGUOUS");
+  }, 30_000);
 
   test("second engine on same folder follows and emits applied events", async () => {
     const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     const b = keep(await Engine.open(join(tmp, "server-data-2"), projectDir));
     const events = listen(b);
     const sb = JSON.parse(await b.status());
-    expect(sb.lease.state).toBe("heldElsewhere");
-    expect(sb.readOnly.reason).toBe("LEASE_HELD");
+    expect(sb.leases.main.state).toBe("heldElsewhere");
+    // `main`'s reason, not the project's.
+    expect(sb.readOnly).toBeNull();
+    expect(sb.branches[0].readOnly.reason).toBe("LEASE_HELD");
     expect((await rejection(b.commit(tx("tx-b", 0, [addAsset])))).code).toBe("PROJECT_READ_ONLY");
     const refused = await rejection(b.takeover(true));
     expect(refused.code).toBe("LEASE_TAKEOVER_REFUSED");
@@ -169,7 +215,7 @@ describe("storage", () => {
     await until(() => (b.tickHungForTest() ? true : undefined), 5_000, "the tick to stop in its import");
     // The store mutex is free: reads answer at once, with the state before the pass.
     const started = Date.now();
-    expect(JSON.parse(await b.status()).readOnly.reason).toBe("LEASE_HELD");
+    expect(JSON.parse(await b.status()).branches[0].readOnly.reason).toBe("LEASE_HELD");
     expect(await b.head("main")).toBe(0);
     expect(Date.now() - started).toBeLessThan(1_000);
     await a.commit(tx("tx-1", 0, [addAsset]));
@@ -286,7 +332,7 @@ describe("storage", () => {
     const verifying = engine.verify();
     const during = await busyStatus(engine, "verify");
     expect(during.projectId).toBe(engine.projectId);
-    expect(during.lease.state).toBe("held");
+    expect(during.leases.main.state).toBe("held");
     expect(typeof during.busy.sinceMs).toBe("number");
     const busy = await rejection(engine.commit(tx("tx-1", 0, [addAsset])));
     expect(busy.code).toBe("ENGINE_BUSY");
@@ -497,20 +543,20 @@ describe("storage", () => {
     // Leases are taken on demand (U2 stage 3 Task 6): writable at once, held from the commit on.
     expect(JSON.parse(await again.status()).readOnly).toBeNull();
     expect(JSON.parse(await again.commit(tx("tx-2", 1, [addAsset]))).rev).toBe(2);
-    expect(JSON.parse(await again.status()).lease.state).toBe("held");
+    expect(JSON.parse(await again.status()).leases.main.state).toBe("held");
   });
 
   test("events include status on lease change", async () => {
     const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     const events = listen(engine);
     const first = await until(() => events.find((e) => e.type === "status"), 3_000, "the first status event");
-    const epoch = (first.status as { lease: { epoch: number } }).lease.epoch;
+    const epoch = (first.status as { leases: { main: { epoch: number } } }).leases.main.epoch;
     // Losing `main`'s lease record fences this server (lost; re-acquired at a new epoch once its own claim is stale).
     rmSync(join(projectDir, ".finisher", "leases", "main.json"));
     const changed = await until(
       () =>
         events.find((e) => {
-          const lease = (e.status as { lease?: { state: string; epoch?: number } } | undefined)?.lease;
+          const lease = (e.status as { leases?: { main?: { state: string; epoch?: number } } } | undefined)?.leases?.main;
           return e.type === "status" && lease !== undefined && (lease.state !== "held" || lease.epoch !== epoch);
         }),
       8_000,

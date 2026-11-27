@@ -71,6 +71,8 @@ export interface RefreshRequest {
    * nothing is committed. Absent: every file `asset.update` takes.
    */
   readonly accept?: ((probed: Probe, record: AssetRecord, path: string) => Promise<ReadonlyArray<RefreshHeld>>) | undefined;
+  /** Task 28: the commit is only planned (`tx.commit {dryRun}`): `{planned}` or `{refused}`, nothing written. */
+  readonly dryRun?: boolean | undefined;
   /** Task 27: the canonical path to probe (the vetted row's), in place of the one the record's location leads to now. */
   readonly path?: string | undefined;
 }
@@ -90,10 +92,12 @@ export interface RefreshDeps {
 
 /** What a refresh did: committed, nothing to do, or refused by `asset.update` (nothing committed). */
 export type RefreshOutcome =
-  | { readonly refreshed: true; readonly asset: string; readonly fingerprint: string; readonly rev: number; readonly txId: string }
+  | { readonly refreshed: true; readonly asset: string; readonly fingerprint: string; readonly rev: number; readonly txId: string; readonly probed: Probe; readonly path: string }
   | { readonly unchanged: true; readonly asset: string; readonly rev: number }
-  | { readonly refused: FinError }
-  | { readonly held: ReadonlyArray<RefreshHeld>; readonly fingerprint: string };
+  | { readonly refused: FinError; readonly probed: Probe }
+  | { readonly held: ReadonlyArray<RefreshHeld>; readonly fingerprint: string; readonly probed: Probe }
+  /** `dryRun`: `asset.update` would take the file; nothing committed. */
+  | { readonly planned: true; readonly asset: string; readonly probed: Probe };
 
 /** An asset's record as a refresh reads it from the head. */
 export interface AssetRecord {
@@ -174,12 +178,12 @@ export function refreshOp(deps: RefreshDeps, req: RefreshRequest): Effect.Effect
     if (sameFile(head.asset, probed)) return { unchanged: true, asset: req.asset, rev: head.rev };
     const accept = req.accept;
     const held = accept === undefined ? [] : yield* Effect.tryPromise({ try: () => accept(probed, head.asset, path), catch: toFinError });
-    if (held.length > 0) return { held, fingerprint: probed.fingerprint };
+    if (held.length > 0) return { held, fingerprint: probed.fingerprint, probed };
     const op = refreshUpdate(req.asset, head.asset.location, probed);
     const meta: CallMeta = req.meta ?? { actor: { kind: "system" } };
     for (let attempt = 1; ; attempt++) {
       const tx = { txId: ulid(), author: req.author, branch, baseRev: head.rev, schemaVersion: head.schemaVersion, ops: [op] };
-      const committed = deps.registry.commit(req.projectId, tx, undefined, { ...meta, expectRev: head.rev });
+      const committed = deps.registry.commit(req.projectId, tx, undefined, { ...meta, expectRev: head.rev }, undefined, req.dryRun === true);
       const out: CommittedTx | FinError | "moved" = yield* committed.pipe(
         Effect.catchIf(refusal, (e) => Effect.succeed(e)),
         Effect.catchIf((e) => attempt < HEAD_TRIES && headMoved(e), () => Effect.succeed("moved" as const)),
@@ -189,8 +193,9 @@ export function refreshOp(deps: RefreshDeps, req: RefreshRequest): Effect.Effect
         continue;
       }
       // `sameContent` cannot meet a fresh probe (`sameFile` returned first); kept as nothing to do.
-      if ("code" in out) return reasonOf(out) === "sameContent" ? { unchanged: true, asset: req.asset, rev: head.rev } : { refused: out };
-      return { refreshed: true, asset: req.asset, fingerprint: probed.fingerprint, rev: out.rev, txId: out.tx.txId };
+      if ("code" in out) return reasonOf(out) === "sameContent" ? { unchanged: true, asset: req.asset, rev: head.rev } : { refused: out, probed };
+      if (req.dryRun === true) return { planned: true, asset: req.asset, probed };
+      return { refreshed: true, asset: req.asset, fingerprint: probed.fingerprint, rev: out.rev, txId: out.tx.txId, probed, path };
     }
   });
 }

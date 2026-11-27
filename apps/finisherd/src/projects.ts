@@ -514,7 +514,7 @@ export function makeProjectRegistry(
           return Effect.map(p === undefined ? Effect.succeed(false) : closeProject(p, false), (closed) => ({ closed }));
         }),
       status: (projectId) => on<ProjectStatusView>(projectId, (e) => e.status()),
-      takeover: (projectId, confirm) => on<ProjectStatusView>(projectId, (e) => e.takeover(confirm)),
+      takeover: (projectId, confirm, branch) => on<ProjectStatusView>(projectId, (e) => e.takeover(confirm, branch)),
       verify: (projectId) => on<VerifyReport>(projectId, (e) => e.verify()),
       rebuild: (projectId) => on<RebuildReport>(projectId, (e) => e.rebuild()),
       compact: (projectId) => on<CompactReport>(projectId, (e) => e.compact()),

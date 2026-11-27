@@ -139,6 +139,10 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
         const id = yield* quiet(named ? input.projects.resolveBranch(projectId, r.value as string) : input.projects.resolveBranch(r.project as string, r.default!));
         if (id !== undefined) branches.push(id);
       }
+      // One branch may be pushed twice (the payload's `branch` and its rule's target): keep one.
+      const unique = [...new Set(branches)];
+      branches.length = 0;
+      branches.push(...unique);
       for (const ref of branches.length === 0 ? [] : refNames) {
         const id = yield* quiet(input.projects.resolveBranch(projectId, ref));
         if (id !== undefined) refs.set(ref, id);

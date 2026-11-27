@@ -57,7 +57,8 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
       registry.events(projectId).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     "project.status": ({ projectId }) => guard("project.status", registry.status(projectId)),
     "project.close": ({ projectId }) => guard("project.close", registry.close(projectId)),
-    "project.takeover": ({ projectId, confirm }) => guard("project.takeover", registry.takeover(projectId, confirm)),
+    // `branch` names the lease taken over (U2 stage 3 Task 12): default `main`; the engine resolves a name.
+    "project.takeover": ({ projectId, confirm, branch }) => guard("project.takeover", registry.takeover(projectId, confirm, branch ?? "main")),
     "project.verify": ({ projectId }) => guard("project.verify", registry.verify(projectId)),
     "project.rebuild": ({ projectId }) => guard("project.rebuild", registry.rebuild(projectId)),
     "project.compact": ({ projectId }) => guard("project.compact", registry.compact(projectId)),

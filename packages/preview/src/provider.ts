@@ -148,10 +148,10 @@ export function chooseProvider(available: readonly ProviderName[], failed: Reado
 
 /**
  * Whether the client draws Lottie layers itself: `lottie/client.json` `{enabled}`, the data the
- * pair-lock gate (`scripts/check-lottie-pair.mjs`) reads too. False until Task 18 records a passing
- * T2 measurement; until then every Lottie layer is the server's raster (`media.previewFrames
- * {layers}`, Decision 20 (4)) and the Lottie worker (`lottie/worker.ts`, `lottie/host.ts`) is never
- * started.
+ * pair-lock gate (`scripts/check-lottie-pair.mjs`) reads too. On since Task 18 recorded a passing
+ * T2 measurement (`third_party/lottie-pair.json`); off, every Lottie layer is the server's raster
+ * (`media.previewFrames {layers}`, Decision 20 (4)) and the Lottie worker (`lottie/worker.ts`,
+ * `lottie/host.ts`) is never started.
  */
 export const LOTTIE_CLIENT: boolean = (lottieClient as { enabled?: unknown }).enabled === true;
 

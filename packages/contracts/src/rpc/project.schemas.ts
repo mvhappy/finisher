@@ -104,6 +104,8 @@ export const ProjectTakeoverPayload = Schema.Struct({
   confirm: Schema.Boolean,
   /** The console's challenge code of `confirm: true` (5A Decision 30). */
   challenge: ChallengeField,
+  /** The branch whose lease is taken over (U2 stage 3, spec 4 §4.9.3): an id, an active name or `<name>#<id>`; default `main`. */
+  branch: Schema.optional(Schema.String),
 });
 export const ProjectAcknowledgeRewindPayload = Schema.Struct({
   projectId: Schema.String,
