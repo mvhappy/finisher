@@ -18,6 +18,10 @@
 //! elsewhere (`fin-workers media --replay <jobdir> --reference`, which draws every layer kind
 //! through the worker's own pictures; the e2e `layers` scenario, 6D Task 25) with frames:
 //! `{"frames": [{"blake3", "t1"}]}`, `blake3` the T0 hash of each reference PNG's RGBA8.
+//!
+//! `reference_render --t5-pngs <file.mp4> <n> <reference.png> […]` decodes an export and holds
+//! each listed frame `n` at T5 against a reference PNG of the timeline's picture (6E Task 19: the
+//! `layers` scenario's export against `--replay --reference` frames; [`pngs`]).
 // A developer tool: it reads the job directory and the originals by path.
 #![allow(clippy::disallowed_methods)]
 
@@ -34,6 +38,7 @@ use fin_media::{Size, frame_at};
 use serde_json::{Value, json};
 
 mod export;
+mod pngs;
 
 /// Decoded pictures for the reference, read with the worker's `FrameReader` and `frame_at`.
 struct Decoded<'a> {
@@ -101,7 +106,7 @@ impl SourceProvider for Decoded<'_> {
 pub(crate) fn fail(msg: &str) -> ! {
     eprintln!("reference_render: {msg}");
     eprintln!(
-        "usage: reference_render <jobdir> [--png <file>]… | <jobdir> --export <mp4> [--audio-out <file>] | --pairs <reference.png> <frame.png>…"
+        "usage: reference_render <jobdir> [--png <file>]… | <jobdir> --export <mp4> [--audio-out <file>] | --pairs <reference.png> <frame.png>… | --t5-pngs <mp4> <frame> <reference.png>…"
     );
     std::process::exit(2)
 }
@@ -144,7 +149,7 @@ fn pairs(files: &[PathBuf]) {
 }
 
 /// The RGBA8 pixels of a PNG (an RGB one expanded, alpha 255) and its size.
-fn read_png(path: &Path) -> (Size, Vec<u8>) {
+pub(crate) fn read_png(path: &Path) -> (Size, Vec<u8>) {
     let file = File::open(path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
     let mut reader = png::Decoder::new(std::io::BufReader::new(file))
         .read_info()
@@ -175,6 +180,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--pairs") {
         return pairs(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>());
+    }
+    if args.first().is_some_and(|a| a == "--t5-pngs") {
+        return pngs::run(&args[1..]);
     }
     let mut dir = None;
     let mut pngs: Vec<PathBuf> = Vec::new();
