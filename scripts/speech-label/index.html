@@ -13,6 +13,7 @@
   body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--fg); display: grid; grid-template-columns: 220px 1fr; height: 100vh; }
   aside { border-right: 1px solid var(--line); overflow-y: auto; padding: 8px; }
   aside h1 { font-size: 15px; margin: 4px 0 8px; }
+  #langsel { font: inherit; margin-bottom: 8px; }
   #progress { color: var(--muted); margin-bottom: 8px; }
   #clips button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 4px 6px; color: inherit; cursor: pointer; border-radius: 4px; font: inherit; }
   #clips button.on { background: var(--line); }
@@ -39,6 +40,7 @@
 <body>
 <aside>
   <h1 id="lang">Speech labels</h1>
+  <select id="langsel" title="the language to label" hidden></select>
   <div id="progress"></div>
   <div id="clips"></div>
 </aside>
