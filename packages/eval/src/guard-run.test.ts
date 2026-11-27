@@ -2,8 +2,8 @@
 // `pnpm eval run|resume` in this process or as a child, and the ledger under the test checkout's
 // `archive/evals/`. No test leaves loopback; no test uses a subscription.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { delimiter, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -183,25 +183,33 @@ describe("the guard on a run", () => {
       AZURE_OPENAI_API_KEY: planted,
       GEMINI_API_KEY: planted,
     };
-    // A candidate `fin` that writes its environment, then runs the real one: a script for this
-    // Node (no shell). Windows runs only an `.exe` as a program, so there the run uses `fin` itself
-    // and the listed names and the run's files are what is checked.
+    // A candidate `fin` that writes its environment, then runs the real one. The agent's `fin` runs
+    // in its session's sandbox where that confines (Linux, #551), which reads `agents.finPath` (this
+    // script), its toolchain base (`/bin/sh`) and the session's `PATH` entries, and nothing of
+    // the build's target dir: the real `fin` is linked (or copied) into a folder put on the run's
+    // `PATH`, so it starts there wherever cargo built it (#849). A dump the sandbox may not write
+    // is skipped. Windows runs only an `.exe` as a program, so there the run uses `fin` itself and
+    // the listed names and the run's files are what is checked.
     const dumps = join(root, "dumps");
     mkdirSync(dumps);
     const wrapper = process.platform === "win32" ? undefined : join(root, "fin-wrap");
+    const bin = join(root, "bin");
     if (wrapper !== undefined) {
-      const body = [
-        `const env = Object.entries(process.env).map(([k, v]) => k + "=" + v).join("\\n");`,
-        `require("node:fs").writeFileSync(require("node:path").join(${JSON.stringify(dumps)}, "env-" + process.pid), env + "\\n");`,
-        `const r = require("node:child_process").spawnSync(${JSON.stringify(FIN)}, process.argv.slice(2), { stdio: "inherit" });`,
-        "process.exit(r.status ?? 1);",
-      ];
-      writeFileSync(wrapper, `#!${process.execPath}\n${body.join("\n")}\n`);
+      mkdirSync(bin);
+      const fin = join(bin, "fin");
+      try {
+        linkSync(FIN, fin);
+      } catch {
+        copyFileSync(FIN, fin);
+      }
+      const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+      writeFileSync(wrapper, `#!/bin/sh\nenv > ${sh(dumps)}/env-$$ 2>/dev/null\nexec ${sh(fin)} "$@"\n`);
       chmodSync(wrapper, 0o755);
     }
     const serverEnvs: string[] = [];
     const { lines, errs, o } = out();
-    const code = await withEnv({ ...vars, FIN_MEDIA_FIXTURES: cache }, () =>
+    const path = wrapper === undefined ? {} : { PATH: [bin, process.env.PATH].filter(Boolean).join(delimiter) };
+    const code = await withEnv({ ...vars, ...path, FIN_MEDIA_FIXTURES: cache }, () =>
       main(["run", "--cli", "fake", ...(wrapper === undefined ? [] : ["--fin", wrapper]), "--root", root, "--tasks", tasksDir, "--run-id", "scrub", "--yes"], {
         log: (s) => {
           o.log(s);
