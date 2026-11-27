@@ -2357,7 +2357,7 @@
         },
         {
           "const": "other",
-          "description": "A GPU API (the compositor's), or a backend not in [`MEDIA_BACKENDS`].",
+          "description": "A GPU API (the compositor's), `cpu`, or a backend not in [`MEDIA_BACKENDS`].",
           "type": "string"
         }
       ]

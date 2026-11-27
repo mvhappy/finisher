@@ -143,6 +143,9 @@ fn make(
 ) -> Result<(ProxyResult, Option<JobMedia>), Fail> {
     let dir = inputs::job_dir(ctx).map_err(Fail::Job)?;
     inputs::out_dir(ctx, &dir).map_err(Fail::Job)?;
+    // A warm worker's earlier jobs kept samples too: this job's file holds its own alone.
+    #[cfg(feature = "test-hooks")]
+    drop(warm.render_stats.take_samples());
     super::thumbs::bind_gpu(warm);
     let file = open_source(p, ctx, &dir, warm)?;
     test_crash(&p.fingerprint);
@@ -300,6 +303,14 @@ fn make(
         })
     });
     write_file(&dir, &out.join(TABLE_FILE), &table_bin::encode(&table))?;
+    #[cfg(feature = "test-hooks")]
+    if diagnostics {
+        let samples = warm.render_stats.take_samples();
+        if !samples.is_empty() {
+            let path = dir.output().join(diag::STAGE_TIMES_FILE);
+            write_file(&dir, &path, samples.as_bytes())?;
+        }
+    }
     let files = vec![
         entry_file(&dir, &out, PROXY_FILE)?,
         entry_file(&dir, &out, TABLE_FILE)?,
@@ -477,11 +488,19 @@ impl Frames for Source<'_, '_> {
         let started = Instant::now();
         let out = scale::scale(&mut g.compositor, &g.gpu, f, self.video, self.size);
         if self.diagnostics {
-            let api = self.gpu_api.get_or_insert_with(|| g.gpu.info().backend);
             let micros = micros_since(started);
-            self.warm
-                .render_stats
-                .record(RenderPhase::Composite, api, micros);
+            let on_cpu = g.compositor.last_scale_on_cpu();
+            let readback = g.compositor.last_readback_micros();
+            let api = self.gpu_api.get_or_insert_with(|| g.gpu.info().backend);
+            let book = &mut self.warm.render_stats;
+            if on_cpu {
+                // `scale::cpu` ran: the composite is the CPU's, and nothing is read back (#113).
+                book.record(RenderPhase::Composite, "cpu", micros);
+            } else {
+                // Upload, scale and the GPU's execution, then the NV12 planes' readback.
+                book.record(RenderPhase::Composite, api, micros.saturating_sub(readback));
+                book.record(RenderPhase::Readback, api, readback);
+            }
         }
         out
     }
