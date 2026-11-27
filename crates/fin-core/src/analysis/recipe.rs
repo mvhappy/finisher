@@ -29,6 +29,7 @@ use serde_json::{Map, Value, json};
 
 use super::artifact::ArtifactRef;
 use super::kind::ArtifactKind;
+use super::language::canonical_language;
 use crate::error::CoreError;
 
 /// The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).
@@ -87,6 +88,12 @@ pub struct RecipeInput {
     pub fingerprint: String,
     /// The stream index within the source.
     pub stream: u32,
+    /// The content language the analysis is forced to, in its canonical BCP 47 spelling
+    /// ([`canonical_language`]); absent: the analyzer detects it. Left out of the canonical
+    /// JSON when absent, so an id made without one is the id made before this field existed
+    /// (8C Task 17-run, owner decision 2026-11-27).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     pub feed: FeedRef,
 }
 
@@ -220,6 +227,9 @@ impl Recipe {
             Value::from(self.input.fingerprint.as_str()),
         );
         input.insert("stream".into(), Value::from(self.input.stream));
+        if let Some(language) = &self.input.language {
+            input.insert("language".into(), Value::from(language.as_str()));
+        }
         input.insert("feed".into(), Value::Object(f));
         let mut runtime = Map::new();
         runtime.insert("ort".into(), Value::from(self.runtime.ort.as_str()));
@@ -246,9 +256,19 @@ impl Recipe {
         }
     }
 
-    /// [`RecipeSpec::check`] plus non-empty input and runtime names.
+    /// [`RecipeSpec::check`] plus non-empty input and runtime names, and a language (when
+    /// named) in its canonical spelling (`INVALID_REQUEST {field: input.language}`).
     pub fn check(&self) -> Result<(), CoreError> {
         self.spec.check()?;
+        if let Some(language) = &self.input.language
+            && canonical_language(language).ok().as_deref() != Some(language.as_str())
+        {
+            return Err(bad(
+                "input.language",
+                "language",
+                format!("the recipe's language {language:?} is not a canonical BCP 47 tag"),
+            ));
+        }
         for (field, v) in [
             ("fingerprint", &self.input.fingerprint),
             ("feed.recipe", &self.input.feed.recipe),

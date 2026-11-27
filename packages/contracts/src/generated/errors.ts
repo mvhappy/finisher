@@ -974,7 +974,9 @@ export interface AlreadyLinked {
  * `assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its
  * `reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the
  * transcript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its
- * bytes are not its recorded hash (`rule: contentBlake3`). Analyze again.
+ * bytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`
+ * (`analysis.runLibrary`, 8C Task 17-run): the library's `pcm16m` stage failed or skipped the
+ * file, its row's code as `reason`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "AnalysisFailed".
@@ -1089,7 +1091,9 @@ export interface ApprovalPending {
  * from its fingerprint does, and then serves it. One out of reach answers the same. The
  * plugin host's calls (8C Task 16) name the `fingerprint` asked for; `reason: feedMissing`
  * (`media.pcm`, Decision 16): the input's `pcm16m` feed is not cached (`retryable`: the
- * analysis kind's next attempt may find it).
+ * analysis kind's next attempt may find it). `reason: unverified` (`analysis.run`, 8C Task
+ * 17-run): the server holds no evidence that the project holds the asset's file (Gitea #684),
+ * so nothing is served across projects and no analysis starts.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ArtifactNotFound".
@@ -1112,7 +1116,8 @@ export interface ArtifactNotFound {
    */
   kind?: string | null;
   /**
-   * `feedMissing`: the input is in reach but its PCM feed is not cached.
+   * `feedMissing`: the input is in reach but its PCM feed is not cached; `unverified`: the
+   * server cannot tell that the asset's file is the project's (`analysis.run`).
    */
   reason?: string | null;
   retryable?: boolean | null;

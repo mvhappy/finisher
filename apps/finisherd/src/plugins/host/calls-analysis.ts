@@ -3,7 +3,9 @@
 // its rights and checked permission and branch reach:
 // - `media.pcm {asset | fingerprint, range?, rate, channels}` copies a range of the input's
 //   cached `pcm16m` feed into this cold job's `in/` (fin-node's `copyPcmRange`: fin-media's one
-//   checked reader, `fin_shm::write_input_from`), as `pcm-<n>.f32`. Only 16 kHz mono is served
+//   checked reader, `fin_shm::write_input_from`), as `pcm-<n>.f32`: for an analyze job the newest
+//   current entry of its recipe's decoder class for its recipe's input, the newest for any other
+//   (`pcm16mEntryFor`). Only 16 kHz mono is served
 //   (`INVALID_REQUEST {reason: feed}`); at most 30 minutes a call, and a request without `range`
 //   on a longer input is `MEDIA_LIMIT {limit: rangeMs}`, never a silent cut. A feed not cached is
 //   `ARTIFACT_NOT_FOUND {reason: feedMissing, retryable}` (Decision 16).
@@ -95,10 +97,29 @@ const inputLimit = (cap: number, used: number): FinError =>
   finError("MEDIA_LIMIT", `a job may copy at most ${cap} bytes into in/`, { limit: "inputBytes", maxBytes: cap, bytes: used }, "read less at once: page the input with ranges");
 
 /** Whether `meta` is the `pcm16m` feed this build makes (its recipe, render and audio versions). */
-function currentPcm16m(meta: EntryMeta): boolean {
+export function currentPcm16m(meta: EntryMeta): boolean {
   const v = mediaVersions();
   const p = meta.params as { audioVersion?: unknown; rate?: unknown; layout?: unknown } | null;
   return meta.recipe === "pcm16m" && meta.recipeVersion === v.recipes["pcm16m"] && meta.renderVersion === v.renderVersion && p?.audioVersion === v.audioVersion && p?.rate === PCM_RATE && p?.layout === "mono" && meta.files.length > 0;
+}
+
+/**
+ * The `pcm16m` entry a read takes (8C 17-run, review O4): the newest current one (`createdAt`,
+ * then key), of `decoderClass` when one is named; `analysis.runLibrary` names the class of the
+ * one it takes in its recipe, so the job reads exactly that entry.
+ */
+export function pcm16mEntryFor(entries: ReadonlyArray<EntryMeta>, decoderClass?: string): EntryMeta | undefined {
+  return entries
+    .filter((m) => currentPcm16m(m) && (decoderClass === undefined || m.decoderClass === decoderClass))
+    .sort((a, b) => b.createdAt - a.createdAt || (a.key < b.key ? -1 : 1))[0];
+}
+
+/** The decoder class an analyze job's recipe names for the feed of its input `fingerprint` (none for another input or job). */
+function recipeDecoderClass(job: JobView, fingerprint: string): string | undefined {
+  if (job.kind !== "plugin.analyze") return undefined;
+  const input = (job.params as { recipe?: { input?: { fingerprint?: unknown; feed?: { decoderClass?: unknown } } } } | null)?.recipe?.input;
+  const d = input?.feed?.decoderClass;
+  return input?.fingerprint === fingerprint && typeof d === "string" ? d : undefined;
 }
 
 export function makeAnalysisCalls() {
@@ -111,8 +132,9 @@ export function makeAnalysisCalls() {
   /** Artifacts a job read, pinned once each until it ends. */
   const holds = new Map<string, Map<string, AnalysisHold>>();
   /**
-   * The input each job submitted by `job.submit` was checked against, by job id: what a
-   * branch-limited one reaches (never kept across a restart: its reads are then a miss).
+   * The input each job submitted by `job.submit` or `analysis.run` was checked against, by job
+   * id: what a branchless job reaches besides (project-wide) its project's vetted rows; never
+   * kept across a restart (its reads are then a miss), never another job's.
    */
   const inputs = new Map<string, string>();
   /** A number per `media.pcm` copy: each pins its entry under its own holder. */
@@ -176,12 +198,16 @@ export function makeAnalysisCalls() {
       }
       const own = assets.length > 0;
       if (!own && project !== undefined && c.branch === undefined) {
-        // A job with a project and no branch (`plugin.analyze`). Project-wide rights: the
-        // project's vetted row of the fingerprint (#684 evidence 1 is keyed by project and asset,
-        // not by branch). Branch-limited or agent rights: only the input its `job.submit` was
-        // checked against (re-check of 7212696e7): a vetted row of another branch is no reach.
+        // A job with a project and no branch (`plugin.analyze`): the input it was admitted on,
+        // which its submitter checked (`job.submit`, `analysis.run` after its own evidence, the
+        // live check included, which the job cannot repeat; 17-run, owner decision 2026-11-27).
+        // Project-wide rights also reach the project's vetted row of the fingerprint (#684
+        // evidence 1 is keyed by project and asset, not by branch); branch-limited or agent
+        // rights only the admitted input (re-check of 7212696e7): a vetted row of another
+        // branch is no reach.
+        if (inputs.get(c.job.id) === fingerprint) return true;
         const limited = c.rights.branch != null || isAgentSession(c.rights.principal);
-        if (limited ? inputs.get(c.job.id) === fingerprint : deps.vettedHolds?.(project, fingerprint) === true) return true;
+        if (!limited && deps.vettedHolds?.(project, fingerprint) === true) return true;
       }
       // No asset of the project holds it: only a library row can (no vetted probe, no file).
       const ask = { ...askOf(c.rights), projectId: project ?? "", assets: own ? assets : [{ asset: "", record: null, fingerprint }], live: live && own };
@@ -223,7 +249,10 @@ export function makeAnalysisCalls() {
       const media = deps.media();
       if (media === undefined) return yield* Effect.fail(feedMissing(named));
       const entries = yield* Effect.mapError(attempt(() => media.entriesFor({ fingerprint })), c.hide);
-      const [meta] = entries.filter(currentPcm16m).sort((a, b) => b.createdAt - a.createdAt || (a.key < b.key ? -1 : 1));
+      // An analysis reads its recipe's input from the entry of the recipe's decoder class (review
+      // O4); any other input, or another job, the newest (re-check 2: a second input's class is
+      // not the recipe's to name).
+      const meta = pcm16mEntryFor(entries, recipeDecoderClass(c.job, fingerprint));
       const extent = meta === undefined ? undefined : pcmExtent(meta);
       const dir = meta === undefined ? null : media.entryDir(meta.key);
       if (meta === undefined || extent === undefined || dir === null) return yield* Effect.fail(feedMissing(named));
@@ -349,7 +378,7 @@ export function makeAnalysisCalls() {
     },
     /** Whether the job reaches `fingerprint` (`job.submit`'s check of a run's input, #684 review B1). */
     reaches: (deps: AnalysisCallDeps | undefined, c: AnalysisCall, fingerprint: string): Effect.Effect<boolean, FinError> => (deps === undefined ? Effect.succeed(false) : reached(deps, c, fingerprint)),
-    /** `job` was submitted on `fingerprint`, which its submitter reached (`job.submit`). */
+    /** `job` was submitted on `fingerprint`, which its submitter reached (`job.submit`, `analysis.run`). */
     admit: (job: string, fingerprint: string): void => void inputs.set(job, fingerprint),
     /** How many artifacts `job` holds pinned (tests). */
     holdsOf: (job: string): number => holds.get(job)?.size ?? 0,

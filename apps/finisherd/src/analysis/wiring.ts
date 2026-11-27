@@ -13,8 +13,8 @@ import { ControlStoreTag } from "../control/db.ts";
 import { finError, toFinError } from "../errors.ts";
 import { ModelManager } from "./models.ts";
 import { modelHandlers, modelWatchSlots } from "./models-rpc.ts";
-import { AnalysesTag } from "./api.ts";
-import { type AnalysisRpcDeps, analysisHandlers } from "./rpc.ts";
+import { type AnalysesService, AnalysesTag } from "./api.ts";
+import { type AnalysisRpcDeps, analysisHandlers, type RunHandlers } from "./rpc.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -49,13 +49,19 @@ export function lazyModels({ serverData, db, log }: Omit<ModelWiring, "guard" | 
 
 const unavailable = (): FinError => finError("SERVER_UNAVAILABLE", "this server has no model store (no control store)", {});
 
-/** `modelRpcs` over the server's control store, when it has one (8C Task 13; `handlers.ts` takes call-site lines only). */
-export const modelRpcsLive = (w: Omit<ModelWiring, "db">) =>
-  Effect.map(Effect.serviceOption(ControlStoreTag), (c) => modelRpcs({ ...w, db: Option.getOrUndefined(c)?.db }));
+/**
+ * `modelRpcs` over the server's control store, when it has one (8C Task 13; `handlers.ts` takes
+ * call-site lines only), and the server's one manager they open, which `analysis.run` shares.
+ */
+export const modelsLive = (w: Omit<ModelWiring, "db">) =>
+  Effect.map(Effect.serviceOption(ControlStoreTag), (c) => {
+    const manager = lazyModels({ ...w, db: Option.getOrUndefined(c)?.db });
+    return { rpcs: modelRpcs({ ...w, db: Option.getOrUndefined(c)?.db }, manager), manager };
+  });
 
-/** The `models.*` handlers over the lazily opened manager. */
-export function modelRpcs(w: ModelWiring) {
-  const get = lazyModels(w);
+/** The `models.*` handlers over the lazily opened manager (`get`: one shared with the server's analyses). */
+export function modelRpcs(w: ModelWiring, shared?: () => ModelManager | undefined) {
+  const get = shared ?? lazyModels(w);
   // One count for the server: `modelHandlers` is made per call.
   const slots = w.slots ?? modelWatchSlots();
   const with_ = (): Effect.Effect<ReturnType<typeof modelHandlers>, FinError> =>
@@ -76,16 +82,20 @@ export function modelRpcs(w: ModelWiring) {
 }
 
 /**
- * The `analysis.*` read handlers (8C Task 17, read half) over the server's one `Analyses`
- * service (`makeAnalyses`, opened in `main.ts`); a server without it answers `SERVER_UNAVAILABLE`.
+ * The `analysis.*` handlers (8C Task 17) over the server's one `Analyses` service (`makeAnalyses`,
+ * opened in `main.ts`), the run half made over it by `runsOf` (`run-wiring.ts`); a server
+ * without the cache answers `SERVER_UNAVAILABLE`.
  */
-export const analysisRpcsLive = (w: Omit<AnalysisRpcDeps, "analyses">) =>
+export const analysisRpcsLive = (w: Omit<AnalysisRpcDeps, "analyses" | "runs"> & { readonly runsOf?: (analyses: AnalysesService) => RunHandlers | undefined }) =>
   Effect.map(Effect.serviceOption(AnalysesTag), (a) =>
     Option.match(a, {
-      onSome: (analyses) => analysisHandlers({ ...w, analyses }),
+      onSome: (analyses) => {
+        const runs = w.runsOf?.(analyses);
+        return analysisHandlers({ ...w, analyses, runs: () => runs });
+      },
       onNone: () => {
         const none = () => Effect.fail(finError("SERVER_UNAVAILABLE", "this server has no analysis cache", {}));
-        return { "analysis.get": none, "analysis.marks": none, "analysis.status": none } as unknown as ReturnType<typeof analysisHandlers>;
+        return { "analysis.get": none, "analysis.marks": none, "analysis.run": none, "analysis.runLibrary": none, "analysis.status": none } as unknown as ReturnType<typeof analysisHandlers>;
       },
     }),
   );
