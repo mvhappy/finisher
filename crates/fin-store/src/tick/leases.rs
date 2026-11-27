@@ -19,7 +19,7 @@ use fin_core::CoreError;
 use fin_core::branch::MAIN;
 
 use crate::lease::activity::Activity;
-use crate::lease::authority::{HeldLease, LeaseAuthority, LeaseContender};
+use crate::lease::authority::{LeaseAuthority, LeaseContender};
 use crate::lease::branch::BranchLease;
 use crate::lease::{LeaseLost, LeaseState, LostKind, Params};
 use crate::{Store, StoreError};
@@ -311,7 +311,8 @@ impl Store {
             #[cfg(any(test, feature = "test-hooks"))]
             None if self.ctl.fixed.is_some() => {
                 let (epoch, held) = self.ctl.fixed.unwrap_or_default();
-                crate::lease::authority::FixedLease::new(epoch, held).state()
+                let lease = crate::lease::authority::FixedLease::new(epoch, held);
+                crate::lease::authority::HeldLease::state(&lease)
             }
             None => self.ctl.seen(branch),
         }

@@ -327,8 +327,8 @@ impl Store {
     }
 }
 
-#[cfg(any(test, feature = "test-hooks"))]
 mod acquire;
+#[cfg(any(test, feature = "test-hooks"))]
 pub mod hooks;
 mod leases;
 mod phased;
