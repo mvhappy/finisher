@@ -7,10 +7,14 @@
 // both specs with `FIN_REQUIRE_BROWSER=1` and `FIN_REQUIRE_BROWSER_GPU=1` (on the job or on that
 // step) and checks their report with this script's `--report`.
 //
+// The job may not be switched off (`if: false`, `continue-on-error: true` on it or on those two
+// steps) or retried (`--retries` there, `retries` above 0 in `harness/playwright.config.ts`), and
+// that config's projects are exactly REQUIRED_SHELLS.
+//
 // Run half (`--report <file>`, Playwright's JSON report of that job): a name only proves a test
 // exists, not that it ran (`fixtures.ts` skips a shell at run time). Every step of
 // gate-steps.json ran without error in a passed test of its spec, and every row test passed, in
-// each required shell; no result of the report is skipped or failed.
+// each required shell; no result of the report is skipped, failed or flaky.
 //
 // Later plans add a step to gate-steps.json, not here. Findings: `CLIENT_GATES <where>: ...`.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -22,6 +26,7 @@ export const HARNESS = "packages/preview/harness";
 export const STEPS_FILE = `${HARNESS}/gate-steps.json`;
 export const CLIENT_PATH = `${HARNESS}/specs/client-path.spec.ts`;
 export const SKEW = `${HARNESS}/specs/skew.spec.ts`;
+export const CONFIG = `${HARNESS}/playwright.config.ts`;
 /** Task 2's steps: gate-steps.json may add names, never drop these. */
 export const TASK2_STEPS = Object.freeze(["connect", "open", "subscribe", "edit", "state", "frame", "resync", "close"]);
 /** Task 6's rows, by the tests that carry them. */
@@ -31,7 +36,8 @@ export const ROW_TESTS = Object.freeze({
   S3: ["s3_breaking_is_update_needed_once", "s3_server_unharmed"],
   S4: ["s4_protocol_outside_range"],
 });
-/** The projects of `harness/playwright.config.ts`, all required on the Linux job. */
+/** The projects of `harness/playwright.config.ts`, all required on the Linux job (the static half
+ * holds the config to exactly these, so a new shell is added here on purpose). */
 export const REQUIRED_SHELLS = Object.freeze(["chromium", "electron", "electron-open-codecs"]);
 export const REQUIRE_VARS = Object.freeze(["FIN_REQUIRE_BROWSER", "FIN_REQUIRE_BROWSER_GPU"]);
 
@@ -88,11 +94,14 @@ export function gateJobs(text) {
     }
     return out;
   };
+  // A job or step that cannot fail the run, or never runs, is no gate.
+  const disabled = (block) => block.some((l) => /^\s*if:\s*(false|\$\{\{\s*false\s*\}\})\s*(#.*)?$/.test(l) || /^\s*continue-on-error:\s*true\s*(#.*)?$/.test(l));
   const passing = [];
   for (const job of jobs) {
     const s = job.lines.findIndex((l) => indent(l) === 4 && /^\s*steps:\s*$/.test(l));
     if (s === -1) continue;
     const head = job.lines.slice(0, s);
+    if (disabled(head)) continue;
     const jobEnv = required(envOf(head, 4));
     const steps = [];
     const itemIndent = indent(job.lines.slice(s + 1).find((l) => /^\s*- /.test(l)) ?? "");
@@ -103,9 +112,10 @@ export function gateJobs(text) {
     const runOf = (step) => step.filter((l) => !/^\s*(name|uses|if|id):/.test(l)).join("\n");
     const runsSpecs = steps.some((st) => {
       const run = runOf(st);
+      if (disabled(st) || /--retries\b/.test(run)) return false;
       return /\brun:/.test(run) && /\bharness\b|playwright\s+test/.test(run) && /\bclient-path\b/.test(run) && /\bskew\b/.test(run) && (jobEnv || required(envOf(st, itemIndent + 2)));
     });
-    const checksReport = steps.some((st) => /check-client-gates\.mjs\b[^\n]*--report\b/.test(runOf(st)));
+    const checksReport = steps.some((st) => !disabled(st) && /check-client-gates\.mjs\b[^\n]*--report\b/.test(runOf(st)));
     if (runsSpecs && checksReport) passing.push(job.name);
   }
   return passing;
@@ -136,6 +146,16 @@ export function staticFindings(root) {
       for (const t of tests) if (!new RegExp(`\\btest\\(\\s*(["'\`])${escape(t)}\\1`).test(skew)) out.push(finding(SKEW, `row ${row}: no test "${t}"`));
     }
   }
+  const cfgPath = join(root, CONFIG);
+  const cfg = existsSync(cfgPath) ? uncommented(readFileSync(cfgPath, "utf8")) : null;
+  if (cfg === null) out.push(finding(CONFIG, "missing"));
+  else {
+    const at = cfg.indexOf("projects:");
+    const names = at === -1 ? [] : [...cfg.slice(at).matchAll(/\bname:\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1]);
+    const want = [...REQUIRED_SHELLS].sort().join(", ");
+    if ([...names].sort().join(", ") !== want) out.push(finding(CONFIG, `projects are [${names.join(", ")}], REQUIRED_SHELLS of check-client-gates.mjs [${want}]: change both on purpose`));
+    for (const m of cfg.matchAll(/\bretries:\s*(\d+)/g)) if (Number(m[1]) > 0) out.push(finding(CONFIG, `retries: ${m[1]}; a gate test that passes only on a retry is flaky, not passed`));
+  }
   const dir = join(root, ".github/workflows");
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)) : [];
   if (!files.some((f) => gateJobs(readFileSync(join(dir, f), "utf8")).length > 0))
@@ -159,6 +179,7 @@ export function reportedTests(rep) {
           title: spec.title,
           shell: t.projectName,
           status: last?.status ?? (t.status === "skipped" ? "skipped" : "missing"),
+          outcome: t.status,
           skipped: t.status === "skipped" || results.some((r) => r.status === "skipped"),
           steps: stepsOf(last?.steps),
         });
@@ -177,18 +198,19 @@ export function reportFindings(rep, { steps, shells = REQUIRED_SHELLS, rows = RO
   for (const t of tests) {
     const where = `${t.file} "${t.title}" [${t.shell}]`;
     if (t.skipped) out.push(finding(where, "skipped at run time; the gate job runs every test"));
-    else if (t.status !== "passed") out.push(finding(where, `${t.status}`));
+    else if (t.outcome === "flaky") out.push(finding(where, "flaky: failed, then passed on a retry"));
+    else if (t.status !== "passed" || t.outcome !== "expected") out.push(finding(where, `${t.status} (${t.outcome})`));
   }
   for (const shell of shells) {
     const here = tests.filter((t) => t.shell === shell);
     for (const [row, names] of Object.entries(rows)) {
       for (const name of names) {
-        const t = here.find((x) => x.title === name);
+        const t = here.find((x) => x.title === name && x.file === basename(SKEW));
         if (!t) out.push(finding(`row ${row} "${name}" [${shell}]`, "did not run"));
       }
     }
     for (const [spec, names] of Object.entries(steps)) {
-      const passed = here.filter((t) => t.file === basename(spec) && t.status === "passed" && !t.skipped);
+      const passed = here.filter((t) => t.file === basename(spec) && t.status === "passed" && t.outcome === "expected" && !t.skipped);
       for (const n of names) {
         if (!passed.some((t) => t.steps.some((s) => s.title === n && !s.error))) out.push(finding(`${basename(spec)} step "${n}" [${shell}]`, "did not run and pass"));
       }

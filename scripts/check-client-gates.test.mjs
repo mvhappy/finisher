@@ -33,7 +33,12 @@ const job = ({ env = { FIN_REQUIRE_BROWSER: "1", FIN_REQUIRE_BROWSER_GPU: "1" },
     "",
   ].join("\n");
 
+const CONFIG = "packages/preview/harness/playwright.config.ts";
+const config = ({ shells = REQUIRED_SHELLS, retries = 0 } = {}) =>
+  `export default defineConfig({\n  workers: 1,\n  retries: ${retries},\n  projects: [\n${shells.map((n) => `    { name: "${n}", use: { shell: "${n}" } },`).join("\n")}\n  ],\n});\n`;
+
 const tree = (o = {}) => ({
+  [CONFIG]: o.config ?? config(),
   [CLIENT_PATH]: o.clientPath ?? clientPathSpec(),
   [SKEW]: o.skew ?? skewSpec(),
   [STEPS_FILE]: JSON.stringify({ "specs/client-path.spec.ts": o.steps ?? STEPS }),
@@ -41,7 +46,7 @@ const tree = (o = {}) => ({
 });
 
 /** A Playwright JSON report: the client-path test with its steps and every row, in each shell. */
-function playwrightReport({ shells = REQUIRED_SHELLS, steps = STEPS, rows = ROWS, status = () => "passed" } = {}) {
+function playwrightReport({ shells = REQUIRED_SHELLS, steps = STEPS, rows = ROWS, status = () => "passed", testStatus, rowFile = "skew.spec.ts" } = {}) {
   const spec = (file, title, stepTitles = []) => ({
     title,
     file,
@@ -50,7 +55,7 @@ function playwrightReport({ shells = REQUIRED_SHELLS, steps = STEPS, rows = ROWS
       const s = status(title, projectName);
       return {
         projectName,
-        status: s === "passed" ? "expected" : s === "skipped" ? "skipped" : "unexpected",
+        status: testStatus?.(title, projectName) ?? (s === "passed" ? "expected" : s === "skipped" ? "skipped" : "unexpected"),
         results: [{ status: s, steps: stepTitles.map((t) => ({ title: t, steps: [] })) }],
       };
     }),
@@ -58,7 +63,7 @@ function playwrightReport({ shells = REQUIRED_SHELLS, steps = STEPS, rows = ROWS
   return {
     suites: [
       { title: "client-path.spec.ts", file: "client-path.spec.ts", specs: [], suites: [{ title: "client path", specs: [spec("client-path.spec.ts", "client_path_stage1", steps)], suites: [] }] },
-      { title: "skew.spec.ts", file: "skew.spec.ts", specs: [], suites: [{ title: "skew", specs: rows.map((r) => spec("skew.spec.ts", r)), suites: [] }] },
+      { title: "skew.spec.ts", file: "skew.spec.ts", specs: [], suites: [{ title: "skew", specs: rows.map((r) => spec(rowFile, r)), suites: [] }] },
     ],
   };
 }
@@ -160,4 +165,47 @@ test("the CLI reads a report file and exits non-zero on a finding", () => {
   assert.match(fail.out, /CLIENT_GATES/);
   // Without --report only the static half runs.
   assert.equal(runGate("./check-client-gates.mjs", ["--root", root]).code, 0);
+});
+
+test("flaky_counts_as_failed", () => {
+  const steps = { "specs/client-path.spec.ts": STEPS };
+  // Failed, then passed on a retry: Playwright's "flaky", whose last result is "passed".
+  const flaky = reportFindings(playwrightReport({ testStatus: (t, shell) => (t === "s2_additive_keeps_working" && shell === "electron" ? "flaky" : undefined) }), { steps });
+  assert.deepEqual(flaky.length, 1, String(flaky));
+  assert.match(flaky[0], /s2_additive_keeps_working.*\[electron\].*flaky/);
+  // The static half refuses retries in the config and in the gate job.
+  assert.ok(staticFindings(fixtureRoot(tree({ config: config({ retries: 2 }) }))).some((f) => f.includes(CONFIG) && f.includes("retries")));
+  const retried = staticFindings(fixtureRoot(tree({ workflow: job({ run: "pnpm --filter @finisher/preview harness client-path skew --retries=1" }) })));
+  assert.ok(retried.some((f) => f.includes("no workflow job")), String(retried));
+});
+
+test("disabled_job_fails", () => {
+  const base = job();
+  for (const workflow of [
+    base.replace("    runs-on: ubuntu-24.04", "    if: false\n    runs-on: ubuntu-24.04"),
+    base.replace("    runs-on: ubuntu-24.04", "    if: ${{ false }}\n    runs-on: ubuntu-24.04"),
+    base.replace("    runs-on: ubuntu-24.04", "    continue-on-error: true\n    runs-on: ubuntu-24.04"),
+    base.replace("        run: pnpm --filter", "        continue-on-error: true\n        run: pnpm --filter"),
+    base.replace("        run: pnpm --filter", "        if: false\n        run: pnpm --filter"),
+    base.replace("        run: node scripts/check-client-gates.mjs", "        continue-on-error: true\n        run: node scripts/check-client-gates.mjs"),
+    base.replace("        run: node scripts/check-client-gates.mjs", "        if: false\n        run: node scripts/check-client-gates.mjs"),
+  ]) {
+    const found = staticFindings(fixtureRoot(tree({ workflow })));
+    assert.ok(found.some((f) => f.includes("no workflow job")), `${workflow}\n=> ${found}`);
+  }
+  // A report step that runs whatever happened before it is fine.
+  const always = base.replace("        run: node scripts/check-client-gates.mjs", "        if: ${{ !cancelled() }}\n        run: node scripts/check-client-gates.mjs");
+  assert.deepEqual(staticFindings(fixtureRoot(tree({ workflow: always }))), []);
+});
+
+test("shells_match_the_config", () => {
+  const extra = staticFindings(fixtureRoot(tree({ config: config({ shells: [...REQUIRED_SHELLS, "webkit"] }) })));
+  assert.ok(extra.some((f) => f.includes(CONFIG) && f.includes("webkit")), String(extra));
+  const fewer = staticFindings(fixtureRoot(tree({ config: config({ shells: ["chromium"] }) })));
+  assert.ok(fewer.some((f) => f.includes(CONFIG) && f.includes("electron")), String(fewer));
+});
+
+test("a row is matched by its file too", () => {
+  const r = reportFindings(playwrightReport({ rowFile: "other.spec.ts" }), { steps: { "specs/client-path.spec.ts": STEPS } });
+  assert.equal(r.filter((f) => f.includes("s1_real_previous_client") && f.includes("did not run")).length, REQUIRED_SHELLS.length, String(r));
 });
