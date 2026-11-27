@@ -45,7 +45,11 @@ import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { refreshPolicy } from "./media/refresh-wiring.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
-import { analysisRpcsLive, modelRpcsLive } from "./analysis/wiring.ts";
+import type { AnalysesService } from "./analysis/api.ts";
+import { locateOrt } from "./analysis/ort.ts";
+import type { ReachAsk } from "./analysis/reach.ts";
+import { analysisRunsOf } from "./analysis/run-wiring.ts";
+import { analysisRpcsLive, modelsLive } from "./analysis/wiring.ts";
 import { cataloguedIn, fingerprintReach, liveMatchIn } from "./analysis/reach.ts";
 import { PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
@@ -209,11 +213,18 @@ export const makeHandlerCtx = Effect.gen(function* () {
   /** The chained handlers (`withChain`'s result), set once served: a plugin command commits through them as its invoker. */
   const chained: { current: Record<string, ChainedHandler> } = { current: {} };
   // The `models.*` handlers over the control store, when the server has one (8C Task 13).
-  const models = yield* modelRpcsLive({ serverData: admin.control.serverData, guard, log: (m) => void process.stderr.write(`${m}\n`) });
+  const modelWiring = yield* modelsLive({ serverData: admin.control.serverData, guard, log: (m) => void process.stderr.write(`${m}\n`) });
+  const models = modelWiring.rpcs;
   // The `analysis.*` read handlers over the server's analysis cache (8C Task 17, read half); a
   // cross-project hit only on the server's evidence (`fingerprintReach`, Gitea #684).
   const reachEvidence = { vetted, catalogued: cataloguedIn(library), liveMatch: liveMatchIn(registry) };
-  const analysis = yield* analysisRpcsLive({ guard, reach: (ask) => fingerprintReach(reachEvidence, ask), assets: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => ((s.project as { assets?: Record<string, { fingerprint?: unknown }> } | null)?.assets ?? {})) });
+  const reachOf = (ask: ReachAsk) => fingerprintReach(reachEvidence, ask);
+  // The run half (17-run) where the plugin host runs (`run-wiring.ts`).
+  const runsOf = (analyses: AnalysesService) =>
+    pluginCommands === undefined
+      ? undefined
+      : analysisRunsOf({ analyses, host: pluginCommands.host, engine: jobEngine, pcm: mediaProxy?.pcm, library, media: mediaCache, models: modelWiring.manager, project: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => s.project), reach: reachOf, sessionOf: (p) => agents.store.get(p.id), ort: () => locateOrt(), log: (m) => void process.stderr.write(`${m}\n`) });
+  const analysis = yield* analysisRpcsLive({ guard, reach: reachOf, runsOf, assets: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => ((s.project as { assets?: Record<string, { fingerprint?: unknown }> } | null)?.assets ?? {})) });
   return {
     registry, fonts, diagnostics, connections, handshake, audit, plugins, engine, tickets, everyConnection, credentials, library, jobEngine, agents,
     agentRuntime, reviews, environment, pairing, deviceAccess, remoteListener, mediaCache, capTokens, pluginCommands, svgChecks, templateChecks,
