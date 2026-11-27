@@ -6118,9 +6118,10 @@ export interface ProjectOriginalUnreachable {
 }
 /**
  * `PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by
- * `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP`, `REMOTE_OWNER`, a subtree's `scope`, a
- * seed's `seedBranch` and the code its rebuild failed with as `seedRebuildFailed`); a write
- * across several names the `branches` refused. The server's hash and relink refusals name
+ * `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP` with the ordering rule's remaining
+ * wait as `retryAfterMs`, `REMOTE_OWNER`, a subtree's `scope`, a seed's `seedBranch` and the
+ * code its rebuild failed with as `seedRebuildFailed`); a write across several names the
+ * `branches` refused. The server's hash and relink refusals name
  * the `asset` alone.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -6137,6 +6138,7 @@ export interface ProjectReadOnly {
   line?: number | null;
   projectId?: string | null;
   reason?: string | null;
+  retryAfterMs?: number | null;
   scope?: string | null;
   seedBranch?: string | null;
   seedRebuildFailed?: string | null;
@@ -11422,6 +11424,7 @@ export const ProjectReadOnlySchema = Schema.Struct({
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  retryAfterMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
   seedBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
   seedRebuildFailed: Schema.optionalKey(Schema.NullOr(Schema.String)),

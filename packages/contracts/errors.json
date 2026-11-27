@@ -15658,7 +15658,7 @@
     },
     "ProjectReadOnly": {
       "additionalProperties": false,
-      "description": "`PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by\n`holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP`, `REMOTE_OWNER`, a subtree's `scope`, a\nseed's `seedBranch` and the code its rebuild failed with as `seedRebuildFailed`); a write\nacross several names the `branches` refused. The server's hash and relink refusals name\nthe `asset` alone.",
+      "description": "`PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by\n`holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP` with the ordering rule's remaining\nwait as `retryAfterMs`, `REMOTE_OWNER`, a subtree's `scope`, a seed's `seedBranch` and the\ncode its rebuild failed with as `seedRebuildFailed`); a write across several names the\n`branches` refused. The server's hash and relink refusals name\nthe `asset` alone.",
       "properties": {
         "asset": {
           "type": [
@@ -15722,6 +15722,14 @@
         "reason": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "retryAfterMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },

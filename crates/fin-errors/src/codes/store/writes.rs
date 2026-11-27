@@ -52,9 +52,10 @@ details_type! {
 
 details_type! {
     /// `PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by
-    /// `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP`, `REMOTE_OWNER`, a subtree's `scope`, a
-    /// seed's `seedBranch` and the code its rebuild failed with as `seedRebuildFailed`); a write
-    /// across several names the `branches` refused. The server's hash and relink refusals name
+    /// `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP` with the ordering rule's remaining
+    /// wait as `retryAfterMs`, `REMOTE_OWNER`, a subtree's `scope`, a seed's `seedBranch` and the
+    /// code its rebuild failed with as `seedRebuildFailed`); a write across several names the
+    /// `branches` refused. The server's hash and relink refusals name
     /// the `asset` alone.
     "PROJECT_READ_ONLY" ProjectReadOnly {} ? {
         reason: String,
@@ -66,6 +67,7 @@ details_type! {
         seed_branch: String,
         seed_rebuild_failed: String,
         branches: Vec<String>,
+        retry_after_ms: u64,
         line: u64, job: String, asset: String, fix: String,
     }
 }

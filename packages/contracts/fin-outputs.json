@@ -63086,6 +63086,27 @@
     },
     "project.status": {
       "$defs": {
+        "BeatState": {
+          "description": "This server's beat in the project (`beat` in spec 4 §4.9.3 \"Status\").",
+          "properties": {
+            "ageServerMs": {
+              "description": "Milliseconds since this server's last beat that passed (or the acquisition that started\nits beat), by the lease's clock; `None` while it holds nothing.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "check": {
+              "description": "The last fencing check failed only because `.finisher/` could not be listed (the leases\nstand).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "BranchReadOnly": {
           "description": "Why a branch is read-only by its subtree, or by itself (`branches[].readOnly` in\n`project.status`).",
           "properties": {
@@ -63504,6 +63525,10 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "beat": {
+              "$ref": "#/$defs/BeatState",
+              "description": "This server's beat in the project: its age and the last fencing check's trouble."
+            },
             "branches": {
               "items": {
                 "$ref": "#/$defs/BranchStatus"
@@ -63576,15 +63601,12 @@
                 "null"
               ]
             },
-            "lease": {
-              "$ref": "#/$defs/LeaseState"
-            },
-            "leaseCheck": {
-              "description": "The last fencing check failed only because `.finisher/` could not be listed.",
-              "type": [
-                "string",
-                "null"
-              ]
+            "leases": {
+              "additionalProperties": {
+                "$ref": "#/$defs/LeaseState"
+              },
+              "description": "The branch leases by branch id ([`Store::lease_states`]): `main` always, and every\nother branch this server holds, saw held or stale elsewhere, or lost (spec 4 §4.9.3\n\"Status\").",
+              "type": "object"
             },
             "pending": {
               "description": "Segments neither imported nor set aside yet (beyond a fork, behind a gap).",
@@ -63607,7 +63629,15 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "The project's reason (`NEWER_FORMAT`, `OLD_LAYOUT`, `IMPORT_ERROR`, a fork or a conflict\ncopy scoped to `main`, …); a branch's own, its lease's included, is `branches[].readOnly`."
+            },
+            "relays": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "By branch id: the device each lease held here as a relay is held for (`relayFor`, spec\n4 §4.9.4); absent while no relay is held.",
+              "type": "object"
             },
             "storage": {
               "$ref": "#/$defs/StorageKind"
@@ -63642,7 +63672,8 @@
           "required": [
             "projectId",
             "storage",
-            "lease",
+            "leases",
+            "beat",
             "branches",
             "quarantine",
             "foreign",
@@ -63765,7 +63796,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
+      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: the leases by branch and the beat, the project's read-only reason,\nbranches with their own, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
       "properties": {
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -63797,6 +63828,27 @@
     },
     "project.takeover": {
       "$defs": {
+        "BeatState": {
+          "description": "This server's beat in the project (`beat` in spec 4 §4.9.3 \"Status\").",
+          "properties": {
+            "ageServerMs": {
+              "description": "Milliseconds since this server's last beat that passed (or the acquisition that started\nits beat), by the lease's clock; `None` while it holds nothing.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "check": {
+              "description": "The last fencing check failed only because `.finisher/` could not be listed (the leases\nstand).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "BranchReadOnly": {
           "description": "Why a branch is read-only by its subtree, or by itself (`branches[].readOnly` in\n`project.status`).",
           "properties": {
@@ -64215,6 +64267,10 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "beat": {
+              "$ref": "#/$defs/BeatState",
+              "description": "This server's beat in the project: its age and the last fencing check's trouble."
+            },
             "branches": {
               "items": {
                 "$ref": "#/$defs/BranchStatus"
@@ -64287,15 +64343,12 @@
                 "null"
               ]
             },
-            "lease": {
-              "$ref": "#/$defs/LeaseState"
-            },
-            "leaseCheck": {
-              "description": "The last fencing check failed only because `.finisher/` could not be listed.",
-              "type": [
-                "string",
-                "null"
-              ]
+            "leases": {
+              "additionalProperties": {
+                "$ref": "#/$defs/LeaseState"
+              },
+              "description": "The branch leases by branch id ([`Store::lease_states`]): `main` always, and every\nother branch this server holds, saw held or stale elsewhere, or lost (spec 4 §4.9.3\n\"Status\").",
+              "type": "object"
             },
             "pending": {
               "description": "Segments neither imported nor set aside yet (beyond a fork, behind a gap).",
@@ -64318,7 +64371,15 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "The project's reason (`NEWER_FORMAT`, `OLD_LAYOUT`, `IMPORT_ERROR`, a fork or a conflict\ncopy scoped to `main`, …); a branch's own, its lease's included, is `branches[].readOnly`."
+            },
+            "relays": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "By branch id: the device each lease held here as a relay is held for (`relayFor`, spec\n4 §4.9.4); absent while no relay is held.",
+              "type": "object"
             },
             "storage": {
               "$ref": "#/$defs/StorageKind"
@@ -64353,7 +64414,8 @@
           "required": [
             "projectId",
             "storage",
-            "lease",
+            "leases",
+            "beat",
             "branches",
             "quarantine",
             "foreign",
@@ -64476,7 +64538,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
+      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: the leases by branch and the beat, the project's read-only reason,\nbranches with their own, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
       "properties": {
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -75894,6 +75956,27 @@
     },
     "status": {
       "$defs": {
+        "BeatState": {
+          "description": "This server's beat in the project (`beat` in spec 4 §4.9.3 \"Status\").",
+          "properties": {
+            "ageServerMs": {
+              "description": "Milliseconds since this server's last beat that passed (or the acquisition that started\nits beat), by the lease's clock; `None` while it holds nothing.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "check": {
+              "description": "The last fencing check failed only because `.finisher/` could not be listed (the leases\nstand).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "BranchRef": {
           "properties": {
             "id": {
@@ -76083,6 +76166,28 @@
           },
           "required": [
             "unmeasured"
+          ],
+          "type": "object"
+        },
+        "LeaseRow": {
+          "description": "One branch lease of `fin status` (U2 stage 3, spec 4 §4.9.3 \"Status\"): held here, held or\nstale elsewhere, or lost; `main` first, then by id.",
+          "properties": {
+            "branch": {
+              "description": "The branch id.",
+              "type": "string"
+            },
+            "lease": {
+              "$ref": "#/$defs/LeaseState"
+            },
+            "name": {
+              "description": "The branch as people name it (its id when the branch is not listed).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "branch",
+            "name",
+            "lease"
           ],
           "type": "object"
         },
@@ -76419,7 +76524,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the lease, read-only state,\nlast export, unmerged branches and warnings too; offline (`FIN_OFFLINE_SNAPSHOT`, a dry\nrun): `server: false` and only the snapshot's parts. A list cut to\n[`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.\n`lease`, `readOnly` and the font entries are the server's `project.status` parts as it\nsends them (`ProjectStatusView` in `@finisher/contracts`); `readOnly` is the project's, else\nthe branch's own `branches[].readOnly` (`{reason, scope}`, a fork or conflict copy in its\nsubtree).",
+      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the leases and the beat,\nread-only state, last export, unmerged branches and warnings too; offline\n(`FIN_OFFLINE_SNAPSHOT`, a dry run): `server: false` and only the snapshot's parts. A list\ncut to [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest,\n`<key>Next`. `beat`, `readOnly` and the font entries are the server's `project.status` parts\nas it sends them (`ProjectStatusView` in `@finisher/contracts`); `leases` is its `leases` as\na table ([`LeaseRow`]); `readOnly` is the project's, else the branch's own\n`branches[].readOnly` (`{reason, scope}`: a fork or conflict copy in its subtree, another\ndevice's branch, or its lease's reason).",
       "properties": {
         "assets": {
           "items": {
@@ -76442,6 +76547,17 @@
             "integer",
             "null"
           ]
+        },
+        "beat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BeatState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "branch": {
           "description": "The branch's reference as people name it.",
@@ -76482,16 +76598,15 @@
             "null"
           ]
         },
-        "lease": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/LeaseState"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+        "leaseTable": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/LeaseRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "project": {
           "$ref": "#/$defs/ProjectRef"

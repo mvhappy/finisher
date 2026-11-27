@@ -10,16 +10,16 @@
 //! gate per branch, Task 7), else a differing seed it rests on (#578, the write path's
 //! refusal), reported alike by `read_only_for(b)`, `branches[].readOnly` and the write path.
 //!
-//! *Until Task 12* (the wire change) `status.lease` is `main`'s state and `status.readOnly` the
-//! project's reason, else `main`'s lease reason ([`Store::main_read_only`]), as before; the
-//! per-branch states are [`Store::lease_states`], for Task 12 to publish as `leases` and
-//! `beat`.
+//! *On the wire* (Task 12): `status.leases` and `status.beat` (and `status.relays` while a
+//! relay is held) are [`Store::lease_states`], and `status.readOnly` is the project's reason
+//! alone. [`Store::main_read_only`] (the project's, else `main`'s lease reason) stays for the
+//! work this server does for the project under `main`'s lease, and for fin-node's journal.
 
 use std::collections::BTreeMap;
 
 use fin_core::CoreError;
 use fin_core::branch::MAIN;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::ProjectStatus;
 use crate::Store;
@@ -43,14 +43,14 @@ pub struct LeaseStates {
 }
 
 /// This server's beat in the project (`beat` in spec 4 §4.9.3 "Status").
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BeatState {
     /// Milliseconds since this server's last beat that passed (or the acquisition that started
     /// its beat), by the lease's clock; `None` while it holds nothing.
     pub age_server_ms: Option<i64>,
     /// The last fencing check failed only because `.finisher/` could not be listed (the leases
-    /// stand): `status.leaseCheck`.
+    /// stand).
     pub check: Option<String>,
 }
 
@@ -88,9 +88,10 @@ fn has_reason(state: &LeaseState) -> bool {
 
 impl Store {
     /// The project's reason, else `main`'s lease reason (no `REMOTE_OWNER`: the project's own
-    /// files are no branch's log): what `status.readOnly` shows until the wire change (Task
-    /// 12), and what gates the work this server does for the project under `main`'s lease (a
-    /// project-file write, a compaction run, a restore), as `Store::read_only` did before.
+    /// files are no branch's log): what gates the work this server does for the project under
+    /// `main`'s lease (a project-file write, a compaction run, a restore, the sweep's doubts),
+    /// as `Store::read_only` did before stage 3, and what fin-node's journal records as
+    /// `storage.state`. `status.readOnly` is the project's reason alone (Task 12).
     pub fn main_read_only(&self) -> Option<ReadOnlyReason> {
         self.read_only().or_else(|| self.lease_read_only_of(MAIN))
     }
@@ -195,9 +196,10 @@ impl Store {
     }
 }
 
-/// `status` without what changes on every poll (another holder's age).
+/// `status` without what changes on every poll or beat (another holder's age, the beat's).
 pub(super) fn stable(s: &ProjectStatus) -> ProjectStatus {
     let mut s = s.clone();
-    clear_age(&mut s.lease);
+    s.leases.values_mut().for_each(clear_age);
+    s.beat.age_server_ms = None;
     s
 }
