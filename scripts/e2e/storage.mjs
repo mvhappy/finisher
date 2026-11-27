@@ -81,6 +81,9 @@ export async function run() {
     assertEqual(verified.report.ok, true, "verify ok");
 
     step(5, "a second finisherd follows the same folder");
+    // Leases are taken on demand (U2 stage 3): the restarted first server holds none until it
+    // writes, so it takes `main`'s now (`fin project takeover`, default `main`).
+    assertEqual(fin(dataA, project, ["project", "takeover"]).projectStatus.leases.main?.state, "held", "first server takes main's lease");
     const b = await startServer(dataB);
     servers.push(b);
     fin(dataB, project, ["project", "open", project]);
