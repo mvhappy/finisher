@@ -100,7 +100,7 @@ export function changedLines(listing: MediaRefreshListing | undefined): string[]
   for (const a of assets) {
     const differs = Object.entries(a.differs ?? {}).map(([k, d]) => `${k} ${shown(d.from)} → ${shown(d.to)}`);
     const what = a.refused !== undefined ? `${a.refused.notice}: fin asset refresh ${a.asset} --keep` : a.auto === true ? "refreshes on its own" : `fin asset refresh ${a.asset}`;
-    lines.push(`  ${safe(a.asset)}: ${differs.length === 0 ? "its content" : differs.join(", ")} (${what})`);
+    lines.push(safe(`  ${a.asset}: ${differs.length === 0 ? "its content" : differs.join(", ")} (${what})`));
   }
   return lines;
 }

@@ -199,7 +199,10 @@ describe("automatic refresh (6E Task 27)", () => {
     const fp = (JSON.parse(await probe(next)) as { fingerprint: string }).fingerprint;
     s.control.db.prepare("UPDATE vetted_originals SET declined = ? WHERE asset = ?").run(JSON.stringify([fp]), s.asset);
     copyFileSync(next, s.clip);
-    await listedWith(s, "declined", { fingerprint: fp });
+    // Not refreshed, and not listed again: the person's decision stands (Task 28).
+    expect(await s.consider()).toEqual([{ asset: s.asset, declined: true }]);
+    expect(s.auto.listed(s.pid)).toEqual([]);
+    expect(s.commits).toHaveLength(0);
   }, 60_000);
 
   test("crafted_project_never_refreshes", async () => {

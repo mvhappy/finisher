@@ -48,13 +48,15 @@ export const MediaRefreshAsset = Schema.Struct({
   auto: Schema.optional(Schema.Boolean),
   reasons: Schema.optional(Schema.Array(MediaRefreshReason)),
   /** `asset.update` refuses the file (OD2b): nothing committed, and what a person may do. */
-  refused: Schema.optional(Schema.Struct({ code: Schema.String, reason: Schema.String, details: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), notice: Schema.String, actions: Schema.Array(Schema.String) })),
+  refused: Schema.optional(Schema.Struct({ code: Schema.String, reason: Schema.String, details: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), notice: Schema.String, actions: Schema.Array(Schema.Literals(["keep", "relink"])) })),
   refreshed: Schema.optional(Schema.Struct({ txId: Schema.String, rev: Schema.Number })),
   unchanged: Schema.optional(Schema.Literal(true)),
-  /** `action: keep`: the new fingerprint is declined. */
-  kept: Schema.optional(Schema.Literal(true)),
+  /** `action: keep`: the new fingerprint is declined (`false`: there is no vetted row to keep it on; `reasons` says so). */
+  kept: Schema.optional(Schema.Boolean),
   /** The file changed again during the call: nothing committed for it. */
   changed: Schema.optional(Schema.Literal(true)),
+  /** This asset could not be refreshed or read (the others are answered on their own). */
+  error: Schema.optional(Schema.Struct({ code: Schema.String, message: Schema.String })),
 });
 
 export const MediaRefreshSuccess = Schema.Struct({ assets: Schema.Array(MediaRefreshAsset), dryRun: Schema.optional(Schema.Boolean) });

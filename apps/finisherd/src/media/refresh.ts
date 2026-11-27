@@ -78,6 +78,8 @@ export interface Listed {
 export type Considered =
   | { readonly asset: string; readonly refreshed: { readonly txId: string; readonly fingerprint: string; readonly rev: number } }
   | { readonly asset: string; readonly unchanged: true }
+  /** A person kept the old file: its new file is not offered again (Task 28, OD2b). */
+  | { readonly asset: string; readonly declined: true }
   | { readonly asset: string; readonly listed: ReadonlyArray<RefreshHeld> };
 
 export type Refreshable = "auto" | "confirm" | "no";
@@ -155,9 +157,22 @@ export class AutoRefresh {
     const records = ((snap.project ?? {}) as { assets?: Record<string, AssetRecord> }).assets ?? {};
     const out: string[] = [];
     for (const [asset, record] of Object.entries(records)) {
-      if (typeof record.fingerprint === "string" && !(await this.#fileHolds(projectId, asset, record))) out.push(asset);
+      if (typeof record.fingerprint !== "string" || (await this.#fileHolds(projectId, asset, record))) continue;
+      // A file a person kept the old one over is not offered again (Task 28).
+      if (await this.#declinedNow(projectId, asset, record)) continue;
+      out.push(asset);
     }
     return out;
+  }
+
+  /** Whether the asset's file now is one a person declined (the vetted row's `declined`). */
+  async #declinedNow(projectId: string, asset: string, record: AssetRecord): Promise<boolean> {
+    const declined = this.#deps.vetted.get(projectId, asset)?.declined ?? [];
+    if (declined.length === 0) return false;
+    const file = await Effect.runPromise(Effect.result(assetFile(this.#deps.registry, projectId, asset, record)));
+    if (file._tag === "Failure") return false;
+    for (const d of declined) if (await fileHolds(file.success, d).catch(() => false)) return true;
+    return false;
   }
 
   /** A person refreshed or kept the asset (Task 28): it is no longer listed. */
@@ -306,6 +321,8 @@ export class AutoRefresh {
       return list([held("unreadable", { code: e.code })]);
     }
     const o = ran.success;
+    // Declined by a person: not listed again, the notice is not repeated (Task 28).
+    if ("held" in o && o.held.some((h) => h.reason === "declined")) return { asset, declined: true };
     if ("held" in o) return list(o.held);
     if ("refused" in o) return list([held("refused", { code: o.refused.code, ...((o.refused.details ?? {}) as Record<string, unknown>) })]);
     this.#forget(projectId, branch, asset);

@@ -378,7 +378,7 @@ function resumeCheck(principal: Principal, payload: unknown, deps: AgentHookDeps
 }
 
 /** `SCOPE_DENIED` for a session calling one of `SESSION_REFUSED_RPCS`. */
-function refusedToSessions(tag: string): FinError {
+export function refusedToSessions(tag: string): FinError {
   const fix =
     tag === "project.open" || tag === "project.create"
       ? "An agent session works in the project it was started for, which Finisher opens for it."

@@ -5,7 +5,8 @@
 import type { FinError, Principal } from "@finisher/contracts";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
-import { SESSION_REFUSED_RPCS } from "../src/agent/reach.ts";
+import { refusedToSessions, SESSION_REFUSED_RPCS } from "../src/agent/reach.ts";
+import { rmSync } from "node:fs";
 import { type MediaRefreshAnswer, type MediaRefreshRequest, mediaRefresh } from "../src/media/refresh-rpc.ts";
 import { changedLines } from "../src/console/commands/project.ts";
 import { type S, setup, useRefreshHarness } from "./support/refresh-harness.ts";
@@ -96,7 +97,8 @@ describe("media.refresh (6E Task 28)", () => {
     s.rewrite({ fps: 30 });
     const a = await dry(s);
     expect(a.auto).toBe(false);
-    expect(a.refused).toMatchObject({ code: "ASSET_UPDATE_INVALID", reason: "frameRateChanged", notice: "the frame rate changed 25 → 30", actions: ["relink", "keep"] });
+    // `relink` joins once `item.relink` lands (OD2d).
+    expect(a.refused).toMatchObject({ code: "ASSET_UPDATE_INVALID", reason: "frameRateChanged", notice: "the frame rate changed 25 → 30", actions: ["keep"] });
   }, 60_000);
 
   test("too_short_notice_names_the_clips", async () => {
@@ -128,9 +130,64 @@ describe("media.refresh (6E Task 28)", () => {
     // Kept again: declined once.
     await call(s, { action: "keep", expect: [{ asset: s.asset, fingerprint: to }] });
     expect(s.vetted.get(s.pid, s.asset)!.declined).toEqual([to]);
-    // Never refreshed to on its own.
-    expect(await s.consider()).toEqual([expect.objectContaining({ listed: [{ reason: "declined", details: { fingerprint: to } }] })]);
+    // Never refreshed to on its own, and the notice is not repeated: not listed, not offered.
+    expect(await s.consider()).toEqual([{ asset: s.asset, declined: true }]);
+    expect(s.auto.listed(s.pid)).toEqual([]);
+    expect((await call(s, { asset: undefined, all: true, dryRun: true })).assets).toEqual([]);
     expect(s.commits).toHaveLength(0);
+  }, 60_000);
+
+  test("keep is a decision, not a dry run (review B1)", async () => {
+    const s = await setup();
+    s.rewrite({ seconds: 5 });
+    expect(await fails(s, { action: "keep", dryRun: true })).toMatchObject({ code: "INVALID_REQUEST", details: { field: "action", reason: "dryRun" } });
+    expect(s.vetted.get(s.pid, s.asset)!.declined).toEqual([]);
+  }, 60_000);
+
+  test("an asset with no vetted row has nowhere to keep it: said so", async () => {
+    const s = await setup({ vet: false });
+    s.rewrite({ seconds: 5 });
+    const to = (await dry(s)).to!;
+    const a = await call(s, { action: "keep", expect: [{ asset: s.asset, fingerprint: to }] });
+    expect(a.assets).toEqual([{ asset: s.asset, fingerprint: expect.any(String), to, kept: false, reasons: [{ reason: "noVettedRow" }] }]);
+  }, 60_000);
+
+  test("only a person confirms: a plugin is refused too (review S2)", async () => {
+    const s = await setup();
+    const plugin = { ...PERSON, kind: "plugin", id: "@pub/x", human: false } as unknown as Principal;
+    expect(await fails(s, { dryRun: true }, plugin)).toMatchObject({ code: "SCOPE_DENIED", details: { reason: "notAPerson" } });
+  }, 60_000);
+
+  test("expect: a file that is gone is changed; one that changes during the call is answered changed", async () => {
+    const s = await setup();
+    s.rewrite({ seconds: 5 });
+    const to = (await dry(s)).to!;
+    // Changed after the check and before the probe: nothing committed for it.
+    s.setOnSnapshot((n) => {
+      if (n === 2) s.rewrite({ seconds: 6 });
+    });
+    const a = await call(s, { expect: [{ asset: s.asset, fingerprint: to }] });
+    expect(a.assets).toEqual([expect.objectContaining({ asset: s.asset, changed: true })]);
+    expect(s.commits).toHaveLength(0);
+    s.setOnSnapshot(undefined);
+    rmSync(s.clip);
+    expect(await fails(s, { expect: [{ asset: s.asset, fingerprint: to }] })).toMatchObject({ code: "INVALID_REQUEST", details: { field: "expect", reason: "changed" } });
+  }, 60_000);
+
+  test("one asset that fails is named, not the whole call (review S1)", async () => {
+    const s = await setup();
+    s.rewrite({ seconds: 5 });
+    const to = (await dry(s)).to!;
+    // Gone after the check, before its probe.
+    s.setOnSnapshot((n) => {
+      if (n === 2) rmSync(s.clip);
+    });
+    const a = await call(s, { expect: [{ asset: s.asset, fingerprint: to }] });
+    expect(a.assets).toEqual([{ asset: s.asset, fingerprint: expect.any(String), error: { code: expect.any(String), message: expect.any(String) } }]);
+  }, 60_000);
+
+  test("an agent session's call is refused with the fix to ask a person", () => {
+    expect(refusedToSessions("media.refresh")).toMatchObject({ code: "SCOPE_DENIED", details: { reason: "agentSession" }, fix: "ask a person to run `fin asset refresh <asset>` (or `--all`)" });
   }, 60_000);
 
   test("relink is not built yet (OD2d)", async () => {

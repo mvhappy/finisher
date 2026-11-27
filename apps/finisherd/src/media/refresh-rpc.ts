@@ -20,7 +20,7 @@ import type { FinError, Principal, Probe } from "@finisher/contracts";
 import { Effect } from "effect";
 import { canonicalPath } from "../chain/resolve.ts";
 import type { CallMeta } from "../diagnostics.ts";
-import { finError } from "../errors.ts";
+import { finError, toFinError } from "../errors.ts";
 import { type AutoRefresh, fileHolds } from "./refresh.ts";
 import { type AssetRecord, type RefreshDeps, type RefreshOutcome, refreshOp } from "./refresh-op.ts";
 import { assetFile } from "./roots.ts";
@@ -53,11 +53,12 @@ export interface MediaRefreshAssetAnswer {
   readonly differs?: Record<string, Change>;
   readonly auto?: boolean;
   readonly reasons?: ReadonlyArray<Reason>;
-  readonly refused?: { readonly code: string; readonly reason: string; readonly details?: Record<string, unknown>; readonly notice: string; readonly actions: ReadonlyArray<string> };
+  readonly refused?: { readonly code: string; readonly reason: string; readonly details?: Record<string, unknown>; readonly notice: string; readonly actions: ReadonlyArray<"keep" | "relink"> };
   readonly refreshed?: { readonly txId: string; readonly rev: number };
   readonly unchanged?: true;
-  readonly kept?: true;
+  readonly kept?: boolean;
   readonly changed?: true;
+  readonly error?: { readonly code: string; readonly message: string };
 }
 
 export interface MediaRefreshAnswer {
@@ -65,7 +66,8 @@ export interface MediaRefreshAnswer {
   readonly dryRun?: boolean;
 }
 
-const ACTIONS = ["relink", "keep"] as const;
+/** What a person may do about a refusal: `relink` joins once `item.relink` lands (OD2d). */
+const ACTIONS = ["keep"] as const;
 
 /** What differs between the record and the file probed (the dry run's list). */
 export function differsOf(record: AssetRecord & { readonly duration?: unknown }, probed: Probe): Record<string, Change> {
@@ -111,12 +113,14 @@ function refusedOf(e: FinError): NonNullable<MediaRefreshAssetAnswer["refused"]>
   return { code: e.code, reason, details, notice: refusalNotice(reason, details), actions: ACTIONS };
 }
 
+/** Only a person confirms a file (review S2): an agent session, an MCP client or a plugin is refused. */
 const refusedToAgents = (p: Principal): FinError =>
-  finError("SCOPE_DENIED", "media.refresh is not available to an agent session or an MCP client", { tag: "media.refresh", scopes: [], principal: p.kind, reason: "agentSession" }, "ask a person to run `fin asset refresh <asset>` (or `--all`)");
+  finError("SCOPE_DENIED", "media.refresh is only for a person", { tag: "media.refresh", scopes: [], principal: p.kind, reason: p.kind === "agent" || p.kind === "mcp" ? "agentSession" : "notAPerson" }, "ask a person to run `fin asset refresh <asset>` (or `--all`)");
 
 export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | undefined, meta: CallMeta | undefined, req: MediaRefreshRequest): Effect.Effect<MediaRefreshAnswer, FinError> {
   return Effect.gen(function* () {
-    if (principal !== undefined && (principal.kind === "agent" || principal.kind === "mcp")) return yield* Effect.fail(refusedToAgents(principal));
+    if (principal !== undefined && vettedBy(principal) !== "person") return yield* Effect.fail(refusedToAgents(principal));
+    if (req.action === "keep" && req.dryRun === true) return yield* Effect.fail(finError("INVALID_REQUEST", "keep is a decision, not a dry run", { field: "action", reason: "dryRun" }, "run the dry run without --keep, then keep what it lists"));
     if (req.action === "relink") {
       return yield* Effect.fail(finError("INVALID_REQUEST", "importing the file as a new asset and relinking its clips is not built yet", { field: "action", reason: "notYet" }, "keep the old file (`--keep`), or add the changed file as a new asset with `fin asset add` and use it in the timeline"));
     }
@@ -129,24 +133,28 @@ export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | unde
     const author = req.author ?? (principal === undefined ? "local" : `${principal.kind}:${principal.id}`);
     if (req.dryRun !== true) yield* checkExpect(deps, req.projectId, assets, records, expected);
     if (req.action === "keep") {
-      return { assets: assets.map((asset) => {
-        deps.vetted?.decline(req.projectId, asset, expected.get(asset)!);
-        deps.auto?.forget(req.projectId, branch, asset);
-        return { asset, fingerprint: recordOf(asset).fingerprint, to: expected.get(asset)!, kept: true as const };
-      }) };
+      return {
+        assets: assets.map((asset) => {
+          const to = expected.get(asset)!;
+          // Kept on the vetted row (Task 27 condition 7); an asset with no row has nowhere to keep it.
+          const kept = deps.vetted?.decline(req.projectId, asset, to) === true;
+          if (kept) deps.auto?.forget(req.projectId, branch, asset);
+          return { asset, fingerprint: recordOf(asset).fingerprint, to, kept, ...(kept ? {} : { reasons: [{ reason: "noVettedRow" }] }) };
+        }),
+      };
     }
     const out: MediaRefreshAssetAnswer[] = [];
     for (const asset of assets) {
       const record = recordOf(asset);
       const base = { projectId: req.projectId, branch, asset, fingerprint: record.fingerprint, author, principal, meta };
-      if (req.dryRun === true) {
-        const o: RefreshOutcome = yield* refreshOp(deps, { ...base, dryRun: true });
-        out.push(yield* Effect.promise(() => dryAnswer(deps, req.projectId, branch, asset, record, o)));
-        continue;
-      }
-      const want = expected.get(asset)!;
-      const o: RefreshOutcome = yield* refreshOp(deps, { ...base, accept: async (p) => (p.fingerprint === want ? [] : [{ reason: "changed" }]) });
-      out.push(yield* Effect.promise(() => realAnswer(deps, req.projectId, branch, asset, record, principal, o)));
+      // Each asset is answered on its own (review S1): one that fails is named, the others go on.
+      const want = expected.get(asset);
+      const one: Effect.Effect<MediaRefreshAssetAnswer, FinError> =
+        req.dryRun === true
+          ? Effect.flatMap(refreshOp(deps, { ...base, dryRun: true }), (o) => Effect.tryPromise({ try: () => dryAnswer(deps, req.projectId, branch, asset, record, o), catch: toFinError }))
+          : Effect.flatMap(refreshOp(deps, { ...base, accept: async (p) => (p.fingerprint === want ? [] : [{ reason: "changed" }]) }), (o) => Effect.tryPromise({ try: () => realAnswer(deps, req.projectId, branch, asset, record, principal, o), catch: toFinError }));
+      const r = yield* Effect.result(one);
+      out.push(r._tag === "Success" ? r.success : { asset, fingerprint: record.fingerprint, error: { code: r.failure.code, message: r.failure.message } });
     }
     return req.dryRun === true ? { assets: out, dryRun: true } : { assets: out };
   });
@@ -200,7 +208,7 @@ async function realAnswer(deps: MediaRefreshDeps, projectId: string, branch: str
   // The person confirmed the file the server probed for them: the row moves to it.
   const path = await canonicalPath(o.path).catch(() => undefined);
   const fileId = path === undefined ? undefined : await fileIdOf(path);
-  if (path !== undefined && fileId !== undefined) deps.vetted?.refreshed(projectId, asset, { path, fileId, fingerprint: o.fingerprint, by: vettedBy(principal) ?? "person" });
+  if (path !== undefined && fileId !== undefined) deps.vetted?.refreshed(projectId, asset, { path, fileId, fingerprint: o.fingerprint, by: "person" });
   deps.auto?.forget(projectId, branch, asset);
   return { ...base, to: o.fingerprint, refreshed: { txId: o.txId, rev: o.rev } };
 }
