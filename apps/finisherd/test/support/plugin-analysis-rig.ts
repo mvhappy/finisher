@@ -55,6 +55,8 @@ export interface JobOpts {
   readonly priority?: "interactive" | "normal" | "background";
   /** Rights as given, not computed (a hand-made reach). */
   readonly rights?: JobRights;
+  /** More params (an analyze run's `recipe`, say). */
+  readonly params?: Record<string, unknown>;
 }
 
 export type Answer = { ok: true; value: Record<string, unknown> } | { ok: false; error: { code: string; message: string; details: Record<string, unknown> } };
@@ -71,8 +73,10 @@ export interface AnalysisRig {
   /** The `in/` of a cold job (made). */
   inDir(job: JobView): string;
   call(job: JobView, method: string, params: unknown, workerKey?: string): Promise<Answer>;
-  /** A committed `pcm16m` entry of `samples` for `fingerprint`; its key. */
+  /** A committed `pcm16m` entry of `samples` for `fingerprint` (its source codec as given: another decoder class); its key and decoder class. */
   pcm(fingerprint: string, samples: Float32Array): Promise<string>;
+  /** The decoder class of the last `pcm` entry made (this build's plan for 16 kHz mono). */
+  lastDecoderClass(): string | undefined;
   /** A committed transcript of `fingerprint` (`text` its JSON), serving `projects`; its ref. */
   artifact(fingerprint: string, o?: { text?: string; projects?: string[]; params?: Record<string, unknown>; ort?: string }): Promise<string>;
 }
@@ -140,6 +144,7 @@ export async function analysisRig(o: { manifest?: Record<string, unknown> } = {}
   const roots = sessionRoots(cold.control);
   let ids = 0;
   let outs = 0;
+  let lastDecoder: string | undefined;
   const rig: AnalysisRig = {
     cold,
     world,
@@ -171,7 +176,7 @@ export async function analysisRig(o: { manifest?: Record<string, unknown> } = {}
         rights,
         priority: j.priority ?? "normal",
         ...(project === undefined ? {} : { project }),
-        params: j.branch === undefined ? {} : { branch: j.branch },
+        params: { ...(j.branch === undefined ? {} : { branch: j.branch }), ...j.params },
       } as unknown as JobView;
     },
     inDir(job) {
@@ -194,8 +199,10 @@ export async function analysisRig(o: { manifest?: Record<string, unknown> } = {}
       const e = r.failure as FinError;
       return { ok: false, error: { code: e.code, message: e.message, details: (e.details ?? {}) as Record<string, unknown> } };
     },
+    lastDecoderClass: () => lastDecoder,
     async pcm(fingerprint, samples) {
       const plan = mediaPcmPlan({ fingerprint, recipe: "pcm16m", channels: 1 });
+      lastDecoder = plan.decoderClass;
       const v = mediaVersions();
       const out = join(cold.serverData, "jobs", `pcm-out-${++outs}`, "out");
       const dir = join(out, plan.key);

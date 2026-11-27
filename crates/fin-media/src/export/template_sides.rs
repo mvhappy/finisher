@@ -10,7 +10,8 @@
 //! timeline, else (the bound's `nested`) the group target a nested timeline is drawn into
 //! (`layer_box::target_size(T, root, out)`: **a nested group's own transform does not scale
 //! it**, as the compositor draws it); `g = max(target.w / T.w, target.h / T.h)`
-//! (`layer_box::out_scale`), the raster `raster::ladder_size(intrinsic, fit × S × g, 8192)`,
+//! (`layer_box::out_scale`), the raster `raster::template_raster_size(intrinsic, fit × S × g)`
+//! (the worker's and the browser's, `fin_graphics::lottie::plan::raster_size`),
 //! its class `jobs::template_size_class`. The largest class over a template's items is its
 //! check.
 //!
@@ -31,7 +32,7 @@ use crate::export::fit;
 use crate::info::Size;
 use crate::jobs::{TEMPLATE_CHECK_SIDE, template_size_class};
 use crate::layer_box::{out_scale, target_size};
-use crate::raster::{MAX_RASTER_SIDE, ladder_size};
+use crate::raster::template_raster_size;
 
 /// A graphic item's raster bound in the render facts (see the module docs).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -94,7 +95,7 @@ pub fn template_sides(render: &RenderFacts, template: &FormatTemplate) -> Vec<Te
     for b in &render.templates {
         let target = frame_target(b, root, out);
         let effective = b.scale as f64 / SCALE_UNIT as f64 * out_scale(b.resolution, target);
-        let raster = ladder_size(Size::new(b.width, b.height), effective, MAX_RASTER_SIDE);
+        let raster = template_raster_size(Size::new(b.width, b.height), effective);
         let side = template_size_class(raster);
         let e = by.entry(&b.asset).or_insert_with(|| TemplateSide {
             asset: b.asset.clone(),

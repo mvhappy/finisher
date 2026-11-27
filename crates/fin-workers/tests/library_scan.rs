@@ -140,6 +140,12 @@ fn scan_reports_progress_per_directory() {
     );
 }
 
+/// `e`'s details pass its code's catalogue row, as `FIN_STRICT_ERRORS=1` checks them (#323).
+fn passes_its_row(e: &JobError) {
+    let row = fin_errors::find(&e.code).unwrap_or_else(|| panic!("{} has no row", e.code));
+    (row.check)(&e.details).unwrap_or_else(|why| panic!("{} {}: {why}", e.code, e.details));
+}
+
 #[test]
 fn offline_root_is_library_offline_never_retried() {
     let root = tempfile::tempdir().unwrap();
@@ -152,6 +158,7 @@ fn offline_root_is_library_offline_never_retried() {
     assert_eq!(e.code, "LIBRARY_OFFLINE");
     assert_eq!(e.retry, Retry::Never);
     assert_eq!(e.details["state"]["state"], "unreachable");
+    passes_its_row(e);
     assert!(run.calls("library.batch").is_empty());
 }
 
@@ -171,6 +178,7 @@ fn a_changed_volume_is_offline_with_its_state() {
     let e = run.error();
     assert_eq!(e.code, "LIBRARY_OFFLINE");
     assert_eq!(e.details["state"]["state"], "volumeChanged");
+    passes_its_row(e);
 }
 
 #[test]

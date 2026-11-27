@@ -6,9 +6,18 @@
 
 use crate::info::Size;
 
-/// The largest raster side an SVG or Lottie layer is drawn at (6D Decision 13; the export
-/// preflight's template bound takes the same, 6E Task 19).
-pub const MAX_RASTER_SIDE: u32 = 8192;
+/// The largest raster side a Lottie template is drawn at (6D Decision 13): the one definition
+/// the worker and the browser (`fin_graphics::lottie::plan`, which re-exports it) and the export
+/// preflight's template bound (`export::template_sides`, 6E Task 19) share. (An SVG's is
+/// `fin_graphics::svg::MAX_RASTER_SIDE`.)
+pub const TEMPLATE_MAX_RASTER_SIDE: u32 = 8192;
+
+/// The raster size of a Lottie template of `intrinsic` size drawn at `scale` (its effective
+/// scale in the output, `layer_box::effective_scale`): the [`ladder_size`], at most
+/// [`TEMPLATE_MAX_RASTER_SIDE`] a side. Re-exported as `fin_graphics::lottie::plan::raster_size`.
+pub fn template_raster_size(intrinsic: Size, scale: f64) -> Size {
+    ladder_size(intrinsic, scale, TEMPLATE_MAX_RASTER_SIDE)
+}
 
 /// The ladder's step.
 const STEP: f64 = 1.1;

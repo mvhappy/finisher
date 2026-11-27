@@ -17,6 +17,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { ErrorDetails } from "@finisher/contracts";
 import { checkPrivateDir, lockExclusive, makePrivateDir } from "@finisher/fin-node";
 import { type Clock, type Ids, systemClock, systemIds } from "../agent/clock.ts";
 import { finError } from "../errors.ts";
@@ -73,10 +74,10 @@ function isKey(b: Buffer): boolean {
   return true;
 }
 
-const corrupt = (message: string, details: Record<string, unknown> = {}) =>
+const corrupt = (message: string, details: ErrorDetails["SECRET_CORRUPT"] = {}) =>
   finError("SECRET_CORRUPT", message, details, "remove the entry with `finisherd provider key rm` and set it again");
 
-const unsafe = (message: string, details: Record<string, unknown> = {}) =>
+const unsafe = (message: string, details: ErrorDetails["SECRET_STORE_UNSAFE"]) =>
   finError("SECRET_STORE_UNSAFE", message, details, "make the server-data directory private to the user finisherd runs as (chmod 700, chown)");
 
 export interface StoreOptions {

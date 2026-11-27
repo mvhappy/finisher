@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 use std::process::{ExitStatus, Output};
 
 use fin_core::events::names::DETAIL_KEYS;
+use fin_core::{CoreError, Op, Rational, SCHEMA_VERSION, Tx};
+use fin_store::{MAIN, Store};
 use serde_json::{Value, json};
 use support::finish;
 
@@ -56,9 +58,9 @@ fn finish_refuses_a_missing_field() {
 }
 
 #[test]
-#[should_panic(expected = "CONFLICT")]
+#[should_panic(expected = "INTERNAL")]
 fn finish_refuses_an_untyped_code_whose_details_are_not_an_object() {
-    finish(&["x"], printed(4, error("CONFLICT", json!([1]))));
+    finish(&["x"], printed(6, error("INTERNAL", json!([1]))));
 }
 
 /// A code with no catalogue row is refused (#100, #669): every code `fin` prints has a row, so
@@ -78,7 +80,7 @@ fn finish_takes_declared_details() {
     assert_eq!(run.json["error"]["code"], "LIBRARY_ID_TAKEN");
     finish(
         &["x"],
-        printed(4, error("CONFLICT", json!({ "anything": [1] }))),
+        printed(6, error("INTERNAL", json!({ "anything": [1] }))),
     );
     // A success document holding an `error` field (a job row) is not an error document.
     finish(
@@ -208,4 +210,77 @@ fn detail_keys_cover_the_catalogue() {
         missing.is_empty(),
         "detail keys the journal would scrub to `other` (add them to fin-core's DETAIL_KEYS): {missing:?}"
     );
+}
+
+fn stale_tx(id: &str, base_rev: u64, ops: Value) -> Tx {
+    Tx {
+        tx_id: id.into(),
+        author: "test".into(),
+        branch: MAIN.into(),
+        base_rev,
+        schema_version: SCHEMA_VERSION,
+        args_hash: None,
+        via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
+        ops: serde_json::from_value::<Vec<Op>>(ops).unwrap(),
+    }
+}
+
+fn asset_add(id: &str, path: &str, fp: &str) -> Value {
+    json!({ "op": "asset.add", "id": id, "kind": "media",
+            "location": { "root": { "kind": "project" }, "path": path },
+            "duration": "60", "video": { "width": 1920, "height": 1080, "rate": "30" },
+            "fingerprint": format!("fp2:{}", fp.repeat(64)) })
+}
+
+/// The stale-commit relays (#323 Task 4e review B3; the rule is `fin-errors`
+/// `tests/op_relays.rs`): `asset.remove` sent against an old `baseRev` on an asset a clip still uses: the error at
+/// the base carries `opIndex`, `baseRev` and `txId`, and passes `ASSET_IN_USE`'s row.
+#[test]
+fn a_stale_refusal_passes_its_row() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Store::create(
+        &tmp.path().join("server-data"),
+        &tmp.path().join("Project"),
+        "Demo",
+        Rational::from_int(30),
+        None,
+    )
+    .unwrap();
+    let used = s
+        .commit(stale_tx(
+            "add",
+            s.head(MAIN),
+            json!([asset_add("$a", "media/a.mov", "a"),
+                   { "op": "item.insert", "id": "$c", "kind": "clip", "track": "t1", "at": "0",
+                     "asset": "$a", "sourceIn": "0", "duration": "8", "mode": "ripple" }]),
+        ))
+        .unwrap();
+    let asset = used.bindings["$a"].clone();
+    let base = s.head(MAIN);
+    s.commit(stale_tx(
+        "other",
+        base,
+        json!([asset_add("$b", "media/b.mov", "b")]),
+    ))
+    .unwrap();
+    let e = CoreError::from(
+        s.commit(stale_tx(
+            "remove",
+            base,
+            json!([{ "op": "asset.remove", "id": asset }]),
+        ))
+        .unwrap_err(),
+    );
+    assert_eq!(e.code, "ASSET_IN_USE", "{e:?}");
+    assert_eq!(e.details["opIndex"], 0, "{e:?}");
+    assert_eq!(e.details["baseRev"], base, "{e:?}");
+    assert_eq!(e.details["txId"], "remove", "{e:?}");
+    let row = fin_errors::entries()
+        .find(|r| r.code == "ASSET_IN_USE")
+        .unwrap();
+    assert!(!row.open);
+    (row.check)(&e.details).unwrap_or_else(|why| panic!("{}: {why}", e.details));
 }

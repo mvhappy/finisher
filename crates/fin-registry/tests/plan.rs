@@ -372,10 +372,44 @@ fn bundled_tree_must_match_its_hash() {
     let src = PlanInput::Bundled {
         dir,
         tree_hash: "0".repeat(64),
+        rest_hash: None,
     };
     let e = fx.plan(src, &req).unwrap_err();
     assert_eq!(e.code, "PLUGIN_BUNDLED_MISMATCH");
     assert!(listing(&fx.store.staging_dir()).is_empty());
+}
+
+/// An unverified build's native package (8C Decision 18): the staged copy's platform-free hash
+/// must be the compiled-in one as well, whatever whole hash the folder gave.
+#[test]
+fn bundled_staged_copy_must_match_its_rest_hash() {
+    let fx = Fx::new();
+    let PlanInput::Bundled { dir, tree_hash, .. } =
+        fx.bundled(&content("@finisher/pack", "1.0.0"), &default_files())
+    else {
+        unreachable!()
+    };
+    let req = PlanRequest {
+        id: "@finisher/pack".into(),
+        ..Default::default()
+    };
+    let bad = PlanInput::Bundled {
+        dir: dir.clone(),
+        tree_hash: tree_hash.clone(),
+        rest_hash: Some("0".repeat(64)),
+    };
+    assert_eq!(
+        fx.plan(bad, &req).unwrap_err().code,
+        "PLUGIN_BUNDLED_MISMATCH"
+    );
+    assert!(listing(&fx.store.staging_dir()).is_empty());
+    let rest = fin_registry::package::rest_hash(&dir).unwrap();
+    let good = PlanInput::Bundled {
+        dir,
+        tree_hash,
+        rest_hash: Some(rest),
+    };
+    fx.plan(good, &req).unwrap();
 }
 
 /// The staged copy is re-hashed against the compiled-in hash: a named executable without its
@@ -396,6 +430,7 @@ fn bundled_staged_copy_must_match() {
             PlanInput::Bundled {
                 dir: dir.clone(),
                 tree_hash,
+                rest_hash: None,
             },
             &req,
         )
@@ -407,8 +442,15 @@ fn bundled_staged_copy_must_match() {
     assert!(listing(&fx.store.staging_dir()).is_empty());
     set_exec(&dir.join("bin/tool"));
     let tree_hash = fin_registry::package::tree_hash(&dir).unwrap();
-    fx.plan(PlanInput::Bundled { dir, tree_hash }, &req)
-        .unwrap();
+    fx.plan(
+        PlanInput::Bundled {
+            dir,
+            tree_hash,
+            rest_hash: None,
+        },
+        &req,
+    )
+    .unwrap();
 }
 
 #[test]

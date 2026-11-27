@@ -424,6 +424,7 @@ fn recipe() -> Recipe {
         input: RecipeInput {
             fingerprint: "fp:0123456789abcdef".into(),
             stream: 1,
+            language: None,
             feed: FeedRef {
                 recipe: "pcm16m".into(),
                 recipe_version: 1,

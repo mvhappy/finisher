@@ -41,8 +41,15 @@ pub const PLAN_TTL_MS: u64 = 10 * 60 * 1000;
 pub enum PlanInput {
     /// A registry target the TUF client verified.
     Registry(Box<VerifiedTarget>),
-    /// A bundled plugin's unpacked tree and its compiled-in tree hash (Task 10).
-    Bundled { dir: PathBuf, tree_hash: String },
+    /// A bundled plugin's unpacked tree and its compiled-in tree hash (Task 10). `rest_hash`
+    /// (8C Decision 18): a native package's platform-free hash the staged copy must also have,
+    /// when `tree_hash` was taken from the folder itself (an unverified build), so the copy that
+    /// is staged is one whose every file outside `bin/` was compared with the compiled-in list.
+    Bundled {
+        dir: PathBuf,
+        tree_hash: String,
+        rest_hash: Option<String>,
+    },
 }
 
 /// The caller's side of a plan (`finisherd`, through `fin-node`).
@@ -164,7 +171,11 @@ fn build(
     let pkg = tmp.join("pkg");
     let unpacked = match src {
         PlanInput::Registry(t) => stage::registry(t, tmp, &pkg)?,
-        PlanInput::Bundled { dir, tree_hash } => stage::bundled(dir, tree_hash, tmp, &pkg)?,
+        PlanInput::Bundled {
+            dir,
+            tree_hash,
+            rest_hash,
+        } => stage::bundled(dir, tree_hash, rest_hash.as_deref(), tmp, &pkg)?,
     };
     let files = DirFiles(&pkg);
     let manifest = validate(&unpacked.manifest, &files, ctx).map_err(checks::invalid)?;

@@ -111,23 +111,24 @@ export async function waitFor(what, predicate, timeoutMs, onTimeout = () => "", 
   }
 }
 
-/** The finisherd command line; `entry` replaces `main.ts` (a scenario's own launcher of `serve`). */
-export function serverCommand(serverData, entry) {
+/** The finisherd command line; `entry` replaces `main.ts` (a scenario's own launcher of `serve`), `extra` follows `--server-data`. */
+export function serverCommand(serverData, entry, extra = []) {
   if (process.env.E2E_SERVER_CMD) {
     const [cmd, ...args] = JSON.parse(process.env.E2E_SERVER_CMD).map((a) => a.replaceAll("{serverData}", serverData));
     return [cmd, args];
   }
-  return [process.execPath, [entry ?? join(ROOT, "apps", "finisherd", "src", "main.ts"), "--server-data", serverData]];
+  return [process.execPath, [entry ?? join(ROOT, "apps", "finisherd", "src", "main.ts"), "--server-data", serverData, ...extra]];
 }
 
 /**
  * Starts `finisherd --server-data <dir>` (with `env` added to this process's environment) and
  * waits for its `finisherd.json`. If it never becomes ready, the child is stopped before the
- * error propagates. `entry`: a script run in place of `main.ts` (it takes the same arguments).
+ * error propagates. `entry`: a script run in place of `main.ts` (it takes the same arguments);
+ * `args`: more arguments for it (the preview scenario's `--preview-harness <dir>`).
  */
-export async function startServer(serverData, env = {}, { entry } = {}) {
+export async function startServer(serverData, env = {}, { entry, args: extra } = {}) {
   checkAgentSwitches(serverData); // both agent CLIs explicit: the run never executes a real one
-  const [cmd, args] = serverCommand(serverData, entry);
+  const [cmd, args] = serverCommand(serverData, entry, extra);
   rmSync(join(serverData, "finisherd.json"), { force: true }); // a stale file from an earlier run
   const child = spawn(cmd, args, { cwd: ROOT, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
   live.children.add(child);

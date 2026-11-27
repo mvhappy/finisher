@@ -131,6 +131,25 @@
       "commit": "589bc4120f2097fb1b135e552c2ef39f6581612b"
     },
     "embeddedVsNative": "differs",
-    "embeddedVsNativeNote": "dotlottie-web 0.82.1 embeds thorvg v1.1.3 plus one audio-only commit (ce12cdd); native is v1.1.3. Not equal by commit; the extra commit touches audio volume parsing only, so pixels are expected equal: Task 18 measures T2"
+    "embeddedVsNativeNote": "dotlottie-web 0.82.1 embeds thorvg v1.1.3 plus one audio-only commit (ce12cdd); native is v1.1.3. Not equal by commit; the extra commit touches audio volume parsing only, so pixels are expected equal: Task 18 measures T2",
+    "bundledComponents": [
+      {"name": "dotlottie-web", "version": "0.82.1", "licence": "MIT", "takenUnder": "MIT", "texts": ["### dotlottie-web: MIT"]},
+      {"name": "dotlottie-rs", "version": "e09b1967", "licence": "MIT", "takenUnder": "MIT", "texts": ["### dotlottie-web: dotlottie-rs's MIT"]},
+      {"name": "thorvg", "version": "ce12cdd0", "licence": "MIT AND Zlib AND FTL AND MPL-2.0 AND BSD-3-Clause", "takenUnder": "MIT AND Zlib AND FTL AND MPL-2.0 AND BSD-3-Clause", "texts": ["### thorvg: MIT", "### thorvg: RapidJSON's MIT licence", "### thorvg: LodePNG's Zlib licence", "### thorvg: jpgd's terms", "### thorvg: the FreeType License", "### thorvg: MPL-2.0", "### dotlottie-web: libwebp's BSD-3-Clause"]},
+      {"name": "tinyrlibc", "version": "0.5.1", "licence": "BlueOak-1.0.0 AND BSD-3-Clause", "takenUnder": "BlueOak-1.0.0 AND BSD-3-Clause", "texts": ["### dotlottie-web: tinyrlibc's `LICENCES.md`"]},
+      {"name": "oorandom", "version": "11.1.5", "licence": "MIT", "takenUnder": "MIT", "texts": ["### dotlottie-web: oorandom's MIT"]},
+      {"name": "nostd-printf", "version": "0.1.4", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0 (its printf.c: MIT)", "texts": ["### dotlottie-web: nostd-printf's `printf.c`"]},
+      {"name": "miniz_oxide", "version": "0.8.9", "licence": "MIT OR Zlib OR Apache-2.0", "takenUnder": "Zlib", "texts": ["### dotlottie-web: miniz_oxide's Zlib"]},
+      {"name": "once_cell", "version": "1.21.4", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0"},
+      {"name": "console_error_panic_hook", "version": "0.1.7", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0"},
+      {"name": "wasm-bindgen", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0"},
+      {"name": "js-sys", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0"},
+      {"name": "web-sys", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0"},
+      {"name": "rustc-hash", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0"},
+      {"name": "thiserror", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0"},
+      {"name": "dlmalloc", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0"},
+      {"name": "hashbrown", "licence": "MIT OR Apache-2.0", "takenUnder": "Apache-2.0"}
+    ],
+    "bundledComponentsNote": "Each component the wasm bundles, its licence, the one Finisher takes it under and, when not Apache-2.0 (whose text THIRD_PARTY_NOTICES.md carries once), the headings of its texts (`texts`: each must be in the NOTICES.md shipped beside it, with its text); versions as dotlottie-rs e09b1967's Cargo.toml resolves them at the release (it commits no Cargo.lock). Checked by scripts/check-vendored-notices.mjs (6F Task 17 review B3; nostd-printf's printf.c and thorvg's FTL and MPL-2.0 parts were added there)."
   }
 }

@@ -375,6 +375,7 @@ impl Store {
 }
 
 mod acquire;
+mod floor;
 mod gate;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod hooks;
@@ -385,6 +386,7 @@ mod relay;
 mod tests;
 
 pub(crate) use acquire::{Attempt, Begin, in_id_order};
+pub(crate) use floor::raise_in;
 #[cfg(test)]
 pub(crate) use leases::Pending;
 pub(crate) use leases::{Gate, LeaseCtl};

@@ -268,7 +268,7 @@ export function launchEnv(tmp: string, os: NodeJS.Platform = process.platform, p
  */
 function maxBudgetUsd(s: Session, micros: number, restored: number): string {
   if (!Number.isSafeInteger(micros) || micros <= 0) {
-    throw finError("BUDGET_EXCEEDED", "the session's money budget is used up", { sessionId: s.id, kind: "money", remaining: String(micros) });
+    throw finError("BUDGET_EXCEEDED", "the session's money budget is used up", { sessionId: s.id, kind: "money", remaining: micros });
   }
   return String((micros + (Number.isSafeInteger(restored) && restored > 0 ? restored : 0)) / 1_000_000);
 }

@@ -51,6 +51,7 @@ import { type ChildOpen, Subagents } from "./subagents.ts";
 import { conversationOps, type RollbackResult, type Rollbacks } from "./rollback.ts";
 import { sweepDone, sweepScopeMarkers } from "./scope-marker.ts";
 import { sessionWarnings } from "./warnings.ts";
+import { SessionBindings } from "./session-bindings.ts";
 
 export type { RuntimeDeps } from "./runtime-engine.ts";
 export type { BudgetRaise } from "./runtime-util.ts";
@@ -78,11 +79,15 @@ export class Runtime extends RuntimeEngine {
   readonly #rollbacks: Rollbacks | undefined;
   readonly #contexts = new HookContexts({ session: (id) => this.store.get(id), activeRun: (id) => this.store.activeRun(id), live: (id) => this.lives.get(id), append: (n) => this.append(n), queued: (id, t, p) => this.#limits.hold(id, { text: t }, p), background: (id, what, f) => this.background(id, what, f), log: (m, d) => this.log(m, d) });
   readonly #order = new CommandOrder();
+  /** Each live writer session's binding of its root (U2 stage 3 Task 11, `session-bindings.ts`). */
+  readonly bindings: SessionBindings;
   readonly #conversation = conversationOps({ lives: this.lives, adapter: (h) => this.adapter(h), open: (s) => this.ensureLive(s), close: (id) => this.stopLive(id), append: (n) => this.append(n) });
 
   constructor(deps: Deps) {
     super(deps);
     this.#rollbacks = deps.rollbacks;
+    const bind = deps.registry.bind?.bind(deps.registry);
+    this.bindings = new SessionBindings(bind === undefined ? undefined : { bind });
     deps.hooks?.bind(this.#contexts.port());
     const limits = () => ({ ...DEFAULT_LIMITS, ...deps.limits });
     this.#limits = new LiveLimits({
@@ -255,7 +260,7 @@ export class Runtime extends RuntimeEngine {
       });
       const opened = await exitOf(
         openSession(
-          { creds: this.core.credentials, store: this.store, ops, ids: this.ids },
+          { creds: this.core.credentials, store: this.store, ops, ids: this.ids, bindings: this.bindings },
           {
             projectId: req.projectId,
             harness: plan.harness,
@@ -409,10 +414,13 @@ export class Runtime extends RuntimeEngine {
     if (!(await this.subagents.settled(live.sessionId))) await super.settled(live);
   }
 
-  /** Every transition: then the children and the live limits see it (7B Task 6); an end the review link (Task 11) and the model gateway (#399). */
+  /** Every transition: then the children and the live limits see it (7B Task 6), the root's binding (U2 stage 3 Task 11); an end the review link (Task 11) and the model gateway (#399). */
   protected override async after(sessionId: string, applied: Applied): Promise<void> {
     await super.after(sessionId, applied);
     this.subagents.observe(applied);
+    // An interrupt or an end lets go of the root's binding; any other transition binds it again when none is held.
+    if (applied.session.status === "interrupted" || applied.session.status === "ended") this.bindings.release(sessionId);
+    else void this.bindings.bind(applied.session);
     if (!applied.effects.some((e) => e.kind === "journal" && e.phase === "ended")) return;
     this.core.reviewLink.sessionEnded(applied.session);
     this.deps.hooks?.sessionEnd(applied.session);

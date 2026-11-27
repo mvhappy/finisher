@@ -32,7 +32,7 @@
 // - `fin` and `fin-node` link neither the SDK nor the harness (`fin-plugin-test`).
 // - `fin-wasm` (the browser's engine, 6F Task 1) links `fin-core`, `fin-text`, `fin-media`,
 //   `fin-container`, `fin-compositor`, `fin-audio`, `fin-captions` and `fin-graphics` (features
-//   `image` and `svg` only) and nothing else of the workspace: never `fin-codecs`, `fin-shm`,
+//   `image`, `svg` and Lottie's pure `lottie-plan` only, 6F Task 17) and nothing else of the workspace: never `fin-codecs`, `fin-shm`,
 //   `fin-store`, `fin-node`, `fin-fonts` (its fetcher), `fin-thorvg-sys` or `fin-graphics/lottie`.
 //   fin-wasm's own feature resolution (`cargo tree -p fin-wasm --all-features`, per target, no
 //   workspace unification) shows neither fin-graphics' `lottie` feature nor fin-thorvg-sys, and
@@ -69,7 +69,7 @@ export const RULES = [
   { from: "fin-probe", forbid: SVG_PARSERS, why: "fin-probe only sniffs an SVG: the pre-pass and usvg run in media.svgCheck's worker" },
 ];
 /** Why `fin-wasm` is confined; the crates it may reach (6F Global Constraints). */
-export const WASM_WHY = "fin-wasm runs in the browser: it links fin-core, fin-text, fin-media, fin-container, fin-compositor, fin-audio, fin-captions and fin-graphics (image, svg) only (6F)";
+export const WASM_WHY = "fin-wasm runs in the browser: it links fin-core, fin-text, fin-media, fin-container, fin-compositor, fin-audio, fin-captions and fin-graphics (image, svg, lottie-plan) only (6F)";
 export const WASM_MAY = ["fin-core", "fin-text", "fin-media", "fin-container", "fin-compositor", "fin-audio", "fin-captions", "fin-graphics"];
 /** Members whose closure may hold no other workspace member than the listed ones. */
 export const CONFINED = [
@@ -105,7 +105,7 @@ export const ONLY = [
   // worker converts it (6C Global Constraints).
   { crate: "fin-audio", by: ["fin-workers", "fin-wasm"] },
   // 6D: the layer rasters (images, SVG, Lottie, captions) are made by the worker (and fin-wasm
-  // for `image` and `svg`); thorvg only through fin-graphics.
+  // for `image` and `svg`, and Lottie's pure `lottie-plan`, 6F Task 17); thorvg only through fin-graphics.
   { crate: "fin-graphics", by: ["fin-workers", "fin-wasm"] },
   { crate: "fin-captions", by: ["fin-workers", "fin-wasm"] },
   // Transitive, like fin-svt-sys: fin-workers and fin-wasm reach it through fin-graphics.
