@@ -55,6 +55,29 @@ impl Scanner {
         }
     }
 
+    /// Before this scanner (a full pass's) replaces `current`, the store's cache: the entries
+    /// another pass verified into `current` since this one's walk started from it (an inline
+    /// pass's adopted directories, `adopt_dirs`), absent from its result, are kept. Write-once
+    /// files: an entry is used only for a path a later walk lists, so one kept for a file gone
+    /// since is dropped at the next full walk. An older snapshot never replaces a newer one.
+    pub(crate) fn keep_since(&mut self, current: &Scanner) {
+        let Some(base) = self.walked_from.take() else {
+            return;
+        };
+        if Arc::ptr_eq(&base, &current.cache) {
+            return;
+        }
+        let added: Vec<(PathBuf, Cached)> = current
+            .cache
+            .iter()
+            .filter(|(p, _)| !base.contains_key(*p) && !self.cache.contains_key(*p))
+            .map(|(p, c)| (p.clone(), c.clone()))
+            .collect();
+        if !added.is_empty() {
+            Arc::make_mut(&mut self.cache).extend(added);
+        }
+    }
+
     fn walk_dirs(
         &self,
         w: &mut Walk,
@@ -113,6 +136,18 @@ pub(crate) fn arriving(why: NotArrivedWhy) -> bool {
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static LISTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Scanner {
+    /// Test hook: the paths this scanner's cache holds verified entries for.
+    #[doc(hidden)]
+    pub fn cached_paths_for_test(&self) -> Vec<String> {
+        self.cache
+            .keys()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect()
+    }
 }
 
 /// Test hook: the branch directories [`Scanner::scan_branch_dirs`] listed on this thread since

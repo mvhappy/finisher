@@ -132,6 +132,13 @@ impl Store {
         Some((seed, failed))
     }
 
+    /// Test hook: the paths the store's scanner cache holds verified entries for.
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn scanner_paths_for_test(&self) -> Vec<String> {
+        self.import.scanner.cached_paths_for_test()
+    }
+
     /// Whether this server holds `branch` and the ordering rule does not block it: a
     /// maintenance step (compaction's) may write and delete under its lease (spec 4 §4.9.3).
     pub(crate) fn caught_up(&self, branch: &str) -> bool {

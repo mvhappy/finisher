@@ -831,3 +831,59 @@ fn a_lease_lost_at_the_phases_fence_is_acquired_again_in_the_phase_not_under_the
     );
     assert_eq!(s.head(&side), base);
 }
+
+#[test]
+fn a_full_pass_applied_after_an_inline_pass_keeps_what_the_inline_pass_verified() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+    let side = branch(&mut a, "b0", "side");
+    e.flush(&mut a);
+    a.release_for_test(&side);
+    a.release_for_test(MAIN);
+    let mut b = e.open("b");
+    e.take_branch(&mut b, MAIN);
+    let shared = Shared(Arc::new(Mutex::new(a)));
+    // A tick of `a` stops between its scan and its apply (its cache snapshot is older).
+    let hooks = shared.lock().tick_hooks();
+    hooks.hang(fin_store::TickPoint::ImportRead);
+    let ticker = {
+        let mut shared = shared.clone();
+        let now = e.clock.now();
+        thread::spawn(move || {
+            shared.lock().poll_now_for_test();
+            Store::tick_phased(&mut shared, now, TickOptions::default()).map(|_| ())
+        })
+    };
+    hooks.wait_hung();
+    // Meanwhile `b` exports a segment of `main`, and a write of `a` to `side` runs its inline
+    // pass over `side`'s chain (`main` included): it verifies that segment.
+    let base = b.head(MAIN);
+    b.commit(tx("bm", MAIN, base, vec![asset("/m/bm.mov")]))
+        .unwrap();
+    e.flush(&mut b);
+    let new: Vec<String> = std::fs::read_dir(e.dir.join(".finisher/segments").join(MAIN))
+        .unwrap()
+        .map(|f| f.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    let _ = phased_commit(&shared, "w1", &side, vec![asset("/m/w1.mov")]);
+    let cached = |s: &Store| {
+        let keys = s.scanner_paths_for_test();
+        new.iter()
+            .filter(|n| keys.iter().any(|k| k.ends_with(n.as_str())))
+            .count()
+    };
+    let before = cached(&shared.lock());
+    assert_eq!(
+        before,
+        new.len(),
+        "the inline pass verified every segment of main"
+    );
+    hooks.release();
+    within(10, move || ticker.join().unwrap()).unwrap();
+    assert_eq!(
+        cached(&shared.lock()),
+        before,
+        "the full pass's older snapshot replaced nothing the inline pass verified"
+    );
+}

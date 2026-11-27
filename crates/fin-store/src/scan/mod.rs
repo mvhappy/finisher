@@ -207,6 +207,9 @@ pub struct Scanner {
     /// What the last [`Scanner::scan_branch_dirs`] found: its directories and their entries,
     /// for the cache that owns them (`dirs::settle_dirs`, `dirs::adopt_dirs`).
     dirs_found: Option<(Vec<PathBuf>, HashMap<PathBuf, Cached>)>,
+    /// The cache the last full walk started from: what another pass added to the store's cache
+    /// since is kept when this one replaces it (`dirs::keep_since`).
+    walked_from: Option<Arc<HashMap<PathBuf, Cached>>>,
     /// Raised: the scan stops before its next segment or snapshot file (`Interrupted`; an
     /// in-session seed rebuild's cancel, `crate::rebuild::live`).
     pub(crate) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -336,6 +339,7 @@ impl Scanner {
         file::lease_files(&mut w, folder)?;
         // A link swapped in while the files were read: nothing read through it is used.
         folder.validate(&listed)?;
+        self.walked_from = Some(w.old);
         self.cache = Arc::new(w.new);
         Ok(w.out)
     }
