@@ -1,0 +1,11 @@
+{
+  "hashes": {
+    "adjustment-fold": "109acdb48ee41c2c90829b9ed84d4a441579ca46d753964a6d465334d33a84d1",
+    "feathered-ellipse": "cf94267fd347517b425feed81073b01b2a760aaf051cc8ac72f603f8db89da6e",
+    "matte-fold": "2be3a2432bc8c91e1a4852410ac13c72ff07438b2c6a58609c13b95fc0787166",
+    "nested-twice": "2832a3b2fc793647db964bf448b06b912b50f2fcdd5ea10c512ead2776878f0d",
+    "rotated-rounded-rect": "0daca6c4a2cd1011fce30189d7958c7921d001ab197b6921f320ae76ddde8147",
+    "track-luma-rotated": "2edb7cfebc24640280a7a9f5fc7ad6265c143412ca06dc40dbc161bab7ae49be"
+  },
+  "renderVersion": 5
+}

@@ -139,6 +139,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) out: Size,
     /// The levels below the innermost open group (6D Decision 11): an explicit stack.
     pub(crate) parents: Vec<Parent>,
+    /// The frame's track matte composites (arch D47), kept until the frame ends.
+    pub(crate) mattes: Vec<(crate::MatteKey, wgpu::Texture)>,
 }
 
 /// What a group keeps of its parent's level while it is open (`group/gpu.rs`).

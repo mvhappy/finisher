@@ -52,7 +52,7 @@ fn mul(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
 }
 
 /// `(sin, cos)` of `degrees`, exact at multiples of 90°.
-fn sin_cos(degrees: f64) -> (f64, f64) {
+pub(crate) fn sin_cos(degrees: f64) -> (f64, f64) {
     let quarter = degrees / 90.0;
     if quarter == quarter.floor() {
         return match (quarter as i64).rem_euclid(4) {

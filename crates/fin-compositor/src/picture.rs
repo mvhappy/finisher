@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use fin_core::eval::{ItemKind, Layer, MaskPlan};
+use fin_core::eval::{ItemKind, Layer, MaskLayerPlan, MaskPlan, MaskSourcePlan};
 use fin_core::{BlendMode, Resolution};
 use fin_media::{Rotation, Size, display_size};
 use serde_json::{Value, json};
@@ -151,6 +151,33 @@ pub trait PictureProvider {
         Err(not_yet())
     }
 
+    /// The matte of `layer`'s mask list entry `entry` (a `matte` source, at its matte time; arch
+    /// D47), as [`matte`](Self::matte) gives the legacy mask's. The default asks
+    /// [`matte`](Self::matte) for the same asset and time, the entry's id added to its issue's
+    /// details as `mask`.
+    fn mask_matte(
+        &mut self,
+        layer: &Layer,
+        entry: &MaskLayerPlan,
+    ) -> Result<Arc<MattePicture>, LayerIssue> {
+        let MaskSourcePlan::Matte { matte, time } = &entry.source else {
+            return Err(not_yet());
+        };
+        let plan = MaskPlan {
+            matte: matte.clone(),
+            feather: entry.feather,
+            choke: entry.choke,
+            invert: entry.invert,
+            time: *time,
+        };
+        self.matte(layer, &plan).map_err(|mut e| {
+            if e.details.is_object() {
+                e.details["mask"] = json!(entry.id);
+            }
+            e
+        })
+    }
+
     /// The parsed `.cube` table of the `lut` asset `asset` (6D Decision 7; `LUT_INVALID`). No
     /// stage reads one before `lut` renders: `LAYER_UNAVAILABLE {reason: notYet}`.
     fn lut(&mut self, _asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
@@ -182,10 +209,15 @@ pub trait PictureProvider {
 /// Whether caption layer `l` may take word quads ([`PictureProvider::quad`]): drawn one over
 /// another, the picture and its quads must composite as one picture would, which holds for
 /// `normal` blending at full opacity without effects or a mask (source-over is associative on
-/// premultiplied colour); under any other blend, opacity, effect or mask the quads would each
-/// be blended, faded or processed apart, so the provider draws scaled words into the picture.
+/// premultiplied colour); under any other blend, opacity, effect or mask (a mask list's
+/// included, arch D47) the quads would each be blended, faded or processed apart, so the
+/// provider draws scaled words into the picture.
 pub fn caption_quads(l: &Layer) -> bool {
-    l.blend == BlendMode::Normal && l.opacity >= 1.0 && l.effects.is_empty() && l.mask.is_none()
+    l.blend == BlendMode::Normal
+        && l.opacity >= 1.0
+        && l.effects.is_empty()
+        && l.mask.is_none()
+        && l.masks.is_empty()
 }
 
 /// `LAYER_UNAVAILABLE {reason: notYet}`: a kind this build does not draw yet.

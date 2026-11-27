@@ -26,6 +26,7 @@ use crate::blend;
 use crate::device::{Gpu, map_error};
 pub(crate) use crate::gpu_pass::{ACC, OUT, bind, bind_from, pass, too_large, uniform, view};
 use crate::gpu_pass::{Frame, clear};
+use crate::group::Group;
 use crate::ingest;
 use crate::layer;
 use crate::memory;
@@ -286,6 +287,7 @@ impl Compositor {
             resolution: plan.resolution,
             out,
             parents: Vec::new(),
+            mattes: Vec::new(),
         };
         let colour = match start {
             Start::OpaqueBlack => wgpu::Color::BLACK,
@@ -304,6 +306,14 @@ impl Compositor {
             }
             Draw::Push(g) => self.push(&mut f, g),
             Draw::Pop(l, g, chain, onto) => self.pop(&mut f, l, g, chain, onto),
+            Draw::MatteOpen => {
+                let g = Group::matte(f.resolution, f.out);
+                self.push(&mut f, &g)
+            }
+            Draw::MatteClose(key) => {
+                self.matte_close(&mut f, key);
+                Ok(())
+            }
         })?;
         debug_assert!(f.parents.is_empty(), "every group closed");
         let target = self.pool.acquire(

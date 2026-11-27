@@ -37,6 +37,8 @@
 pub mod blur;
 pub mod colour_adjust;
 pub mod lut;
+pub(crate) mod mask_combine;
+pub(crate) mod mask_shape;
 pub mod matte;
 pub mod pass;
 #[cfg(feature = "testing")]
@@ -46,7 +48,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use fin_core::eval::{EffectPlan, Layer, PlanValue};
+use fin_core::eval::{EffectPlan, Layer, MaskSourcePlan, PlanValue};
 use fin_media::{Rotation, Size};
 
 pub use lut::Lut3d;
@@ -54,6 +56,7 @@ pub use matte::{MattePicture, choke_radius};
 pub use pass::{PassFormat, PassInput, PassOp, PassSize, StageInput, StagePass, level_size};
 
 use crate::f16::f16_round;
+use crate::matte_track::MatteKey;
 use crate::picture::{PictureProvider, not_yet};
 use crate::source::LayerIssue;
 
@@ -94,6 +97,9 @@ pub enum StageKind {
     Lut,
     Blur,
     Matte,
+    /// The mask list (arch D47, [`mask_combine`]): its entries' coverage passes, each folded
+    /// into one value, then the fold applied.
+    MaskList,
 }
 
 /// One stage of a layer's chain.
@@ -135,7 +141,23 @@ pub struct StageContext {
     /// normalised `[x, y, width, height]`), so the matte stage maps the matte onto the display
     /// box and not the part; `None`: the picture is the whole box.
     pub part: Option<[f64; 4]>,
+    /// Where the picture lands (arch D47: a shape mask's box, a track matte's frame position):
+    /// `None` in frame space (an adjustment layer's) and where no stage needs it.
+    pub frame: Option<FrameMap>,
 }
+
+/// A layer's placement as its mask list reads it: the first two rows of its frame matrix
+/// (coded-normalised picture coordinates to timeline px, [`crate::placement::Placement`]) and
+/// timeline px to its accumulation's px.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameMap {
+    pub matrix: [f64; 6],
+    pub out: [f64; 2],
+}
+
+/// What the walk made of a track matte a mask list reads: its composite's key and what of it
+/// was left out (the issues of its layers, each naming its source), or why it was not made.
+pub type TrackMatte = Result<(MatteKey, Vec<LayerIssue>), LayerIssue>;
 
 /// The effect kinds whose `asset` param names a `lut` asset the provider is asked for.
 const LUT_KINDS: &[&str] = &[
@@ -152,6 +174,10 @@ pub struct Resources {
     pub luts: BTreeMap<String, Result<Arc<Lut3d>, LayerIssue>>,
     /// `None` without a mask.
     pub matte: Option<Result<Arc<MattePicture>, LayerIssue>>,
+    /// The mask list's mattes by entry id (arch D47).
+    pub entries: BTreeMap<String, Result<Arc<MattePicture>, LayerIssue>>,
+    /// The track mattes its mask list reads, by track (the walk fills them, [`TrackMatte`]).
+    pub tracks: BTreeMap<String, TrackMatte>,
 }
 
 impl Resources {
@@ -175,7 +201,41 @@ impl Resources {
             .mask
             .as_ref()
             .map(|m| src.matte(l, m).and_then(matte_checked));
-        Resources { luts, matte }
+        let mut entries = BTreeMap::new();
+        if l.masks.len() <= mask_combine::MAX_MASKS {
+            for e in &l.masks {
+                if let MaskSourcePlan::Matte { .. } = e.source {
+                    let got = src.mask_matte(l, e).and_then(matte_checked);
+                    entries.insert(e.id.clone(), got);
+                }
+            }
+        }
+        Resources {
+            luts,
+            matte,
+            entries,
+            tracks: BTreeMap::new(),
+        }
+    }
+
+    /// The matte of mask list entry `id` (`LAYER_UNAVAILABLE {reason: notYet}` when none was
+    /// fetched).
+    pub fn entry_matte(&self, id: &str) -> Result<Arc<MattePicture>, LayerIssue> {
+        self.entries
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| Err(not_yet()))
+    }
+
+    /// The track matte of `track` (`LAYER_UNAVAILABLE {reason: noSource, track}` when the walk
+    /// made none).
+    pub fn track(&self, track: &str) -> TrackMatte {
+        self.tracks.get(track).cloned().unwrap_or_else(|| {
+            Err(LayerIssue {
+                code: "LAYER_UNAVAILABLE".into(),
+                details: serde_json::json!({ "reason": "noSource", "track": track }),
+            })
+        })
     }
 
     /// The table of the `lut` asset `asset` (`LUT_INVALID {reason: missing}` when no effect
@@ -257,8 +317,20 @@ fn matte_checked(m: Arc<MattePicture>) -> Result<Arc<MattePicture>, LayerIssue> 
 /// The part of a layer a chain issue is about.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
-    Effect { id: String, kind: String },
-    Mask { matte: String },
+    Effect {
+        id: String,
+        kind: String,
+    },
+    Mask {
+        matte: String,
+    },
+    /// An entry of the mask list (with a source kind this build does not know, its name).
+    MaskEntry {
+        id: String,
+        kind: Option<String>,
+    },
+    /// The whole mask list (`MEDIA_LIMIT {limit: masks}`).
+    MaskList,
 }
 
 /// A stage the chain could not build, and why (`LAYER_UNAVAILABLE {reason: notYet}`,
@@ -304,15 +376,22 @@ impl StageChain {
         res: &Resources,
     ) -> (StageChain, Vec<ChainIssue>) {
         let (mut chain, mut issues) = StageChain::effects(l, context, res);
+        let at = StageContext {
+            input_level: if chain.is_empty() {
+                context.input_level
+            } else {
+                chain.level_delta()
+            },
+            ..context
+        };
+        if let Some(list) = mask_combine::list(l, &mut issues) {
+            // The legacy mask is the list's first coverage (Task 6 point 3).
+            let (stage, more) = mask_combine::build(l, list, &at, res, mask_combine::Space::Layer);
+            chain.stages.extend(stage);
+            issues.extend(more);
+            return (chain, issues);
+        }
         if let Some(m) = &l.mask {
-            let at = StageContext {
-                input_level: if chain.is_empty() {
-                    context.input_level
-                } else {
-                    chain.level_delta()
-                },
-                ..context
-            };
             match matte::build(l, m, &at, res) {
                 Ok(s) => chain.stages.push(s),
                 Err(issue) => issues.push(ChainIssue {
