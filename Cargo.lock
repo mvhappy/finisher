@@ -1276,11 +1276,14 @@ dependencies = [
  "fin-compositor",
  "fin-core",
  "fin-media",
+ "js-sys",
  "libm",
  "png",
  "pollster",
  "serde",
  "serde_json",
+ "wasm-bindgen",
+ "web-sys",
  "wgpu",
 ]
 
@@ -1839,6 +1842,7 @@ dependencies = [
  "fin-compositor",
  "fin-container",
  "fin-core",
+ "fin-errors",
  "fin-fonts",
  "fin-graphics",
  "fin-media",
