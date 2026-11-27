@@ -307,18 +307,22 @@ impl Store {
                 .map(|(b, l)| (b.clone(), LeaseState::from(l.clone())))
                 .collect::<Vec<_>>()
         };
-        if !failed.is_empty() {
-            let Some(gone) = access.with(|s| lost(s, &failed)) else {
-                return Ok(None);
-            };
-            if !gone.is_empty() {
-                let Some((again, f)) = Self::phase_once(access, targets)? else {
-                    return Ok(None);
-                };
-                phase = again.after(phase);
-                failed = f;
-            }
+        if failed.is_empty() {
+            return Ok(Some(phase));
         }
+        let Some(gone) = access.with(|s| lost(s, &failed)) else {
+            return Ok(None);
+        };
+        // Only still-held leases failed (could not tell): nothing to acquire again, and a
+        // second look would find nothing new; the transaction's own fence checks them.
+        if gone.is_empty() {
+            return Ok(Some(phase));
+        }
+        let Some((again, f)) = Self::phase_once(access, targets)? else {
+            return Ok(None);
+        };
+        phase = again.after(phase);
+        failed = f;
         if !failed.is_empty() {
             let Some(gone) = access.with(|s| lost(s, &failed)) else {
                 return Ok(None);
