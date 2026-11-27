@@ -1,0 +1,104 @@
+# Test and build speed for lanes — Implementation Plan
+
+*Written 2026-11-27 (CET) by Lane F against integration `sp4c-edit-breadth` at `3f5749649`. Goal
+(owner-approved 2026-11-27): cut the time lanes spend on tests and builds, measured, without
+weakening, skipping or making flaky any test. Ownership split with L4: L4 owns
+`scripts/land-check.sh`, `scripts/land-plan.mjs`, `scripts/check-golden-schema.mjs` and the land
+check's own speed-up; this plan owns general cargo, vitest and gates speed. Changes to vitest's
+global setups, `apps/finisherd/test/support/fresh-bins.ts`, `packages/fin-node/test/build.ts`,
+Cargo profiles or `scripts/gates.mjs` are announced to L4 first, with numbers.*
+
+**Rules.** Every tool is MIT, Apache or BSD licensed, development-only and never shipped. A change
+to shared config (`.cargo/config.toml`, Cargo profiles, workspace test settings, dotfiles,
+per-machine setup) goes to the owner with the measured gain and trade-off before it becomes the
+default; repo-local opt-in scripts and test-file speedups that keep coverage do not. Each win is
+benchmarked before and after on the same machine, and the numbers go in its commit.
+
+## Measurements (2026-11-27)
+
+Agent time on tests and builds, last 24 h, from Claude transcripts
+(`scripts/dev/measure-agent-test-time.mjs`; wall time, inflated by load; Codex sessions and child
+threads outside `~/.claude*/projects` are not counted):
+
+| Machine | test/build h of active h | Top three |
+|---|---|---|
+| pc-worker-ubuntu | 25.5 of 72 | gates 3.6 h, addon build 3.4 h, `cargo test -p fin` 3.1 h |
+| worker1 | 11.2 of 30 | addon build 3.3 h (avg 20 min), gates 2.2 h, clippy 0.9 h |
+| olhapi-t3code | 14.0 of 35 | typecheck 3.9 h (avg 5 min), gates 2.0 h, addon build 1.4 h |
+| worker2 | 3.9 of 22 | clippy 1.1 h, gates 1.0 h (land-check runs undercounted) |
+| Mac (M4) | 20.6 of 51 | `cargo test -p fin-store` 10.9 h (271 runs), gates 1.5 h, addon 1.3 h |
+
+Benchmarks on pc-worker-ubuntu (12 cores, load 6–23 from other lanes):
+
+- **sccache gives ~0 Rust hits across target dirs.** A crate with a build script gets
+  `OUT_DIR=<target dir>` in its cache key, so a new `CARGO_TARGET_DIR` misses it and everything
+  downstream. Isolated server: same dir 29/29 hits (48 s → 8 s); new dir 8 misses, no gain.
+  `SCCACHE_BASEDIRS` does not apply to Rust. C/C++ hits fine (80 %).
+- **A shared cargo build-dir is not viable:** stable cargo locks the whole build dir per build
+  (`-Z fine-grain-locking` is nightly), so concurrent lanes would queue.
+- **Reusing a warm target dir from another worktree works:** `cargo test -p fin --no-run` 107 s
+  cold vs 61 s into a dir another worktree had built (all third-party crates reused, 14 workspace
+  crates rebuilt); switching back rebuilt 3.
+- **`cargo test -p fin` run phase is serial:** 65 test binaries, sum 289 s ≈ wall 291 s (first
+  run), later 139–169 s. **cargo-nextest: 78–106 s** for the same 937 tests, same result.
+- **Addon:** cold production `build` 350 s; `build:test` after it 192 s; unchanged 4 s. Each
+  variant is three release cargo calls (fin-node via napi, fin-workers, fin-sandbox-exec) with
+  different features. L4 (worker2): three variants per vitest setup, 8 min after a core change.
+- **Gates:** cold 573 s (cargo 358 s, node 214 s; top: clippy `fin-library` 122 s,
+  check-generated-types 77 s, check-registry 55 s, wasm builds 30–51 s); warm 74 s, of which
+  check-typecheck 23 s, check-error-ledger 12 s, check-rust-fmt 9 s, the rest ≤ 3 s each.
+- **Already in place:** `debug = "line-tables-only"` (dev), Rust ≥ 1.90 links with rust-lld by
+  default on x86_64 Linux, store tests on tmpfs on Linux.
+
+### Task 1: nextest as the opt-in Rust test runner
+
+Add `.config/nextest.toml` (default profile; slow-test reporting; no retries, so a flake still
+fails) and document `cargo nextest run -p <crate>` beside `cargo test`. Check every crate's suite
+under nextest (process-per-test) against `cargo test`: same tests run, same results; fix any test
+that relied on sharing a process with another. Doctests still need `cargo test --doc` (nextest
+does not run them): say so. Ask the owner to install cargo-nextest fleet-wide (dotfiles mise) and
+then tell L4 the command. Done: per-crate before/after table on one machine.
+
+### Task 2: the fin-node addon after a Rust change
+
+Measure the realistic case (edit fin-core, then a vitest file) and the three-variant cost. Try, one
+at a time: building the test variant's three binaries in one cargo call where features allow; a
+release profile for the test addon with `incremental = true` (and `codegen-units` raised); skipping
+a variant a run does not load. Profile changes go to the owner and L4 first. Done: before/after for
+"edit fin-core, run one vitest file".
+
+### Task 3: gates in parallel
+
+Run the independent read-only node checks concurrently (bounded by cores), keep cargo steps
+serial (they share the cargo lock), keep output grouped per step and the summary identical. Verify
+each check writes nothing (or only to its own temp dir) before it joins the parallel set. Tell L4
+first. Done: warm and cold gates before/after.
+
+### Task 4: typecheck in parallel
+
+`scripts/check-typecheck.mjs` runs `tsc --noEmit` per package config serially. Run them
+concurrently, bounded by cores, same diagnostics. Done: before/after on olhapi-t3code's worst case
+and here.
+
+### Task 5: keep target dirs warm across a lane's tasks
+
+Propose to the owner: one target dir per lane (not per task), reused by the lane's worktrees one
+at a time, never two at once (AGENTS.md's stale-binary rule). Measured: 107 s → 61 s for
+`cargo test -p fin --no-run`, more for release and wasm. Needs lanes.md / AGENTS.md wording.
+
+### Task 6: store tests on a RAM disk on macOS
+
+The Linux runner (`scripts/tmpfs-test-runner.sh`) puts test temp dirs on tmpfs; macOS has none, and
+`cargo test -p fin-store` took 10.9 h on the Mac in a day. Add an opt-in macOS path (a RAM disk the
+runner script finds, never created without asking) and measure on the Mac (through lane a or e).
+
+### Task 7: incremental builds for the edit-test loop
+
+The dotfiles turn incremental off everywhere (disk). Measure `cargo test -p fin --no-run` after a
+one-line edit in `crates/fin` with and without `CARGO_INCREMENTAL=1`, and the disk cost; bring the
+owner the trade-off (e.g. incremental for workspace crates only, or per-lane opt-in).
+
+### Task 8: measurement coverage
+
+Extend `scripts/dev/measure-agent-test-time.mjs` to Codex session logs and T3 child threads, so
+fleet numbers include delegated runs, and re-measure the fleet after Tasks 1–7 land.
