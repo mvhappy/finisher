@@ -3,7 +3,7 @@
  * Lottie layers with dotlottie-web (its software renderer, thorvg in wasm) from what `fin-wasm`
  * computes (`slots.ts`). Started only as
  * `new Worker(new URL("./lottie/worker.js", import.meta.url), {type: "module"})` and only while
- * `lottie/client.json` says `enabled` (Decision 21: off until Task 18's T2 measurement passes).
+ * `lottie/client.json` says `enabled` (Decision 21: on since Task 18's T2 measurement passed).
  *
  * Messages (host → worker): `{init: true, module?}` first (the main build compiled by the host,
  * as the raster worker takes it), answered `{ready: true}`; then `{id, template: {key, bytes?},
