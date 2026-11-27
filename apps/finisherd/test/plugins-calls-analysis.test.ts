@@ -485,7 +485,15 @@ describe("job.submit", () => {
     expect(await r.call(child, "analysis.find", { fingerprint: FP9, kind: "transcript" })).toEqual({ ok: true, value: {} });
     // Its own submits re-use only that input.
     expect(codeOf(await submit(r, child, r.cold.run(writes(), { fingerprint: FP9, n: 81 })))).toBe("ARTIFACT_NOT_FOUND");
-    expect(codeOf(await submit(r, child, r.cold.run(writes(), { n: 82 })))).toBe("ok");
+    const g = await submit(r, child, r.cold.run({ sleepMs: 2000, ...writes() }, { n: 82 }));
+    if (!g.ok) throw new Error(JSON.stringify(g.error));
+    // The grandchild inherits the same input, and only it.
+    const grandchild = await Effect.runPromise(r.cold.engine.get(g.value.job as string));
+    r.inDir(grandchild);
+    expect(codeOf(await r.call(grandchild, "media.pcm", { fingerprint: "fp1", ...PCM }))).toBe("ok");
+    expect(codeOf(await r.call(grandchild, "media.pcm", { fingerprint: FP9, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    r.cold.host.calls.release(grandchild.id);
+    await r.cold.wait(grandchild.id);
     // Dropped at release (and so after a restart): a miss, fail closed.
     r.cold.host.calls.release(child.id);
     expect(codeOf(await r.call(child, "media.pcm", { fingerprint: "fp1", ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
