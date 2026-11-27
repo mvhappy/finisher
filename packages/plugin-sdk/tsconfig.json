@@ -7,5 +7,5 @@
     "types": ["node"],
     "paths": { "@finisher/plugin-sdk": ["./src/index.ts"], "@finisher/core-types": ["../core-types/src/index.ts"] }
   },
-  "include": ["src", "test", "../../examples/plugins/ts-tools/src"]
+  "include": ["src", "test", "../../examples/plugins/ts-tools/src", "../../crates/fin-plugin-test/tests/fixtures/ts-echo/src"]
 }

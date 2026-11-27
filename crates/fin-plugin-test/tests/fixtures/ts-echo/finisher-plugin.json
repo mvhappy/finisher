@@ -1,0 +1,63 @@
+{
+  "manifestVersion": 1,
+  "id": "@example/ts-echo",
+  "version": "0.1.0",
+  "kind": "code",
+  "hostApi": "^1.6",
+  "requires": [
+    "kind:analyzers"
+  ],
+  "license": "MIT",
+  "publisher": {
+    "name": "Finisher tests"
+  },
+  "platforms": [
+    "darwin-arm64",
+    "linux-x64",
+    "linux-arm64",
+    "win32-x64"
+  ],
+  "runtime": {
+    "type": "node",
+    "main": "dist/plugin.mjs",
+    "node": ">=24.22"
+  },
+  "permissions": [
+    {
+      "perm": "media:read"
+    }
+  ],
+  "contributes": {
+    "analyzers": [
+      {
+        "id": "echo",
+        "version": "0.1.0",
+        "artifact": "transcript",
+        "kv": 1,
+        "inputs": {
+          "type": "audio",
+          "rate": 16000,
+          "channels": 1
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "appliesTo": {
+          "languages": [
+            "en"
+          ],
+          "media": [
+            "audio",
+            "video"
+          ]
+        },
+        "resources": {
+          "memoryMiB": 64,
+          "threads": 1
+        }
+      }
+    ]
+  }
+}
