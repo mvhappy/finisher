@@ -16,8 +16,9 @@
 //   9. fc §2.4 gate 1, the fork: the bundled tree copied with its id rewritten to `@e2e/speech`
 //      (and, while FIN_TEST_SPEECH_LANGUAGES widens only the bundled analyzer, the same languages
 //      stated in its manifest), `fin-plugin pack`ed, published to a throwaway local registry,
-//      installed through a plan (`thirdPartyCode`), enabled; its analyzer profile run as the
-//      bundled one's (both `ANALYZER_NOT_RUN`: the harness has no model store); c1's transcript by
+//      installed through a plan (`thirdPartyCode`), enabled; its analyzer profile answers
+//      `ANALYZER_NOT_RUN` (the harness has no model store; fin-plugin refuses the bundled tree's
+//      reserved publisher, a §2.3 row, so only the fork's can be run); c1's transcript by
 //      `--analyzer @e2e/speech:speech` and the fork's library-stage transcript each equal the
 //      bundled one within A1; no model is fetched again;
 //  10. the journal: `analysis.run` and `model.fetch` (`cached`) entries, the fork's analyzer
@@ -55,7 +56,7 @@ const PLATFORM = platformOf();
 const ANALYZE = join(TARGET_DIR, "release", WIN ? "fin-analyze.exe" : "fin-analyze");
 
 // Builds fin-analyze (the bundled package's executable); the scenario seeds the real models.
-export const SCENARIO = { order: 75, builds: [["cargo", ["build", "--release", "-p", "fin-analyze"]]], deadlineFactor: 8 };
+export const SCENARIO = { order: 75, builds: [["cargo", ["build", "--release", "-p", "fin-analyze"]]], deadlineFactor: 4 };
 
 /** `fin` without the shared runner's 60 s cap: `fin transcript` waits up to its own 90 s bound. */
 function finLong(sd, cwd, args, timeoutMs = 240_000) {
@@ -128,8 +129,11 @@ async function stageDone(sd, cwd, lib, path, stage, ms = 600_000) {
   return waitFor(
     `${stage} on ${path}`,
     () => {
-      const file = fin(sd, cwd, ["library", "show", lib, path]).file;
-      const row = file.stages.find((s) => s.stage === stage);
+      const r = finRaw(sd, cwd, ["library", "show", lib, path]);
+      if (codeOf(r) === "FILE_NOT_FOUND") return undefined; // the first scan has not listed it yet
+      if (r.status !== 0) throw new Error(`fin library show ${lib} ${path}: ${r.text}`);
+      const file = r.json.file;
+      const row = r.json.stages.find((s) => s.stage === stage);
       if (row && ["failed", "skipped"].includes(row.state)) throw new Error(`${stage} ${row.state} on ${path}: ${row.code}`);
       return row?.state === "done" ? { file, row } : undefined;
     },
@@ -139,23 +143,18 @@ async function stageDone(sd, cwd, lib, path, stage, ms = 600_000) {
   );
 }
 
-/** The analyzer profile's findings for package `dir`, its id replaced by `<id>`. */
-function profileFindings(dir, id) {
-  const r = spawnSyncJson(FIN_PLUGIN, ["test", dir, "--profile", "analyzer"]);
-  const findings = r.json?.error?.details?.findings ?? r.json?.findings ?? [];
-  return { status: r.status, findings: JSON.parse(JSON.stringify(findings).split(id).join("<id>")) };
-}
-
-function spawnSyncJson(cmd, args) {
-  const r = finRawOf(cmd, args);
+/** `fin-plugin test <dir> --profile analyzer`: its exit status and JSON answer. */
+function analyzerProfile(dir) {
+  const r = spawnSync(FIN_PLUGIN, ["test", dir, "--profile", "analyzer"], { cwd: ROOT, encoding: "utf8", timeout: 120_000 });
+  // A pass prints its report on stdout, a failure its error on stderr.
+  const text = (r.status === 0 ? r.stdout : r.stderr).trim();
   let json;
   try {
-    json = JSON.parse(r.stdout.trim());
+    json = JSON.parse(text);
   } catch {}
-  return { status: r.status, json, text: r.stdout };
+  log(`fin-plugin test ${dir} --profile analyzer (exit ${r.status}) → ${text.slice(0, 160)}`);
+  return { status: r.status, json };
 }
-
-const finRawOf = (cmd, args) => spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", timeout: 120_000 });
 
 /** Why the scenario cannot run here, or undefined. */
 function blocker() {
@@ -239,7 +238,7 @@ export async function run() {
     need(shown.madeWith.asr === "parakeet-tdt-0.6b-v2" && shown.madeWith.aligner === "wav2vec2-base-960h", `madeWith ${JSON.stringify(shown.madeWith)}`);
     const t1 = transcriptOf(sd, film, shown.artifact);
     const recall = wordRecall(reference(CLIP), t1);
-    need(recall >= 0.9, `c1's words recall ${recall} of its reference text`);
+    need(recall >= 0.9, `c1's words recall ${recall} of its reference text: ${t1.words.map((w) => w.text).join(" ")}`);
     need(t1.words.every((w) => w.timing === "aligned"), "a word of c1 is not aligned");
 
     step(3, "fin caption import --from-transcript c1");
@@ -270,7 +269,8 @@ export async function run() {
     const libRun = await analysed(sd, film, ["analysis", "run", "--asset", a2], SPEECH);
     assertEqual([libRun.cached, libRun.fingerprint, await analyzeJobs()], [true, done.file.fp, jobsBefore], "the library file's transcript, made by its stage, served with no new job");
     const t2 = transcriptOf(sd, film, libRun.artifact);
-    need(wordRecall(reference(LIB_CLIP), t2) >= 0.9, "the library file's words");
+    const libRecall = wordRecall(reference(LIB_CLIP), t2);
+    need(libRecall >= 0.9, `the library file's words recall ${libRecall} of its reference text: ${t2.words.map((w) => w.text).join(" ")}`);
 
     step(7, "fin analysis marks");
     const marks = f(["analysis", "marks", shown.artifact, "--set", "words", "--from-ms", "0", "--to-ms", "60000"]);
@@ -300,9 +300,13 @@ export async function run() {
     const installed = await asPerson("plugin.install", { planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } });
     assertEqual([installed.installed.kind, installed.installed.enabled], ["code", false], "the fork installed switched off");
     assertEqual((await asPerson("plugin.enable", { id: FORK })).installed.state, "active", "the fork enabled");
-    const [pb, pf] = [profileFindings(join(bundled, "speech"), SPEECH), profileFindings(fork, FORK)];
-    assertEqual(pf, pb, "the fork's analyzer profile answers as the bundled one's");
-    need(pb.findings.some((x) => x.code === "ANALYZER_NOT_RUN"), `the analyzer profile: ${JSON.stringify(pb)}`);
+    // The analyzer profile: the fork's analyzer is not run (it declares models; the harness has
+    // no model store), so this scenario is its effective conformance; the bundled tree itself is
+    // refused by fin-plugin as a reserved publisher's (a §2.3 row, not a capability).
+    const pf = analyzerProfile(fork);
+    assertEqual([pf.status, pf.json?.code, pf.json?.details?.findings?.map((x) => [x.code, x.command])], [3, "PLUGIN_TEST_FAILED", [["ANALYZER_NOT_RUN", "speech"]]], "the fork's analyzer profile");
+    const pb = analyzerProfile(join(bundled, "speech"));
+    assertEqual(pb.json?.details?.problems?.map((x) => x.details?.reason), ["reservedPublisher"], "fin-plugin refuses the bundled tree's reserved publisher");
     const forkRun = await analysed(sd, film, ["analysis", "run", "--clip", c1, "--analyzer", `${FORK}:speech`], FORK);
     assertEqual([forkRun.analyzer, forkRun.cached], [`${FORK}:speech`, false], "the fork's own run");
     need(forkRun.artifact !== shown.artifact, "the fork's transcript is not the bundled artifact");

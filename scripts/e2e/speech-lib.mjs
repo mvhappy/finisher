@@ -120,7 +120,7 @@ export function seedModels(store, to, lock, { allowCopy = true } = {}) {
       try {
         linkSync(from, at);
       } catch (e) {
-        if (e.code !== "EXDEV" || !allowCopy) throw new Error(`cannot link ${m.id}/${f.name} into the server's store: ${e.message}`);
+        if (e.code !== "EXDEV" || !allowCopy) throw new Error(`cannot link ${m.id}/${f.name} into the server's store (put TMPDIR on the filesystem of ${store}): ${e.message}`);
         copyFileSync(from, at);
         how = "copied";
       }
@@ -161,7 +161,8 @@ export function unseedModels(to, lock) {
   }
 }
 
-const wordsOf = (text) => text.toLowerCase().split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}']/gu, "")).filter((w) => w !== "");
+// A hyphenated compound is its words, as LibriSpeech writes them ("love-making": LOVE MAKING).
+const wordsOf = (text) => text.toLowerCase().replace(/[-‐‑]/g, " ").split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}']/gu, "")).filter((w) => w !== "");
 
 /** The share of `reference`'s words (a LibriSpeech line) found in `transcript`'s, in order
  * (the longest common subsequence over the reference's length). */

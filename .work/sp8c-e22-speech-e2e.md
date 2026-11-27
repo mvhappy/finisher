@@ -4,14 +4,16 @@
 8C Task 22 (#801): the e2e `speech` scenario with the fork check, and `.github/workflows/speech-models.yml` (plan 8C, Task 22).
 
 ## Status
-- `scripts/e2e/speech-lib.mjs` (+ test, passing), `speech-models.mjs`, `speech.mjs`, the workflow: written, not yet run end to end.
-- Judge rulings (one Fable judge): to record in Task 22's As-built note.
+- Built; plan box ticked, As-built note with the judge's rulings written.
+- Review (one Opus reviewer): pending.
 
 ## Next step
-- Run `node scripts/e2e.mjs speech` with FIN_MODELS_DIR on a local merge of `sp8c-d18-stages` (Task 18 not on integration yet; ruling Q7: land after it).
+- Review, fix findings; land once Task 18 (#817, `sp8c-d18-stages`) is on integration, then rerun `node scripts/e2e.mjs speech`.
 
 ## Blockers/questions
-- Task 18 (#817) must land on integration before this lands.
+- Task 18 (#817) must land on integration before this lands (judge ruling Q7).
+- The workflow needs the repository variable `FIN_ORT_BACKUP` on GitHub (#791); it has not run yet.
 
 ## Last verification
-- `node --test scripts/e2e/speech-lib.test.mjs`: 6/6.
+- `FIN_REQUIRE_MODELS=1 TMPDIR=<store's disk> node scripts/e2e.mjs speech` on a local merge of sp8c-d18-stages: ok in 84 s.
+- `node --test scripts/e2e/*.test.mjs scripts/e2e.test.mjs` 118/118; `pnpm regen` no diff; `node scripts/gates.mjs` 59/59.

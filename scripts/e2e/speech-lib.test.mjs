@@ -165,4 +165,5 @@ test("word_recall_is_the_reference_in_order", () => {
   assert.equal(wordRecall("HE HOPED THERE WOULD BE STEW", t), 1);
   assert.equal(wordRecall("HE HOPED THERE WOULD BE STEW FOR DINNER", t), 0.75);
   assert.equal(wordRecall("STEW BE WOULD", t), 1 / 3);
+  assert.equal(wordRecall("LOVE MAKING", transcript([word("love-making", 0, 1)])), 1, "a hyphenated compound is its words");
 });
