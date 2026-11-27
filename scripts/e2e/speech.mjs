@@ -34,7 +34,7 @@ import { filesUnder, leaks } from "./diagnostics-lib.mjs";
 import { makeRegistry } from "./plugins-lib.mjs";
 import { TEST_NATIVE_DIR, testHooksFinNode } from "./fixture.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
-import { compareTranscripts, forkTree, needlesOf, seedModels, speechReadiness, unseedModels, wordRecall } from "./speech-lib.mjs";
+import { compareTranscripts, forkTree, lockStore, needlesOf, seedModels, speechReadiness, testLanguages, wordRecall } from "./speech-lib.mjs";
 import { LOCK } from "./speech-models.mjs";
 import { assemble, platformOf } from "../bundle-native-plugins.mjs";
 import { fetchFixtures, readLists } from "../speech-fixtures.mjs";
@@ -56,7 +56,7 @@ const PLATFORM = platformOf();
 const ANALYZE = join(TARGET_DIR, "release", WIN ? "fin-analyze.exe" : "fin-analyze");
 
 // Builds fin-analyze (the bundled package's executable); the scenario seeds the real models.
-export const SCENARIO = { order: 75, builds: [["cargo", ["build", "--release", "-p", "fin-analyze"]]], deadlineFactor: 4 };
+export const SCENARIO = { order: 80, builds: process.env.FIN_MODELS_DIR ? [["cargo", ["build", "--release", "-p", "fin-analyze"]]] : [], deadlineFactor: 4 };
 
 /** `fin` without the shared runner's 60 s cap: `fin transcript` waits up to its own 90 s bound. */
 function finLong(sd, cwd, args, timeoutMs = 240_000) {
@@ -86,7 +86,7 @@ const codeOf = (r) => r.json?.error?.code;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Polls `fin models ls` until every model `plugin` names is `ready`; throws on `failed`. */
-async function modelsReady(sd, cwd, plugin, ms = 600_000) {
+async function modelsReady(sd, cwd, plugin, ms = 300_000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const models = fin(sd, cwd, ["models", "ls"]).models.filter((m) => m.plugins.includes(plugin));
@@ -100,7 +100,7 @@ async function modelsReady(sd, cwd, plugin, ms = 600_000) {
 
 /** `fin <args>` that starts or waits for an analysis, asked again while the models are made
  * ready (MODELS_FETCHING) or fin's own bound runs out (WAIT_TIMEOUT); answers its JSON. */
-async function analysed(sd, cwd, args, plugin, { ms = 900_000, fetching } = {}) {
+async function analysed(sd, cwd, args, plugin, { ms = 480_000, fetching } = {}) {
   const deadline = Date.now() + ms;
   for (;;) {
     const r = await finLong(sd, cwd, args);
@@ -125,7 +125,7 @@ function transcriptOf(sd, cwd, ref) {
 }
 
 /** The library file's row of `stage` once it is `done`; throws when it is failed or skipped. */
-async function stageDone(sd, cwd, lib, path, stage, ms = 600_000) {
+async function stageDone(sd, cwd, lib, path, stage, ms = 300_000) {
   return waitFor(
     `${stage} on ${path}`,
     () => {
@@ -179,7 +179,9 @@ export async function run() {
     log(`SKIP speech: the plugin profile is unavailable on this host (needs ${profile.need})`);
     return;
   }
-  const languages = (process.env.FIN_TEST_SPEECH_LANGUAGES ?? "en").split(",").map((t) => t.trim());
+  // The hook's languages: `en` unless set (until Task 25 records a pass, the bundled analyzer
+  // offers none); set empty, the run uses no hook and the fork states no language of its own.
+  const hookLanguages = testLanguages(process.env.FIN_TEST_SPEECH_LANGUAGES);
   const lists = readLists(ROOT);
   const cacheDir = process.env.FIN_SPEECH_FIXTURES || join(ROOT, ".cache", "speech-fixtures");
   let clips;
@@ -192,8 +194,10 @@ export async function run() {
   }
   const reference = (id) => lists.fixtures.fixtures.find((f) => f.id === id).text;
   const started = Date.now();
-  const saved = Object.fromEntries(SWITCHES.map((k) => [k, process.env[k]]));
+  const saved = Object.fromEntries([...SWITCHES, "FIN_TEST_SPEECH_LANGUAGES"].map((k) => [k, process.env[k]]));
   for (const k of SWITCHES) delete process.env[k];
+  if (hookLanguages === undefined) delete process.env.FIN_TEST_SPEECH_LANGUAGES;
+  else process.env.FIN_TEST_SPEECH_LANGUAGES = hookLanguages.join(",");
   const tmp = scenarioTmp("finisher-e2e-speech-");
   live.tmp = tmp;
   const sd = join(tmp, "s");
@@ -203,16 +207,17 @@ export async function run() {
   for (const d of [work, voices]) mkdirSync(d, { recursive: true });
   mkdirSync(sd, { recursive: true, mode: 0o700 });
   let server;
-  let lock;
+  let release;
   try {
     step(0, "the bundled packages assembled with fin-analyze; the model store seeded");
     const bundled = join(work, "bundled");
     assemble({ bundled: join(ROOT, "resources", "plugins", "bundled"), out: bundled, exec: ANALYZE, platform: PLATFORM });
-    lock = JSON.parse(readFileSync(LOCK, "utf8"));
+    const lock = JSON.parse(readFileSync(LOCK, "utf8"));
+    release = lockStore(process.env.FIN_MODELS_DIR);
     const seeded = seedModels(process.env.FIN_MODELS_DIR, join(sd, "plugins", "models"), lock, { allowCopy: !REQUIRE });
     log(`models ${seeded} from FIN_MODELS_DIR`);
     writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false } }))}\n`);
-    server = await startServer(sd, { FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_BUNDLED_PLUGINS_DIR: bundled, FIN_TEST_SPEECH_LANGUAGES: languages.join(",") });
+    server = await startServer(sd, { FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_BUNDLED_PLUGINS_DIR: bundled });
     const asPerson = (tag, payload) => consoleCall(server, tag, payload);
     const console_ = (tag, payload) => socketCall(server, tag, payload, "console");
     const row = async (id) => (await console_("plugin.list", {})).plugins.find((p) => p.id === id);
@@ -257,7 +262,8 @@ export async function run() {
 
     step(5, "fin caption resync");
     const resynced = f(["caption", "resync", ...caps]);
-    need(["noop", "committed"].includes(resynced.kind) && resynced.resolved.captions.length === caps.length, `caption resync: ${JSON.stringify(resynced).slice(0, 300)}`);
+    // The captions cite c1's transcript, which is still the newest of its file: each resyncs as a noop.
+    assertEqual([resynced.kind, resynced.resolved.captions.map((c) => [c.item, c.outcome, c.artifact])], ["noop", caps.map((c) => [c, "noop", shown.artifact])], "caption resync");
 
     step(6, "the library stage transcribes a library file; a project asset of it reads that transcript");
     copyFileSync(clips.get(LIB_CLIP), join(voices, "line.flac"));
@@ -266,6 +272,7 @@ export async function run() {
     copyFileSync(join(voices, "line.flac"), join(film, "line.flac"));
     const a2 = f(["asset", "add", "line.flac"]).bindings.$asset;
     const jobsBefore = await analyzeJobs();
+    need(jobsBefore > 0, "no plugin.analyze job listed: the no-new-job checks would hold vacuously");
     const libRun = await analysed(sd, film, ["analysis", "run", "--asset", a2], SPEECH);
     assertEqual([libRun.cached, libRun.fingerprint, await analyzeJobs()], [true, done.file.fp, jobsBefore], "the library file's transcript, made by its stage, served with no new job");
     const t2 = transcriptOf(sd, film, libRun.artifact);
@@ -288,7 +295,7 @@ export async function run() {
 
     step(9, `gate 1: the fork ${FORK} from a throwaway registry, the same transcripts within A1`);
     const fork = join(work, "fork");
-    const forked = forkTree(join(bundled, "speech"), fork, { from: SPEECH, to: FORK, languages });
+    const forked = forkTree(join(bundled, "speech"), fork, { from: SPEECH, to: FORK, languages: hookLanguages });
     log(`fork rewrote ${forked.changed.join(", ")}`);
     const regDir = join(work, "registry");
     const reg = makeRegistry(work, "speech", regDir, ["e2e"]);
@@ -322,21 +329,22 @@ export async function run() {
     const runs = entries.filter((e) => e.kind === "analysis.run");
     const fetches = entries.filter((e) => e.kind === "model.fetch");
     need(runs.length >= 4, `analysis.run entries: ${runs.length}`);
-    assertEqual(fetches.map((e) => e.payload.outcome).sort(), ["cached", "cached", "cached", "cached"], "one cached model.fetch per model, none again for the fork");
+    assertEqual(fetches.map((e) => e.payload.outcome), lock.models.map(() => "cached"), "one cached model.fetch per model, none again for the fork");
     const named = runs.filter((e) => JSON.stringify(e.payload.analyzer).includes("finisher/speech/speech"));
     const keyed = runs.filter((e) => JSON.stringify(e.payload.analyzer).includes("hash"));
     need(named.length >= 2 && keyed.length >= 2 && named.length + keyed.length === runs.length, `analysis.run analyzers: ${JSON.stringify(runs.map((e) => e.payload.analyzer))}`);
     const hosts = [...new Set(lock.models.flatMap((m) => m.files.map((x) => new URL(x.url).host)))];
     const needles = [...needlesOf([t1, t2]), QUOTE, "voice.flac", "line.flac", "1089-134686", "121-121726", FORK, "e2e/speech", ...hosts, tmp, sd, work];
+    need(existsSync(join(sd, "events")) && filesUnder(join(sd, "events")).length > 0, "the journal wrote no file: the grep would pass vacuously");
     const found = leaks(filesUnder(join(sd, "events")), needles);
     need(found.length === 0, `free text in the journal: ${JSON.stringify(found.slice(0, 3))}`);
     need(!needles.some((n) => JSON.stringify(entries).includes(n)), "free text in the stored entries");
     log(`speech: ok in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
     if (server) await stopServer(server);
-    if (lock) unseedModels(join(sd, "plugins", "models"), lock);
-    for (const k of SWITCHES) if (saved[k] === undefined) delete process.env[k];
-    else process.env[k] = saved[k];
-    removeTmp(tmp);
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+    removeTmp(tmp); // unlinks the server's links to the store's inodes, under the store's lock
+    release?.();
   }
 }

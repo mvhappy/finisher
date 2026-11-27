@@ -7,10 +7,10 @@
 //
 //   node scripts/e2e/speech-models.mjs --store <dir> [--verify]
 //
-// The store lives outside the checkout (about 6.5 GB); CI caches it by the lock's hash
+// The store lives outside the checkout (about 6.4 GB, 6.0 GiB); CI caches it by the lock's hash
 // (`.github/workflows/speech-models.yml`).
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchPinned, verifyFile } from "../archive.mjs";
 
@@ -41,7 +41,11 @@ export async function fillStore(store, { lock = JSON.parse(readFileSync(LOCK, "u
     const dest = join(dir, f.name);
     const label = `${f.model}/${f.name}`;
     if (existsSync(dest)) {
-      if (verify) await verifyFile(dest, f.sha256, label);
+      if (verify) {
+        // A completed store's folders are 0555: a mismatched file could not be removed.
+        chmodSync(dir, 0o755);
+        await verifyFile(dest, f.sha256, label);
+      }
       continue;
     }
     mkdirSync(dir, { recursive: true });
@@ -53,7 +57,7 @@ export async function fillStore(store, { lock = JSON.parse(readFileSync(LOCK, "u
   for (const d of new Set(lockFiles(lock).map((f) => f.dir))) chmodSync(join(store, d), 0o555);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const at = args.indexOf("--store");
   if (at < 0 || !args[at + 1]) {

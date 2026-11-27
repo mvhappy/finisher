@@ -1,7 +1,7 @@
 // Helpers of the "speech" e2e scenario (8C Task 22): when it can run, the model store seeded
 // into the server's, the A1 comparison of two transcripts, the fork of the bundled package under
 // another id (fc §2.4 gate 1) and the journal grep's needles.
-import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 /** The plan's A1 tolerance for word times across runs and machines (identical text). */
@@ -84,7 +84,7 @@ export function forkTree(src, dest, { from, to, languages }) {
       for (const [x, y] of spellings) t = t.split(x).join(y);
       if (rel === MANIFEST) {
         const m = JSON.parse(t);
-        if (m.id !== to) throw new Error(`${MANIFEST}: id ${show(m.id)} is not ${from}`);
+        if (m.id !== to) throw new Error(`${MANIFEST}: the id is not ${from}`);
         if (languages !== undefined) {
           for (const a of m.contributes?.analyzers ?? []) a.appliesTo = { ...a.appliesTo, languages: [...languages] };
           t = `${JSON.stringify(m, null, 2)}\n`;
@@ -105,10 +105,12 @@ export function forkTree(src, dest, { from, to, languages }) {
  * Seeds the server's model store `to` (`<server-data>/plugins/models`) with every model of `lock`
  * from the verified store `store` (`<store>/<sha256>/<file>`): hard links (the server's first
  * fetch of each model then only verifies it, outcome `cached`), copies where `store` is on
- * another filesystem unless `allowCopy` is false. Files 0444, folders 0555, as fin-node places
- * them. Returns `"linked"` or `"copied"` (any copy).
+ * another filesystem unless `allowCopy` is false. A link keeps the store's own inode as it is
+ * (its mode is the store's 0444; any chmod would move the ctime fin-node's file identity holds);
+ * a copy is made 0444. The folders stay writable, so an interrupted run's temp dir can still be
+ * removed (fin-node reads only the files). Returns `"linked"` or `"copied"` (any copy).
  */
-export function seedModels(store, to, lock, { allowCopy = true } = {}) {
+export function seedModels(store, to, lock, { allowCopy = true, link = linkSync } = {}) {
   let how = "linked";
   for (const m of lock.models ?? []) {
     const dir = join(to, m.sha256);
@@ -118,17 +120,55 @@ export function seedModels(store, to, lock, { allowCopy = true } = {}) {
       if (!existsSync(from)) throw new Error(`model ${m.id} lacks ${f.name} in ${store}`);
       const at = join(dir, f.name);
       try {
-        linkSync(from, at);
+        link(from, at);
       } catch (e) {
         if (e.code !== "EXDEV" || !allowCopy) throw new Error(`cannot link ${m.id}/${f.name} into the server's store (put TMPDIR on the filesystem of ${store}): ${e.message}`);
         copyFileSync(from, at);
+        chmodSync(at, 0o444);
         how = "copied";
       }
-      chmodSync(at, 0o444);
     }
-    chmodSync(dir, 0o555);
   }
   return how;
+}
+
+/** The store's lock: one speech run at a time links into, verifies and unlinks a store's inodes
+ * (each link, unlink or chmod moves their ctime, which fin-node's file identity holds, so a second
+ * run would fail the first's checks). */
+export const STORE_LOCK = ".speech-e2e.lock";
+
+/**
+ * Takes `store`'s lock (a folder holding the owner's pid); a lock whose pid no longer runs is
+ * taken over. Throws while another live run holds it. Returns the release function.
+ */
+export function lockStore(store, { pid = process.pid, alive = pidAlive } = {}) {
+  const dir = join(store, STORE_LOCK);
+  for (let i = 0; i < 2; i++) {
+    try {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "pid"), String(pid));
+      return () => rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      let owner;
+      try {
+        owner = Number(readFileSync(join(dir, "pid"), "utf8"));
+      } catch {}
+      if (Number.isInteger(owner) && alive(owner)) throw new Error(`another speech run (pid ${owner}) is using ${store}: wait for it, or give this run its own FIN_MODELS_DIR`);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  throw new Error(`cannot take ${dir}`);
+}
+
+/** Whether `pid` runs (signal 0: a check, nothing is sent). */
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
 }
 
 /** Whether the scenario can run here: `{ready}` or `{ready: false, missing}` naming the piece. */
@@ -151,16 +191,6 @@ export function needlesOf(transcripts) {
   return [...out].sort();
 }
 
-/** Makes the seeded model folders writable again so the run's temp dir can be removed (the files
- * stay as they are: they are the store's own, by hard link). */
-export function unseedModels(to, lock) {
-  for (const m of lock.models ?? []) {
-    try {
-      chmodSync(join(to, m.sha256), 0o755);
-    } catch {}
-  }
-}
-
 // A hyphenated compound is its words, as LibriSpeech writes them ("love-making": LOVE MAKING).
 const wordsOf = (text) => text.toLowerCase().replace(/[-‐‑]/g, " ").split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}']/gu, "")).filter((w) => w !== "");
 
@@ -176,4 +206,13 @@ export function wordRecall(reference, transcript) {
     prev = cur;
   }
   return ref.length === 0 ? 1 : prev[got.length] / ref.length;
+}
+
+/** The test hook's languages from `FIN_TEST_SPEECH_LANGUAGES`: `["en"]` when unset (until Task 25
+ * records a language's pass, the bundled analyzer offers none), `undefined` (no hook) when set
+ * empty, else its comma-separated tags. */
+export function testLanguages(value) {
+  if (value === undefined) return ["en"];
+  const tags = value.split(",").map((t) => t.trim()).filter((t) => t !== "");
+  return tags.length === 0 ? undefined : tags;
 }

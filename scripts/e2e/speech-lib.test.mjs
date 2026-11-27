@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, s
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { A1_MS, compareTranscripts, forkTree, needlesOf, seedModels, speechReadiness, wordRecall } from "./speech-lib.mjs";
+import { A1_MS, STORE_LOCK, compareTranscripts, forkTree, lockStore, needlesOf, seedModels, speechReadiness, testLanguages, wordRecall } from "./speech-lib.mjs";
 
 const word = (text, startMs, endMs, extra = {}) => ({ text, startMs, endMs, conf: 0.9, timing: "aligned", filler: false, ...extra });
 const transcript = (words, extra = {}) => ({
@@ -34,7 +34,7 @@ test("compare_transcripts_within_a1", () => {
   const text = base();
   text.words[2].text = "stew";
   assert.match(compareTranscripts(base(), text).join("\n"), /words\/2\/text: "stew\." vs "stew"/);
-  for (const [field, value] of [["timing", "interpolated"], ["filler", true], ["spoken", "he"]]) {
+  for (const [field, value] of [["timing", "interpolated"], ["filler", true], ["spoken", "he"], ["speaker", "s1"]]) {
     const t = base();
     t.words[0][field] = value;
     assert.equal(compareTranscripts(base(), t).length, 1, `a different ${field}`);
@@ -115,6 +115,9 @@ test("fork_rewrites_id_everywhere", () => {
     assert.deepEqual({ ...ml, id: original.id }, original, "the id and the languages only");
 
     assert.throws(() => forkTree(src, dest, { from: "@finisher/speech", to: "@e2e/speech" }), /not empty/);
+    // A file that is not text yet names the id cannot be rewritten: the fork is refused.
+    writeFileSync(join(src, "bin", "linux-x64", "fin-analyze"), Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00]), Buffer.from("@finisher/speech")]));
+    assert.throws(() => forkTree(src, join(tmp, "fork-bin"), { from: "@finisher/speech", to: "@e2e/speech" }), /bin\/linux-x64\/fin-analyze names @finisher\/speech and is not text/);
     assert.throws(() => forkTree(src, join(tmp, "x"), { from: "@finisher/speech", to: "e2e" }), /plugin id/);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -129,19 +132,24 @@ test("seed_models_links_each_model_read_only", () => {
     mkdirSync(join(store, "b".repeat(64)), { recursive: true });
     writeFileSync(join(store, "b".repeat(64), "a.onnx"), "abc");
     const to = join(tmp, "sd", "plugins", "models");
+    const source = join(store, "b".repeat(64), "a.onnx");
+    chmodSync(source, 0o444);
     const how = seedModels(store, to, lock);
     assert.equal(how, "linked");
     const placed = join(to, "b".repeat(64), "a.onnx");
-    assert.equal(statSync(placed).ino, statSync(join(store, "b".repeat(64), "a.onnx")).ino);
-    assert.equal(statSync(placed).mode & 0o777, 0o444);
-    assert.equal(statSync(join(to, "b".repeat(64))).mode & 0o777, 0o555);
+    assert.equal(statSync(placed).ino, statSync(source).ino);
+    assert.equal(statSync(placed).mode & 0o777, 0o444, "the store's own mode");
+    // Across filesystems: a copy, made read-only, unless copies are refused.
+    const exdev = () => {
+      throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
+    };
+    const copied = join(tmp, "sd-copy");
+    assert.equal(seedModels(store, copied, lock, { link: exdev }), "copied");
+    assert.equal(statSync(join(copied, "b".repeat(64), "a.onnx")).mode & 0o777, 0o444);
+    assert.throws(() => seedModels(store, join(tmp, "sd-nocopy"), lock, { link: exdev, allowCopy: false }), /put TMPDIR on the filesystem/);
     rmSync(join(store, "b".repeat(64), "a.onnx"));
     assert.throws(() => seedModels(store, join(tmp, "sd2"), lock), /lacks a\.onnx/);
   } finally {
-    // The seeded folder is read-only (0555): its files cannot be unlinked until it is writable.
-    try {
-      chmodSync(join(tmp, "sd", "plugins", "models", "b".repeat(64)), 0o755);
-    } catch {}
     rmSync(tmp, { recursive: true, force: true });
   }
 });
@@ -166,4 +174,28 @@ test("word_recall_is_the_reference_in_order", () => {
   assert.equal(wordRecall("HE HOPED THERE WOULD BE STEW FOR DINNER", t), 0.75);
   assert.equal(wordRecall("STEW BE WOULD", t), 1 / 3);
   assert.equal(wordRecall("LOVE MAKING", transcript([word("love-making", 0, 1)])), 1, "a hyphenated compound is its words");
+});
+
+test("store_lock_one_run_at_a_time", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "speech-lib-"));
+  try {
+    const release = lockStore(tmp, { pid: 111, alive: () => true });
+    assert.equal(readFileSync(join(tmp, STORE_LOCK, "pid"), "utf8"), "111");
+    assert.throws(() => lockStore(tmp, { pid: 222, alive: (p) => p === 111 }), /another speech run \(pid 111\)/);
+    // A lock whose owner is gone is taken over.
+    const again = lockStore(tmp, { pid: 333, alive: () => false });
+    assert.equal(readFileSync(join(tmp, STORE_LOCK, "pid"), "utf8"), "333");
+    again();
+    release();
+    assert.deepEqual(readdirSync(tmp), []);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("test_languages_default_en_and_empty_is_none", () => {
+  assert.deepEqual(testLanguages(undefined), ["en"]);
+  assert.equal(testLanguages(""), undefined);
+  assert.equal(testLanguages(" , "), undefined);
+  assert.deepEqual(testLanguages("en, de"), ["en", "de"]);
 });

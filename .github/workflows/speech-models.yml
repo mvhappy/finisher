@@ -5,9 +5,9 @@ name: speech-models
 # fails instead of skipping), then the bundled-executables release gate (8C Task 21, #801).
 # Linux only: the per-OS release gate is owed to the release workflow (sub-project 11).
 #
-# The model store (about 6.5 GB, scripts/e2e/speech-models.mjs) is cached by the lock's hash and
+# The model store (about 6.4 GB, scripts/e2e/speech-models.mjs) is cached by the lock's hash and
 # saved only from pushes and the schedule: a pull request restores it but never saves, so no
-# PR-scoped 6.5 GB entry evicts the base one or ci.yml's caches (10 GB per repository). The
+# PR-scoped 6.4 GB entry evicts the base one or ci.yml's caches (10 GB per repository). The
 # schedule runs twice a week, inside the 7 days after which an unused cache is evicted.
 
 on:
@@ -35,6 +35,26 @@ on:
       - "scripts/check-bundled-native.mjs"
       - "scripts/fetch-onnxruntime.mjs"
       - "scripts/speech-fixtures.mjs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "packages/fin-node/**"
+      - "crates/fin-plugin-cli/**"
+      - "crates/fin-plugin-test/**"
+      - "crates/fin-jobs/**"
+      - "crates/fin-jobhost/**"
+      - "crates/fin-fetch/**"
+      - "crates/fin-sandbox/**"
+      - "crates/fin-shm/**"
+      - "crates/fin-core/src/events/**"
+      - "scripts/archive.mjs"
+      - "scripts/e2e.mjs"
+      - "scripts/e2e/lib.mjs"
+      - "scripts/e2e/plugins-lib.mjs"
+      - "scripts/e2e/diagnostics-lib.mjs"
+      - "scripts/e2e/fixture.mjs"
+      - "scripts/e2e/cli-guard.mjs"
+      - "scripts/e2e/scenarios.mjs"
   pull_request:
     paths:
       - ".github/workflows/speech-models.yml"
@@ -58,6 +78,26 @@ on:
       - "scripts/check-bundled-native.mjs"
       - "scripts/fetch-onnxruntime.mjs"
       - "scripts/speech-fixtures.mjs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "packages/fin-node/**"
+      - "crates/fin-plugin-cli/**"
+      - "crates/fin-plugin-test/**"
+      - "crates/fin-jobs/**"
+      - "crates/fin-jobhost/**"
+      - "crates/fin-fetch/**"
+      - "crates/fin-sandbox/**"
+      - "crates/fin-shm/**"
+      - "crates/fin-core/src/events/**"
+      - "scripts/archive.mjs"
+      - "scripts/e2e.mjs"
+      - "scripts/e2e/lib.mjs"
+      - "scripts/e2e/plugins-lib.mjs"
+      - "scripts/e2e/diagnostics-lib.mjs"
+      - "scripts/e2e/fixture.mjs"
+      - "scripts/e2e/cli-guard.mjs"
+      - "scripts/e2e/scenarios.mjs"
   schedule:
     - cron: "17 3 * * 1,4"
   workflow_dispatch:
@@ -83,8 +123,11 @@ jobs:
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           df -h /
-      - name: The model store's place (on the disk the scenario's temp dir is on, so it hard-links)
-        run: echo "FIN_MODELS_DIR=$RUNNER_TEMP/speech-models" >> "$GITHUB_ENV"
+      - name: The model store's place, and the scenario's temp dir on the same disk (the server's store hard-links it)
+        run: |
+          echo "FIN_MODELS_DIR=$RUNNER_TEMP/speech-models" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/e2e"
+          echo "TMPDIR=$RUNNER_TEMP/e2e" >> "$GITHUB_ENV"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
