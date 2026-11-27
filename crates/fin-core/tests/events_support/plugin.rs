@@ -83,7 +83,7 @@ pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
         .into(),
         PluginCommand {
             plugin: PluginRef::Hashed(hashed.clone()),
-            command: hashed,
+            command: hashed.clone(),
             outcome: PluginCommandOutcome::Rebased,
             code: None,
             ops: Counts(
@@ -101,8 +101,8 @@ pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
         AnalysisRun {
             analyzer: AnalyzerRef::Name(ANALYZERS.get("finisher/speech/speech").unwrap()),
             models: vec![
-                ModelRef::Name(MODELS.get("silero-vad").unwrap()),
-                ModelRef::Hashed(hashed.clone()),
+                AnalysisModelRef::Name(MODELS.get("silero-vad").unwrap()),
+                AnalysisModelRef::Hashed(hashed.clone()),
             ],
             language: LANGUAGES.get("uk").unwrap(),
             outcome: JobOutcome::Succeeded,
@@ -116,7 +116,7 @@ pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
         }
         .into(),
         ModelFetch {
-            model: ModelRef::Hashed(hashed),
+            model: AnalysisModelRef::Hashed(hashed),
             bytes_log2: log2_bucket(600_000_000),
             outcome: FetchOutcome::Failed,
             code: Some(code),

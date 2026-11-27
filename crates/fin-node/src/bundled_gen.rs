@@ -114,8 +114,20 @@ pub fn generate(repo: &Path, native_dir: Option<&Path>) -> Result<Generated, Str
         let hash = |r: Result<String, fin_registry::package::PackageError>| {
             r.map_err(|e| format!("{}: cannot hash: {}", hashed.display(), e.message))
         };
+        // The assembled folder must be the repository's tree (a stale assembly would bake in
+        // stale hashes under a `verified` marker): the same platform-free hash for a native
+        // package, the same whole tree for a content pack.
+        let stale = || {
+            format!(
+                "{}: not the repository's {folder} (assemble it again)",
+                hashed.display()
+            )
+        };
         let (tree, rest) = if is_native(&m) {
             let rest = hash(rest_hash(&hashed))?;
+            if native_dir.is_some() && rest != hash(rest_hash(&dir))? {
+                return Err(stale());
+            }
             let tree = match native_dir {
                 None => None,
                 Some(_) => {
@@ -137,7 +149,11 @@ pub fn generate(repo: &Path, native_dir: Option<&Path>) -> Result<Generated, Str
             };
             (tree, Some(rest))
         } else {
-            (Some(hash(tree_hash(&hashed))?), None)
+            let tree = hash(tree_hash(&hashed))?;
+            if native_dir.is_some() && tree != hash(tree_hash(&dir))? {
+                return Err(stale());
+            }
+            (Some(tree), None)
         };
         entries.push(GenEntry {
             id: id.into(),

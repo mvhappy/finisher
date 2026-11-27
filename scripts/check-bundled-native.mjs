@@ -11,17 +11,26 @@
 //   `finisher-bundled-executables=verified` (`crates/fin-node/src/bundled_gen.rs`); the
 //   `=unverified` marker (a build without the folder) or none is BUNDLED_NATIVE.
 // A run that names nothing to check fails: a gate that finds nothing passes nothing.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { manifestText, narrow, packages, platformOf } from "./bundle-native-plugins.mjs";
-import { report, rootArg, walk } from "./walk.mjs";
+import { report, rootArg } from "./walk.mjs";
 
 const MARKER = "finisher-bundled-executables=";
 const MANIFEST = "finisher-plugin.json";
 
-/** The files under `dir` ("/"-separated). */
-const filesOf = (dir) => new Set([...walk(dir)]);
+/** Every entry under `dir` that is not a folder ("/"-separated), skipping nothing: anything there is
+ * hashed and shipped. A link or special file is listed with a `!` prefix (never part of a package). */
+function filesOf(dir, prefix = "") {
+  const out = new Set();
+  for (const e of readdirSync(join(dir, prefix), { withFileTypes: true })) {
+    const rel = prefix === "" ? e.name : `${prefix}/${e.name}`;
+    if (e.isDirectory()) for (const f of filesOf(dir, rel)) out.add(f);
+    else out.add(e.isFile() ? rel : `!${rel}`);
+  }
+  return out;
+}
 
 /** Violations of assembled folder `dir` against the repository's bundled folder `bundled`. */
 export function checkAssembled(bundled, dir, platform) {
@@ -59,7 +68,10 @@ export function checkAssembled(bundled, dir, platform) {
       else if (!readFileSync(join(p.dir, f)).equals(readFileSync(join(at, f)))) bad(`${p.name}: ${f} differs from the repository's`);
     }
     const known = filesOf(p.dir);
-    for (const f of have) if (!known.has(f) && f !== MANIFEST && f !== exec) bad(`${p.name}: ${f} is not part of the package`);
+    for (const f of have) {
+      if (f.startsWith("!")) bad(`${p.name}: ${f.slice(1)} is a link or a special file`);
+      else if (!known.has(f) && f !== MANIFEST && f !== exec) bad(`${p.name}: ${f} is not part of the package`);
+    }
     if (exec !== undefined) {
       if (!have.has(exec)) bad(`${p.name}: no executable at ${exec}`);
       else if (process.platform !== "win32" && (statSync(join(at, exec)).mode & 0o100) === 0) bad(`${p.name}: ${exec} is not executable`);

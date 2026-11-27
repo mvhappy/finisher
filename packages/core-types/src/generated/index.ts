@@ -262,6 +262,46 @@ export type AnalysisGetReply =
       pages: number;
     };
 /**
+ * A model as the journal names it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisModelRef".
+ */
+export type AnalysisModelRef =
+  | {
+      name: Name;
+    }
+  | {
+      hashed: Hashed;
+    };
+/**
+ * The execution provider of an analysis run.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisProvider".
+ */
+export type AnalysisProvider = "cpu" | "gpu";
+/**
+ * An analyzer as the journal names it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalyzerRef".
+ */
+export type AnalyzerRef =
+  | {
+      name: Name;
+    }
+  | {
+      hashed: Hashed;
+    };
+/**
+ * A job's terminal state.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobOutcome".
+ */
+export type JobOutcome = "succeeded" | "failed" | "cancelled" | "interrupted";
+/**
  * The media an analyzer applies to.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -312,6 +352,8 @@ export type AnyPayload =
   | PluginStats
   | PluginExit
   | PluginCommand
+  | AnalysisRun
+  | ModelFetch
   | ErrorInternal
   | ErrorPanic
   | JobDone
@@ -1119,13 +1161,6 @@ export type CopyPath = "copy" | "zeroCopy";
  * via the `definition` "ResolutionBucket".
  */
 export type ResolutionBucket = "sd" | "hd720" | "hd1080" | "qhd" | "uhd4k" | "uhd8k";
-/**
- * A job's terminal state.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "JobOutcome".
- */
-export type JobOutcome = "succeeded" | "failed" | "cancelled" | "interrupted";
 /**
  * A job's priority as submitted.
  *
@@ -2124,6 +2159,16 @@ export type EventPayload =
       kind: "plugin.command";
       kv: 1;
       payload: PluginCommand;
+    }
+  | {
+      kind: "analysis.run";
+      kv: 1;
+      payload: AnalysisRun;
+    }
+  | {
+      kind: "model.fetch";
+      kv: 1;
+      payload: ModelFetch;
     }
   | {
       kind: "error.internal";
@@ -4065,6 +4110,40 @@ export interface AnalysisGet {
   ref: ArtifactRef;
 }
 /**
+ * `analysis.run`: one analysis answered, from a job or from the cache.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AnalysisRun".
+ */
+export interface AnalysisRun {
+  analyzer: AnalyzerRef;
+  /**
+   * The committed artifact; only a succeeded run has it.
+   */
+  artifact?: IdRef;
+  attempts: number;
+  cacheHit: boolean;
+  code?: Code;
+  /**
+   * The input's seconds as a log₂ bucket; only a succeeded run has it.
+   */
+  inputSecondsLog2?: number;
+  /**
+   * `LANGUAGES`.
+   */
+  language: Name;
+  /**
+   * The models the run used, in the order given (none for a cache hit).
+   */
+  models?: AnalysisModelRef[];
+  outcome: JobOutcome;
+  provider: AnalysisProvider;
+  /**
+   * Run seconds per input second, times 1000; only a succeeded run has it.
+   */
+  rtfMilli?: number;
+}
+/**
  * What the analyzer reads: the input and what the host knows of it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -5915,6 +5994,26 @@ export interface PluginCommand {
   outcome: PluginCommandOutcome;
   plugin: PluginRef;
   txId?: IdRef;
+}
+/**
+ * `model.fetch`: one model fetch (a download, or a request for a placed model).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelFetch".
+ */
+export interface ModelFetch {
+  /**
+   * The model's bytes as a log₂ bucket.
+   */
+  bytesLog2: number;
+  code?: Code;
+  micros: number;
+  model: AnalysisModelRef;
+  outcome: FetchOutcome;
+  /**
+   * A file continued from an earlier attempt's `part.json`.
+   */
+  resumed: boolean;
 }
 /**
  * An `INTERNAL` error, or one of the store's unexpected codes, returned through `fin-node`.

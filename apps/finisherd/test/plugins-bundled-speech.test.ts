@@ -13,7 +13,7 @@ import { assemble, platformOf } from "../../../scripts/bundle-native-plugins.mjs
 import { type AnalyzerRow, chooseAnalyzer, pickAnalyzer, setAnalyzerSource } from "../src/analysis/choose.ts";
 import { resolveAnalyzerParams } from "../src/analysis/params.ts";
 import { analyzerSourceOf } from "../src/analysis/run-wiring.ts";
-import { SPEECH_LANGUAGES_ENV, testSpeechLanguages, withTestLanguages } from "../src/analysis/test-hooks.ts";
+import { testSpeechLanguages, withTestLanguages } from "../src/analysis/test-hooks.ts";
 import { failure, hooks, plugins, run } from "./support/plugins-fixture.ts";
 
 const f = plugins();
@@ -35,11 +35,15 @@ const execOf = (root: string) => {
   return join(root, "speech", ...m.runtime.exec[PLATFORM]!.split("/"));
 };
 
-/** An installed, enabled speech package's analyzer rows as the server's source answers them. */
+/**
+ * An installed, enabled speech package's analyzer rows as the server's source answers them. This
+ * fixture runs no code host (`plugin.enable` of a code plugin needs one), so the row's switch is
+ * set as an enable sets it.
+ */
 async function enabledSpeech() {
   const s = f.service({ bundledRoot: assembled() });
   await run(s.plugins.syncBundled());
-  await run(s.life.enable(SPEECH));
+  expect(s.tables.setState(SPEECH, true, "active", 1)).toBe(true);
   return { s, source: analyzerSourceOf({ serverData: f.serverData, tables: s.tables }) };
 }
 
@@ -70,7 +74,7 @@ describe("the package in this (unverified) build", () => {
     expect(s.tables.installedFull(SPEECH)).toMatchObject({ source: "bundled", kind: "code", enabled: false, state: "disabled", version: "0.1.0" });
     // The staged tree is the assembled one, executable included.
     expect(s.tables.installedFull(SPEECH)?.treeHash).toBe(hooks.treeHash(join(root, "speech")));
-    expect(s.tables.grants(SPEECH).map((g) => g.perm)).toEqual(["media:read"]);
+    expect(s.tables.grants(SPEECH).map((g) => (JSON.parse(g) as { perm: string }).perm)).toEqual(["media:read"]);
     // A second start changes nothing.
     const before = f.snapshot();
     await run(s.plugins.syncBundled());
@@ -116,16 +120,16 @@ describe("languages (Decision 24)", () => {
 
   test("the test hook enables the listed languages of the bundled speech analyzer only", async () => {
     const { source } = await enabledSpeech();
-    const hooked = withTestLanguages(source, { [SPEECH_LANGUAGES_ENV]: "en,de" });
+    const hooked = withTestLanguages(source, { FIN_TEST_SPEECH_LANGUAGES: "en,de" });
     const pick = (language: string) => pickAnalyzer(hooked(undefined), "transcript", language) as AnalyzerRow & { code?: string };
     expect(pick("en").id).toBe(`${SPEECH}:speech`);
     expect(pick("de").id).toBe(`${SPEECH}:speech`);
     expect(pick("fr").code).toBe("ANALYSIS_LANGUAGE_UNSUPPORTED");
     // A non-bundled row of another plugin is left as it is.
     const other = { ...source(undefined)[0]!, id: "@acme/speech:speech", plugin: { ...source(undefined)[0]!.plugin, id: "@acme/speech", bundled: false } };
-    expect(withTestLanguages(() => [other], { [SPEECH_LANGUAGES_ENV]: "en" })(undefined)[0]!.contribution.appliesTo.languages).toEqual([]);
+    expect(withTestLanguages(() => [other], { FIN_TEST_SPEECH_LANGUAGES: "en" })(undefined)[0]!.contribution.appliesTo.languages).toEqual([]);
     // Without a test-hooks build the variable is never read.
-    expect(withTestLanguages(source, { [SPEECH_LANGUAGES_ENV]: "en" }, undefined)).toBe(source);
+    expect(withTestLanguages(source, { FIN_TEST_SPEECH_LANGUAGES: "en" }, undefined)).toBe(source);
     // A bad value refuses start.
     expect(() => testSpeechLanguages("en,pt-BR")).toThrow(/FIN_TEST_SPEECH_LANGUAGES/);
     expect(() => testSpeechLanguages("")).toThrow(/FIN_TEST_SPEECH_LANGUAGES/);

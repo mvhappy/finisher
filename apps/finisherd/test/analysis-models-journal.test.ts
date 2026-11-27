@@ -3,7 +3,7 @@
 // its table name for a bundled plugin and keyed-hashed otherwise, never its URL. Against a loopback
 // HTTPS server with a per-run certificate that only a test-hooks build of fin-node may reach.
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { hostname, tmpdir } from "node:os";
@@ -33,10 +33,19 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
 let dir: string | undefined;
 let journal: Journal | undefined;
+/** Placed models are read-only (0444 in 0555 folders): writable again so the folder can go. */
+function unprotect(p: string): void {
+  if (!lstatSync(p, { throwIfNoEntry: false })?.isDirectory()) return;
+  chmodSync(p, 0o755);
+  for (const n of readdirSync(p)) unprotect(join(p, n));
+}
 afterEach(async () => {
   await journal?.close();
   journal = undefined;
-  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  if (dir !== undefined) {
+    unprotect(dir);
+    rmSync(dir, { recursive: true, force: true });
+  }
   dir = undefined;
 });
 

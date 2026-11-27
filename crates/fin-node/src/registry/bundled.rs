@@ -31,8 +31,10 @@ impl Registry {
     }
 
     /// Re-hashes each bundled plugin's tree under `root` and compares it with the compiled-in
-    /// hash: `[{ id, version, treeHash, ok, code?, reason? }]` JSON (`code` is
-    /// `PLUGIN_BUNDLED_MISMATCH` when `ok` is false). Nothing is installed or changed.
+    /// hashes: `[{ id, version, treeHash, ok, code?, reason?, omitted? }]` JSON (`code` is
+    /// `PLUGIN_BUNDLED_MISMATCH` when `ok` is false; `reason` is `missing`, `unreadable`,
+    /// `treeHash` or `executable`; `omitted`: an unverified build's native package with no
+    /// executable for this platform). Nothing is installed or changed.
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn bundled_verify<'e>(&self, env: &'e Env, root: String) -> Result<Object<'e>> {
         let inner = self.inner.clone();

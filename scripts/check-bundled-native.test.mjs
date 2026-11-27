@@ -59,6 +59,7 @@ test("a changed, extra or missing file, an unnarrowed manifest or a missing exec
   const cases = [
     [(out) => appendFileSync(join(out, "speech/cards/a.md"), "x"), /cards\/a.md differs/],
     [(out) => writeFileSync(join(out, "speech/cards/b.md"), "x"), /cards\/b.md is not part of the package/],
+    [(out) => (mkdirSync(join(out, "speech/dist")), writeFileSync(join(out, "speech/dist/x.js"), "x")), /dist\/x.js is not part of the package/],
     [(out) => rmSync(join(out, "speech/cards/a.md")), /cards\/a.md is missing/],
     [(out) => writeFileSync(join(out, "speech/finisher-plugin.json"), JSON.stringify(manifest, null, 2)), /is not the repository's narrowed to linux-x64/],
     [(out) => rmSync(join(out, "speech/bin/linux-x64/fin-analyze")), /no executable at bin\/linux-x64\/fin-analyze/],

@@ -457,7 +457,20 @@ fn resolve(
                     json!({ "reason": reason }),
                 )
             })?;
-            Ok((PlanInput::Bundled { dir, tree_hash }, None))
+            // Unverified: the staged copy is checked against the platform-free hash too.
+            let rest_hash = entry
+                .tree_hash
+                .is_none()
+                .then(|| entry.rest_hash.clone())
+                .flatten();
+            Ok((
+                PlanInput::Bundled {
+                    dir,
+                    tree_hash,
+                    rest_hash,
+                },
+                None,
+            ))
         }
         #[cfg(feature = "test-hooks")]
         SourceReq::Package {

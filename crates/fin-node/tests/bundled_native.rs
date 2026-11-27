@@ -175,6 +175,25 @@ fn bundled_hash_covers_executable_when_assembled() {
         .unwrap();
     assert_eq!((c.tree_hash.is_some(), c.rest_hash.is_none()), (true, true));
     assert!(source(&g).contains("\"finisher-bundled-executables=verified\""));
+    // A stale assembly (a card or a content pack edited since) is refused at build.
+    fs::write(root.join("speech/cards/silero-vad.md"), b"stale").unwrap();
+    assert!(
+        generate(&repo(), Some(&root))
+            .unwrap_err()
+            .contains("not the repository's speech")
+    );
+    fs::copy(
+        repo().join("speech/cards/silero-vad.md"),
+        root.join("speech/cards/silero-vad.md"),
+    )
+    .unwrap();
+    fs::write(root.join("captions-basic/styles/extra.json"), b"{}").unwrap();
+    assert!(
+        generate(&repo(), Some(&root))
+            .unwrap_err()
+            .contains("not the repository's captions-basic")
+    );
+    fs::remove_file(root.join("captions-basic/styles/extra.json")).unwrap();
     // An assembled folder that lacks the executable is refused at build.
     fs::remove_file(root.join("speech").join(exec_rel())).unwrap();
     assert!(

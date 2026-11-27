@@ -37,7 +37,7 @@ pub enum AnalyzerRef {
 /// A model as the journal names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub enum ModelRef {
+pub enum AnalysisModelRef {
     #[serde(deserialize_with = "names::model")]
     Name(Name),
     Hashed(Hashed),
@@ -52,11 +52,11 @@ impl ApproxBytes for AnalyzerRef {
     }
 }
 
-impl ApproxBytes for ModelRef {
+impl ApproxBytes for AnalysisModelRef {
     fn approx_bytes(&self) -> usize {
         12 + match self {
-            ModelRef::Name(n) => n.approx_bytes(),
-            ModelRef::Hashed(h) => h.approx_bytes(),
+            AnalysisModelRef::Name(n) => n.approx_bytes(),
+            AnalysisModelRef::Hashed(h) => h.approx_bytes(),
         }
     }
 }
@@ -76,7 +76,7 @@ pub struct AnalysisRun {
     pub analyzer: AnalyzerRef,
     /// The models the run used, in the order given (none for a cache hit).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub models: Vec<ModelRef>,
+    pub models: Vec<AnalysisModelRef>,
     /// `LANGUAGES`.
     #[serde(deserialize_with = "names::language")]
     pub language: Name,
@@ -118,7 +118,7 @@ approx_struct!(AnalysisRun {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelFetch {
-    pub model: ModelRef,
+    pub model: AnalysisModelRef,
     /// The model's bytes as a log₂ bucket.
     pub bytes_log2: u8,
     pub outcome: FetchOutcome,

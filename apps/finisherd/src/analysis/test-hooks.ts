@@ -10,8 +10,8 @@
 import { testHooks } from "@finisher/fin-node";
 import type { AnalyzerRow, AnalyzerSource } from "./choose.ts";
 
-/** The variable (test-hooks builds only). */
-export const SPEECH_LANGUAGES_ENV = "FIN_TEST_SPEECH_LANGUAGES";
+/** The variable (test-hooks builds only); not exported, so no other module can read it by name. */
+const SPEECH_LANGUAGES_ENV = "FIN_TEST_SPEECH_LANGUAGES";
 /** The bundled plugin whose analyzers the hook widens. */
 export const SPEECH_PLUGIN = "@finisher/speech";
 /** The tags the speech analyzer knows (fin-analyze's six; Task 12). */

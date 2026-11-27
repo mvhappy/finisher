@@ -84,7 +84,7 @@ test("a_succeeded_job_is_one_analysis_run", async () => {
 
 test("a_failed_job_has_no_success_fields_and_a_registry_plugin_is_hashed", async () => {
   const j = open({ diagnostics: "on" });
-  const failed = job({ plugin: "@acme/speech@2.0.0", state: "failed", attempts: 2, error: { code: "ANALYSIS_FAILED", message: "a transcript line the plugin printed" }, result: undefined });
+  const failed = job({ plugin: "@acme/speech@2.0.0", state: "failed", attempts: 2, error: { code: "ANALYSIS_FAILED", message: "a transcript line the plugin printed", details: {} }, result: undefined });
   const logs: string[] = [];
   const events: Array<(j: JobView) => void> = [];
   wireAnalysisJournal({ engine: { onDone: (l) => (events.push(l), () => undefined) }, journal: j, log: (_l, m) => logs.push(m) });
@@ -123,5 +123,5 @@ test("nothing_is_recorded_while_off_and_refusals_are_logged", async () => {
 });
 
 test("a_job_that_names_no_plugin_is_skipped", () => {
-  expect(analysisRunOfJob(job({ via: undefined } as Partial<JobView>))).toBeUndefined();
+  expect(analysisRunOfJob(job({ via: undefined } as unknown as Partial<JobView>))).toBeUndefined();
 });

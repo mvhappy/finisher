@@ -5,8 +5,9 @@
 //! non-bundled plugin reaches the journal.
 //!
 //! - `analysis.run` kv 1, source `finisherd`;
-//! - `model.fetch` kv 1 is recorded by the model fetcher itself (`models/fetch_log.rs`); this
-//!   call accepts it too, as source `finNode`.
+//! - `model.fetch` kv 1 is recorded by the model fetcher itself (`models/fetch_log.rs`, source
+//!   `finNode`); this call refuses it, so `finisherd` cannot write an entry that claims to come
+//!   from fin-node.
 //!
 //! Off, nothing is built or hashed.
 
@@ -20,10 +21,9 @@ use crate::reject;
 
 #[napi]
 impl JournalHandle {
-    /// Records an analysis entry (`analysis.run` or `model.fetch` kv 1) of plugin `plugin_id`
-    /// (`@publisher/name`), `payload_json` raw as `analysis_payload` documents. Source
-    /// `finisherd` (`finNode` for `model.fetch`). Throws `EVENT_INVALID`, `EVENT_KIND_UNKNOWN`;
-    /// off, it builds nothing.
+    /// Records an `analysis.run` kv 1 of plugin `plugin_id` (`@publisher/name`), `payload_json`
+    /// raw as `analysis_payload` documents, source `finisherd`. Throws `EVENT_INVALID` (also for
+    /// any other kind, `model.fetch` included), `EVENT_KIND_UNKNOWN`; off, it builds nothing.
     #[napi(catch_unwind)]
     pub fn record_analysis(
         &self,
@@ -32,6 +32,9 @@ impl JournalHandle {
         plugin_id: String,
         payload_json: String,
     ) -> napi::Result<()> {
+        if kind != "analysis.run" {
+            return Err(event_invalid("recordAnalysis takes analysis.run only"));
+        }
         let Some(purposes) = self.journal.gate() else {
             return Ok(());
         };
@@ -43,15 +46,10 @@ impl JournalHandle {
             id_ref: &|s| j.id_ref(s),
             training: purposes.has_training(),
         };
-        let source = if kind == "model.fetch" {
-            Source::FinNode
-        } else {
-            Source::Finisherd
-        };
         if let Some(p) =
             analysis_payload(&kind, kv, &plugin_id, payload, Some(&keys)).map_err(reject)?
         {
-            j.record(source, None, p);
+            j.record(Source::Finisherd, None, p);
         }
         Ok(())
     }

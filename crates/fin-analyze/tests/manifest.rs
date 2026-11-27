@@ -10,7 +10,8 @@ use fin_analyze::speech::{ANALYZER, PARAKEET, SILERO, WAV2VEC2, WHISPER};
 use fin_speech::boundary::rules::EndRule;
 use serde_json::Value;
 
-const MANIFEST: &str = include_str!("../../../resources/plugins/bundled/speech/finisher-plugin.json");
+const MANIFEST: &str =
+    include_str!("../../../resources/plugins/bundled/speech/finisher-plugin.json");
 const TAGS: [&str; 6] = ["en", "uk", "de", "es", "fr", "pt"];
 
 fn analyzer() -> Value {
@@ -24,8 +25,17 @@ fn manifest_names_this_analyzer_and_its_models() {
     let a = analyzer();
     assert_eq!(a["id"], ANALYZER);
     let version = a["version"].as_str().unwrap();
-    assert!(version.ends_with(&format!("+s{}", fin_speech::SPEECH_VERSION)), "{version} must carry +s{}", fin_speech::SPEECH_VERSION);
-    let models: Vec<&str> = a["models"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(
+        version.ends_with(&format!("+s{}", fin_speech::SPEECH_VERSION)),
+        "{version} must carry +s{}",
+        fin_speech::SPEECH_VERSION
+    );
+    let models: Vec<&str> = a["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
     assert_eq!(models, [SILERO, PARAKEET, WHISPER, WAV2VEC2]);
     assert_eq!(a["appliesTo"]["languages"], serde_json::json!([]));
 }
@@ -43,13 +53,27 @@ fn every_allowed_end_rule_runs_here() {
         let forms = rules["properties"][tag]["enum"].as_array().unwrap();
         assert!(forms.iter().any(|f| f == "raw"));
         for f in forms {
-            let rule = EndRule::from_str(f.as_str().unwrap()).unwrap_or_else(|e| panic!("{f}: {}", e.message));
-            assert!(!rule.needs_corrector(), "{f} needs the end corrector, which does not ship");
-            assert_eq!(rule.to_string(), f.as_str().unwrap(), "one rule, one spelling");
+            let rule = EndRule::from_str(f.as_str().unwrap())
+                .unwrap_or_else(|e| panic!("{f}: {}", e.message));
+            assert!(
+                !rule.needs_corrector(),
+                "{f} needs the end corrector, which does not ship"
+            );
+            assert_eq!(
+                rule.to_string(),
+                f.as_str().unwrap(),
+                "one rule, one spelling"
+            );
         }
         assert_eq!(a["defaults"]["endRules"][tag], "raw");
     }
     // The raw family, all of it.
-    let all = EndRule::candidates().into_iter().filter(|r| !r.needs_corrector()).count();
-    assert_eq!(rules["properties"]["en"]["enum"].as_array().unwrap().len(), all);
+    let all = EndRule::candidates()
+        .into_iter()
+        .filter(|r| !r.needs_corrector())
+        .count();
+    assert_eq!(
+        rules["properties"]["en"]["enum"].as_array().unwrap().len(),
+        all
+    );
 }
