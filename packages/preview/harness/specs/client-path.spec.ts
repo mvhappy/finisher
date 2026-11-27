@@ -209,20 +209,38 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     const p = pictureOf(d.picture);
     expect(Buffer.from(p.rgba).equals(Buffer.from(ctx.drawnTrimmed!.rgba)), `the picture at ${TRIMMED} changed with the pending edit`).toBe(false);
     expect(frameIdOf(lib, p), `the frame id drawn at ${TRIMMED} with the pending edit`).toBe(frameIdOf(lib, ctx.drawnTrimmed!)! + TRIM.frames);
+    // A second edit queues behind the one out: it is drawn too, and not sent.
+    const queued = await page.evaluate(
+      ({ timeline, t }) => window.__harness.clientPath.pendingEdit([{ op: "marker.add", id: "$q", timeline, at: "1/30", label: "queued" }], t),
+      { timeline: ctx.seeded!.timeline, t: TRIMMED },
+    );
+    expect(queued.speculativeHash).not.toBe(edit.speculativeHash);
     const held = await page.evaluate((t) => window.__harness.clientPath.pendingState(t), TRIMMED);
     expect(held.rev).toBe(start.rev);
-    expect(held.rows).toEqual([{ txId: edit.txId, state: "sent" }]);
-    // Another writer's edit lands in between.
+    expect(held.rows).toEqual([
+      { txId: edit.txId, state: "sent" },
+      { txId: queued.txId, state: "queued" },
+    ]);
+    // Another writer's edit lands in between: the queued edit is rebased over it in the core.
     ctx.harness.fin(["marker", "add", "--at", "0", "--label", "pending"], { cwd: ctx.dir! });
-    const head = await headOf(ctx.harness, ctx.projectId!);
-    expect(head.rev).toBe(start.rev + 2);
+    expect((await headOf(ctx.harness, ctx.projectId!)).rev).toBe(start.rev + 2);
     const done = await page.evaluate((t) => window.__harness.clientPath.pendingRelease(t), TRIMMED);
     expect(done.settled.rev).toBe(start.rev + 1);
-    expect(done.notices).toContainEqual(expect.objectContaining({ type: "resolved", txId: edit.txId, rev: start.rev + 1 }));
+    expect(done.all).toEqual([
+      { txId: edit.txId, rev: start.rev + 1 },
+      { txId: queued.txId, rev: start.rev + 3 },
+    ]);
+    const own = done.notices.findIndex((n) => n.type === "resolved" && n.txId === edit.txId);
+    expect(done.notices[own]).toMatchObject({ rev: start.rev + 1 });
+    // After the own record, the only other record before its own is the foreign one.
+    expect(done.notices.slice(own + 1)).toContainEqual({ type: "rebased", txId: queued.txId });
+    expect(done.notices).toContainEqual(expect.objectContaining({ type: "resolved", txId: queued.txId, rev: start.rev + 3 }));
     expect(done.notices.filter((n) => n.type === "dropped")).toEqual([]);
     expect(done.rows).toEqual([]);
     // The prediction was what the server committed: the plan at `TRIMMED` is the one drawn.
     expect(done.frameHash).toBe(edit.frameHash);
+    const head = await headOf(ctx.harness, ctx.projectId!);
+    expect(head.rev).toBe(start.rev + 3);
     const followed = await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), head.rev);
     expect(followed.applied.rev).toBe(head.rev);
     // After both, the state equals a fresh snapshot's.

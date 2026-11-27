@@ -6,7 +6,8 @@
 // The hold covers both ways an edit could reach the page other than by prediction: the commit's
 // **record on the stream** (the page stops pulling `ops.subscribe` items, which the wire client
 // then holds) and the `tx.commit` **reply** (awaited, then held). While held, a changed frame
-// can only be the core's speculative one.
+// can only be the core's speculative one. A second edit made while the first is out stays queued
+// behind it, and another writer's record that lands in between is one the core rebases it over.
 import type { CommittedTx } from "@finisher/core-types";
 import type { WireClient } from "./rpc/ws-client.ts";
 import { PendingQueue, type PendingHandle, type PendingNotice } from "./session/pending.ts";
@@ -48,7 +49,10 @@ export interface PendingEditReport extends PendingState {
 }
 
 export interface PendingDone extends PendingState {
+  /** The first edit's settlement. */
   readonly settled: { readonly rev: number; readonly bindings: Readonly<Record<string, string>> };
+  /** Every edit's, in the order they were made. */
+  readonly all: ReadonlyArray<{ readonly txId: string; readonly rev: number }>;
   readonly notices: readonly PendingNotice[];
 }
 
@@ -59,7 +63,7 @@ export interface PendingPage {
   pendingState(t: string): Promise<PendingState>;
   /** Proposes `ops` through the run's queue (made on first use). */
   pendingEdit(ops: readonly unknown[], t: string): Promise<PendingEditReport>;
-  /** Releases the records, then the replies; resolves once the edit settled. */
+  /** Releases the records, then the replies; resolves once every edit settled. */
   pendingRelease(t: string): Promise<PendingDone>;
 }
 
@@ -78,7 +82,9 @@ let replies: Gate | undefined;
 let heldRecords = 0;
 let replyCount = 0;
 let queue: PendingQueue<PendingSession> | undefined;
-let settled: Promise<{ rev: number; bindings: Readonly<Record<string, string>> }> | undefined;
+type Settled = { rev: number; bindings: Readonly<Record<string, string>> };
+/** Each edit's settlement, in the order they were made. */
+const settled: Array<{ txId: string; settled: Promise<Settled> }> = [];
 const notices: PendingNotice[] = [];
 
 /** `items` with each one held while the page holds records. */
@@ -150,7 +156,7 @@ export function pendingPage(run: () => RunLike | undefined): PendingPage {
     pendingEdit: async (ops, t) => {
       const run = of();
       const p = queueOf(run).propose(ops);
-      settled = p.settled;
+      settled.push({ txId: p.txId, settled: p.settled });
       return { txId: p.txId, bindings: p.bindings, ...stateOf(run, t) };
     },
     pendingRelease: async (t) => {
@@ -159,12 +165,15 @@ export function pendingPage(run: () => RunLike | undefined): PendingPage {
       const a = replies;
       records = undefined;
       replies = undefined;
-      // The records first: the own one settles the edit before its reply is let through.
+      if (settled.length === 0) throw new Error("no pending edit was made");
+      // The records first: the own one settles the first edit before its reply is let through,
+      // and another writer's rebases a queued one; the reply then frees the slot for that one.
       r?.release();
-      const done = await (settled ?? Promise.reject(new Error("no pending edit was made")));
+      const first = await settled[0]!.settled;
       a?.release();
+      const all = await Promise.all(settled.map(async (s) => ({ txId: s.txId, rev: (await s.settled).rev })));
       await new Promise((ok) => setTimeout(ok, 0));
-      return { settled: done, notices: [...notices], ...stateOf(run, t) };
+      return { settled: first, all, notices: [...notices], ...stateOf(run, t) };
     },
   };
 }
@@ -173,7 +182,7 @@ export function pendingPage(run: () => RunLike | undefined): PendingPage {
 export function pendingClose(): void {
   queue?.close();
   queue = undefined;
-  settled = undefined;
+  settled.length = 0;
   records?.release();
   replies?.release();
   records = undefined;
