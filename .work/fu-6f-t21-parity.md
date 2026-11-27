@@ -4,16 +4,16 @@
 T1, T0 and sampling-rule parity in the browser (`harness t1 sampling`); handed back for review, not merged.
 
 ## Status
-- Implemented and green in Chromium, Electron and Electron open-codecs (12 of 12); As-built note under Task 21.
+- Review round 1 fixed (B1, S1, optional 1–3) and integration merged; As-built note under Task 21 updated.
 
 ## Next step
-- Review; lane C lands it into integration after review.
+- Re-review; lane C lands it into integration after review.
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- `pnpm --filter @finisher/preview harness t1 sampling` 12 passed; `harness player --project chromium` 4 passed (reel moved to `reel.ts`).
-- clippy -D warnings native, wasm32, `--features parity` (both); `cargo check -p fin-compositor --target wasm32-wasip1 --features reference`.
-- `cargo test -p fin-wasm --features parity`; fin-compositor `web_api`, `reference`, `texture_picture` on lavapipe; `node --test scripts/build-wasm.test.mjs` 17 passed.
-- `node scripts/gates.mjs`: 58 of 59 passed, rustfmt failed; fixed with `cargo fmt`, `check-rust-fmt.mjs` re-run clean (full gates not re-run).
+- After merging integration: `harness t1 sampling` 15 passed (3 shells); T0 meets all 85 reachable golden keys, 16 native-only named.
+- clippy -D warnings native and wasm32, with and without `parity`; `cargo check -p fin-compositor --target wasm32-wasip1 --features reference`.
+- `cargo test -p fin-compositor --test corpus_layers`; `cargo test -p fin-wasm --features parity` (182 passed); exporter re-run byte-identical; `node --test scripts/build-wasm.test.mjs` 17 passed.
+- `node scripts/gates.mjs`: all 59 passed.
