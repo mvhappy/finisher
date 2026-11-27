@@ -245,7 +245,8 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
   Media spec §12 and control-plane §9 D49 bullets: "Design (2026-11-23, #317): the client-path
   run is the harness spec `client-path.spec.ts`: connect, open by id, subscribe (ops and
   patches), three own edits and one by `fin`, state equal to a fresh snapshot, frame plans equal
-  to the server's, a dropped socket survived. Stage 2 draws the frame."
+  to the server's, a drawn frame equal to `fin look`'s, a dropped socket survived." (Task 3
+  replaced "Stage 2 draws the frame" with the drawn frame.)
 - [ ] **2.5 Verify.** `rtk pnpm --filter @finisher/preview harness client-path` three times
   in a row and once under load (`stress`, test-infra plan's rule); `rtk pnpm test`;
   `rtk pnpm gates`. **Commit** `test(preview): the headless client-path run (#317, arch D49)`.
@@ -272,9 +273,26 @@ does not exist yet: 6F Task 16, on 6F Tasks 8–9 and 13.
   the proxies of Task 2's fixture and `media.url`. T0 parity is not part of this gate: it is
   6F Task 21's parity build, run by its own job.
 
-- [ ] **3.1 Failing test:** the `frame` step's new half → FAIL (no canvas output). **3.2**
+- [x] **3.1 Failing test:** the `frame` step's new half → FAIL (no canvas output). **3.2**
   implement. **3.3 Spec:** the Task 2 notes gain "a drawn frame equal to `fin look`'s".
   **3.4 Verify:** as 2.5. **Commit** `test(preview): the client-path run draws its frame (#317)`.
+
+**As built (`arch-317-client-frame`):**
+- *Compositor not landed* (6F Tasks 8–9): the engine's picture is the server-frames provider's,
+  as in 6F Task 23's built note; the spec accepts `compositor` or `serverFrames` and holds
+  unchanged when the compositor provider lands.
+- *The player on the run's session:* `mount.ts` gains `mountOnSession` (the engine on a session
+  the caller keeps; `mount` is unchanged and shares its body). The page side is
+  `harness/client-frame.ts` (`client-path.ts` is near its cap).
+- *Readback:* the page draws the player's placeholder canvas onto a 2D canvas and reads it (the
+  worker's last committed frame), no page screenshot, so Electron's hidden window reads too.
+- *The trim:* the edit step's `item.trim` is the start edge (ripple, 2 frames) instead of the
+  end: an end trim leaves every frame-step time as it was. The player is mounted in the edit
+  step before the trim (proxies made there too) and reads `1/10` (frame id 3); after it the same
+  time shows id 5. `fin look`'s ids are also held to the clip's own frames (2, 5, 8).
+- *A defect it found:* the server-frames provider held answers by time alone, so after an edit a
+  scrub back to a time already drawn showed the old state. It now holds each with its plan and
+  forgets everything on a plan change (`provider.test.ts` `a_new_plan_at_a_time_asks_again`).
 
 ## Task 4 (#317, arch D49, D39): a server one synthetic step ahead
 
