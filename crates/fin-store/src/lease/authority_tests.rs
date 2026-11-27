@@ -10,7 +10,7 @@ use std::time::Duration;
 use super::{
     FixedLease, FolderLeaseAuthority, HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope,
 };
-use crate::export::StoreLease;
+use crate::export::StoreLeases;
 use crate::lease::branch::BranchLease;
 use crate::lease::{FakeClock, LeaseLost, LeaseState, LostKind, Params, names};
 use crate::storage_kind::StorageKind;
@@ -124,6 +124,39 @@ fn a_project_contender_refuses() {
 }
 
 #[test]
+fn a_relaying_holder_names_the_device_in_its_record_and_claims_as_itself() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let auth = authority(&dot, &c);
+    // Not a device hash: refused, nothing written (a raw id never reaches the folder).
+    let mut raw = auth.contender(&main(), &Holder::new(A).relaying(B));
+    assert!(matches!(
+        acquire(raw.as_mut()),
+        Err(LeaseState::Lost { .. })
+    ));
+    assert_eq!(std::fs::read_dir(&dot).unwrap().count(), 0);
+    let device = names::own_id("p", B);
+    let mut a = auth.contender(&main(), &Holder::new(A).relaying(&device));
+    let held = acquire(a.as_mut()).unwrap();
+    assert_eq!(held.relay_for(), Some(device.as_str()));
+    let path = dot
+        .join(names::LEASES_DIR)
+        .join(names::branch_record("main"));
+    let r = super::super::record::decode_branch(&std::fs::read(path).unwrap()).unwrap();
+    let own = names::own_id("p", A);
+    assert_eq!(r.relay_for.as_deref(), Some(device.as_str()));
+    assert_eq!(
+        (r.server_id.as_str(), r.holder.as_str()),
+        (own.as_str(), own.as_str())
+    );
+    // Released, the next ordinary holder's lease names nobody.
+    assert!(held.release());
+    let mut b = contender(&auth, A);
+    let again = acquire(b.as_mut()).unwrap();
+    assert_eq!(again.relay_for(), None);
+}
+
+#[test]
 fn a_takeover_goes_through_the_contender() {
     let (_t, dot) = folder();
     let c = FakeClock::new();
@@ -187,48 +220,56 @@ fn a_floor_that_fails_refuses_the_claim_and_the_next_attempt_claims() {
     assert_eq!(held.epoch(), 6);
 }
 
+fn one(lease: FixedLease) -> StoreLeases {
+    let mut l = StoreLeases::default();
+    l.insert("b", Box::new(lease));
+    l
+}
+
 #[test]
-fn none_is_not_held_with_todays_reason() {
-    let none = StoreLease::default();
-    let fence = none.fence();
+fn a_branch_not_held_is_refused_with_its_name() {
+    let none = StoreLeases::default();
+    let fence = none.fence("b");
     for r in [
-        none.check(),
-        none.quick_check(),
-        none.fence_write(s(1)).map(|f| f.epoch()),
+        none.check("b"),
+        none.quick_check("b"),
+        none.fence_write("b", s(1)).map(|f| f.epoch()),
         fence.check(),
         fence.quick_check(),
     ] {
         let e = r.unwrap_err();
         assert_eq!(e.code, "LEASE_LOST");
-        assert_eq!(
-            e.message,
-            "the lease is lost: this server does not hold the lease"
-        );
-        assert_eq!(e.details["cause"], "this server does not hold the lease");
+        let why = "this server does not hold the lease of branch b";
+        assert_eq!(e.message, format!("the lease is lost: {why}"));
+        assert_eq!(e.details["cause"], why);
     }
-    assert!(fence.is_current(&StoreLease::default()));
-    assert!(!fence.is_current(&StoreLease::held(Box::new(FixedLease::new(1, true)))));
+    assert!(fence.is_current(&StoreLeases::default()));
+    assert!(!fence.is_current(&one(FixedLease::new(1, true))));
 }
 
 #[test]
 fn the_fixed_lease_checks_as_before() {
-    let held = StoreLease::held(Box::new(FixedLease::new(7, true)));
+    let held = one(FixedLease::new(7, true));
     for r in [
-        held.check(),
-        held.quick_check(),
-        held.fence_write(s(1)).map(|f| f.epoch()),
-        held.fence().check(),
-        held.fence().quick_check(),
+        held.check("b"),
+        held.quick_check("b"),
+        held.fence_write("b", s(1)).map(|f| f.epoch()),
+        held.fence("b").check(),
+        held.fence("b").quick_check(),
     ] {
         assert_eq!(r.unwrap(), 7);
     }
-    let lost = StoreLease::held(Box::new(FixedLease::new(7, false)));
+    assert!(
+        held.check("c").is_err(),
+        "another branch's lease answers nothing"
+    );
+    let lost = one(FixedLease::new(7, false));
     for r in [
-        lost.check(),
-        lost.quick_check(),
-        lost.fence_write(s(1)).map(|f| f.epoch()),
-        lost.fence().check(),
-        lost.fence().quick_check(),
+        lost.check("b"),
+        lost.quick_check("b"),
+        lost.fence_write("b", s(1)).map(|f| f.epoch()),
+        lost.fence("b").check(),
+        lost.fence("b").quick_check(),
     ] {
         let e = r.unwrap_err();
         assert_eq!(e.message, "the lease is lost: the test lease is lost");
@@ -241,11 +282,11 @@ fn the_fixed_lease_checks_as_before() {
     );
     // A fence of a test lease is current for any test lease with the same values (as the
     // variants compared), never for no lease or another epoch.
-    let fence = held.fence();
-    assert!(fence.is_current(&StoreLease::held(Box::new(lease(7, true)))));
-    assert!(!fence.is_current(&StoreLease::held(Box::new(lease(7, false)))));
-    assert!(!fence.is_current(&StoreLease::held(Box::new(lease(8, true)))));
-    assert!(!fence.is_current(&StoreLease::default()));
+    let fence = held.fence("b");
+    assert!(fence.is_current(&one(lease(7, true))));
+    assert!(!fence.is_current(&one(lease(7, false))));
+    assert!(!fence.is_current(&one(lease(8, true))));
+    assert!(!fence.is_current(&StoreLeases::default()));
 }
 
 /// `LeaseScope::Branch` through the traits (U2 stage 3 Task 2): the folder authority, given

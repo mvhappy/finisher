@@ -89,6 +89,7 @@ import { withUserToolchains } from "./sandbox-toolchain.ts";
 import {
   canonical,
   checkInput,
+  directServer,
   grantsOf,
   LAUNCHER_UNAVAILABLE,
   launcherServer,
@@ -169,7 +170,7 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
         const workspace = await canonical(join(projectDir, "workspace", s.id));
         const shared = await canonical(join(projectDir, "workspace", "shared"));
         const dirs = await ensureSessionDirs(join(deps.serverData, "agents"), s.id, { platform });
-        const server = mode === "launcher" ? await launcherServer(deps, platform) : { env: deps.localEndpoint, fin: undefined };
+        const server = mode === "launcher" ? await launcherServer(deps, platform) : await directServer(deps, harness, platform);
         const own = sessionEnv({ session: { id: s.id, harness }, server: server.env, projectDir, dirs, platform, ...(deps.parent === undefined ? {} : { parent: deps.parent }) });
         const libraries = await Promise.all((await (deps.libraryRoots?.(s.projectId) ?? Promise.resolve([]))).map(canonical));
         const given: AgentInput = {

@@ -79,11 +79,15 @@ impl Store {
     /// Runs a full lease check (folder I/O).
     pub fn sweep_doubts(&mut self) -> Result<Vec<&'static str>, StoreError> {
         let mut doubts = Vec::new();
+        // The sweep deletes from the folder: a write under `main`'s lease, taken for it
+        // (spec 4 §4.9.3 "Acquisition on demand"), and judged after the pass that lifts the
+        // block the acquisition armed.
+        self.acquire_lifting(&[crate::MAIN.to_string()], false)?;
         let status = self.status();
         if status.read_only.is_some() {
             doubts.push("readOnly");
         }
-        let epoch = self.export.lease.check().ok();
+        let epoch = self.export.leases.check(crate::MAIN).ok();
         if epoch.is_none() {
             doubts.push("leaseCheck");
         }
@@ -118,7 +122,14 @@ impl Store {
         if !self.storage_is_local() {
             doubts.push("storageNotLocal");
         }
-        if self.chain_broken() || !sole_writer(&self.conn, &self.server_id, epoch)? {
+        // Another server's lease record of any branch (spec 4 §4.9.3: it may write a branch
+        // without `main`'s lease, so `main`'s chain cannot see it).
+        let own = crate::lease::names::own_id(&self.project_id, &self.server_id);
+        let dot = self.project_dir.join(".finisher");
+        if self.chain_broken()
+            || !sole_writer(&self.conn, &self.server_id, epoch)?
+            || crate::lease::tops::another_holder(&dot, &own)
+        {
             doubts.push("otherWriter");
         }
         Ok(doubts)
@@ -152,7 +163,7 @@ impl Store {
     /// [`crate::lease::authority::HeldLease::check`], the full check before a folder delete: the epoch, if
     /// this server holds the lease right now.
     pub fn full_lease_check(&self) -> Result<u64, StoreError> {
-        Ok(self.export.lease.check()?)
+        Ok(self.export.leases.check(crate::MAIN)?)
     }
 
     /// [`note_acquired`] for this store's acquisition of `epoch`.

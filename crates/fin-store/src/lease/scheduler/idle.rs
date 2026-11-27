@@ -6,15 +6,17 @@
 //! 30 s; 10 beats, 10 min, on a sync folder) is released by §3.5's release write. The table
 //! reads the store's [`Activity`] at every poll, in memory: a sample that changed, or one that
 //! is busy, starts the window again from that poll. A due release runs under the lease's I/O:
-//! the activity is looked at again, then a fresh fence pass over the lease must find it held
-//! (it runs the lease's own looks, mending our own torn record), and then the release's own
-//! looks and write ([`Idle::release`]). Written, the lease is lost (`released`) and leaves the
-//! table; a takeover found right after the write makes it another server's (`NotOurs`). A write
-//! that failed leaves the lease held (its record put back) and is retried at the next beat, as
-//! long as the branch stays idle; until it lands the lease reads as held. The fresh pass's trust
-//! is withdrawn right before the write and again right after it ([`Shared::untrust`]): a write
-//! that landed but could not be read back counts as failed while its record may read released
-//! to other servers, so the lease's next fence runs a pass of its own and finds that.
+//! the activity is looked at again (a maintenance hold, [`Activity::hold`], puts it off to the
+//! next beat without restarting the window), then a fresh fence pass over the lease must find
+//! it held (it runs the lease's own looks, mending our own torn record), and then the
+//! release's own looks and write ([`Idle::release`]). Written, the lease is lost (`released`)
+//! and leaves the table; a takeover found right after the write makes it another server's
+//! (`NotOurs`). A write that failed leaves the lease held (its record put back) and is retried
+//! at the next beat, as long as the branch stays idle; until it lands the lease reads as held.
+//! The fresh pass's trust is withdrawn right before the write and again right after it
+//! ([`Shared::untrust`]): a write that landed but could not be read back counts as failed while
+//! its record may read released to other servers, so the lease's next fence runs a pass of its
+//! own and finds that.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -103,8 +105,11 @@ pub(super) fn releases(s: &Shared, now: Instant) {
             return;
         }
         let (branch, epoch) = (entry.0.as_str(), entry.1);
+        // A maintenance hold puts the release off (to the next beat), without restarting the
+        // window ([`Activity::hold`]).
         let mut go = || {
-            idle.activity().sample() == sample
+            !idle.activity().held()
+                && idle.activity().sample() == sample
                 && s.deadline().is_ok()
                 && fence_in(s, branch, epoch, None) == FenceVerdict::Held
         };

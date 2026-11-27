@@ -267,9 +267,12 @@ fn template(f: &PreflightFacts, r: &mut PreflightReport) -> Option<Shape> {
                 }
             }
             let vp = fit::fit_inside(timeline, size);
-            if vp.has_bars() {
-                r.warnings.push(aspect_fit(t, timeline, &vp));
-            }
+            // `fit::aspect_fit_warning` is the one constructor, so the worker's report and
+            // the preflight say it alike.
+            r.warnings
+                .extend(fit::aspect_fit_warning(timeline, &vp, &t.name).map(|w| {
+                    w.with_fix("export with a template of the timeline's aspect to fill the frame")
+                }));
             shape = Some(Shape {
                 bps: u64::from(video) + u64::from(t.audio.bitrate),
             });
@@ -317,28 +320,6 @@ fn merge(errs: Vec<CoreError>) -> Option<CoreError> {
     }
     first.fix = (!fixes.is_empty()).then(|| fixes.join("; "));
     Some(first)
-}
-
-fn aspect_fit(t: &FormatTemplate, timeline: Size, vp: &fit::Viewport) -> CoreError {
-    CoreError::new(
-        "EXPORT_ASPECT_FIT",
-        format!(
-            "the {}x{} timeline is drawn at {}x{} inside {}'s {}x{} frame, with black bars",
-            timeline.width,
-            timeline.height,
-            vp.width,
-            vp.height,
-            t.name,
-            vp.frame.width,
-            vp.frame.height
-        ),
-    )
-    .with_details(json!({
-        "timeline": [timeline.width, timeline.height],
-        "template": [vp.frame.width, vp.frame.height],
-        "viewport": { "x": vp.x, "y": vp.y, "width": vp.width, "height": vp.height },
-    }))
-    .with_fix("export with a template of the timeline's aspect to fill the frame")
 }
 
 fn range(f: &PreflightFacts) -> Option<CoreError> {

@@ -19,6 +19,23 @@ export function analysisArtifactRef(recipe, kind) {
   }
 }
 
+/** An `analyze` job's answer decoded and checked by fin-plugin-api's `AnalyzeResult` (8C Task 15). */
+export function analyzeResultCheck(result) {
+  try {
+    return JSON.parse(native.analyzeResultCheck(JSON.stringify(result ?? null)));
+  } catch (e) {
+    throw toFinError(e);
+  }
+}
+
+/**
+ * Frames `[startFrame, startFrame + frames)` of the PCM cache entry `key` in `entryDir`, clipped
+ * to its end, copied into `inDir/name` through fin-media's checked reader (8C Task 16).
+ */
+export async function copyPcmRange(entryDir, key, inDir, name, startFrame, frames) {
+  return json(start(() => native.copyPcmRange(entryDir, key, inDir, name, startFrame, frames)));
+}
+
 export class AnalysisCache {
   #native;
 

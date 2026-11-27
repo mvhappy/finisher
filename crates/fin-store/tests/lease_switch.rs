@@ -145,6 +145,8 @@ fn a_held_lease_is_alive_by_its_beat_and_stale_without_it() {
         e.advance(2);
         waited += 2;
         e.poll(&mut b);
+        // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
+        b.acquire_for_test(fin_store::MAIN);
     }
     assert_eq!(held_epoch(&b), Some(2));
     assert!(leases(&e).join(names::branch_claim(MAIN, 2)).exists());
@@ -174,8 +176,12 @@ fn commit_trusts_a_fence_pass_for_one_second() {
     assert!(claim::listings_for_test(&dir) > before);
     a.lease().unwrap().fail_heartbeats(u32::MAX);
     e.advance(21);
-    let err = integration_support::try_commit(&mut a, "t4", vec![asset("/m/4.mov")]).unwrap_err();
-    assert_eq!(err.details["reason"], "LEASE_LOST", "{err:?}");
+    // Lost (self-fenced) before the write starts: the write takes the lease again, at a new
+    // epoch (U2 stage 3 Task 6); a lease lost after its fence is `LEASE_LOST`
+    // (`tests/lease_store_branch.rs`).
+    assert_eq!(held_epoch(&a), None);
+    integration_support::try_commit(&mut a, "t4", vec![asset("/m/4.mov")]).unwrap();
+    assert_eq!(held_epoch(&a), Some(2), "{:?}", a.lease_state());
 }
 
 /// Moved from `tests/lease.rs`: while a commit's fence pass waits on the share, the database
@@ -371,7 +377,7 @@ fn a_lease_let_go_with_rows_unexported_is_left_to_go_stale() {
         assert_eq!(rec.epoch, 1);
         assert_eq!(rec.released, !unexported, "unexported {unexported}");
         let mut b = e.open("b");
-        e.poll(&mut b);
+        e.poll_try(&mut b);
         assert_eq!(
             held_epoch(&b).is_some(),
             !unexported,
@@ -391,7 +397,9 @@ fn rows_left_unexported_by_an_earlier_run_keep_the_record_unreleased() {
     commit(&mut a, "t1", vec![asset("/m/1.mov")]);
     drop(a); // not exported: the record is left for the restart to re-take
     let mut a2 = e.open("a");
-    assert!(held_epoch(&a2).is_some(), "re-taken at once");
+    // Same process: not the restart shortcut (another run's); its first poll or write takes
+    // it back at once (U2 stage 3 Task 6).
+    assert!(a2.acquire_for_test(MAIN), "re-taken at once");
     assert!(
         !integration_support::folder_tx_ids(&e.dir).contains(&"t1".to_string()),
         "t1 still unexported"

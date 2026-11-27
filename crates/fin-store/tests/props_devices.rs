@@ -175,6 +175,19 @@ fn records(s: &Store) -> Vec<Rec> {
         .collect()
 }
 
+/// Waits out the ordering rule after the writer's last acquisition (U2 stage 3 Task 6: a write
+/// to another device's branch takes its lease, and until Task 7 the block holds every export
+/// back), so what it wrote can be exported.
+fn settle(e: &is::Env, s: &mut Store) {
+    for _ in 0..8 {
+        if s.read_only_for(MAIN).is_none() {
+            return;
+        }
+        e.advance(10);
+        e.poll(s);
+    }
+}
+
 fn quarantine(s: &Store) -> BTreeMap<String, u32> {
     s.status().quarantine.reasons
 }
@@ -257,9 +270,11 @@ proptest! {
                         from: Some(from),
                         at: Some(at),
                     };
-                    run.s
-                        .append_link_for_test(&format!("x{transfers}"), &branch, link)
-                        .unwrap();
+                    // The branch's lease is taken on demand (U2 stage 3 Task 6).
+                    is::write_retrying(&mut run.s, |s| {
+                        s.append_link_for_test(&format!("x{transfers}"), &branch, link.clone())
+                            .map_err(fin_core::CoreError::from)
+                    });
                     owner.insert(branch, to);
                 }
                 Step::Turn(d) => {
@@ -271,15 +286,18 @@ proptest! {
                     if let Some((_, t)) = run.s.namespace() {
                         tags.entry(writer.clone()).or_default().insert(t);
                     }
+                    settle(&e, &mut run.s);
                     e.flush(&mut run.s);
                     let old = std::mem::replace(&mut run.s, e.open(&next));
                     old.close().unwrap();
+                    // The new writer takes `main` as its first write would (U2 stage 3 Task 6).
+                    run.s.acquire_for_test(MAIN);
                     for _ in 0..8 {
-                        if run.s.read_only().is_none() {
+                        if run.s.read_only_for(MAIN).is_none() {
                             break;
                         }
                         e.advance(10);
-                        e.poll(&mut run.s);
+                        e.poll_try(&mut run.s);
                     }
                     prop_assert_eq!(run.s.read_only(), None);
                     writer = next;
@@ -291,6 +309,7 @@ proptest! {
             tags.entry(writer.clone()).or_default().insert(t);
         }
         let mut s = run.s;
+        settle(&e, &mut s);
         e.flush(&mut s);
 
         // Each record mints only under its writer's tags; no bare minted id.

@@ -1,6 +1,7 @@
 // Types of `analysis-cache.js` (re-exported by `index.d.ts`): the server's analysis cache (plan
 // 8C Task 14; sub-project 8 spec §8.1).
 import type {
+  AnalyzeResult,
   AnalysisCacheStatus,
   AnalysisCommitted,
   AnalysisEntry,
@@ -24,6 +25,33 @@ export type { AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcR
  * `ar:@acme/vision:faces:<hex16>` (parsed from both ends; at most 190 characters).
  */
 export declare function analysisArtifactRef(recipe: Recipe, kind: ArtifactKind): string;
+
+/**
+ * An `analyze` job's answer as the host takes it (8C Task 15): fin-plugin-api's `AnalyzeResult`
+ * (unknown fields refused) whose every artifact has a plain output name and a well-formed
+ * `contentBlake3`. Throws `PLUGIN_OUTPUT_INVALID {reason: schema, rule: decode | output}`, whose
+ * message and details never repeat the plugin's text.
+ */
+export declare function analyzeResultCheck(result: unknown): AnalyzeResult;
+
+/** What `copyPcmRange` wrote into a job's `in/`. */
+export interface CopiedPcm {
+  /** Sample frames in the file. */
+  readonly frames: number;
+  /** The first frame's index in the whole entry. */
+  readonly startSample: number;
+  readonly bytes: number;
+}
+
+/**
+ * The `media.pcm` host call's copy (8C Task 16, Decision 15): frames `[startFrame, startFrame +
+ * frames)` of the PCM cache entry `key` in `entryDir` (the host's own path), clipped to its end,
+ * written as `inDir/name` (`f32` little-endian, made new) through fin-media's one checked reader
+ * (the meta recomputes `key`; every chunk its listed size and BLAKE3; no link at any segment).
+ * Rejects `PLAN_MISMATCH {reason: cacheEntry}`, `SHM_REFUSED {reason}` (an existing name:
+ * `exists`), `INVALID_REQUEST {field: range, reason: pastEnd}`; a refusal leaves nothing.
+ */
+export declare function copyPcmRange(entryDir: string, key: string, inDir: string, name: string, startFrame: number, frames: number): Promise<CopiedPcm>;
 
 /** A page of a cached transcript (8C Task 17): the words from `cursor`, the segments that start at them, the silences up to `next`'s first word. */
 export interface TranscriptPage {

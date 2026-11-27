@@ -374,7 +374,7 @@ impl Store {
         let first = format!("{}-1", r.tx_id);
         let project_id = self.project_id.clone();
         loop {
-            let wrote = self.write(&first, r.dry_run, |ctx| {
+            let wrote = self.write(&first, r.dry_run, &[], |ctx| {
                 let (mut imp, mut dis) = (import_dir::Imported::default(), 0);
                 if r.dry_run {
                     if let Some(dir) = &r.import_dir {

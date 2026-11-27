@@ -22,23 +22,9 @@ static PARAMS: &[&[KindParams]] = &[
     PLUGIN,
 ];
 
-/// Sub-project 8B's plugin kinds: a command run (`fin_plugin_api::protocol::CommandRun`) and a
-/// hook handler's run (`HookRun`, 7F Task 10); the kinds themselves are registered by
-/// finisherd's plugin host.
-static PLUGIN: &[KindParams] = &[
-    KindParams {
-        kind: fin_plugin_api::protocol::COMMAND_KIND,
-        version: fin_plugin_api::protocol::COMMAND_KIND_VERSION,
-        validate: validate_as::<fin_plugin_api::protocol::CommandRun>,
-        schema: schema_as::<fin_plugin_api::protocol::CommandRun>,
-    },
-    KindParams {
-        kind: fin_plugin_api::protocol::HOOK_KIND,
-        version: fin_plugin_api::protocol::HOOK_KIND_VERSION,
-        validate: validate_as::<fin_plugin_api::protocol::HookRun>,
-        schema: schema_as::<fin_plugin_api::protocol::HookRun>,
-    },
-];
+#[path = "plugin_params.rs"]
+mod plugin_params;
+use plugin_params::PLUGIN;
 
 /// A media kind's row: its params decoded, filled and checked by their own
 /// [`MediaParams::CHECK`] (`fin_media::jobs::kinds`, beside each kind's descriptor).

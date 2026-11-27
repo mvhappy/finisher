@@ -21,16 +21,28 @@
 //! group), right to left, an `item.split` at a removed piece's start where an item strictly
 //! contains it (the right part made for the `g`th piece, 1-based, left to right, is `$cut<g>`
 //! on the clip's track), then a `track.closeRange` of the piece (see there).
+//!
+//! **Left behind** (#728 O4, 2026-11-27). The edit never infers which other tracks follow: a
+//! caption names no clip, and one caption track may serve clips on several tracks. Its echo
+//! names instead each caption track it leaves behind (`leftBehind`): a track of the clip's
+//! timeline no member is on, holding captions whose `source` cites the transcript read (`art`),
+//! with those of them ending after the first removed piece starts (they may no longer match).
+//! The rule is the artifact's, not the clip's: a caption names no clip, so captions of another
+//! clip of the same asset are named even where that clip did not move, and captions of a clip
+//! of another asset are not, even where the edit shifted it (a later clip on a followed
+//! track). Captions citing an older transcript of the same asset are not named either (fin-core
+//! has no artifact index); nor is a music bed on a track no member is on, which nothing ties to
+//! the clip.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::analysis::{Transcript, WordRange, clip_span, echo, words_within};
+use crate::analysis::{ArtifactRef, Transcript, WordRange, clip_span, echo, words_within};
 use crate::compose::Composed;
 use crate::compose::paper_cut::cut_ops;
 use crate::compose::transcript_captions::clip_relative;
 use crate::error::CoreError;
-use crate::model::{Item, Project};
+use crate::model::{Item, ItemBody, Project};
 use crate::ops::util::item_index;
 use crate::time::{Rational, frame_duration, overflow};
 
@@ -169,18 +181,52 @@ fn removals(
     Ok(out)
 }
 
-/// Ops removing words of clip `clip` by its transcript `t` (module docs): `Cut` removes the
-/// words `ranges` name, `Keep` every shown word they do not; `no_fillers` also removes every
-/// filler word the clip shows. Each range is checked against the words the clip shows
-/// (`WORD_RANGE_INVALID`, [`crate::analysis::check_range`]); `Keep` with no range is `INVALID_REQUEST`. Nothing
-/// to remove is no op, `echo.outcome` `noop` (owner question 8 (a)). `echo` is
-/// `{clip, mode, ranges, removed, tracks, outcome?}`: each range's [`echo`], each removed piece's
-/// `{words: [first, last], timeline: [from, to]}`, and the tracks the pieces are closed on (none
-/// for a noop).
+/// The caption tracks of timeline `timeline` the edit leaves behind (module docs): each track
+/// not `followed` with its captions citing `art` that end after `from`, in track order.
+fn left_behind(
+    project: &Project,
+    timeline: usize,
+    followed: &[String],
+    art: &str,
+    from: Rational,
+) -> Result<Vec<Value>, CoreError> {
+    let mut out = Vec::new();
+    for track in &project.timelines[timeline].tracks {
+        if followed.contains(&track.id) {
+            continue;
+        }
+        let mut captions = Vec::new();
+        for it in &track.items {
+            let ItemBody::Caption { block } = &it.body else {
+                continue;
+            };
+            let cites = block.source.as_ref().is_some_and(|s| s.artifact == art);
+            if cites && it.start.checked_add(it.duration)? > from {
+                captions.push(it.id.clone());
+            }
+        }
+        if !captions.is_empty() {
+            out.push(json!({ "track": track.id, "captions": captions }));
+        }
+    }
+    Ok(out)
+}
+
+/// Ops removing words of clip `clip` by its transcript `t` (artifact `art`; module docs): `Cut`
+/// removes the words `ranges` name, `Keep` every shown word they do not; `no_fillers` also
+/// removes every filler word the clip shows. Each range is checked against the words the clip
+/// shows (`WORD_RANGE_INVALID`, [`crate::analysis::check_range`]); `Keep` with no range is
+/// `INVALID_REQUEST`. Nothing to remove is no op, `echo.outcome` `noop` (owner question 8 (a)).
+/// `echo` is
+/// `{clip, mode, ranges, removed, tracks, leftBehind, outcome?}`: each range's [`echo`], each
+/// removed piece's `{words: [first, last], timeline: [from, to]}`, the tracks the pieces are
+/// closed on and the caption tracks left behind, `{track, captions}` (none of either for a
+/// noop).
 pub fn paper_edit(
     project: &Project,
     clip: &str,
     t: &Transcript,
+    art: &ArtifactRef,
     ranges: &[WordRange],
     mode: PaperMode,
     no_fillers: bool,
@@ -220,7 +266,7 @@ pub fn paper_edit(
             .map(|(l, r, w)| json!({ "words": w, "timeline": [l, r] }))
             .collect();
         let mut echoed = json!({ "clip": clip, "mode": mode_name, "ranges": echoes,
-                                 "removed": listed, "tracks": [] });
+                                 "removed": listed, "tracks": [], "leftBehind": [] });
         if pieces.is_empty() {
             echoed["outcome"] = json!("noop");
             return Ok(Composed {
@@ -229,7 +275,9 @@ pub fn paper_edit(
             });
         }
         let (ops, tracks) = cut_ops(project, item, &pieces, rate)?;
+        let behind = left_behind(project, ti.timeline, &tracks, &art.to_string(), pieces[0].0)?;
         echoed["tracks"] = json!(tracks);
+        echoed["leftBehind"] = json!(behind);
         Ok(Composed { ops, echo: echoed })
     };
     run().map_err(|e| crate::apply::hint_not_found(e, project))

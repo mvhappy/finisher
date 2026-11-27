@@ -57,7 +57,7 @@ impl Store {
         check_args_hash(r.args_hash.as_deref(), &r.tx_id)?;
         validate_checkpoint_name(&r.name)?;
         loop {
-            if let Some(c) = self.write(&r.tx_id, r.dry_run, |ctx| plan(ctx, &r))? {
+            if let Some(c) = self.write(&r.tx_id, r.dry_run, &[&r.branch], |ctx| plan(ctx, &r))? {
                 return Ok(c);
             }
             // Deduped; gone again (an import rewound it since): the checkpoint runs again.

@@ -1569,7 +1569,9 @@ export type Link =
  * Scopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own
  * file, make only that branch's subtree read-only (`BranchStatus::read_only`); any other
  * conflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the
- * project's. A write's reason is the project's, else its subtree's, else the lease's
+ * project's (`Store::read_only`). `RemoteOwner` and the lease's reasons (`LeaseHeld`,
+ * `LeaseLost`, `CatchingUp`; U2 stage 3 Task 8) are a branch's own. A write's reason is the
+ * project's, else its subtree's, else `RemoteOwner`, else its lease's
  * (`Store::read_only_for`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -7124,18 +7126,21 @@ export interface Via {
   plugin: string;
 }
 /**
- * Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).
+ * Why a branch is read-only by its subtree, or by itself (`branches[].readOnly` in
+ * `project.status`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchReadOnly".
  */
 export interface BranchReadOnly {
   /**
-   * `CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`).
+   * `CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the
+   * branch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`).
    */
   reason: ReadOnlyReason;
   /**
-   * The branch whose fork or conflict copy caused it: this one or an ancestor.
+   * The branch whose fork or conflict copy caused it: this one or an ancestor (the branch
+   * itself for `REMOTE_OWNER` and a lease reason).
    */
   scope: string;
 }
@@ -10045,6 +10050,10 @@ export interface HelperGrant {
  * via the `definition` "HistoryLog".
  */
 export interface HistoryLog {
+  /**
+   * The branch's generation, read with `head` (#688: `fin log` marks the read cursor at it).
+   */
+  generation: Generation;
   head: number;
   records: CommittedTx[];
 }
@@ -10913,7 +10922,7 @@ export interface JobSpawnRequest {
   role: JobSpawnRole;
 }
 /**
- * `job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `analyze`
+ * `job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `plugin.analyze`
  * naming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most
  * [`MAX_JOB_SUBMITS`] per job.
  *
@@ -11702,6 +11711,12 @@ export interface LookResult {
    * In `at` order.
    */
   frames: LookFrame[];
+  /**
+   * The branch rev of the snapshot drawn: the host's, from the snapshot its `prepare` wrote
+   * when the job ran (`extra.rev`), which may be past the params' `rev` (#688). The worker
+   * leaves it out; the host sets it on the result it keeps.
+   */
+  rev?: number;
   /**
    * Every frame's, in `at` order, bottom layer first within a frame.
    */

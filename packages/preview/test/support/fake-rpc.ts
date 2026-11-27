@@ -88,6 +88,12 @@ export class FakeRpc implements PreviewRpc {
   jobsWatch(): AsyncIterable<JobWatchEvent> {
     throw new Error("no jobs.watch here (the decoder pool's tests have their own fake)");
   }
+  async mediaPcm(): Promise<never> {
+    throw new Error("no media.pcm here (the feeder's tests have their own fake)");
+  }
+  async mediaPreviewFrames(): Promise<never> {
+    throw new Error("no media.previewFrames here (the provider's tests have their own fake)");
+  }
 }
 
 /** A `SessionHandle` over `{project: string}` JSON: apply takes only `rev + 1`, as the wasm one. */

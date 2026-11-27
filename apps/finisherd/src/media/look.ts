@@ -4,7 +4,10 @@
 // The handler reads the branch head once (`rev`, the timelines, their extents), resolves the
 // timeline to its id, refuses times outside `[0, extent]` (`INVALID_RANGE`: `eval_frame` past
 // the end answers an empty plan, which is not an error there), and submits the job with the
-// head it read, so equal looks of one head coalesce (`lookDedupe`). Unless `FIN_GPU=software` it
+// head it read (its rev, and its generation in the job's host state: `head-host.ts`), so equal
+// looks of one head coalesce (`lookDedupe`). The job's `prepare` reads the head again when it
+// runs, which other authors may have moved on: a waited answer names the rev drawn (the
+// `LookResult`'s), a queued one the rev read as it was submitted (#688). Unless `FIN_GPU=software` it
 // first waits for the capability answer (6D review S1): the answer pins the media GPU adapter
 // and retires the workers spawned before it, so the look runs on a pinned worker. Everything
 // else (the plan hashes, the inputs, the render, moving the PNGs) is the kind's
@@ -214,13 +217,17 @@ export function look(deps: LookDeps, owner: JobOwner, req: LookRequest, origin: 
     const deadline = deadlineIn(deps.waitMs ?? LOOK_WAIT_MS);
     yield* within(beforeGpuJob(deps.capabilities, owner), deadline, () => Effect.void);
     // An agent's folder: the job checks the setting again when it moves the frames (module docs).
-    const host: LookHost | undefined = req.out !== undefined && agent ? { agentOut: true } : undefined;
-    const job = yield* deps.engine.submit(owner, { kind: MEDIA_LOOK, params, project: req.projectId, ...(host === undefined ? {} : { host }) });
+    // The head read, by its generation too: the job's identity (`lookDedupe`, `head-host.ts`).
+    const host: LookHost = { generation: snap.generation, ...(req.out !== undefined && agent ? { agentOut: true as const } : {}) };
+    const job = yield* deps.engine.submit(owner, { kind: MEDIA_LOOK, params, project: req.projectId, host });
     // The job by its id, as every answer names a job (#571 item 4): `jobs.get` has its view.
-    if (req.wait === false) return { job: job.id };
+    // Queued, the head read as it was submitted (`rev`, #688): the job draws the head its
+    // `prepare` reads when it runs, this one or a later one, which its result names.
+    if (req.wait === false) return { job: job.id, rev: snap.rev };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the look keeps running: ask for its result with its job id") : e)),
     );
+    // The job's `LookResult`, which names the rev drawn (#688): `fin look` marks it as read.
     return yield* resultOf(done as JobView, agent ? (deps.heldRoots ?? []) : []);
   });
 }

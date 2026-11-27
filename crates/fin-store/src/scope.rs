@@ -35,13 +35,16 @@ use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::names::{ManifestName, SegmentName, SnapName};
 use crate::{ReadOnlyReason, StoreError};
 
-/// Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).
+/// Why a branch is read-only by its subtree, or by itself (`branches[].readOnly` in
+/// `project.status`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchReadOnly {
-    /// `CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`).
+    /// `CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the
+    /// branch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`).
     pub reason: ReadOnlyReason,
-    /// The branch whose fork or conflict copy caused it: this one or an ancestor.
+    /// The branch whose fork or conflict copy caused it: this one or an ancestor (the branch
+    /// itself for `REMOTE_OWNER` and a lease reason).
     pub scope: String,
 }
 

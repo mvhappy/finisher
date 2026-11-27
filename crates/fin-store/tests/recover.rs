@@ -656,9 +656,8 @@ fn superseded_rows_after_rewind_become_branch() {
     assert_eq!(f.branches(true).unwrap().len(), 1);
     assert_eq!(counted(&f), 1);
     assert_eq!(f.recover_groups().unwrap(), gf);
-    // A real one on the follower is refused.
-    let err = fin_core::CoreError::from(f.recover(req("real", Some(RecoverSel::All))).unwrap_err());
-    assert_eq!(err.code, "PROJECT_READ_ONLY");
+    // (A writes on a test lease, so no server holds `main` here: a real recovery on F would
+    // take the leases it needs on demand, U2 stage 3 Task 6.)
 
     let r = create_all(&mut b, "rec");
     assert_eq!(r.created.len(), 1);
@@ -894,7 +893,7 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     assert!(quarantine(&f).is_empty());
 
     // Import alone works while read-only (F follows: LEASE_HELD).
-    assert!(f.read_only().is_some());
+    assert!(f.read_only_for(MAIN).is_some());
     let mut imp = req("imp", None);
     imp.import_dir = Some(moved.clone());
     let r = f.recover(imp).unwrap();
@@ -1043,7 +1042,10 @@ fn diverged_side(e: &Env, won: impl FnOnce(&mut Store), tail: impl FnOnce(&mut S
         |_| {},
         |b| {
             winner(b);
-            on(b, "u2", &id_of(b, "side"), vec![insert(0, &a0(b))]);
+            // A stopped beating: B takes `side` too, as its write would (U2 stage 3 Task 6).
+            let side = id_of(b, "side");
+            e.take_branch(b, &side);
+            on(b, "u2", &side, vec![insert(0, &a0(b))]);
             won(b);
         },
     );

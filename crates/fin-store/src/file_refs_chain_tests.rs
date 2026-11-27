@@ -132,27 +132,28 @@ fn a_store_extends_its_chain_across_reopens_and_another_server_breaks_it() {
     let (data, dir) = (t.path().join("data"), t.path().join("p"));
     s.close().unwrap();
     let mut s = Store::open(&data, &dir).unwrap();
+    assert!(s.acquire_for_test(crate::MAIN));
     assert_eq!(epoch(&s).as_deref(), Some("2"));
     assert!(!doubts(&mut s).contains(&"otherWriter"));
     s.close().unwrap();
     // Another server takes the released lease: its acquisition replaced our record.
     let data_b = t.path().join("data-b");
     let mut b = Store::open(&data_b, &dir).unwrap();
-    assert!(b.lease().is_some(), "{:?}", b.lease_state());
+    assert!(b.acquire_for_test(crate::MAIN), "{:?}", b.lease_state());
     assert!(doubts(&mut b).contains(&"otherWriter"));
     b.close().unwrap();
     // Its own lone re-acquisition does not start a chain it never had.
     let mut b = Store::open(&data_b, &dir).unwrap();
-    assert!(b.lease().is_some());
+    assert!(b.acquire_for_test(crate::MAIN));
     assert!(doubts(&mut b).contains(&"otherWriter"));
     b.close().unwrap();
     // We, back after it, see its record replaced: broken, and still after a lone reopen.
     let mut s = Store::open(&data, &dir).unwrap();
-    assert!(s.lease().is_some());
+    assert!(s.acquire_for_test(crate::MAIN));
     assert!(doubts(&mut s).contains(&"otherWriter"));
     s.close().unwrap();
     let mut s = Store::open(&data, &dir).unwrap();
-    assert!(s.lease().is_some());
+    assert!(s.acquire_for_test(crate::MAIN));
     assert_eq!(epoch(&s).as_deref(), Some(BROKEN));
     assert!(doubts(&mut s).contains(&"otherWriter"));
 }
@@ -190,7 +191,11 @@ fn reopened_without_the_key(storage: Option<&str>) -> (Option<String>, bool) {
         std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
     }
     let mut s = Store::open(&data, &dir).unwrap();
-    assert!(s.lease().is_some(), "{storage:?} {:?}", s.lease_state());
+    assert!(
+        s.acquire_for_test(crate::MAIN),
+        "{storage:?} {:?}",
+        s.lease_state()
+    );
     let other = doubts(&mut s).contains(&"otherWriter");
     (meta(&s.conn, SOLE_WRITER_EPOCH).unwrap(), other)
 }
@@ -215,7 +220,7 @@ fn a_created_database_starts_its_chain_on_any_storage() {
     let mut s =
         Store::create_with(&data, &dir, "Demo", Rational::from_int(30), None, opts).unwrap();
     assert_eq!(s.storage_kind(), sync);
-    assert!(s.lease().is_some());
+    assert!(s.acquire_for_test(crate::MAIN));
     assert_eq!(chain(&s.conn).as_deref(), Some("1"));
     assert!(!doubts(&mut s).contains(&"otherWriter"));
 }
@@ -246,7 +251,7 @@ fn a_failed_broken_write_still_refuses_after_a_reopen_in_this_process() {
     s.close().unwrap();
     // The reopen's lone acquisition would extend over the stored epoch.
     let mut s = Store::open(&data, &dir).unwrap();
-    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    assert!(s.acquire_for_test(crate::MAIN), "{:?}", s.lease_state());
     assert!(
         doubts(&mut s).contains(&"otherWriter"),
         "{:?}",
@@ -283,7 +288,7 @@ fn a_created_project_on_a_sync_folder_never_sweeps() {
     let opts = opts_detecting(&dir, DROPBOX);
     let mut s =
         Store::create_with(&data, &dir, "Demo", Rational::from_int(30), None, opts).unwrap();
-    assert!(s.lease().is_some());
+    assert!(s.acquire_for_test(crate::MAIN));
     assert!(
         doubts(&mut s).contains(&"storageNotLocal"),
         "{:?}",
@@ -291,7 +296,7 @@ fn a_created_project_on_a_sync_folder_never_sweeps() {
     );
     s.close().unwrap();
     let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, DROPBOX)).unwrap();
-    assert!(s.lease().is_some());
+    assert!(s.acquire_for_test(crate::MAIN));
     assert!(doubts(&mut s).contains(&"storageNotLocal"));
 }
 
@@ -302,7 +307,7 @@ fn a_chain_started_locally_never_sweeps_once_the_folder_shows_as_sync() {
     assert_eq!(doubts(&mut s), Vec::<&str>::new());
     s.close().unwrap();
     let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, DROPBOX)).unwrap();
-    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    assert!(s.acquire_for_test(crate::MAIN), "{:?}", s.lease_state());
     assert!(
         doubts(&mut s).contains(&"storageNotLocal"),
         "{:?}",
@@ -322,7 +327,7 @@ fn a_sync_folder_with_a_local_override_never_starts_or_sweeps() {
     drop(c);
     set_override(&dir, "local");
     let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, DROPBOX)).unwrap();
-    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    assert!(s.acquire_for_test(crate::MAIN), "{:?}", s.lease_state());
     assert!(s.storage_warning().is_some(), "the override weakens sync");
     assert_eq!(chain(&s.conn), None, "unstarted");
     let d = doubts(&mut s);
@@ -375,7 +380,7 @@ fn a_local_override_over_a_network_share_never_sweeps() {
     set_override(&dir, "local");
     let network = crate::storage_kind::StorageKind::Network;
     let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, network)).unwrap();
-    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    assert!(s.acquire_for_test(crate::MAIN), "{:?}", s.lease_state());
     let d = doubts(&mut s);
     assert!(d.contains(&"storageNotLocal"), "{d:?}");
 }
@@ -391,7 +396,7 @@ fn a_recorded_sync_kind_never_sweeps_on_a_folder_detected_local() {
     std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
     let local = crate::storage_kind::StorageKind::Local;
     let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, local)).unwrap();
-    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    assert!(s.acquire_for_test(crate::MAIN), "{:?}", s.lease_state());
     let d = doubts(&mut s);
     assert!(d.contains(&"storageNotLocal"), "{d:?}");
 }

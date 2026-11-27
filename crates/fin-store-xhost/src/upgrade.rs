@@ -48,7 +48,7 @@ pub fn run(a: &Args, em: &mut Emitter) -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs_f64(a.secs);
     let h = hashes::of(&n.store, &n.db);
     let l = n.lease();
-    let ro = n.store.read_only();
+    let ro = n.store.main_read_only();
     n.em.emit(
         "upgraded",
         Some(&l),

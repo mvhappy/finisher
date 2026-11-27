@@ -45,7 +45,9 @@ impl AdapterChoice {
                     "GPU_UNAVAILABLE",
                     format!("FIN_GPU={value} names no adapter choice"),
                 )
-                .with_details(json!({ "FIN_GPU": value, "reason": "unknownChoice" }))
+                .with_details(
+                    json!({ "env": "FIN_GPU", "value": value, "reason": "unknownChoice" }),
+                )
                 .with_fix("set FIN_GPU to auto, software, metal, dx12, vulkan or webgpu"));
             }
         })

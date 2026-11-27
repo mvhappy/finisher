@@ -5,7 +5,7 @@
 
 use super::*;
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
-use fin_media::cache::{EntryFile, KeyInput};
+use fin_media::cache::{CacheKey, EntryFile, KeyInput, META_FILE};
 use fin_media::jobs::{CHUNK_BYTES, chunk_name, pcm_key_input};
 
 /// A stereo (or mono) 16-bit WAV of `frames` frames at `rate`, two different tones.
@@ -73,6 +73,55 @@ fn write_entry(dir: &Path, input: &KeyInput, samples: &[f32]) {
         created_at: 0,
     };
     std::fs::write(dir.join(META_FILE), serde_json::to_vec(&meta).unwrap()).unwrap();
+}
+
+/// 8C Task 16 design decision 1: `CachedSource` reads through fin-media's one checked reader
+/// (`PcmReader`), the one fin-node's `copyPcmRange` uses: the same meta, the same samples, the
+/// same refusals.
+#[test]
+fn cached_source_reads_through_the_shared_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = std::fs::canonicalize(tmp.path()).unwrap().join("entry");
+    std::fs::create_dir(&entry).unwrap();
+    let input = pcm_key_input(
+        "fp",
+        PcmRecipe::Pcm16m,
+        PcmLayout::Mono,
+        VendorClass::Software,
+    );
+    let per = PcmLayout::Mono.chunk_frames() as usize;
+    let samples: Vec<f32> = (0..per + 500).map(|i| (i % 977) as f32 / 977.0).collect();
+    write_entry(&entry, &input, &samples);
+    let key = CacheKey::compute(&input).to_string();
+    let dir = entry.clone();
+    let mut shared = PcmReader::open(
+        move |name: &str, cap| fin_shm::read_checked(&dir.join(name), cap),
+        &key,
+    )
+    .unwrap();
+    let mut cached = CachedSource::open(&entry, &key).unwrap();
+    assert_eq!(cached.meta(), shared.meta());
+    assert_eq!(cached.entry(), shared.entry());
+    let mut want = Vec::new();
+    shared
+        .read_range(per as u64 - 100, 300, |s| {
+            want.extend_from_slice(s);
+            Ok(())
+        })
+        .unwrap();
+    let mut got = Canonical::Mono(Vec::new());
+    cached.read(per as i64 - 100, 300, &mut got).unwrap();
+    assert_eq!(got, Canonical::Mono(want));
+    // A chunk that is not its digest: the shared reader's refusal, naming the chunk.
+    let mut bytes = std::fs::read(entry.join(chunk_name(1))).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(entry.join(chunk_name(1)), bytes).unwrap();
+    let mut c = CachedSource::open(&entry, &key).unwrap();
+    let e = c.read(per as i64, 1, &mut got).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), e.details["file"].as_str()),
+        ("PLAN_MISMATCH", Some(chunk_name(1).as_str()))
+    );
 }
 
 #[test]

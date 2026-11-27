@@ -51,13 +51,15 @@ export interface ReachAsk {
   readonly assets: ReadonlyArray<ReachAsset>;
   /** Whether evidence 3 (a read of each file still unproven) may be used. */
   readonly live: boolean;
+  /** Evidence 2 only from these libraries (a plugin job's rights may name some); every one the principal reaches when absent. */
+  readonly libraries?: ReadonlyArray<string> | undefined;
 }
 
 /** Where the evidence comes from; one a server lacks (no media, no libraries) is never evidence. */
 export interface FingerprintReachDeps {
   readonly vetted?: Pick<VettedOriginals, "get"> | undefined;
   /** The fingerprints of `fingerprints` a live catalogue row holds in a library `principal` reaches. */
-  readonly catalogued?: ((principal: Pick<Principal, "scopes">, fingerprints: ReadonlyArray<string>) => Effect.Effect<ReadonlySet<string>, FinError>) | undefined;
+  readonly catalogued?: ((principal: Pick<Principal, "scopes">, fingerprints: ReadonlyArray<string>, only?: ReadonlyArray<string>) => Effect.Effect<ReadonlySet<string>, FinError>) | undefined;
   /** Whether the asset's file in `projectId` matches `fingerprint` now. */
   readonly liveMatch?: ((projectId: string, record: unknown, fingerprint: string) => Effect.Effect<boolean, FinError>) | undefined;
 }
@@ -73,7 +75,7 @@ export function fingerprintReach(deps: FingerprintReachDeps, ask: ReachAsk): Eff
     }
     // 2. A library file the caller reaches.
     const open = [...fingerprints].filter((f) => !reached.has(f));
-    if (deps.catalogued !== undefined && open.length > 0) for (const f of yield* deps.catalogued(ask.principal, open)) if (fingerprints.has(f)) reached.add(f);
+    if (deps.catalogued !== undefined && open.length > 0) for (const f of yield* deps.catalogued(ask.principal, open, ask.libraries)) if (fingerprints.has(f)) reached.add(f);
     // 3. The file itself, now.
     if (ask.live && deps.liveMatch !== undefined) {
       for (const a of ask.assets) {
@@ -87,9 +89,11 @@ export function fingerprintReach(deps: FingerprintReachDeps, ask: ReachAsk): Eff
 
 /** Evidence 2 over the server's libraries: `library.lookup`'s query, rows marked `missing` left out; an unreadable catalogue is no evidence. */
 export function cataloguedIn(svc: Pick<LibraryService, "registry" | "deps">): NonNullable<FingerprintReachDeps["catalogued"]> {
-  return (principal, fingerprints) =>
+  return (principal, fingerprints, only) =>
     Effect.gen(function* () {
-      const libraries = reachable(svc, principal).map((l) => l.id);
+      const libraries = reachable(svc, principal)
+        .map((l) => l.id)
+        .filter((id) => only === undefined || only.includes(id));
       const keys = [...new Set(fingerprints)].filter((f) => f.length > 0 && f.length <= 200);
       const found = new Set<string>();
       if (libraries.length === 0) return found;

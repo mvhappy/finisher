@@ -83,8 +83,8 @@ pub use commit::{CommitOpts, head_moved};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use compact::CompactFail;
 pub use compact::{
-    CompactReport, CompactionStatus, PendingCompaction, TRIGGER as COMPACT_TRIGGER,
-    grace as compaction_grace,
+    CompactReport, CompactionStatus, PARKED_RETRY as COMPACT_PARKED_RETRY, PendingCompaction,
+    TRIGGER as COMPACT_TRIGGER, grace as compaction_grace,
 };
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
@@ -137,7 +137,8 @@ pub use scope::BranchReadOnly;
 pub use served::ServedTx;
 pub use server_id::{ServerIdentity, server_id, server_identity};
 pub use status::{
-    BranchStatus, INCOMPLETE_POLLS, ProjectStatus, QuarantineSummary, ReadOnly, StoreEvent, Warning,
+    BeatState, BranchStatus, INCOMPLETE_POLLS, LeaseStates, ProjectStatus, QuarantineSummary,
+    ReadOnly, StoreEvent, Warning,
 };
 #[cfg(any(test, feature = "test-hooks"))]
 pub use tick::hooks::{TickHooks, TickPoint};
@@ -320,9 +321,9 @@ pub struct Store {
     phase: tick::Phase,
     #[cfg(any(test, feature = "test-hooks"))]
     fail_after_apply: bool,
-    /// Test hook ([`Store::before_next_commit_for_test`]).
+    /// Test hooks ([`Store::before_next_commit_for_test`] and its siblings).
     #[cfg(any(test, feature = "test-hooks"))]
-    before_commit: Option<Box<dyn FnOnce() + Send>>,
+    hooks: write::WriteHooks,
 }
 
 impl Store {
@@ -436,26 +437,6 @@ impl Store {
             return Err(branch_not_found(branch).into());
         }
         branch::lineage::records_since(&self.conn, &id, after)
-    }
-
-    /// `history.log` (review batch L): the branch head and its last `limit` committed txs below
-    /// rev `before` (default: through the head), oldest first; below the fork they are its
-    /// ancestors' (each `tx.branch` names the branch that holds it).
-    pub fn log(
-        &self,
-        branch: &str,
-        before: Option<u64>,
-        limit: u64,
-    ) -> Result<HistoryLog, StoreError> {
-        let id = self.resolve_branch(branch)?;
-        if db::latest_rev(&self.conn, &id)?.is_none() {
-            return Err(branch_not_found(branch).into());
-        }
-        let head = self.head_of(&id);
-        let through = before.map_or(head, |b| b.saturating_sub(1).min(head));
-        let after = through.saturating_sub(limit);
-        let records = branch::lineage::records_between(&self.conn, &id, after, through)?;
-        Ok(HistoryLog { head, records })
     }
 
     /// Committed txs on `branch` with `rev > after`, with the branch's generation, read

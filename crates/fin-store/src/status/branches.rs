@@ -1,5 +1,6 @@
-//! `project.status`'s `branches[]` ([`BranchStatus`]), each with its subtree reason
-//! (`readOnly`, U2 stage 2, [`crate::scope`]).
+//! `project.status`'s `branches[]` ([`BranchStatus`]), each with its own reason (`readOnly`):
+//! its subtree's (U2 stage 2, [`crate::scope`]), else `REMOTE_OWNER`, else its lease's (U2
+//! stage 3 Task 8, scope: the branch itself). The project's reason is `status.readOnly`.
 
 use rusqlite::params;
 
@@ -43,11 +44,22 @@ impl Store {
                 head: self.head_of(&branch),
                 generation: crate::history::current(&self.conn, &branch)?,
                 exported_through: through.map_or(Ok(0), db::to_u64)?,
-                read_only: self.branch_read_only(&branch),
+                read_only: self.branch_own_read_only(&branch),
                 branch,
             });
         }
         Ok(out)
+    }
+
+    /// `branch`'s own reason: [`Store::branch_read_only`], else its lease's.
+    fn branch_own_read_only(&self, branch: &str) -> Option<crate::BranchReadOnly> {
+        self.branch_read_only(branch).or_else(|| {
+            self.lease_read_only_of(branch)
+                .map(|reason| crate::BranchReadOnly {
+                    reason,
+                    scope: branch.to_string(),
+                })
+        })
     }
 
     /// The rows while the database is lost (#762): the branches the head cache knows, `main`

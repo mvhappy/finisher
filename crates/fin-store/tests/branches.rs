@@ -858,12 +858,10 @@ fn create_branch_dry_run_writes_nothing() {
 
     // On a follower too (no lease): planned against the local database, nothing kept.
     let mut f = Store::open(&e.data, &e.dir).unwrap();
-    assert!(f.read_only().is_some());
-    let err = code(
-        f.create_branch(create("b1", MAIN, Some("feature")))
-            .unwrap_err(),
-    );
-    assert_eq!(err.code, "PROJECT_READ_ONLY");
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand). A real
+    // create would not need `main`'s: a new branch takes its own lease (spec 4 §4.9.3).
+    f.acquire_for_test(MAIN);
+    assert!(f.read_only_for(MAIN).is_some());
     let mut r = create("b1", MAIN, Some("feature"));
     r.dry_run = true;
     let planned = f.create_branch(r).unwrap();

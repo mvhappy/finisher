@@ -139,7 +139,7 @@ fn unreadable_project_file_keeps_cached_collect() {
 fn set_collect_refused_when_the_lease_went_between_ticks() {
     let e = env();
     let mut a = e.create("a");
-    assert_eq!(a.read_only(), None, "a holds the lease");
+    assert_eq!(a.read_only_for(fin_store::MAIN), None, "a holds the lease");
     // Another server takes `main`'s record over; `a` has not ticked since.
     fin_store::lease::take_over_branch_record_for_test(&e.dir.join(".finisher"), fin_store::MAIN);
     let before = fs::read(e.dir.join("finisher.project.json")).unwrap();

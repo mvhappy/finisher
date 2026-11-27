@@ -494,8 +494,10 @@ describe("storage", () => {
     await first.commit(tx("tx-1", 0, [addAsset]));
     await first.close();
     const again = keep(await Engine.open(serverData, projectDir));
-    expect(JSON.parse(await again.status()).lease.state).toBe("held");
+    // Leases are taken on demand (U2 stage 3 Task 6): writable at once, held from the commit on.
+    expect(JSON.parse(await again.status()).readOnly).toBeNull();
     expect(JSON.parse(await again.commit(tx("tx-2", 1, [addAsset]))).rev).toBe(2);
+    expect(JSON.parse(await again.status()).lease.state).toBe("held");
   });
 
   test("events include status on lease change", async () => {

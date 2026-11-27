@@ -422,3 +422,33 @@ fn features_repeatable_and_serialised() {
     let bytes = a.to_le_bytes();
     assert_eq!(bytes.len(), 16 + 4 * a.data.len());
 }
+
+/// The boundary features' mel rows (Task 9's `MelFrames`; plan 8C Task 12): whisper's log10
+/// mel power before the per-window clamp and scaling, frame-major, one row per 10 ms hop. The
+/// model input is exactly these values through `clamp_and_scale`.
+#[test]
+fn whisper_boundary_rows_are_the_unclamped_log_mel() {
+    let fe = whisper::FrontEnd::new();
+    let mut x = tone(440.0, 0.5, 8_000);
+    x.extend(vec![0.0f32; 8_000]);
+    let rows = fe.log_mel_rows(&x);
+    let mel = fe.log_mel(&x);
+    assert_eq!(rows.len(), whisper::N_MELS * whisper::frames(x.len()));
+    assert_eq!(mel.n_frames, whisper::frames(x.len()));
+    // Silence reaches the floor, which the clamp would have lifted.
+    assert!(rows.iter().any(|&v| v == -10.0), "no floor value");
+    let mut scaled: Vec<f64> = rows.iter().map(|&v| f64::from(v)).collect();
+    whisper::clamp_and_scale(&mut scaled);
+    for t in 0..mel.n_frames {
+        for m in 0..whisper::N_MELS {
+            let want = mel.get(m, t);
+            let got = scaled[t * whisper::N_MELS + m] as f32;
+            // The rows are rounded to f32 before the clamp, the model input after it.
+            assert!(
+                (want - got).abs() <= 1e-6,
+                "mel {m} frame {t}: {want} vs {got}"
+            );
+        }
+    }
+    assert!(fe.log_mel_rows(&[0.0; 100]).is_empty());
+}

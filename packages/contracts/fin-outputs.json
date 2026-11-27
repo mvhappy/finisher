@@ -4813,7 +4813,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -4826,6 +4826,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -5606,7 +5616,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -5619,6 +5629,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -5680,7 +5700,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -5693,6 +5713,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -6233,6 +6263,25 @@
             "keyframe.set"
           ],
           "type": "string"
+        },
+        "LeftBehind": {
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
+          "properties": {
+            "captions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "captions"
+          ],
+          "type": "object"
         },
         "MarkerAddCmd": {
           "description": "A step's `cmd`: `marker.add`.",
@@ -11190,6 +11239,25 @@
           ],
           "type": "string"
         },
+        "LeftBehind": {
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
+          "properties": {
+            "captions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "captions"
+          ],
+          "type": "object"
+        },
         "Line_AssetAddCmd": {
           "description": "A `batch` line's result: its number, its command's current name and its part;\n`deprecated` when the line named the command by a live alias.",
           "properties": {
@@ -14829,7 +14897,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -14842,6 +14910,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -14903,7 +14981,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -14916,6 +14994,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -23626,7 +23714,7 @@
             },
             {
               "const": "other",
-              "description": "A GPU API (the compositor's), or a backend not in [`MEDIA_BACKENDS`].",
+              "description": "A GPU API (the compositor's), `cpu`, or a backend not in [`MEDIA_BACKENDS`].",
               "type": "string"
             }
           ]
@@ -33912,6 +34000,42 @@
             "pinned"
           ],
           "type": "object"
+        },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -33960,6 +34084,51 @@
                 "array",
                 "null"
               ]
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             }
           },
           "required": [
@@ -34010,6 +34179,51 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             }
           },
           "required": [
@@ -46018,6 +46232,42 @@
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
           "type": "string"
+        },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -46057,6 +46307,57 @@
               },
               "type": "array"
             },
+            "rev": {
+              "description": "The branch rev measured: the head the job read when it ran (#688).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
+            },
             "timeline": {
               "type": "string"
             },
@@ -46067,6 +46368,7 @@
           "required": [
             "kind",
             "timeline",
+            "rev",
             "from",
             "to",
             "lines"
@@ -46115,6 +46417,51 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             },
             "stats": {
               "$ref": "#/$defs/ListenJobStats"
@@ -46185,6 +46532,57 @@
               "const": "queued",
               "type": "string"
             },
+            "rev": {
+              "description": "The branch head read as the job was submitted (#688): the job measures the head it reads\nwhen it runs, this one or a later one, which its result names. A server before #688\nnames none: then it is the head `fin` read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
+            },
             "timeline": {
               "type": "string"
             },
@@ -46203,6 +46601,7 @@
           "required": [
             "kind",
             "timeline",
+            "rev",
             "job"
           ],
           "type": "object"
@@ -50158,6 +50557,42 @@
           ],
           "type": "object"
         },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
+        },
         "SetAside": {
           "description": "A record kept in quarantine ([`TxStatus::SetAside`](crate::TxStatus)). `reason`:\n`SUPERSEDED`, `DIVERGED_TAIL`, `SALVAGED`, `MISSING_FROM_FOLDER`, `STALE_EPOCH`,\n`MALFORMED`, `CONFLICT_COPY`, `ID_COLLISION`, `IMPORTED`; `origin`: `local`, `folder`,\n`foreign`, `salvage`.",
           "properties": {
@@ -50938,12 +51373,64 @@
                 "$ref": "#/$defs/LogLine"
               },
               "type": "array"
+            },
+            "rev": {
+              "description": "The rev the page was read at: the head, under the key every read answers (#688).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             }
           },
           "required": [
             "kind",
             "branch",
             "head",
+            "rev",
             "records",
             "next"
           ],
@@ -50973,6 +51460,51 @@
             "kind": {
               "const": "record",
               "type": "string"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             },
             "tx": {
               "$ref": "#/$defs/LogEntry"
@@ -51011,6 +51543,51 @@
             },
             "setAside": {
               "$ref": "#/$defs/SetAside"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             },
             "txId": {
               "type": "string"
@@ -51367,6 +51944,42 @@
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
           "type": "string"
+        },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -51401,6 +52014,57 @@
               "const": "drawn",
               "type": "string"
             },
+            "rev": {
+              "description": "The branch head the stills were drawn at: the one the job read when it ran, which may be\npast the head `fin` resolved `times` against (#688). A server before #688 names none:\nthen it is the head `fin` read, which the stills are of or come after, and no read is\nmarked.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
+            },
             "skipped": {
               "description": "The layers left out, and why.",
               "items": {
@@ -51432,6 +52096,7 @@
             "kind",
             "timeline",
             "times",
+            "rev",
             "stills",
             "skipped",
             "adapter",
@@ -51467,6 +52132,57 @@
               "const": "queued",
               "type": "string"
             },
+            "rev": {
+              "description": "The branch head read as the job was submitted (#688): the job draws the head it reads\nwhen it runs, this one or a later one, which its result names. A server before #688\nnames none: then it is the head `fin` read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
+            },
             "timeline": {
               "type": "string"
             },
@@ -51481,6 +52197,7 @@
             "kind",
             "timeline",
             "times",
+            "rev",
             "job"
           ],
           "type": "object"
@@ -62104,14 +62821,14 @@
     "project.status": {
       "$defs": {
         "BranchReadOnly": {
-          "description": "Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).",
+          "description": "Why a branch is read-only by its subtree, or by itself (`branches[].readOnly` in\n`project.status`).",
           "properties": {
             "reason": {
               "$ref": "#/$defs/ReadOnlyReason",
-              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`)."
+              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`)."
             },
             "scope": {
-              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor.",
+              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason).",
               "type": "string"
             }
           },
@@ -62720,7 +63437,7 @@
           "type": "object"
         },
         "ReadOnlyReason": {
-          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's. A write's reason is the project's, else its subtree's, else the lease's\n(`Store::read_only_for`).",
+          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's (`Store::read_only`). `RemoteOwner` and the lease's reasons (`LeaseHeld`,\n`LeaseLost`, `CatchingUp`; U2 stage 3 Task 8) are a branch's own. A write's reason is the\nproject's, else its subtree's, else `RemoteOwner`, else its lease's\n(`Store::read_only_for`).",
           "oneOf": [
             {
               "enum": [
@@ -62815,14 +63532,14 @@
     "project.takeover": {
       "$defs": {
         "BranchReadOnly": {
-          "description": "Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).",
+          "description": "Why a branch is read-only by its subtree, or by itself (`branches[].readOnly` in\n`project.status`).",
           "properties": {
             "reason": {
               "$ref": "#/$defs/ReadOnlyReason",
-              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`)."
+              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`)."
             },
             "scope": {
-              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor.",
+              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason).",
               "type": "string"
             }
           },
@@ -63431,7 +64148,7 @@
           "type": "object"
         },
         "ReadOnlyReason": {
-          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's. A write's reason is the project's, else its subtree's, else the lease's\n(`Store::read_only_for`).",
+          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's (`Store::read_only`). `RemoteOwner` and the lease's reasons (`LeaseHeld`,\n`LeaseLost`, `CatchingUp`; U2 stage 3 Task 8) are a branch's own. A write's reason is the\nproject's, else its subtree's, else `RemoteOwner`, else its lease's\n(`Store::read_only_for`).",
           "oneOf": [
             {
               "enum": [
@@ -75229,7 +75946,7 @@
           "type": "object"
         },
         "ReadOnlyReason": {
-          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's. A write's reason is the project's, else its subtree's, else the lease's\n(`Store::read_only_for`).",
+          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's (`Store::read_only`). `RemoteOwner` and the lease's reasons (`LeaseHeld`,\n`LeaseLost`, `CatchingUp`; U2 stage 3 Task 8) are a branch's own. A write's reason is the\nproject's, else its subtree's, else `RemoteOwner`, else its lease's\n(`Store::read_only_for`).",
           "oneOf": [
             {
               "enum": [
@@ -80027,8 +80744,27 @@
           ],
           "type": "string"
         },
+        "LeftBehind": {
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
+          "properties": {
+            "captions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "captions"
+          ],
+          "type": "object"
+        },
         "PaperEdit": {
-          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
           "properties": {
             "artifact": {
               "type": "string"
@@ -80041,6 +80777,16 @@
                 "$ref": "#/$defs/Cut"
               },
               "type": "array"
+            },
+            "leftBehind": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/LeftBehind"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             },
             "mode": {
               "type": "string"
@@ -80185,7 +80931,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -80198,6 +80944,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -80326,7 +81082,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -80339,6 +81095,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -80514,8 +81280,27 @@
           ],
           "type": "string"
         },
+        "LeftBehind": {
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
+          "properties": {
+            "captions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "captions"
+          ],
+          "type": "object"
+        },
         "PaperEdit": {
-          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
           "properties": {
             "artifact": {
               "type": "string"
@@ -80528,6 +81313,16 @@
                 "$ref": "#/$defs/Cut"
               },
               "type": "array"
+            },
+            "leftBehind": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/LeftBehind"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             },
             "mode": {
               "type": "string"
@@ -80672,7 +81467,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -80685,6 +81480,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -80813,7 +81618,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -80826,6 +81631,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"

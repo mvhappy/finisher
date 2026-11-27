@@ -14,12 +14,20 @@
 //! - `transcriptPage(ref, cursor, maxBytes, expect?)`, `transcriptMarks(ref, set, fromMs, toMs,
 //!   maxMarks)`, `listing(fingerprints, projectId?)`: the read side (8C Task 17, `read.rs`),
 //!   untouched; the caller finds the entry by reach first.
+//! - `analyzeResultCheck(resultJson)`: an `analyze` job's answer decoded and checked
+//!   (`analyze_result.rs`, 8C Task 15).
+//! - `copyPcmRange(entryDir, key, inDir, name, startFrame, frames)`: frames of a PCM cache
+//!   entry copied into a job's `in/` for the `media.pcm` host call (`pcm_copy.rs`, 8C Task 16),
+//!   off the main thread; resolves to `{frames, startSample, bytes}` JSON.
 //! - `close()` runs after every call before it and drops the index, so a stopped server holds
 //!   no file in the cache; every later call rejects with `CACHE_IO {reason: io}`.
 
 mod adopt;
+mod analyze_result;
 mod commit;
 mod index;
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+mod pcm_copy;
 mod read;
 mod store;
 
@@ -136,6 +144,14 @@ pub fn analysis_artifact_ref(recipe_json: String, kind: String) -> Result<String
     recipe.check().map_err(reject)?;
     let kind = kind_arg(&kind).map_err(reject)?;
     Ok(recipe.artifact_ref(kind).to_string())
+}
+
+/// An `analyze` job's answer as the host takes it (`analyze_result.rs`): the decoded
+/// `AnalyzeResult` as JSON, or `PLUGIN_OUTPUT_INVALID {reason: schema, rule}`.
+#[napi(catch_unwind)]
+pub fn analyze_result_check(result_json: String) -> Result<String> {
+    let r = analyze_result::check_analyze_result(&result_json).map_err(reject)?;
+    serde_json::to_string(&r).map_err(|e| reject(CoreError::new("INTERNAL", e.to_string())))
 }
 
 /// Opens the analysis cache of `serverData` (`cache/analysis/`, created) with a cap of
@@ -408,4 +424,64 @@ impl AnalysisCache {
         let cap = bytes_arg("capBytes", cap_bytes)?;
         self.run(env, move |c| json_of(&c.set_cap(cap)?))
     }
+}
+
+/// The copy of `copyPcmRange`, off the main thread.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+pub struct PcmCopyTask {
+    entry_dir: PathBuf,
+    key: String,
+    in_dir: PathBuf,
+    name: String,
+    start: u64,
+    frames: u64,
+}
+
+impl Task for PcmCopyTask {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<String> {
+        guarded(
+            || {
+                let c = pcm_copy::copy_pcm_range(
+                    &self.entry_dir,
+                    &self.key,
+                    &self.in_dir,
+                    &self.name,
+                    self.start,
+                    self.frames,
+                )
+                .map_err(reject)?;
+                json_of(&c).map_err(reject)
+            },
+            || {},
+        )
+    }
+
+    fn resolve(&mut self, _env: Env, out: String) -> Result<String> {
+        Ok(out)
+    }
+}
+
+/// Copies frames `[startFrame, startFrame + frames)` of the PCM cache entry `key` in `entryDir`
+/// (clipped to its end) into `inDir/name` (module docs; `pcm_copy.rs`).
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind, ts_return_type = "Promise<string>")]
+pub fn copy_pcm_range(
+    entry_dir: String,
+    key: String,
+    in_dir: String,
+    name: String,
+    start_frame: f64,
+    frames: f64,
+) -> Result<AsyncTask<PcmCopyTask>> {
+    Ok(AsyncTask::new(PcmCopyTask {
+        entry_dir: entry_dir.into(),
+        key,
+        in_dir: in_dir.into(),
+        name,
+        start: count_arg("startFrame", start_frame)?,
+        frames: count_arg("frames", frames)?,
+    }))
 }

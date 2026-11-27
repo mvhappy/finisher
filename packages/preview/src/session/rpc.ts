@@ -17,9 +17,11 @@
  * (`CapUrlsOptions`, `cap-urls.ts`), so nothing else in the pool changes.
  */
 import type { CommittedTx, PatchRecord, ProxyCodec, ProxyTier } from "@finisher/core-types";
+import type { PcmAnswerLike } from "../audio/sources.ts";
 import type {
   JobsWatchPayload,
   JobWatchEventSchema,
+  MediaPcmPayload,
   MediaProxyPayload,
   MediaPreviewFramesPayload,
   MediaPreviewFramesSuccess,
@@ -67,6 +69,7 @@ export interface MediaProxyResult {
   readonly job?: string | null;
 }
 export type JobsWatchParams = typeof JobsWatchPayload.Type;
+export type MediaPcmParams = typeof MediaPcmPayload.Type;
 /** One `jobs.watch` item as the wire carries it (the job's view under `jobView`, #571). */
 export type JobWatchEvent = typeof JobWatchEventSchema.Encoded;
 /** Untyped in the contracts (`{timeline, rev, frames: [{at, key, file, plan, …}], …}`, `media.ts`). */
@@ -106,6 +109,10 @@ export interface PreviewRpc {
   mediaProxy(params: MediaProxyParams): Promise<MediaProxyResult>;
   /** `jobs.watch {ids}`: each job's view, then its events, as `opsSubscribe` streams; `signal` ends it. */
   jobsWatch(params: JobsWatchParams, signal: AbortSignal): AsyncIterable<JobWatchEvent>;
+  /** `media.pcm`: an audio-only asset's `pcm48` entry, or the job making it (`wait: false`; 6F Tasks 14, 16). */
+  mediaPcm(params: MediaPcmParams): Promise<PcmAnswerLike>;
+  /** `media.previewFrames`: server-rendered frames (6F Decision 22), the server-frames provider's source. */
+  mediaPreviewFrames(params: MediaPreviewFramesParams): Promise<MediaPreviewFramesResult>;
 }
 
 /**
@@ -119,6 +126,5 @@ export interface ClientRpc extends PreviewRpc {
   projectOpen(params: ProjectOpenParams): Promise<ProjectRefResult>;
   projectCreate(params: ProjectCreateParams): Promise<ProjectRefResult>;
   txCommit(params: TxCommitParams): Promise<CommittedTx>;
-  mediaPreviewFrames(params: MediaPreviewFramesParams): Promise<MediaPreviewFramesResult>;
   patchesSubscribe(params: OpsSubscribeParams, signal: AbortSignal): AsyncIterable<PatchRecord>;
 }

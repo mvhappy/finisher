@@ -18,9 +18,7 @@ use fin_core::CoreError;
 use serde_json::json;
 
 use crate::ReadOnlyReason;
-use crate::export::StoreLease;
 use crate::lease::LeaseState;
-use crate::tick::Gate;
 use crate::{Store, StoreError};
 
 const WHY: &str = "the project needs a newer Finisher: this server follows it without the lease";
@@ -46,26 +44,26 @@ impl Store {
         }
     }
 
-    /// While [`Store::newer_format`] or the project file is old: lets go of a held lease
-    /// (module docs) and reports why there is none. Returns whether it is either.
+    /// While [`Store::newer_format`] or the project file is old: lets go of every branch's
+    /// held lease (module docs) and reports why there is none. Returns whether it is either.
     pub(crate) fn follow_if_newer(&mut self) -> bool {
         let Some(why) = self.follow_only() else {
+            // Readable again: a branch noted only for that reads as not taken.
+            self.ctl.forget_seen(&[WHY, WHY_OLD]);
             return false;
         };
-        if self.export.lease.real().is_some() {
-            // Dropping the lease stops and joins its heartbeat thread.
-            self.export.lease = StoreLease::default();
-            self.phase.io_gen += 1;
-            self.ctl.gate = Gate::Open;
-            self.ctl.check_error = None;
+        let reason = if why == ReadOnlyReason::OldLayout {
+            WHY_OLD
+        } else {
+            WHY
+        };
+        let state = LeaseState::lost(crate::lease::LostKind::NotTaken, reason);
+        if self.export.leases.any_real() {
+            // Dropping a lease takes it out of its table's beat.
+            self.let_go_all(&state);
         }
-        if self.export.lease.0.is_none() {
-            let reason = if why == ReadOnlyReason::OldLayout {
-                WHY_OLD
-            } else {
-                WHY
-            };
-            self.ctl.seen = LeaseState::lost(crate::lease::LostKind::Unavailable, reason);
+        if self.export.leases.branches().is_empty() {
+            self.ctl.set_seen_all(&[], &state);
         }
         true
     }

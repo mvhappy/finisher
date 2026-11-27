@@ -1191,6 +1191,7 @@ dependencies = [
 name = "fin-analyze"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "fin-core",
  "fin-plugin-api",
  "fin-plugin-sdk",
@@ -1476,6 +1477,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "fin-core",
+ "fin-errors",
  "fin-media",
  "libm",
  "proptest",

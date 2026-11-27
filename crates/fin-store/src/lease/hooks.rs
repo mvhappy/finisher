@@ -50,6 +50,28 @@ pub(super) fn faults<T>(dir: &Path, f: impl FnOnce(&mut Faults) -> T) -> T {
     f(all.entry(dir.to_path_buf()).or_default())
 }
 
+/// Test hook: the next claim created in `dir` (`leases/` for a branch's) runs `f` right
+/// before it is created.
+#[doc(hidden)]
+pub fn before_next_claim_for_test(dir: &Path, f: impl FnOnce() + Send + 'static) {
+    lock(before_claims()).insert(dir.to_path_buf(), Box::new(f));
+}
+
+type Hook = Box<dyn FnOnce() + Send>;
+
+fn before_claims() -> &'static Mutex<HashMap<PathBuf, Hook>> {
+    static ALL: OnceLock<Mutex<HashMap<PathBuf, Hook>>> = OnceLock::new();
+    ALL.get_or_init(Default::default)
+}
+
+/// Runs the hook [`before_next_claim_for_test`] set for `dir`, if any.
+pub(super) fn before_claim(dir: &Path) {
+    let hook = lock(before_claims()).remove(dir);
+    if let Some(f) = hook {
+        f();
+    }
+}
+
 /// Test hook: of the next reads of `dir/lease.json` (by anyone in this process), `skip` are
 /// real, then `n` return `fault`; later ones are real again. Replaces any earlier script.
 #[doc(hidden)]

@@ -4,7 +4,7 @@
 //! store judges every agent write (#634). Another author's change refuses the agent's write
 //! over it until the agent reads; after `fin view` names the change (`since`) and acks, the
 //! same write commits. A person's write is judged the same way (Task 8): from the cursor its
-//! reads keep in `fin-config.json`, sent as `seenRev`.
+//! reads keep in `fin-config.json`, sent as `seenRev`; `fin log` is one of those reads (#688).
 
 mod support;
 
@@ -180,5 +180,40 @@ fn after_a_rebuild_a_write_says_which_read_moves_the_cursor_then_commits() {
     // A read moves the cursor to the rebuilt history; the same write commits.
     ok(host.fin(&dir, &["view"]));
     let done = ok(host.fin(&dir, &add));
+    assert!(done["txId"].is_string(), "{done}");
+}
+
+/// 7b (#688): `fin log` is a read. Against the real server its page answers `rev`, names the
+/// other author's record in `since` and moves the person's cursor at the generation
+/// `history.log` read with its head: the write it refused then commits.
+#[test]
+fn a_log_page_moves_a_persons_cursor() {
+    let Some(host) = AgentHost::start("seen_live_log") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let asset = asset_of(&host, &dir);
+    let s = host.open(&project, "draft");
+    let root = s.root.clone().unwrap();
+    let ws = host.workspace(&dir, &s);
+    let insert = [
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", &asset, "--dur", "4s",
+    ];
+    let clip = ok(host.agent(&s, &ws, &insert))["bindings"]["$clip"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(host.fin(&dir, &["log", "--branch", &root]));
+    let theirs = ok(host.agent(&s, &ws, &["clip", "trim", &clip, "--end", "-1s"]));
+    let trim = ["clip", "trim", &clip, "--start", "+1s", "--branch", &root];
+    assert_eq!(host.fin(&dir, &trim).code, 4, "unread: refused");
+    let page = ok(host.fin(&dir, &["log", "--branch", &root, "--limit", "1"]));
+    assert_eq!(page["rev"], page["head"], "{page}");
+    assert_eq!(page["rev"], theirs["rev"], "{page}");
+    let others = page["since"]["others"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{page}"));
+    assert!(others.iter().any(|o| o["rev"] == theirs["rev"]), "{page}");
+    let done = ok(host.fin(&dir, &trim));
     assert!(done["txId"].is_string(), "{done}");
 }
