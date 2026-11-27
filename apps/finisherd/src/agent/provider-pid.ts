@@ -63,6 +63,8 @@ export interface Totals {
   readonly cacheRead: number;
   readonly cacheWrite: number;
   readonly costMicros: number;
+  /** Codex's reasoning tokens (plan 7E Task 13, `codex/usage.ts`); absent in Claude Code's records. */
+  readonly reasoning?: number;
 }
 
 /** The CLI's own accounting at a process's clean end (module docs). */

@@ -43,7 +43,7 @@ import { CliSession, type EventSink, IDLE_CLOSE_MS } from "../cli/instances.ts";
 import { interruptedNote, resumeState, toldIds } from "../cli/resume.ts";
 import type { Ids } from "../clock.ts";
 import { systemIds } from "../clock.ts";
-import { aliveProcesses, forgetProcess, recordProcess } from "../provider-pid.ts";
+import { aliveProcesses, type CliBaseline, forgetProcess, lastBaseline, noteResult, recordProcess } from "../provider-pid.ts";
 import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sandbox.ts";
 import type { FramesPolicy } from "../builtin/tool-images.ts";
 import { codexGuardian, codexSettings, framesPolicy } from "../settings.ts";
@@ -51,8 +51,8 @@ import { CODEX_CAPABILITIES, type CodexDetection, detectCodex } from "./detect.t
 import { detectAllowRules, execPolicyAdvisory, execPolicyRefusal } from "./exec-rules.ts";
 import { handshake } from "./handshake.ts";
 import { type CodexLaunch, type CodexMode, type CodexTools, codexLaunch, threadResumeParams } from "./launch.ts";
-import { SIGNIN_FIX, TotalDeltaUsage } from "./map.ts";
-import type { CodexModelCache } from "./models.ts";
+import { SIGNIN_FIX } from "./map.ts";
+import { type CodexModelCache, codexUsageCost } from "./models.ts";
 import { codexInstanceNotices } from "./notices.ts";
 import { type CodexItems, codexPermissions, type CodexRequestPort } from "./permissions.ts";
 import { type CodexProbeResult, checkInstance, codexProbeFlagsHash, completeProbe, type InstanceFacts, probeCodex } from "./probe.ts";
@@ -60,6 +60,9 @@ import { type AgentPlaces, codexHomeSpellings, instancePaths, isPlaces, type Pla
 import { placerFor } from "./agent-places.ts";
 import { codexRpc } from "./rpc.ts";
 import { CLOSE_EXIT_WAIT_MS, CodexInstance } from "./session.ts";
+import { type ProviderTurns, revertThread } from "./rollback.ts";
+import { chargedOf, codexOffset, CodexUsage, serviceTierRefusal, ZERO_CODEX } from "./usage.ts";
+import type { Catalogue } from "../catalogue/catalogue.ts";
 
 /** How long the handshake (initialize … `thread/start`) may take (Task 0: well under a second). */
 export const HANDSHAKE_TIMEOUT_MS = 30_000;
@@ -83,6 +86,12 @@ export interface CodexDeps {
   /** What is left of a session's token budget (the per-turn projection the gate reserves). */
   readonly remaining?: (sessionId: string) => { readonly tokens: number | null; readonly moneyMicros: number | null };
   readonly turnEstimateTokens?: number;
+  /** The money a plan account is shown (OpenRouter's `openai/<model>` price, Decision 11); absent: none. */
+  readonly catalogue?: Pick<Catalogue, "projectedMicros">;
+  /** `agents.codex.chargePlanMoney`: a plan account's money is charged too (spec §13.1). */
+  readonly chargePlanMoney?: () => boolean;
+  /** The durable run → Codex turn map (`AgentStore.providerTurns`, Decision 18); absent, no rollback. */
+  readonly providerTurns?: ProviderTurns;
   readonly os?: NodeJS.Platform;
   readonly ids?: Ids;
   /** Detection (default `detectCodex` over `sandbox`; tests). */
@@ -127,8 +136,8 @@ export interface CodexDeps {
 
 const asDetection = (d: CodexDetection): Detection => ({ installed: true, version: d.version, supported: `= ${d.pinned}`, signedIn: d.signedIn === true, capabilities: CODEX_CAPABILITIES });
 const attempt = <A>(f: () => A | Promise<A>) => Effect.tryPromise({ try: async () => f(), catch: toFinError });
-/** Until Task 13's `thread/revert`: nothing to roll back while no process runs either. */
-const noRollback = () => Effect.fail(finError("PROVIDER_UNAVAILABLE", "rolling a Codex thread back is not built yet", { harness: "codex", reason: "rollbackNotBuilt" }));
+/** Without the turn map (`providerTurns`) there is nothing to revert by. */
+const noRollback = () => Effect.fail(finError("PROVIDER_UNAVAILABLE", "this Codex session cannot roll its thread back", { harness: "codex", reason: "noRevert" }));
 
 /**
  * Detection's answer as a refusal (7E-1 follow-up): **any** `problem` (a version other than the
@@ -178,7 +187,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
             return r.instance;
           });
         const session = yield* CliSession.open(
-          { harness: "codex", rollbackIdle: noRollback, instance, ref, start, idleCloseMs, log, ...(state === undefined ? {} : { known: state.known }), ...(note === undefined ? {} : { note, told: toldIds(state?.interrupted ?? []) }) },
+          { harness: "codex", rollbackIdle: noRollback, rollbackStarts: deps.providerTurns !== undefined, instance, ref, start, idleCloseMs, log, ...(state === undefined ? {} : { known: state.known }), ...(note === undefined ? {} : { note, told: toldIds(state?.interrupted ?? []) }) },
           resumed,
         );
         yield* Effect.addFinalizer(() => Effect.promise(() => session.close()));
@@ -211,6 +220,23 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       if (aliveProcesses(dir, deps.processStart).length > 0) {
         return yield* Effect.fail(finError("PROVIDER_UNAVAILABLE", "an earlier Codex process of this session is still running", { harness: "codex", reason: "previousProcessAlive" }, "try again in a moment"));
       }
+      // Task 13: a resumed thread's totals count from the last process's own baseline (`usage.ts`).
+      const charged = chargedOf(s.usage);
+      let pid: number | null = null;
+      const planMoney = deps.chargePlanMoney?.() === true;
+      const usage: CodexUsage = new CodexUsage({
+        offset: thread === null ? ZERO_CODEX : codexOffset(lastBaseline(dir), charged),
+        cost: (tokens) => (deps.catalogue === undefined ? (d.authMethod === "apiKey" ? {} : { costBasis: "subscription" }) : codexUsageCost(deps.catalogue, { authMethod: d.authMethod, chargePlanMoney: planMoney }, s.model, tokens)),
+        onTotal: (cli) => {
+          if (pid === null) return;
+          try {
+            noteResult(dir, pid, { cli, offset: usage.offset, charged });
+          } catch (e) {
+            // A stale baseline only over-charges a later resume.
+            log("codex usage baseline not recorded", { pid, error: String(e).slice(0, 200) });
+          }
+        },
+      });
       // `agents.frames` (#365), read per process start: withheld, `view_image` off and the note.
       const frames = (deps.frames ?? ((p: string) => framesPolicy(deps.sandbox.serverData, p)))(spec.projectId);
       const plan = yield* attempt(() => codexLaunch(s, spec, found, os, { mode, binary: d.path, ...(frames.send ? {} : { framesWithheld: true }) }));
@@ -230,7 +256,8 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // Codex looks for `rg` beside itself: the directory is read, nothing else of the install.
       // The app server alone runs on the user's own home (`cliHome`, plan 7D Task 19).
       const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [dirname(plan.argv[0]!)], cliHome: true });
-      const child = yield* tracked(dir, instance, spawned);
+      const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
+      pid = child.pid;
       const notices: ProviderEvent[] = [
         ...codexInstanceNotices({ mode, codexSandbox: plan.codexSandbox }),
         ...(frames.send ? [] : [{ type: "notice", name: "framesWithheld", details: { harness: "codex", reason: frames.reason } } satisfies ProviderEvent]),
@@ -249,14 +276,17 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
         sink,
         child,
         rpc,
-        check: (facts, places) => check(facts, plan, places),
+        // An API key on an unpriced service tier is refused before any turn (Decision 11, Task 13).
+        check: (facts, places) => check(facts, plan, places) ?? serviceTierRefusal(d.authMethod, facts, s.model),
         requests: (emit, items) => factory(emit, { rerun, items, tools: plan.tools }),
         mode,
         tools: plan.tools,
         ...(deps.knownSafe === undefined ? {} : { knownSafe: deps.knownSafe }),
         notices,
-        usage: new TotalDeltaUsage(),
+        usage,
         ref: () => (named === null ? null : { kind: "codex", id: named }),
+        // Decision 18: `thread/revert` by the durable run → turn map (`rollback.ts`).
+        ...(deps.providerTurns === undefined ? {} : { revert: (toRun: number, threadId: string) => revertThread({ rpc, sessionId: s.id, threadId, turns: deps.providerTurns!, toRun }) }),
         ...(spec.gate === undefined ? {} : { gate: spec.gate, projection: () => turnProjection(deps.remaining?.(s.id).tokens ?? null, deps.turnEstimateTokens) }),
         ...(deps.interruptWaitMs === undefined ? {} : { interruptWaitMs: deps.interruptWaitMs }),
         ...(deps.stdinGraceMs === undefined ? {} : { stdinGraceMs: deps.stdinGraceMs }),
@@ -294,9 +324,9 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
    * Decision 17: the process is in `provider.pid` while it runs. A record that cannot be written
    * refuses the process: its group is killed (and waited for) before the failure; a process gone
    * already needs no record. The end is `clean` when Codex exited by itself with code 0 (stdin's
-   * end, Task 0).
+   * end, Task 0); either way it keeps the usage baseline (`usage.ts`: Codex's totals survive a kill).
    */
-  function tracked(dir: string, instance: string, child: SandboxedChild): Effect.Effect<SandboxedChild, FinError> {
+  function tracked(dir: string, instance: string, child: SandboxedChild, baseline: () => CliBaseline): Effect.Effect<SandboxedChild, FinError> {
     const unrecorded = Effect.promise(async () => {
       try {
         recordProcess(dir, instance, child.pid, { ...(deps.pidIo === undefined ? {} : { io: deps.pidIo }), ...(deps.processStart === undefined ? {} : { start: deps.processStart }) });
@@ -312,7 +342,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       if (error !== null) return Effect.fail(finError("INTERNAL", "the Codex process could not be recorded for the orphan sweep", { harness: "codex", reason: "processNotRecorded", error }));
       const exited = child.exited.then((e) => {
         try {
-          forgetProcess(dir, child.pid, (e.signal ?? null) === null && e.code === 0 ? "clean" : "killed");
+          forgetProcess(dir, child.pid, (e.signal ?? null) === null && e.code === 0 ? "clean" : "killed", baseline());
         } catch (err) {
           log("codex process end not recorded", { pid: child.pid, error: String(err).slice(0, 200) });
         }
