@@ -14,8 +14,8 @@ use crate::Details;
 
 /// `SANDBOX_UNAVAILABLE`: the `profile`'s sandbox cannot be applied on this `os`, which lacks
 /// `need` (a CLI session's, with its `harness` and `sessionId`; a process that could not start,
-/// the `program`; a warm worker's grant, the `step`); the job host's spawner refused it (`{}`);
-/// the Windows no-network filter could not be changed (the console's `exit`, `status` or
+/// the `program`; a warm worker's grant, the `step`); the job host's spawner refused a helper
+/// (fin-node's `host_error`, relayed unchanged by `jobs/helpers.ts`: `reason`, `error`); the Windows no-network filter could not be changed (the console's `exit`, `status` or
 /// `installed`, and `stderr`); a warning's relays (`enabled`, `sandbox`).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -42,6 +42,10 @@ pub struct SandboxUnavailable {
     pub installed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

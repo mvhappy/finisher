@@ -9000,7 +9000,7 @@
     },
     "SandboxUnavailable": {
       "additionalProperties": false,
-      "description": "`SANDBOX_UNAVAILABLE`: the `profile`'s sandbox cannot be applied on this `os`, which lacks\n`need` (a CLI session's, with its `harness` and `sessionId`; a process that could not start,\nthe `program`; a warm worker's grant, the `step`); the job host's spawner refused it (`{}`);\nthe Windows no-network filter could not be changed (the console's `exit`, `status` or\n`installed`, and `stderr`); a warning's relays (`enabled`, `sandbox`).",
+      "description": "`SANDBOX_UNAVAILABLE`: the `profile`'s sandbox cannot be applied on this `os`, which lacks\n`need` (a CLI session's, with its `harness` and `sessionId`; a process that could not start,\nthe `program`; a warm worker's grant, the `step`); the job host's spawner refused a helper\n(fin-node's `host_error`, relayed unchanged by `jobs/helpers.ts`: `reason`, `error`); the Windows no-network filter could not be changed (the console's `exit`, `status` or\n`installed`, and `stderr`); a warning's relays (`enabled`, `sandbox`).",
       "properties": {
         "asset": {
           "type": [
@@ -9013,6 +9013,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -9066,6 +9072,12 @@
           ]
         },
         "program": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
           "type": [
             "string",
             "null"

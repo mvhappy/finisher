@@ -4450,8 +4450,8 @@ export interface SandboxNetworkUnfiltered {
 /**
  * `SANDBOX_UNAVAILABLE`: the `profile`'s sandbox cannot be applied on this `os`, which lacks
  * `need` (a CLI session's, with its `harness` and `sessionId`; a process that could not start,
- * the `program`; a warm worker's grant, the `step`); the job host's spawner refused it (`{}`);
- * the Windows no-network filter could not be changed (the console's `exit`, `status` or
+ * the `program`; a warm worker's grant, the `step`); the job host's spawner refused a helper
+ * (fin-node's `host_error`, relayed unchanged by `jobs/helpers.ts`: `reason`, `error`); the Windows no-network filter could not be changed (the console's `exit`, `status` or
  * `installed`, and `stderr`); a warning's relays (`enabled`, `sandbox`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -4460,6 +4460,7 @@ export interface SandboxNetworkUnfiltered {
 export interface SandboxUnavailable {
   asset?: string | null;
   enabled?: number | null;
+  error?: string | null;
   exit?: number | null;
   fix?: string | null;
   harness?: string | null;
@@ -4469,6 +4470,7 @@ export interface SandboxUnavailable {
   os?: string | null;
   profile?: string | null;
   program?: string | null;
+  reason?: string | null;
   sandbox?: string | null;
   sessionId?: string | null;
   status?: string | null;
@@ -6865,6 +6867,7 @@ export const sandboxNetworkUnfilteredMatches: Same<typeof SandboxNetworkUnfilter
 export const SandboxUnavailableSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   enabled: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  error: Schema.optionalKey(Schema.NullOr(Schema.String)),
   exit: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6874,6 +6877,7 @@ export const SandboxUnavailableSchema = Schema.Struct({
   os: Schema.optionalKey(Schema.NullOr(Schema.String)),
   profile: Schema.optionalKey(Schema.NullOr(Schema.String)),
   program: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sandbox: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   status: Schema.optionalKey(Schema.NullOr(Schema.String)),
