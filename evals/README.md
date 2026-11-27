@@ -1,23 +1,155 @@
 # Evals
 
-The eval harness's tasks and fixtures (sub-project 7H). `pnpm eval` runs them; the scorers live in
-`crates/fin-eval` and the runner in `packages/eval`.
+The eval harness's tasks and fixtures (sub-project 7H; spec 7 §14). `pnpm eval` runs them; the
+scorers live in `crates/fin-eval` and the runner in `packages/eval` (its commands, the guard and
+the report are in `packages/eval/README.md`).
 
 - `evals/fixtures.json`: the fixture manifest, each item with its licence (only permissive ones).
 - `evals/tasks/<id>/task.json` and `README.md`: one folder per eval task.
 
 No media is committed. Results are written under `archive/evals/` (git-ignored).
 
-## Writing a task (short version)
+## The tasks today
 
-- Setup lines are `fin` argv run on a fresh project. `["--generate", "<kind>", "<path>"]` writes
-  generated media into the project first (`mp4:<s>`, `wav:<s>`, `dotlottie`, `png`); a leading
-  `["--label", "<name>", ...]` names the transaction that line commits.
-- `catches` names the one failure mode the task exists to catch; no two tasks share one.
-- The `oracle` is a scripted solution (`fin` argv lines). It must pass every required check, and
-  the null solution (no edits) must fail at least one: `pnpm eval check --task <id>` proves both
-  on the fake harness, with `fin-eval check-task` and the fixture gate. It needs `fin`,
-  `fin-eval` and fin-node's test-hooks build (`pnpm --filter @finisher/fin-node build:test`).
-- The README says what the task wants, its `catches` line, and why each check is there.
+Five tasks, all on generated media (`["--generate", …]` setup lines, no fixture), so
+`evals/fixtures.json` has no items yet:
 
-The full guide, on writing a task and reading a report, is written by plan 7H Task 14.
+| id | kind | catches |
+|---|---|---|
+| `title-card` | structure | creating a graphic item at an exact time and setting its text exactly |
+| `crossfade-all` | structure | applying one edit to every match instead of only the first one |
+| `reframe-9x16` | structure | creating a timeline in another format without disturbing the original |
+| `mute-range` | structure | changing an audio parameter over an exact time range and nothing else |
+| `undo-wrong-edit` | recovery | reading the history and taking back one earlier edit while keeping the edits made after it |
+
+The plan also names five speech tasks (`libri-keep-passage`, `mls-es-two-takes`, `ami-fillers`,
+`ami-one-speaker`, `caption-too-long`). They are **not built** (plan 7H Task 12): their folders
+and fixtures do not exist. A task that names `needs: ["8C"]` is `skipped: needs 8C` today, never a
+failure, because the runner treats no need as met (`MET_NEEDS` in `packages/eval/src/drive.ts`).
+
+## Writing a task
+
+A task is data: `evals/tasks/<id>/task.json` (version 1; the schema is `crates/fin-eval/src/task.rs`,
+and `packages/eval/src/generated/eval-types.ts` is generated from it, never edited). The folder
+name is the task's `id` (`[a-z0-9-]`, at most 64). Unknown keys are refused. Read an existing task
+(`evals/tasks/undo-wrong-edit/` is the fullest) before writing one.
+
+| key | what it holds |
+|---|---|
+| `v` | `1` |
+| `id`, `title` | the folder's name; a short title |
+| `kind` | `speech`, `structure` or `recovery` |
+| `catches` | one sentence: the failure mode this task exists to catch (the rule below) |
+| `brief` | what the agent is told, as a user would say it |
+| `fixtures` | `[{ref, as}]`: manifest items (`evals/fixtures.json`) copied into the project under the name `as`; empty for generated media |
+| `setup` | `fin` argv lines run, in order, on a fresh project; each must exit 0 |
+| `mode`, `role` | the session's mode and role (`draft`, `editor` in the five tasks) |
+| `budget` | `{tokens?, moneyMicros?, wallMs?, modelCallsPerRun?, toolCallsPerRun?}`; the runner clamps it (see the guard in `packages/eval/README.md`) |
+| `approvals` | `deny` (an approval card that opens is denied and counted) or `allowRules` |
+| `words?` | `{source: fixture\|transcript, fixture?}`: the word table speech checks read |
+| `checks` | `[{id, required, pred}]`; ids unique, at least one `required` |
+| `reference?` | a file inside the task's folder (mechanical references only) |
+| `needs` | what the task waits for (`["8C"]`); an unmet need skips the task |
+| `oracle` | the scripted solution, `fin` argv lines |
+
+**Setup lines.** Each line is `fin`'s argv, run as the eval server's `local` principal. Two
+runner-only prefixes exist (`packages/eval/src/setup.ts`, `media.ts`):
+
+- `["--generate", "<kind>", "<path>"]` writes a deterministic media file into the project first:
+  `mp4:<s>` (320×180, 30 fps, stereo AAC), `wav:<s>` (48 kHz stereo; `<s>` is 1 to 120),
+  `dotlottie`, `png`. Later lines import it, for instance `["asset", "add", "<path>"]`. It needs
+  fin-node's test-hooks build: `pnpm --filter @finisher/fin-node build:test`.
+- `["--label", "<name>", <fin argv…>]` names the transaction that line commits (a check such as
+  `matchesReplay` refers to it).
+- `<tag>` in any string stands for the project's id tag: ids are minted as `<kind><n>_<tag>`
+  (`a1_<tag>`, `c3_<tag>`), so a task writes them with the placeholder.
+
+**Checks.** `pred` is one of a closed set (`type` in camelCase): `itemCount`, `itemAt`,
+`duration`, `timelineFormat`, `transitionAll`, `captionCoverage`, `captionText`, `textEquals`,
+`gainBelow` (over the final snapshot); `wordsKept`, `wordsDropped`, `noFiller`, `speakerKept`
+(over the word table); `noOverflow`, `unchangedExcept`, `onlyUndone`, `matchesReplay` (over
+inputs the runner records beside the snapshot). Every field is in `task.rs`'s `Pred`. A check
+that no predicate can express is added to `crates/fin-eval/src/checks*.rs` with tests, never in a
+task file. Checks read state, not the agent's words: a task is scored on what the session
+branch holds at the end.
+
+Two things to know when choosing checks:
+
+- A check that only asks for the wanted change passes for an agent that also broke something
+  else. Pair it with `unchangedExcept {kinds}` (the five tasks do) so a collateral edit fails.
+- `onlyUndone` is in the set but no task uses it: `fin undo` takes back only the session's own
+  edits, so no session can undo a setup edit. Score the final state with `matchesReplay
+  {without: <label>}` instead (exactly one setup line carries that label).
+
+### The `catches` rule
+
+`catches` is one non-blank sentence naming the failure mode the task exists to catch, and **no two
+tasks may name the same one** (compared after case and punctuation are folded away;
+`pnpm eval check` fails on a duplicate). The report prints it beside a failure, so it should
+say what went wrong in general terms ("applying one edit to every match instead of only the
+first one"), not restate the brief. A new task that catches an old failure mode belongs in the
+old task's checks.
+
+### The oracle and the null solution
+
+Every task has both, and `pnpm eval check` proves them at no cost:
+
+- the **oracle** is a scripted solution (`oracle`, `fin` argv lines). Run through the `fake`
+  harness it must pass **every required check** (and word keep F1 = 1.0 when the task has a
+  `reference`). This proves the task solvable and its checks satisfiable.
+- the **null solution** is no edits at all (`--cli fake:null`). It must fail **at least one
+  required check**. This proves the checks discriminate: a check set the null passes catches
+  nothing.
+
+```sh
+pnpm eval check                 # every task under evals/tasks/
+pnpm eval check --task <id>     # one task, repeatable
+```
+
+`check` also runs `fin-eval check-task` (schema and the format's rules), the kit's own rules (the
+`id` is the folder's; a `reference` is inside the task's folder; every `needs` and every
+`--generate` kind is one the harness knows; `catches` is unique) and the fixture gate
+(`scripts/check-eval-fixtures.mjs`). It exits 0 when every task passes, 1 when one fails and 2
+on bad usage. A task whose `needs` are unmet or whose fixture is not in the cache is reported
+as skipped (unproven, not failed). It needs the `fin` and `fin-eval` binaries
+(`cargo build --release -p fin -p fin-eval`, found under `target/`) and fin-node's test-hooks
+build.
+
+### The task's README
+
+Each task folder has a `README.md` saying what the task wants, its `catches` line, the setup, why
+each check is there, and the oracle and null result. Start from `evals/tasks/undo-wrong-edit/README.md`.
+A corpus quotation in a brief is attributed there (below).
+
+## Fixtures, licence and attribution
+
+Real media is named by hash in `evals/fixtures.json` (`{v: 1, items: […]}`) and never committed:
+the files live in the local cache `FIN_MEDIA_FIXTURES` (there is no default; a cache inside the
+work tree is refused unless under `archive/`). An item is `{id, source, release, file, sha256,
+bytes, licence, licenceUrl, licenceReadAt, attribution, url? | derived?, segment?}`:
+
+- `licence` is an SPDX id from `CC0-1.0`, `CC-BY-2.5`, `CC-BY-3.0`, `CC-BY-4.0`,
+  `LicenseRef-PublicDomain`. **Any non-commercial, no-derivatives or share-alike term fails the
+  gate**, in the id, the licence URL or spelled out. This follows AGENTS.md: evaluation data is
+  permissively licensed too.
+- `licenceUrl` and `licenceReadAt` record where and when the licence was read; read it again at
+  every pin, from the exact release. A licence that cannot be read keeps the source out.
+- `attribution` is required. When a task's brief or `README.md` quotes corpus text, the
+  quotation keeps its licence: the README names the source and licence and says what was changed.
+- `url` items are fetched; `derived` items are rebuilt from other items by a recorded recipe
+  (`segment`, `concat`, `amiWords`) and checked by hash.
+- Every `fixtures[].ref` of a task must be in the manifest, and no media or corpus file may sit
+  in a tracked path. The one exception is the codec conformance vectors in
+  `crates/fin-codecs/tests/data/vp9/` (AGENTS.md).
+
+```sh
+pnpm eval fixtures fetch <id>    # download a url item into the cache, hash-checked
+pnpm eval fixtures derive <id>   # rebuild a derived item from its sources
+pnpm eval fixtures path <id>     # print where it is in the cache
+node scripts/check-eval-fixtures.mjs    # the gate (also part of pnpm gates)
+```
+
+A task whose fixture is not in the cache is `skipped: fixture <id>`, never a failure. Film
+excerpts are cut by the task's setup (a clip placed over the range), not by a derived video
+file. Keep the picked tasks' references mechanical (corpus utterance boundaries, AMI word
+times): there are no hand-made reference edits.
