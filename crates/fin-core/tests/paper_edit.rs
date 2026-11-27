@@ -9,13 +9,26 @@ mod transcript_support;
 
 use common::*;
 use fin_core::analysis::{Transcript, WordRange};
-use fin_core::compose::{PaperMode, caption_resync, captions_from_transcript, paper_edit};
+use fin_core::compose::{Composed, PaperMode, caption_resync, captions_from_transcript};
 use fin_core::{
     CaptionSetText, InsertMode, ItemBody, ItemInsert, ItemLink, ItemSplit, Op, Rational,
     TrackCloseRange,
 };
 use serde_json::json;
 use transcript_support::*;
+
+/// `compose::paper_edit` of a transcript read as `art('a')` (`tests/paper_left_behind.rs` covers
+/// what the ref changes).
+fn paper_edit(
+    p: &fin_core::Project,
+    clip: &str,
+    t: &Transcript,
+    ranges: &[WordRange],
+    mode: PaperMode,
+    no_fillers: bool,
+) -> Result<Composed, fin_core::CoreError> {
+    fin_core::compose::paper_edit(p, clip, t, &art('a'), ranges, mode, no_fillers)
+}
 
 fn wr(first: u32, last: u32) -> WordRange {
     WordRange { first, last }

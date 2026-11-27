@@ -531,3 +531,25 @@ fn replay_failure_has_a_client_fix() {
     // The untampered item still applies.
     assert_eq!(s.apply(&all[5].1).unwrap(), 6);
 }
+
+/// 6F Task 16: what the player reads of a timeline (its rate for the scheduler, its end to stop
+/// at, its resolution for the canvas), from the speculative state frames show.
+#[test]
+fn timeline_facts_for_the_player() {
+    let c = case(CASE);
+    let timeline = c["timeline"].as_str().unwrap();
+    let project: Project = upcast_snapshot(c["project"].clone()).unwrap();
+    let text = serde_json::to_string(&c["project"]).unwrap();
+    let s = Session::from_snapshot(&text, 1, None).unwrap();
+    let info = s.timeline(timeline).unwrap();
+    let tl = project.timelines.iter().find(|t| t.id == timeline).unwrap();
+    let end = fin_core::view::timeline_end(tl).unwrap();
+    assert!(end > Rational::zero());
+    assert_eq!(
+        serde_json::to_value(&info).unwrap(),
+        json!({ "rate": tl.rate, "end": end, "resolution": tl.resolution })
+    );
+    let e = s.timeline("tl-missing").unwrap_err();
+    assert_eq!(e.code, "NOT_FOUND");
+    assert_eq!(e.details["kind"], "timeline");
+}

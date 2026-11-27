@@ -86,7 +86,8 @@ resolved! {
     }
 
     /// `transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each
-    /// removed piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.
+    /// removed piece (`cuts`), the transcript read and, when there are any, the caption tracks
+    /// the edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.
     PaperEdit {
         pub clip: String,
         pub mode: String,
@@ -94,7 +95,18 @@ resolved! {
         pub cuts: Vec<Cut>,
         pub artifact: String,
         #[serde(default)]
+        pub left_behind: Option<Vec<LeftBehind>>,
+        #[serde(default)]
         pub outcome: Option<String>,
+    }
+
+    /// A caption track the paper edit left behind (#728 O4): no member of the edit is on it and
+    /// it holds captions citing the transcript read; `captions` are those ending after the first
+    /// removed piece starts, which may no longer match (by the artifact they cite, not by clip:
+    /// fin-core `compose::paper_edit`). The edit never moves them.
+    LeftBehind {
+        pub track: String,
+        pub captions: Vec<String>,
     }
 
     /// Words `fromWord` to `toWord` (inclusive) as resolved (fin-core's `WordEcho`): their text (one

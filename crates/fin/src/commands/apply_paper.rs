@@ -6,8 +6,9 @@
 //! shows; `compose::paper_edit` plans the splits and range closes, whose `$cut<g>` gain the
 //! edit's index (`$cut1_0`, the right part of the split at the first removed piece). `resolved`
 //! is `transcript.cut`'s part (`{clip, mode, ranges: [{fromWord, toWord, text, sourceMs, span?}],
-//! cuts: [{fromWord, toWord, span}], artifact, outcome?}`); an edit that removes nothing is
-//! `outcome: noop`, and an apply whose every edit is one answers `{kind: noop}`.
+//! cuts: [{fromWord, toWord, span}], artifact, leftBehind?: [{track, captions}], outcome?}`); an
+//! edit that removes nothing is `outcome: noop`, and an apply whose every edit is one answers
+//! `{kind: noop}`.
 //!
 //! The transcript is read, never made (D4): with none cached the edit fails with the server's
 //! `ARTIFACT_NOT_FOUND {asset, kind}`, the clip in its message, and a fix naming `fin transcript`.

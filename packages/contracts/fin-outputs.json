@@ -4580,7 +4580,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -4593,6 +4593,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -5373,7 +5383,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -5386,6 +5396,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -5447,7 +5467,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -5460,6 +5480,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -6000,6 +6030,25 @@
             "keyframe.set"
           ],
           "type": "string"
+        },
+        "LeftBehind": {
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
+          "properties": {
+            "captions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "captions"
+          ],
+          "type": "object"
         },
         "MarkerAddCmd": {
           "description": "A step's `cmd`: `marker.add`.",
@@ -10765,6 +10814,25 @@
           ],
           "type": "string"
         },
+        "LeftBehind": {
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
+          "properties": {
+            "captions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "captions"
+          ],
+          "type": "object"
+        },
         "Line_AssetAddCmd": {
           "description": "A `batch` line's result: its number, its command's current name and its part;\n`deprecated` when the line named the command by a live alias.",
           "properties": {
@@ -14183,7 +14251,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -14196,6 +14264,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -14257,7 +14335,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -14270,6 +14348,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -76660,8 +76748,27 @@
           ],
           "type": "string"
         },
+        "LeftBehind": {
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
+          "properties": {
+            "captions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "captions"
+          ],
+          "type": "object"
+        },
         "PaperEdit": {
-          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
           "properties": {
             "artifact": {
               "type": "string"
@@ -76674,6 +76781,16 @@
                 "$ref": "#/$defs/Cut"
               },
               "type": "array"
+            },
+            "leftBehind": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/LeftBehind"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             },
             "mode": {
               "type": "string"
@@ -76818,7 +76935,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -76831,6 +76948,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -76959,7 +77086,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -76972,6 +77099,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -77147,8 +77284,27 @@
           ],
           "type": "string"
         },
+        "LeftBehind": {
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
+          "properties": {
+            "captions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "captions"
+          ],
+          "type": "object"
+        },
         "PaperEdit": {
-          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
           "properties": {
             "artifact": {
               "type": "string"
@@ -77161,6 +77317,16 @@
                 "$ref": "#/$defs/Cut"
               },
               "type": "array"
+            },
+            "leftBehind": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/LeftBehind"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             },
             "mode": {
               "type": "string"
@@ -77305,7 +77471,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -77318,6 +77484,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"
@@ -77446,7 +77622,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`), the transcript read and, when there are any, the caption tracks\nthe edit left behind (`leftBehind`, #728 O4); `outcome: noop` when nothing is removed.",
               "properties": {
                 "artifact": {
                   "type": "string"
@@ -77459,6 +77635,16 @@
                     "$ref": "#/$defs/Cut"
                   },
                   "type": "array"
+                },
+                "leftBehind": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "mode": {
                   "type": "string"

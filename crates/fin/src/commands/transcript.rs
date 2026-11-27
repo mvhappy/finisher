@@ -149,7 +149,15 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TranscriptCmd, suffix: &str) -> Result<Va
     for q in &a.quote {
         ranges.push(find_quote(t, Some(window), q)?);
     }
-    let composed = paper_edit(&b.work, &clip, t, &ranges, mode, a.no_fillers)?;
+    let composed = paper_edit(
+        &b.work,
+        &clip,
+        t,
+        &fetched.artifact,
+        &ranges,
+        mode,
+        a.no_fillers,
+    )?;
     let names = b.push_composed(composed.ops, suffix)?;
     let mut echo = composed.echo;
     rename_json(&mut echo, &names);
@@ -167,7 +175,8 @@ pub(crate) fn words_out(e: &Value) -> Value {
     out
 }
 
-/// `paper_edit`'s echo (`{clip, mode, ranges, removed, outcome?}`) as `out::PaperEdit`.
+/// `paper_edit`'s echo (`{clip, mode, ranges, removed, leftBehind, outcome?}`) as
+/// `out::PaperEdit`; `leftBehind` only when the edit left a caption track behind (#728 O4).
 pub(crate) fn paper_out(echo: &Value, clip: &str, artifact: &str) -> Value {
     let each = |k: &str, f: &dyn Fn(&Value) -> Value| -> Vec<Value> {
         echo[k]
@@ -177,6 +186,9 @@ pub(crate) fn paper_out(echo: &Value, clip: &str, artifact: &str) -> Value {
     let cut = |p: &Value| json!({ "fromWord": p["words"][0], "toWord": p["words"][1], "span": p["timeline"] });
     let mut out = json!({ "clip": clip, "mode": echo["mode"], "ranges": each("ranges", &words_out),
                           "cuts": each("removed", &cut), "artifact": artifact });
+    if echo["leftBehind"].as_array().is_some_and(|a| !a.is_empty()) {
+        out["leftBehind"] = echo["leftBehind"].clone();
+    }
     if echo["outcome"] == "noop" {
         out["outcome"] = json!("noop");
     }

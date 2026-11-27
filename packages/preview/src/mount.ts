@@ -1,0 +1,140 @@
+/**
+ * The player in a page (6F Task 16; Decisions 5, 6, 23): `mount` builds the engine on a canvas
+ * (the wasm session on this thread, the canvas and the providers in the render worker, the
+ * worklet audio), `mountFallback` the no-WebGPU player (server-frames scrub on the canvas's 2D
+ * context, the `540` proxy in a `<video>`). Both hand the pieces to `createPlayer` (`player.ts`).
+ */
+import type { Asset, Project } from "@finisher/core-types";
+import { WorkletAudio } from "./audio/output.ts";
+import { pageClock } from "./clock/page-clock.ts";
+import { ServerFrames } from "./fallback/server-frames.ts";
+import { VideoPlayback, videoBeside } from "./fallback/video-element.ts";
+import { missingApis, unsupported } from "./notices.ts";
+import { createPlayer, type Player, type PlayerOptions, type SessionLike, type TimelineInfo } from "./player.ts";
+import { PROVIDER_ORDER } from "./provider.ts";
+import { type AudioTarget, canvasSurface, RenderWorkerClient } from "./render-worker.ts";
+import { CapUrls } from "./session/cap-urls.ts";
+import type { FinErrorLike } from "./session/rpc.ts";
+import { PreviewSession } from "./session/snapshot.ts";
+
+interface Glue {
+  default(o: { module_or_path: URL }): Promise<unknown>;
+  Session: { fromSnapshot(projectJson: string, rev: number, generationJson: string | undefined): SessionHandleOf };
+}
+type SessionHandleOf = ReturnType<SessionLike["current"]> & { readonly rev: number; readonly generation: string | undefined; apply(json: string): number; free(): void };
+
+/** Not a literal: `dist/wasm/`'s glue, which the type check never sees. */
+const WASM_GLUE: string = "./wasm/fin_wasm.js";
+
+async function session(o: PlayerOptions, onProject: (project: unknown) => void): Promise<SessionLike> {
+  const g = (await import(new URL(WASM_GLUE, import.meta.url).href)) as Glue;
+  await g.default({ module_or_path: new URL("./wasm/fin_wasm_bg.wasm", import.meta.url) });
+  const s = PreviewSession.start({
+    rpc: o.rpc,
+    projectId: o.projectId,
+    branch: o.branch,
+    fromSnapshot: (p, rev, gen) => {
+      onProject(JSON.parse(p));
+      return g.Session.fromSnapshot(p, rev, gen);
+    },
+  });
+  return s as unknown as SessionLike;
+}
+
+/** Each asset's audio as the snapshot holds it (the feeder's routing, `sourcesFor`). */
+function audioAssets(project: Project): AudioTarget["assets"] {
+  const out: Record<string, { channels: number; video: boolean }> = {};
+  for (const [id, a] of Object.entries(project.assets ?? {}) as Array<[string, Asset]>) if (a.audio !== undefined) out[id] = { channels: a.audio.channels, video: a.video !== undefined };
+  return out;
+}
+
+/**
+ * The engine on `o.canvas`: refuses with `PREVIEW_UNSUPPORTED {missing}` where an API it needs
+ * is missing (the page then mounts the fallback). The canvas goes to the render worker.
+ */
+export async function mount(o: PlayerOptions): Promise<Player> {
+  const missing = missingApis();
+  if (missing.length > 0) throw unsupported(missing);
+  let assets: AudioTarget["assets"] = {};
+  const s = await session(o, (p) => (assets = audioAssets(p as Project)));
+  try {
+    await s.ready;
+  } catch (e) {
+    await s.close();
+    throw e;
+  }
+  const worker = new Worker(new URL("./render-worker.js", import.meta.url), { type: "module" });
+  const client = new RenderWorkerClient(worker as never, o.rpc);
+  let audio: WorkletAudio | undefined;
+  let video: HTMLVideoElement | undefined;
+  try {
+    await client.canvas(o.canvas.transferControlToOffscreen());
+    const names = await client.providers();
+    const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
+    const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end };
+    const engine = PROVIDER_ORDER.filter((n) => names.includes(n)).map((n) => () => client.provider(n, ctx));
+    audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets }) });
+    const el = (video = videoBeside(o.canvas));
+    const caps = new CapUrls({ rpc: o.rpc, baseUrl: location.origin });
+    let add: ((n: FinErrorLike) => void) | undefined;
+    const notice = (n: FinErrorLike): void => add?.(n);
+    client.onNotice = notice;
+    audio.onNotice = notice;
+    const out = audio;
+    return await createPlayer({
+      ...o,
+      ...pageClock(),
+      session: s,
+      engine,
+      audio: out,
+      serverFrames: () => client.provider("serverFrames", ctx),
+      video: () => new VideoPlayback({ video: el, canvas: o.canvas, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t), onNotice: notice }),
+      connect: (a) => (add = a),
+      onClose: () => {
+        client.close();
+        worker.terminate();
+        el.remove();
+      },
+    });
+  } catch (e) {
+    video?.remove();
+    audio?.close();
+    client.close();
+    worker.terminate();
+    await s.close();
+    throw e;
+  }
+}
+
+/**
+ * The no-WebGPU player (Decision 23): scrub frames from the server on `o.canvas` (its 2D
+ * context, on this thread), playback of the `540` proxy in a `<video>` beside it, no compositing.
+ * `reason` is the refusal that led here (`PREVIEW_UNSUPPORTED`), kept as the first notice.
+ */
+export async function mountFallback(o: PlayerOptions & { reason?: FinErrorLike }): Promise<Player> {
+  const s = await session(o, () => undefined);
+  let video: HTMLVideoElement | undefined;
+  try {
+    await s.ready;
+    const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
+    const caps = new CapUrls({ rpc: o.rpc, baseUrl: location.origin });
+    const surface = canvasSurface(o.canvas as never);
+    const el = (video = videoBeside(o.canvas));
+    let add: ((n: FinErrorLike) => void) | undefined;
+    const notice = (n: FinErrorLike): void => add?.(n);
+    return await createPlayer({
+      ...o,
+      ...pageClock(),
+      session: s,
+      serverFrames: async () => new ServerFrames({ rpc: o.rpc, bytes: caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, surface, onNotice: notice }),
+      video: () => new VideoPlayback({ video: el, canvas: o.canvas, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t), onNotice: notice }),
+      notices: o.reason === undefined ? [] : [o.reason],
+      connect: (a) => (add = a),
+      onClose: () => el.remove(),
+    });
+  } catch (e) {
+    video?.remove();
+    await s.close();
+    throw e;
+  }
+}
