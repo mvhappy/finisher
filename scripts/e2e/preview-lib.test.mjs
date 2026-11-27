@@ -14,6 +14,7 @@ import {
   compareFrameIds,
   compareScrub,
   comparePictures,
+  pictureTolerance,
   pictureDistance,
   distProblems,
   expectedIdProblems,
@@ -283,4 +284,20 @@ test("the journal's needles: paths apart from tickets and the capability tokens 
 test("dist_loads_without_node_modules: the built dist/ holds none (checked when it is built)", { skip: !existsSync(join(ROOT, "packages/preview/dist/harness.js")) && "packages/preview/dist is not built" }, () => {
   const built = join(ROOT, "packages/preview/dist");
   assert.deepEqual(distProblems(built), []);
+});
+
+test("picture_tolerance_is_per_provider", () => {
+  // Measured for the server's own frames only (both sides are the server's render).
+  assert.equal(pictureTolerance("serverFrames"), 1);
+  // No bound is measured for the browser compositor against fin look: it fails, naming the provider,
+  // until 6F Task 9 measures one and records it here.
+  assert.throws(() => pictureTolerance("compositor"), /no measured picture tolerance for provider compositor/);
+  assert.throws(() => pictureTolerance("other"), /provider other/);
+});
+
+test("picture_mismatch_names_the_provider", () => {
+  const look = bands(844, 1500, () => 40);
+  const other = bands(360, 640, () => 200);
+  const d = pictureDistance(look, other).toFixed(1);
+  assert.deepEqual(comparePictures(["49/5"], [look], [other], 1, "serverFrames"), [`at 49/5: the look's still and the player's canvas (provider serverFrames) differ by ${d} (at most 1 allowed)`]);
 });

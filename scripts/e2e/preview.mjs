@@ -31,7 +31,7 @@ import { writeFixtureOf } from "./fixture.mjs";
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
 import { readPng } from "./look-lib.mjs";
 import { WORDS } from "./reel.mjs";
-import { PREVIEW_TIMES, REEL_CLIPS, browserArgs, browserDecision, chromiumPinProblems, capTokens, compareScrub, distProblems, expectedIdProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
+import { PREVIEW_TIMES, REEL_CLIPS, browserArgs, browserDecision, chromiumPinProblems, capTokens, compareScrub, distProblems, pictureTolerance, expectedIdProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
 import { FIXTURE_BUILDS } from "./scenarios.mjs";
@@ -46,13 +46,13 @@ const playwright = () => createRequire(join(ROOT, "packages", "preview", "packag
 
 const CANVAS = { width: 360, height: 640 };
 /**
- * The most the look's still and the canvas may differ where no id reads: the dissolve's 9.8 s
- * (mean absolute difference, 0–255, `pictureDistance`). Measured there: the same frame, a WebP at
+ * Where no id reads (the dissolve's 9.8 s) the look's still and the canvas may differ by at most
+ * `pictureTolerance(provider)` (mean absolute difference, 0–255, `pictureDistance`): 1 for the
+ * server-frames provider, the only one measured. Measured there: the same frame, a WebP at
  * 360 px against a PNG at 844 px, 0.3; a player 1 frame off 1.6, 2 off 2.6, 3 off 3.5, 5 off
  * 5.2, 9 off 15.7. So it catches a frame or more off at a 50/50 blend, with about 3× to
- * spare on one side and 1.6× on the other.
+ * spare on one side and 1.6× on the other. The compositor has no measured bound yet (6F Task 9).
  */
-const PICTURE_TOLERANCE = 1;
 /** The clip's code reads at every look time but the dissolve's (9.8 s): 0, 0.5, 1.2, 12, 20 and 29.9 s. */
 const MIN_IDS = 6;
 const END_FRAME = 30 * 30 - 1;
@@ -184,7 +184,7 @@ async function scrub(page, dir, what) {
 }
 
 /** What the look and the player must agree on at the seven times: ids where the code reads, pictures where an overlay or the dissolve covers it. */
-const against = (look, scrubbed) => compareScrub({ times: PREVIEW_TIMES, lookIds: look.ids, lookPictures: look.pictures, ...scrubbed, tolerance: PICTURE_TOLERANCE, minIds: MIN_IDS });
+const against = (look, scrubbed, provider) => compareScrub({ times: PREVIEW_TIMES, lookIds: look.ids, lookPictures: look.pictures, ...scrubbed, tolerance: pictureTolerance(provider), minIds: MIN_IDS, provider });
 
 export async function run() {
   const started = Date.now();
@@ -328,7 +328,7 @@ export async function run() {
     if (!ids.every((n, i) => i === 0 || n >= ids[i - 1])) throw new Error(`frame ids went back: ${JSON.stringify(ids)}`);
     if (ids.length < 5) throw new Error(`only ${ids.length} frames in 10 s of reel`);
     assertEqual(codes(seen.notices).filter((c) => !expected.includes(c)), [], "playback notices beyond the look's own skips");
-    assertEqual(against(lookShown, await scrub(page, shots, "engine")), [], "the player (WebGPU) against fin look");
+    assertEqual(against(lookShown, await scrub(page, shots, "engine"), mounted.provider), [], "the player (WebGPU) against fin look");
     await player(page, "close");
 
     step(5, "no WebGPU (--disable-unsafe-webgpu): the fallback scrubs through media.previewFrames and plays <video>");
@@ -338,7 +338,7 @@ export async function run() {
     assertEqual(await fb.evaluate(async () => (await navigator.gpu?.requestAdapter?.()) ?? null), null, "an adapter in the no-WebGPU browser");
     const fallback = await fb.evaluate((o) => window.__harness.player.mount(o), { ws, projectId: reel.projectId, timeline: reel.timeline, ...CANVAS, fallback: true });
     assertEqual([fallback.mode, fallback.provider, fallback.audioPath], ["fallback", "serverFrames", "videoElement"], "the fallback's report");
-    assertEqual(against(lookShown, await scrub(fb, shots, "fallback")), [], "the fallback's server frames against fin look");
+    assertEqual(against(lookShown, await scrub(fb, shots, "fallback"), fallback.provider), [], "the fallback's server frames against fin look");
     await player(fb, "seek", "2");
     await player(fb, "play");
     await until("the <video> playing the proxy", async () => {

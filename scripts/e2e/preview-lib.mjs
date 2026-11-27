@@ -164,13 +164,28 @@ export function pictureDistance(a, b) {
  * 9.8 s), where no id can be read: one message per time at which the look's still and the player's
  * canvas differ by more than `tolerance` (see `pictureDistance`).
  */
-export function comparePictures(times, looks, players, tolerance) {
+export function comparePictures(times, looks, players, tolerance, provider) {
   const out = [];
+  const whose = provider === undefined ? "" : ` (provider ${provider})`;
   times.forEach((t, i) => {
     const d = pictureDistance(looks[i], players[i]);
-    if (d > tolerance) out.push(`at ${t}: the look's still and the player's canvas differ by ${d.toFixed(1)} (at most ${tolerance} allowed)`);
+    if (d > tolerance) out.push(`at ${t}: the look's still and the player's canvas${whose} differ by ${d.toFixed(1)} (at most ${tolerance} allowed)`);
   });
   return out;
+}
+
+/**
+ * The most a covered time's pictures may differ (`pictureDistance`) for the provider that drew the
+ * player's canvas. Measured only for `serverFrames`, where both sides are the server's own render
+ * (same frame 0.3, a frame off 1.6): see `preview.mjs`. The browser compositor renders on another
+ * GPU path, so its distance from `fin look` is not that bound; 6F Task 9 measures it at the dissolve
+ * and adds it here. Until then a compositor run fails here, naming the provider.
+ */
+const PICTURE_TOLERANCE = { serverFrames: 1 };
+export function pictureTolerance(provider) {
+  const t = PICTURE_TOLERANCE[provider];
+  if (t === undefined) throw new Error(`no measured picture tolerance for provider ${provider}: measure the dissolve's distance from fin look for it (6F Task 9) and add it to PICTURE_TOLERANCE in scripts/e2e/preview-lib.mjs`);
+  return t;
 }
 
 /**
@@ -179,12 +194,12 @@ export function comparePictures(times, looks, players, tolerance) {
  * of the first kind, so that passing means frames agreed and not only that pictures looked alike.
  * `ids` and `pictures` are the player's canvas at each of `times`.
  */
-export function compareScrub({ times, lookIds, lookPictures, ids, pictures, tolerance, minIds }) {
+export function compareScrub({ times, lookIds, lookPictures, ids, pictures, tolerance, minIds, provider }) {
   const readable = times.map((_, i) => i).filter((i) => lookIds[i] !== undefined);
   const covered = times.map((_, i) => i).filter((i) => lookIds[i] === undefined);
   const pick = (list, at) => at.map((i) => list[i]);
   const out = compareFrameIds(pick(times, readable), pick(lookIds, readable), pick(ids, readable));
-  out.push(...comparePictures(pick(times, covered), pick(lookPictures, covered), pick(pictures, covered), tolerance));
+  out.push(...comparePictures(pick(times, covered), pick(lookPictures, covered), pick(pictures, covered), tolerance, provider));
   if (readable.length < minIds) out.push(`only ${readable.length} of ${times.length} times have a readable frame id in the look's still; at least ${minIds} are needed for the ids to mean anything`);
   return out;
 }
