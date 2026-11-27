@@ -16,6 +16,10 @@
  *   held shows the latest held frame before it (`stale`) and asks the next batch in the background,
  *   so the audio clock is never waited for (frames are skipped instead).
  * - **Skips** are the server's (`LookSkipped`, the look's own codes) of the time drawn.
+ * - **A new state asks again.** A frame is held with the plan it was asked for (`planJson`; a frame
+ *   asked ahead takes the plan of its first draw). A draw whose plan differs from the held one's
+ *   means the state changed (an edit): every frame held is forgotten and the time is asked again.
+ *   A frame asked ahead before an edit and first drawn after it is not caught (playback only).
  */
 import type { CapTarget } from "../session/cap-urls.ts";
 import { type FinErrorLike, isFinError } from "../session/rpc.ts";
@@ -85,6 +89,8 @@ interface Entry {
   readonly frame: number | null;
   readonly target: CapTarget;
   readonly skipped: Skipped[];
+  /** The plan it was asked for; a frame asked ahead takes its first draw's. */
+  plan: string | undefined;
 }
 
 interface Waiting {
@@ -126,7 +132,13 @@ export class ServerFrames implements FrameProvider {
 
   async draw(r: DrawRequest): Promise<Drawn> {
     const hit = this.#answers.get(r.time);
-    if (hit !== undefined) return this.#show(r, hit, false);
+    if (hit !== undefined && hit.plan !== undefined && hit.plan !== r.planJson) {
+      // A new state (an edit): nothing held is its picture.
+      for (const e of [...this.#answers.values()]) this.#forget(e);
+    } else if (hit !== undefined) {
+      hit.plan = r.planJson;
+      return this.#show(r, hit, false);
+    }
     if (r.playing) {
       const near = this.#nearest(r.frame);
       if (near !== undefined) {
@@ -215,6 +227,7 @@ export class ServerFrames implements FrameProvider {
         frame: frameTime(frame, o.fps) === time ? frame : null,
         target: { key: f.key, file: f.file },
         skipped: own.map((s) => ({ at: time, item: s.item as string, kind: String(s.kind), code: s.code as string, details: (s.details ?? {}) as Record<string, unknown>, ...(s.drawn === true ? { drawn: true } : {}) })),
+        plan: i === 0 ? r.planJson : undefined,
       };
       this.#remember(entry);
     });

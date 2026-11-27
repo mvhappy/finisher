@@ -226,6 +226,30 @@ describe("server frames", () => {
     expect(images.find((i) => i.file === file4)?.closed).toBe(true);
   });
 
+  it("a_new_plan_at_a_time_asks_again", async () => {
+    // An edit changes the plan at a time already answered: the frame held for it is the old state's.
+    const rpc = new FakeFramesRpc();
+    const surface = new FakeSurface();
+    const p = serverFrames(rpc, surface);
+    const base = rpc.answer;
+    const edited = (at: string[]): Answer => {
+      const a = base(at) as Answer;
+      return { frames: a.frames.map((f) => ({ ...f, file: `edited-${f.file}` })) };
+    };
+    await p.draw(req("1", 30, { planJson: "before@1" }));
+    await p.draw(req("2", 60, { planJson: "before@2" }));
+    expect(await p.draw(req("1", 30, { planJson: "before@1" }))).toMatchObject({ time: "1", stale: false });
+    expect(rpc.calls).toHaveLength(2);
+    rpc.answer = edited;
+    expect(await p.draw(req("1", 30, { planJson: "after@1" }))).toMatchObject({ time: "1", stale: false });
+    expect(rpc.calls).toHaveLength(3);
+    expect(surface.shown.at(-1)?.bytes).toBe("edited-1-640x360-abcdef01.webp");
+    // Every frame held from before the change is the old state's too: asked again on its next draw.
+    await p.draw(req("2", 60, { planJson: "after@2" }));
+    expect(rpc.calls).toHaveLength(4);
+    expect(surface.shown.at(-1)?.bytes).toBe("edited-2-640x360-abcdef01.webp");
+  });
+
   it("skipped_layers_of_the_drawn_time_are_reported", async () => {
     const rpc = new FakeFramesRpc();
     const base = rpc.answer;
