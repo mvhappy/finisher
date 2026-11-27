@@ -143,6 +143,9 @@ fn make(
 ) -> Result<(ProxyResult, Option<JobMedia>), Fail> {
     let dir = inputs::job_dir(ctx).map_err(Fail::Job)?;
     inputs::out_dir(ctx, &dir).map_err(Fail::Job)?;
+    // A warm worker's earlier jobs kept samples too: this job's file holds its own alone.
+    #[cfg(feature = "test-hooks")]
+    drop(warm.render_stats.take_samples());
     super::thumbs::bind_gpu(warm);
     let file = open_source(p, ctx, &dir, warm)?;
     test_crash(&p.fingerprint);
