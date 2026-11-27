@@ -12705,13 +12705,31 @@
     },
     "PricingUnknown": {
       "additionalProperties": false,
-      "description": "`PRICING_UNKNOWN`: no price for the `provider`'s `model`.",
+      "description": "`PRICING_UNKNOWN`: no price for the `provider`'s `model`; for Codex on an API key, `reason:\n\"serviceTier\"` and the unpriced `tier` (plan 7E Task 13, Decision 11).",
       "properties": {
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "type": "string"
         },
         "provider": {
           "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tier": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
