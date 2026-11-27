@@ -428,7 +428,7 @@ describe("through the runtime", () => {
     // The budget card opens once the instance's queue is drained (Task 9 review), possibly after the status settles.
     await until(() => (server!.core.store.approvals(s.id).length > 0 ? true : undefined));
     expect(server!.core.store.approvals(s.id)).toMatchObject([{ kind: "budget", status: "open", subject: { kind: "tokens", limit: 1000 } }]);
-    expect(observed(r.serverData, s.id)[0]!.controlRequests?.map((c) => c.subtype)).toEqual(["initialize", "interrupt"]);
+    expect(observed(r.serverData, s.id)[0]!.controlRequests?.map((c) => c.subtype)).toEqual(["initialize", "get_sandbox_dialog", "interrupt"]);
     // The interrupt's result added nothing the stream had not shown: charged once.
     await new Promise((res) => setTimeout(res, 300));
     expect(get(s.id).usage).toMatchObject({ input: 1500, output: 10 });

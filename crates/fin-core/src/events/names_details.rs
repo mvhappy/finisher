@@ -118,6 +118,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "maxStaleDays",
         "maxWidth",
         "member",
+        "millis",
         "method",
         "min",
         "minSchemaVersion",
