@@ -92,6 +92,14 @@ impl JobIo for FakeIo {
         let r = req.range.expect("a range");
         assert!(r.to_ms - r.from_ms <= 30 * MIN, "a page over 30 minutes");
         self.ranges.push((r.from_ms, r.to_ms));
+        // As the host answers (8C Task 16): a range must start inside the feed.
+        if r.from_ms * PER_MS >= self.signal.samples {
+            return Err(PluginError::new(
+                "INVALID_REQUEST",
+                "the range starts past the input's end",
+            )
+            .with("reason", "pastEnd"));
+        }
         let start = (r.from_ms * PER_MS).min(self.signal.samples);
         let mut end = (r.to_ms * PER_MS).min(self.signal.samples);
         if self.short_from.is_some_and(|k| self.ranges.len() >= k) {
