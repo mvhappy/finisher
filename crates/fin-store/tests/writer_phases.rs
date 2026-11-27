@@ -406,8 +406,6 @@ fn two_phases_of_one_unheld_branch_make_one_acquisition() {
         thread::spawn(move || phased_commit(&shared, "w2", &side, vec![asset("/m/w2.mov")]))
     };
     thread::sleep(Duration::from_millis(100));
-    // Nor does the tick take a branch a phase is acquiring.
-    e.poll(&mut shared.lock());
     drop(go);
     let first = within(10, move || first.join().unwrap()).unwrap();
     let second = within(10, move || second.join().unwrap()).unwrap();
@@ -501,4 +499,227 @@ fn n_writers_on_m_branches_with_the_tick_and_reads_never_deadlock_or_miss_a_comm
         before + (WRITERS * COMMITS) as u64,
         "no missed commit"
     );
+}
+
+mod gate {
+    //! A refused phased write lets go of what its own acquisitions armed only (review round 1,
+    //! B1): a wait another acquisition armed after its phase began survives the refusal.
+
+    use std::fs;
+
+    use fin_core::Link;
+    use fin_core::record::LogPos;
+    use fin_store::ReadOnlyReason;
+    use fin_store::lease::names;
+    use rusqlite::Connection;
+
+    use super::*;
+
+    /// A device hash no folder here claims.
+    const FOREIGN: &str = "f00dfeedf00dfeedf00dfeedf00dfeedf00dfeedf00dfeedf00dfeedf00dfeed";
+
+    fn try_once(s: &mut Store, id: &str, branch: &str) -> Result<CommittedTx, CoreError> {
+        let base = s.head(branch);
+        s.commit(tx(id, branch, base, vec![asset(&format!("/m/{id}.mov"))]))
+            .map_err(CoreError::from)
+    }
+
+    /// A commit by server `s`, waiting out the ordering rule once.
+    fn commit_on(e: &Env, s: &mut Store, id: &str, branch: &str) {
+        if try_once(s, id, branch).is_err() {
+            e.advance(11);
+            e.poll(s);
+            try_once(s, id, branch).unwrap();
+        }
+    }
+
+    /// Server `b` writes a branch `phone` that `a` (open, not polled since) has not imported,
+    /// and its lease files go: `a`'s acquisition of it waits for the folder (CATCHING_UP).
+    /// Then `b` holds `main`. `phone`'s id.
+    fn phone_and_b_holds_main(e: &Env) -> String {
+        let mut b = e.open("b");
+        let p = branch(&mut b, "mk-phone", "phone");
+        commit_on(e, &mut b, "p1", &p);
+        e.flush(&mut b);
+        b.close().unwrap();
+        for f in fs::read_dir(e.dir.join(".finisher").join(names::LEASES_DIR)).unwrap() {
+            let f = f.unwrap().path();
+            if f.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(p.as_str())
+            {
+                fs::remove_file(f).unwrap();
+            }
+        }
+        let mut b = e.open("b");
+        commit_on(e, &mut b, "bm", MAIN);
+        // `b` stays open (holding `main`) for the test: leaked on purpose.
+        std::mem::forget(b);
+        p
+    }
+
+    /// Holds the next phase at its acquisition; meanwhile `phone` is acquired (armed: a wait),
+    /// then the phase goes on and its write runs `write` (to be refused). `phone` is still
+    /// `CATCHING_UP` after.
+    fn refused_keeps_the_wait(
+        shared: &Shared,
+        phone: &str,
+        targets: Vec<String>,
+        write: impl FnOnce(&mut Store) -> Result<usize, fin_store::StoreError> + Send + 'static,
+        refused: &str,
+    ) {
+        assert_eq!(shared.lock().read_only_for(MAIN), None, "open before");
+        let (go, reached) = hold(&mut shared.lock(), PhaseStep::Acquire);
+        let writer = {
+            let shared = shared.clone();
+            thread::spawn(move || -> Result<usize, CoreError> {
+                let mut access = shared.clone();
+                let t: Vec<&str> = targets.iter().map(String::as_str).collect();
+                let phase = Store::write_phase(&mut access, &t)
+                    .map_err(CoreError::from)?
+                    .expect("the store is there");
+                let mut s = shared.lock();
+                s.write_in_phase(phase, write).map_err(CoreError::from)
+            })
+        };
+        reached.recv_timeout(Duration::from_secs(10)).unwrap();
+        {
+            let mut s = shared.lock();
+            assert!(s.acquire_for_test(phone));
+            assert_eq!(
+                s.read_only_for(phone),
+                Some(ReadOnlyReason::CatchingUp),
+                "armed"
+            );
+        }
+        drop(go);
+        let err = within(10, move || writer.join().unwrap()).unwrap_err();
+        assert_eq!(err.details["reason"], refused, "{err:?}");
+        assert_eq!(
+            shared.lock().read_only_for(phone),
+            Some(ReadOnlyReason::CatchingUp),
+            "the wait phone's acquisition armed survives the refusal"
+        );
+    }
+
+    #[test]
+    fn a_refused_set_does_not_reopen_a_gate_armed_after_its_phase_began() {
+        let e = env();
+        let x = {
+            let mut a = e.create("a");
+            commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+            let x = branch(&mut a, "mkx", "x");
+            e.flush(&mut a);
+            a.close().unwrap();
+            x
+        };
+        let a = e.open("a");
+        let p = phone_and_b_holds_main(&e);
+        let shared = Shared(Arc::new(Mutex::new(a)));
+        let set = vec![MAIN.to_string(), x.clone()];
+        let rounds = vec![set.clone()];
+        refused_keeps_the_wait(
+            &shared,
+            &p,
+            set,
+            move |s| s.write_set_for_test("ws", &[MAIN, &x], &rounds),
+            "LEASE_HELD",
+        );
+    }
+
+    /// `(seq, txHash)` of `branch`'s head.
+    fn head_pos(s: &Store, branch: &str) -> LogPos {
+        let c = Connection::open(s.db_path()).unwrap();
+        let (seq, hash): (i64, String) = c
+            .query_row(
+                "SELECT seq, tx_hash FROM txs WHERE branch = ?1 ORDER BY seq DESC LIMIT 1",
+                [branch],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        LogPos {
+            seq: seq as u64,
+            hash,
+        }
+    }
+
+    #[test]
+    fn a_write_refused_remote_owner_does_not_reopen_a_gate_armed_after_its_phase_began() {
+        let e = env();
+        let mut a = e.create("a");
+        commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+        let one = branch(&mut a, "mk-one", "one");
+        // `one` handed to a device no folder here claims: local writes are `REMOTE_OWNER`.
+        let at = head_pos(&a, &one);
+        let link = Link::BranchSet {
+            branch_id: one.clone(),
+            name: None,
+            archived: None,
+            recovers: None,
+            appender: Some(FOREIGN.into()),
+            from: Some(a.device_hash_for_test()),
+            at: Some(at),
+        };
+        a.append_link_for_test("tr", &one, link).unwrap();
+        e.flush(&mut a);
+        a.release_for_test(&one);
+        a.release_for_test(MAIN);
+        let p = phone_and_b_holds_main(&e);
+        let shared = Shared(Arc::new(Mutex::new(a)));
+        let target = one.clone();
+        refused_keeps_the_wait(
+            &shared,
+            &p,
+            vec![one.clone()],
+            move |s| {
+                let base = s.head(&target);
+                s.commit(tx("w1", &target, base, vec![asset("/m/w1.mov")]))
+                    .map(|c| c.rev as usize)
+            },
+            "REMOTE_OWNER",
+        );
+    }
+}
+
+#[test]
+fn the_tick_does_not_attempt_a_branch_a_phase_is_acquiring() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+    let side = branch(&mut a, "b0", "side");
+    e.flush(&mut a);
+    // A row of `side` left unexported, its lease let go: every poll tries to take it.
+    let base = a.head(&side);
+    a.commit(tx("u1", &side, base, vec![asset("/m/u1.mov")]))
+        .unwrap();
+    a.release_for_test(&side);
+    let shared = Shared(Arc::new(Mutex::new(a)));
+    let (go, reached) = hold(&mut shared.lock(), PhaseStep::Acquire);
+    let writer = {
+        let (shared, side) = (shared.clone(), side.clone());
+        thread::spawn(move || phased_commit(&shared, "w1", &side, vec![asset("/m/w1.mov")]))
+    };
+    reached.recv_timeout(Duration::from_secs(10)).unwrap();
+    let attempts = shared.lock().lease_looks_for_test().1;
+    e.poll(&mut shared.lock());
+    {
+        let s = shared.lock();
+        assert_eq!(
+            s.lease_looks_for_test().1,
+            attempts,
+            "the poll made no attempt"
+        );
+        assert_eq!(held(&s, &side), None, "nothing in force but the phase's");
+    }
+    drop(go);
+    let w = within(10, move || writer.join().unwrap()).unwrap();
+    assert_eq!(w.rev, 4);
+    let s = shared.lock();
+    assert_eq!(
+        s.lease_looks_for_test().1,
+        attempts,
+        "the phase's attempt only"
+    );
+    assert!(held(&s, &side).is_some());
 }

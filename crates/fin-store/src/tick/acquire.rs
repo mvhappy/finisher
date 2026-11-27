@@ -37,9 +37,11 @@ impl Attempt {
     }
 }
 
-/// What [`Store::acquire_begin`] found: held already, or an attempt to run.
+/// What [`Store::acquire_begin`] found: held already, acquired in memory (a test lease), or an
+/// attempt to run.
 pub(crate) enum Begin {
     Held,
+    Taken,
     Try(Attempt),
 }
 
@@ -224,6 +226,7 @@ impl Store {
         }
         match self.acquire_begin(branch, relay)? {
             Begin::Held => Ok(false),
+            Begin::Taken => Ok(true),
             Begin::Try(mut t) => {
                 let tried = t.run();
                 self.acquire_end(branch, t, tried)
@@ -257,7 +260,7 @@ impl Store {
                 self.export.leases.insert(branch, Box::new(lease));
                 self.phase.io_gen += 1;
                 return if held {
-                    Ok(Begin::Held)
+                    Ok(Begin::Taken)
                 } else {
                     Err(self.lease_state_of(branch))
                 };
@@ -366,6 +369,7 @@ impl Store {
             _ => Gate::Pending { wait_until },
         };
         self.ctl.set_gate(gate);
+        self.writes.arms += 1;
         // Not idle-released while the gate waits for it (D2).
         self.ctl.gate_pending_on(branch);
         self.ctl.contenders.remove(branch);

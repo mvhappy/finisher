@@ -140,7 +140,10 @@ impl Store {
             .iter()
             .cloned()
             .partition(|b| met.contains_key(b) && !self.holds(b));
-        let mut attempts = self.acquire_lifting_after(&want, all, !asked.is_empty())?;
+        let before = self.writes.arms;
+        let attempts = self.acquire_lifting_after(&want, all, !asked.is_empty());
+        self.writes.own += self.writes.arms - before;
+        let mut attempts = attempts?;
         attempts.extend(asked.into_iter().map(|b| {
             let state = met[&b].clone();
             (b, Err(state))
@@ -180,14 +183,13 @@ impl Store {
 
     /// Lets go of the leases a refused write acquired (`taken`), as they were before it: each
     /// still held is released, and the ordering rule's block is as at the write's start
-    /// (`gate`): what those acquisitions armed goes with them. A wait one of them armed is
+    /// (`at`): what those acquisitions armed goes with them, unless another acquisition armed it
+    /// meanwhile (a phase runs without the store: `super::phase::GateAt`). A wait one of them armed is
     /// kept for that branch's next acquisition (`LeaseCtl::waits`, D2); a block a clean pass
     /// of this write lifted stays lifted.
-    pub(super) fn release_taken(&mut self, taken: &[String], gate: Gate) {
+    pub(super) fn release_taken(&mut self, taken: &[String], at: super::phase::GateAt) {
         self.release_taken_by(taken, "released: the write that took it was refused", false);
-        if self.ctl.gate() != Gate::Open {
-            self.ctl.set_gate(gate);
-        }
+        self.restore_gate(taken, at);
     }
 
     /// The error of a write that ran out of rounds: the branches its last round still needed

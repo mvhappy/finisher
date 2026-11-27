@@ -59,6 +59,12 @@ pub(crate) struct Phases {
     /// The branches the phase fenced, for that write's first round: one not held any more was
     /// lost after the write's fence (`LEASE_LOST`), never acquired again.
     pub(super) fenced: BTreeSet<String>,
+    /// How many times an acquisition armed the ordering rule's block so far (`Store::acquired`):
+    /// a write that lets go of what it took restores the block only if every arming since its
+    /// start was its own ([`GateAt`]).
+    pub(crate) arms: u64,
+    /// The arms of the write running now ([`Store::write`]), its phase's included.
+    pub(super) own: u64,
     #[cfg(any(test, feature = "test-hooks"))]
     hooks: PhaseHooks,
 }
@@ -77,11 +83,44 @@ pub(super) struct Prepared {
     /// The branches it acquired: let go if the write is refused.
     pub(super) taken: Vec<String>,
     /// The ordering rule's block before its acquisitions.
-    pub(super) gate: Gate,
+    pub(super) at: GateAt,
     /// Several targets (all or nothing).
     all: bool,
     /// The branches it fenced.
     fenced: BTreeSet<String>,
+}
+
+/// The ordering rule's block as a write found it at its start, and the armings since: a
+/// refused write restores `gate` only while every arming since `arms` is one of its own
+/// (`own`); another acquisition's (another phase's, a tick's) keeps its block (review round 1).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GateAt {
+    gate: Gate,
+    arms: u64,
+    own: u64,
+}
+
+impl GateAt {
+    /// The block now, with no arming of this write yet.
+    fn now(s: &Store) -> GateAt {
+        GateAt {
+            gate: s.ctl.gate(),
+            arms: s.writes.arms,
+            own: 0,
+        }
+    }
+}
+
+impl Store {
+    /// Restores the block to `at` after a write let go of what it took (`taken`): only when
+    /// none of them is held any more (round 6's rule) and no other acquisition armed the block
+    /// since `at` (its wait stays, D2).
+    pub(super) fn restore_gate(&mut self, taken: &[String], at: GateAt) {
+        let others = self.writes.arms - at.arms - at.own;
+        if self.ctl.gate() != Gate::Open && others == 0 && !taken.iter().any(|b| self.holds(b)) {
+            self.ctl.set_gate(at.gate);
+        }
+    }
 }
 
 /// What [`Store::write_phase`] prepared: pass it to [`Store::write_in_phase`]. Its fences keep
@@ -170,8 +209,10 @@ enum Begun {
 
 struct Go {
     want: Vec<String>,
-    gate: Gate,
+    at: GateAt,
     attempts: Vec<(String, Attempt)>,
+    /// Acquired in step 1 already (a test lease).
+    taken: Vec<String>,
     refused: BTreeMap<String, LeaseState>,
     flight: Flight,
     hook: Hook,
@@ -196,7 +237,7 @@ fn acquire<A: StoreAccess>(
     mut refused: BTreeMap<String, LeaseState>,
     want: &[String],
     all: bool,
-) -> Option<(Vec<String>, BTreeMap<String, LeaseState>, After)> {
+) -> Option<((Vec<String>, BTreeMap<String, LeaseState>, After), u64)> {
     if let Some(h) = hook {
         h();
     }
@@ -209,6 +250,7 @@ fn acquire<A: StoreAccess>(
         .collect();
     let mut tried = Some(tried);
     let answered = access.with(|s| {
+        let before = s.writes.arms;
         let mut taken = Vec::new();
         for (b, t, r) in tried.take().into_iter().flatten() {
             match s.acquire_end(&b, t, r) {
@@ -219,8 +261,9 @@ fn acquire<A: StoreAccess>(
                 }
             }
         }
+        let own = s.writes.arms - before;
         let after = s.phase_after(want, all && !refused.is_empty());
-        (taken, refused, after)
+        ((taken, refused, after), own)
     });
     if answered.is_none() {
         for (_, _, r) in tried.into_iter().flatten() {
@@ -277,8 +320,9 @@ impl Store {
         };
         let Go {
             want,
-            gate,
+            mut at,
             attempts,
+            taken: mut taken_now,
             refused,
             flight,
             hook,
@@ -289,21 +333,25 @@ impl Store {
             // Nothing to acquire: step 1 also said what follows (one engine step in all).
             Some(after) => {
                 drop(flight);
-                (Vec::new(), refused, after)
+                (std::mem::take(&mut taken_now), refused, after)
             }
             None => {
-                let Some(answered) = acquire(access, hook, attempts, refused, &want, all) else {
+                let Some((answered, own)) = acquire(access, hook, attempts, refused, &want, all)
+                else {
                     // The store went with the leases in hand: nobody holds them for it any more.
                     return Ok(None);
                 };
                 drop(flight);
-                answered
+                at.own += own;
+                let (mut taken, refused, after) = answered;
+                taken_now.append(&mut taken);
+                (taken_now, refused, after)
             }
         };
         let mut prepared = Prepared {
             refused,
             taken,
-            gate,
+            at,
             all,
             fenced: BTreeSet::new(),
         };
@@ -337,27 +385,38 @@ impl Store {
             && p.all
             && !p.refused.is_empty()
         {
-            self.release_taken(&p.taken, p.gate);
+            self.release_taken(&p.taken, p.at);
         }
         self.writes.refused.clear();
         self.writes.fenced.clear();
         out
     }
 
-    /// The phase's start for [`Store::write`]: the gate and the acquisitions a phase already
-    /// made (its refusals go to the first round), else the gate now and none.
-    pub(super) fn take_prepared(&mut self, dry_run: bool) -> (Gate, Vec<String>) {
-        match self.writes.prepared.take().filter(|_| !dry_run) {
+    /// The phase's start for [`Store::write`]: the block and the acquisitions a phase already
+    /// made (its refusals go to the first round), else the block now and none. The write's own
+    /// armings are counted from there (`Phases::own`).
+    pub(super) fn take_prepared(&mut self, dry_run: bool) -> (GateAt, Vec<String>) {
+        let (at, taken) = match self.writes.prepared.take().filter(|_| !dry_run) {
             Some(p) => {
                 self.writes.refused = p.refused;
                 self.writes.fenced = p.fenced;
-                (p.gate, p.taken)
+                (p.at, p.taken)
             }
             None => {
                 self.writes.refused.clear();
                 self.writes.fenced.clear();
-                (self.ctl.gate(), Vec::new())
+                (GateAt::now(self), Vec::new())
             }
+        };
+        self.writes.own = at.own;
+        (at, taken)
+    }
+
+    /// `at` with the armings the write running now made since ([`Store::take_prepared`]).
+    pub(super) fn with_own(&self, at: GateAt) -> GateAt {
+        GateAt {
+            own: self.writes.own,
+            ..at
         }
     }
 
@@ -372,8 +431,9 @@ impl Store {
         };
         let mut go = Go {
             want: want.clone(),
-            gate: self.ctl.gate(),
+            at: GateAt::now(self),
             attempts: Vec::new(),
+            taken: Vec::new(),
             refused: BTreeMap::new(),
             flight: Flight {
                 flights: flights.clone(),
@@ -400,6 +460,7 @@ impl Store {
         for b in want.iter().filter(|b| !flying.contains(b)) {
             match self.acquire_begin(b, None) {
                 Ok(Begin::Held) => {}
+                Ok(Begin::Taken) => go.taken.push(b.clone()),
                 Ok(Begin::Try(t)) => {
                     set.insert(b.clone());
                     flight.branches.push(b.clone());

@@ -325,12 +325,13 @@ impl Store {
         };
         // Every lease this write acquires, in any round (and in its folder phase,
         // [`phase`]): all let go if it is refused.
-        let (gate, mut taken) = self.take_prepared(dry_run);
+        let (at, mut taken) = self.take_prepared(dry_run);
         let out = self.write_rounds(first_tx_id, dry_run, want, &mut taken, &mut f);
         if let Err(e) = &out
             && leases::lets_go(e)
         {
-            self.release_taken(&taken, gate);
+            let at = self.with_own(at);
+            self.release_taken(&taken, at);
         }
         out
     }
