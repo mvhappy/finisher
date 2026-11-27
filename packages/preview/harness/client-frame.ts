@@ -62,8 +62,6 @@ interface Live {
   player: Player;
   canvas: HTMLCanvasElement;
   frames: FrameEvent[];
-  /** The last readback's pixels (base64), to wait for a new picture against. */
-  last: string;
 }
 
 let live: Live | undefined;
@@ -92,17 +90,17 @@ function readback(canvas: HTMLCanvasElement): Readback {
 
 /**
  * The canvas once the worker's draw has reached the placeholder: read back each rAF until it
- * differs from the previous readback, at most `NEW_PICTURE_MS` (then the last read, which the
- * spec's assertions judge). A fixed wait is a load flake: a committed frame can take longer.
+ * differs from `baseline` (read just before the seek), at most `NEW_PICTURE_MS` (then the last
+ * read, which the spec's assertions judge). A fixed wait is a load flake: a committed frame can
+ * take longer.
  */
-async function newPicture(l: Live): Promise<Readback> {
+async function newPicture(l: Live, baseline: string): Promise<Readback> {
   const deadline = performance.now() + NEW_PICTURE_MS;
   let p: Readback;
   do {
     await painted();
     p = readback(l.canvas);
-  } while (p.rgba === l.last && performance.now() < deadline);
-  l.last = p.rgba;
+  } while (p.rgba === baseline && performance.now() < deadline);
   return p;
 }
 
@@ -125,19 +123,19 @@ export async function mountOnRun(run: RunParts, size: { width: number; height: n
   }
   const frames: FrameEvent[] = [];
   player.on("frame", (e) => frames.push(e as FrameEvent));
-  live = { player, canvas, frames, last: "" };
+  live = { player, canvas, frames };
   await painted();
   const r = player.report();
-  const clear = readback(canvas);
-  live.last = clear.rgba;
-  return { provider: r.provider, mode: r.mode, clear };
+  return { provider: r.provider, mode: r.mode, clear: readback(canvas) };
 }
 
 export async function drawAt(t: string): Promise<DrawnReport> {
   const l = need();
   const drawnBefore = l.player.report().frames.drawn;
+  // The baseline is what the canvas shows now: a background redraw since the last readback is not the seek's picture.
+  const baseline = readback(l.canvas).rgba;
   await l.player.seek(t);
-  const picture = await newPicture(l);
+  const picture = await newPicture(l, baseline);
   const r = l.player.report();
   return { at: t, drawnBefore, drawnAfter: r.frames.drawn, shown: l.frames.at(-1), provider: r.provider, mode: r.mode, picture, notices: r.notices };
 }

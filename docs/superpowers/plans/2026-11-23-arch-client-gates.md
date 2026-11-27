@@ -280,8 +280,8 @@ does not exist yet: 6F Task 16, on 6F Tasks 8–9 and 13.
 **As built (`arch-317-client-frame`):**
 - *Compositor not landed* (6F Tasks 8–9): until 6F Task 9 the picture is the server-frames
   provider's (server-rendered), as in 6F Task 23's built note, so the run does not yet prove
-  client compositing; the spec accepts `compositor` or `serverFrames` and proves the client
-  compositor when it lands, with no change to the gate (Task 7 then requires `compositor`).
+  client compositing; the spec accepts `compositor` or `serverFrames`. Engine mode already uses
+  the compositor once the worker lists it; Task 7 adds an explicit `provider === "compositor"` check.
 - *The player on the run's session:* `mount.ts` gains `mountOnSession` (the engine on a session
   the caller keeps; `mount` is unchanged and shares its body). The page side is
   `harness/client-frame.ts` (`client-path.ts` is near its cap).
