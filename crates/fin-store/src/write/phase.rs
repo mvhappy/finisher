@@ -128,12 +128,22 @@ impl GateAt {
 }
 
 impl Store {
-    /// Restores the block to `at` after a write let go of what it took (`taken`): only when
-    /// none of them is held any more (round 6's rule) and no other acquisition armed the block
-    /// since `at` (its wait stays, D2).
+    /// Restores the block to `at` after a write let go of what it took (`taken`). With nothing
+    /// held the block opens, as `release_lost` opens it: no lease is in force for it to guard,
+    /// and a wait an acquisition armed is kept for that branch's next one (`LeaseCtl::waits`,
+    /// D2); an arming counts only while its lease is held (review round 2, L1). Else only when
+    /// none of `taken` is held any more (round 6's rule) and no other acquisition armed the
+    /// block since `at` (its wait stays, D2).
     pub(super) fn restore_gate(&mut self, taken: &[String], at: GateAt) {
+        if self.ctl.gate() == Gate::Open {
+            return;
+        }
+        if !self.holding() {
+            self.ctl.set_gate(Gate::Open);
+            return;
+        }
         let others = self.writes.arms - at.arms - at.own;
-        if self.ctl.gate() != Gate::Open && others == 0 && !taken.iter().any(|b| self.holds(b)) {
+        if others == 0 && !taken.iter().any(|b| self.holds(b)) {
             self.ctl.set_gate(at.gate);
         }
     }

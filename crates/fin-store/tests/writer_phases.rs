@@ -680,6 +680,66 @@ mod gate {
             "REMOTE_OWNER",
         );
     }
+
+    /// Review round 2 (L1): another write armed and undid its own arming (refused, restored Open)
+    /// while this write's phase was held; this write is then refused too. Nothing is held after,
+    /// so nothing waits: the gate should be open again (as `release_lost` opens it with nothing held).
+    #[test]
+    fn two_refused_writes_leave_no_gate_pending_with_nothing_held() {
+        let e = env();
+        let (x, y) = {
+            let mut a = e.create("a");
+            commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+            let x = branch(&mut a, "mkx", "x");
+            let y = branch(&mut a, "mky", "y");
+            e.flush(&mut a);
+            a.close().unwrap();
+            (x, y)
+        };
+        let a = e.open("a");
+        let _p = phone_and_b_holds_main(&e);
+        let shared = Shared(Arc::new(Mutex::new(a)));
+        assert_eq!(shared.lock().read_only_for(&x), None, "open before");
+        let (go, reached) = hold(&mut shared.lock(), PhaseStep::Acquire);
+        let writer = {
+            let (shared, x) = (shared.clone(), x.clone());
+            thread::spawn(move || -> Result<usize, CoreError> {
+                let mut access = shared.clone();
+                let phase = Store::write_phase(&mut access, &[MAIN, x.as_str()])
+                    .map_err(CoreError::from)?
+                    .expect("the store is there");
+                let rounds = vec![vec![MAIN.to_string(), x.clone()]];
+                let mut s = shared.lock();
+                s.write_in_phase(phase, |s| s.write_set_for_test("w1", &[MAIN, &x], &rounds))
+                    .map_err(CoreError::from)
+            })
+        };
+        reached.recv_timeout(Duration::from_secs(10)).unwrap();
+        {
+            // W2, under the store, while W1's phase is held: acquires y, refused LEASE_HELD.
+            let mut s = shared.lock();
+            let rounds = vec![vec![MAIN.to_string(), y.clone()]];
+            let err = CoreError::from(
+                s.write_set_for_test("w2", &[MAIN, &y], &rounds)
+                    .unwrap_err(),
+            );
+            assert_eq!(err.details["reason"], "LEASE_LOST", "{err:?}");
+        }
+        drop(go);
+        let err = within(10, move || writer.join().unwrap()).unwrap_err();
+        assert_eq!(err.details["reason"], "LEASE_HELD", "{err:?}");
+        let mut s = shared.lock();
+        for _ in 0..3 {
+            e.advance(11);
+            e.poll(&mut s);
+        }
+        assert!(s.held_branches_for_test().is_empty(), "nothing held");
+        assert_eq!(
+            s.read_only_for(&x),
+            None,
+            "nothing held, nothing waits: no CATCHING_UP"
+        );
+    }
 }
 
 #[test]
