@@ -13,11 +13,12 @@ hooks, generated wire types, harness `pending` step. Decisions: plan Task 5 "Dec
   queued edit over a foreign commit).
 
 ## Next step
-- Re-review, then merge into sp4c-edit-breadth (push to home first: Gitea unreachable so far).
+- Re-review, then merge into sp4c-edit-breadth.
 
 ## Blockers/questions
-- Gitea (git.home.olhapi.com) does not resolve from this machine.
+- None.
 
 ## Last verification
 - 2026-11-27 after the review fixes: preview suite 269/269, tsc x3, clippy x6, cargo test fin-wasm,
-  fin-errors, fin-store integration_rewind, regen fixpoint, harness client-path 3/3; gates below.
+  fin-errors, fin-store integration_rewind, regen fixpoint, harness client-path 3/3; gates 57/58
+  (file size of fin-wasm pending.rs, then fixed: check-file-size, check-rust-fmt clean).
