@@ -829,6 +829,18 @@ drawn half of the `presence` step.
   reverts. The step name goes into `gate-steps.json`; the Files line's
   `scripts/check-client-gates.mjs` edit is dropped. The agent row uses Task 8's fixture.
 
+- **Decided (Fable judge, 2026-11-27): the overlay order after Q18.** Items carry `age`, not a
+  server time, so review fix (3)'s `at` is when the sender's current drag **began**: anchored once
+  on the receiver's monotonic clock (`performance.now() - age`) by the first item carrying it,
+  held while it moves, ended by a state without a drag or `left`; ties by `connection`. Stacking
+  changes only when a drag starts or ends. One of the core's 8 overlays is always kept for the
+  local drag, so **at most 7** others are drawn, the newest-started, whether or not the user drags
+  (no `PENDING_FULL` race at pointer-down); a drag waiting on the rev gate keeps its start, and
+  only drawable ones compete for the 7. Overlays are keyed by rank with a prefix `Presence` owns
+  (`p0`…`p6`), so no clock value or connection id becomes a core key; only the keys whose ops
+  changed are set again, synchronously. After a resubscribe the start times re-anchor (the hub's
+  `age` is the latest state's), so drags may restack once: within "deterministic for one
+  receiver". `ninth_overlay_not_drawn` counts the local drag as the ninth overlay.
 - [ ] **9.1 Failing tests:** `publishes_self_transient_throttled`, `clears_on_drop`,
   `foreign_drag_becomes_overlay`, `left_removes_overlay`, `other_branch_listed_not_drawn`,
   `unknown_item_type_skipped`, `playhead_sent_on_seek_not_per_frame`,
