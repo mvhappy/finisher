@@ -59,13 +59,6 @@ export type NameChangeReason = "dropped" | "retiredEarly" | "revived" | "noAlias
  */
 export type NetworkUnfilteredReason = "filterMissing" | "statusUnreadable";
 /**
- * Why [`PendingDropped`] dropped an edit.
- *
- * This interface was referenced by `ErrorDetails`'s JSON-Schema
- * via the `definition` "PendingDroppedReason".
- */
-export type PendingDroppedReason = "resync" | "historyChanged" | "withdrawn";
-/**
  * What [`PendingFull`] counts.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -5269,9 +5262,10 @@ export interface PendingDropped {
    */
   cause?: string | null;
   /**
-   * Why it was dropped.
+   * Why it was dropped: `resync`, `historyChanged` or `withdrawn` so far. An open string, so
+   * a reader keeps a newer reason (and takes it as a drop) rather than refusing the details.
    */
-  reason: "resync" | "historyChanged" | "withdrawn";
+  reason: string;
 }
 /**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
@@ -11025,11 +11019,9 @@ export const PathNotAllowedSchema = Schema.Struct({
   why: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pathNotAllowedMatches: Same<typeof PathNotAllowedSchema.Type, PathNotAllowed> = true;
-export const PendingDroppedReasonSchema = Schema.Literals(["resync", "historyChanged", "withdrawn"]);
-export const pendingDroppedReasonMatches: Same<typeof PendingDroppedReasonSchema.Type, PendingDroppedReason> = true;
 export const PendingDroppedSchema = Schema.Struct({
   cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  reason: PendingDroppedReasonSchema,
+  reason: Schema.String,
 });
 export const pendingDroppedMatches: Same<typeof PendingDroppedSchema.Type, PendingDropped> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records", "overlays"]);

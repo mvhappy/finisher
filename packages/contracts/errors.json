@@ -13663,23 +13663,14 @@
           ]
         },
         "reason": {
-          "$ref": "#/$defs/PendingDroppedReason",
-          "description": "Why it was dropped."
+          "description": "Why it was dropped: `resync`, `historyChanged` or `withdrawn` so far. An open string, so\na reader keeps a newer reason (and takes it as a drop) rather than refusing the details.",
+          "type": "string"
         }
       },
       "required": [
         "reason"
       ],
       "type": "object"
-    },
-    "PendingDroppedReason": {
-      "description": "Why [`PendingDropped`] dropped an edit.",
-      "enum": [
-        "resync",
-        "historyChanged",
-        "withdrawn"
-      ],
-      "type": "string"
     },
     "PendingFull": {
       "additionalProperties": false,

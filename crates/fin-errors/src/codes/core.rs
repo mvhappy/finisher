@@ -171,21 +171,13 @@ impl Details for PendingFull {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PendingDropped {
-    /// Why it was dropped.
-    pub reason: PendingDroppedReason,
+    /// Why it was dropped: `resync`, `historyChanged` or `withdrawn` so far. An open string, so
+    /// a reader keeps a newer reason (and takes it as a drop) rather than refusing the details.
+    pub reason: String,
     /// The code that forced the new read (`REPLAY_FAILED`, `REV_GAP`, `HISTORY_REWOUND`,
     /// `REV_UNAVAILABLE`, …), when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
-}
-
-/// Why [`PendingDropped`] dropped an edit.
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum PendingDroppedReason {
-    Resync,
-    HistoryChanged,
-    Withdrawn,
 }
 
 impl Details for PendingDropped {

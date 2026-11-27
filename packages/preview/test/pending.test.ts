@@ -5,6 +5,7 @@
 // scripted pending core (`FakePendingSession`).
 import { readFileSync } from "node:fs";
 import type { CommittedTx } from "@finisher/core-types";
+import { detailsOf } from "@finisher/contracts";
 import { isKnownCode } from "@finisher/contracts/errors";
 import { describe, expect, it, vi } from "vitest";
 import type { FinErrorLike } from "../src/session/rpc.ts";
@@ -478,5 +479,11 @@ describe("the codes the queue acts on", () => {
     for (const m of transport.matchAll(/"([A-Z][A-Z0-9_]+)"/g)) codes.add(m[1]!);
     expect([...codes]).toEqual(expect.arrayContaining(["PENDING_DROPPED", "HISTORY_REWOUND", "PREVIEW_SESSION_CLOSED", "ENGINE_BUSY"]));
     for (const code of codes) expect(isKnownCode(code), code).toBe(true);
+  });
+
+  it("pending_dropped_keeps_a_newer_reason", () => {
+    // An open string: a newer reason decodes (and a reader takes it as a drop).
+    const e = { code: "PENDING_DROPPED", details: { reason: "aNewerReason", cause: "REV_GAP" } };
+    expect(detailsOf(e, "PENDING_DROPPED")).toEqual({ reason: "aNewerReason", cause: "REV_GAP" });
   });
 });

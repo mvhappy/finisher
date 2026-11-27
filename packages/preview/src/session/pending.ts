@@ -49,6 +49,7 @@
  * Listeners never affect the queue: one that throws is reported (`reportError`). Every reader of
  * the core's events and rows skips a `type` or `state` it does not know (arch D39).
  */
+import type { ErrorDetails } from "@finisher/contracts";
 import type { CommittedTx, Generation, PendingEvent, PendingProposed, PendingRow, PendingSendForm } from "@finisher/core-types";
 import { ERROR_CLASS } from "../generated/error-class.ts";
 import { finError, isFinError, type ClientRpc, type FinErrorLike, type TxCommitParams } from "./rpc.ts";
@@ -155,18 +156,20 @@ function dropped(reason: "resync" | "historyChanged" | "withdrawn", txId: string
       : reason === "resync"
         ? `the branch was read again, so the pending edit ${txId} could not be kept: it was not sent`
         : `the branch's history changed, so the pending edit ${txId} was not sent`;
-  return finError("PENDING_DROPPED", message, cause === undefined ? { reason } : { reason, cause }, reason === "withdrawn" ? undefined : "make the edit again on the branch as it is now");
+  const details = (cause === undefined ? { reason } : { reason, cause }) satisfies ErrorDetails["PENDING_DROPPED"];
+  return finError("PENDING_DROPPED", message, details, reason === "withdrawn" ? undefined : "make the edit again on the branch as it is now");
 }
 
 /** A carried tx answered on a history that is gone: the store's own refusal of such a commit. */
 function rewound(branch: string, rev: number, now: Generation | undefined, sent: Generation | undefined): FinErrorLike {
+  // The shape of fin-store's own refusal (finisherd's `rewoundAt`, which the page cannot import).
   const details = {
     branch,
     rev,
     reason: "GENERATION",
     ...(now === undefined ? {} : { generation: now.n, incarnation: now.incarnation }),
     ...(sent === undefined ? {} : { expected: sent.n, expectedIncarnation: sent.incarnation }),
-  };
+  } satisfies ErrorDetails["HISTORY_REWOUND"];
   return finError("HISTORY_REWOUND", `the history of ${branch} the edit was committed in was rewound or rebuilt`, details, `read ${branch} again and make the edit there`);
 }
 
