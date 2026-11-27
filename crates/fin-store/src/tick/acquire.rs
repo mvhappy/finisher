@@ -41,6 +41,7 @@ impl Attempt {
 /// attempt to run.
 pub(crate) enum Begin {
     Held,
+    #[cfg(any(test, feature = "test-hooks"))]
     Taken,
     Try(Attempt),
 }
@@ -226,6 +227,7 @@ impl Store {
         }
         match self.acquire_begin(branch, relay)? {
             Begin::Held => Ok(false),
+            #[cfg(any(test, feature = "test-hooks"))]
             Begin::Taken => Ok(true),
             Begin::Try(mut t) => {
                 let tried = t.run();

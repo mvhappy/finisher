@@ -478,6 +478,7 @@ impl Store {
         for b in want.iter().filter(|b| !flying.contains(b)) {
             match self.acquire_begin(b, None) {
                 Ok(Begin::Held) => {}
+                #[cfg(any(test, feature = "test-hooks"))]
                 Ok(Begin::Taken) => go.taken.push(b.clone()),
                 Ok(Begin::Try(t)) => {
                     set.insert(b.clone());
