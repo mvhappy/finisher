@@ -13,5 +13,8 @@ Blockers/questions: none.
 
 Last verification (2026-11-27, Linux, review fixes): cargo test -p fin-errors; fin-core lib +
 events; clippy fin-core/fin-errors/fin -D warnings; pnpm -r typecheck; pnpm regen; strict full
-`cargo test -p fin`: all green but cli_output_schema (known media.pcm) and cli_history/cli_online
-(finisherd 30 s start deadline on a loaded host, no strict refusal; rerun pending).
+`cargo test -p fin` (+ reruns at --test-threads=2): green but cli_output_schema (known
+media.pcm) and cli_history (finisherd 30 s start deadline at load ~35; each test passed in one of
+3 runs, no strict refusal); check-generated-types, file-size, error-ledger, rust-fmt,
+sdk-surface, commit-messages; strict vitest on 7 rewind files (history.test.ts needs a
+test-hooks fin-node build).
