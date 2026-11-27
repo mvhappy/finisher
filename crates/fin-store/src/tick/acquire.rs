@@ -5,10 +5,11 @@
 //! Every acquisition arms the ordering rule's block (one gate until Task 7), and every one
 //! lifts it the same way: an import pass at once when no wait is due. Outside the tick that is
 //! [`Store::acquire_lifting`], the only way in for a write's set, a sweep, `set_collect`, a
-//! genesis backfill, an asked-for compaction and the test hook. The open
-//! ([`Store::acquire_at_open`]) and a poll ([`Store::acquire_unexported`],
-//! [`Store::acquire_for_maintenance`]) run that pass themselves right after: an open's step 7,
-//! a poll's pass through its access (`tick::phased`).
+//! genesis backfill, an asked-for compaction and the test hook, and
+//! [`Store::acquire_for_run`] for a compaction run's start. The open
+//! ([`Store::acquire_at_open`]) and a poll ([`Store::acquire_unexported`]) run that pass
+//! themselves right after: an open's step 7, a poll's pass through its access
+//! (`tick::phased`).
 
 use std::collections::BTreeSet;
 
@@ -129,6 +130,13 @@ impl Store {
             }
             _ => {
                 self.ctl.observed.remove(MAIN);
+                // The holder an attempt found has let go: its note no longer says why `main`
+                // is not held (else it would read `LEASE_HELD` until the next attempt).
+                if matches!(self.ctl.seen(MAIN), LeaseState::HeldElsewhere { .. }) {
+                    let why = "released by the server that held it";
+                    self.ctl
+                        .set_seen(MAIN, LeaseState::lost(LostKind::Released, why));
+                }
             }
         }
     }
@@ -211,7 +219,13 @@ impl Store {
         }
         let now = self.ctl.now();
         let window = self.dir_cache().window;
-        let wait_until = wait.then(|| now + window);
+        // A wait an earlier lease of `branch` armed and did not see out still holds (D2).
+        self.ctl.waits.retain(|_, t| *t > now);
+        let kept = self.ctl.waits.get(branch).copied();
+        let wait_until = wait.then(|| now + window).max(kept);
+        if let Some(t) = wait_until {
+            self.ctl.waits.insert(branch.to_string(), t);
+        }
         // One gate until Task 7: a pending wait is never shortened by another acquisition.
         self.ctl.gate = match self.ctl.gate {
             Gate::Pending {
@@ -279,13 +293,21 @@ impl Store {
         acquired
     }
 
-    /// A poll's attempt at `main` for maintenance: a held branch is due for compaction, whose
-    /// manifests and claim sets go under `main`'s lease (until U2 stage 3 Task 7), and `main`
-    /// is not held. Whether it was acquired.
-    pub(super) fn acquire_for_maintenance(&mut self) -> bool {
-        !self.holds(MAIN)
-            && crate::compact::wants_main(self, self.ctl.now())
-            && self.acquire_backed_off(MAIN)
+    /// A compaction run's acquisitions at its start (a run is a write, spec 4 §4.9.3; `main`
+    /// and the branches its steps work under): each of `branches` not held, backed off after a
+    /// refusal as a poll's attempts are, then the pass that lifts the block when one was
+    /// acquired and no wait is due ([`Store::acquire_lifting`]).
+    pub(crate) fn acquire_for_run(&mut self, branches: &[String]) -> Result<(), StoreError> {
+        let mut acquired = false;
+        for b in in_id_order(branches) {
+            if !self.holds(&b) {
+                acquired |= self.acquire_backed_off(&b);
+            }
+        }
+        if acquired && self.ctl.gate_needs_no_wait() {
+            self.import_pass()?;
+        }
+        Ok(())
     }
 
     /// A poll's attempt at `branch`, none while a refusal's back-off runs (a beat: the

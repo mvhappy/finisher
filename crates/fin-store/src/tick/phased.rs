@@ -264,7 +264,6 @@ fn run<A: StoreAccess>(
             return Ok(None);
         };
         out.compact = compact;
-        access.with(crate::compact::keep_leases);
     }
     access.with(|s| s.replay_step(due));
     // Two steps: a caller that drains events in its `with` has them after the first.
@@ -328,9 +327,9 @@ impl Store {
     /// Steps 3–4 of a poll, under the lock: the re-check's verdicts (`checked`, taken without
     /// it, each applied only to the lease it checked), lost leases dropped, then the
     /// acquisition of each branch that has rows to export and no lease (spec 4 §4.9.3: an
-    /// export is a write; reads and idle branches acquire nothing), and of `main` when a held
-    /// branch is due for compaction. Whether an import pass is to run at once (an acquisition
-    /// whose block needs no wait).
+    /// export is a write; reads, idle branches and compaction acquire nothing here: a
+    /// compaction run takes its leases when it starts). Whether an import pass is to run at
+    /// once (an acquisition whose block needs no wait).
     fn lease_steps(&mut self, checked: Vec<(String, Arc<dyn LeaseFence>, LeaseCheck)>) -> bool {
         if self.ctl.is_fixed() {
             return false;
@@ -349,7 +348,7 @@ impl Store {
         self.observe_main();
         // Acquiring stays under the lock: a takeover (a long call) must not race it. Each
         // attempt reads the folder, so a refused branch is tried again only after a beat.
-        let acquired = self.acquire_unexported() | self.acquire_for_maintenance();
+        let acquired = self.acquire_unexported();
         acquired && self.ctl.gate_needs_no_wait()
     }
 

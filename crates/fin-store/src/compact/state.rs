@@ -148,9 +148,6 @@ pub(crate) struct CompactState {
     pub(super) corrupt_sets: BTreeMap<String, Instant>,
     /// Test hook: a grace period replacing [`grace`].
     pub(crate) grace: Option<Duration>,
-    /// Bindings that keep the leases a pending manifest needs from idle release
-    /// (`super::keep_leases`), by branch.
-    pub(super) kept: BTreeMap<String, crate::lease::activity::Binding>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(super) fail_at: Option<CompactFail>,
     #[cfg(any(test, feature = "test-hooks"))]

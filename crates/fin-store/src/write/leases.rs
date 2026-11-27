@@ -153,7 +153,9 @@ impl Store {
 
     /// Lets go of the leases a refused write acquired (`taken`), as they were before it: each
     /// still held is released, and the ordering rule's block is as at the write's start
-    /// (`gate`): what those acquisitions armed goes with them.
+    /// (`gate`): what those acquisitions armed goes with them. A wait one of them armed is
+    /// kept for that branch's next acquisition (`LeaseCtl::waits`, D2); a block a clean pass
+    /// of this write lifted stays lifted.
     pub(super) fn release_taken(&mut self, taken: &[String], gate: Gate) {
         for b in taken {
             let Some(l) = self.export.leases.get(b) else {
@@ -171,7 +173,9 @@ impl Store {
                 .set_seen(b, LeaseState::lost(LostKind::Released, why));
             self.phase.io_gen += 1;
         }
-        self.ctl.gate = gate;
+        if self.ctl.gate != Gate::Open {
+            self.ctl.gate = gate;
+        }
     }
 
     /// The error of a write that ran out of rounds: the branches its last round still needed

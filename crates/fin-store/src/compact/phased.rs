@@ -1,15 +1,16 @@
 //! A compaction run through a [`StoreAccess`] (module docs of `compact`, "When" and
 //! "Locking"): its folder I/O between the steps that have the store.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Instant;
 
 use super::manifest::Manifest;
 use super::planned::{Planned, Point};
 use super::state::{self, ObservePlan, Observed, Seen, State};
 use super::{CompactReport, OVERTAKEN, REPLAN, RETRY, Step, TRIGGER, cleanup, finish, pack, view};
+use crate::lease::activity::Binding;
 use crate::names::ManifestName;
-use crate::{Store, StoreAccess, StoreError, db};
+use crate::{ReadOnlyReason, Store, StoreAccess, StoreError, db};
 
 /// Non-pack segments of `branch` that no present pack replaces, from the last import's scan.
 fn unpacked(store: &Store, branch: &str) -> usize {
@@ -28,45 +29,7 @@ fn unpacked(store: &Store, branch: &str) -> usize {
         .count()
 }
 
-/// Whether maintenance wants `main`'s lease (`Store::acquire_for_maintenance`): not held, and
-/// a held branch is due for phase 1, whose manifest and claim set go under `main`'s lease
-/// (until U2 stage 3 Task 7).
-pub(crate) fn wants_main(store: &Store, now: Instant) -> bool {
-    !store.holds(crate::MAIN)
-        && store
-            .export
-            .leases
-            .held()
-            .iter()
-            .any(|b| branch_due(store, b, now, false))
-}
-
-/// Keeps the leases a compaction in progress needs (spec 4 §4.9.3 "Idle release": a run in
-/// progress is activity): while a manifest of a held branch waits out its grace period, `main`
-/// (whose lease covers the manifest) and that branch (the originals phase 2 deletes) are
-/// bound, so an idle release does not end the run and start its grace period again. Once none
-/// is pending (done, or forgotten with a lost lease) the bindings go.
-pub(crate) fn keep_leases(store: &mut Store) {
-    let want: std::collections::BTreeSet<String> = store
-        .compact
-        .seen
-        .values()
-        .filter(|s| matches!(s.state, State::Grace | State::Waiting(_)))
-        .filter_map(|s| s.manifest.as_ref().map(|m| m.branch.clone()))
-        .filter(|b| store.holds(b))
-        .flat_map(|b| [crate::MAIN.to_string(), b])
-        .filter(|b| store.holds(b))
-        .collect();
-    store.compact.kept.retain(|b, _| want.contains(b));
-    for b in want {
-        if !store.compact.kept.contains_key(&b) {
-            let bound = store.ctl.activity(&b).bind();
-            store.compact.kept.insert(b, bound);
-        }
-    }
-}
-
-/// What a run remembers only while it may run (the lease held, writable).
+/// What a run remembers only while it may run (writable, `main`'s lease not lost).
 fn forget(store: &mut Store) {
     store.compact.seen.clear();
     store.compact.orphans.clear();
@@ -75,7 +38,13 @@ fn forget(store: &mut Store) {
     store.compact.supersede.forget();
 }
 
-/// Why compaction cannot run now (read-only, not holding); forgets the manifests seen then.
+/// Why compaction cannot run now. A twin, the project read-only (`main` held elsewhere
+/// among the reasons: a follower tracks nothing) or `main`'s lease lost (by evidence, the
+/// self-fence, an unreachable folder) also forget the manifests seen; the ordering rule's
+/// wait does not. `main` merely not held (never taken, released, idle-released) is no reason:
+/// a manifest's grace period measures how long the folder has shown it, not how long a lease
+/// was held (phase 2 reads the manifest again, `Step::Gone`), and a run with work takes
+/// `main` at its start ([`start`]).
 fn cannot_run(store: &mut Store) -> Option<String> {
     // A twin (spec 4 §4.9.1) changes nothing in the folder until the next open renews its id;
     // it released its lease, so this reason comes before read-only's.
@@ -83,17 +52,45 @@ fn cannot_run(store: &mut Store) -> Option<String> {
         forget(store);
         return Some("this server's id is shared with a live twin (SERVER_ID_SHARED)".into());
     }
-    if let Some(r) = store.read_only() {
+    let r = store.read_only()?;
+    if r != ReadOnlyReason::CatchingUp {
         forget(store);
-        return Some(format!("the project is read-only ({})", r.code()));
     }
-    // In memory only: every write and delete takes the full check first. The project's own
-    // files go under `main`'s lease (until U2 stage 3 Task 7), each branch's under its own.
-    if let Err(e) = store.export.leases.quick_check(crate::MAIN) {
-        forget(store);
-        return Some(e.message);
+    Some(format!("the project is read-only ({})", r.code()))
+}
+
+/// The leases a run's steps work under, when it has work: `main` (the project's own files,
+/// until U2 stage 3 Task 7), each branch due for phase 1 (held already, [`branch_due`]) and
+/// each branch of a manifest past its grace, an abandoned manifest to remove or orphan packs
+/// (their files go under the branch's lease). `None`: nothing to do. `main` held: the run
+/// does what it always did (claim sets, the seed supersede).
+fn work_leases(store: &Store, now: Instant, force: bool) -> Option<BTreeSet<String>> {
+    let mut want: BTreeSet<String> = ready(store, now)
+        .into_iter()
+        .chain(cleanup::expired(store, now))
+        .map(|(_, m)| m.branch)
+        .chain(cleanup::orphan_branches(store, now))
+        .chain(
+            db::branches(&store.conn)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|b| branch_due(store, b, now, force)),
+        )
+        .collect();
+    if want.is_empty() && !force && !store.holds(crate::MAIN) {
+        return None;
     }
-    None
+    want.insert(crate::MAIN.to_string());
+    Some(want)
+}
+
+/// What a run's steps may do after its listing ([`start`]).
+enum Steps {
+    Run,
+    /// Nothing to do: the listing only observes the manifests.
+    Nothing,
+    /// Work to do, but `main`'s lease could not be taken: why.
+    Cannot(String),
 }
 
 /// Whether phase 1 should plan `branch` now.
@@ -119,6 +116,13 @@ fn branch_due(store: &Store, branch: &str, now: Instant, force: bool) -> bool {
     !pending && due
 }
 
+/// The manifests of `v` whose branch this server holds.
+fn held_only(store: &Store, v: Vec<(ManifestName, Manifest)>) -> Vec<(ManifestName, Manifest)> {
+    v.into_iter()
+        .filter(|(_, m)| store.holds(&m.branch))
+        .collect()
+}
+
 /// The manifests whose grace period is over (and whose retry time has come).
 fn ready(store: &Store, now: Instant) -> Vec<(ManifestName, Manifest)> {
     store
@@ -137,11 +141,17 @@ fn ready(store: &Store, now: Instant) -> Vec<(ManifestName, Manifest)> {
         .collect()
 }
 
-/// The start of a run, with the store: why it cannot run, or what it started against.
-fn start(
-    store: &mut Store,
-    force: bool,
-) -> Result<Result<(Planned, ObservePlan, Instant), String>, StoreError> {
+/// What a run started against: its fences, the listing's plan, its now, and the bindings
+/// that keep the leases its steps work under from an idle release while it runs (never
+/// across a grace period: phase 2 takes them again).
+type Started = (Planned, ObservePlan, Instant, Vec<Binding>);
+
+/// The start of a run, with the store: why it cannot run, or what it started against and
+/// what its steps may do. With work to do, the run takes `main` and the branches its steps
+/// need ([`work_leases`]; a run is a write, spec 4 §4.9.3), each attempt backed off after a
+/// refusal as a poll's are; nothing is acquired for a run with nothing to do. Without `main`
+/// the run only observes the manifests.
+fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), String>, StoreError> {
     // It may rewrite the folder and the `segments` rows: an import read before is stale.
     store.phase.io_gen += 1;
     if let Some(why) = cannot_run(store) {
@@ -159,7 +169,29 @@ fn start(
             }
         }
     }
-    Ok(Ok((Planned::new(store), ObservePlan::new(store), now)))
+    let want = work_leases(store, now, force);
+    if let Some(want) = &want {
+        let want: Vec<String> = want.iter().cloned().collect();
+        store.acquire_for_run(&want)?;
+        if let Some(why) = cannot_run(store) {
+            return Ok(Err(why));
+        }
+    }
+    // In memory only: every write and delete takes the full check first.
+    let (steps, bound) = match want {
+        None => (Steps::Nothing, Vec::new()),
+        Some(want) => match store.export.leases.quick_check(crate::MAIN) {
+            Err(e) => (Steps::Cannot(e.message), Vec::new()),
+            Ok(_) => {
+                let held = want.iter().filter(|b| store.holds(b));
+                let held: Vec<String> = held.cloned().collect();
+                let bound = held.iter().map(|b| store.ctl.activity(b).bind()).collect();
+                (Steps::Run, bound)
+            }
+        },
+    };
+    let started = (Planned::new(store), ObservePlan::new(store), now, bound);
+    Ok(Ok((started, steps)))
 }
 
 /// One compaction run through `access` (module docs), doing at most `units` steps (a
@@ -173,7 +205,7 @@ pub(crate) fn run_with<A: StoreAccess>(
     mut units: usize,
 ) -> Result<Option<CompactReport>, StoreError> {
     let mut report = CompactReport::default();
-    let (planned, observe, now) = match with!(access, |s| start(s, force))? {
+    let ((planned, observe, now, _bound), steps) = match with!(access, |s| start(s, force))? {
         Ok(started) => started,
         Err(why) => {
             report.skipped = Some(why);
@@ -196,8 +228,17 @@ pub(crate) fn run_with<A: StoreAccess>(
             return Ok(Some(report));
         }
     }
+    match steps {
+        Steps::Run => {}
+        Steps::Nothing => return Ok(Some(report)),
+        Steps::Cannot(why) => {
+            report.skipped = Some(why);
+            return Ok(Some(report));
+        }
+    }
     let mut stopped = false;
-    for (name, m) in with!(access, |s| ready(s, now)) {
+    // Each step works under its branch's lease: one not held (refused at the start) waits.
+    for (name, m) in with!(access, |s| held_only(s, ready(s, now))) {
         if units == 0 {
             break;
         }
@@ -214,7 +255,7 @@ pub(crate) fn run_with<A: StoreAccess>(
         }
     }
     // Cleanup (`cleanup`): abandoned manifests past another grace period, then orphan packs.
-    for (name, m) in with!(access, |s| cleanup::expired(s, now)) {
+    for (name, m) in with!(access, |s| held_only(s, cleanup::expired(s, now))) {
         if units == 0 || stopped {
             break;
         }
@@ -233,7 +274,12 @@ pub(crate) fn run_with<A: StoreAccess>(
             now
         ))?;
     }
-    for branch in with!(access, |s| cleanup::orphan_branches(s, now)) {
+    let orphans = with!(access, |s| {
+        let mut v = cleanup::orphan_branches(s, now);
+        v.retain(|b| s.holds(b));
+        v
+    });
+    for branch in orphans {
         if units == 0 || stopped {
             break;
         }
@@ -327,8 +373,10 @@ pub(crate) fn run_with<A: StoreAccess>(
 
 /// The cheap part of a run (`Store::tick` under `TickOptions { compaction: false }`): observes
 /// the manifests (their grace periods start here as in a run) and tells whether a run would
-/// do anything: a manifest past its grace, or a branch to plan. Writes nothing to the folder;
-/// lists and reads `compaction/` without the store. `None`: `access` lost the store.
+/// do anything: a manifest past its grace, or a branch to plan. `main` need not be held (the
+/// run takes it, [`start`]); its holder's work (the seed supersede) is due only while held.
+/// Acquires nothing and writes nothing to the folder; lists and reads `compaction/` without
+/// the store. `None`: `access` lost the store.
 pub(crate) fn due_with<A: StoreAccess>(
     access: &mut A,
     now_ms: i64,
@@ -363,6 +411,9 @@ pub(crate) fn due_with<A: StoreAccess>(
     })?;
     if due {
         return Ok(Some(true));
+    }
+    if !with!(access, |s| s.holds(crate::MAIN)) {
+        return Ok(Some(false));
     }
     // A seed supersede check due (#577): its listings run without the store.
     Ok(super::supersede::due(access, now)?.map(|b| !b.is_empty()))

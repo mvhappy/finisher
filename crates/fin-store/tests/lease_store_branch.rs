@@ -795,6 +795,9 @@ mod review_fixes {
         assert!(record_of(&e, &side).unwrap().released);
         assert_eq!(err.details["branch"], other.as_str(), "{err:?}");
         assert!(a.held_branches_for_test().is_empty());
+        // The release leaves the gate as the write found it (round 2, O3).
+        assert_eq!(a.read_only(), None);
+        assert_eq!(a.read_only_for(&side), None);
     }
 
     #[test]
@@ -892,7 +895,8 @@ mod review_fixes {
     fn a_server_writing_only_a_side_branch_still_compacts_it() {
         let e = env();
         let mut a = reopened(&e);
-        // Longer than the idle window (30 s): the run's leases must stay held through it.
+        // Longer than the idle window (30 s): nothing binds the leases across it, phase 2 takes
+        // them again.
         a.set_compaction_grace_for_test(Duration::from_secs(60));
         let side = branch(&mut a, "mk", "side");
         let count = |e: &Env| {
@@ -1083,5 +1087,257 @@ mod review_fixes {
         ));
         assert_eq!(a.read_only_for(&side), Some(ReadOnlyReason::LeaseHeld));
         try_once(&mut a, "t2", MAIN, vec![asset("/m/2.mov")]).unwrap();
+    }
+
+    // Round 2. B1: a release never shortens a pending wait (D2); O1: nor restores a block a
+    // clean pass lifted.
+
+    /// Moves the files of `segments/<branch>/` not in `before` to `to`: on a slow folder
+    /// (a share, NFS) they are not visible yet. The files moved.
+    fn hide_new(e: &Env, branch: &str, before: &[PathBuf], to: &std::path::Path) -> Vec<PathBuf> {
+        fs::create_dir_all(to).unwrap();
+        let mut moved = Vec::new();
+        for f in sorted_files(e, branch) {
+            if !before.contains(&f) {
+                let dest = to.join(f.file_name().unwrap());
+                fs::rename(&f, &dest).unwrap();
+                moved.push(f);
+            }
+        }
+        assert!(!moved.is_empty());
+        moved
+    }
+
+    /// The files [`hide_new`] moved arrive.
+    fn arrive(moved: &[PathBuf], from: &std::path::Path) {
+        for f in moved {
+            fs::rename(from.join(f.file_name().unwrap()), f).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_released_wait_survives_the_branchs_re_take() {
+        let e = env();
+        let ids = released_branches(&e, &["side", "other"]);
+        let (side, other) = (ids[0].clone(), ids[1].clone());
+        // Server S writes `side` and lets it go; its segment is not visible to A yet.
+        let mut s = e.open("s");
+        let before = sorted_files(&e, &side);
+        on(&e, &mut s, "s1", &side, vec![asset("/m/s.mov")]);
+        e.flush(&mut s);
+        s.close().unwrap();
+        let away = e.root.join("not-visible-yet");
+        let moved = hide_new(&e, &side, &before, &away);
+        let mut a = e.open("a");
+        let mut b = e.open("b");
+        assert!(b.acquire_for_test(&other));
+        // A's set acquires `side` (its record names S: a wait) and is refused at `other`.
+        let rounds = [vec![side.clone(), other.clone()]];
+        let err = a
+            .write_set_for_test("w", &[&side, &other], &rounds)
+            .map_err(CoreError::from)
+            .unwrap_err();
+        assert_eq!(reason(&err), "LEASE_HELD", "{err:?}");
+        assert_eq!(held(&a, &side), None);
+        // Inside the window a write to `side` alone re-takes A's own released record: the
+        // wait S's record armed still holds.
+        let err = try_once(&mut a, "a1", &side, vec![asset("/m/a.mov")]).unwrap_err();
+        assert_eq!(reason(&err), "CATCHING_UP", "{err:?}");
+        e.advance(4);
+        e.poll(&mut a);
+        let err = try_once(&mut a, "a1", &side, vec![asset("/m/a.mov")]).unwrap_err();
+        assert_eq!(reason(&err), "CATCHING_UP", "{err:?}");
+        // S's segment arrives; past the window a pass imports it, and the write lands on it.
+        arrive(&moved, &away);
+        e.advance(11);
+        e.poll(&mut a);
+        try_once(&mut a, "a1", &side, vec![asset("/m/a.mov")]).unwrap();
+        assert!(tx_epoch(&a, "s1") > 0, "S's record is imported");
+    }
+
+    #[test]
+    fn a_refused_write_keeps_a_block_its_pass_lifted_open() {
+        let e = env();
+        let ids = released_branches(&e, &["side", "other", "third", "gap"]);
+        let (side, other, third, gap) = (&ids[0], &ids[1], &ids[2], &ids[3]);
+        // B writes `gap` twice and holds `other`; `gap`'s first segment is not visible to A.
+        let mut b = e.open("b");
+        let before = sorted_files(&e, gap);
+        on(&e, &mut b, "g1", gap, vec![asset("/m/g1.mov")]);
+        e.flush(&mut b);
+        let first = sorted_files(&e, gap);
+        on(&e, &mut b, "g2", gap, vec![asset("/m/g2.mov")]);
+        e.flush(&mut b);
+        assert!(b.acquire_for_test(other));
+        let away = e.root.join("not-visible-yet");
+        let moved = hide_new(&e, gap, &before, &away);
+        arrive(
+            &moved
+                .iter()
+                .filter(|f| !first.contains(f))
+                .cloned()
+                .collect::<Vec<_>>(),
+            &away,
+        );
+        let moved: Vec<PathBuf> = moved.into_iter().filter(|f| first.contains(f)).collect();
+        // A takes `side`: its pass waits for `gap`'s missing predecessor (blocked).
+        let mut a = e.open("a");
+        let err = try_once(&mut a, "a1", side, vec![asset("/m/a.mov")]).unwrap_err();
+        assert_eq!(reason(&err), "CATCHING_UP", "{err:?}");
+        assert!(held(&a, side).is_some());
+        // The segment arrives. A write takes `third` (its pass is clean: the block lifts),
+        // then finds `other` (held by B) and is refused.
+        arrive(&moved, &away);
+        let rounds = [vec![third.clone(), other.clone()]];
+        let err = a
+            .write_set_for_test("w", &[third], &rounds)
+            .map_err(CoreError::from)
+            .unwrap_err();
+        assert_eq!(reason(&err), "LEASE_HELD", "{err:?}");
+        assert_eq!(held(&a, third), None);
+        // The clean pass stands: `side` is writable without another poll.
+        assert_eq!(a.read_only_for(side), None);
+        try_once(&mut a, "a1", side, vec![asset("/m/a.mov")]).unwrap();
+    }
+
+    // Round 2. B2: maintenance acquires `main` only for a run that starts, and binds nothing
+    // across the grace period.
+
+    fn side_count(e: &Env, side: &str) -> usize {
+        fs::read_dir(e.dir.join(".finisher/segments").join(side))
+            .map(|d| d.count())
+            .unwrap_or(0)
+    }
+
+    fn manifests(e: &Env) -> usize {
+        fs::read_dir(e.dir.join(".finisher/compaction"))
+            .map(|d| d.count())
+            .unwrap_or(0)
+    }
+
+    fn poll_with(e: &Env, s: &mut Store, opts: TickOptions) -> fin_store::TickReport {
+        s.poll_now_for_test();
+        s.tick_with(e.clock.now(), opts).unwrap()
+    }
+
+    /// `a` writes a new branch past compaction's trigger, each write exported, polling with
+    /// `opts`: the branch's id.
+    fn side_past_trigger(e: &Env, a: &mut Store, opts: TickOptions) -> String {
+        let side = branch(a, "mk", "side");
+        let mut i = 0;
+        while side_count(e, &side) <= fin_store::COMPACT_TRIGGER {
+            let ops = vec![asset(&format!("/m/{i}.mov"))];
+            on(e, a, &format!("s{i}"), &side, ops);
+            i += 1;
+            let mut waited = 0;
+            while poll_with(e, a, opts).export.segments_written == 0 {
+                assert!(waited < 60, "not exported");
+                e.advance(1);
+                waited += 1;
+            }
+        }
+        side
+    }
+
+    /// Waits (real time, at most 5 s) for `s`'s beat thread to idle-release `branch`.
+    fn idle_released(s: &Store, branch: &str) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while held(s, branch).is_some() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        held(s, branch).is_none()
+    }
+
+    #[test]
+    fn a_deferred_compaction_acquires_nothing_at_a_poll() {
+        let e = env();
+        let mut a = reopened(&e);
+        let off = TickOptions {
+            backup: true,
+            compaction: false,
+        };
+        side_past_trigger(&e, &mut a, off);
+        let (_, tries) = a.lease_looks_for_test();
+        for _ in 0..5 {
+            e.advance(2);
+            poll_with(&e, &mut a, off);
+            assert_eq!(held(&a, MAIN), None, "a poll takes no lease for compaction");
+        }
+        assert_eq!(a.lease_looks_for_test().1, tries, "no attempt at all");
+        assert!(a.due_work().compaction, "the run is due, deferred");
+        // The run itself takes `main` at its start.
+        let mut shared = Shared(Arc::new(Mutex::new(a)));
+        let r = Store::run_due_compaction_step_phased(&mut shared)
+            .unwrap()
+            .unwrap();
+        assert_eq!(r.manifests.len(), 1, "{r:?}");
+        assert!(held(&shared.0.lock().unwrap(), MAIN).is_some());
+    }
+
+    #[test]
+    fn main_is_idle_released_in_the_grace_and_another_server_writes_it() {
+        let e = env();
+        let mut a = reopened(&e);
+        a.set_compaction_grace_for_test(Duration::from_secs(120));
+        let side = side_past_trigger(&e, &mut a, TickOptions::default());
+        e.poll(&mut a);
+        assert_eq!(manifests(&e), 1, "{:?}", a.compaction_status());
+        // Nothing binds `main` (or `side`) across the grace period.
+        e.advance(35);
+        e.poll(&mut a);
+        assert!(idle_released(&a, MAIN), "{:?}", a.lease_state());
+        assert!(idle_released(&a, &side), "{:?}", a.lease_state_of(&side));
+        // Another server takes `main` and writes during the grace period.
+        let mut b = e.open("b");
+        on(&e, &mut b, "b1", MAIN, vec![asset("/m/b.mov")]);
+        e.flush(&mut b);
+        // A's own write to `main` meanwhile is refused: its note (held elsewhere) stays until
+        // A's next attempt, which must not keep the run from making one.
+        let err = try_once(&mut a, "a1", MAIN, vec![asset("/m/a.mov")]).unwrap_err();
+        assert_eq!(reason(&err), "LEASE_HELD", "{err:?}");
+        b.close().unwrap();
+        // Phase 2 still runs once the grace period (from the manifest's write) is over.
+        let mut waited = 0;
+        while side_count(&e, &side) > 1 {
+            assert!(waited < 200, "phase 2: {:?}", a.compaction_status());
+            e.advance(2);
+            e.poll(&mut a);
+            waited += 2;
+        }
+        assert_eq!(manifests(&e), 0, "{:?}", a.compaction_status());
+    }
+
+    #[test]
+    fn phase_2_finishes_a_branch_whose_epoch_is_above_mains() {
+        let e = env();
+        let side = released_branches(&e, &["side"]).remove(0);
+        // `side` goes to a higher epoch than `main` over reopens that write only `side`.
+        for i in 0..4 {
+            let mut a = e.open("a");
+            on(&e, &mut a, &format!("r{i}"), &side, vec![asset("/m/r.mov")]);
+            e.flush(&mut a);
+            a.close().unwrap();
+        }
+        let mut a = e.open("a");
+        a.set_compaction_grace_for_test(Duration::from_secs(60));
+        let mut i = 0;
+        while side_count(&e, &side) <= fin_store::COMPACT_TRIGGER {
+            on(&e, &mut a, &format!("s{i}"), &side, vec![asset("/m/s.mov")]);
+            i += 1;
+            while e.poll(&mut a).export.segments_written == 0 {
+                e.advance(1);
+            }
+        }
+        e.poll(&mut a);
+        assert_eq!(manifests(&e), 1, "{:?}", a.compaction_status());
+        assert!(held(&a, &side).unwrap() > held(&a, MAIN).unwrap());
+        let mut waited = 0;
+        while manifests(&e) > 0 {
+            assert!(waited < 200, "phase 2: {:?}", a.compaction_status());
+            e.advance(2);
+            e.poll(&mut a);
+            waited += 2;
+        }
+        assert_eq!(side_count(&e, &side), 1, "{:?}", a.compaction_status());
     }
 }

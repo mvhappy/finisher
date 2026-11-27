@@ -146,7 +146,7 @@ use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::storage_kind::StorageKind;
 use crate::tick::Direct;
 use crate::{Store, StoreError};
-pub(crate) use phased::{due_with, keep_leases, run_with, wants_main};
+pub(crate) use phased::{due_with, run_with};
 pub(crate) use state::CompactState;
 pub use state::{CompactReport, CompactionStatus, PendingCompaction};
 

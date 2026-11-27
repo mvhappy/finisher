@@ -5,7 +5,7 @@
 //!
 //! A branch's lease is acquired by the first write to it (`crate::write`), by the restart
 //! shortcut at open (rows an earlier run left unexported), by a poll for a branch with rows
-//! still to export (or `main` for a compaction due), by a sweep, a project-file write and a
+//! still to export, by a compaction run that starts, a sweep, a project-file write and a
 //! takeover (`super::acquire`). Reads never acquire. Each
 //! branch keeps its own contender (staleness needs observations over time), its last answer
 //! and its activity signal. Until Task 7 the ordering rule's gate is one for the store: any
@@ -51,6 +51,11 @@ pub(crate) struct LeaseCtl {
     /// Per branch a poll's attempt was refused for: no attempt by a poll before then.
     pub(super) retry_at: BTreeMap<String, Instant>,
     pub(crate) gate: Gate,
+    /// Per branch: the end of the directory-cache wait its last acquisition armed, kept after
+    /// the lease goes (a refused write's release, an idle release): a pending wait survives
+    /// release and re-acquisition in the process (D2), so a re-take of our own record inside
+    /// it (no foreign writer named any more) still waits for the folder.
+    pub(super) waits: BTreeMap<String, Instant>,
     /// The last fencing check that failed only because the folder could not be listed.
     pub(crate) check_error: Option<String>,
     pub(super) last_poll: Option<Instant>,
@@ -76,6 +81,7 @@ impl LeaseCtl {
             observed_at: None,
             retry_at: BTreeMap::new(),
             gate: Gate::Open,
+            waits: BTreeMap::new(),
             check_error: None,
             last_poll: None,
             fixed: None,
