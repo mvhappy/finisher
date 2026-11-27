@@ -64,6 +64,17 @@ export async function browserDecision(env, launch) {
   }
 }
 
+/** `third_party/preview-tools.json`, the record of the preview tooling's pins (6F Task 2). */
+export const readPin = (root) => JSON.parse(readFileSync(join(root, "third_party", "preview-tools.json"), "utf8"));
+
+/** Why the Chromium that launched (`browser.version()`) is not the revision the pin file names; empty when it is. */
+export function chromiumPinProblems(pin, version) {
+  const want = pin.chromiumRevision?.browserVersion;
+  if (typeof want !== "string") return ["third_party/preview-tools.json has no chromiumRevision.browserVersion"];
+  if (version === want) return [];
+  return [`Chromium ${version} launched, but third_party/preview-tools.json pins ${want} (revision ${pin.chromiumRevision.revision}): install it with \`pnpm --filter @finisher/preview exec playwright install chromium-headless-shell\``];
+}
+
 /**
  * Chromium's flags for the harness's page: WebGPU through SwiftShader on a box with no GPU (6F
  * Task 2's findings; `harness/fixtures.ts` `gpuArgs` is the same list), or, for the no-WebGPU run,

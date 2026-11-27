@@ -8,6 +8,7 @@ import {
   PREVIEW_TIMES,
   browserArgs,
   browserDecision,
+  chromiumPinProblems,
   compareFrameIds,
   distProblems,
   moduleGraph,
@@ -15,6 +16,7 @@ import {
   previewNeedles,
   productionEntries,
   readIdAt,
+  readPin,
   requestProblems,
 } from "./preview-lib.mjs";
 
@@ -183,6 +185,16 @@ test("the browser's flags: SwiftShader WebGPU on Linux, none (and WebGPU refused
   assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
   assert.ok(browserArgs({ webgpu: true, platform: "darwin", env: { FIN_HARNESS_SWIFTSHADER: "1" } }).includes("--use-webgpu-adapter=swiftshader"));
   assert.deepEqual(browserArgs({ webgpu: false, platform: "linux", env: {} }), ["--disable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
+});
+
+test("the Chromium pin: the browser the run launched is the revision third_party/preview-tools.json pins", () => {
+  const pin = { chromiumRevision: { revision: "1254", browserVersion: "158.0.8127.18" } };
+  assert.deepEqual(chromiumPinProblems(pin, "158.0.8127.18"), []);
+  assert.deepEqual(chromiumPinProblems(pin, "159.0.1.2"), ["Chromium 159.0.1.2 launched, but third_party/preview-tools.json pins 158.0.8127.18 (revision 1254): install it with `pnpm --filter @finisher/preview exec playwright install chromium-headless-shell`"]);
+  assert.deepEqual(chromiumPinProblems({}, "1.2"), ["third_party/preview-tools.json has no chromiumRevision.browserVersion"]);
+  const real = readPin(ROOT);
+  assert.match(real.chromiumRevision.browserVersion, /^\d+\.\d+\.\d+\.\d+$/);
+  assert.match(real.chromiumRevision.revision, /^\d+$/);
 });
 
 test("the journal's needles: paths, tickets and the capability tokens of media URLs", () => {

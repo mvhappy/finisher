@@ -1,0 +1,69 @@
+name: preview
+
+# 6F Task 23: the browser half of the preview engine on Linux (the e2e `preview` scenario,
+# `scripts/e2e/preview.mjs`): headless Chromium, SwiftShader WebGPU, `finisherd --preview-harness`
+# serving a copy of `packages/preview/dist/` alone. It is its own workflow so a change to the
+# main one never touches it; the main workflow's `pnpm e2e` runs the same scenario too, and skips
+# it with a notice where no Chromium is installed (macOS and Windows, here), so this is the job
+# that installs one and makes its absence a failure (`FIN_REQUIRE_BROWSER=1`).
+#
+# The browser is Playwright's `chromium-headless-shell` at the revision of the locked
+# `@playwright/test` (third_party/preview-tools.json: `playwright`, `chromiumRevision`); the
+# scenario fails if the Chromium it launches is not the version that file pins. The download is
+# cached by that file's hash. Playwright and its browsers are test tooling and never shipped.
+
+on:
+  push:
+    # The integration branch every sub-project merges into, as the main workflow.
+    branches: [main, bootstrap, spike, sp4c-edit-breadth]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Lavapipe is the software Vulkan adapter the look and the server frames render on.
+      FIN_GPU: software
+      FIN_REQUIRE_GPU: "1"
+      FIN_REQUIRE_BROWSER: "1"
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # third_party/svt-av1, dav1d, opus and vo-aacenc: fin-codecs builds them (shallow per .gitmodules).
+          submodules: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Install pnpm
+        run: npm install -g pnpm@12.15.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Install cmake and nasm (SVT-AV1's build and its and dav1d's x86_64 assembly) and Mesa's lavapipe
+        # libvulkan1 is the loader the `ash` crate opens at run time.
+        run: sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1
+      - name: Restore Playwright's Chromium (keyed by the pin file)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('third_party/preview-tools.json', 'pnpm-lock.yaml') }}
+      - name: Install Playwright's Chromium at the revision of the locked Playwright
+        # `--with-deps` adds the system libraries (apt) every run: they are not in the cache. The
+        # revision is the locked playwright-core's own (1254 at 1.65.0); the scenario compares the
+        # version of the browser it launches with third_party/preview-tools.json.
+        run: pnpm --filter @finisher/preview exec playwright install --with-deps chromium-headless-shell
+      - name: Install the wasm-bindgen CLI the browser build needs (pinned to the locked wasm-bindgen)
+        run: cargo install wasm-bindgen-cli --version "=$(node -e 'import("./scripts/build-wasm.mjs").then(m => console.log(m.lockedVersion(".", "wasm-bindgen")))')" --locked --root "$RUNNER_TEMP/fin-tools"
+      - name: End-to-end preview scenario (the player in Chromium against a real finisherd)
+        # Builds fin, fin-node, the fixture writers and `@finisher/preview` (the wasm builds and the
+        # harness page) itself; this scenario only.
+        run: pnpm e2e -- preview
+        env:
+          WASM_BINDGEN: ${{ runner.temp }}/fin-tools/bin/wasm-bindgen
