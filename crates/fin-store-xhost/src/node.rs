@@ -1,12 +1,15 @@
 //! `holder`, `contender` and `follower`: one store driven like `fin-node`'s maintenance
 //! thread (`tick_with` without the heavy steps), with commits and stalls. [`Node`] is also
-//! the base of `brancher` and `merger` (`history`).
+//! the base of `brancher` and `merger` (`history`). A node writes and reports the lease of
+//! one branch, `main` unless `--branch` names another (`branch_node`).
 
 use std::time::{Duration, Instant};
 
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
 use fin_store::lease::LeaseState;
 use fin_store::{MAIN, ReadOnlyReason, Store, StoreEvent, TickOptions, TxStatus};
+
+use crate::branch_node;
 use serde_json::{Value, json};
 
 use crate::db::Db;
@@ -15,26 +18,26 @@ use crate::hashes;
 use crate::ops::{asset_op, kind_of, open_store};
 use crate::{Args, StallMode};
 
-const LIGHT: TickOptions = TickOptions {
+pub(crate) const LIGHT: TickOptions = TickOptions {
     backup: false,
     compaction: false,
 };
 
 /// What was last reported, to emit changes only.
 #[derive(Default)]
-struct Seen {
-    lease: Option<LeaseState>,
-    read_only: Option<Option<ReadOnlyReason>>,
-    beats: Option<(u64, u64, u64)>,
+pub(crate) struct Seen {
+    pub(crate) lease: Option<LeaseState>,
+    pub(crate) read_only: Option<Option<ReadOnlyReason>>,
+    pub(crate) beats: Option<(u64, u64, u64)>,
     export_error: Option<String>,
     fork: Option<String>,
     /// When the last `alive` sample was emitted.
-    alive: Option<Instant>,
+    pub(crate) alive: Option<Instant>,
 }
 
 /// The lease state without its age (which changes every look) or the holder's wording (a
 /// backed-off acquisition names the claim's server id, a judged record its description).
-fn same_lease(a: &LeaseState, b: &LeaseState) -> bool {
+pub(crate) fn same_lease(a: &LeaseState, b: &LeaseState) -> bool {
     match (a, b) {
         (LeaseState::HeldElsewhere { epoch, .. }, LeaseState::HeldElsewhere { epoch: e2, .. }) => {
             epoch == e2
@@ -48,10 +51,12 @@ pub struct Node<'a> {
     pub em: &'a mut Emitter,
     pub store: Store,
     pub db: Db,
-    seen: Seen,
+    pub(crate) seen: Seen,
     pub role: &'static str,
     commits: u64,
-    ever_held: bool,
+    pub(crate) ever_held: bool,
+    /// The branch this node writes and whose lease it reports (an id; `main` by default).
+    pub branch: String,
     /// Accepted records' txIds (commits, branch records, merge records).
     pub accepted: Vec<String>,
     /// Records applied by imports so far.
@@ -89,8 +94,17 @@ pub fn open<'a>(a: &'a Args, em: &'a mut Emitter, role: &'static str) -> Result<
         accepted: Vec::new(),
         applied: 0,
         until_seen: None,
+        branch: MAIN.to_string(),
     };
-    let lease = n.store.lease_state();
+    if let Some(name) = a
+        .on_branch
+        .as_deref()
+        .filter(|_| branch_node::takes_branch(role))
+    {
+        n.branch = branch_node::resolve(&mut n.store, name)?;
+        n.em.branch = Some(n.branch.clone());
+    }
+    let lease = n.lease();
     n.em.emit(
         "opened",
         Some(&lease),
@@ -98,7 +112,7 @@ pub fn open<'a>(a: &'a Args, em: &'a mut Emitter, role: &'static str) -> Result<
             "role": role, "projectId": n.store.project_id(), "storage": n.store.storage_kind(),
             "deviceHash": fin_store::devices::device_hash(n.store.project_id(), n.store.server_id()),
             "openMs": t0.elapsed().as_millis() as u64, "head": n.store.head(MAIN),
-            "readOnly": n.store.main_read_only(), "leaseDetail": lease,
+            "readOnly": n.read_only(), "leaseDetail": lease, "branchId": n.branch,
         }),
     );
     if role == "follower" && !a.active {
@@ -118,61 +132,6 @@ pub fn open<'a>(a: &'a Args, em: &'a mut Emitter, role: &'static str) -> Result<
 }
 
 impl Node<'_> {
-    pub fn lease(&self) -> LeaseState {
-        self.store.lease_state()
-    }
-
-    /// Emits what changed in memory: the lease, the read-only reason, heartbeats. No I/O.
-    pub fn observe(&mut self, why: &str) {
-        let l = self.lease();
-        if self.seen.lease.as_ref().is_none_or(|p| !same_lease(p, &l)) {
-            let from = self.seen.lease.as_ref().map(|p| lease_parts(p).0);
-            let gained = matches!(l, LeaseState::Held { .. });
-            self.ever_held |= gained;
-            let previous = self.store.lease().filter(|_| gained).map(|x| {
-                let p = x.previous();
-                json!({ "record": p.record, "damaged": p.damaged, "claims": p.claims })
-            });
-            let reason = match &l {
-                LeaseState::Lost { reason, .. } => json!(reason),
-                _ => Value::Null,
-            };
-            self.em.emit(
-                "lease",
-                Some(&l),
-                json!({ "from": from, "detail": l, "reason": reason, "previous": previous, "at": why }),
-            );
-            self.seen.lease = Some(l.clone());
-        }
-        // A sample at least every 500 ms: the analyser bounds what this process believed
-        // between changes by these.
-        if self
-            .seen
-            .alive
-            .is_none_or(|t| t.elapsed() >= Duration::from_millis(500))
-        {
-            self.em.emit("alive", Some(&l), json!({ "at": why }));
-            self.seen.alive = Some(Instant::now());
-        }
-        let ro = self.store.main_read_only();
-        if self.seen.read_only != Some(ro) {
-            self.em.emit("readOnly", Some(&l), json!({ "reason": ro }));
-            self.seen.read_only = Some(ro);
-        }
-        if let Some(x) = self.store.lease() {
-            let b = (x.epoch(), x.heartbeats(), x.failed_heartbeats());
-            if self.seen.beats != Some(b) {
-                let ok = self.seen.beats.is_none_or(|p| p.0 != b.0 || p.1 != b.1);
-                self.em.emit(
-                    if ok { "beat" } else { "beatFailed" },
-                    Some(&l),
-                    json!({ "beatEpoch": b.0, "heartbeats": b.1, "failed": b.2 }),
-                );
-                self.seen.beats = Some(b);
-            }
-        }
-    }
-
     fn drain_open_events(&mut self) -> Result<(), String> {
         let r = self
             .store
@@ -295,7 +254,8 @@ impl Node<'_> {
     fn commit(&mut self) {
         let tx_id = self.next_tx_id();
         let op = asset_op(&tx_id);
-        self.commit_on(tx_id, MAIN, vec![op], json!({}));
+        let branch = self.branch.clone();
+        self.commit_on(tx_id, &branch, vec![op], json!({}));
     }
 
     /// Commits `ops` on `branch` as `tx_id` and logs it (`extra`: more fields of the event).
@@ -395,6 +355,9 @@ impl Node<'_> {
         let mut beats_failing_until: Option<Instant> = None;
         let (mut next_tick, mut next_commit, mut next_clock) = (start, start, start);
         let mut until_at: Option<Instant> = None;
+        let mut delete_at = a
+            .delete_record_at_ms
+            .map(|t| start + Duration::from_millis(t));
         while Instant::now() < end {
             let now = Instant::now();
             // `--until-kind K`: once a record of kind K applied, `--settle-ms` more, then one
@@ -424,10 +387,14 @@ impl Node<'_> {
                 }
                 continue;
             }
+            if delete_at.is_some_and(|t| now >= t) && self.role != "follower" {
+                delete_at = None;
+                self.delete_record();
+            }
             if let Some(u) = beats_failing_until
                 && Instant::now() >= u
             {
-                if let Some(l) = self.store.lease() {
+                if let Some(l) = self.held() {
                     l.fail_heartbeats(0);
                 }
                 beats_failing_until = None;
@@ -475,11 +442,11 @@ impl Node<'_> {
             mode,
             StallMode::Freeze | StallMode::Beats | StallMode::Check
         );
-        if fail_beats && let Some(l) = self.store.lease() {
+        if fail_beats && let Some(l) = self.held() {
             l.fail_heartbeats(u32::MAX);
         }
         if mode == StallMode::Check
-            && let Some(l) = self.store.lease()
+            && let Some(l) = self.held()
         {
             // The next pass a fence of the lease runs (a write's, never the beat's) stops after its
             // reads until the stall ends: a write in flight (`main`'s branch lease, U2 stage 3
@@ -504,7 +471,7 @@ impl Node<'_> {
             std::thread::sleep(Duration::from_millis(100));
             self.observe("stall");
         }
-        if fail_beats && let Some(l) = self.store.lease() {
+        if fail_beats && let Some(l) = self.held() {
             l.fail_heartbeats(0);
         }
         let l = self.lease();
@@ -536,7 +503,8 @@ impl Node<'_> {
             json!({
                 "role": self.role, "attempts": self.commits, "accepted": self.accepted.len(),
                 "txStatus": statuses, "head": self.store.head(MAIN),
-                "generation": self.store.generation(MAIN), "readOnly": self.store.main_read_only(),
+                "generation": self.store.generation(MAIN), "readOnly": self.read_only(),
+                "branchId": self.branch, "branchHead": self.store.head(&self.branch),
                 "quarantine": status.quarantine, "warnings": status.warnings,
                 "branches": status.branches, "hashes": hashes::of(&self.store, &self.db),
             }),
