@@ -221,11 +221,22 @@ test("writes_required_on_writing_rules: exactly the RPCs whose handlers write th
   expect(ruleOf("project.recover").author).toBe("author");
 });
 
+test("limits_only_rules_write_nothing (U2 stage 3 Task 12)", () => {
+  // `limitsOnly` skips protection and the policy gate: only a call that writes no records may say so.
+  const flagged = Object.entries(RPC_SCOPES).filter(([, r]) => (r as RpcRule).limitsOnly === true);
+  expect(flagged.map(([t]) => t)).toEqual(["project.takeover"]);
+  for (const [tag, r] of flagged) {
+    expect((r as RpcRule).writes, tag).toBeUndefined();
+    expect(WRITE_RPCS.has(tag as never), tag).toBe(false);
+  }
+});
+
 test("targets_name_the_branch_of_the_calls_that_act_on_one_without_a_record", () => {
   // Arch D40 review N1: the server's own commit of a hash or a relink still acts on the
   // caller's branch, so the policy stage checks it as `project.acknowledgeRewind`'s.
   // A presence drag (arch D50, #321) names its branch inside the state: `state.drag.branch`.
-  expect([...TARGET_RPCS].sort()).toEqual(["asset.hash", "asset.relink", "presence.update", "project.acknowledgeRewind"]);
+  // A lease takeover (U2 stage 3 Task 12) acts on its `branch`, `main` when absent (`branchDefault`).
+  expect([...TARGET_RPCS].sort()).toEqual(["asset.hash", "asset.relink", "presence.update", "project.acknowledgeRewind", "project.takeover"]);
   expect(ruleOf("presence.update").targets).toEqual(["state.drag.branch"]);
   for (const t of [...TARGET_RPCS].filter((t) => t !== "presence.update")) {
     expect(ruleOf(t).targets, t).toEqual(["branch"]);
@@ -368,6 +379,7 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
   expect(declared.sort()).toEqual(
     [
       "analysis.get",
+      "analysis.run",
       "analysis.status",
       "asset.probe",
       "eval.audio",
@@ -383,10 +395,12 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
       "media.proxy.status",
       "media.render",
       "media.svgVerdict",
+      "media.templateVerdict",
       "media.thumbs",
       "media.url",
       "media.waveform",
       "plugin.command.run",
+      "project.takeover",
     ].sort(),
   );
   for (const tag of declared) expect((RPC_SCOPES as Record<string, { branchDefault?: string }>)[tag]!.branchDefault, tag).toBe("main");

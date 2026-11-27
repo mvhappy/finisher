@@ -25,7 +25,7 @@ Two runs that must pass before sub-project 9 starts, and the machinery that keep
 | 4 | #317 | D49, D39 | `arch-317-skew-next` | code (test-only feature): a server one synthetic step ahead |
 | 5 | #317 | D49, D39 | `arch-317-skew-pin` | tooling: the pinned N−1 client build and its gate |
 | 6 | #317 | D49, D39 | `arch-317-skew-rows` | test: the skew rows, additive and breaking |
-| 7 | #317 | D49 | `arch-317-gates` | CI, static gate, specs |
+| 7 | #317 | D49 | `arch-317-gates-required` | CI, static gate, specs |
 
 Not here: pending ops, presence and `ClientContext` delivery (the D50 plan; each adds its own row
 to Task 2's spec file when it lands). The remaining 6F tasks (#148) are 6F's.
@@ -78,7 +78,7 @@ Each task is its own branch from `sp4c-edit-breadth`, landed before the next of 
 
 ---
 
-## Task 1 (#317, arch D49): the browser's RPC client
+### Task 1: the browser's RPC client (#317, arch D49)
 
 **Problem.** D49's run must drive "the real client path", and there is no client: `PreviewRpc`
 is an interface (`packages/preview/src/session/rpc.ts:40-49`) with a fake behind it. The build
@@ -156,7 +156,7 @@ wider interface `ClientRpc extends PreviewRpc`, so `PreviewSession`'s `Pick` is 
 - [ ] **1.4 Verify.** `rtk pnpm --filter @finisher/preview test`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit** `feat(preview): the browser's RPC client over the wire fin speaks (#317)`.
 
-## Task 2 (#317, arch D49): the headless client-path run, stage 1
+### Task 2: the headless client-path run, stage 1 (#317, arch D49)
 
 **Problem.** Nothing connects a browser to a server and edits: the harness's only spec is
 `specs/smoke.spec.ts`; `fixtures.ts:5-6` says the fixture project "is added by the first spec
@@ -245,12 +245,13 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
   Media spec §12 and control-plane §9 D49 bullets: "Design (2026-11-23, #317): the client-path
   run is the harness spec `client-path.spec.ts`: connect, open by id, subscribe (ops and
   patches), three own edits and one by `fin`, state equal to a fresh snapshot, frame plans equal
-  to the server's, a dropped socket survived. Stage 2 draws the frame."
+  to the server's, a drawn frame equal to `fin look`'s, a dropped socket survived." (Task 3
+  replaced "Stage 2 draws the frame" with the drawn frame.)
 - [ ] **2.5 Verify.** `rtk pnpm --filter @finisher/preview harness client-path` three times
   in a row and once under load (`stress`, test-infra plan's rule); `rtk pnpm test`;
   `rtk pnpm gates`. **Commit** `test(preview): the headless client-path run (#317, arch D49)`.
 
-## Task 3 (#317, arch D49): stage 2, a composited preview frame
+### Task 3: stage 2, a composited preview frame (#317, arch D49)
 
 **Problem.** A plan hash proves evaluation, not a picture. The player (`packages/preview/src/player.ts`)
 does not exist yet: 6F Task 16, on 6F Tasks 8–9 and 13.
@@ -272,11 +273,33 @@ does not exist yet: 6F Task 16, on 6F Tasks 8–9 and 13.
   the proxies of Task 2's fixture and `media.url`. T0 parity is not part of this gate: it is
   6F Task 21's parity build, run by its own job.
 
-- [ ] **3.1 Failing test:** the `frame` step's new half → FAIL (no canvas output). **3.2**
+- [x] **3.1 Failing test:** the `frame` step's new half → FAIL (no canvas output). **3.2**
   implement. **3.3 Spec:** the Task 2 notes gain "a drawn frame equal to `fin look`'s".
   **3.4 Verify:** as 2.5. **Commit** `test(preview): the client-path run draws its frame (#317)`.
 
-## Task 4 (#317, arch D49, D39): a server one synthetic step ahead
+**As built (`arch-317-client-frame`):**
+- *Compositor not landed* (6F Tasks 8–9): until 6F Task 9 the picture is the server-frames
+  provider's (server-rendered), as in 6F Task 23's built note, so the run does not yet prove
+  client compositing; the spec accepts `compositor` or `serverFrames`. Engine mode already uses
+  the compositor once the worker lists it; Task 7 adds an explicit `provider === "compositor"` check.
+- *The player on the run's session:* `mount.ts` gains `mountOnSession` (the engine on a session
+  the caller keeps; `mount` is unchanged and shares its body). The page side is
+  `harness/client-frame.ts` (`client-path.ts` is near its cap).
+- *Readback:* the page draws the player's placeholder canvas onto a 2D canvas and reads it (the
+  worker's last committed frame), no page screenshot, so Electron's hidden window reads too.
+- *The trim:* the edit step's `item.trim` is the start edge (ripple, 2 frames) instead of the
+  end: an end trim leaves every frame-step time as it was. The player is mounted in the edit
+  step before the trim (proxies made there too) and reads `1/10` (frame id 3); after it the same
+  time shows id 5. `fin look`'s ids are also held to the clip's own frames (2, 5, 8).
+- *A defect it found:* the server-frames provider held answers by time alone, so after an edit a
+  scrub back to a time already drawn showed the old state. `DrawRequest` gains an optional
+  `state` (the player bumps it on every new session state); a held frame answers only its own
+  plan or, asked ahead, its own state, also across a call in flight during the edit
+  (`provider.test.ts`, `player.test.ts` `draws_carry_the_session_state`).
+- *Readback wait:* the page polls the readback each rAF (at most 2 s) until it differs from the
+  previous one, instead of a fixed two rAFs.
+
+### Task 4: a server one synthetic step ahead (#317, arch D49, D39)
 
 **Problem.** D39 has two classes of step, and D49's skew test must cover both. The one real step
 in sight (8 → 9) is breaking, and no additive step exists (schema-9 plan Task 1 point 3). The
@@ -353,7 +376,7 @@ new `scripts/check-skew-features.mjs` (a gate).
 - [ ] **4.4 Verify.** `rtk cargo test -p fin-core`, the two feature runs, `rtk pnpm test:gates`,
   `rtk pnpm gates`. **Commit** `test(fin-core): a synthetic next model step, additive or breaking, for skew runs (#317)`.
 
-## Task 5 (#317, arch D49): the pinned N−1 client build
+### Task 5: the pinned N−1 client build (#317, arch D49)
 
 **Problem.** "A client one schema version behind" has no artefact. Nothing is published (every
 package is `private`, `0.0.0`: `packages/preview/package.json`), so there is no older package
@@ -421,7 +444,7 @@ and is not an older client.
 - [ ] **5.4 Verify.** `rtk pnpm test:gates`, `rtk pnpm gates`. **Commit**
   `test(skew): the pinned N-1 client build and its pin gate (#317)`.
 
-## Task 6 (#317, arch D49, D39): the skew rows
+### Task 6: the skew rows (#317, arch D49, D39)
 
 **Problem.** No test runs two builds against each other. What an older client shows is whatever
 falls out: a retry loop, "damaged history", or the right "update needed".
@@ -589,7 +612,7 @@ other is final, and a code the client knows keeps its own rules whatever the wir
 - [ ] **6.4 Verify.** The command of 6.1 twice; `rtk pnpm test`; `rtk pnpm gates`. **Commit**
   `test(preview): the skew rows, additive and breaking (#317, arch D49)`.
 
-## Task 7 (#317, arch D49): both runs are gates
+### Task 7: both runs are gates (#317, arch D49)
 
 **Problem.** A harness spec that nothing requires is not a gate: browser rows skip without
 Chromium unless `FIN_REQUIRE_BROWSER=1` (6F Task 23), and `scripts/gates.mjs` cannot start one.
@@ -597,8 +620,9 @@ Chromium unless `FIN_REQUIRE_BROWSER=1` (6F Task 23), and `scripts/gates.mjs` ca
 **Depends on:** Tasks 2, 3, 6; **6F through its Task 23** (the Linux CI job; owner question 3, answered 2 on 2026-11-23: the host rows
 follow in #148 and do not block this task).
 
-**Files.** `.github/workflows/ci.yml` (the 6F browser job runs `client-path` and `skew` with
-`FIN_REQUIRE_BROWSER=1` and `FIN_REQUIRE_BROWSER_GPU=1`; a step fetches the pinned commit and
+**Files.** `.github/workflows/preview.yml` (as built: not `ci.yml`, see below; a job beside the
+6F browser job runs `client-path` and `skew` with `FIN_REQUIRE_BROWSER=1` and
+`FIN_REQUIRE_BROWSER_GPU=1`; a step fetches the pinned commit and
 runs `build-skew-client.mjs` and `build-skew-next.mjs`, cached by commit and by `Cargo.lock`),
 new `scripts/check-client-gates.mjs` and its test (registered in `scripts/gates.mjs`; extends
 what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
@@ -623,14 +647,59 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   integration branch (an owner action; owner question 1, answered: required from the day this task lands) and a note in the handoff that it was
   seen refusing a red run.
 
-- [ ] **7.1 Failing test:** `check-client-gates.test.mjs` `skipped_row_fails`,
-  `missing_step_fails`, `workflow_without_require_fails` → FAIL. **7.2** implement, wire CI.
-- [ ] **7.3 Spec.** Arch §24 D49 paragraph, control-plane §9 and §11, media §12, §21: "Built
-  (2026-11-23, #317)" with the two spec files and the gate; media spec §12 line on where the
+- **Lane D (6F Task 9):** once the compositor provider lands, the client-path run must show
+  `provider === "compositor"` (the spec's provider assertion narrows from either provider).
+- [x] **7.1 Failing test:** `check-client-gates.test.mjs` `skipped_row_fails`,
+  `missing_step_fails`, `workflow_without_require_fails`, `runtime_skip_in_report_fails`,
+  `row_missing_from_report_fails` → FAIL. **7.2** implement, wire CI.
+- [x] **7.3 Spec.** Arch §24 D49 paragraph, control-plane §9 and §11, media §12, §21: "Built
+  (2026-11-27, #317)" with the two spec files and the gate; media spec §12 line on where the
   design lives corrected (Spec corrections 1).
 - [ ] **7.4 Verify.** `rtk pnpm test:gates`, `rtk pnpm gates`, the CI job green on the branch.
   **Commit** `ci: the client-path and skew runs are gates (#317, arch D49)`. Close #317 citing
   the merge commit.
+
+**As built (`arch-317-gates-required`, 2026-11-27):**
+- *`preview.yml`, not `ci.yml`:* another open branch edits `ci.yml`, and the 6F browser job this
+  task extends is `preview.yml`'s. The gate is that workflow's second job, `client-gates`, beside
+  `preview` (6F Task 23): same triggers (every push to the integration branch, every pull
+  request), its own 120 minutes for three trees. The checker looks for the job in every file of
+  `.github/workflows/`, so a later move needs no change there. The two required checks are
+  `preview` and `client-gates`.
+- *The variables:* the plan's pair is the right one. `FIN_REQUIRE_BROWSER` is the e2e scenario's
+  (`scripts/e2e/preview-lib.mjs`) and `FIN_REQUIRE_BROWSER_GPU` the harness's
+  (`specs/smoke.spec.ts`); `FIN_REQUIRE_GPU` is the server-side tests' (lavapipe), which the job
+  sets too, as Task 23's does. The two harness specs read none of them (they never skip); the
+  checker requires both on the job or on the step that runs the specs.
+- *Shells:* Electron's binary is installed by its own `install.js` (pnpm runs no postinstall),
+  the open-codecs library by `fetch-electron-ffmpeg.mjs`, both checked against their records.
+- *Executed, not named:* Playwright's JSON report (`--reporter=list,json`,
+  `PLAYWRIGHT_JSON_OUTPUT_NAME`) is read by `check-client-gates.mjs --report`: every result
+  passed and none skipped, each row test (S1 `s1_real_previous_client`; S2
+  `s2_additive_keeps_working`, `s2_partial_after_unknown_op`; S3
+  `s3_breaking_is_update_needed_once`, `s3_server_unharmed`; S4 `s4_protocol_outside_range`) and
+  each `gate-steps.json` step present and passed in `chromium`, `electron` and
+  `electron-open-codecs`. The static half also keeps Task 2's eight names in `gate-steps.json`.
+- *Caches:* the previous client by its pinned commit (and its build script), restoring only what
+  the harness and the script's re-check read (`built.json`, the seam's sources, the dist); on a
+  miss the old lockfile's packages are fetched into the store first (`pnpm fetch`), as
+  `build-skew-client.mjs` expects. The servers one step ahead by `Cargo.lock` **and** the Rust
+  sources they build from: keyed by `Cargo.lock` alone a Rust change would be served a stale
+  server (and `pnpm-lock.yaml`, which pins the addon's builder). Each build's own `target/` is
+  removed once built. Restore and save are apart (`actions/cache/restore`, `/save`): a build is
+  saved right after it succeeds, so a red run later in the job still keeps it. The old tree's
+  build keeps a caller's `WASM_BINDGEN` only at its own locked version (`build-skew-client.mjs`
+  `oldTreeEnv`; else its tools root), so HEAD's binary is never bound into a pin's build, in CI
+  or locally.
+- *Review fixes (Opus, 2026-11-27):* a flaky result (passed on a retry) is a finding, and the
+  static half refuses retries (`retries` in the config, `--retries` in the job); a job or step
+  switched off (`if: false`, `continue-on-error: true`) is no gate; the config's projects must
+  equal the checker's `REQUIRED_SHELLS`; rows are matched by file and title.
+- *A defect fixed on the way:* Task 23's job set `PLAYWRIGHT_BROWSERS_PATH` from `runner.temp`
+  in the job's `env`, where the `runner` context is not available; both jobs now set such paths
+  through `$GITHUB_ENV`.
+- *Not here:* the `provider === "compositor"` assertion waits for 6F Task 9 (Lane D, above).
+  Branch protection and the first green run are the owner's (GitHub).
 
 ---
 
@@ -644,7 +713,7 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
 | 4 | `crates/fin-core/src/ops/skew_probe.rs`, `scripts/{build-skew-next,check-skew-features}.mjs` (+ tests) | `crates/fin-core/{Cargo.toml, src/model/mod.rs, src/upgrade/steps.rs, src/upgrade/client_ops.rs, src/ops/{mod,defs,dispatch}.rs}`, `crates/fin-node/Cargo.toml`, `scripts/gates.mjs` |
 | 5 | `third_party/skew-client.json`, `scripts/{build-skew-client,check-skew-pin}.mjs` (+ tests) | `scripts/gates.mjs` |
 | 6 | `harness/{skew.ts, skew-writer.ts, skew-edits.json, specs/skew.spec.ts}`, `packages/preview/src/session/write.ts` | `harness/{fixtures.ts, client-path.ts}`, `crates/fin-wasm/src/{core,bindings}/session.rs` |
-| 7 | `scripts/check-client-gates.mjs` (+ test) | `.github/workflows/ci.yml`, `scripts/gates.mjs` |
+| 7 | `scripts/check-client-gates.mjs` (+ test) | `.github/workflows/preview.yml`, `scripts/gates.mjs`, `docs/specs` |
 
 ## Collisions
 

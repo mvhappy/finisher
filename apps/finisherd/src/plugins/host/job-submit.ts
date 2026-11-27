@@ -3,7 +3,8 @@
 // warm; a command may queue an analysis):
 // - **Kinds:** only the plugin's own, which in 8C is `plugin.analyze` naming one of the calling
 //   plugin's own analyzers (its installed manifest); anything else is `PLUGIN_PERMISSION_DENIED`.
-//   The run's input must be one the calling job reaches (`calls-analysis.ts`' evidence, #684
+//   The run's recipe names that analyzer qualified by this plugin (`<plugin>:<analyzer>`, 17-run,
+//   owner decision 2026-11-27), its input and language; the run's input must be one the calling job reaches (`calls-analysis.ts`' evidence, #684
 //   review B1): else a plugin could commit an artifact under another project's fingerprint,
 //   which `analysis.find` would then serve to every project holding it; an unreached one is a
 //   miss's `ARTIFACT_NOT_FOUND {fingerprint}`. The analyze kind's `prepare` checks the rest of
@@ -21,9 +22,11 @@ import type { FinError, JobOwner, JobView, Priority } from "@finisher/contracts"
 import type { JobRights, JobSubmit, Recipe } from "@finisher/core-types";
 import { analysisArtifactRef } from "@finisher/fin-node";
 import { Effect } from "effect";
+import { qualifiedAnalyzer } from "../../analysis/choose.ts";
 import { finError } from "../../errors.ts";
 import type { SubmitSpec } from "../../jobs/api.ts";
 import { ANALYZE_KIND } from "../../jobs/kinds/analyze.ts";
+import { splitVia } from "./program.ts";
 import { type HashedRights, rightsHash } from "./rights.ts";
 
 /** Decision 17: the most `job.submit` calls one chain of jobs makes. */
@@ -76,7 +79,7 @@ export function makeJobSubmits() {
       if (deps === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not take plugin submits", { method: "job.submit" }));
       const via = job.via?.plugin ?? "";
       if (p.kind !== ANALYZE_KIND) return yield* Effect.fail(denied(`${p.kind} is not a kind it may submit`, { kind: p.kind, reason: "kind" }));
-      const run = (p.params ?? {}) as { analyzer?: unknown; artifact?: unknown; recipe?: unknown; input?: { fingerprint?: unknown } };
+      const run = (p.params ?? {}) as { analyzer?: unknown; artifact?: unknown; recipe?: unknown; input?: { fingerprint?: unknown; language?: unknown } };
       const analyzer = run.analyzer;
       const own = typeof analyzer === "string" ? deps.analyzersOf(via).find((a) => a.id === analyzer) : undefined;
       if (own === undefined) {
@@ -88,7 +91,11 @@ export function makeJobSubmits() {
       if (run.recipe !== null && typeof run.recipe === "object") {
         const made = yield* Effect.orElseSucceed(Effect.try(() => analysisArtifactRef(run.recipe as Recipe, own.artifact)), () => undefined);
         if (made !== run.artifact) return yield* Effect.fail(paramsInvalid("artifact", "is not the id its recipe makes for the analyzer's kind"));
-        if ((run.recipe as { input?: { fingerprint?: unknown } }).input?.fingerprint !== fingerprint) return yield* Effect.fail(paramsInvalid("recipe", "is of another input than the run reads"));
+        const recipe = run.recipe as { spec?: { analyzer?: unknown }; input?: { fingerprint?: unknown; language?: unknown } };
+        // Its own analyzer, qualified by this plugin (17-run): a recipe of another plugin's would dedupe onto its jobs.
+        if (recipe.spec?.analyzer !== qualifiedAnalyzer(splitVia(via).id, own.id)) return yield* Effect.fail(paramsInvalid("recipe", "names another plugin's analyzer"));
+        if (recipe.input?.fingerprint !== fingerprint) return yield* Effect.fail(paramsInvalid("recipe", "is of another input than the run reads"));
+        if ((recipe.input?.language ?? null) !== (run.input?.language ?? null)) return yield* Effect.fail(paramsInvalid("recipe", "forces another language than the run is given"));
       }
       if (typeof fingerprint === "string" && !(yield* reached(fingerprint))) {
         return yield* Effect.fail(finError("ARTIFACT_NOT_FOUND", "nothing in this job's reach answers that", { fingerprint }, "analyze an input of the job's own project, or of a library it may read"));

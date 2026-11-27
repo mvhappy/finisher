@@ -349,6 +349,8 @@ export abstract class RuntimeEngine {
       // Steers handed back, and a group reaped after the interrupt (`claude/auto.ts`), are recorded on the run.
       if (e.type === "notice" && (e.name === "steerReturned" || e.name === "reapedAfterInterrupt") && origin.instance === instance) return this.#usage.tailNotice(origin, e);
       if (live !== undefined && live.instance === instance && e.type === "exited") return this.#exited(live, e);
+      // A provider turn named after its run closed (an interrupt's race) is still that run's (7E Task 13).
+      if (e.type === "turnStarted" && origin.instance === instance) return this.#providerTurn(sessionId, origin.served ?? this.store.runs(sessionId).at(-1)?.id, e.providerTurnId);
       if (e.type !== "turnStarted") this.dropped++;
       return;
     }
@@ -362,7 +364,7 @@ export abstract class RuntimeEngine {
     const node = (kind: NewNode["kind"], payload: unknown) => this.append({ sessionId, runId, kind, payload });
     switch (e.type) {
       case "turnStarted":
-        return;
+        return this.#providerTurn(sessionId, runId, e.providerTurnId);
       case "messageDelta":
         return this.publish(sessionId, { type: "delta", runId, kind: "message", text: e.text });
       case "reasoningDelta":
@@ -469,6 +471,18 @@ export abstract class RuntimeEngine {
   /** The calls in flight have their results (the safe point): a pending budget stop goes on. */
   protected async settled(live: Live): Promise<void> {
     if (live.pendingStop) await this.stop(live, live.pendingStop);
+  }
+
+  /** Plan 7E Decision 18: the provider's own turn id, durable with the run it started in (`run_provider_turns`). */
+  #providerTurn(sessionId: string, runId: string | undefined, turnId: string | undefined): void {
+    const seq = turnId === undefined || runId === undefined ? undefined : this.store.runs(sessionId).find((r) => r.id === runId)?.seq;
+    if (seq === undefined) return;
+    try {
+      this.store.providerTurns.record(sessionId, seq, turnId!);
+    } catch (e) {
+      // Unrecorded, that turn is not reverted by a later rollback: said, never the session's failure.
+      this.log("agent runtime: a provider turn was not recorded", { sessionId, error: toFinError(e).code });
+    }
   }
 
   async #charge(live: Live, runId: string, e: Extract<ProviderEvent, { type: "usage" }>): Promise<void> {

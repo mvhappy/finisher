@@ -24,6 +24,12 @@ export interface PatchesPage {
 /** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
 export interface Engine extends EngineMediaJobs {}
 
+/** A session's binding of a branch (`Engine.bind`). */
+export interface Binding {
+  /** Ends the binding; a second call does nothing. Harmless after the engine closed. */
+  release(): void;
+}
+
 /**
  * One project's op log. Short calls run on the libuv thread pool; long calls (`create`,
  * `open`, `takeover`, `verify`, `rebuild`, `compact`, `close`) run one at a time, in call
@@ -171,8 +177,11 @@ export declare class Engine {
   dropMany(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: lists recoverable groups and, with `create`, makes their branches (`RecoverReq` JSON); resolves to the `RecoverReport` JSON. */
   recover(reqJson: string, metaJson?: string): Promise<string>;
-  /** Long call: takes the lease over; resolves to the `ProjectStatus` JSON. */
-  takeover(confirm: boolean): Promise<string>;
+  /**
+   * Long call: takes `branch`'s lease over (default `main`; an id, an active name or
+   * `<name>#<id>`, `BRANCH_NOT_FOUND` for none); resolves to the `ProjectStatus` JSON.
+   */
+  takeover(confirm: boolean, branch?: string): Promise<string>;
   /** Long call: resolves to the `VerifyReport` JSON (`{ ok, checks: [{ name, ok, details }] }`). */
   verify(): Promise<string>;
   /**
@@ -254,6 +263,14 @@ export declare class Engine {
    */
   setCollect(collect: "default" | "never", metaJson?: string): Promise<string>;
   /**
+   * Binds a session to `branch` (an id, a name or `<name>#<id>`; U2 stage 3 Task 11): while the
+   * `Binding` lives, the branch's lease, when this server holds it, is kept from its idle
+   * release (spec 4 §4.9.3 "Bound sessions"). It acquires nothing: the branch's next write
+   * does. Ended by `release()` or garbage collection. `BRANCH_NOT_FOUND`; `ENGINE_BUSY` during
+   * a long call.
+   */
+  bind(branch: string): Promise<Binding>;
+  /**
    * Stops maintenance, flushes the export and closes the database (after long calls queued
    * before it); later calls reject with `ENGINE_CLOSED`. Idempotent.
    */
@@ -315,6 +332,8 @@ export declare class Engine {
   ticksForTest(): number;
   /** @internal Test builds only: lets go of branch `branch`'s lease now. */
   releaseLeaseForTest(branch: string): void;
+  /** @internal Test builds only: the bindings alive on `branch` now. */
+  bindingsForTest(branch: string): number;
   /**
    * @internal Test builds only: a status refresh computes the summary of the pins now and
    * pauses before publishing it while `txJson` is committed (rescanning the pins); the newer

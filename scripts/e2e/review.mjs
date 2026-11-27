@@ -190,7 +190,11 @@ export async function run() {
     };
     localB(["project", "open", moved]);
     const takeStart = Date.now();
-    await waitFor("the second server to take the released lease", () => !localB(["project", "status"]).projectStatus.readOnly, 30_000);
+    // Leases are taken on demand: the second server takes `main`'s now, then waits out the
+    // ordering rule (`main`'s own reason, U2 stage 3 Task 12) before it writes.
+    localB(["project", "takeover"]);
+    const mainWritable = (st) => !st.readOnly && !st.branches.find((x) => x.branch === "main")?.readOnly;
+    await waitFor("the second server to take the released lease", () => mainWritable(localB(["project", "status"]).projectStatus), 30_000);
     assertEqual(Date.now() - takeStart < 25_000, true, `taken without the staleness wait (${Date.now() - takeStart} ms)`);
     const plainB = localB(["merge", work.id, "--skip-conflicting"]).merge;
     assertEqual(plainB.merged.length, 0, "nothing to merge on the second server");

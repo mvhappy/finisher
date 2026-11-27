@@ -374,7 +374,10 @@ describe("history", () => {
 
     const follower = keep(await Engine.open(join(tmp, "server-data-2"), projectDir));
     const status = await json(follower.status());
-    expect(status.readOnly.reason).toBe("LEASE_HELD");
+    // `main`'s lease is held elsewhere: `main`'s reason, not the project's (U2 stage 3 Task 12).
+    expect(status.readOnly).toBeNull();
+    expect(status.leases.main.state).toBe("heldElsewhere");
+    expect(status.branches.find((b: { branch: string }) => b.branch === "main").readOnly.reason).toBe("LEASE_HELD");
     const deadline = Date.now() + 30_000;
     while ((await follower.head("main")) < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
     expect(await follower.head("main")).toBe(3);

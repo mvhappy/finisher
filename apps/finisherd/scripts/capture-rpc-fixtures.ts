@@ -190,7 +190,7 @@ try {
     });
   await unary("snapshot-get", "snapshot.get", { branch: "main" });
   await unary("project-status", "project.status", {});
-  await unary("project-takeover", "project.takeover", { confirm: false });
+  await unary("project-takeover", "project.takeover", { confirm: false, branch: "main" });
   await unary("project-verify", "project.verify", {});
   await unary("project-compact", "project.compact", {});
   await unary("project-recover", "project.recover", {});

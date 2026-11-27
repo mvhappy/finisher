@@ -97,7 +97,7 @@ fn build() -> Option<Env> {
     let Some(store) = std::env::var_os("FIN_MODELS_DIR").map(PathBuf::from) else {
         return skip("FIN_MODELS_DIR is not set");
     };
-    let lock = read_json(&repo().join("resources/plugins/staged/speech/models.lock.json"));
+    let lock = read_json(&repo().join("resources/plugins/bundled/speech/models.lock.json"));
     let mut models = BTreeMap::new();
     let mut dirs = BTreeMap::new();
     let mut env_roots = vec![(onnx::RUNTIME_HANDLE.to_owned(), ort.clone())];

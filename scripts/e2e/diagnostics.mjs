@@ -244,7 +244,7 @@ export async function run() {
     const follower = await startServer(sdB, {});
     servers.push(follower);
     fin(sdB, project, ["project", "open", project]);
-    assertEqual(fin(sdB, project, ["project", "status"]).projectStatus.readOnly?.reason, "LEASE_HELD", "the second server follows");
+    assertEqual(fin(sdB, project, ["project", "status"]).projectStatus.leases.main?.state, "heldElsewhere", "the second server follows");
     assertEqual(fin(sdB, project, ["diagnostics", "show"]).byProject[projectId], "never", "the follower reads never");
     assertEqual(exportEntries(sdB, project, ["--project", projectId]), [], "the follower's entries of a never project");
     if (!exportEntries(sdB, project).some((e) => e.kind === "session.start")) throw new Error("the follower's journal is not recording");

@@ -33,6 +33,8 @@ export interface PlayerOptions {
   projectId: string;
   branch: string;
   timeline: string;
+  /** The providers to try, in order (default `provider.ts` `engineOrder`: server frames until the compositor draws every kind of layer). */
+  providers?: readonly ProviderName[];
 }
 
 export type PlayerEvent = "notice" | "stall" | "frame";
@@ -54,6 +56,8 @@ export interface PlayerReport {
   codec: ProxyCodec;
   adapter: Adapter;
   lottie: "client" | "server";
+  /** The provider's Lottie draws (the compositor's, client Lottie on): `ProviderReport.lottieDraws`. */
+  lottieDraws?: { drawn: number; pastSizeGate: number; sizeRefusedAfterPass: number };
   notices: Notice[];
   mode: "engine" | "fallback";
   provider: ProviderName;
@@ -169,6 +173,8 @@ class Core implements Player {
   #run = 0;
   #seq = 0;
   #tick = 0;
+  /** Bumped on every new session state (`DrawRequest.state`). */
+  #stateN = 0;
   #inFlight = false;
   #shown: number | null = null;
   #frames = { drawn: 0, stale: 0, late: 0 };
@@ -194,8 +200,18 @@ class Core implements Player {
 
   async init(): Promise<void> {
     if (this.#mode === "engine") {
-      this.#make = this.#o.engine![0];
-      this.#provider = await this.#make!();
+      // The first provider that opens (a compositor without a usable WebGPU device refuses).
+      const engine = this.#o.engine!;
+      for (const [i, make] of engine.entries()) {
+        try {
+          this.#provider = await make();
+          this.#make = make;
+          break;
+        } catch (e) {
+          if (i === engine.length - 1) throw e;
+          this.#log.add({ code: (e as FinErrorLike)?.code ?? "INTERNAL", message: String((e as FinErrorLike)?.message ?? e), details: { ...(((e as FinErrorLike)?.details ?? {}) as object), provider: "next" } });
+        }
+      }
     } else {
       this.#provider = await this.#o.serverFrames();
       this.#video = this.#o.video();
@@ -344,7 +360,7 @@ class Core implements Player {
       if (p === undefined || this.#closed) return;
       let d: Drawn;
       try {
-        d = await p.draw({ seq: ++this.#seq, tick: this.#tick, time, frame, planJson, dragging, playing });
+        d = await p.draw({ seq: ++this.#seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN });
       } catch (e) {
         if (isFinError(e) && e.code === "GPU_DEVICE_LOST") {
           await this.#lost(p, e);
@@ -360,11 +376,14 @@ class Core implements Player {
   #drawn(d: Drawn, dueMs: number | undefined): void {
     if (d.stale) this.#frames.stale++;
     else this.#frames.drawn++;
-    if (!d.stale && dueMs !== undefined && this.#o.now() > dueMs) this.#frames.late++;
+    // Drawn after its time on the glass (the provider waited): counted, and said in the frame
+    // event beside that time (`due`, performance ms: the scheduler's `displayAtMs` for a playing draw).
+    const late = !d.stale && dueMs !== undefined && this.#o.now() > dueMs;
+    if (late) this.#frames.late++;
     for (const s of d.skipped) this.#log.add({ code: s.code, message: `${s.kind} ${s.item} is not drawn (${s.code})`, details: { ...s.details, item: s.item, kind: s.kind, at: s.at, ...(s.drawn === true ? { drawn: true } : {}) } });
     if (d.frame !== null && d.frame !== this.#shown) {
       this.#shown = d.frame;
-      this.#emit("frame", { time: d.time, frame: d.frame, stale: d.stale, provider: this.#provider?.name });
+      this.#emit("frame", { time: d.time, frame: d.frame, stale: d.stale, late, ...(dueMs === undefined ? {} : { due: dueMs }), provider: this.#provider?.name });
     }
   }
 
@@ -423,6 +442,7 @@ class Core implements Player {
 
   #session(e: SessionEvent): void {
     if (e.type === "error") return void this.#log.add(e.error);
+    this.#stateN++;
     // A new state: a paused picture is drawn again from it.
     if (this.#state === "paused") {
       const at = this.#scheduler.position();

@@ -1,4 +1,4 @@
-// The analysis RPCs' payloads (plan 8C Task 17, Decisions 3, 17 and 20; read half): the RPCs,
+// The analysis RPCs' payloads (plan 8C Task 17, Decisions 3, 11, 17, 19 and 20): the RPCs,
 // their rules and scopes are the analysis feature module's (`rpc/analysis.ts`, #230). Replies are
 // envelopes of fin-core's generated types (`Transcript`'s parts, `Marks`, `AnalysisEntry`).
 import { Schema } from "effect";
@@ -132,10 +132,98 @@ export const AnalysisCacheTotals = Schema.Struct({
   pinnedArtifacts: Count,
   byKind: Schema.Record(Schema.String, Count),
 });
-/** `making` stays empty until 17-run, which types its rows. */
+/**
+ * An analysis this server is making for the project (17-run): `feed` while the input's `pcm16m`
+ * feed is made, then the state of its `plugin.analyze` job; the analyzer by its qualified id.
+ */
+export const AnalysisMakingSchema = Schema.Struct({
+  artifact: Schema.String,
+  kind: Schema.String,
+  analyzer: Schema.String,
+  fingerprint: Schema.String,
+  assets: Schema.Array(Schema.String),
+  state: Schema.Literals(["feed", "queued", "running", "paused"]),
+  job: Schema.NullOr(Schema.String),
+  startedAt: Int,
+});
+export type AnalysisMaking = typeof AnalysisMakingSchema.Type;
 export const AnalysisStatusSuccess = Schema.Struct({
   ready: Schema.Array(AnalysisReadySchema),
-  making: Schema.Tuple([]),
+  making: Schema.Array(AnalysisMakingSchema),
   cache: Schema.optionalKey(AnalysisCacheTotals),
 });
 export type AnalysisStatusReply = typeof AnalysisStatusSuccess.Type;
+
+/** The params a request sends an analyzer: merged over its defaults and checked by its schema. */
+const Params = Schema.Record(Schema.String, Schema.Unknown);
+
+/**
+ * `analysis.run {projectId, branch?, asset | clip, kind, language?, analyzer?, params?, wait?}`
+ * (`project.read` + `jobs.submit`; 17-run): the artifact of `kind` of the asset (a clip's) on
+ * `branch` (default `main`), made by the analyzer the request names (a qualified id
+ * `<plugin>:<analyzer>`, or a bundled analyzer's local id), else the bundled one, with `params`
+ * over its defaults and the language the request names (BCP 47), else the project's content
+ * language, else detected. A cached artifact answers at once; otherwise the input's `pcm16m`
+ * feed is made, then a `plugin.analyze` job (deduped by the artifact id), waited for unless
+ * `wait: false`.
+ */
+export const AnalysisRunPayload = Schema.Struct({
+  projectId: Schema.String,
+  branch: Schema.optional(Schema.String),
+  asset: Schema.optional(Schema.String),
+  clip: Schema.optional(Schema.String),
+  kind: Schema.String,
+  language: Schema.optional(Schema.String),
+  analyzer: Schema.optional(Schema.String),
+  params: Schema.optional(Params),
+  wait: Schema.optional(Schema.Boolean),
+});
+export type AnalysisRunRequestWire = typeof AnalysisRunPayload.Type;
+
+/** A model fetched before the analysis runs (Decision 11): its size, licence and attribution. */
+export const AnalysisRunModelSchema = Schema.Struct({
+  id: Schema.String,
+  bytes: Count,
+  licence: Schema.String,
+  attribution: Schema.optionalKey(Schema.String),
+});
+
+const RunReplyFields = {
+  /** `ready`: cached (`analysis.get` answers it); `making`: a job (or the models, or the feed) is on its way. */
+  state: Schema.Literals(["ready", "making"]),
+  kind: Schema.String,
+  /** The analyzer's qualified id (fc §4.1). */
+  analyzer: Schema.String,
+  analyzerVersion: Schema.String,
+  fingerprint: Schema.String,
+  /** The forced language (canonical BCP 47); absent: the analyzer detects it. */
+  language: Schema.optionalKey(Schema.String),
+  /** It was cached before this call. */
+  cached: Schema.Boolean,
+  /** The `plugin.analyze` job making it; `null` when none is (a hit, models first, the feed first). */
+  job: Schema.NullOr(Schema.String),
+  /** The models fetched first (Decision 11); nothing else starts until they are ready: ask again. */
+  models: Schema.optionalKey(Schema.Array(AnalysisRunModelSchema)),
+};
+
+export const AnalysisRunSuccess = Schema.Struct({ ...RunReplyFields, artifact: Schema.String, asset: Schema.String });
+export type AnalysisRunReplyWire = typeof AnalysisRunSuccess.Type;
+
+/**
+ * `analysis.runLibrary {library, fingerprint, kind, language?, analyzer?, params?, wait?}`
+ * (`library.read` + `jobs.submit`; 17-run): `analysis.run` for a library file the caller
+ * reaches by its catalogue row, serving no project; the library's `pcm16m` stage makes its feed
+ * first. With `wait: false` and the feed still to make, `artifact` is absent.
+ */
+export const AnalysisRunLibraryPayload = Schema.Struct({
+  library: Schema.String,
+  fingerprint: Schema.String,
+  kind: Schema.String,
+  language: Schema.optional(Schema.String),
+  analyzer: Schema.optional(Schema.String),
+  params: Schema.optional(Params),
+  wait: Schema.optional(Schema.Boolean),
+});
+export type AnalysisRunLibraryRequestWire = typeof AnalysisRunLibraryPayload.Type;
+export const AnalysisRunLibrarySuccess = Schema.Struct({ ...RunReplyFields, artifact: Schema.optionalKey(Schema.String), library: Schema.String });
+export type AnalysisRunLibraryReplyWire = typeof AnalysisRunLibrarySuccess.Type;

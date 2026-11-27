@@ -7,7 +7,8 @@
 //   only an artifact that serves it (reach); without, the host's own read;
 // - `serve(projectId, ref)`: the artifact now serves the project (a hit the project reached);
 // - `pin(holder, refs)`: `job:<id>` for a running job's inputs, `project:<id>` for the artifacts
-//   an open project's captions cite; the hold's `release` drops them. Holds of one holder are
+//   an open project's captions cite (only those that serve it, #728 O3); the hold's `release`
+//   drops them. Holds of one holder are
 //   counted per ref, so a release never drops what another live hold still needs. Pins never
 //   outlive a run (after a restart, or an index rebuilt at open, callers pin and `serve` again);
 // - `page`, `marks`, `listing`: the read side (8C Task 17, `rpc.ts`), on an entry the caller
@@ -193,7 +194,13 @@ export function analysesOver(cache: AnalysisCache, serverData: string, log: (mes
           for (const ref of pinned) drop(holder, ref);
         };
         try {
-          for (const ref of new Set(refs)) if (await take(holder, ref)) pinned.push(ref);
+          // A project's hold takes only what serves that project (#728 O3): a caption may cite any
+          // well-formed ref, and an unreached one must not keep another project's artifact alive.
+          const project = holder.startsWith("project:") ? holder.slice("project:".length) : undefined;
+          for (const ref of new Set(refs)) {
+            if (project !== undefined && (await cache.get(ref, project)) == null) continue;
+            if (await take(holder, ref)) pinned.push(ref);
+          }
         } catch (e) {
           release();
           throw e;

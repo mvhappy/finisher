@@ -77,6 +77,8 @@ export class Journal {
 
   recordPlugin(kind, kv, pluginId, payloadJson, exitCause) { sync(() => this.#native.recordPlugin(kind, kv, pluginId, payloadJson, exitCause)); }
 
+  recordAnalysis(kind, kv, pluginId, payloadJson) { sync(() => this.#native.recordAnalysis(kind, kv, pluginId, payloadJson)); }
+
   observe(metric, key, micros, code) {
     this.#native.observe(metric, key, micros, code ?? null);
   }

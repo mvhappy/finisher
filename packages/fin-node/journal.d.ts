@@ -84,6 +84,17 @@ export declare class Journal {
    * `plugin.exit` built from a `worker.exit` says `reason: sandbox` (sp8b Task 16).
    */
   recordPlugin(kind: "worker.exit" | "plugin.exit" | "plugin.stats" | "plugin.command", kv: number, pluginId: string, payloadJson: string, exitCause?: "sandbox"): void;
+  /**
+   * Queues an analysis entry (8C Decision 26) of plugin `pluginId` (`@publisher/name`):
+   * `analysis.run` kv 1 (source `finisherd`) with `analyzer` (the qualified id
+   * `<plugin id>:<analyzer>`), `models` (raw ids), `language` (a tag), `outcome`, `code?`,
+   * `inputSeconds?`, `rtfMilli?`, `provider`, `cacheHit`, `attempts`, `artifact?` (a raw id);
+   * `inputSeconds`, `rtfMilli` and `artifact` are kept only for a `succeeded` run. fin-node names
+   * the analyzer and models (a bundled plugin's listed ones by name, else the journal's keyed
+   * hash) and drops any other field. Throws `EVENT_INVALID`; builds nothing while off.
+   * (`model.fetch` is recorded by the model store itself.)
+   */
+  recordAnalysis(kind: "analysis.run", kv: number, pluginId: string, payloadJson: string): void;
   /** One timing: `rpc` keyed by an RPC method, `eval` by an eval key; `code` for a failure. */
   observe(metric: "rpc" | "eval", key: string, micros: number, code?: string): void;
   /** Resolves to the `DiagnosticsReport` JSON (after a flush; reads every file). */

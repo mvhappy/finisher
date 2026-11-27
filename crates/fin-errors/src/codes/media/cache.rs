@@ -55,11 +55,25 @@ impl Details for AssetChanged {
     const CODE: &'static str = "ASSET_CHANGED";
 }
 
-/// One changed asset of an export's preflight (`ASSET_CHANGED.assets`).
+/// One changed asset of an export's preflight (`ASSET_CHANGED.assets`): with the automatic
+/// refresh (6E Task 27), whether it refreshes on its own.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ChangedAsset {
     pub asset: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refreshable: Option<Refreshable>,
+}
+
+/// Whether a changed original refreshes on its own (`auto`), once a person confirms it
+/// (`confirm`, `fin asset refresh`) or not at all (`no`: the new file is not one `asset.update`
+/// takes).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Refreshable {
+    Auto,
+    Confirm,
+    No,
 }
 
 /// `MEDIA_BUSY` (audit-p review S3, #218), retryable, after `waitedMs`. `fin-probe`: no

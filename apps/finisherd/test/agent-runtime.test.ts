@@ -11,7 +11,7 @@ import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
 import { AgentStore, SERVER_RESTART } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { credentialPath } from "../src/agent/credentials.ts";
+import { credentialPath, openSession, registryBranchOps } from "../src/agent/credentials.ts";
 import { FinTool, makeRuntime, META, PEOPLE, TEST_PRICING } from "./support/runtime-doubles.ts";
 import type { ModelClient } from "../src/agent/builtin/compat.ts";
 import type { ModelRequest } from "../src/agent/builtin/request.ts";
@@ -640,5 +640,81 @@ describe("agent runtime", () => {
     // Nothing of it is kept: a use with its id is a first use again.
     await use(session.id);
     expect(audit.map((g) => g.sessionId)).toEqual([session.id, session.id]);
+  });
+
+  // U2 stage 3 Task 11 (spec 4 §4.9.3 "Bound sessions", §4.9.6 "finisherd bindings for
+  // sessions"): a live writer session binds its root branch, which keeps the branch's lease
+  // from its idle release; an end, a delete or an interrupt lets go of it.
+  describe("session bindings", () => {
+    /** `openSession` as the runtime calls it, outside the runtime (a co-writer's join). */
+    const openDeps = (h: ReturnType<typeof harness>) => ({ creds: h.core.credentials, store, ops: registryBranchOps(h.registry, META), ids: h.core.ids, bindings: h.runtime.bindings });
+    const openReq = () => ({ projectId: "P1", harness: "fake" as const, provider: "openrouter" as const, model: "test/closed-explicit", weights: "closed" as const, role: "editor", mode: "draft" as const, budget: {}, createdBy: { principal: { kind: "local" as const, id: "local" } } });
+
+    test("a writer session binds its root from its open to its end", async () => {
+      const h = harness(FakeAdapter([fixture("simple")]));
+      await h.runtime.boot();
+      const { session } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+      expect(session.rootBranch).toBe("br1");
+      expect(h.registry.bound()).toEqual(["P1/br1"]);
+      await run(h.runtime.end(session.id, PEOPLE));
+      expect(h.registry.bound()).toEqual([]);
+    });
+
+    test("an interrupt lets go of it and a resume binds it again; a delete lets go", async () => {
+      const h = harness(FakeAdapter([fixture("simple"), fixture("simple")]));
+      await h.runtime.boot();
+      const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "go" }, PEOPLE, META));
+      await until(idle(session.id), "idle");
+      expect(h.registry.bindings("P1", "br1")).toBe(1);
+      await run(h.runtime.interrupt(session.id, PEOPLE));
+      expect(h.registry.bindings("P1", "br1")).toBe(0);
+      await run(h.runtime.resume(session.id, PEOPLE, "again"));
+      await until(() => h.registry.bindings("P1", "br1") === 1, "bound again");
+      await until(idle(session.id), "idle after resume");
+      expect(h.registry.bindings("P1", "br1")).toBe(1);
+      await run(h.runtime.delete(session.id, PEOPLE));
+      expect(h.registry.bound()).toEqual([]);
+    });
+
+    test("a plan session has no root and binds nothing", async () => {
+      const h = harness(FakeAdapter([fixture("simple")]));
+      await h.runtime.boot();
+      const { session } = await run(h.runtime.start({ projectId: "P1", mode: "plan" }, PEOPLE, META));
+      expect(session.rootBranch).toBeUndefined();
+      expect(h.registry.bound()).toEqual([]);
+    });
+
+    test("co-writers on one root each bind it: kept while any is bound (arch D42)", async () => {
+      const h = harness(FakeAdapter([fixture("simple")]));
+      await h.runtime.boot();
+      const { session: first } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+      const second = await run(openSession(openDeps(h), { ...openReq(), root: first.rootBranch!, parent: first.id, rootSession: first.id, depth: 1 }, PEOPLE));
+      expect(second.session.rootBranch).toBe(first.rootBranch);
+      expect(h.registry.bindings("P1", "br1")).toBe(2);
+      // The co-writer ends first (a parent's end would end it too, 7B's cascade): the root stays bound.
+      await run(h.runtime.end(second.session.id, PEOPLE));
+      expect(h.registry.bindings("P1", "br1")).toBe(1);
+      // A join refused (another live writer, not its parent) binds nothing.
+      expect((await failure(openSession(openDeps(h), { ...openReq(), root: "br1" }, PEOPLE))).code).toBe("BRANCH_IN_USE");
+      expect(h.registry.bindings("P1", "br1")).toBe(1);
+      await run(h.runtime.end(first.id, PEOPLE));
+      expect(h.registry.bound()).toEqual([]);
+    });
+
+    test("a restart keeps no binding; the session's next transition binds again", async () => {
+      const first = harness(FakeAdapter([fixture("simple")]));
+      await first.runtime.boot();
+      const { session } = await run(first.runtime.start({ projectId: "P1" }, PEOPLE, META));
+      expect(first.registry.bindings("P1", "br1")).toBe(1);
+      await first.runtime.abandon();
+      // The restart: a new runtime (and registry) over the same control.db.
+      store = new AgentStore(control, dir, clock, systemIds(clock));
+      const second = harness(FakeAdapter([fixture("simple")]));
+      await second.runtime.boot();
+      expect(second.registry.bound()).toEqual([]);
+      await run(second.runtime.prompt(session.id, "go", PEOPLE));
+      await until(idle(session.id), "idle");
+      expect(second.registry.bound()).toEqual(["P1/br1"]);
+    });
   });
 });

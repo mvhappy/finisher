@@ -6,6 +6,7 @@ import type { FinError, TxGetResult } from "@finisher/contracts";
 import { Engine } from "@finisher/fin-node";
 import { Context, Effect, Layer, type Scope } from "effect";
 import { makeBranchLocks } from "./branch-locks.ts";
+import { BRANCH_ID, historyBranches, txBranch } from "./lock-targets.ts";
 import { isBusy } from "./busy-retry.ts";
 import { attempt, attemptJson, closedUnder, finError, isEngineDead } from "./errors.ts";
 import type { CallMeta } from "./diagnostics.ts";
@@ -20,6 +21,7 @@ import { OpenShare } from "./open-share.ts";
 import { ProjectIndex } from "./project-index.ts";
 import { changed, openTrusted, type TrustedRoot } from "./project-root.ts";
 import { branchReads } from "./branch-reads.ts";
+import { ProjectBindings } from "./project-bindings.ts";
 import type { ProjectRegistryShape, RegistryOptions } from "./project-registry-shape.ts";
 
 export type { MediaJobPrepared, OpenExpect, ProjectRef, ProjectRegistryShape, RegistryOptions };
@@ -33,41 +35,6 @@ export const DEFAULT_IDLE_CLOSE_MS = 10 * 60_000;
 
 export const DEFAULT_HUB_CAPACITY = 1024;
 const MAIN = "main";
-
-/** A branch id (fin-core `branch::looks_like_id`: `br<n>`, `br<n>_<tag>`, any case). */
-const BRANCH_ID = /^br\d+(?:_[0-9a-hjkmnp-tv-z]{4})?$/i;
-
-/** The branch reference a commit's tx names (`main` when it names none). */
-const txBranch = (tx: unknown): string => {
-  const b = (tx as { branch?: unknown } | null)?.branch;
-  return typeof b === "string" ? b : MAIN;
-};
-
-/**
- * The branches a history call changes or reads, to lock (U2 stage 3 Task 10): a merge, pick or
- * drop its target (`into`; a merge takes only its target's lease, spec 4 §4.9.3), a review plan
- * its target and source, the others their `branch`; a branch create none (its branch is new: no
- * other call can name it). `undefined` for `recover`, whose set is known only inside it: the
- * project lock.
- */
-export function historyBranches(op: HistoryOp, payload: HistoryPayload): ReadonlyArray<string> | undefined {
-  const s = (f: string): string[] => (typeof payload[f] === "string" ? [payload[f]] : []);
-  switch (op) {
-    case "recover":
-      return undefined;
-    case "branchCreate":
-      return [];
-    case "merge":
-    case "cherryPick":
-    case "drop":
-    case "dropMany":
-      return s("into");
-    case "reviewPlan":
-      return [...s("into"), ...s("from")];
-    default:
-      return s("branch");
-  }
-}
 
 export function makeProjectRegistry(
   serverData: string,
@@ -95,6 +62,7 @@ export function makeProjectRegistry(
     const relocating = new Map<string, Promise<OpenProject>>(); // Relocations under way, by project (`relocateOnce`).
     let epochs = 0; // The last engine's `epoch`.
     const roots = new Map<string, TrustedRoot>(); // Each project's folder as its last engine opened it (`rootOf`, #626).
+    const bindings = new ProjectBindings((p) => byId.get(p.engine.projectId) === p, (id) => touch(id)); // Sessions' (U2 stage 3 Task 11).
 
     yield* Effect.addFinalizer(() =>
       Effect.suspend(() => {
@@ -146,6 +114,7 @@ export function makeProjectRegistry(
       index.touch(engine.projectId, dir, name);
       engine.onEvent((json, seq) => onEngineEvent(project, json, seq));
       pushRoots(project, rootDirs);
+      bindings.attachAll(project);
       if (libraryUse !== undefined) holdLibraries(project, libraryUse, rootDirs);
       if (onOpened !== undefined) queueMicrotask(() => onOpened(engine.projectId));
       onRootsChanged?.();
@@ -184,6 +153,7 @@ export function makeProjectRegistry(
       }
       p.release?.();
       p.release = () => {};
+      bindings.detach(p);
       const closing = p.engine.close();
       const settled = closing.then(
         () => undefined,
@@ -207,7 +177,7 @@ export function makeProjectRegistry(
       );
 
     const idle = (p: OpenProject, now: number): boolean =>
-      p.active === 0 && !hubs.holds(p.engine.projectId) && now - p.lastUsed >= idleCloseMs;
+      p.active === 0 && !hubs.holds(p.engine.projectId) && !bindings.holds(p.engine.projectId) && now - p.lastUsed >= idleCloseMs;
 
     /** Marks `p` used now, e.g. when its last subscriber left. */
     const touch = (projectId: string): void => {
@@ -544,7 +514,7 @@ export function makeProjectRegistry(
           return Effect.map(p === undefined ? Effect.succeed(false) : closeProject(p, false), (closed) => ({ closed }));
         }),
       status: (projectId) => on<ProjectStatusView>(projectId, (e) => e.status()),
-      takeover: (projectId, confirm) => on<ProjectStatusView>(projectId, (e) => e.takeover(confirm)),
+      takeover: (projectId, confirm, branch) => on<ProjectStatusView>(projectId, (e) => e.takeover(confirm, branch)),
       verify: (projectId) => on<VerifyReport>(projectId, (e) => e.verify()),
       rebuild: (projectId) => on<RebuildReport>(projectId, (e) => e.rebuild()),
       compact: (projectId) => on<CompactReport>(projectId, (e) => e.compact()),
@@ -555,6 +525,7 @@ export function makeProjectRegistry(
         ),
       acknowledgeSalvage: (projectId, copy, meta) => on<boolean>(projectId, async (e) => String(await e.acknowledgeSalvage(copy, metaJson(meta)))),
       ensure: (projectId) => Effect.asVoid(get(projectId)),
+      bind: (projectId, branch) => withOpen(projectId, (p) => using(p, attempt(() => bindings.add(p, branch)))),
       isOpen: (projectId) => byId.has(projectId) || closedHere.has(projectId),
       dirOf: (projectId) => byId.get(projectId)?.dir ?? closedHere.get(projectId),
       rootsOf: (projectId) => {

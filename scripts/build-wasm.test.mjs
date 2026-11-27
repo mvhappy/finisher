@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { BUDGETS, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
+import { BUDGETS, WASM_PROFILE, builtWasm, cargoArgs, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
 import { loadMain, rasterHashesEqualUnderWasm } from "../crates/fin-wasm/tests/node/t0.mjs";
 import { loadWorklet } from "../crates/fin-wasm/tests/node/a0.mjs";
 
@@ -42,11 +42,24 @@ test("main_build_instantiates", async (t) => {
   const LOADERS = ["default", "initSync"];
   assert.deepEqual(
     Object.keys(wasm).filter((k) => !LOADERS.includes(k)).sort(),
-    ["FetchedFonts", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "schemaVersion", "version"],
+    ["Compositor", "FetchedFonts", "LottieTemplate", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "schemaVersion", "version"],
   );
   // #720: the model schema the build reads and writes its edits at (the skew harness reads it).
   assert.ok(Number.isInteger(wasm.schemaVersion()) && wasm.schemaVersion() > 0, String(wasm.schemaVersion()));
   for (const k of LOADERS) assert.equal(typeof wasm[k], "function", k);
+});
+
+test("wasm_compositor_exports_present", async (t) => {
+  if (needsBuild(t, MAIN)) return;
+  // 6F Task 8: the compositor on WebGPU. Node has no WebGPU, so only the surface and the
+  // argument check that runs before any GPU call are exercised here; rendering is the harness's.
+  const wasm = await loadMain();
+  assert.equal(typeof wasm.Compositor, "function", "the main build exports the Compositor class");
+  assert.equal(typeof wasm.Compositor.open, "function", "Compositor.open");
+  for (const m of ["renderReadback", "setPicture", "clearPictures", "adapterJson", "free", "renderToCanvas", "attachCanvas", "importVideoFrame", "importBitmap", "importTexture", "setFrame", "device", "warm"]) {
+    assert.equal(typeof wasm.Compositor.prototype[m], "function", `Compositor.prototype.${m}`);
+  }
+  await assert.rejects(wasm.Compositor.open("rgb565"), (e) => e.code === "INVALID_ARGUMENT" && e.details.field === "canvasFormat" && e.details.value === "rgb565");
 });
 
 test("raster_hashes_equal_under_wasm", async (t) => {
@@ -88,15 +101,16 @@ test("moduleImports_sees_an_import", () => {
 test("size_budget_enforced", () => {
   const dir = (main, worklet) =>
     fixtureRoot({ "fin_wasm_bg.wasm": Buffer.alloc(main), "fin_wasm_worklet.wasm": Buffer.alloc(worklet) });
-  assert.deepEqual(BUDGETS, { main: 12 * MiB, worklet: 2 * MiB });
-  assert.deepEqual(checkBudget(dir(12 * MiB, 2 * MiB)), [], "exactly at the budget passes");
-  const main = checkBudget(dir(12 * MiB + 1, 1024));
+  // 14 MiB since 6F Task 17's plan note (Lottie's plan in the main build).
+  assert.deepEqual(BUDGETS, { main: 14 * MiB, worklet: 2 * MiB });
+  assert.deepEqual(checkBudget(dir(14 * MiB, 2 * MiB)), [], "exactly at the budget passes");
+  const main = checkBudget(dir(14 * MiB + 1, 1024));
   assert.equal(main.length, 1);
-  assert.match(main[0], /fin_wasm_bg\.wasm.*12582913.*12582912/s);
+  assert.match(main[0], /fin_wasm_bg\.wasm.*14680065.*14680064/s);
   const worklet = checkBudget(dir(1024, 2 * MiB + 1));
   assert.equal(worklet.length, 1);
   assert.match(worklet[0], /fin_wasm_worklet\.wasm/);
-  assert.equal(checkBudget(dir(13 * MiB, 3 * MiB)).length, 2);
+  assert.equal(checkBudget(dir(15 * MiB, 3 * MiB)).length, 2);
   assert.match(checkBudget(fixtureRoot({}))[0], /missing/);
 });
 
@@ -174,4 +188,27 @@ test("entry_points_run_from_a_path_with_spaces", async () => {
     const r = spawnSync(process.execPath, [join(dir, name)], { encoding: "utf8", env: { ...process.env, WASM_BINDGEN: "/nonexistent/wasm-bindgen" } });
     assert.notEqual(r.status, 0, `${name} exited 0 from a path with a space: it did not run (stdout: ${r.stdout}, stderr: ${r.stderr})`);
   }
+});
+
+test("wasm_build_uses_the_wasm_release_profile_and_its_directory", () => {
+  for (const features of [[], ["--no-default-features", "--features", "worklet"]]) {
+    const args = cargoArgs(features);
+    assert.equal(args[args.indexOf("--profile") + 1], "wasm-release");
+    assert.ok(!args.includes("--release"), "--release would build the native profile");
+    assert.deepEqual(args.slice(args.length - features.length), features);
+  }
+  assert.equal(WASM_PROFILE, "wasm-release");
+  assert.equal(builtWasm(join("t", "x")), join("t", "x", "wasm32-unknown-unknown", "wasm-release", "fin_wasm.wasm"));
+});
+
+test("cargo_toml_defines_wasm_release_and_leaves_release_symbols_alone", () => {
+  const toml = readFileSync(join(repoRoot(), "Cargo.toml"), "utf8");
+  const section = (name) => toml.match(new RegExp(`^\\[profile\\.${name}\\]\\n((?:(?!\\[).*\\n?)*)`, "m"))?.[1];
+  const wasm = section("wasm-release");
+  assert.ok(wasm, "Cargo.toml has no [profile.wasm-release]");
+  assert.match(wasm, /^inherits = "release"$/m);
+  assert.match(wasm, /^codegen-units = 1$/m);
+  assert.match(wasm, /^strip = "symbols"$/m);
+  // Native release builds keep their symbols (check-release-binaries.mjs fails a stripped release).
+  assert.doesNotMatch(section("release") ?? "", /strip/);
 });

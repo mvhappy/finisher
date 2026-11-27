@@ -148,11 +148,12 @@ describe("ws-client", () => {
       ["media.previewFrames", () => c.mediaPreviewFrames({ projectId: "p1", timeline: "tl", at: ["0"] }), { projectId: "p1", timeline: "tl", at: ["0"] }],
       ["media.proxy", () => c.mediaProxy({ projectId: "p1", asset: "a1", tier: "1080", codec: "av1", wait: false }), { projectId: "p1", asset: "a1", tier: "1080", codec: "av1", wait: false }],
       ["media.pcm", () => c.mediaPcm({ projectId: "p1", asset: "a2", branch: "main", wait: false }), { projectId: "p1", asset: "a2", branch: "main", wait: false }],
+      ["media.templateVerdict", () => c.mediaTemplateVerdict({ projectId: "p1", asset: "lt1", side: 2048 }), { projectId: "p1", asset: "lt1", side: 2048 }],
     ];
     for (const [tag, call] of calls) expect(await call()).toEqual({ echo: tag });
     const sent = requests((await s.conn()).received);
     expect(sent.map((f) => [f.tag, f.payload])).toEqual(calls.map(([tag, , payload]) => [tag, payload]));
-    expect(sent.map((f) => f.id)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    expect(sent.map((f) => f.id)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
   });
 
   it("jobs_watch_streams_job_events", async () => {
@@ -175,6 +176,29 @@ describe("ws-client", () => {
       { type: "state", jobView: { id: "j1", state: "running" } },
       { type: "state", jobView: { id: "j1", state: "succeeded" } },
     ]);
+  });
+
+  it("presence_update_and_subscribe_send_their_tags", async () => {
+    const s = await server({ onRequest: (conn, req) => (req.tag === "presence.update" ? conn.succeed(req.id, { accepted: true }) : undefined) });
+    const c = client({ url: s.url, ticket: tickets().next });
+    const update = { projectId: "p1", branch: "main", state: { timeline: "tl", playhead: { time: "1" } } };
+    expect(await c.presenceUpdate(update)).toEqual({ accepted: true });
+    const got: unknown[] = [];
+    const run = (async () => {
+      for await (const item of c.presenceSubscribe({ projectId: "p1" }, new AbortController().signal)) got.push(item);
+    })();
+    const conn = await s.conn();
+    const reqs = requests(await conn.until((f) => requests(f).length === 2));
+    expect(reqs.map((r) => [r.tag, r.payload])).toEqual([
+      ["presence.update", update],
+      ["presence.subscribe", { projectId: "p1" }],
+    ]);
+    const item = { type: "left", sender: { kind: "device", id: "d1" }, connection: "c1" };
+    conn.chunk(reqs[1]!.id, [item]);
+    await conn.until((f) => acks(f) === 1);
+    conn.succeed(reqs[1]!.id, null);
+    await run;
+    expect(got).toEqual([item]);
   });
 
   it("unary_error_exit_throws_fin_error", async () => {

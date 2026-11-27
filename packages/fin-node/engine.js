@@ -102,8 +102,8 @@ export class Engine {
     return call(this.#native.branchSeen(branch, from, upTo, reader));
   }
 
-  takeover(confirm) {
-    return call(this.#native.takeover(confirm));
+  takeover(confirm, branch) {
+    return call(this.#native.takeover(confirm, branch));
   }
 
   verify() {
@@ -191,6 +191,10 @@ export class Engine {
 
   setCollect(collect, metaJson) {
     return call(this.#native.setCollect(collect, metaJson));
+  }
+
+  bind(branch) {
+    return call(this.#native.bind(branch));
   }
 
   async close() {
@@ -323,6 +327,11 @@ export class Engine {
   /** @internal Test builds only: lets go of branch `branch`'s lease now. */
   releaseLeaseForTest(branch) {
     this.#hook("releaseLeaseForTest")(branch);
+  }
+
+  /** @internal Test builds only: the bindings alive on `branch` now. */
+  bindingsForTest(branch) {
+    return sync(() => this.#hook("bindingsForTest")(branch));
   }
 
   /** @internal Test builds only: forces two font status refreshes to interleave around a commit of `txJson`. */

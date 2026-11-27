@@ -7,9 +7,8 @@
  * Providers, in the order the player tries them ([`PROVIDER_ORDER`]):
  * - `compositor`: `fin-wasm`'s WebGPU compositor in the render worker, each layer's picture from
  *   the frame ring, a raster, a Lottie frame, or the compositor itself (a group), then
- *   `render_to_canvas`. **Added when 6F Task 9 lands** (Batch C): a new factory in the render
- *   worker's table (`render-worker.ts` `WORKER_PROVIDERS`); nothing here or in the player changes.
- *   Its skips come from [`skipsFor`].
+ *   `render_to_canvas` (6F Task 9: `compositor-provider.ts`, a factory in the render worker's
+ *   table, `render-worker.ts` `WORKER_PROVIDERS`). Its skips come from [`skipsFor`].
  * - `serverFrames`: `media.previewFrames` (Decision 22), lossless WebP drawn onto the canvas
  *   (`fallback/server-frames.ts`); the server's look pipeline draws every layer, and its skips
  *   are the server's own `LookSkipped`s. The only provider before Batch C, and the fallback's
@@ -19,6 +18,7 @@
  * (`stale`); it rejects only with an error the player acts on (`GPU_DEVICE_LOST`: remount once,
  * then the fallback).
  */
+import lottieClient from "./lottie/client.json" with { type: "json" };
 import type { CapTarget } from "./session/cap-urls.ts";
 import type { FinErrorLike, PreviewRpc } from "./session/rpc.ts";
 import type { FramePlanLike, PlanLayerLike } from "./notices.ts";
@@ -42,6 +42,11 @@ export interface DrawRequest {
   readonly dragging: boolean;
   /** Playback: answer at once with what is held, fetch ahead (rather than wait for this frame). */
   readonly playing: boolean;
+  /**
+   * The session's state the plan is of: a number the player bumps on every new state (a snapshot
+   * or an applied record). A provider that holds pictures keys them by it; absent: one state.
+   */
+  readonly state?: number;
 }
 
 /** One layer the picture left out, as `fin look` reports it (`LookSkipped`). */
@@ -74,6 +79,12 @@ export interface ProviderReport {
   readonly ingest: "external" | "planes";
   readonly adapter: Adapter;
   readonly lottie: "client" | "server";
+  /**
+   * The compositor provider's Lottie draws while client Lottie is on: frames drawn; draws past the
+   * size gate (drawn, or answered with the look's own verdict for the layer, such as
+   * `FONT_UNPINNED`); and size refusals at a side already past the gate.
+   */
+  readonly lottieDraws?: { readonly drawn: number; readonly pastSizeGate: number; readonly sizeRefusedAfterPass: number };
 }
 
 export interface FrameProvider {
@@ -108,13 +119,52 @@ export interface ProviderContext {
   readonly end?: string | undefined;
   readonly surface: Surface;
   readonly onNotice: (n: FinErrorLike) => void;
+  /** The render worker's transferred canvas (the compositor provider draws on it with WebGPU). */
+  readonly canvas?: OffscreenCanvas;
+  /** Each asset's kind and a video's display size, from the project at mount (the compositor provider's). */
+  readonly assets?: Readonly<Record<string, { readonly kind: string; readonly display?: { readonly width: number; readonly height: number }; readonly fontFamilies?: readonly string[]; readonly size?: { readonly width: number; readonly height: number } }>>;
+  /** `project.fonts` as JSON (the Lottie text slots' pins). */
+  readonly fontPins?: string;
+  /** Said once a compositor holds the canvas's WebGPU context (a later provider's surface then goes through a compositor). */
+  readonly onCanvasTaken?: () => void;
 }
 
 export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;
 
+/**
+ * Whether the player tries the compositor provider without being asked (`PlayerOptions.providers`):
+ * false until it draws every kind of layer the server's frames do. Today it leaves out measured
+ * captions (no caption raster in the client yet) and checked SVGs (the raster worker is not wired
+ * to it), which server frames draw (6F Task 9). Lottie layers it draws through the Lottie worker
+ * while `LOTTIE_CLIENT` is on (Task 18's passing pair).
+ */
+export const COMPOSITOR_BY_DEFAULT = false;
+
+/** The providers the player tries, in order: `prefer` when given, else [`PROVIDER_ORDER`] (the compositor only when [`COMPOSITOR_BY_DEFAULT`]); only those `available`. */
+export function engineOrder(available: readonly ProviderName[], prefer?: readonly ProviderName[]): ProviderName[] {
+  const order = prefer ?? PROVIDER_ORDER.filter((n) => n !== "compositor" || COMPOSITOR_BY_DEFAULT);
+  return order.filter((n) => available.includes(n));
+}
+
 /** The first of [`PROVIDER_ORDER`] among `available` that has not `failed`. */
 export function chooseProvider(available: readonly ProviderName[], failed: ReadonlySet<ProviderName>): ProviderName | undefined {
   return PROVIDER_ORDER.find((n) => available.includes(n) && !failed.has(n));
+}
+
+// ---- Lottie: the client's dotlottie-web path, behind its switch (6F Decisions 19–21) ----
+
+/**
+ * Whether the client draws Lottie layers itself: `lottie/client.json` `{enabled}`, the data the
+ * pair-lock gate (`scripts/check-lottie-pair.mjs`) reads too. On since Task 18 recorded a passing
+ * T2 measurement (`third_party/lottie-pair.json`); off, every Lottie layer is the server's raster
+ * (`media.previewFrames {layers}`, Decision 20 (4)) and the Lottie worker (`lottie/worker.ts`,
+ * `lottie/host.ts`) is never started.
+ */
+export const LOTTIE_CLIENT: boolean = (lottieClient as { enabled?: unknown }).enabled === true;
+
+/** Where a provider's Lottie layers come from (`ProviderReport.lottie`): the Lottie worker only when `enabled`. */
+export function lottieSource(enabled: boolean = LOTTIE_CLIENT): "client" | "server" {
+  return enabled ? "client" : "server";
 }
 
 /** No GPU adapter (the server-frames provider composites nothing here). */

@@ -356,6 +356,33 @@ export const MediaSvgVerdictSuccess = Schema.Struct({
   code: Schema.optional(Schema.String),
 });
 
+/** A sized template check's classes (fin-media's `TEMPLATE_SIZE_CLASSES`; the base check's 256 is no class): the one TS copy, finisherd's `template-size-check.ts` reads it. */
+export const TEMPLATE_SIZE_CLASSES = [1024, 2048, 4096, 8192] as const;
+
+/**
+ * 6F Task 17: the look's listing of a Lottie template asset, for a client that draws Lottie itself
+ * (the preview's Lottie worker): the kept pass of the bytes `media.templateCheck` last passed for
+ * the asset's fingerprint (`blake3`, the largest size class it covers, `side`, and its smallest
+ * kept refusal, `sizeRefusal`), as a look lists it in `in/template-checks.json`; `fail` with the base
+ * check's kept refusal (`code`); else `checking`, after starting the look's own background check
+ * of the asset's file (of the class `side` when given and the pass does not cover it). The client
+ * loads only bytes whose BLAKE3 is the pass's, and only rasters of a class it covers.
+ */
+export const MediaTemplateVerdictPayload = Schema.Struct({
+  projectId: Schema.String,
+  asset: Schema.String,
+  branch: Schema.optional(Schema.String),
+  // A sized check's class (the base check's 256 needs none).
+  side: Schema.optional(Schema.Literals(TEMPLATE_SIZE_CLASSES)),
+});
+export const MediaTemplateVerdictSuccess = Schema.Struct({
+  state: Schema.Literals(["pass", "fail", "checking"]),
+  blake3: Schema.optional(Schema.String),
+  side: Schema.optional(Schema.Number),
+  sizeRefusal: Schema.optional(Schema.Struct({ side: Schema.Number, reason: Schema.String })),
+  code: Schema.optional(Schema.String),
+});
+
 /**
  * `media.folder.map` (arch D40, plan arch-schema9 Task 7): maps a linked folder, by the id the
  * records name it with, to a folder on this server, or moves a known one there (every asset

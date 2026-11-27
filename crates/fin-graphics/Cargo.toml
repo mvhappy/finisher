@@ -22,9 +22,13 @@ svg = [
     "dep:svgtypes",
     "dep:kurbo",
 ]
-# `lottie` takes `png` too: slot images reach thorvg as PNGs Finisher encodes; and `image`:
-# image slots are decoded within the frame's budget (`lottie::budget`).
-lottie = ["image", "dep:fin-thorvg-sys", "dep:png", "dep:serde"]
+# `lottie-plan` is Lottie's pure part (it builds for wasm32; the browser's engine takes it, 6F
+# Task 17): the frame index, slot JSON, the text slots' rewrite, the plan's slot selection and
+# the budget. It takes `png` (slot images reach thorvg as PNGs Finisher encodes) and `image`
+# (image slots are decoded within the frame's budget, `lottie::budget`). `lottie` adds thorvg
+# (C++, native only).
+lottie-plan = ["image", "dep:png", "dep:serde"]
+lottie = ["lottie-plan", "dep:fin-thorvg-sys"]
 # The fixture writers of `image::testing` (PNG, WebP lossless, a baseline and progressive JPEG
 # and ICC/EXIF blocks), for tests.
 testing = ["image"]
@@ -86,3 +90,9 @@ blake3 = "1"
 fin-graphics = { path = ".", features = ["testing"] }
 fin-testfonts = { path = "../fin-testfonts" }
 sha2 = "0.11"
+
+[[example]]
+# T2's native side (6F Task 18): the generated corpus drawn by native thorvg, and the comparison
+# with dotlottie-web's buffers the harness writes.
+name = "t2_native"
+required-features = ["testing", "lottie"]

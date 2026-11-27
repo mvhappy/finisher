@@ -62,6 +62,8 @@ use crate::time::Rational;
 
 use super::range_mattes::{CompositeKey, Read, is_zero, peak};
 pub use super::range_mattes::{MAX_MASKS, RangeMask, RangeMatte};
+pub use super::range_raster::RangeRaster;
+use super::range_raster::{scale_bound, scale_units};
 
 /// How many items a range may meet inside nested timelines, at every level, in all: a timeline
 /// nested many times over, each holding many items, cannot make the walk unbounded.
@@ -122,6 +124,10 @@ pub struct RangeItem {
     /// Its enabled mask list entries, in order (arch D47); omitted when none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<RangeMask>,
+    /// A Lottie graphic's raster bound over the range (6E Task 19, [`RangeRaster`]); omitted
+    /// for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raster: Option<RangeRaster>,
 }
 
 /// What `[from, to)` of `timeline` reaches; `m` measures caption blocks. Errors: `NOT_FOUND`
@@ -392,6 +398,18 @@ impl<'a> Walk<'a> {
         if self.refs.items[row].masks.is_empty() {
             self.refs.items[row].masks = masks;
         }
+        // A graphic's raster bound, the largest over its visits (6E Task 19).
+        if let ItemBody::Graphic { .. } = &item.body {
+            let scale = scale_units(scale_bound(item, la, lb));
+            let row = &mut self.refs.items[row];
+            let (was, nested) = row.raster.map_or((0, false), |r| (r.scale, r.nested));
+            row.raster = Some(RangeRaster {
+                scale: scale.max(was),
+                fit: item.common.fit,
+                resolution,
+                nested: nested || !self.path.is_empty(),
+            });
+        }
         match &item.body {
             ItemBody::Caption { block } => self.caption(item, block, resolution),
             ItemBody::Nested {
@@ -495,6 +513,7 @@ impl<'a> Walk<'a> {
                     kind,
                     assets: Vec::new(),
                     masks: Vec::new(),
+                    raster: None,
                 });
                 self.refs.items.len() - 1
             }

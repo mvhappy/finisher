@@ -7,7 +7,9 @@
 // store what the CLI announced). Points: `toolCall`, `toolResult` (the node is stored),
 // `callRead` (the runtime read a `tool_use` 500 ms ago and has not stored its node yet: a long
 // `slowCallMs`), `tx` (the session committed) or a file name under the session's workspace (the
-// fake's shell wrote it), these two only once the `toolCall` node is stored as well.
+// fake's shell wrote it), these two only once the `toolCall` node is stored as well. The Codex
+// crash tests (plan 7E Task 13) start a Codex session instead: `FIN_CRASH_HARNESS=codex` and its
+// model in `FIN_CRASH_MODEL` (the binary is `FIN_CODEX_BIN`, the user's home `HOME`).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
@@ -54,7 +56,9 @@ Effect.runFork(
 const local = await connectProved({ info: await info, serverData }, "local");
 const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: projectDir, name: "P", rate: "30" })).projectId;
 ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
-const s = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "trim c1" })).sessionInfo;
+const harness = process.env.FIN_CRASH_HARNESS ?? "claudeCode";
+const model = process.env.FIN_CRASH_MODEL;
+const s = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness, prompt: "trim c1", ...(model === undefined ? {} : { model }) })).sessionInfo;
 
 // A `tx` or a file point is reached once the call's `toolCall` node is stored too: the CLI runs
 // the shell as soon as it wrote the `tool_use` line, while the server reads that line and stores

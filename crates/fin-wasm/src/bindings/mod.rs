@@ -2,9 +2,12 @@
 //! render worker (wasm32 only; the native build holds none of the JS types).
 
 mod fonts;
+/// Lottie templates for the Lottie worker (Task 17).
+mod lottie;
 mod session;
 
 pub use fonts::FetchedFonts;
+pub use lottie::LottieTemplate;
 pub use session::Session;
 
 mod version {
@@ -29,3 +32,6 @@ mod version {
 pub mod demux;
 // Task 10: `rasterImage`, `rasterSvg` and `blake3Hex`.
 mod rasters;
+// Task 8: `Compositor` (`open`, `renderReadback` on WebGPU).
+mod compositor;
+mod pictures;

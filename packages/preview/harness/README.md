@@ -13,19 +13,43 @@ the shipped pieces (`rpc/ws-client.ts`, `PreviewSession`, the wasm `Session`) co
 ticketed WebSocket, creates a project without a folder and opens it by id, follows it
 (`ops.subscribe` and `patches.subscribe`), commits three edits of its own while `fin` makes a
 fourth, checks its state hash against a fresh snapshot and its frame plans against
-`media.previewFrames`, and survives a dropped socket (`fin undo` and one more `fin` edit made
+`media.previewFrames`, draws its frame (the shipped player on the run's own session: at three
+times a presented frame whose frame id is `fin look`'s, and a picture that changed with the
+edit step's trim), and survives a dropped socket (`fin undo` and one more `fin` edit made
 while it is away, one more after it is back). The steps are `gate-steps.json`'s, run in its
 order; the spec fails unless every one ran. Nothing in it skips: a step that cannot run fails.
-Stage 2 (a drawn frame) comes with 6F Task 16.
 
 - The page side is `client-path.ts` (`window.__harness.clientPath`, loaded on its first call);
   the fixture project is `project.ts` (a video track and a generated clip, by RPC as `fin`
   talks); `fixtures.ts` gives the server a project root of the run's own and runs `fin`.
+- The drawn half is `client-frame.ts`: `mountOnSession` puts the player on the run's session
+  (closing it keeps the session), and the canvas is read back by drawing its placeholder onto a
+  2D canvas of the page, so no compositing of the page is needed (Electron's hidden window has
+  none). Frame ids are read with `scripts/e2e/look-lib.mjs` `readFrameId`. Until 6F Task 9's
+  compositor provider lands, the engine's picture is the server-frames provider's.
+- The `pending` step (#321, arch D50) is `client-pending.ts`: a `PendingQueue` on the run's
+  session edits while the page holds both the commit's reply and its record on the stream (the
+  session's `ops.subscribe` goes through `holdable`), so the changed plan hash and the changed
+  canvas can only be the core's prediction; a `fin` edit lands before the release, and after it
+  the state equals a fresh snapshot's. The player the edit step mounted stays up for the
+  `presence` step.
+- The `presence` step (#321, arch D50) is `client-presence.ts` and `presence-agent.ts`: a second
+  harness page (another person's client, its own connection, session and core) drags the clip's
+  edge, and this page's frame hash shows the drag and reverts on the drop while its committed and
+  queue hashes stay put (its canvas does too once the compositor provider draws, 6F Task 9: the
+  server-frames provider draws committed state only, so until then the step asserts the canvas
+  keeps the committed picture and records an annotation); that page's playhead and selection are listed here; an
+  agent session of the scripted `fake` harness (its turn trims the clip with `fin` on its own
+  branch and waits while `presence-agent.json` is in the project folder) is listed with its
+  `focus`, then leaves; and no file of the server's data or the project holds the probe id the
+  selection carried. The server runs with the test-hooks fin-node (`FIN_TEST_HOOKS=1`,
+  `fixtures.ts` `fakeAgent`). This step unmounts the player.
 - It needs the wasm and preview builds (`pnpm --filter @finisher/preview build`), `fin` and
   fin-node with its media worker built (`cargo build --release -p fin`,
   `pnpm --filter @finisher/fin-node build`) and a GPU adapter for the frame job (SwiftShader or
   lavapipe on Linux). The run uses the release `fin` of `CARGO_TARGET_DIR` (else `target/`)
-  only, never a debug build. The clip is made by `fin-codecs`' `make_fixture`, run with
+  only, never a debug build. The `presence` step needs the test-hooks fin-node too
+  (`pnpm --filter @finisher/fin-node build:test`). The clip is made by `fin-codecs`' `make_fixture`, run with
   `cargo run --release`: build it first (`cargo build --release -p fin-codecs --features testing
   --example make_fixture`), as a cold build can outlast the test's 420 s.
 - Run it: `pnpm --filter @finisher/preview harness client-path` (Chromium and both Electron

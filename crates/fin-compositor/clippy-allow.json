@@ -1,0 +1,10 @@
+[
+  {
+    "path": "src/clock.rs",
+    "reason": "The clock itself: `Instant::now` on native targets only (wasm32 reads `performance.now()`)."
+  },
+  {
+    "path": "tests",
+    "reason": "Native-only GPU tests time their renders with `Instant`; tests never run on wasm32-unknown-unknown."
+  }
+]

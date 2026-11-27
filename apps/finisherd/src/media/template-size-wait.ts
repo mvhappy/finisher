@@ -23,17 +23,24 @@
 //   interrupted (the attempt's end closes its calls, and waits for a write under way) before the
 //   directory moves home. A check still running at the wait's
 //   end goes on; the job's end asks for it again (`noteTemplateSizeSkips`), joining it.
+// - An export's question (`media.render`, 6E Task 19, the backstop to its preflight's
+//   `checkSized`) is checked directly instead (`run: "direct"`): the listed original staged and
+//   `checkSized` run at once, never behind looks, within the same wait (half the render's stall
+//   limit); a class still uncovered skips the layer, which refuses the export.
 // Every failure answers `{}` (the worker skips as before); only a malformed call fails.
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, realpath, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { FinError } from "@finisher/contracts";
+import { FinError, type JobView } from "@finisher/contracts";
 import type { TemplateChecked, TemplateChecks as TemplateChecksFile } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { CallCtx, OnCall } from "../jobs/kinds.ts";
 import type { TemplateChecks } from "./template-check.ts";
 import { isSizeClass } from "./template-size-check.ts";
+import { probe } from "@finisher/fin-node";
+import { deadlineIn } from "./deadline.ts";
+import { ORIGINAL_FS } from "./original-fs.ts";
 
 /** The host call (`lottie_sizes.rs`' `SIZE_CALL`). */
 export const TEMPLATE_SIZE_CALL = "media.templateSizeCheck";
@@ -53,6 +60,36 @@ export interface LookTemplateJobs {
   ended(job: string): void;
 }
 
+/** The kinds whose `prepare` records a listing (`LookTemplateJobs.listed`): looks, preview frames and exports. */
+const LISTING_KINDS: ReadonlySet<string> = new Set(["media.look", "media.previewFrames", "media.render"]);
+
+/**
+ * A job's end (`engine.onDone`): its listing is dropped (looks, preview frames and, since 6E Task
+ * 19, exports, so no ended export's listing can evict a running look's), and an export refused for
+ * a size class no verdict covered (`TEMPLATE_UNCHECKED {reason: sizeUnchecked}`, its refusal's top
+ * details and every `items` entry) has that class checked from the listed original, unwaited, as a
+ * look's end does (`noteTemplateSizeSkips`): a check that ran late is asked again, joining it.
+ */
+export function templateJobEnded(jobs: LookTemplateJobs, checks: Pick<TemplateChecks, "ensure"> | undefined, job: Pick<JobView, "id" | "kind" | "error">): void {
+  if (!LISTING_KINDS.has(job.kind)) return;
+  const listing = jobs.of(job.id);
+  jobs.ended(job.id);
+  if (job.kind !== "media.render" || listing === undefined || checks === undefined) return;
+  const top = job.error;
+  const d = (top?.details ?? {}) as { items?: ReadonlyArray<{ code?: unknown; details?: unknown }> };
+  const skips = [{ code: top?.code, details: top?.details }, ...(Array.isArray(d.items) ? d.items : [])];
+  const wanted = new Map<string, { fingerprint: string; side: number }>();
+  for (const sk of skips) {
+    const x = (sk.details ?? {}) as { reason?: unknown; side?: unknown; fingerprint?: unknown };
+    if (sk.code !== "TEMPLATE_UNCHECKED" || x.reason !== "sizeUnchecked" || !isSizeClass(x.side) || typeof x.fingerprint !== "string") continue;
+    wanted.set(`${x.fingerprint}\0${x.side}`, { fingerprint: x.fingerprint, side: x.side });
+  }
+  for (const { fingerprint, side } of wanted.values()) {
+    const path = listing.originals.get(fingerprint);
+    if (path !== undefined) void checks.ensure(fingerprint, path, side).catch(() => undefined);
+  }
+}
+
 /** At most this many jobs' listings are kept (a job whose end was missed goes first). */
 const JOBS_KEPT = 1024;
 
@@ -69,14 +106,20 @@ export function makeLookTemplateJobs(): LookTemplateJobs {
   };
 }
 
-/** A kind whose workers may ask: its time and stall limits (s). */
+/** A kind whose workers may ask: its time and stall limits (s), and how its class is checked. */
 export interface SizeWaitKind {
   readonly timeoutS: number;
   readonly stallS: number;
+  /**
+   * `direct` (an export's, 6E Task 19): the class is checked at once with `checkSized` on a copy
+   * staged from the listed original, never behind looks; else (a look's) through the looks'
+   * queue (`ensure`).
+   */
+  readonly run?: "queued" | "direct";
 }
 
 export interface TemplateSizeWaitDeps {
-  readonly checks: Pick<TemplateChecks, "ensure" | "passing">;
+  readonly checks: Pick<TemplateChecks, "ensure" | "passing"> & Partial<Pick<TemplateChecks, "stagePath" | "discard" | "checkSized">>;
   readonly jobs: LookTemplateJobs;
   readonly kinds: Readonly<Record<string, SizeWaitKind>>;
   /** Tests' clock. */
@@ -129,11 +172,35 @@ async function answer(deps: TemplateSizeWaitDeps, ctx: CallCtx, kind: SizeWaitKi
   const now = await deps.checks.passing(q.fingerprint);
   if (now === undefined || now.blake3 !== q.blake3) return undefined;
   if (decided(now, q.side)) return now;
-  const timer = sleep(templateSizeWaitMs(kind, ctx.job.startedAt, (deps.now ?? Date.now)()));
-  await Promise.race([deps.checks.ensure(q.fingerprint, path, q.side), timer.done]);
+  const waitMs = templateSizeWaitMs(kind, ctx.job.startedAt, (deps.now ?? Date.now)());
+  const timer = sleep(waitMs);
+  const check = kind.run === "direct" ? directSized(deps.checks, q.fingerprint, path, q.side, waitMs) : deps.checks.ensure(q.fingerprint, path, q.side);
+  await Promise.race([check, timer.done]);
   timer.stop();
   const after = await deps.checks.passing(q.fingerprint);
   return after?.blake3 === q.blake3 ? after : undefined;
+}
+
+/**
+ * An export's check of `fingerprint`'s template at `path` at the class `side` (6E Task 19):
+ * staged from the listed original (a probe whose fingerprint must be the listed one), then
+ * `checkSized` (the base verdict first) within `waitMs`; any failure leaves the verdicts as they
+ * are (the worker then skips, which refuses the export).
+ */
+async function directSized(checks: TemplateSizeWaitDeps["checks"], fingerprint: string, path: string, side: number, waitMs: number): Promise<void> {
+  const { stagePath, discard, checkSized } = checks;
+  if (stagePath === undefined || discard === undefined || checkSized === undefined) return;
+  const stage = stagePath();
+  if (stage === undefined) return;
+  try {
+    const probed = JSON.parse(await ORIGINAL_FS.call(path, () => probe(path, stage), { kind: "probe" })) as { kind?: string; fingerprint?: string };
+    if (probed.kind !== "lottieTemplate" || probed.fingerprint !== fingerprint) return;
+    await Effect.runPromise(Effect.ignore(checkSized(fingerprint, stage, side, undefined, deadlineIn(waitMs))));
+  } catch {
+    // No verdict: the worker skips the layer.
+  } finally {
+    await discard(stage);
+  }
 }
 
 /** A real directory at `dir`, else a refusal (never a link a worker planted). */

@@ -12,6 +12,11 @@ pub(crate) fn ingest_picture(p: &Picture) -> Image {
     match p {
         Picture::Yuv(f) => ingest::ingest(f),
         Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => rgba::ingest(r),
+        // The reference reads no GPU memory (`TexturePicture`): its provider gives it the bytes.
+        #[cfg(not(target_os = "wasi"))]
+        Picture::Texture(_) => {
+            panic!("the CPU reference cannot read a texture picture: give it the picture's bytes")
+        }
     }
 }
 

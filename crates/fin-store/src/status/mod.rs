@@ -179,9 +179,18 @@ pub struct ProjectStatus {
     pub project_id: String,
     pub storage: StorageKind,
     pub storage_warning: Option<String>,
-    pub lease: LeaseState,
-    /// The last fencing check failed only because `.finisher/` could not be listed.
-    pub lease_check: Option<String>,
+    /// The branch leases by branch id ([`Store::lease_states`]): `main` always, and every
+    /// other branch this server holds, saw held or stale elsewhere, or lost (spec 4 §4.9.3
+    /// "Status").
+    pub leases: BTreeMap<String, LeaseState>,
+    /// By branch id: the device each lease held here as a relay is held for (`relayFor`, spec
+    /// 4 §4.9.4); absent while no relay is held.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub relays: BTreeMap<String, String>,
+    /// This server's beat in the project: its age and the last fencing check's trouble.
+    pub beat: BeatState,
+    /// The project's reason (`NEWER_FORMAT`, `OLD_LAYOUT`, `IMPORT_ERROR`, a fork or a conflict
+    /// copy scoped to `main`, …); a branch's own, its lease's included, is `branches[].readOnly`.
     pub read_only: Option<ReadOnly>,
     pub branches: Vec<BranchStatus>,
     /// Unix ms of the last export that wrote a segment (this process).
@@ -437,16 +446,18 @@ impl Store {
         None
     }
 
-    /// The project's storage status (module docs). `readOnly` is the project's reason, else
-    /// `main`'s lease reason, until the wire change (U2 stage 3 Task 12, `leases`).
+    /// The project's storage status (module docs). `readOnly` is the project's reason alone
+    /// ([`Store::read_only`]); each branch's, its lease's included, is `branches[].readOnly`,
+    /// and the leases are `leases` and `beat` (U2 stage 3 Task 12).
     pub fn status(&self) -> ProjectStatus {
-        let read_only = self.main_read_only().map(|reason| ReadOnly {
+        let read_only = self.read_only().map(|reason| ReadOnly {
             reason,
             fix: reason.fix().to_string(),
         });
         let f = &self.follow;
         let quarantine = quarantine_summary(&self.conn, &self.quarantine_seen).unwrap_or_default();
         let compaction = self.compaction_status();
+        let lease_states = self.lease_states();
         let warnings = self.status_warnings(&quarantine, &compaction);
         let rel = |p: &String| {
             std::path::Path::new(p)
@@ -457,8 +468,9 @@ impl Store {
             project_id: self.project_id.clone(),
             storage: self.storage_kind(),
             storage_warning: self.storage_warning.clone(),
-            lease: self.lease_state(),
-            lease_check: self.ctl.check_error.clone(),
+            leases: lease_states.leases,
+            relays: lease_states.relays,
+            beat: lease_states.beat,
             read_only,
             branches: self.branch_status().unwrap_or_default(),
             last_export_ms: f.last_export_ms,
@@ -475,7 +487,8 @@ impl Store {
         }
     }
 
-    /// The status, if it differs from the last one returned here (lease ages ignored).
+    /// The status, if it differs from the last one returned here (lease and beat ages
+    /// ignored: a change of `leases` is one event, a beat alone none).
     pub(crate) fn status_if_changed(&mut self) -> Option<ProjectStatus> {
         let now = self.status();
         let key = stable(&now);

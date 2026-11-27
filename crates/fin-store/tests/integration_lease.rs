@@ -221,9 +221,14 @@ fn ordering_rule_imports_before_writing_after_an_acquisition() {
     poll_try(&e, &mut f);
     assert_eq!(f.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
     let fs_ = f.status();
+    // `main`'s lease is held by A: `main`'s reason, not the project's (Task 12).
     assert_eq!(
-        (fs_.quarantine.count, fs_.read_only.map(|r| r.reason)),
-        (0, Some(ReadOnlyReason::LeaseHeld))
+        (
+            fs_.quarantine.count,
+            fs_.read_only.map(|r| r.reason),
+            fs_.branches[0].read_only.as_ref().map(|r| r.reason)
+        ),
+        (0, None, Some(ReadOnlyReason::LeaseHeld))
     );
 }
 
@@ -308,9 +313,11 @@ fn takeover_on_a_sync_folder_needs_confirmation() {
     assert_eq!(err.code, "LEASE_TAKEOVER_REFUSED");
     assert_eq!(err.details["reason"], "CONFIRM_REQUIRED");
     let st = b.takeover(true).unwrap();
-    assert!(matches!(st.lease, LeaseState::Held { .. }), "{st:?}");
+    assert!(matches!(st.leases[MAIN], LeaseState::Held { .. }), "{st:?}");
+    // The ordering rule's block is `main`'s reason, not the project's (Task 12).
+    assert_eq!(st.read_only, None);
     assert_eq!(
-        st.read_only.map(|r| r.reason),
+        st.branches[0].read_only.as_ref().map(|r| r.reason),
         Some(ReadOnlyReason::CatchingUp)
     );
     e.advance(10);

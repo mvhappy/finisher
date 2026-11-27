@@ -20,6 +20,9 @@ pub const NAME: &str = "fin-wasm";
 
 #[cfg(feature = "main")]
 pub mod codec;
+/// The compositor binding's argument checks and refusals (Task 8).
+#[cfg(feature = "main")]
+pub mod compositor;
 #[cfg(feature = "main")]
 pub mod demux;
 /// Pinned font files fetched through `fonts.url`, for the session's measurer (Task 5).
@@ -28,6 +31,10 @@ pub mod fonts;
 pub mod frames;
 #[cfg(feature = "main")]
 pub mod gop;
+/// Lottie layers through dotlottie-web: the frame, the template and its slots (Task 17; the
+/// main build only: `fin-graphics`' pure `lottie-plan`).
+#[cfg(feature = "main")]
+pub mod lottie_frame;
 /// Image and SVG rasters in the client (Task 10; the main build only: `fin-graphics`).
 #[cfg(feature = "main")]
 pub mod rasters;

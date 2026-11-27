@@ -5,6 +5,7 @@ import { BudgetSpec, Harness, KnownNodeKind, Mode, PROVIDER_EVENT_TYPES, Provide
 
 const samples: ProviderEvent[] = [
   { type: "turnStarted" },
+  { type: "turnStarted", providerTurnId: "019a-turn" },
   { type: "messageDelta", text: "Trim" },
   { type: "message", role: "assistant", blocks: [{ type: "text", text: "Trimmed." }, { type: "image", mediaType: "image/png", data: "iVBO" }] },
   { type: "reasoningDelta", text: "the intro" },
@@ -60,6 +61,10 @@ describe("ProviderEvent", () => {
     // An adapter names how it knows the cost, never the runtime's own pricing bases.
     expect(() => decode({ type: "usage", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, costBasis: "priced" })).toThrow();
     expect(() => decode({ type: "message", role: "system", blocks: [] })).toThrow();
+    // A provider turn id (plan 7E Decision 18) is a short, non-empty string.
+    expect(() => decode({ type: "turnStarted", providerTurnId: "" })).toThrow();
+    expect(() => decode({ type: "turnStarted", providerTurnId: "x".repeat(129) })).toThrow();
+    expect(() => decode({ type: "turnStarted", providerTurnId: 7 })).toThrow();
   });
 });
 

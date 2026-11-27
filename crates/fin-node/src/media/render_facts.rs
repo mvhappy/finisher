@@ -16,8 +16,10 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::json;
 
+use fin_media::export::facts::RenderFacts;
 use fin_media::export::preflight::{self, PreflightFacts};
-use fin_media::export::template;
+use fin_media::export::template::{self, FormatTemplate};
+use fin_media::export::template_sides::template_sides;
 
 use super::{facts, roots};
 use crate::engine::{Engine, Shared, State, lock, with_store};
@@ -154,6 +156,24 @@ pub fn export_preflight(facts_json: String) -> Result<String> {
         )
     })?;
     encode(&preflight::check(&facts))
+}
+
+/// The `TemplateSide[]` JSON of a `RenderFacts` JSON for an export to a `FormatTemplate` JSON
+/// (6E Task 19, `export::template_sides`): the size class each Lottie template is checked at
+/// before the job is submitted. Pure and synchronous. Throws `INVALID_REQUEST` for input that
+/// does not parse.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi(catch_unwind)]
+pub fn export_template_sides(facts_json: String, template_json: String) -> Result<String> {
+    let bad = |field: &str, e: serde_json::Error| {
+        reject(
+            CoreError::new("INVALID_REQUEST", format!("exportTemplateSides: {e}"))
+                .with_details(json!({ "field": field })),
+        )
+    };
+    let facts: RenderFacts = serde_json::from_str(&facts_json).map_err(|e| bad("facts", e))?;
+    let t: FormatTemplate = serde_json::from_str(&template_json).map_err(|e| bad("template", e))?;
+    encode(&template_sides(&facts, &t))
 }
 
 /// The first-party format templates (`FormatTemplate[]` JSON), in the order `fin render
