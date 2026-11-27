@@ -276,6 +276,7 @@ mod tests {
             ms: 1,
             after_cancel_ms: None,
             cancel_ignored: false,
+            progress: Vec::new(),
         };
         let mut out = Vec::new();
         let s = judge.run(
@@ -328,6 +329,7 @@ mod tests {
             ms: 1,
             after_cancel_ms: None,
             cancel_ignored: false,
+            progress: Vec::new(),
         };
         let mut out = Vec::new();
         judge.run("typo", true, 10, "warm", &run, &mut out);
@@ -372,6 +374,7 @@ mod tests {
             ms: 1,
             after_cancel_ms: None,
             cancel_ignored: false,
+            progress: Vec::new(),
         };
         let mut out = Vec::new();
         judge.run(

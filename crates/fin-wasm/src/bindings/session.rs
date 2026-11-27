@@ -8,7 +8,9 @@
 //! Pending transactions (#321, arch D50): `propose`, `withdraw`,
 //! `pending`, `pendingBindings`, `sendForm`, `markSent`, `reject` and `takeEvents` over
 //! [`crate::core::pending`]. Frames and audio show them; `stateHash` stays the committed state's
-//! and `speculativeHash` is what frames show.
+//! and `speculativeHash` the queue's. A drag (Task 6): `setTransient` and `clearTransient` over
+//! [`crate::core::transient`], drawn by frames and audio after the queue, never sent, queued or
+//! reported, and in neither hash.
 
 use fin_core::{CoreError, Rational};
 use serde::Serialize;
@@ -141,7 +143,8 @@ impl Session {
         session::state_hash(self.0.project())
     }
 
-    /// The state hash of what frames show: the committed state with the drawn pending txs.
+    /// The state hash of the queue's state: the committed state with the drawn pending txs.
+    /// Frames show that with the drag overlays (`setTransient`) over it; this hash leaves them out.
     #[wasm_bindgen(js_name = speculativeHash)]
     pub fn speculative_hash(&self) -> String {
         self.0.speculative_hash()
@@ -252,6 +255,23 @@ impl Session {
             )
         })?;
         self.0.reject(tx_id, error).map_err(|e| throw(&e))
+    }
+
+    /// Replaces the overlay `key` (`"self"`: the local drag; a sender's key for another's) with
+    /// `opsJson`, a JSON array of ops (`{pending, placeholder}` names a pending entity), drawn
+    /// after the queue (other senders' in key order, `"self"` last) and never sent. Throws
+    /// `INVALID_FORMAT`, `INVALID_REQUEST` (a bare speculative id), `NOT_FOUND` (a placeholder
+    /// its tx does not bind), `PENDING_FULL` (8 overlays) or `TRANSIENT_TOO_LARGE` (16 ops, 16
+    /// KiB), changing nothing; ops that do not apply now are kept and not drawn.
+    #[wasm_bindgen(js_name = setTransient)]
+    pub fn set_transient(&mut self, key: &str, ops_json: &str) -> Result<(), JsValue> {
+        self.0.set_transient(key, ops_json).map_err(|e| throw(&e))
+    }
+
+    /// Removes the overlay `key`, if any.
+    #[wasm_bindgen(js_name = clearTransient)]
+    pub fn clear_transient(&mut self, key: &str) {
+        self.0.clear_transient(key);
     }
 
     /// What happened since the last call, as a JSON array of `resolved`, `rebased` and

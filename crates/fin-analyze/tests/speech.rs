@@ -502,12 +502,15 @@ fn a_bad_pcm_reply_fails_the_pcm_stage() {
 }
 
 #[test]
-fn another_analyzer_is_not_found() {
+fn another_analyzer_is_unknown() {
     let mut io = FakeIo::new(Signal::new(1_000, &[]));
     let mut j = job(1_000, Some("en"), json!({}));
     j.analyzer = "scenes".into();
     let err = speech::run(&mut io, &mut Synthetic::default(), &j, opts()).unwrap_err();
-    assert_eq!(err.code, "ANALYZER_NOT_FOUND");
+    // The SDK's contract for an analyzer the code lacks (Task 26).
+    assert_eq!(err.code, "PLUGIN_PROTOCOL");
+    assert_eq!(err.details["reason"], "unknownAnalyzer");
+    assert_eq!(err.details["analyzer"], "scenes");
 }
 
 #[test]

@@ -50,7 +50,14 @@ export type NetworkUnfilteredReason = "filterMissing" | "statusUnreadable";
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PendingFullWhat".
  */
-export type PendingFullWhat = "transactions" | "bytes" | "records";
+export type PendingFullWhat = "transactions" | "bytes" | "records" | "overlays";
+/**
+ * What [`TransientTooLarge`] counts.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TransientTooLargeWhat".
+ */
+export type TransientTooLargeWhat = "ops" | "bytes";
 
 /**
  * Each code's details, by code (an untyped code's are any object).
@@ -590,6 +597,8 @@ export interface ErrorDetails {
   LOUDNESS_TARGET_UNREACHABLE: LoudnessTargetUnreachable;
   LUT_INVALID: LutInvalid;
   MANIFEST_TOO_LARGE: ManifestTooLarge;
+  MASK_CYCLE: MaskCycle;
+  MASK_SOURCE_IN_USE: MaskSourceInUse;
   MATTE_MISSING: MatteMissing;
   MATTE_PRODUCER_UNAVAILABLE: MatteProducerUnavailable;
   MEDIA_BUSY: MediaBusy;
@@ -1121,6 +1130,7 @@ export interface ErrorDetails {
   TRACK_NOT_EMPTY: {
     [k: string]: unknown;
   };
+  TRANSIENT_TOO_LARGE: TransientTooLarge;
   TRANSITION_EXISTS: {
     [k: string]: unknown;
   };
@@ -1548,8 +1558,9 @@ export interface ExportUnmeasuredCaption {
 /**
  * One row of a refusal's `items`: a render frame's refusing skip (`{item, kind, code,
  * details}`, `details` the skip's own, any code's, so any JSON) or a preflight layer verdict
- * (`{code, item?, asset?}` with the verdict's details flattened: `reason`, `kind`, and a
- * transition's `transition` and `transitionKind`).
+ * (`{code, item?, asset?}` with the verdict's details flattened: `reason`, `kind`, a
+ * transition's `transition` and `transitionKind`, and a matte track's layer reported on its
+ * reader, arch D47: the reader's `mask`, the `track`, the `source` layer and `via`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ExportSkipRow".
@@ -1560,9 +1571,26 @@ export interface ExportSkipRow {
   details?: unknown;
   item?: string | null;
   kind?: string | null;
+  mask?: string | null;
   reason?: string | null;
+  source?: string | null;
+  track?: string | null;
   transition?: string | null;
   transitionKind?: string | null;
+  via?: MatteVia[] | null;
+}
+/**
+ * A link of a nested track matte's issue (arch D47, the compositor's `source/mattes.rs`
+ * `note`, outermost first): the `track` read, the `source` layer on it whose own mask (`mask`;
+ * null when the link had none) read the next track.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MatteVia".
+ */
+export interface MatteVia {
+  mask?: string | null;
+  source: string;
+  track: string;
 }
 /**
  * `CHECKPOINT_TOO_LARGE` (fin-jobs): a checkpoint of `bytes` JSON over 256 KiB (`{}` for any
@@ -2477,8 +2505,10 @@ export interface JobTimeout {
  * `items` only. A skip names its `reason`: `notYet` (a pack transition's `transition` and
  * `transitionKind`), `noSource`, `svgUnchecked` (`asset`, `why`, `retryable`, the font
  * `families`, a refused face's `cause` code and `causeReason`); the preview's
- * `rasterWorkerCrashed` names the `layer`, its `cause` and `detail`. A render frame's refusal
- * adds `at`, `frame`, `items`.
+ * `rasterWorkerCrashed` names the `layer`, its `cause` and `detail`. A matte track's layer
+ * reported on the layer it masks (arch D47) names that layer's `mask`, the `track`, the
+ * `source` layer (`sourceDrawn`, a mask of its own as `sourceMask`) and, through nested
+ * tracks, `via`. A render frame's refusal adds `at`, `frame`, `items`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "LayerUnavailable".
@@ -2496,12 +2526,18 @@ export interface LayerUnavailable {
   job?: string | null;
   layer?: string | null;
   lines?: string[] | null;
+  mask?: string | null;
   picked?: ExportTemplatePick | null;
   reason?: string | null;
   refusals?: ReportError[] | null;
   retryable?: boolean | null;
+  source?: string | null;
+  sourceDrawn?: boolean | null;
+  sourceMask?: string | null;
+  track?: string | null;
   transition?: string | null;
   transitionKind?: string | null;
+  via?: MatteVia[] | null;
   warnings?: ReportError[] | null;
   why?: string | null;
 }
@@ -2614,11 +2650,76 @@ export interface ManifestProblem {
   message: string;
 }
 /**
+ * `MASK_CYCLE` (arch D47, #314): on the graph after an op, the tracks of items with track masks
+ * and the tracks those masks read close a loop (`mask.add`, `mask.update`, `item.move`,
+ * `item.restore`, `track.restore`, `timeline.restore`). Nothing changed: drop one of the masks.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MaskCycle".
+ */
+export interface MaskCycle {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code
+   * counts as one a job can end with.
+   */
+  job?: string | null;
+  /**
+   * The op of the transaction that closed the loop (every op error carries it).
+   */
+  opIndex?: number | null;
+  /**
+   * The timeline the tracks are in.
+   */
+  timeline: string;
+  /**
+   * The loop, first track repeated last (`t1 → t2 → t1`).
+   */
+  tracks: string[];
+}
+/**
+ * `MASK_SOURCE_IN_USE` (arch D47, #314): `track.remove` of a track another track's item reads
+ * as a matte; the first such mask is named. Drop it (`fin mask drop`) first.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MaskSourceInUse".
+ */
+export interface MaskSourceInUse {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The item holding the mask.
+   */
+  item: string;
+  /**
+   * A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code
+   * counts as one a job can end with.
+   */
+  job?: string | null;
+  /**
+   * The mask list entry (`mk<n>`).
+   */
+  mask: string;
+  /**
+   * The `track.remove` op of the transaction (every op error carries it).
+   */
+  opIndex?: number | null;
+  /**
+   * The track asked to be removed.
+   */
+  track: string;
+}
+/**
  * `MATTE_MISSING` (6D Decision 2): the `matte` of `item`'s mask (which the compositor names
  * again as `mask`) gives no frame, `reason`: `notAMatte`, `missing`, `noVideo`, `open` (the
  * reader's refusal: its code as `open`, its details, any code's, as `openDetails`), `decode`
  * (the decoder's code and `message`) or `format` (a decoded pixel `format` without luma). A
- * look draws the layer unmasked; an export's render fails (`at`, `frame`, `items`).
+ * look draws the layer unmasked; an export's render fails (`at`, `frame`, `items`). The
+ * preflight names a list entry's matte the project lacks (`notAMatte`) or cannot read
+ * (`missing`). A matte track's layer reported on the layer it masks (arch D47) adds that
+ * layer's `mask`'s `track`, the `source` layer (`sourceDrawn`, its own entry as `sourceMask`)
+ * and `via` (the compositor's note, `source/mattes.rs`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "MatteMissing".
@@ -2646,6 +2747,11 @@ export interface MatteMissing {
    * `fin render --check`'s lines and pick (`commands/render.rs` `checked`).
    */
   refusals?: ReportError[] | null;
+  source?: string | null;
+  sourceDrawn?: boolean | null;
+  sourceMask?: string | null;
+  track?: string | null;
+  via?: MatteVia[] | null;
   warnings?: ReportError[] | null;
 }
 /**
@@ -2796,6 +2902,11 @@ export interface FetchTarget {
  * `fingerprint` and `size`); a worker probe or export check that ran out of memory names its
  * `job` and that end's code as `cause`; the table-memory preflight the bytes `needed` and
  * `allowed`. Relayed as the module docs say (a compositor skip of a quad names its `quad`).
+ * The mask list's (arch D47): `masks` (a layer's list past 16 entries, its `count`) and
+ * `matteTracks` (a frame past 4 track matte composites; the preflight's peak `count`), the
+ * preflight's grouped as a layer verdict (the first's `item`, every entry as `items`, the
+ * report as an export's first refusal); a matte track's layer reported on the layer it masks
+ * names that layer's `mask`, the `track`, the `source` layer and `via`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "MediaLimit".
@@ -2815,9 +2926,12 @@ export interface MediaLimit {
   frame?: number | null;
   height?: number | null;
   inProcessLimit?: boolean | null;
-  items?: SkipOfFrame[] | null;
+  item?: string | null;
+  items?: ExportSkipRow[] | null;
   job?: string | null;
   limit: string;
+  lines?: string[] | null;
+  mask?: string | null;
   max?: number | null;
   maxBytes?: number | null;
   maxPixels?: number | null;
@@ -2825,11 +2939,19 @@ export interface MediaLimit {
   message?: string | null;
   needed?: number | null;
   path?: string | null;
+  picked?: ExportTemplatePick | null;
   quad?: number | null;
   reason?: string | null;
+  refusals?: ReportError[] | null;
   size?: number | null;
+  source?: string | null;
+  sourceDrawn?: boolean | null;
+  sourceMask?: string | null;
   timeline?: string | null;
+  track?: string | null;
   value?: number | null;
+  via?: MatteVia[] | null;
+  warnings?: ReportError[] | null;
   what?: string | null;
   width?: number | null;
 }
@@ -2999,7 +3121,8 @@ export interface PackageUnsafe {
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
  * pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
  * of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
- * dropped behind a sent one held past 4,096 records (#586).
+ * dropped behind a sent one held past 4,096 records (#586), and why a new drag overlay is
+ * refused while 8 are set (`core::transient`; nothing changes): clear one, then set it.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PendingFull".
@@ -3015,9 +3138,9 @@ export interface PendingFull {
   limit: number;
   /**
    * What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied
-   * since the frame of a held queue.
+   * since the frame of a held queue, or drag `overlays` set.
    */
-  what: "transactions" | "bytes" | "records";
+  what: "transactions" | "bytes" | "records" | "overlays";
 }
 /**
  * `PLAN_EXPIRED` (8A Task 9b): `reason` `missing` (gone, used or never made), `expired` (at
@@ -4106,6 +4229,28 @@ export interface TooManySuggestions {
   limit: number;
 }
 /**
+ * `TRANSIENT_TOO_LARGE` (arch D50, #321): a drag's transient overlay (`fin-wasm`
+ * `core::transient`) holds more than 16 ops or 16 KiB of op JSON. It never fits on a retry:
+ * describe the drag with fewer ops. Nothing changed.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TransientTooLarge".
+ */
+export interface TransientTooLarge {
+  /**
+   * What the overlay holds.
+   */
+  have: number;
+  /**
+   * The bound.
+   */
+  limit: number;
+  /**
+   * What is counted: `ops`, or `bytes` of op JSON as passed.
+   */
+  what: "ops" | "bytes";
+}
+/**
  * `TUF_DELEGATION`: delegated `role` breaks the registry's delegation rules, or lists `target`
  * outside its path.
  *
@@ -4574,15 +4719,25 @@ export const CallTooLargeSchema = Schema.Struct({
   method: Schema.String,
 });
 export const callTooLargeMatches: Same<typeof CallTooLargeSchema.Type, CallTooLarge> = true;
+export const MatteViaSchema = Schema.Struct({
+  mask: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  source: Schema.String,
+  track: Schema.String,
+});
+export const matteViaMatches: Same<typeof MatteViaSchema.Type, MatteVia> = true;
 export const ExportSkipRowSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   code: Schema.String,
   details: Schema.optionalKey(Schema.Unknown),
   item: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mask: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  track: Schema.optionalKey(Schema.NullOr(Schema.String)),
   transition: Schema.optionalKey(Schema.NullOr(Schema.String)),
   transitionKind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  via: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(MatteViaSchema)))),
 });
 export const exportSkipRowMatches: Same<typeof ExportSkipRowSchema.Type, ExportSkipRow> = true;
 export const ExportCaptionItemSchema = Schema.Union([Schema.String, ExportSkipRowSchema]);
@@ -5128,12 +5283,18 @@ export const LayerUnavailableSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   layer: Schema.optionalKey(Schema.NullOr(Schema.String)),
   lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  mask: Schema.optionalKey(Schema.NullOr(Schema.String)),
   picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
   retryable: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sourceDrawn: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  sourceMask: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  track: Schema.optionalKey(Schema.NullOr(Schema.String)),
   transition: Schema.optionalKey(Schema.NullOr(Schema.String)),
   transitionKind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  via: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(MatteViaSchema)))),
   warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
   why: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
@@ -5191,6 +5352,25 @@ export const ManifestTooLargeSchema = Schema.Struct({
   problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
 });
 export const manifestTooLargeMatches: Same<typeof ManifestTooLargeSchema.Type, ManifestTooLarge> = true;
+export const MaskCycleSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  timeline: Schema.String,
+  tracks: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const maskCycleMatches: Same<typeof MaskCycleSchema.Type, MaskCycle> = true;
+export const MaskSourceInUseSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mask: Schema.String,
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.String,
+});
+export const maskSourceInUseMatches: Same<typeof MaskSourceInUseSchema.Type, MaskSourceInUse> = true;
 export const MatteMissingSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5210,6 +5390,11 @@ export const MatteMissingSchema = Schema.Struct({
   picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
   reason: Schema.String,
   refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sourceDrawn: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  sourceMask: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  track: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  via: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(MatteViaSchema)))),
   warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
 });
 export const matteMissingMatches: Same<typeof MatteMissingSchema.Type, MatteMissing> = true;
@@ -5309,9 +5494,12 @@ export const MediaLimitSchema = Schema.Struct({
   frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   height: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   inProcessLimit: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
-  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportSkipRowSchema)))),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   limit: Schema.String,
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  mask: Schema.optionalKey(Schema.NullOr(Schema.String)),
   max: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   maxBytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   maxPixels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -5319,11 +5507,19 @@ export const MediaLimitSchema = Schema.Struct({
   message: Schema.optionalKey(Schema.NullOr(Schema.String)),
   needed: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
   quad: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
   size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sourceDrawn: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  sourceMask: Schema.optionalKey(Schema.NullOr(Schema.String)),
   timeline: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  track: Schema.optionalKey(Schema.NullOr(Schema.String)),
   value: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  via: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(MatteViaSchema)))),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
   what: Schema.optionalKey(Schema.NullOr(Schema.String)),
   width: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
@@ -5411,7 +5607,7 @@ export const PackageUnsafeSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const packageUnsafeMatches: Same<typeof PackageUnsafeSchema.Type, PackageUnsafe> = true;
-export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records"]);
+export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records", "overlays"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -5919,6 +6115,14 @@ export const TooManySuggestionsSchema = Schema.Struct({
   limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const tooManySuggestionsMatches: Same<typeof TooManySuggestionsSchema.Type, TooManySuggestions> = true;
+export const TransientTooLargeWhatSchema = Schema.Literals(["ops", "bytes"]);
+export const transientTooLargeWhatMatches: Same<typeof TransientTooLargeWhatSchema.Type, TransientTooLargeWhat> = true;
+export const TransientTooLargeSchema = Schema.Struct({
+  have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  what: TransientTooLargeWhatSchema,
+});
+export const transientTooLargeMatches: Same<typeof TransientTooLargeSchema.Type, TransientTooLarge> = true;
 export const TufDelegationSchema = Schema.Struct({
   role: Schema.String,
   target: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6146,6 +6350,8 @@ export const ERROR_DETAILS_SCHEMA = {
   LOUDNESS_TARGET_UNREACHABLE: LoudnessTargetUnreachableSchema,
   LUT_INVALID: LutInvalidSchema,
   MANIFEST_TOO_LARGE: ManifestTooLargeSchema,
+  MASK_CYCLE: MaskCycleSchema,
+  MASK_SOURCE_IN_USE: MaskSourceInUseSchema,
   MATTE_MISSING: MatteMissingSchema,
   MATTE_PRODUCER_UNAVAILABLE: MatteProducerUnavailableSchema,
   MEDIA_BUSY: MediaBusySchema,
@@ -6215,6 +6421,7 @@ export const ERROR_DETAILS_SCHEMA = {
   THIRD_PARTY_CODE_NOT_ACCEPTED: ThirdPartyCodeNotAcceptedSchema,
   TOO_MANY_PLANS: TooManyPlansSchema,
   TOO_MANY_SUGGESTIONS: TooManySuggestionsSchema,
+  TRANSIENT_TOO_LARGE: TransientTooLargeSchema,
   TUF_DELEGATION: TufDelegationSchema,
   TUF_EXPIRED: TufExpiredSchema,
   TUF_ROLLBACK: TufRollbackSchema,

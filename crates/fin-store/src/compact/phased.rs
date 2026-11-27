@@ -66,7 +66,7 @@ fn cannot_run(store: &mut Store) -> Option<String> {
 /// manifest to remove or orphan packs (their files go under the branch's lease), each one a
 /// step may take now ([`takeable`]). `None`: nothing to do. `main` held: the run does what it
 /// always did (claim sets, the seed supersede); any step also needs `main` (the project's own
-/// files, until U2 stage 3 Task 7), taken by [`start`] only when a step can run.
+/// files: no branch's log), taken by [`start`] only when a step can run.
 fn work_leases(store: &Store, now: Instant, force: bool) -> Option<BTreeSet<String>> {
     let want: BTreeSet<String> = ready(store, now)
         .into_iter()
@@ -111,8 +111,8 @@ fn branch_due(store: &Store, branch: &str, now: Instant, force: bool) -> bool {
     if store.import.scopes.contains_key(branch) {
         return false;
     }
-    // Only a branch this server holds (its packs carry its lease's epoch).
-    if !store.holds(branch) {
+    // Only a branch this server holds (its packs carry its lease's epoch), caught up.
+    if !store.caught_up(branch) {
         return false;
     }
     let pending = store.compact.seen.values().any(|s| s.blocks(branch));
@@ -126,10 +126,10 @@ fn branch_due(store: &Store, branch: &str, now: Instant, force: bool) -> bool {
     !pending && due
 }
 
-/// The manifests of `v` whose branch this server holds.
+/// The manifests of `v` whose branch this server holds, caught up.
 fn held_only(store: &Store, v: Vec<(ManifestName, Manifest)>) -> Vec<(ManifestName, Manifest)> {
     v.into_iter()
-        .filter(|(_, m)| store.holds(&m.branch))
+        .filter(|(_, m)| store.caught_up(&m.branch))
         .collect()
 }
 
@@ -197,10 +197,10 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
     if let Some(want) = &want {
         let steps: Vec<String> = want.iter().cloned().collect();
         let main_step = want.contains(crate::MAIN);
-        super::taken::take(store, &steps, |s| main_step || runs(s, want), gate)?;
+        super::taken::take(store, &steps, |s| main_step || runs(s, want), &gate)?;
         if let Some(why) = cannot_run(store) {
             if store.main_read_only() != Some(ReadOnlyReason::CatchingUp) {
-                let_go(store, gate);
+                let_go(store, &gate);
             }
             return Ok(Err(why));
         }
@@ -209,12 +209,12 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
     let (steps, holds) = match want {
         None => (Steps::Nothing, Vec::new()),
         Some(want) if !runs(store, &want) => {
-            let_go(store, gate);
+            let_go(store, &gate);
             (Steps::Nothing, Vec::new())
         }
         Some(mut want) => match store.export.leases.quick_check(crate::MAIN) {
             Err(e) => {
-                let_go(store, gate);
+                let_go(store, &gate);
                 (Steps::Cannot(e.message), Vec::new())
             }
             Ok(_) => {
@@ -365,7 +365,7 @@ fn run_started<A: StoreAccess>(
     }
     let orphans = with!(access, |s| {
         let mut v = cleanup::orphan_branches(s, now);
-        v.retain(|b| s.holds(b));
+        v.retain(|b| s.caught_up(b));
         v
     });
     for branch in orphans {

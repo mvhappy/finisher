@@ -67,6 +67,9 @@ pub(crate) fn apply(
         with_items: !track.items.is_empty(),
     };
     project.timelines[tl].tracks.insert(index, track);
+    // The track-matte graph after the op (arch D47).
+    let host = project.timelines[tl].id.clone();
+    crate::ops::util::masks::check_graph(project, [host.as_str()])?;
     Ok(vec![inverse.into()])
 }
 

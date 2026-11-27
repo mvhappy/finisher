@@ -9,7 +9,7 @@
 //! `refusal`) with that skip's details plus `at`, `frame` and `items` ([`SkipOfFrame`]).
 //! `TEMPLATE_INVALID` and `MATTE_MISSING` are also layer verdicts an export's preflight groups
 //! (`export/preflight/items.rs`): the first entry's details and every entry as `items`, so their
-//! `items` are [`super::ExportSkipRow`]s, which a frame's skip fits too.
+//! `items` are [`ExportSkipRow`]s, which a frame's skip fits too.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,51 @@ pub struct SkipOfFrame {
     pub kind: String,
     pub code: String,
     pub details: Value,
+}
+
+/// One row of a refusal's `items`: a render frame's refusing skip (`{item, kind, code,
+/// details}`, `details` the skip's own, any code's, so any JSON) or a preflight layer verdict
+/// (`{code, item?, asset?}` with the verdict's details flattened: `reason`, `kind`, a
+/// transition's `transition` and `transitionKind`, and a matte track's layer reported on its
+/// reader, arch D47: the reader's `mask`, the `track`, the `source` layer and `via`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ExportSkipRow {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Vec<MatteVia>>,
+}
+
+/// A link of a nested track matte's issue (arch D47, the compositor's `source/mattes.rs`
+/// `note`, outermost first): the `track` read, the `source` layer on it whose own mask (`mask`;
+/// null when the link had none) read the next track.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MatteVia {
+    pub track: String,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<String>,
 }
 
 /// `SVG_UNSAFE` (6D Decision 13): the pre-pass or the conversion refused the SVG (`reason`, the
@@ -153,7 +198,7 @@ pub struct TemplateInvalid {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub items: Option<Vec<super::ExportSkipRow>>,
+    pub items: Option<Vec<ExportSkipRow>>,
     /// As the export's first preflight refusal: the whole report (`media/render.ts`) and
     /// `fin render --check`'s lines and pick (`commands/render.rs` `checked`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -267,7 +312,11 @@ impl Details for MatteProducerUnavailable {
 /// again as `mask`) gives no frame, `reason`: `notAMatte`, `missing`, `noVideo`, `open` (the
 /// reader's refusal: its code as `open`, its details, any code's, as `openDetails`), `decode`
 /// (the decoder's code and `message`) or `format` (a decoded pixel `format` without luma). A
-/// look draws the layer unmasked; an export's render fails (`at`, `frame`, `items`).
+/// look draws the layer unmasked; an export's render fails (`at`, `frame`, `items`). The
+/// preflight names a list entry's matte the project lacks (`notAMatte`) or cannot read
+/// (`missing`). A matte track's layer reported on the layer it masks (arch D47) adds that
+/// layer's `mask`'s `track`, the `source` layer (`sourceDrawn`, its own entry as `sourceMask`)
+/// and `via` (the compositor's note, `source/mattes.rs`).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MatteMissing {
@@ -276,6 +325,16 @@ pub struct MatteMissing {
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_drawn: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_mask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Vec<MatteVia>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -291,7 +350,7 @@ pub struct MatteMissing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub items: Option<Vec<super::ExportSkipRow>>,
+    pub items: Option<Vec<ExportSkipRow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

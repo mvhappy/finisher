@@ -91,6 +91,9 @@ pub const CODES: &[Entry] = &[
     // A caption item would hold more than `fin_core::captions::MAX_CAPTION_WORDS` (5,000)
     // words (`details.item`, `words`, `max`, `opIndex`; review finding #14).
     Entry::open(F, "CAPTION_TOO_LONG", Validation),
+    // Masks (arch D47, #314): track mattes that read each other; a removal of a matte track.
+    Entry::typed::<MaskCycle>(F, Validation),
+    Entry::typed::<MaskSourceInUse>(F, Validation),
     Entry::open(F, "CONFLICT", Conflict),
     // An agent's undo, redo or copy whose item lost both neighbours (owner decision 2026-11-09,
     // SP4 §4.3): it arrives as `CONFLICT {reason: NEIGHBOURS_GONE}` (nothing changed; read the
@@ -102,6 +105,7 @@ pub const CODES: &[Entry] = &[
     // a job directory, media I/O). Raised before the catalogue knew it; admitted untyped (#323).
     Entry::open(F, "IO_ERROR", Internal),
     Entry::typed::<PendingFull>(F, Unavailable),
+    Entry::typed::<TransientTooLarge>(F, Usage),
     Entry::typed::<RevGap>(F, Conflict),
     // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
     // (exit 6), details `Open`; another class is a listed break (D39).
@@ -116,7 +120,8 @@ pub const CODES: &[Entry] = &[
 /// `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
 /// pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
 /// of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
-/// dropped behind a sent one held past 4,096 records (#586).
+/// dropped behind a sent one held past 4,096 records (#586), and why a new drag overlay is
+/// refused while 8 are set (`core::transient`; nothing changes): clear one, then set it.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PendingFull {
@@ -125,7 +130,7 @@ pub struct PendingFull {
     /// What the queue would hold with the proposal.
     pub have: u64,
     /// What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied
-    /// since the frame of a held queue.
+    /// since the frame of a held queue, or drag `overlays` set.
     pub what: PendingFullWhat,
 }
 
@@ -136,10 +141,37 @@ pub enum PendingFullWhat {
     Transactions,
     Bytes,
     Records,
+    Overlays,
 }
 
 impl Details for PendingFull {
     const CODE: &'static str = "PENDING_FULL";
+}
+
+/// `TRANSIENT_TOO_LARGE` (arch D50, #321): a drag's transient overlay (`fin-wasm`
+/// `core::transient`) holds more than 16 ops or 16 KiB of op JSON. It never fits on a retry:
+/// describe the drag with fewer ops. Nothing changed.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransientTooLarge {
+    /// The bound.
+    pub limit: u64,
+    /// What the overlay holds.
+    pub have: u64,
+    /// What is counted: `ops`, or `bytes` of op JSON as passed.
+    pub what: TransientTooLargeWhat,
+}
+
+/// What [`TransientTooLarge`] counts.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum TransientTooLargeWhat {
+    Ops,
+    Bytes,
+}
+
+impl Details for TransientTooLarge {
+    const CODE: &'static str = "TRANSIENT_TOO_LARGE";
 }
 
 /// `REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,
@@ -156,4 +188,59 @@ pub struct RevGap {
 
 impl Details for RevGap {
     const CODE: &'static str = "REV_GAP";
+}
+
+/// `MASK_CYCLE` (arch D47, #314): on the graph after an op, the tracks of items with track masks
+/// and the tracks those masks read close a loop (`mask.add`, `mask.update`, `item.move`,
+/// `item.restore`, `track.restore`, `timeline.restore`). Nothing changed: drop one of the masks.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaskCycle {
+    /// The loop, first track repeated last (`t1 → t2 → t1`).
+    pub tracks: Vec<String>,
+    /// The timeline the tracks are in.
+    pub timeline: String,
+    /// The op of the transaction that closed the loop (every op error carries it).
+    #[serde(rename = "opIndex", default, skip_serializing_if = "Option::is_none")]
+    pub op_index: Option<u64>,
+    /// A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code
+    /// counts as one a job can end with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+impl Details for MaskCycle {
+    const CODE: &'static str = "MASK_CYCLE";
+}
+
+/// `MASK_SOURCE_IN_USE` (arch D47, #314): `track.remove` of a track another track's item reads
+/// as a matte; the first such mask is named. Drop it (`fin mask drop`) first.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaskSourceInUse {
+    /// The item holding the mask.
+    pub item: String,
+    /// The mask list entry (`mk<n>`).
+    pub mask: String,
+    /// The track asked to be removed.
+    pub track: String,
+    /// The `track.remove` op of the transaction (every op error carries it).
+    #[serde(rename = "opIndex", default, skip_serializing_if = "Option::is_none")]
+    pub op_index: Option<u64>,
+    /// A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code
+    /// counts as one a job can end with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+impl Details for MaskSourceInUse {
+    const CODE: &'static str = "MASK_SOURCE_IN_USE";
 }

@@ -308,6 +308,12 @@ pub struct PcmOutput {
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<PcmResult>,
+    /// The entry's length in frames at the feed's rate, on a ready answer, a cache hit's too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<u64>,
+    /// The entry's chunk count (`chunk-NNNNNN.f32`), on a ready answer, a cache hit's too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunks: Option<u32>,
 }
 
 /// The job's result for the asset (`fin-media`'s `PcmResult`): `frames` at the feed's rate.
@@ -364,3 +370,7 @@ pub struct WaveResult {
     pub bytes: u64,
     pub from: String,
 }
+
+#[cfg(test)]
+#[path = "media_out_tests.rs"]
+mod tests;

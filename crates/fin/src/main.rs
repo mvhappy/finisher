@@ -440,6 +440,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Effect(EffectCmd::Ls(a))) => {
             commands::inspect::effects(backend()?.as_ref(), g, &a)
         }
+        Some(Cmd::Mask(MaskCmd::Ls(a))) => commands::inspect::masks(backend()?.as_ref(), g, &a),
         Some(Cmd::Asset(AssetCmd::Reprobe(a))) => {
             commands::asset::reprobe(backend()?.as_ref(), g, &a)
         }

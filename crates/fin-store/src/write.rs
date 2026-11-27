@@ -34,6 +34,7 @@ use crate::db::{self, SNAPSHOT_EVERY};
 use crate::{Head, ReadOnlyReason, Store, StoreError, branch_not_found, refresh};
 
 mod leases;
+pub(crate) mod phase;
 mod refuse;
 pub(crate) use leases::refusal as lease_refusal;
 pub(crate) use refuse::writable;
@@ -322,8 +323,9 @@ impl Store {
         } else {
             self.resolve_targets(targets)
         };
-        // Every lease this write acquires, in any round: all let go if it is refused.
-        let (gate, mut taken) = (self.ctl.gate(), Vec::new());
+        // Every lease this write acquires, in any round (and in its folder phase,
+        // [`phase`]): all let go if it is refused.
+        let (gate, mut taken) = self.take_prepared(dry_run);
         let out = self.write_rounds(first_tx_id, dry_run, want, &mut taken, &mut f);
         if let Err(e) = &out
             && leases::lets_go(e)
@@ -391,13 +393,13 @@ impl Store {
             let answer = self.acquire_set(want, taken)?;
             set_refusal = answer.set_refusal.clone();
             // A refused set is refused at its branch (precedence), whatever the gate says.
-            let gate = self.gate_read_only().filter(|_| set_refusal.is_none());
-            if let Some(reason) = gate {
-                let e = crate::import::read_only_error(&self.project_id, reason);
+            let gate = self.gate_refusal(want).filter(|_| set_refusal.is_none());
+            if let Some(e) = gate {
                 if !self.branch_reasons_possible() {
-                    return Err(e);
+                    return Err(e.into());
                 }
-                held_back = Some(reason);
+                held_back = Some(e.clone());
+                let e = e.into();
                 // A subtree reason and `REMOTE_OWNER` outrank the lease's (spec 4 §4.9.3),
                 // and which branch this write changes is known only inside `f`: it runs
                 // rolled back.
@@ -486,8 +488,15 @@ impl Store {
             if !dry_run {
                 // A real write without leases had its refusal held back: `f` met it and may
                 // have caught it, but the write is refused all the same, never a silent plan.
-                let reason = held_back.unwrap_or(ReadOnlyReason::LeaseLost);
-                return Err(crate::import::read_only_error(&self.project_id, reason));
+                // Unreachable: a real write runs unleased only with its refusal held back.
+                debug_assert!(
+                    held_back.is_some(),
+                    "an unleased real write without a refusal"
+                );
+                let reason = ReadOnlyReason::LeaseLost;
+                let e = held_back
+                    .unwrap_or_else(|| crate::import::read_only_core(&self.project_id, reason));
+                return Err(e.into());
             }
             self.write_outcome = Some(WriteOutcome::Planned);
             return Ok(Round::Done(Some(out)));

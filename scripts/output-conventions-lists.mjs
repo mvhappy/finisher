@@ -50,6 +50,8 @@ export const STORED_DEFS = new Map([
   ["Conflict", "a merge conflict as control.db stores it in a review's subject (review.subject.conflicts[])"],
   ["FramePlan", "fin-core's frame plan, the renderer's model (eval.frame's plan)"],
   ["LogPos", "a record link's `{seq, hash}` as stored, format 4 (log atHead, sourceAt)"],
+  ["MaskSource", "a mask list entry's kind-tagged source as the model stores it (mask.update's source, mask.ls's masks[].source)"],
+  ["MaskSpec", "a mask list entry without its id, as mask.add stores it (mask.add's spec)"],
   ["ModelInfo", "a model manager row as fin-plugin-api's model store gives it (models.list|fetch's models[])"],
   ["Op", "an op as stored (log tx.ops[], presence drag ops[])"],
   ["ParamValue", "a parameter value, untagged by design (value, params, overrides, set)"],

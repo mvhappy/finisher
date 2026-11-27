@@ -95,6 +95,17 @@ impl Group {
             frame: nested,
         }
     }
+
+    /// A track matte's composite (arch D47): an accumulation of the current one's frame and
+    /// size, opened and closed as a group is.
+    #[cfg(not(target_os = "wasi"))]
+    pub(crate) fn matte(frame: Resolution, out: Size) -> Group {
+        Group {
+            size: out,
+            display: out,
+            frame,
+        }
+    }
 }
 
 /// Bytes a group accumulation costs a texel, in both compositors: a GPU `rgba16float`

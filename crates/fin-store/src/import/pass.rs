@@ -10,7 +10,7 @@
 //! name its `branch` record (`branchRecord`, Decision 33); every other segment is classified
 //! after the worklist ([`super::aside::leftovers`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[cfg(any(test, feature = "test-hooks"))]
 use fin_core::CoreError;
@@ -34,9 +34,16 @@ pub(super) struct PassOut {
     pub(super) rewound: Vec<Rewind>,
     /// Every folder segment by branch directory (the leftovers are classified from it).
     pub(super) dirs: HashMap<String, Vec<SegRef>>,
+    /// The branches whose own iterations changed the database (D2's inline pass judges each
+    /// branch by its own, `super::filtered`).
+    pub(super) changed_in: HashSet<String>,
+    /// Database changes made outside every branch's iteration (restored states, unstaged
+    /// first records).
+    pub(super) changed_outside: bool,
 }
 
-/// Resolves and applies every branch the DB knows, inside the pass's transaction.
+/// Resolves and applies every branch the DB knows, inside the pass's transaction; with
+/// `only` (D2's inline pass, `super::filtered`), only those branches.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_branches(
     txn: &Transaction,
@@ -48,6 +55,7 @@ pub(super) fn resolve_branches(
     held_by_branch: &std::collections::BTreeMap<String, u64>,
     tops: &LeaseTops,
     kind: StorageKind,
+    only: Option<&BTreeSet<String>>,
 ) -> Result<PassOut, StoreError> {
     let mut cache = HashMap::new();
     let mut new_heads: Vec<(String, Option<Head>)> = vec![];
@@ -56,6 +64,7 @@ pub(super) fn resolve_branches(
     let mut out_rewound = vec![];
     // A branch the index holds without any state (a database from before restored fork
     // states, 008c6ba) gets it back first; the worklist below then resolves it.
+    let start = txn.total_changes();
     super::branches::restore_stateless(ctx)?;
     let mut born_now: HashSet<String> = std::mem::take(&mut ctx.born).into_iter().collect();
     let ix = index::load(txn)?;
@@ -81,8 +90,22 @@ pub(super) fn resolve_branches(
         v.sort_by(|a, b| fin_core::branch::order_key(a).cmp(&fin_core::branch::order_key(b)));
     }
     let mut seen = HashSet::new();
+    // Which iteration changed the database: each one's changes go to its branch.
+    let (mut within, mut changed_in) = (0u64, HashSet::new());
+    let mut current: Option<(String, u64, bool)> = None;
+    let mut close = |cur: Option<(String, u64, bool)>, ctx: &Ctx, within: &mut u64| {
+        if let Some((b, at, was)) = cur {
+            let moved = txn.total_changes() - at;
+            *within += moved;
+            if moved > 0 || (ctx.changed && !was) {
+                changed_in.insert(b);
+            }
+        }
+    };
     while let Some(branch) = work.pop_front() {
-        if seen.contains(&branch) {
+        close(current.take(), ctx, &mut within);
+        current = Some((branch.clone(), txn.total_changes(), ctx.changed));
+        if seen.contains(&branch) || only.is_some_and(|o| !o.contains(&branch)) {
             continue;
         }
         if let Some(cands) = firsts.get(&branch) {
@@ -185,6 +208,7 @@ pub(super) fn resolve_branches(
         follow_kids(txn, &branch, &kids, &firsts, &mut seen, &mut work)?;
         cache.insert(branch, (key, out.verdict));
     }
+    close(current.take(), ctx, &mut within);
     // A staged branch whose first record did not apply waits as a leftover.
     for gone in first::unstage(ctx)? {
         new_heads.push((gone, None));
@@ -196,6 +220,8 @@ pub(super) fn resolve_branches(
         applied,
         rewound: out_rewound,
         dirs: std::mem::take(by_branch),
+        changed_in,
+        changed_outside: txn.total_changes() - start != within,
     })
 }
 

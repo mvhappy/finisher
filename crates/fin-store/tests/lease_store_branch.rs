@@ -982,7 +982,9 @@ mod review_fixes {
             }
         }
         assert!(a.acquire_for_test(&p));
-        assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
+        // The block is `phone`'s own (U2 stage 3 Task 7): `main` is not held up by it.
+        assert_eq!(a.read_only_for(&p), Some(ReadOnlyReason::CatchingUp));
+        assert_eq!(a.read_only_for(MAIN), None);
     }
 
     #[test]
@@ -1158,39 +1160,26 @@ mod review_fixes {
     #[test]
     fn a_refused_write_keeps_a_block_its_pass_lifted_open() {
         let e = env();
-        let ids = released_branches(&e, &["side", "other", "third", "gap"]);
-        let (side, other, third, gap) = (&ids[0], &ids[1], &ids[2], &ids[3]);
-        // B writes `gap` twice and holds `other`; `gap`'s first segment is not visible to A.
+        let ids = released_branches(&e, &["side", "other", "third"]);
+        let (side, other, third) = (&ids[0], &ids[1], &ids[2]);
+        // B writes `side` and lets it go, then holds `other`.
         let mut b = e.open("b");
-        let before = sorted_files(&e, gap);
-        on(&e, &mut b, "g1", gap, vec![asset("/m/g1.mov")]);
+        on(&e, &mut b, "g1", side, vec![asset("/m/g1.mov")]);
         e.flush(&mut b);
-        let first = sorted_files(&e, gap);
-        on(&e, &mut b, "g2", gap, vec![asset("/m/g2.mov")]);
-        e.flush(&mut b);
+        b.close().unwrap();
+        let mut b = e.open("b");
         assert!(b.acquire_for_test(other));
-        let away = e.root.join("not-visible-yet");
-        let moved = hide_new(&e, gap, &before, &away);
-        arrive(
-            &moved
-                .iter()
-                .filter(|f| !first.contains(f))
-                .cloned()
-                .collect::<Vec<_>>(),
-            &away,
-        );
-        let moved: Vec<PathBuf> = moved.into_iter().filter(|f| first.contains(f)).collect();
-        // A takes `side`: its pass waits for `gap`'s missing predecessor (blocked).
+        // A takes `side`: blocked for the directory cache (B's record).
         let mut a = e.open("a");
         let err = try_once(&mut a, "a1", side, vec![asset("/m/a.mov")]).unwrap_err();
         assert_eq!(reason(&err), "CATCHING_UP", "{err:?}");
         assert!(held(&a, side).is_some());
-        // The segment arrives. A write takes `third` (its pass is clean: the block lifts),
-        // then finds `other` (held by B) and is refused.
-        arrive(&moved, &away);
-        let rounds = [vec![third.clone(), other.clone()]];
+        // The wait is over. A write to `side` and `third` lifts `side`'s block in its pass
+        // (U2 stage 3 Task 7: the set's own), then finds `other` (held by B) and is refused.
+        e.advance(11);
+        let rounds = [vec![side.clone(), third.clone(), other.clone()]];
         let err = a
-            .write_set_for_test("w", &[third], &rounds)
+            .write_set_for_test("w", &[side, third], &rounds)
             .map_err(CoreError::from)
             .unwrap_err();
         assert_eq!(reason(&err), "LEASE_HELD", "{err:?}");

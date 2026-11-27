@@ -109,6 +109,39 @@ resolved! {
         pub item: String,
     }
 
+    /// `mask.add` (arch D47): `id` the entry's (`$mk` until applied), `spec` its
+    /// `fin_core` `MaskSpec`.
+    MaskAdd {
+        pub item: String,
+        pub id: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
+        pub index: Option<u32>,
+        #[schemars(extend("x-stored" = true))]
+        pub spec: fin_core::MaskSpec,
+    }
+
+    /// `mask.update`: entry `id`; `source` is `fin_core`'s `MaskSource`.
+    MaskUpdate {
+        pub item: String,
+        pub id: String,
+        #[schemars(extend("x-stored" = true))]
+        pub source: fin_core::MaskSource,
+    }
+
+    /// `mask.move`: entry `id`.
+    MaskMove {
+        pub item: String,
+        pub id: String,
+        pub index: u32,
+    }
+
+    /// `mask.drop`: entry `id`.
+    MaskDrop {
+        pub item: String,
+        pub id: String,
+    }
+
     /// `caption.import`: the caption items made (`blocks` of them, overwriting), the words
     /// read and an SRT's warnings, or the transcript they came from.
     CaptionImport {

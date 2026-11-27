@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use fin_core::eval::{EffectPlan, FramePlan, GraphicPlan, Layer, PlanValue};
+use fin_core::eval::{EffectPlan, FramePlan, GraphicPlan, Layer, MaskSourcePlan, PlanValue};
 use fin_core::{Asset, AssetKind, AssetRoot, CoreError, Project};
 use fin_media::jobs::{
     CacheEntry, FontFileRef, InputIdentity, InputKind, InputName, InputSource, JobInput, JobInputs,
@@ -62,19 +62,27 @@ fn layer_assets(l: &Layer, out: &mut BTreeSet<String>) {
     if let Some(m) = &l.mask {
         out.insert(m.matte.clone());
     }
+    // A mask list entry's matte, and a nested instance's track mattes (arch D47).
+    for m in &l.masks {
+        if let MaskSourcePlan::Matte { matte, .. } = &m.source {
+            out.insert(matte.clone());
+        }
+    }
     l.children
         .iter()
         .flatten()
+        .chain(l.nested.iter().flat_map(|n| n.mattes.values().flatten()))
         .for_each(|c| layer_assets(c, out));
 }
 
 /// The ids of every asset `plans` reference: sources, graphic templates, asset-valued effect
-/// parameters and slots, masks' mattes, through nested layers.
+/// parameters and slots, masks' mattes (the mask list's too), and the layers of the track
+/// mattes each timeline instance plans (hidden tracks' included), through nested layers.
 pub fn referenced_assets(plans: &[FramePlan]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     plans
         .iter()
-        .flat_map(|p| &p.layers)
+        .flat_map(|p| p.layers.iter().chain(p.mattes.values().flatten()))
         .for_each(|l| layer_assets(l, &mut out));
     out
 }

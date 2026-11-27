@@ -110,17 +110,45 @@ impl Store {
     /// Each refusal is answered at its branch, after the subtree and `REMOTE_OWNER`
     /// (precedence), for a set as for one branch. Several branches (all or nothing): any
     /// refusal refuses the write; a branch held elsewhere is `LEASE_HELD` listing every branch
-    /// held elsewhere (`details.branches`), one that cannot be reached `LEASE_LOST`. An
-    /// acquisition whose ordering-rule block needs no wait runs the import pass that lifts it
-    /// (`Store::acquire_lifting`; until Task 7's filtered pass), unless the set was refused.
+    /// held elsewhere (`details.branches`), one that cannot be reached `LEASE_LOST`. The set's
+    /// ordering-rule blocks whose wait is over are lifted by one inline pass
+    /// (`Store::acquire_lifting`, D2), unless the set was refused.
     pub(super) fn acquire_set(
         &mut self,
         want: &BTreeSet<String>,
         taken: &mut Vec<String>,
     ) -> Result<SetAnswer, StoreError> {
         let all = want.len() > 1;
-        let want: Vec<String> = want.iter().cloned().collect();
-        let attempts = self.acquire_lifting(&want, all)?;
+        // What the write's folder phase met (`super::phase`), first round only: answered
+        // again without another attempt under the store, while still not held.
+        let mut met = std::mem::take(&mut self.writes.refused);
+        // A branch the phase fenced and that is not held now was lost after the write's fence:
+        // `LEASE_LOST`, as a loss at the commit's check is (never acquired again).
+        for b in std::mem::take(&mut self.writes.fenced) {
+            if want.contains(&b) && !self.holds(&b) {
+                let state = match self.lease_state_of(&b) {
+                    s @ LeaseState::Lost { .. } => s,
+                    _ => LeaseState::lost(
+                        crate::lease::LostKind::Evidence,
+                        "the lease was lost after this write's fence",
+                    ),
+                };
+                met.insert(b, state);
+            }
+        }
+        let (asked, want): (Vec<String>, Vec<String>) = want
+            .iter()
+            .cloned()
+            .partition(|b| met.contains_key(b) && !self.holds(b));
+        let phased = std::mem::take(&mut self.writes.phased);
+        let mut attempts = self.acquire_lifting_after(&want, all, !asked.is_empty(), phased)?;
+        attempts.extend(asked.into_iter().map(|b| {
+            let state = met[&b].clone();
+            (b, Err(state))
+        }));
+        attempts.sort_by(|a, b| {
+            fin_core::branch::order_key(&a.0).cmp(&fin_core::branch::order_key(&b.0))
+        });
         taken.extend(
             attempts
                 .iter()
@@ -152,15 +180,16 @@ impl Store {
     }
 
     /// Lets go of the leases a refused write acquired (`taken`), as they were before it: each
-    /// still held is released, and the ordering rule's block is as at the write's start
+    /// still held is released, and its ordering-rule block is as at the write's start
     /// (`gate`): what those acquisitions armed goes with them. A wait one of them armed is
-    /// kept for that branch's next acquisition (`LeaseCtl::waits`, D2); a block a clean pass
-    /// of this write lifted stays lifted.
+    /// kept for that branch's next acquisition (`LeaseCtl::waits`, D2); the other branches'
+    /// blocks are their own (a block a clean pass of this write lifted stays lifted).
     pub(super) fn release_taken(&mut self, taken: &[String], gate: Gate) {
         self.release_taken_by(taken, "released: the write that took it was refused", false);
-        if self.ctl.gate() != Gate::Open {
-            self.ctl.set_gate(gate);
-        }
+        // Every lease of `taken` is let go above (none kept busy), so `restore_gates` opens each
+        // one's entry (its `holds` filter only matters for a compaction run, which keeps some):
+        // no entry stays for a branch not held (review round 2, L1), by construction.
+        self.restore_gates(taken, &gate);
     }
 
     /// The error of a write that ran out of rounds: the branches its last round still needed

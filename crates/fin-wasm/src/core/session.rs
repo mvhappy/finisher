@@ -6,7 +6,8 @@
 //!   every id), so the session's project is the server's state at that rev, byte for byte. The
 //!   client's own edits are pending transactions over it ([`crate::core::pending`], #321, arch
 //!   D50): frames and audio show both, [`state_hash`] of [`Session::project`] the committed state
-//!   only, and an own record replaces its prediction.
+//!   only, and an own record replaces its prediction. A drag's transient overlays are drawn over
+//!   them by frames and audio only ([`crate::core::transient`], [`Session::drawn`]).
 //! - **Revisions in order.** An item applies only at `rev + 1`; anything else is
 //!   `REV_GAP {have, got}` and changes nothing, and the client re-snapshots.
 //! - **Revisions a JS number holds.** Every rev the session takes or reaches is at most
@@ -41,6 +42,7 @@ use serde_json::{Value, json};
 
 use crate::core::pending::{Event, Pending, Proposed, Row, SendForm, SentPrediction};
 use crate::core::tolerant;
+use crate::core::transient::Transient;
 
 /// What the client read the branch at (`snapshot.get`'s `generation`): the database's
 /// incarnation and the branch's rewind count, passed back to `ops.subscribe`.
@@ -61,11 +63,13 @@ pub struct TimelineInfo {
 
 /// A branch's project at a revision, with the text measurer captions are laid out with.
 pub struct Session {
-    project: Project,
+    pub(super) project: Project,
     rev: u64,
     generation: Option<Generation>,
-    measurer: Option<Box<dyn TextMeasurer>>,
-    pending: Pending,
+    pub(super) measurer: Option<Box<dyn TextMeasurer>>,
+    pub(super) pending: Pending,
+    /// The drag overlays ([`crate::core::transient`]): redrawn whenever the queue's state changes.
+    pub(super) transient: Transient,
     partial: Option<PartialMark>,
     /// The served snapshot's `schemaVersion`: the server's own (it serves its head at its
     /// version, `served_project`), kept for [`Session::writable`] (#720).
@@ -163,6 +167,7 @@ impl Session {
             generation,
             measurer: None,
             pending: Pending::default(),
+            transient: Transient::default(),
             partial,
             server_schema: version,
             refused: None,
@@ -233,8 +238,10 @@ impl Session {
         let before = std::mem::replace(&mut self.project, applied.project);
         self.rev = c.rev;
         let m = self.measurer.as_deref();
+        let from = self.pending.events.len();
         self.pending
             .committed(c, &applied.inverse, &before, &self.project, self.rev, m);
+        self.redraw_after_record(from);
         self.rev
     }
 
@@ -287,13 +294,17 @@ impl Session {
     pub fn propose(&mut self, tx_json: &str) -> Result<Proposed, CoreError> {
         self.writable()?;
         let m = self.measurer.as_deref();
-        self.pending.propose(tx_json, &self.project, self.rev, m)
+        let out = self.pending.propose(tx_json, &self.project, self.rev, m)?;
+        self.redraw();
+        Ok(out)
     }
 
     /// Removes a queued tx (undone before it was sent) and recomputes the ones after it.
     pub fn withdraw(&mut self, tx_id: &str) -> Result<(), CoreError> {
         let m = self.measurer.as_deref();
-        self.pending.withdraw(tx_id, &self.project, self.rev, m)
+        self.pending.withdraw(tx_id, &self.project, self.rev, m)?;
+        self.redraw();
+        Ok(())
     }
 
     /// The author the server stamps on this session's writes (the embedder's, from
@@ -350,8 +361,11 @@ impl Session {
         let m = self.measurer.as_deref();
         let g = self.generation.as_ref();
         let floor = self.send_floor(SCHEMA_VERSION);
-        self.pending
-            .mark_sent(tx_id, &self.project, self.rev, g, floor, m)
+        let form = self
+            .pending
+            .mark_sent(tx_id, &self.project, self.rev, g, floor, m)?;
+        self.redraw();
+        Ok(form)
     }
 
     /// The floor to send beside a tx at `version` (`minSchemaVersion`, #720, owner ruling option
@@ -378,6 +392,7 @@ impl Session {
         let m = self.measurer.as_deref();
         self.pending
             .reject(tx_id, error, &self.project, self.rev, m)?;
+        self.redraw();
         self.refused = self.refused.or(refused);
         Ok(())
     }
@@ -421,8 +436,8 @@ impl Session {
         self.pending.take_events()
     }
 
-    /// The state frames show: the committed one with the drawn pending txs applied (the
-    /// committed one itself while none is drawn).
+    /// The queue's state: the committed one with the drawn pending txs applied (the committed
+    /// one itself while none is drawn). Frames show [`Session::drawn`], overlays included.
     pub fn speculative(&self) -> &Project {
         self.pending.speculative().unwrap_or(&self.project)
     }
@@ -433,16 +448,16 @@ impl Session {
     }
 
     /// The frame plan of `timeline` at `t` (`eval_frame` with the session's measurer), pending
-    /// txs included.
+    /// txs and overlays included.
     pub fn frame(&self, timeline: &str, t: Rational) -> Result<FramePlan, CoreError> {
-        eval_frame(self.speculative(), timeline, t, self.measurer.as_deref())
+        eval_frame(self.drawn(), timeline, t, self.measurer.as_deref())
     }
 
     /// What the player reads of `timeline` (6F Task 16): its rate, its end (the latest item
-    /// end, as `fin view` gives it) and its resolution, pending txs included.
+    /// end, as `fin view` gives it) and its resolution, pending txs and overlays included.
     pub fn timeline(&self, timeline: &str) -> Result<TimelineInfo, CoreError> {
         let tl = self
-            .speculative()
+            .drawn()
             .timelines
             .iter()
             .find(|t| t.id == timeline)
@@ -458,14 +473,15 @@ impl Session {
         })
     }
 
-    /// The audio plan of `timeline` over `[from, to)` (`eval_audio`), pending txs included.
+    /// The audio plan of `timeline` over `[from, to)` (`eval_audio`), pending txs and overlays
+    /// included.
     pub fn audio(
         &self,
         timeline: &str,
         from: Rational,
         to: Rational,
     ) -> Result<AudioPlan, CoreError> {
-        eval_audio(self.speculative(), timeline, from, to)
+        eval_audio(self.drawn(), timeline, from, to)
     }
 
     /// The measurer captions are laid out with from now on; `None` leaves them unmeasured
@@ -475,6 +491,7 @@ impl Session {
         self.measurer = m;
         let m = self.measurer.as_deref();
         self.pending.remeasure(&self.project, self.rev, m);
+        self.redraw();
     }
 
     /// Captions are measured from now on by `fin_text::Measurer` over `fonts` (the pinned files
