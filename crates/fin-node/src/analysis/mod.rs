@@ -14,10 +14,13 @@
 //! - `transcriptPage(ref, cursor, maxBytes, expect?)`, `transcriptMarks(ref, set, fromMs, toMs,
 //!   maxMarks)`, `listing(fingerprints, projectId?)`: the read side (8C Task 17, `read.rs`),
 //!   untouched; the caller finds the entry by reach first.
+//! - `analyzeResultCheck(resultJson)`: an `analyze` job's answer decoded and checked
+//!   (`analyze_result.rs`, 8C Task 15).
 //! - `close()` runs after every call before it and drops the index, so a stopped server holds
 //!   no file in the cache; every later call rejects with `CACHE_IO {reason: io}`.
 
 mod adopt;
+mod analyze_result;
 mod commit;
 mod index;
 mod read;
@@ -136,6 +139,14 @@ pub fn analysis_artifact_ref(recipe_json: String, kind: String) -> Result<String
     recipe.check().map_err(reject)?;
     let kind = kind_arg(&kind).map_err(reject)?;
     Ok(recipe.artifact_ref(kind).to_string())
+}
+
+/// An `analyze` job's answer as the host takes it (`analyze_result.rs`): the decoded
+/// `AnalyzeResult` as JSON, or `PLUGIN_OUTPUT_INVALID {reason: schema, rule}`.
+#[napi(catch_unwind)]
+pub fn analyze_result_check(result_json: String) -> Result<String> {
+    let r = analyze_result::check_analyze_result(&result_json).map_err(reject)?;
+    serde_json::to_string(&r).map_err(|e| reject(CoreError::new("INTERNAL", e.to_string())))
 }
 
 /// Opens the analysis cache of `serverData` (`cache/analysis/`, created) with a cap of

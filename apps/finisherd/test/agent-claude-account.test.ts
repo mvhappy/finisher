@@ -953,13 +953,17 @@ describe("the CLI's own home", () => {
 
   withFake("finisherd_never_opens_credential_files: a scripted session with a permission prompt, an interrupt, a resume and the end", async () => {
     const turn = { expect: "user", ask: { tool: "Read", input: { file_path: "notes.txt" } }, onAllow: [], cumulativeUsage: { inputTokens: 1, outputTokens: 1 } };
-    const { bin } = installFake("cli", { account: LABEL_A, script: { steps: [turn, { expect: "user", sleep: 60_000 }] } });
+    // A real `get_sandbox_dialog` answer (#296): the session's own sandbox check runs, and reads nothing under the home.
+    const restrictions = { fs_allow_write: [], unix_sockets: [], allow_all_unix_sockets: false, network_allowed_domains: [] };
+    const sandboxDialog = { enabled: true, mode: "regular", unsandboxed_fallback: false, excluded_commands: ["docker"], policy_origins: [], restrictions };
+    const { bin } = installFake("cli", { account: LABEL_A, script: { sandboxDialog, steps: [turn, { expect: "user", sleep: 60_000 }] } });
     const serverData = join(tmp, "server-data");
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
     // Manual mode: the Read is a permission prompt the runtime decides (7D Task 20 kept it so).
     writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: bin, autoMode: false } } }));
     const previous = setSandboxStatusSource(NOT_READY);
     const server = new AgentServer(serverData);
+    let firstTurn = "";
     try {
       await server.start();
       const local = await server.local();
@@ -980,6 +984,7 @@ describe("the CLI's own home", () => {
       // `cliHome` rule resolving the tool's target (`lstat`/`realpath` only).
       const id = ok<{ sessionInfo: { id: string } }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "read the notes" })).sessionInfo.id;
       await until(id, "idle");
+      firstTurn = JSON.stringify(server.core.store.nodes(id, 1, 100));
       expect(server.core.store.nodes(id, 1, 100).some((n) => n.kind === "approval")).toBe(true);
       // A second turn interrupted mid-way, then resumed (`--resume=`), then the end.
       ok(await local.call("agent.session.prompt", { sessionId: id, text: "more" }));
@@ -997,6 +1002,8 @@ describe("the CLI's own home", () => {
       setSandboxStatusSource(previous);
     }
     expect(spy.touched.some((t) => t.path.startsWith(join(serverData, "agents")))).toBe(true);
+    // The check ran: the session's notice names what the user's settings loosened.
+    expect(firstTurn).toContain("sandbox.excludedCommands");
     expectUntouched();
   });
 

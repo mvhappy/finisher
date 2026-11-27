@@ -409,7 +409,7 @@ describe("Claude Code launch plan", () => {
     // The sandbox keys are typed to the one value each may have (AM-18): never an escape.
     const keys = sandboxKeys("linux", "/fin/server.sock")!;
     expect(() => checkSettings({ ...good, sandbox: keys })).not.toThrow();
-    for (const bad of [{ ...keys, allowUnsandboxedCommands: true }, { ...keys, autoAllowBashIfSandboxed: true }, { ...keys, failIfUnavailable: true }, { ...keys, excludedCommands: ["curl"] }, { ...keys, enabled: false }]) {
+    for (const bad of [{ ...keys, allowUnsandboxedCommands: true }, { ...keys, autoAllowBashIfSandboxed: true }, { ...keys, failIfUnavailable: true }, { ...keys, excludedCommands: ["curl"] }, { ...keys, enabled: false }, { ...keys, network: { allowAllUnixSockets: true } }, { ...keys, network: { allowLocalBinding: true } }]) {
       expect(caught(() => checkSettings({ ...good, sandbox: bad })).code).toBe("INTERNAL");
     }
     const bad = { ...good, permissions: { ...(good.permissions as object), blockWritesOutsideWorkingDirectories: "yes" } };
@@ -631,11 +631,16 @@ describe("Claude Code's own Bash sandbox (AM-18, owner Q-B and Q-W)", () => {
   });
 
   test("bash_sandbox_allows_fin_server", () => {
-    // Only the reach `fin` needs: all Unix sockets on Linux (2.1.322: per-path is macOS only),
-    // the socket by name on macOS, loopback for the agent listener (TODO(7D Task 18)).
-    expect(sandboxKeys("linux", "/srv/run/fin.sock")?.network).toEqual({ allowAllUnixSockets: true });
-    expect(sandboxKeys("darwin", "/Users/x/run/fin.sock")?.network).toEqual({ allowUnixSockets: ["/Users/x/run/fin.sock"] });
-    expect(sandboxKeys("linux", "tcp:127.0.0.1:4711")?.network).toEqual({ allowedDomains: ["127.0.0.1"] });
+    // Only the reach `fin` needs (#296, owner Q2): the agent listener's one host:port (through
+    // the sandbox's proxy), the socket by name on macOS, and never every Unix socket on Linux.
+    // Local binding pinned off (review B3).
+    expect(sandboxKeys("linux", "tcp:127.0.0.1:4711")?.network).toEqual({ allowLocalBinding: false, allowedDomains: ["127.0.0.1:4711"] });
+    expect(sandboxKeys("darwin", "tcp:127.0.0.1:4711")?.network).toEqual({ allowLocalBinding: false, allowedDomains: ["127.0.0.1:4711"] });
+    expect(sandboxKeys("darwin", "/Users/x/run/fin.sock")?.network).toEqual({ allowLocalBinding: false, allowUnixSockets: ["/Users/x/run/fin.sock"] });
+    expect(sandboxKeys("linux", "/srv/run/fin.sock")?.network).toEqual({ allowLocalBinding: false });
+    for (const os of ["linux", "darwin"] as const) {
+      for (const server of ["tcp:127.0.0.1:4711", "/x.sock"]) expect(JSON.stringify(sandboxKeys(os, server))).not.toMatch(/allowAllUnixSockets|"allowLocalBinding":true/);
+    }
   });
 
   test("bash_sandbox_escape_disabled", () => {
@@ -658,6 +663,14 @@ describe("Claude Code's own Bash sandbox (AM-18, owner Q-B and Q-W)", () => {
     expect(instanceSandbox({ setting: true, os: "linux", underProfile: false }).state).toBe("unavailable");
   });
 
+  test("bash_sandbox_proof_verdicts_name_what_happened (#296)", () => {
+    const of = (proof: "refused" | "unreached") => instanceSandbox({ setting: true, os: "darwin", underProfile: false, probe: { ...AVAILABLE, proof }, finServer: "/x.sock" });
+    // macOS: a failed apply refuses Bash (it never runs unconfined); confined but `fin` cut off.
+    expect([of("refused").state, of("refused").reason, unconfinedBash(of("refused"))]).toEqual(["unavailable", "bashRefused", false]);
+    expect([of("unreached").state, of("unreached").reason, unconfinedBash(of("unreached"))]).toEqual(["unavailable", "finUnreachable", false]);
+    expect(instanceSandbox({ setting: true, os: "linux", underProfile: false, probe: { ...AVAILABLE, proof: "pass" }, finServer: "tcp:127.0.0.1:9" }).state).toBe("on");
+  });
+
   test("bash_sandbox_silent_fallback_detected", () => {
     // The proof's outside write went through: the sandbox fell back to running unsandboxed.
     const sb = instanceSandbox({ setting: true, os: "linux", underProfile: false, probe: { ...AVAILABLE, proof: "fail" }, finServer: "/x.sock" });
@@ -671,7 +684,7 @@ describe("Claude Code's own Bash sandbox (AM-18, owner Q-B and Q-W)", () => {
     const probe = parseSandboxStatus(`${line}\n`);
     expect(probe).toEqual({ enabled: false, reason: "sandbox is enabled but dependencies are missing: socat not installed" });
     const sb = instanceSandbox({ setting: true, os: "linux", underProfile: false, probe });
-    // No keys: with the escape off, a sandbox that cannot start would refuse every command.
+    // No keys: a sandbox that cannot start runs Bash unconfined on Linux (#296), so they would claim nothing.
     expect(sb).toEqual({ state: "unavailable", reason: "notStarting", detail: probe.reason });
     expect(parseSandboxStatus("error: unknown command 'sandbox'")).toEqual({ enabled: false, reason: "noStatus" });
     expect(parseSandboxStatus(JSON.stringify({ enabled: true, unavailableReason: null }))).toEqual({ enabled: true });

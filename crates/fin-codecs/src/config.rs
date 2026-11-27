@@ -151,6 +151,7 @@ pub struct EncoderConfig {
     /// encoders ignore it.
     pub preset: Option<u8>,
     /// Software encoders' parallelism; 1 makes SVT-AV1's output depend only on its input.
+    /// SVT-AV1 takes it as its level of parallelism (`lp`), clamped to 1 … 6.
     pub threads: u32,
     pub colour: ColourTags,
 }

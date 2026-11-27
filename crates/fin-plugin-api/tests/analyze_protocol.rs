@@ -54,7 +54,7 @@ fn run_json() -> Value {
 
 #[test]
 fn analyze_run_round_trip() {
-    assert_eq!((ANALYZE_KIND, ANALYZE_KIND_VERSION), ("analyze", 1));
+    assert_eq!((ANALYZE_KIND, ANALYZE_KIND_VERSION), ("plugin.analyze", 1));
     let r: AnalyzeRun = round(run_json());
     assert_eq!(
         r.artifact,
@@ -179,9 +179,9 @@ fn analysis_calls_decode() {
     let none: AnalysisFindReply = round(json!({}));
     assert_eq!(none.r#ref, None);
     round::<AnalysisFindReply>(json!({ "ref": "ar:transcript:0123456789abcdef" }));
-    let submit = json!({ "kind": "analyze", "params": run_json() });
+    let submit = json!({ "kind": ANALYZE_KIND, "params": run_json() });
     let s: JobSubmit = round(submit.clone());
-    assert_eq!(s.kind, "analyze");
+    assert_eq!(s.kind, ANALYZE_KIND);
     assert!(decode_params(HostMethod::JobSubmit, &with_extra(submit)).is_err());
     round::<JobSubmitReply>(json!({ "job": "01J000" }));
 }
