@@ -7692,13 +7692,19 @@
     },
     "InvalidArgument": {
       "additionalProperties": false,
-      "description": "`INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range\nthat is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);\nthe worklet's own check sends `{}`. The compositor binding (6F Task 8) names the argument\nit refused (`field`: `canvasFormat` or `colour` with its `value`, `rgba` with the\n`expected` and `actual` byte counts, `planJson`).",
+      "description": "`INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range\nthat is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);\nthe worklet's own check sends `{}`. The compositor binding (6F Task 8) names the argument\nit refused (`field`: `canvasFormat` or `colour` with its `value`, `rgba` with the\n`expected` and `actual` byte counts, `planJson`). Raised in `fin-compositor` too (6F Task 9's\ncanvas output), so a media job can end with it: `job`, `asset` and `fix` are relayed.",
       "properties": {
         "actual": {
           "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -7722,10 +7728,22 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "from": {
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
