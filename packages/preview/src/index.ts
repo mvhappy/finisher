@@ -30,3 +30,4 @@ export * from "./rpc/port.ts";
 export * from "./audio/output.ts";
 export * from "./fallback/server-frames.ts";
 export * from "./fallback/video-element.ts";
+export * from "./clock/page-clock.ts";

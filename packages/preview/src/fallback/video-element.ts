@@ -196,3 +196,14 @@ export class VideoPlayback {
     this.#o.video.load();
   }
 }
+
+/** The fallback's `<video>`, hidden, after `canvas` and sized as it is shown. */
+export function videoBeside(canvas: HTMLCanvasElement): HTMLVideoElement {
+  const v = document.createElement("video");
+  v.playsInline = true;
+  v.style.display = "none";
+  v.style.width = `${canvas.clientWidth || canvas.width}px`;
+  v.style.height = `${canvas.clientHeight || canvas.height}px`;
+  canvas.after(v);
+  return v;
+}

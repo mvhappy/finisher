@@ -20,10 +20,10 @@ import type { Asset, Project, Rational } from "@finisher/core-types";
 import type { AudioPath } from "./audio/mix-ahead.ts";
 import { WorkletAudio } from "./audio/output.ts";
 import { type AudioClockSource, Scheduler, type SchedulerReport } from "./clock/scheduler.ts";
-import { type DisplayConstant, detectDisplayPlatform, displayConstantsFor } from "./clock/display-constants.ts";
-import { attachElementTimingProbe } from "./clock/presentation-probe.ts";
+import type { DisplayConstant } from "./clock/display-constants.ts";
+import { pageClock } from "./clock/page-clock.ts";
 import { frameTime, ServerFrames } from "./fallback/server-frames.ts";
-import { VideoPlayback } from "./fallback/video-element.ts";
+import { VideoPlayback, videoBeside } from "./fallback/video-element.ts";
 import { absentLayers, type FramePlanLike, missingApis, type Notice, NoticeLog, unsupported } from "./notices.ts";
 import type { ProxyCodec } from "./probe.ts";
 import { type Adapter, type Drawn, type FrameProvider, NO_ADAPTER, PROVIDER_ORDER, type ProviderName } from "./provider.ts";
@@ -501,41 +501,6 @@ function audioAssets(project: Project): AudioTarget["assets"] {
   const out: Record<string, { channels: number; video: boolean }> = {};
   for (const [id, a] of Object.entries(project.assets ?? {}) as Array<[string, Asset]>) if (a.audio !== undefined) out[id] = { channels: a.audio.channels, video: a.video !== undefined };
   return out;
-}
-
-/** The page globals `pageClock` reads (injected in tests). */
-export interface PageScope {
-  readonly document: unknown;
-  readonly PerformanceObserver?: unknown;
-  readonly requestAnimationFrame: (f: (ts: number) => void) => number;
-  readonly cancelAnimationFrame: (id: number) => void;
-  readonly performance: { now(): number };
-  readonly navigator: { userAgent: string };
-}
-
-/** rAF, the clock, the display row and the Element Timing probe of a page. */
-export function pageClock(g: PageScope = globalThis as unknown as PageScope): Pick<CoreOptions, "raf" | "cancelRaf" | "now" | "display" | "displayIntervalMs" | "probe"> {
-  const Observer = g.PerformanceObserver;
-  return {
-    raf: (f) => g.requestAnimationFrame(f),
-    cancelRaf: (id) => g.cancelAnimationFrame(id),
-    now: () => g.performance.now(),
-    display: displayConstantsFor(detectDisplayPlatform(g.navigator)),
-    displayIntervalMs: 1000 / 60,
-    ...(typeof Observer !== "function"
-      ? {}
-      : { probe: (sink: ProbeSink) => attachElementTimingProbe({ document: g.document as never, PerformanceObserver: Observer as never, onPresented: (id, t) => sink.presented(id, t), onUnusable: (id) => sink.unusable(id) }) }),
-  };
-}
-
-function videoBeside(canvas: HTMLCanvasElement): HTMLVideoElement {
-  const v = document.createElement("video");
-  v.playsInline = true;
-  v.style.display = "none";
-  v.style.width = `${canvas.clientWidth || canvas.width}px`;
-  v.style.height = `${canvas.clientHeight || canvas.height}px`;
-  canvas.after(v);
-  return v;
 }
 
 /**

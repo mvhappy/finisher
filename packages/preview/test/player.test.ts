@@ -2,7 +2,8 @@
 // and the render worker's seam (`render-worker.ts`) over a real `MessageChannel`.
 import { MessageChannel } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
-import { type AudioOut, type CoreOptions, createPlayer, mount, pageClock, type PlayerCore, type ProviderMake, type VideoPlaybackLike } from "../src/player.ts";
+import { type AudioOut, type CoreOptions, createPlayer, mount, type PlayerCore, type ProviderMake, type VideoPlaybackLike } from "../src/player.ts";
+import { pageClock } from "../src/clock/page-clock.ts";
 import { missingApis, PREVIEW_APIS } from "../src/notices.ts";
 import type { DrawRequest, Drawn, FrameProvider, ProviderContext } from "../src/provider.ts";
 import { RenderWorkerClient, serveRenderWorker } from "../src/render-worker.ts";
