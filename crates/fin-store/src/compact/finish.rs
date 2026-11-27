@@ -115,7 +115,7 @@ pub(super) fn run<A: StoreAccess>(
     if let Fence::Lost(why) = planned.check_in(&m.branch, m.epoch) {
         return Ok(Some(Step::Stopped(why)));
     }
-    // The manifest is the project's own file, under `main`'s lease (until U2 stage 3 Task 7):
+    // The manifest is the project's own file, under `main`'s lease (no branch's log):
     // `main`'s epochs are its own, so the manifest's (its branch's) is no bound on them.
     if let Fence::Lost(why) = planned.check(0) {
         return Ok(Some(Step::Stopped(why)));

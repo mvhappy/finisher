@@ -56179,6 +56179,15 @@
           "description": "It was in the cache before the call (#571 item 19).",
           "type": "boolean"
         },
+        "chunks": {
+          "description": "The entry's chunk count (`chunk-NNNNNN.f32`), on a ready answer, a cache hit's too.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
           "properties": {
@@ -56196,6 +56205,15 @@
             "use"
           ],
           "type": "object"
+        },
+        "frames": {
+          "description": "The entry's length in frames at the feed's rate, on a ready answer, a cache hit's too.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "job": {
           "description": "The job making it; `null` for a cache hit or the server's own job.",
@@ -62825,10 +62843,10 @@
           "properties": {
             "reason": {
               "$ref": "#/$defs/ReadOnlyReason",
-              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`)."
+              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`, and `CATCHING_UP`\nwhile it rests on a differing seed)."
             },
             "scope": {
-              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason).",
+              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason; for a differing seed, the branch whose\nseed differs: this one or an ancestor).",
               "type": "string"
             }
           },
@@ -63536,10 +63554,10 @@
           "properties": {
             "reason": {
               "$ref": "#/$defs/ReadOnlyReason",
-              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`)."
+              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`, and `CATCHING_UP`\nwhile it rests on a differing seed)."
             },
             "scope": {
-              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason).",
+              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason; for a differing seed, the branch whose\nseed differs: this one or an ancestor).",
               "type": "string"
             }
           },

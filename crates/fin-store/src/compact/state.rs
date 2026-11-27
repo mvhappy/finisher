@@ -482,7 +482,8 @@ impl Store {
 
     /// An asked-for run is a write: it takes `main`'s lease (the project's own files) and,
     /// where it can, the lease of each branch with segments in the folder, as a write takes its
-    /// branch's (spec 4 §4.9.3; until U2 stage 3 Task 7). A branch held elsewhere is left out.
+    /// branch's (spec 4 §4.9.3), each lifted as a write's are (D2's inline pass). A branch held
+    /// elsewhere is left out, and one not caught up waits (`crate::compact::planned`).
     fn acquire_for_compaction(&mut self) -> Result<(), StoreError> {
         let mut want: Vec<String> = self
             .import

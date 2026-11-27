@@ -1,8 +1,9 @@
 //! What a compaction run started against (module docs of `compact`, "Locking"): the store's
 //! `io_gen` and the fences of the leases then in force, which its folder I/O runs under: a
 //! branch's segments and snapshots under that branch's lease (spec 4 §4.9.5: a pack's epoch is
-//! its branch's), the project's own files (manifests, claim sets) under `main`'s until U2 stage
-//! 3 Task 7 makes compaction per branch.
+//! its branch's), the project's own files (manifests, claim sets) under `main`'s. A branch the
+//! ordering rule blocks (not caught up since its acquisition, U2 stage 3 Task 7) is not among
+//! the run's: nothing of it is written or deleted until a pass lifted its block.
 
 use std::collections::BTreeMap;
 
@@ -18,7 +19,7 @@ pub(super) struct Planned {
     io_gen: u64,
     /// `main`'s: the project's own files.
     fence: export::Fence,
-    /// Every branch held when the run started.
+    /// Every branch held and not blocked by the ordering rule when the run started.
     branches: BTreeMap<String, export::Fence>,
     twin: crate::devices::TwinMark,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -35,6 +36,7 @@ impl Planned {
                 .leases
                 .held()
                 .into_iter()
+                .filter(|b| !store.ctl.gated(b))
                 .map(|b| {
                     let f = store.export.leases.fence(&b);
                     (b, f)
