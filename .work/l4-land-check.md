@@ -1,19 +1,17 @@
 # l4-land-check
 
-Goal: scripts/land-check.sh for the merge queue: gates, golden-schema check, affected cargo/wasm/vitest tests (land-plan.mjs), < 10 min warm on worker2.
+Goal: scripts/land-check.sh for the merge queue: gates, golden-schema check, affected cargo/wasm/vitest tests (land-plan.mjs), < 10 min warm on the queue machine.
 
 ## Status
-- land-plan.mjs, check-golden-schema.mjs (+ node --test suites), land-check.sh, README "Landing" paragraph: done, pushed.
-- Golden check verified on the real 11 -> 12 bump (3510b7892 flags fonts.json; 3cbf7aeca passes) and every earlier bump merge.
-- Measured (worker2, warm target dir): docs 1m22s; fin-wasm golden 2m21s (6m03s first time for that -p set); TS-only (a7883d907) 27m31s; fin-core range ~84 min estimated (compile 25m + test runs ~45m).
-- 10-min target met only for docs and fin-wasm-only; fin-core exceeds land-runner's 45m timeout.
+- Review findings 1-14 fixed (fixpoint selection, land-refs.mjs scanner, preview → wasm, gate env, per-checkout target dir, clippy + CI step map, ndjson goldens, renames, tree-clean check, target-dir pruning).
+- Time cut: default members built once (land-rust-tests.mjs build), selected binaries run beside vitest; release incremental on.
 
 ## Next step
-- Independent review (claudeAgent_olhapi_oleh) not run yet; then land as before, `land-runner --once`, enable the service (left disabled for the maintenance).
-- Owner decision on cutting time (see PR/report): build all default members once and run only the selected test binaries, release incremental, faster host, vitest sharding, timeout.
+- Re-measure docs, TS-only, fin-wasm-only and fin-core ranges (cold and warm) on fresh heads; incremental on vs off for fin-core.
+- After the review: land as before, `land-runner --once`, enable the service (left disabled for the maintenance).
 
 ## Blockers/questions
-- Integration tip is red under the check: #797 (fin catalogue_details), #849 (plugin host / command registry vitest + fin-registry search_requires).
+- #849 (plugin host / command registry tests) still red on integration; LAND_TIMEOUT is the owner's call.
 
 ## Last verification
-- node --test scripts/land-plan.test.mjs scripts/check-golden-schema.test.mjs: 16 + 5 pass; shellcheck clean; pnpm test:gates 982 pass (land-measure clone).
+- node --test scripts/land-*.test.mjs scripts/check-golden-schema.test.mjs: 37 pass; shellcheck clean.

@@ -3,41 +3,44 @@
 //
 //   node scripts/land-plan.mjs [--root <dir>] [--base <rev>] [--head <rev>] [--changed <file>] [--json | --steps]
 //
-// Changed files: `--changed` (or LAND_CHANGED_FILES), else `git diff --name-only base head` (base:
-// `--base` or LAND_BASE; head: `--head`, LAND_HEAD, else HEAD). Prints the plan for a person; `--json`
-// the whole plan, `--steps` one `<name>\t<bash command>` line per step (what land-check.sh runs).
+// Changed files: `--changed` (or LAND_CHANGED_FILES) together with `git diff --name-only --no-renames
+// base head` (base: `--base` or LAND_BASE; head: `--head`, LAND_HEAD, else HEAD), so a rename names
+// its old path too. Prints the plan for a person; `--json` the whole plan; `--steps` one
+// `<name>\t<group or ->\t<bash command>` line per step (land-check.sh runs a run of steps that
+// share a group at the same time).
 //
-// Selection (pure functions below, tested in land-plan.test.mjs):
+// Selection (pure functions below, tested in land-plan.test.mjs), computed to a fixpoint:
 // - Rust: a file in a workspace member (the longest manifest-dir prefix) selects it and its
 //   transitive reverse dependencies among the members (normal, dev and build edges). The root
 //   manifest, Cargo.lock, the toolchain file, `.cargo/` and the test runner select every crate. A
-//   file outside the members selects the crates whose sources name its path (`include_str!`, a
-//   fixture they read, a `third_party/` tree a build script compiles; a crate patched from
-//   `third_party/` selects its dependents); from a test file only that crate, from anything else
-//   its dependents too. A `third_party/` change nobody names selects every crate and package.
-//   docs/, scripts/ and the rest select nothing unless something names them.
+//   file the sources of a crate or package name (scripts/land-refs.mjs) selects that crate or
+//   package; compiled in (`include_str!`, a build script's input), its dependents too. A crate
+//   patched from `third_party/` selects its dependents; vendored sources nothing names select
+//   every crate and package. docs/ and the rest select nothing unless something names them.
 // - TypeScript: a file in a pnpm package selects it and its dependents; the root package.json,
-//   lockfile, workspace file, vitest config and root tsconfig select every package; a crate file
-//   a package's sources name selects that package. Rust → TS: the crates whose builds the tests
-//   load or run (RUST_TO_TS). TS → Rust: a change to finisherd or a package it builds on selects
-//   `fin`, whose online tests start that finisherd from source.
-// - Lines: the selected default members as one `cargo test --release` (all of them: no `-p`), then
-//   CI's separate lines for the crates whose features must not unify (SEPARATE_LINES); the
-//   cross-host harness stays out, as in CI. fin-wasm selected (or its build script changed): the
-//   browser builds, the Node T0 checks and the preview tests with FIN_REQUIRE_WASM=1. A change
-//   under scripts/ or .github/ (or a root package file) runs the gates' own tests too.
+//   lockfile, workspace file, vitest config and root tsconfig select every package.
+// - Between them: the crates whose builds the TypeScript tests load or run select those packages
+//   (RUST_TO_TS); finisherd or a package it builds on selects `fin`, whose online tests start
+//   that finisherd from source on the fin-node addon. @finisher/preview selected (or fin-wasm, or
+//   its build script) builds the browser wasm, which its tests load.
+// - Lines: the default members are built once as CI builds them (`cargo test --release --no-run`,
+//   one feature resolution, so a subset never rebuilds dependencies with other features) and only
+//   the selected crates' test binaries run (scripts/land-rust-tests.mjs), while vitest runs beside
+//   them; then the doc tests, CI's separate lines (SEPARATE_LINES) and the plugin tooling. Clippy
+//   runs CI's lines when any crate is selected (cached for the rest). CI_STEPS places every step
+//   of ci.yml's `ci` job: planned here, setup, or skipped with the reason.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scanRefs } from "./land-refs.mjs";
 
 export const RUST_GLOBAL_FILES = new Set(["Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", "scripts/tmpfs-test-runner.sh"]);
 export const RUST_GLOBAL_DIRS = [".cargo/"];
 export const TS_GLOBAL_FILES = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vitest.config.ts", "tsconfig.base.json", "tsconfig.json", ".node-version", ".npmrc"]);
 /** Files whose change rebuilds the browser wasm (besides fin-wasm and its dependencies). */
 export const WASM_FILES = new Set(["scripts/build-wasm.mjs", "scripts/build-wasm.test.mjs", "scripts/cache-root.mjs"]);
-/** The gates' own tests (`node --test scripts/**`, ci.yml "Gate tests") run when these change: the
- * scripts, and the workflow some of them read. */
+/** The gates' own tests (`node --test scripts/**`, ci.yml "Gate tests") run when these change. */
 export const GATE_TEST_DIRS = ["scripts/", ".github/"];
 /** Crates whose builds the TypeScript tests load or run, and the packages whose tests do. */
 export const RUST_TO_TS = {
@@ -56,6 +59,7 @@ export const RUST_TO_TS = {
 export const SERVER_PACKAGE = "finisherd";
 export const SERVER_CRATE = "fin";
 export const WASM_CRATE = "fin-wasm";
+export const WASM_PACKAGE = "@finisher/preview";
 /** The plugin tooling, tested as one cargo call (one feature resolution) and two conformance runs. */
 export const PLUGIN_CRATES = ["fin-plugin-test", "fin-plugin-cli", "example-rust-tools", "fin-plugin-sdk"];
 export const PLUGIN_TS_DIR = "examples/plugins/ts-tools/";
@@ -67,14 +71,58 @@ export const SEPARATE_LINES = {
   "fin-registry": "cargo test --release -p fin-registry --features test-hooks --lib atomic::",
   "fin-codecs": "cargo test --release -p fin-codecs --features testing -- --nocapture",
 };
+/** CI's clippy lines: the workspace ones whenever a crate is selected, a crate's own when it is. */
+export const CLIPPY_LINES = ["cargo clippy --workspace --all-targets -- -D warnings", "cargo clippy -- -D warnings"];
+export const CLIPPY_HOOK_LINES = {
+  "fin-node": "cargo clippy -p fin-node --all-targets --features test-hooks -- -D warnings",
+  "fin-jobhost": "cargo clippy -p fin-jobhost --all-targets --features test-hooks -- -D warnings",
+  "fin-workers": "cargo clippy -p fin-workers --all-targets --features test-hooks -- -D warnings",
+};
 /** Members CI builds but never tests (`cargo build --release -p fin-store-xhost`). */
 export const UNTESTED = new Set(["fin-store-xhost"]);
 /** What the real-font and server tests read (ci.yml "Rust tests"); the cache path is the runner's. */
 export const RUST_ENV = 'FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1';
+/** Every step of ci.yml's `ci` job (its name up to " ("), and where the land check has it. */
+export const CI_STEPS = {
+  "actions/checkout": "setup: the runner's clone; land-check.sh initialises the submodules",
+  "actions/setup-node": "setup: the machine's Node",
+  "Install pnpm": "setup: the machine's pnpm",
+  "Install dependencies": "plan: pnpm install --frozen-lockfile",
+  "Install Rust toolchain from rust-toolchain.toml": "setup: rustup reads rust-toolchain.toml",
+  "Install cmake and nasm": "setup: installed on the machine",
+  "Check cmake": "setup: not Linux",
+  "Install nasm": "setup: Windows",
+  "Build fin-node": "plan: fin-node build",
+  "Release binaries": "skip: a release-artifact check of the shipped binaries, not a test; CI runs it",
+  "Build fin-node with test hooks": "plan: fin-node build:test",
+  "Restore the warmed font cache": "plan: land_font_cache keeps a cache per catalog",
+  "Warm the font cache": "plan: land_font_cache",
+  Clippy: "plan: clippy",
+  "Rust tests": "plan: rust build + rust tests + doc tests",
+  "fin-node's test-hooks native tests": "plan: rust fin-node",
+  "fin-fetch's tests": "plan: rust fin-fetch",
+  "fin-registry's test hooks": "plan: rust fin-registry",
+  "Plugin conformance": "plan: plugin conformance",
+  "Codecs and platform codecs": "plan: rust fin-codecs",
+  "Audio codecs": "skip: a subset of the fin-codecs line, named in CI only for its log",
+  "Encode golden of this machine class": "skip: informational, asserts nothing without FIN_ENCODE_GOLDEN=1",
+  "Install wasmtime": "skip: with the wasm32-wasip1 runs",
+  "Eval, text and audio": "skip: wasm32-wasip1 determinism needs wasmtime; CI runs it",
+  "Preview wasm builds and their checks": "plan: wasm build + wasm checks + vitest with FIN_REQUIRE_WASM=1",
+  "Cross-host harness builds": "skip: a build of a member no test runs; CI builds it",
+  "Restore the pinned Codex download": "plan: .cache/codex survives between landings",
+  "Fetch the pinned Codex": "plan: codex pin",
+  "TypeScript tests": "plan: vitest",
+  "Gate tests": "plan: gate tests",
+  "End-to-end": "skip: pnpm e2e builds and drives whole servers (minutes per scenario); CI runs it",
+  "cros-codecs trim is reproducible": "skip: downloads the pinned crates.io tarball; CI runs it",
+  "Install cargo-deny": "setup: installed on the machine",
+  Gates: "plan: gates",
+};
 
 const under = (file, dir) => dir === "" || file === dir || file.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
 
-/** The entry of `dirs` (objects with `dir`) that contains `file` with the longest dir, or undefined. */
+/** The entry of `entries` (objects with `dir`) that contains `file` with the longest dir, or undefined. */
 export function owner(file, entries) {
   let best;
   for (const e of entries) if (under(file, e.dir) && (best === undefined || e.dir.length > best.dir.length)) best = e;
@@ -91,7 +139,20 @@ export function dependents(start, deps) {
   return seen;
 }
 
-/** Workspace members from `cargo metadata --no-deps`: [{name, dir (repo-relative), deps, isDefault}]. */
+/** `name` and everything it depends on (transitively). */
+function closureDown(name, deps) {
+  const seen = new Set();
+  const stack = deps.has(name) ? [name] : [];
+  while (stack.length) {
+    const n = stack.pop();
+    if (seen.has(n)) continue;
+    seen.add(n);
+    stack.push(...(deps.get(n) ?? []));
+  }
+  return seen;
+}
+
+/** Workspace members from `cargo metadata --no-deps`: [{name, dir (repo-relative), deps, registryDeps, isDefault}]. */
 export function cratesOf(meta) {
   const root = meta.workspace_root;
   const members = new Set(meta.workspace_members);
@@ -110,22 +171,19 @@ export function cratesOf(meta) {
 
 /**
  * The selection for `changed` files. `crates`: cratesOf(); `packages`: [{name, dir, deps}];
- * `refs`: [{path, owner: {kind: "crate"|"package", name}, propagate}] (paths a crate's or package's
- * sources name); `patched`: {crate name → third_party dir} ([patch] entries of the root manifest);
- * `submodules`: the submodule paths (.gitmodules).
+ * `refs`: [{path, owner: {kind: "crate"|"package", name}, propagate}] (land-refs.mjs);
+ * `patched`: {crate name → third_party dir}; `submodules`: the submodule paths (.gitmodules).
  */
 export function select({ changed, crates, packages, refs = [], patched = {}, submodules = [] }) {
   const crateDeps = new Map(crates.map((c) => [c.name, c.deps]));
   const pkgDeps = new Map(packages.map((p) => [p.name, p.deps]));
-  const rust = new Set(); // closed over reverse dependencies below
+  const rust = new Set(); // closed over reverse dependencies
   const rustOnly = new Set(); // a test of this crate reads the file: no dependents
   const ts = new Set();
-  const tsOnly = new Set(); // a package's sources read the crate file: not its dependents
+  const tsOnly = new Set(); // a package's sources read the file: not its dependents
   const why = [];
   const namedBy = new Map(); // "crate x" → the first changed file its sources name
-  let wasm = false;
-  let plugins = false;
-  let gateTests = false;
+  const flags = { wasm: false, plugins: false, gateTests: false };
   let allRust = false;
   let allTs = false;
   for (const f of changed) {
@@ -137,10 +195,10 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       allTs = true;
       why.push(`${f}: every package`);
     }
-    if (WASM_FILES.has(f)) wasm = true;
-    if (GATE_TEST_DIRS.some((d) => under(f, d)) || TS_GLOBAL_FILES.has(f)) gateTests = true;
+    if (WASM_FILES.has(f)) flags.wasm = true;
+    if (GATE_TEST_DIRS.some((d) => under(f, d)) || TS_GLOBAL_FILES.has(f)) flags.gateTests = true;
     if (under(f, PLUGIN_TS_DIR)) {
-      plugins = true;
+      flags.plugins = true;
       ts.add(PLUGIN_TS_PACKAGE);
     }
     const c = owner(f, crates);
@@ -173,50 +231,46 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
   for (const [key, what] of namedBy) why.push(`${key}: ${what}`);
   if (allRust) for (const c of crates) rust.add(c.name);
   if (allTs) for (const p of packages) ts.add(p.name);
-  // TS → Rust: fin's online tests start finisherd from source (with what it builds on).
+  // The edges between the two sides feed each other (fin-node → @finisher/fin-node → finisherd
+  // → fin): iterate to a fixpoint.
   const serverClosure = closureDown(SERVER_PACKAGE, pkgDeps);
-  if ([...ts].some((n) => serverClosure.has(n)) && crateDeps.has(SERVER_CRATE)) rust.add(SERVER_CRATE);
-  const rustClosed = dependents(rust, crateDeps);
-  for (const n of rustOnly) rustClosed.add(n);
-  // Rust → TS.
-  for (const n of rustClosed) for (const pkg of RUST_TO_TS[n] ?? []) if (pkgDeps.has(pkg)) ts.add(pkg);
-  if (rustClosed.has(WASM_CRATE)) wasm = true;
-  if (PLUGIN_CRATES.some((n) => rustClosed.has(n))) plugins = true;
-  if (ts.has(PLUGIN_TS_PACKAGE)) plugins = true;
-  if (wasm && pkgDeps.has("@finisher/preview")) ts.add("@finisher/preview");
-  const tsClosed = dependents(ts, pkgDeps);
-  for (const n of tsOnly) tsClosed.add(n);
+  let rustClosed;
+  let tsClosed;
+  for (let size = -1; ; ) {
+    rustClosed = dependents(rust, crateDeps);
+    for (const n of rustOnly) rustClosed.add(n);
+    for (const n of rustClosed) for (const pkg of RUST_TO_TS[n] ?? []) if (pkgDeps.has(pkg)) ts.add(pkg);
+    if (rustClosed.has(WASM_CRATE)) flags.wasm = true;
+    if (flags.wasm && pkgDeps.has(WASM_PACKAGE)) ts.add(WASM_PACKAGE);
+    const tsDeps = dependents(ts, pkgDeps);
+    if ([...tsDeps].some((n) => serverClosure.has(n)) && crateDeps.has(SERVER_CRATE)) rust.add(SERVER_CRATE);
+    tsClosed = new Set([...tsDeps, ...tsOnly]);
+    // The preview tests load the browser build (ignored files survive between landings).
+    if (tsClosed.has(WASM_PACKAGE)) flags.wasm = true;
+    const now = rust.size + ts.size + rustClosed.size + tsClosed.size + Number(flags.wasm);
+    if (now === size) break;
+    size = now;
+  }
+  if (PLUGIN_CRATES.some((n) => rustClosed.has(n)) || ts.has(PLUGIN_TS_PACKAGE)) flags.plugins = true;
   return {
     crates: [...rustClosed].filter((n) => crateDeps.has(n)).sort(),
     packages: [...tsClosed].filter((n) => pkgDeps.has(n)).sort(),
-    wasm,
-    plugins,
-    gateTests,
+    ...flags,
     allCrates: rustClosed.size === crates.length,
     allPackages: tsClosed.size === packages.length,
     why,
   };
 }
 
-/** `name` and everything it depends on (transitively). */
-function closureDown(name, deps) {
-  const seen = new Set();
-  const stack = deps.has(name) ? [name] : [];
-  while (stack.length) {
-    const n = stack.pop();
-    if (seen.has(n)) continue;
-    seen.add(n);
-    stack.push(...(deps.get(n) ?? []));
-  }
-  return seen;
-}
-
-/** The commands for a selection: [{name, run}] in order. `land_*` are land-check.sh's functions.
- * Every cargo test line is CI's plus `--no-fail-fast`: a rejected landing names all its failing
- * tests at once (land-check.sh also runs every step after a failed one). */
+/**
+ * The commands for a selection: [{name, group, run}] in order (`group`: steps run at the same time).
+ * `land_*` are land-check.sh's functions. Every cargo test line is CI's plus `--no-fail-fast`, so a
+ * rejected landing names all its failing tests at once (land-check.sh also runs every step after
+ * a failed one).
+ */
 export function steps(sel, { crates, packages }) {
   const out = [];
-  const add = (name, run) => out.push({ name, run });
+  const add = (name, run, group = "") => out.push({ name, group, run });
   const picked = new Set(sel.crates);
   const defaults = crates.filter((c) => c.isDefault && !UNTESTED.has(c.name)).map((c) => c.name);
   const defaultPicked = defaults.filter((n) => picked.has(n));
@@ -224,15 +278,31 @@ export function steps(sel, { crates, packages }) {
   add("golden-schema", "node scripts/check-golden-schema.mjs");
   if (sel.gateTests) add("gate tests", "pnpm test:gates");
   add("gates", "pnpm gates");
+  if (sel.crates.length > 0) {
+    add("clippy", [...CLIPPY_LINES, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
+  }
   // fin's online tests start finisherd on packages/fin-node's production addon (crates/fin/tests/support/mod.rs).
   if (picked.has(SERVER_CRATE)) add("fin-node build", "pnpm --filter @finisher/fin-node build");
   // The test-hooks addon: fin's font, plugin and registry tests and every vitest suite load it.
   if (picked.has(SERVER_CRATE) || tsTests) add("fin-node build:test", "pnpm --filter @finisher/fin-node build:test");
-  if (defaultPicked.length > 0) {
-    add("font cache", "land_font_cache");
-    const sel2 = defaultPicked.length === defaults.length ? "" : ` ${defaultPicked.map((n) => `-p ${n}`).join(" ")}`;
-    add("rust tests", `${RUST_ENV} cargo test --release${sel2}`);
+  if (defaultPicked.length > 0) add("font cache", "land_font_cache");
+  // The default members as CI builds them; also the fin, fin-eval and agent-fake binaries vitest
+  // runs (CI=true: its fresh-bins setup builds nothing, as in CI).
+  if (defaultPicked.length > 0 || tsTests) add("rust build", "node scripts/land-rust-tests.mjs build");
+  if (sel.wasm) {
+    add("wasm build", "land_wasm_bindgen && node scripts/build-wasm.mjs");
+    add("wasm checks", "node crates/fin-wasm/tests/node/t0.mjs && FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs");
   }
+  if (sel.packages.includes(SERVER_PACKAGE)) add("codex pin", "pnpm codex:pin --check");
+  // The test binaries take no cargo lock, so vitest (whose setup's builds are no-ops by now) runs beside them.
+  if (defaultPicked.length > 0) add("rust tests", `${RUST_ENV} node scripts/land-rust-tests.mjs run ${defaultPicked.join(" ")}`, "tests");
+  if (tsTests) {
+    const dirs = sel.allPackages ? "" : ` ${packages.filter((p) => sel.packages.includes(p.name)).map((p) => p.dir).join(" ")}`;
+    const wasmEnv = sel.wasm ? "FIN_REQUIRE_WASM=1 " : "";
+    add("vitest", `${wasmEnv}FIN_REQUIRE_SERVER=1 pnpm exec vitest run --passWithNoTests${dirs}`, "tests");
+  }
+  // Every default member's doc tests: a `-p` subset would resolve other features (and rebuild).
+  if (defaultPicked.length > 0) add("doc tests", `${RUST_ENV} cargo test --release --doc`);
   for (const [crate, line] of Object.entries(SEPARATE_LINES)) if (picked.has(crate)) add(`rust ${crate}`, line);
   if (sel.plugins) {
     add("plugin conformance", [
@@ -241,16 +311,6 @@ export function steps(sel, { crates, packages }) {
       '"$CARGO_TARGET_DIR/release/fin-plugin" test examples/plugins/rust-tools --profile command --exec "$CARGO_TARGET_DIR/release/rust-tools"',
       '"$CARGO_TARGET_DIR/release/fin-plugin" test examples/plugins/ts-tools --profile command',
     ].join(" && "));
-  }
-  if (sel.wasm) {
-    add("wasm build", "land_wasm_bindgen && node scripts/build-wasm.mjs");
-    add("wasm checks", "node crates/fin-wasm/tests/node/t0.mjs && FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs");
-  }
-  if (tsTests) {
-    if (sel.packages.includes(SERVER_PACKAGE)) add("codex pin", "pnpm codex:pin --check");
-    const dirs = sel.allPackages ? "" : ` ${packages.filter((p) => sel.packages.includes(p.name)).map((p) => p.dir).join(" ")}`;
-    const wasmEnv = sel.wasm ? "FIN_REQUIRE_WASM=1 " : "";
-    add("vitest", `${wasmEnv}FIN_REQUIRE_SERVER=1 pnpm exec vitest run --passWithNoTests${dirs}`);
   }
   return out.map((s) => ({ ...s, run: s.run.replaceAll("cargo test --release", "cargo test --no-fail-fast --release") }));
 }
@@ -296,56 +356,6 @@ export function patchedCrates(manifest) {
   return out;
 }
 
-const REF_TOP = "apps|packages|crates|third_party|vendor|evals|resources|testdata";
-// A repo-relative path (`packages/contracts/limits.json`) or one reached through `../`
-// (`../../tests/fixtures/auth`); `tests/` and `examples/` only through `../` (crates have their own).
-const REF = new RegExp(`(?:^|[\\s"'\`(=,])(?:\\.\\./)*((?:${REF_TOP})/[\\w.@-]+(?:/[\\w.@-]+)*)|(?:\\.\\./)+((?:tests|examples)/[\\w.@-]+(?:/[\\w.@-]+)*)`, "g");
-const COMMENT = /^\s*(?:\/\/|\/\*|\*|#)/;
-
-/** The paths a source line names (`REF`), comments skipped. */
-export function refsInLine(line) {
-  if (COMMENT.test(line)) return [];
-  const out = [];
-  for (const m of line.matchAll(REF)) out.push((m[1] ?? m[2]).replace(/[.]+$/, ""));
-  return out;
-}
-
-/** Whether a reference compiles the file into its crate (`include_str!` and kin, or a build
- * script's input): then the crate's dependents are selected too. Any other reference is a test
- * reading the file at run time (a fixture, a literal checked against TypeScript), which selects
- * only its own crate or package. */
-export const compiledIn = (file, line) =>
-  /(^|\/)build\.rs$/.test(file) || (!isTestFile(file) && /\binclude(?:_str|_bytes)?!\s*\(/.test(line));
-/** An integration test, bench or `*_tests.rs` module: what it includes compiles into the test only. */
-export const isTestFile = (path) => /(^|\/)(tests|benches)\//.test(path) || /(_tests|\/tests)\.rs$/.test(path);
-
-/** The references of every tracked crate and package source, from `git grep` in `root`. */
-export function scanRefs(root, crates, packages) {
-  const owners = [...crates.map((c) => ({ kind: "crate", name: c.name, dir: c.dir })), ...packages.map((p) => ({ kind: "package", name: p.name, dir: p.dir }))];
-  const r = spawnSync("git", ["grep", "-I", "-n", "-E", `(${REF_TOP}|tests|examples)/`, "--", ...owners.map((o) => o.dir), ":!*.md", ":!**/generated/**"], {
-    cwd: root, encoding: "utf8", maxBuffer: 1 << 30,
-  });
-  if (r.status !== 0 && r.status !== 1) throw new Error(`git grep failed: ${r.stderr}`);
-  const seen = new Set();
-  const refs = [];
-  for (const line of r.stdout.split("\n")) {
-    const m = /^([^:]+):\d+:(.*)$/.exec(line);
-    if (!m) continue;
-    const o = owner(m[1], owners);
-    if (!o) continue;
-    for (const path of refsInLine(m[2])) {
-      const propagate = o.kind === "crate" && compiledIn(m[1], m[2]);
-      const key = `${o.kind}\0${o.name}\0${path}\0${propagate}`;
-      // Its own files, or another crate's or package's whole directory (a generator's output
-      // dir, a prose mention): no reference to a file.
-      if (seen.has(key) || under(path, o.dir) || owners.some((x) => x.dir === path)) continue;
-      seen.add(key);
-      refs.push({ path, owner: { kind: o.kind, name: o.name }, propagate });
-    }
-  }
-  return refs;
-}
-
 function git(root, args) {
   const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${(r.stderr ?? "").trim()}`);
@@ -357,12 +367,18 @@ function arg(argv, name) {
   return i === -1 ? undefined : argv[i + 1];
 }
 
+/** The changed files: the runner's list and the range's diff without rename detection, unioned. */
+export function changedFiles(root, { base, head = "HEAD", changedFile }) {
+  const out = new Set();
+  if (changedFile) for (const f of readFileSync(changedFile, "utf8").split("\n")) if (f) out.add(f);
+  if (base) for (const f of git(root, ["diff", "--name-only", "--no-renames", base, head]).split("\n")) if (f) out.add(f);
+  if (!changedFile && !base) throw new Error("land-plan: give --base <rev> or --changed <file> (or LAND_BASE / LAND_CHANGED_FILES)");
+  return [...out].sort();
+}
+
 /** Reads the tree at `root` and returns the plan's input and plan. */
-export function load(root, { base, head = "HEAD", changedFile } = {}) {
-  let changed;
-  if (changedFile) changed = readFileSync(changedFile, "utf8").split("\n").filter(Boolean);
-  else if (base) changed = git(root, ["diff", "--name-only", base, head]).split("\n").filter(Boolean);
-  else throw new Error("land-plan: give --base <rev> or --changed <file> (or LAND_BASE / LAND_CHANGED_FILES)");
+export function load(root, opts = {}) {
+  const changed = changedFiles(root, opts);
   const m = spawnSync("cargo", ["metadata", "-q", "--format-version", "1", "--no-deps", "--offline"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 });
   if (m.status !== 0) throw new Error(`cargo metadata failed: ${m.stderr}`);
   const crates = cratesOf(JSON.parse(m.stdout));
@@ -377,16 +393,15 @@ export function load(root, { base, head = "HEAD", changedFile } = {}) {
 /** A person's view of the plan. */
 export function describe(p, changedCount) {
   const list = (xs, all) => (all ? `all (${xs.length})` : xs.length ? xs.join(" ") : "none");
-  const lines = [
+  return [
     `land-plan: ${changedCount} changed file(s)`,
     ...p.why.map((w) => `  ${w}`),
     `  crates:   ${list(p.crates, p.allCrates)}`,
     `  packages: ${list(p.packages, p.allPackages)}`,
     `  wasm: ${p.wasm ? "yes" : "no"}, plugin tooling: ${p.plugins ? "yes" : "no"}`,
     "  steps:",
-    ...p.steps.map((s) => `    ${s.name}: ${s.run}`),
-  ];
-  return lines.join("\n");
+    ...p.steps.map((s) => `    ${s.name}${s.group ? ` [with the other ${s.group}]` : ""}: ${s.run}`),
+  ].join("\n");
 }
 
 function main(argv = process.argv) {
@@ -397,7 +412,7 @@ function main(argv = process.argv) {
     changedFile: arg(argv, "--changed") ?? process.env.LAND_CHANGED_FILES,
   });
   if (argv.includes("--json")) console.log(JSON.stringify(p, null, 2));
-  else if (argv.includes("--steps")) for (const s of p.steps) console.log(`${s.name}\t${s.run}`);
+  else if (argv.includes("--steps")) for (const s of p.steps) console.log(`${s.name}\t${s.group || "-"}\t${s.run}`);
   else console.log(describe(p, input.changed.length));
 }
 

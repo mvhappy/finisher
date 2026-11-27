@@ -49,6 +49,7 @@ function repo() {
     "third_party/skew-client.json": { commit: null, schemaVersion: 11 },
     "crates/fin-core/tests/old.json": project(9),
     "crates/fin-core/tests/v110.json": { schemaVersion: 110 },
+    "crates/fin/tests/fixtures/rpc/snapshot-get.response.ndjson": '{"id":1,"result":{"project":{"schemaVersion":11}}}\n',
   });
   return { root, base };
 }
@@ -59,7 +60,7 @@ test("a bump that leaves a current-schema golden unchanged is caught; the by-des
   const r = check(root, base, head);
   assert.equal(r.from, 11);
   assert.equal(r.to, 12);
-  assert.deepEqual(r.stale, ["crates/fin-wasm/tests/golden/fonts.json"]);
+  assert.deepEqual(r.stale, ["crates/fin-wasm/tests/golden/fonts.json", "crates/fin/tests/fixtures/rpc/snapshot-get.response.ndjson"]);
   assert.deepEqual(r.exempt.map((e) => e.path).sort(), [
     "crates/fin-audio/tests/a0/plans/01-eq.json",
     "crates/fin-core/tests/upgrade_golden/snapshot_v11.json",
@@ -75,9 +76,12 @@ test("a bump that leaves a current-schema golden unchanged is caught; the by-des
 test("re-blessing (or removing) the golden passes; so does a range without a bump", () => {
   const { root, base } = repo();
   commit(root, { [SCHEMA]: { "x-schemaVersion": 12 }, "crates/fin-core/tests/eval_corpus/projects/a.json": project(12) });
-  const fixed = commit(root, { "crates/fin-wasm/tests/golden/fonts.json": project(12) });
+  const fixed = commit(root, {
+    "crates/fin-wasm/tests/golden/fonts.json": project(12),
+    "crates/fin/tests/fixtures/rpc/snapshot-get.response.ndjson": '{"id":1,"result":{"project":{"schemaVersion":12}}}\n',
+  });
   assert.deepEqual(check(root, base, fixed).stale, []);
-  const gone = commit(root, { "crates/fin-wasm/tests/golden/fonts.json": null });
+  const gone = commit(root, { "crates/fin-wasm/tests/golden/fonts.json": null, "crates/fin/tests/fixtures/rpc/snapshot-get.response.ndjson": null });
   assert.deepEqual(check(root, base, gone).stale, []);
   const { root: r2, base: b2 } = repo();
   const same = commit(r2, { "crates/fin-core/src/lib.rs": "// no bump\n" });
@@ -116,4 +120,13 @@ test("the pure rule: carriesVersion is exact, staleGoldens needs the same blob",
   assert.deepEqual(staleGoldens({ oldVersion: 4, base, headBlob: (p) => (p === "a.json" ? "1" : "9") }), { stale: ["a.json"], exempt: [] });
   assert.match(exemption("x/upgrade_golden/y.json"), /upcasters/);
   assert.equal(exemption("crates/fin-wasm/tests/golden/fonts.json"), null);
+});
+
+test("a tree whose schema version cannot be read fails loudly instead of passing as no bump", () => {
+  const { root, base } = repo();
+  const head = commit(root, { [SCHEMA]: { title: "no version" } });
+  assert.throws(() => check(root, base, head), /cannot read the schema version/);
+  const gate = runGate("./check-golden-schema.mjs", ["--root", root, "--base", base, "--head", head]);
+  assert.equal(gate.code, 2);
+  assert.match(gate.out, /cannot read the schema version at/);
 });

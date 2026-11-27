@@ -6,11 +6,11 @@
 //
 // Base: `--base`, else LAND_BASE; head: `--head`, else LAND_HEAD, else HEAD. When the generated
 // schema's `x-schemaVersion` (packages/core-types/schema/fin-core.schema.json, the tree's
-// SCHEMA_VERSION) differs between them, every tracked JSON file that at base carried
+// SCHEMA_VERSION) differs between them, every tracked JSON or NDJSON file that at base carried
 // `"schemaVersion": <base's version>` (a golden of the schema then current) and is byte-for-byte
 // the same at head (nobody re-blessed it) is reported, unless it is exempt below. A file that
 // changed, moved or went away is taken as handled; its own test judges its content. Without a
-// bump it prints nothing and passes.
+// bump it passes; a tree whose version it cannot read fails (exit 2).
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SCHEMA, schemaVersionOf, withoutGitVars } from "./check-skew-pin.mjs";
@@ -75,12 +75,15 @@ function git(root, args) {
   return r.stdout;
 }
 
-/** path → blob id of every `*.json` in `rev`'s tree. */
+/** The golden files read: JSON and NDJSON (fin's RPC fixtures carry `schemaVersion` per line). */
+export const GOLDEN = /\.(json|ndjson)$/;
+
+/** path → blob id of every golden file in `rev`'s tree. */
 function jsonBlobs(root, rev) {
   const map = new Map();
   for (const line of git(root, ["ls-tree", "-r", "-z", "--full-tree", rev]).split("\0")) {
     const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(line);
-    if (m && m[2].endsWith(".json")) map.set(m[2], m[1]);
+    if (m && GOLDEN.test(m[2])) map.set(m[2], m[1]);
   }
   return map;
 }
@@ -116,11 +119,13 @@ export function versionAt(root, rev) {
 export function check(root, baseRev, headRev) {
   const from = versionAt(root, baseRev);
   const to = versionAt(root, headRev);
-  if (from === null || to === null || from === to) return { from, to, stale: [], exempt: [] };
+  // A tree whose schema version cannot be read must not pass as "no bump".
+  if (from === null || to === null) throw new Error(`cannot read the schema version at ${from === null ? baseRev : headRev} (${SCHEMA} or ${MODEL_SOURCES.join(", ")})`);
+  if (from === to) return { from, to, stale: [], exempt: [] };
   const baseBlobs = jsonBlobs(root, baseRev);
   const headBlobs = jsonBlobs(root, headRev);
   // Only files that mention the old version are read (git grep over the base tree).
-  const g = spawnSync("git", ["grep", "-l", "-E", `"schemaVersion"[[:space:]]*:[[:space:]]*${from}([^0-9.]|$)`, baseRev, "--", "*.json"], {
+  const g = spawnSync("git", ["grep", "-l", "-E", `"schemaVersion"[[:space:]]*:[[:space:]]*${from}([^0-9.]|$)`, baseRev, "--", "*.json", "*.ndjson"], {
     cwd: root, encoding: "utf8", maxBuffer: 1 << 30, env: withoutGitVars(),
   });
   if (g.status !== 0 && g.status !== 1) throw new Error(`git grep failed: ${(g.stderr ?? "").trim()}`);
@@ -146,9 +151,16 @@ function main(argv = process.argv) {
     process.exitCode = 2;
     return;
   }
-  const r = check(root, baseRev, headRev);
-  if (r.from === r.to || r.from === null || r.to === null) {
-    console.log(`check-golden-schema: no schema bump (${r.from ?? "none"} → ${r.to ?? "none"}): nothing to check`);
+  let r;
+  try {
+    r = check(root, baseRev, headRev);
+  } catch (e) {
+    console.error(`check-golden-schema: ${e.message}`);
+    process.exitCode = 2;
+    return;
+  }
+  if (r.from === r.to) {
+    console.log(`check-golden-schema: no schema bump (${r.from} → ${r.to}): nothing to check`);
     return;
   }
   for (const e of r.exempt) console.log(`check-golden-schema: exempt ${e.path} (${e.reason})`);

@@ -10,11 +10,19 @@
 # (default sp4c-edit-breadth), LAND_HEAD to HEAD, the changed files to that diff:
 #   LAND_CHECK_PLAN=1 bash scripts/land-check.sh               # print the plan and exit
 #   LAND_BASE=<rev> bash scripts/land-check.sh                 # run it
-# Settings: LAND_CARGO_TARGET_DIR (default ~/.cache/fin-targets/land-check: kept between landings,
-# so builds are incremental; one per checkout, never shared), LAND_CACHE_DIR (default
-# ~/.cache/fin-land: the warmed font cache, keyed by the font catalog, and the wasm-bindgen CLI of
-# the locked version), LAND_MIN_FREE_GB (default 25: fail early below it), LAND_CHECK_FAIL_FAST=1
-# (stop at the first failing step; by default every step runs and the check fails at the end).
+# Settings: LAND_CARGO_TARGET_DIR (default ~/.cache/fin-targets/land-check-<hash of this checkout's
+# path>: kept between landings, so builds are incremental, and never shared with another checkout),
+# LAND_TARGET_MAX_GB (default 60: above it the incremental caches go, then the whole target dir),
+# LAND_CACHE_DIR (default ~/.cache/fin-land: the warmed font cache, one per font catalog, unused
+# ones pruned after 30 days, and the wasm-bindgen CLI of the locked version), LAND_MIN_FREE_GB
+# (default 25: below it the check fails at once, a problem of the machine, not of the landing),
+# LAND_RELEASE_INCREMENTAL (default 1: incremental release builds for the check only, the same
+# code as CI's; 0 turns it off), LAND_RUST_JOBS (test binaries run at once, default 1),
+# LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
+# check fails at the end).
+# As CI: CI=true, FIN_GATE_BASE/FIN_GATE_HEAD = the range (the commit-message, error-ledger,
+# registry and SDK-surface gates), FIN_SKEW_PIN_MAINLINE=1 under land-runner (LAND_ENTRIES set: the
+# merged commit is the integration branch's next head).
 # Needs Node and pnpm, the Rust toolchain, cmake and nasm, cargo-deny and, for the GPU tests,
 # lavapipe (FIN_GPU=software FIN_REQUIRE_GPU=1, as CI's Linux job). Network on a first run: the
 # submodules, the npm packages, the fonts, the wasm-bindgen CLI, the pinned Codex.
@@ -35,93 +43,162 @@ if [ -z "${LAND_BASE:-}" ]; then
 fi
 export LAND_BASE LAND_HEAD
 cache=${LAND_CACHE_DIR:-$HOME/.cache/fin-land}
-export CARGO_TARGET_DIR=${LAND_CARGO_TARGET_DIR:-$HOME/.cache/fin-targets/land-check}
+checkout_key=$(pwd -P | git hash-object --stdin | cut -c1-12)
+export CARGO_TARGET_DIR=${LAND_CARGO_TARGET_DIR:-$HOME/.cache/fin-targets/land-check-$checkout_key}
 # As CI's Linux job (.github/workflows/ci.yml matrix): GPU tests on lavapipe, failing rather than skipping.
 export FIN_GPU=software FIN_REQUIRE_GPU=1 FIN_REQUIRE_PLATFORM_CODECS=0
+# As GitHub Actions: CI=true (vitest's fresh-bins setup then builds nothing: the rust build step
+# built every binary with the default members' features, as CI does; blessing is refused).
+export CI=true
+export FIN_GATE_BASE=$LAND_BASE FIN_GATE_HEAD=$LAND_HEAD
+if [ -n "${LAND_ENTRIES:-}" ]; then export FIN_SKEW_PIN_MAINLINE=1; fi
+if [ "${LAND_RELEASE_INCREMENTAL:-1}" = 1 ]; then export CARGO_PROFILE_RELEASE_INCREMENTAL=true; fi
 # The real-font tests read a warmed cache (FIN_REQUIRE_FONTS=1 on the Rust lines), one per catalog.
-FIN_LAND_FONT_CACHE="$cache/font-cache/$(git hash-object crates/fin-fonts/catalog/catalog.json | cut -c1-16)"
+catalog_key=$(git hash-object crates/fin-fonts/catalog/catalog.json 2>/dev/null || echo none)
+FIN_LAND_FONT_CACHE="$cache/font-cache/${catalog_key:0:16}"
 export FIN_LAND_FONT_CACHE
 
 echo "land-check: $(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$LAND_HEAD"), CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
-node scripts/land-plan.mjs
+[ -n "${LAND_CHECK_STEPS:-}" ] || node scripts/land-plan.mjs
 if [ "${LAND_CHECK_PLAN:-0}" = 1 ]; then exit 0; fi
-plan=$(node scripts/land-plan.mjs --steps)
+# LAND_CHECK_STEPS=<file> runs that file's steps instead (the shell's own tests).
+if [ -n "${LAND_CHECK_STEPS:-}" ]; then plan=$(cat "$LAND_CHECK_STEPS"); else plan=$(node scripts/land-plan.mjs --steps); fi
 
 # ----------------------------------------------------------------------------- step functions ---
 # Called from the plan's commands (they run in a subshell of this script).
 
-# Warms the font cache once per catalog (fetches every catalog file and checks it); older ones go.
+# Warms the font cache once per catalog (fetches every catalog file and checks it). Each catalog's
+# cache stays while it is used (its .ok is touched); one unused for 30 days goes.
 land_font_cache() {
-  if [ -f "$FIN_LAND_FONT_CACHE.ok" ]; then echo "font cache: $FIN_LAND_FONT_CACHE"; return 0; fi
-  local tmp="$FIN_LAND_FONT_CACHE.tmp.$$"
-  rm -rf "$tmp"
-  cargo run -q --release -p fin-fonts --example warm_cache -- "$tmp" || { rm -rf "$tmp"; return 1; }
-  find "$cache/font-cache" -mindepth 1 -maxdepth 1 ! -name "$(basename "$tmp")" -exec rm -rf {} +
-  mv "$tmp" "$FIN_LAND_FONT_CACHE" && touch "$FIN_LAND_FONT_CACHE.ok"
+  local name old
+  if [ ! -f "$FIN_LAND_FONT_CACHE.ok" ]; then
+    local tmp="$FIN_LAND_FONT_CACHE.tmp.$$"
+    rm -rf "$tmp"
+    cargo run -q --release -p fin-fonts --example warm_cache -- "$tmp" || { rm -rf "$tmp"; return 1; }
+    rm -rf "$FIN_LAND_FONT_CACHE" && mv "$tmp" "$FIN_LAND_FONT_CACHE" || return 1
+  fi
+  touch "$FIN_LAND_FONT_CACHE.ok"
+  name=$(basename "$FIN_LAND_FONT_CACHE")
+  while IFS= read -r old; do
+    [ "$(basename "$old" .ok)" = "$name" ] || rm -rf "${old%.ok}" "$old"
+  done < <(find "$(dirname "$FIN_LAND_FONT_CACHE")" -maxdepth 1 -name '*.ok' -mtime +30)
+  echo "font cache: $FIN_LAND_FONT_CACHE"
 }
 
 # The wasm-bindgen CLI of the locked version (scripts/build-wasm.mjs refuses any other), installed
 # once under the cache dir; exported as WASM_BINDGEN for the build after it.
 land_wasm_bindgen() {
   local ver root
-  ver=$(node -e 'import("./scripts/build-wasm.mjs").then((m) => console.log(m.lockedVersion(".", "wasm-bindgen")))')
+  ver=$(node -e 'import("./scripts/build-wasm.mjs").then((m) => console.log(m.lockedVersion(".", "wasm-bindgen")))') || return
+  [ -n "$ver" ] || return 1
   root="$cache/tools/wasm-bindgen-$ver"
   if [ ! -x "$root/bin/wasm-bindgen" ]; then
-    cargo install -q wasm-bindgen-cli --version "=$ver" --locked --root "$root"
+    cargo install -q wasm-bindgen-cli --version "=$ver" --locked --root "$root" || return
   fi
   export WASM_BINDGEN="$root/bin/wasm-bindgen"
 }
 
 # --------------------------------------------------------------------------------------- run ---
-summary=()
+results=$(mktemp -d)
 t0=$(date +%s)
 finish() {
-  local rc=$? line
+  local rc=$? f
   echo
   echo "land-check summary ($(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$LAND_HEAD")):"
-  for line in "${summary[@]}"; do echo "  $line"; done
+  for f in "$results"/*.line; do [ -f "$f" ] && echo "  $(cat "$f")"; done
   if [ "$rc" = 0 ]; then echo "land-check: passed in $(fmt $(( $(date +%s) - t0 )))"
   else echo "land-check: FAILED (exit $rc) after $(fmt $(( $(date +%s) - t0 )))"; fi
+  rm -rf "$results"
 }
 trap finish EXIT
 
+n=0
+# Runs one step and records its line in the summary; returns its exit status.
 step() { # name command
-  local name=$1 run=$2 start rc=0
+  local name=$1 run=$2 start rc=0 took id=${STEP_ID:-}
+  if [ -z "$id" ]; then n=$((n + 1)); id=$(printf '%03d' "$n"); fi
   echo
   echo "=== land-check: $name: $run"
   start=$(date +%s)
   ( eval "$run" ) </dev/null || rc=$?
-  local took; took=$(fmt $(( $(date +%s) - start )))
+  took=$(fmt $(( $(date +%s) - start )))
   if [ "$rc" != 0 ]; then
-    summary+=("$(printf '%-22s FAILED (exit %s) after %s' "$name" "$rc" "$took")")
+    printf '%-22s FAILED (exit %s) after %s' "$name" "$rc" "$took" > "$results/$id.line"
     echo "--- land-check: $name FAILED (exit $rc) after $took"
     return "$rc"
   fi
-  summary+=("$(printf '%-22s ok %s' "$name" "$took")")
+  printf '%-22s ok %s' "$name" "$took" > "$results/$id.line"
   echo "--- land-check: $name ok in $took"
+}
+
+# Steps that share a group run at the same time, each into its own log, printed when all ended.
+group() { # name<TAB>command lines
+  local name run i=0 pids=() logs=() rc=0 start
+  start=$(date +%s)
+  echo
+  echo "=== land-check: at the same time: $(cut -f1 <<< "$1" | paste -sd, - | sed 's/,/, /g')"
+  while IFS=$'\t' read -r name run; do
+    i=$((i + 1))
+    logs+=("$results/group-$i.log")
+    n=$((n + 1))
+    STEP_ID=$(printf '%03d' "$n") step "$name" "$run" > "$results/group-$i.log" 2>&1 &
+    pids+=($!)
+  done <<< "$1"
+  for i in "${!pids[@]}"; do wait "${pids[$i]}" || rc=1; done
+  for i in "${!logs[@]}"; do cat "${logs[$i]}"; done
+  echo "--- land-check: the group took $(fmt $(( $(date +%s) - start )))"
+  return "$rc"
 }
 
 free_gb() { df -Pk "$1" | awk 'NR == 2 { print int($4 / 1048576) }'; }
 disk() {
-  local need=${LAND_MIN_FREE_GB:-25} dir=$CARGO_TARGET_DIR gb
+  local need=${LAND_MIN_FREE_GB:-25} max=${LAND_TARGET_MAX_GB:-60} dir=$CARGO_TARGET_DIR gb size
   mkdir -p "$dir" "$cache"
+  size=$(du -sk "$dir" 2>/dev/null | awk '{ print int($1 / 1048576) }')
+  if [ "${size:-0}" -gt "$max" ]; then
+    echo "target dir: ${size} GB, over ${max} GB: removing its incremental caches"
+    find "$dir" -mindepth 2 -maxdepth 2 -type d -name incremental -exec rm -rf {} +
+    size=$(du -sk "$dir" | awk '{ print int($1 / 1048576) }')
+    if [ "$size" -gt "$max" ]; then echo "target dir: still ${size} GB: cargo clean (the next build is a cold one)"; cargo clean -q; fi
+  fi
   for d in . "$dir"; do
     gb=$(free_gb "$d")
-    [ "$gb" -ge "$need" ] || die "only ${gb} GB free where $d is (need $need): clean up first (old target dirs, archive/ scratch)"
+    [ "$gb" -ge "$need" ] || die "the machine has only ${gb} GB free where $d is (need $need): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
   done
-  echo "free: $(free_gb .) GB here, $(free_gb "$dir") GB at the target dir"
+  echo "free: $(free_gb .) GB here, $(free_gb "$dir") GB at the target dir; target dir ${size:-0} GB"
 }
-step "disk" disk
-step "submodules" "git submodule update --init --recommend-shallow --jobs 4"
-step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
+if [ "${LAND_CHECK_SKIP_SETUP:-0}" != 1 ]; then
+  step "disk" disk
+  step "submodules" "git submodule update --init --recommend-shallow --jobs 4"
+  step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
+fi
 # Every planned step runs even after one failed (unless LAND_CHECK_FAIL_FAST=1), so a rejection
 # names every failure at once; the check fails at the end.
 failed=0
-while IFS=$'\t' read -r name run; do
+outcome() { if [ "$1" != 0 ]; then failed=1; [ "${LAND_CHECK_FAIL_FAST:-0}" != 1 ] || exit 1; fi; }
+pending="" pending_group=""
+flush() {
+  [ -n "$pending" ] || return 0
+  local rc=0
+  if [ "$(wc -l <<< "$pending")" -gt 1 ]; then group "$pending" || rc=$?
+  else step "$(cut -f1 <<< "$pending")" "$(cut -f2- <<< "$pending")" || rc=$?; fi
+  pending="" pending_group=""
+  outcome "$rc"
+}
+while IFS=$'\t' read -r name grp run; do
   [ -n "$name" ] || continue
-  if ! step "$name" "$run"; then
-    failed=1
-    [ "${LAND_CHECK_FAIL_FAST:-0}" != 1 ] || exit 1
-  fi
+  if [ "$grp" != "-" ] && [ "$grp" = "$pending_group" ]; then pending+=$'\n'"$name"$'\t'"$run"; continue; fi
+  flush
+  if [ "$grp" != "-" ]; then pending="$name"$'\t'"$run" pending_group=$grp; continue; fi
+  rc=0; step "$name" "$run" || rc=$?
+  outcome "$rc"
 done <<< "$plan"
+flush
+# The check never changes tracked files (land-runner refuses a landing whose check did).
+tree_clean() {
+  local changed; changed=$(git status --porcelain --untracked-files=no)
+  [ -z "$changed" ] || { echo "tracked files changed:"; echo "$changed"; return 1; }
+}
+rc=0; step "tree clean" tree_clean || rc=$?
+outcome "$rc"
 [ "$failed" = 0 ] || exit 1

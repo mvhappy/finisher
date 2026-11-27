@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { cargoTestInvocations, WORKFLOW } from "./check-ci-tests.mjs";
 import {
-  compiledIn, cratesOf, dependents, owner, patchedCrates, plan, refsInLine, SEPARATE_LINES, select,
+  changedFiles, CI_STEPS, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
 
-// A small workspace: core ← media ← workers; core ← wasm; core ← fin; node (cdylib) ← nothing;
+// A small workspace: core ← media ← {workers, node, compositor}; core ← wasm; core ← fin;
 // fetch and the plugin tooling outside the defaults; codecs takes a patched registry crate.
 const crate = (name, deps = [], { dir = `crates/${name}`, isDefault = true, registryDeps = [] } = {}) => ({ name, dir, deps, registryDeps, isDefault });
 const CRATES = [
@@ -19,6 +19,8 @@ const CRATES = [
   crate("fin-wasm", ["fin-core"]),
   crate("fin", ["fin-core"]),
   crate("fin-node", ["fin-media"]),
+  crate("fin-compositor"),
+  crate("fin-jobhost"),
   crate("fin-registry"),
   crate("fin-codecs", [], { registryDeps: ["cros-codecs"] }),
   crate("fin-svt-sys"),
@@ -29,6 +31,7 @@ const CRATES = [
   crate("fin-plugin-cli", ["fin-plugin-test"], { isDefault: false }),
   crate("example-rust-tools", ["fin-plugin-sdk"], { dir: "examples/plugins/rust-tools", isDefault: false }),
 ];
+CRATES.find((c) => c.name === "fin-media").deps.push("fin-compositor");
 const pkg = (name, dir, deps = []) => ({ name, dir, deps });
 const PACKAGES = [
   pkg("@finisher/core-types", "packages/core-types"),
@@ -44,10 +47,14 @@ const REFS = [
   { path: "packages/contracts/limits.json", owner: { kind: "crate", name: "fin-media" }, propagate: true },
   { path: "apps/finisherd/src/media/preflight.ts", owner: { kind: "crate", name: "fin-wasm" }, propagate: false },
   { path: "crates/fin-registry/tests/data/classes.txt", owner: { kind: "package", name: "@finisher/contracts" }, propagate: false },
+  { path: "scripts/check-wasm-deps.mjs", owner: { kind: "crate", name: "fin-core" }, propagate: false },
+  { path: "scripts/scrub-transcript.mjs", owner: { kind: "package", name: "finisherd" }, propagate: false },
 ];
 const run = (changed, extra = {}) => plan({ changed, crates: CRATES, packages: PACKAGES, refs: REFS, patched: { "cros-codecs": "third_party/cros-codecs" }, submodules: ["third_party/svt-av1"], ...extra });
 const names = (p) => p.steps.map((s) => s.name);
 const cmd = (p, name) => p.steps.find((s) => s.name === name)?.run;
+const RUN = 'FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 node scripts/land-rust-tests.mjs run';
+const NFF = (line) => line.replace("cargo test", "cargo test --no-fail-fast");
 
 test("docs- and scripts-only ranges select no crate or package: gates and the golden check only", () => {
   const p = run(["docs/specs/x.md", "scripts/gates.mjs", ".github/workflows/ci.yml", "README.md", "third_party/runtime.json"]);
@@ -60,39 +67,70 @@ test("docs- and scripts-only ranges select no crate or package: gates and the go
 test("a fin-core change selects its reverse dependencies over every edge kind, and the TS edges", () => {
   const p = run(["crates/fin-core/src/model/mod.rs"]);
   assert.deepEqual(p.crates, ["fin", "fin-core", "fin-media", "fin-node", "fin-store-xhost", "fin-wasm", "fin-workers"]);
-  // fin → finisherd and eval; fin-node and fin-workers → the addon package and eval; fin-wasm → preview.
   assert.deepEqual(p.packages, ["@finisher/eval", "@finisher/fin-node", "@finisher/plugin-sdk", "@finisher/preview", "finisherd"]);
   assert.equal(p.wasm, true);
-  assert.equal(cmd(p, "rust tests"), 'FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 cargo test --no-fail-fast --release -p fin-core -p fin-media -p fin-workers -p fin-wasm -p fin -p fin-node');
-  assert.equal(cmd(p, "rust fin-node"), SEPARATE_LINES["fin-node"].replace("cargo test", "cargo test --no-fail-fast"));
-  // fin's online tests load the production addon; everything else the test-hooks one.
-  assert.deepEqual(names(p).slice(0, 5), ["golden-schema", "gates", "fin-node build", "fin-node build:test", "font cache"]);
-  assert.ok(names(p).indexOf("wasm checks") < names(p).indexOf("vitest"));
+  // Built once as CI builds the default members; only the selected crates' binaries run.
+  assert.equal(cmd(p, "rust build"), "node scripts/land-rust-tests.mjs build");
+  assert.equal(cmd(p, "rust tests"), `${RUN} fin-core fin-media fin-workers fin-wasm fin fin-node`);
+  assert.equal(cmd(p, "rust fin-node"), NFF(SEPARATE_LINES["fin-node"]));
+  assert.deepEqual(names(p), [
+    "golden-schema", "gates", "clippy", "fin-node build", "fin-node build:test", "font cache", "rust build",
+    "wasm build", "wasm checks", "codex pin", "rust tests", "vitest", "doc tests", "rust fin-node",
+  ]);
+  // The tests run side by side, after every build they need.
+  assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["rust tests", "tests"], ["vitest", "tests"]]);
   assert.equal(cmd(p, "vitest"), "FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 pnpm exec vitest run --passWithNoTests packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd");
-  // The cross-host harness is selected but never tested, as in CI.
-  assert.ok(!p.steps.some((s) => s.run.includes("fin-store-xhost")));
+  assert.equal(cmd(p, "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-node"], CLIPPY_HOOK_LINES["fin-workers"]].join(" && "));
+  assert.ok(!p.steps.some((s) => s.run.includes("fin-store-xhost")), "the cross-host harness is never tested, as in CI");
+});
+
+test("a Rust change under fin-node, fin-workers or the media stack selects fin too (fixpoint) and the production addon", () => {
+  for (const f of ["crates/fin-node/src/lib.rs", "crates/fin-workers/src/main.rs", "crates/fin-compositor/src/lib.rs"]) {
+    const p = run([f]);
+    assert.ok(p.packages.includes("finisherd"), f);
+    assert.ok(p.crates.includes("fin"), `${f}: fin's online tests run finisherd on that addon`);
+    assert.ok(names(p).includes("fin-node build"), f);
+    assert.match(cmd(p, "rust tests"), / fin$| fin /, f);
+  }
 });
 
 test("a fin-wasm-only change: its native tests, the browser builds and the preview package", () => {
   const p = run(["crates/fin-wasm/tests/golden/fonts.json"]);
   assert.deepEqual(p.crates, ["fin-wasm"]);
   assert.deepEqual(p.packages, ["@finisher/preview"]);
-  assert.deepEqual(names(p), ["golden-schema", "gates", "fin-node build:test", "font cache", "rust tests", "wasm build", "wasm checks", "vitest"]);
-  assert.match(cmd(p, "rust tests"), /cargo test --no-fail-fast --release -p fin-wasm$/);
-  assert.match(cmd(p, "wasm build"), /^land_wasm_bindgen && node scripts\/build-wasm\.mjs$/);
+  assert.deepEqual(names(p), ["golden-schema", "gates", "clippy", "fin-node build:test", "font cache", "rust build", "wasm build", "wasm checks", "rust tests", "vitest", "doc tests"]);
+  assert.equal(cmd(p, "rust tests"), `${RUN} fin-wasm`);
   assert.match(cmd(p, "vitest"), /^FIN_REQUIRE_WASM=1 .* packages\/preview$/);
+});
+
+test("@finisher/preview selected without fin-wasm still builds the wasm its tests load", () => {
+  for (const f of ["packages/core-types/src/index.ts", "packages/contracts/errors.json", "packages/preview/src/index.ts"]) {
+    const p = run([f]);
+    assert.ok(p.packages.includes("@finisher/preview"), f);
+    assert.equal(p.wasm, true, f);
+    assert.ok(names(p).includes("wasm build"), f);
+    assert.match(cmd(p, "vitest"), /^FIN_REQUIRE_WASM=1 /, f);
+  }
 });
 
 test("a TS-only change: the package and its dependents, fin for finisherd, and crates whose tests read the file", () => {
   const p = run(["apps/finisherd/src/media/preflight.ts"]);
-  // fin's online tests start finisherd from source; fin-wasm's test reads preflight.ts (no dependents).
   assert.deepEqual(p.crates, ["fin", "fin-wasm"]);
   assert.ok(p.packages.includes("finisherd"));
   assert.ok(names(p).includes("codex pin"));
-  const q = run(["packages/preview/src/index.ts"]);
+  const q = run(["packages/eval/src/index.ts"]);
   assert.deepEqual(q.crates, []);
-  assert.deepEqual(q.packages, ["@finisher/preview"]);
-  assert.deepEqual(names(q), ["golden-schema", "gates", "fin-node build:test", "vitest"]);
+  assert.deepEqual(q.packages, ["@finisher/eval"]);
+  // The default members are still built (vitest runs fin and the fakes from the target dir).
+  assert.deepEqual(names(q), ["golden-schema", "gates", "fin-node build:test", "rust build", "vitest"]);
+});
+
+test("scripts a test reads select that test's crate or package (and the gate tests)", () => {
+  const p = run(["scripts/check-wasm-deps.mjs"]);
+  assert.deepEqual(p.crates, ["fin-core"], "named from a test: no dependents");
+  assert.ok(names(p).includes("gate tests"));
+  const q = run(["scripts/scrub-transcript.mjs"]);
+  assert.ok(q.packages.includes("finisherd"));
 });
 
 test("a file compiled into a crate selects its dependents; a package reading a crate file selects only that package", () => {
@@ -103,32 +141,34 @@ test("a file compiled into a crate selects its dependents; a package reading a c
   assert.deepEqual(q.packages, ["@finisher/contracts"], "not contracts' dependents: only its own test reads the file");
 });
 
-test("global triggers select everything; the default line then has no -p", () => {
+test("global triggers select everything", () => {
   for (const f of ["Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".cargo/config.toml", "scripts/tmpfs-test-runner.sh"]) {
     const p = run([f]);
     assert.equal(p.crates.length, CRATES.length, f);
-    assert.equal(cmd(p, "rust tests"), 'FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 cargo test --no-fail-fast --release', f);
+    assert.match(cmd(p, "rust tests"), / fin-core .* fin-svt-sys$/, f);
   }
   for (const f of ["pnpm-lock.yaml", "package.json", "vitest.config.ts", "tsconfig.base.json", "pnpm-workspace.yaml"]) {
     const p = run([f]);
     assert.equal(p.packages.length, PACKAGES.length, f);
-    assert.equal(cmd(p, "vitest"), "FIN_REQUIRE_SERVER=1 pnpm exec vitest run --passWithNoTests", f);
+    assert.equal(cmd(p, "vitest"), "FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 pnpm exec vitest run --passWithNoTests", f);
   }
 });
 
 test("vendored sources: a submodule selects the crate that builds it; a patched crate its dependents; an unnamed one everything", () => {
   assert.deepEqual(run(["third_party/svt-av1"]).crates, ["fin-svt-sys"]);
   assert.deepEqual(run(["third_party/cros-codecs/src/vp9.rs"]).crates, ["fin-codecs"]);
-  assert.equal(cmd(run(["third_party/cros-codecs/src/vp9.rs"]), "rust fin-codecs"), SEPARATE_LINES["fin-codecs"].replace("cargo test", "cargo test --no-fail-fast"));
+  assert.equal(cmd(run(["third_party/cros-codecs/src/vp9.rs"]), "rust fin-codecs"), NFF(SEPARATE_LINES["fin-codecs"]));
   const all = run(["third_party/new-lib/src/a.c"]);
   assert.equal(all.crates.length, CRATES.length);
   assert.equal(all.packages.length, PACKAGES.length);
 });
 
-test("CI's separate lines and the plugin tooling run only when selected", () => {
-  assert.deepEqual(names(run(["crates/fin-fetch/src/lib.rs"])), ["golden-schema", "gates", "rust fin-fetch"]);
+test("CI's separate lines, clippy's test-hooks lines and the plugin tooling run only when selected", () => {
+  assert.deepEqual(names(run(["crates/fin-fetch/src/lib.rs"])), ["golden-schema", "gates", "clippy", "rust fin-fetch"]);
+  assert.equal(cmd(run(["crates/fin-fetch/src/lib.rs"]), "clippy"), CLIPPY_LINES.join(" && "));
+  assert.equal(cmd(run(["crates/fin-jobhost/src/lib.rs"]), "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-jobhost"]].join(" && "));
   const reg = run(["crates/fin-registry/src/atomic.rs"]);
-  assert.deepEqual(names(reg).slice(-2), ["rust tests", "rust fin-registry"]);
+  assert.deepEqual(names(reg).slice(-3), ["rust tests", "doc tests", "rust fin-registry"]);
   for (const f of ["crates/fin-plugin-sdk/src/lib.rs", "examples/plugins/rust-tools/src/main.rs", "examples/plugins/ts-tools/src/plugin.ts", "packages/plugin-sdk/src/index.ts"]) {
     const p = run([f]);
     assert.ok(names(p).includes("plugin conformance"), f);
@@ -136,12 +176,27 @@ test("CI's separate lines and the plugin tooling run only when selected", () => 
   }
 });
 
-test("every cargo test line the plan can emit is one of ci.yml's", () => {
-  const ci = cargoTestInvocations(readFileSync(new URL(`../${WORKFLOW}`, import.meta.url), "utf8")).map((a) => a.join(" "));
+const ciText = () => readFileSync(new URL(`../${WORKFLOW}`, import.meta.url), "utf8");
+
+test("every cargo test and clippy line the plan emits is one of ci.yml's (the default members' build is `cargo test --release`)", () => {
+  const ci = cargoTestInvocations(ciText()).map((a) => a.join(" "));
+  assert.ok(ci.includes("--release"), "ci.yml tests the default members with `cargo test --release`");
   const p = run(["Cargo.lock", "examples/plugins/ts-tools/x.ts"]);
-  const lines = p.steps.flatMap((s) => s.run.split(" && ")).map((l) => /cargo test --no-fail-fast (.*)$/.exec(l)?.[1]).filter(Boolean);
-  assert.ok(lines.length >= 6);
-  for (const l of lines) assert.ok(ci.includes(l), `not in ci.yml: cargo test ${l}`);
+  const lines = p.steps.flatMap((s) => s.run.split(" && "));
+  const tests = lines.map((l) => /cargo test --no-fail-fast (.*)$/.exec(l)?.[1]).filter(Boolean);
+  assert.ok(tests.length >= 6);
+  for (const l of tests) assert.ok(ci.includes(l) || l === "--release --doc", `not in ci.yml: cargo test ${l}`);
+  const clippy = lines.filter((l) => l.startsWith("cargo clippy"));
+  assert.equal(clippy.length, CLIPPY_LINES.length + Object.keys(CLIPPY_HOOK_LINES).length);
+  for (const l of clippy) assert.ok(ciText().includes(l), `not in ci.yml: ${l}`);
+});
+
+test("every step of ci.yml's ci job is placed: planned, setup, or skipped with a reason, and none is stale", () => {
+  const job = /\n {2}ci:\n([\s\S]*?)(?=\n {2}[a-z][\w-]*:\n|$)/.exec(ciText())[1];
+  const keys = [...job.matchAll(/^ {6}- (?:name: (.+)|uses: ([^@\s]+))/gm)].map((m) => (m[1] ?? m[2]).replace(/ \(.*$/, "").trim());
+  assert.ok(keys.length > 20);
+  for (const k of keys) assert.match(CI_STEPS[k] ?? "", /^(plan|setup|skip): ./, `ci.yml step "${k}" is not placed in land-plan.mjs CI_STEPS`);
+  for (const k of Object.keys(CI_STEPS)) assert.ok(keys.includes(k), `CI_STEPS names "${k}", which ci.yml no longer has`);
 });
 
 test("owner: the longest directory prefix wins, never a sibling with a common prefix", () => {
@@ -172,18 +227,6 @@ test("cratesOf reads cargo metadata --no-deps: dirs, workspace edges of every ki
   ]);
 });
 
-test("references: repo-relative or through ../, comments skipped; compiled in only outside tests", () => {
-  assert.deepEqual(refsInLine('pub const J: &str = include_str!("../../../packages/contracts/limits.json");'), ["packages/contracts/limits.json"]);
-  assert.deepEqual(refsInLine('    .join("../../tests/fixtures/auth/handshake.json");'), ["tests/fixtures/auth/handshake.json"]);
-  assert.deepEqual(refsInLine('let p = dir.join("tests/fixtures/x.json");'), [], "a crate's own tests/ dir");
-  assert.deepEqual(refsInLine("// see packages/contracts/limits.json"), []);
-  assert.deepEqual(refsInLine('"where": "apps/finisherd/src/main.ts:12",'), ["apps/finisherd/src/main.ts"]);
-  assert.equal(compiledIn("crates/a/src/lib.rs", 'include_str!("../x")'), true);
-  assert.equal(compiledIn("crates/a/tests/t.rs", 'include_str!("../x")'), false);
-  assert.equal(compiledIn("crates/a/build.rs", 'let d = "third_party/x";'), true);
-  assert.equal(compiledIn("crates/a/src/lib.rs", 'read("../x")'), false);
-});
-
 test("patchedCrates reads [patch.*] path entries", () => {
   const toml = '[workspace]\nmembers = []\n[patch.crates-io]\ncros-codecs = { path = "third_party/cros-codecs" }\nfoo = "1"\n[profile.dev]\nbar = { path = "x" }\n';
   assert.deepEqual(patchedCrates(toml), { "cros-codecs": "third_party/cros-codecs" });
@@ -192,6 +235,19 @@ test("patchedCrates reads [patch.*] path entries", () => {
 test("select explains what selected everything", () => {
   const s = select({ changed: ["Cargo.lock"], crates: CRATES, packages: PACKAGES });
   assert.deepEqual(s.why, ["Cargo.lock: every crate"]);
+});
+
+test("changedFiles unions the runner's list with the diff without rename detection (a rename names its old path)", () => {
+  const root = fixtureRoot({ "crates/a/src/lib.rs": "pub fn a() {}\n" });
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: root, encoding: "utf8" }).stdout.trim();
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "a");
+  const base = git("rev-parse", "HEAD");
+  git("mv", "crates/a", "crates/b");
+  git("commit", "-q", "-m", "b");
+  const listed = join(fixtureRoot({ "c.txt": "crates/b/src/lib.rs\nREADME.md\n" }), "c.txt");
+  assert.deepEqual(changedFiles(root, { base, head: "HEAD", changedFile: listed }), ["README.md", "crates/a/src/lib.rs", "crates/b/src/lib.rs"]);
 });
 
 test("land-check.sh with LAND_CHECK_PLAN=1 prints the plan of this tree and exits", { skip: process.platform === "win32" && "bash runner" }, () => {
@@ -206,4 +262,49 @@ test("land-check.sh with LAND_CHECK_PLAN=1 prints the plan of this tree and exit
   assert.match(r.stdout, /crates: +fin-wasm\n/);
   assert.match(r.stdout, /wasm build: land_wasm_bindgen/);
   assert.doesNotMatch(r.stdout, /=== land-check/, "nothing ran");
+});
+
+/** A throwaway repository holding only land-check.sh (it needs no planner with LAND_CHECK_STEPS). */
+function shellRepo() {
+  const root = fixtureRoot({ "scripts/land-check.sh": readFileSync(new URL("./land-check.sh", import.meta.url), "utf8"), "tracked.txt": "x\n" });
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: root, encoding: "utf8" });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "x");
+  return root;
+}
+const runShell = (root, steps, dir) => {
+  const file = join(fixtureRoot({ "steps.tsv": `${steps.map((s) => s.join("\t")).join("\n")}\n` }), "steps.tsv");
+  return spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
+    cwd: root, encoding: "utf8",
+    env: { ...process.env, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: dir },
+  });
+};
+
+test("land-check.sh runs a group's steps at the same time, every step after a failure, and fails at the end", { skip: process.platform === "win32" && "bash runner" }, () => {
+  const dir = fixtureRoot({});
+  const mark = (n) => `date +%s%N > ${join(dir, n)}`;
+  const r = runShell(shellRepo(), [
+    ["first", "-", "echo one"],
+    ["a", "tests", `${mark("a.start")}; sleep 1; ${mark("a.end")}`],
+    ["b", "tests", `${mark("b.start")}; sleep 1; exit 3`],
+    ["after", "-", `${mark("after")}`],
+  ], dir);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const t = (n) => BigInt(readFileSync(join(dir, n), "utf8").trim());
+  assert.ok(t("b.start") < t("a.end") && t("a.start") < t("a.end"), "a and b overlapped");
+  assert.ok(t("after") >= t("a.end"), "the step after the group waited for it, and ran after b failed");
+  const summary = r.stdout.slice(r.stdout.indexOf("land-check summary"));
+  assert.match(summary, /first +ok .*\n.*a +ok .*\n.*b +FAILED \(exit 3\).*\n.*after +ok .*\n.*tree clean +ok/);
+  assert.match(summary, /land-check: FAILED \(exit 1\)/);
+});
+
+test("land-check.sh fails when a step changed a tracked file", { skip: process.platform === "win32" && "bash runner" }, () => {
+  const root = shellRepo();
+  const ok = runShell(root, [["fine", "-", "echo ok > untracked.txt"]], fixtureRoot({}));
+  assert.equal(ok.status, 0, ok.stdout);
+  const r = runShell(root, [["edit", "-", "echo y > tracked.txt"]], fixtureRoot({}));
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /tracked files changed:\n M tracked.txt/);
+  assert.match(r.stdout, /tree clean +FAILED/);
 });
