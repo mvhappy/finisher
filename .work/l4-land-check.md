@@ -4,7 +4,7 @@ Goal: scripts/land-check.sh for the merge queue: gates, golden-schema check, aff
 
 ## Status
 - Review findings 1-14 fixed (fixpoint selection, land-refs.mjs scanner, preview → wasm, gate env, per-checkout target dir, clippy + CI step map, ndjson goldens, renames, tree-clean check, target-dir pruning).
-- Time cut: default members built once (land-rust-tests.mjs build), selected binaries run beside vitest; release incremental on.
+- Time cut: default members built once (land-rust-tests.mjs build), selected binaries run beside vitest; release incremental measured (no gain), off.
 
 ## Next step
 - Re-measure docs, TS-only, fin-wasm-only and fin-core ranges (cold and warm) on fresh heads; incremental on vs off for fin-core.

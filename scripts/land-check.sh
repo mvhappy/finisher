@@ -16,8 +16,9 @@
 # LAND_CACHE_DIR (default ~/.cache/fin-land: the warmed font cache, one per font catalog, unused
 # ones pruned after 30 days, and the wasm-bindgen CLI of the locked version), LAND_MIN_FREE_GB
 # (default 25: below it the check fails at once, a problem of the machine, not of the landing),
-# LAND_RELEASE_INCREMENTAL (default 1: incremental release builds for the check only, the same
-# code as CI's; 0 turns it off), LAND_RUST_JOBS (test binaries run at once, default 1),
+# LAND_RELEASE_INCREMENTAL=1 (incremental release builds for the check only; off by default: on a
+# fin-core change the default members' test build took 26m06s with it and 26m09s without, and its
+# caches cost disk), LAND_RUST_JOBS (test binaries run at once, default 1),
 # LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
 # check fails at the end).
 # As CI: CI=true, FIN_GATE_BASE/FIN_GATE_HEAD = the range (the commit-message, error-ledger,
@@ -52,7 +53,7 @@ export FIN_GPU=software FIN_REQUIRE_GPU=1 FIN_REQUIRE_PLATFORM_CODECS=0
 export CI=true
 export FIN_GATE_BASE=$LAND_BASE FIN_GATE_HEAD=$LAND_HEAD
 if [ -n "${LAND_ENTRIES:-}" ]; then export FIN_SKEW_PIN_MAINLINE=1; fi
-if [ "${LAND_RELEASE_INCREMENTAL:-1}" = 1 ]; then export CARGO_PROFILE_RELEASE_INCREMENTAL=true; fi
+if [ "${LAND_RELEASE_INCREMENTAL:-0}" = 1 ]; then export CARGO_PROFILE_RELEASE_INCREMENTAL=true; fi
 # The real-font tests read a warmed cache (FIN_REQUIRE_FONTS=1 on the Rust lines), one per catalog.
 catalog_key=$(git hash-object crates/fin-fonts/catalog/catalog.json 2>/dev/null || echo none)
 FIN_LAND_FONT_CACHE="$cache/font-cache/${catalog_key:0:16}"
