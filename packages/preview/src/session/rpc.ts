@@ -124,6 +124,8 @@ export interface PreviewRpc {
   mediaPreviewFrames(params: MediaPreviewFramesParams): Promise<MediaPreviewFramesResult>;
   /** `media.templateVerdict`: the look's listing of a Lottie template, before the Lottie worker draws it (6F Task 17; `side` starts a sized check). */
   mediaTemplateVerdict(params: MediaTemplateVerdictParams): Promise<MediaTemplateVerdictResult>;
+  /** `fonts.url`: a capability URL for a font file the project pins (6F Task 5; the Lottie worker's text slots, Task 9). */
+  fontsUrl(params: { readonly projectId: string; readonly sha256: string; readonly branch?: string }): Promise<MediaUrlResult>;
 }
 
 /**

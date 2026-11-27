@@ -6,6 +6,11 @@
 //! shader cache pointed at its job's `out/`, so the driver's compiled pipelines (and the
 //! draw-time variants a software rasteriser such as llvmpipe compiles) land in a Fossilize
 //! database `finisherd` shares, read-only, with confined workers. Nothing it draws is kept.
+//!
+//! `Compositor::warm_web` (6F Task 9) is the browser player's: the same plans through the async
+//! driver (read back and drawn onto a texture of the canvas's format, so the canvas's output
+//! pass is built too) and a straight-alpha texture picture (a Lottie frame's ingest); no scales,
+//! which the browser never makes.
 
 use std::sync::Arc;
 
@@ -14,10 +19,13 @@ use fin_core::{CoreError, Rational};
 use fin_media::{ColourTags, PixelFormat, Range, Rotation, Size};
 use serde_json::{Value, json};
 
+use crate::accum::Start;
 use crate::blend;
 use crate::device::Gpu;
 use crate::gpu::Compositor;
-use crate::picture::{FramePair, Picture, PictureProvider, RgbaColour, RgbaPicture};
+use crate::picture::{
+    FramePair, Picture, PictureProvider, RgbaColour, RgbaPicture, TexturePicture,
+};
 use crate::source::{LayerIssue, SourceFrame};
 use crate::stages::{Lut3d, MattePicture};
 
@@ -49,6 +57,8 @@ struct Pictures {
     lut: Arc<Lut3d>,
     /// A matte of the picture's size, a horizontal ramp.
     matte: Arc<MattePicture>,
+    /// When set, image layers get this straight-alpha texture of `rgba` (`warm_web`).
+    straight: Option<wgpu::Texture>,
 }
 
 impl Pictures {
@@ -80,6 +90,7 @@ impl Pictures {
                     .collect(),
                 range: Range::Full,
             }),
+            straight: None,
         }
     }
 
@@ -107,6 +118,15 @@ impl Pictures {
 
 impl PictureProvider for Pictures {
     fn picture(&mut self, layer: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        if let (ItemKind::Image, Some(texture)) = (layer.kind, &self.straight) {
+            return Ok(Picture::Texture(TexturePicture {
+                texture,
+                size: self.size,
+                display: self.size,
+                colour: RgbaColour::Rec709Encoded,
+                premultiplied: false,
+            }));
+        }
         if layer.kind == ItemKind::Image {
             return Ok(Picture::Rgba(RgbaPicture {
                 size: self.size,
@@ -257,4 +277,85 @@ impl Compositor {
         }
         Ok(self.pipelines_created())
     }
+
+    /// The browser's warm (6F Task 9): every plan above at the small source size, read back and
+    /// drawn onto a texture of `canvas` (the canvas's format: its output pass) through the async
+    /// driver, then an image layer from a straight-alpha texture (a Lottie frame's ingest); the
+    /// number of pipelines built so far. No scales: the browser makes none. Awaited, never
+    /// blocked on (a blocked worker never sees WebGPU's promises).
+    pub async fn warm_web(
+        &mut self,
+        gpu: &Gpu,
+        canvas: wgpu::TextureFormat,
+    ) -> Result<usize, CoreError> {
+        let size = SRCS[0];
+        let mut pictures = Pictures::new(size);
+        let outs = &OUTS[..2];
+        let targets: Vec<wgpu::Texture> = outs.iter().map(|&o| surface(gpu, o, canvas)).collect();
+        let plans = plans(size);
+        let mut image = layer(2, "rgba", json!("normal"), 1.0, None);
+        image["kind"] = json!("image");
+        let straight = plan(size, vec![image]);
+        for p in &plans {
+            for (&out, target) in outs.iter().zip(&targets) {
+                self.render_async(gpu, p, &mut pictures, out, Start::OpaqueBlack)
+                    .await?;
+                self.render_onto(gpu, p, &mut pictures, target).await?;
+            }
+        }
+        pictures.straight = Some(texture_of(gpu, size, &pictures.rgba));
+        for target in &targets {
+            self.render_onto(gpu, &straight, &mut pictures, target)
+                .await?;
+        }
+        Ok(self.pipelines_created())
+    }
+}
+
+/// A texture of `format` and `size` standing in for a canvas's surface.
+fn surface(gpu: &Gpu, size: Size, format: wgpu::TextureFormat) -> wgpu::Texture {
+    gpu.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("warm canvas"),
+        size: wgpu::Extent3d {
+            width: size.width,
+            height: size.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    })
+}
+
+/// An `rgba8unorm` texture of `size` holding `data` (a Lottie frame's upload, `lottie/upload.ts`).
+fn texture_of(gpu: &Gpu, size: Size, data: &[u8]) -> wgpu::Texture {
+    let extent = wgpu::Extent3d {
+        width: size.width,
+        height: size.height,
+        depth_or_array_layers: 1,
+    };
+    let t = gpu.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("warm straight picture"),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    gpu.queue().write_texture(
+        t.as_image_copy(),
+        data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * size.width),
+            rows_per_image: Some(size.height),
+        },
+        extent,
+    );
+    t
 }

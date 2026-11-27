@@ -7,6 +7,7 @@ import type { AudioRows } from "./audio-rows.ts";
 import type { BudgetRows } from "./budget-rows.ts";
 import type { ClientPath } from "./client-path.ts";
 import type { DecodeRows } from "./decode-rows.ts";
+import type { IngestRows } from "./ingest-rows.ts";
 import type { LottieRows } from "./lottie-rows.ts";
 import type { T2Rows } from "./t2-rows.ts";
 import type { PlayerRows } from "./player-rows.ts";
@@ -100,6 +101,8 @@ export interface Harness {
   t2: T2Rows;
   /** 6F Task 22's latency and budget rows: `budget-rows.ts`. */
   budgets: BudgetRows;
+  /** 6F Task 9's ingest rows: `ingest-rows.ts`. */
+  ingest: IngestRows;
 }
 
 declare global {
@@ -318,5 +321,6 @@ const player = lazy(() => import("./player-rows.ts").then((m) => m.playerRows));
 const lottie = lazy(() => import("./lottie-rows.ts").then((m) => m.lottieRows));
 const t2 = lazy(() => import("./t2-rows.ts").then((m) => m.t2Rows));
 const budgets = lazy(() => import("./budget-rows.ts").then((m) => m.budgetRows));
+const ingest = lazy(() => import("./ingest-rows.ts").then((m) => m.ingestRows));
 
-window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player, lottie, t2, budgets };
+window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player, lottie, t2, budgets, ingest };

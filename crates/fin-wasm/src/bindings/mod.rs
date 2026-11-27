@@ -34,3 +34,4 @@ pub mod demux;
 mod rasters;
 // Task 8: `Compositor` (`open`, `renderReadback` on WebGPU).
 mod compositor;
+mod pictures;
