@@ -73,7 +73,7 @@ export interface FrameReply {
   readonly height: number;
   readonly display: { readonly width: number; readonly height: number };
   readonly frame: number;
-  /** Straight RGBA8 (the consumer premultiplies it into the compositor). */
+  /** Straight RGBA8, uploaded as it is (`upload.ts`; the compositor's ingest premultiplies it). */
   readonly rgba: Uint8Array;
 }
 

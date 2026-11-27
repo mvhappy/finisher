@@ -19,9 +19,8 @@
  *   slot applied since would not be built).
  * - **Frame.** `frame(graphic, totalFrames)`: the frame rule over the count thorvg reports.
  * - **Pixels.** dotlottie-web's raw `buffer` (straight RGBA8, thorvg `ABGR8888S`), copied out;
- *   the consumer premultiplies it on the way into the compositor (Decision 19:
- *   `copyExternalImageToTexture` of an `ImageBitmap`, premultiplied). A canvas `getImageData`
- *   read is never used (Decision 20 (2)).
+ *   the consumer uploads it as it is and the compositor's ingest premultiplies it (`upload.ts`,
+ *   Decision 19). A canvas `getImageData` read is never used (Decision 20 (2)).
  */
 import type { DotLottie } from "@lottiefiles/dotlottie-web";
 
