@@ -252,6 +252,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
       const large = thrown(() => s.setTransient("self", JSON.stringify(Array(17).fill(marker))));
       assert.equal(large.code, "TRANSIENT_TOO_LARGE");
       assert.deepEqual(large.details, { limit: 16, have: 17, what: "ops" });
+      const heavy = thrown(() => s.setTransient("self", " ".repeat(16385)));
+      assert.equal(heavy.code, "TRANSIENT_TOO_LARGE");
+      assert.deepEqual(heavy.details, { limit: 16384, have: 16385, what: "bytes" });
       for (let k = 1; k < 8; k++) s.setTransient(`k${k}`, "[]");
       const full = thrown(() => s.setTransient("k8", "[]"));
       assert.equal(full.code, "PENDING_FULL");
