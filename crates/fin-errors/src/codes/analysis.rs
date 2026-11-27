@@ -1,6 +1,6 @@
 //! The analysis feature's error codes (#323): seeded from the old exit tables, with the comments
-//! they stood under there; details `Open` until typed (errors plan Task 4). 8C's artifact and
-//! analysis rows (plan 8C, Global Constraints "Errors"; Task 17, 17-read) are typed.
+//! they stood under there. 8C's artifact and analysis rows (plan 8C, Global Constraints
+//! "Errors"; Task 17, 17-read) are typed here; the model rows in Task 4c (`analysis/models.rs`).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -8,25 +8,29 @@ use serde::{Deserialize, Serialize};
 use crate::Class::*;
 use crate::{Details, Entry};
 
+#[path = "analysis/models.rs"]
+mod models;
+pub use models::*;
+
 const F: &str = "analysis";
 
 pub const CODES: &[Entry] = &[
     // A model file's bytes are not its pinned SHA-256 (8C Decision 10): `details.model`; a
     // fetched body, or a placed file found changed (`details.reason: digest |
     // changedWhileHashing | missing`). The model's files are deleted and fetched again.
-    Entry::open(F, "MODEL_HASH_MISMATCH", Conflict),
+    Entry::typed::<ModelHashMismatch>(F, Conflict),
     // A model download failed (8C Decision 10): `details.model`, `reason` (`http404`,
     // `network`, `privateAddress`, `origin`, `redirect`, `badRange`, `tooLarge`, `proxy`,
     // `proxyAuth`, `proxyConfig`, …). Model downloads honour HTTPS_PROXY, ALL_PROXY and
     // NO_PROXY, then the macOS and Windows proxy settings (#17); the fix names what to check.
-    Entry::open(F, "MODEL_DOWNLOAD_FAILED", Unavailable),
+    Entry::typed::<ModelDownloadFailed>(F, Unavailable),
     // Models an analysis needs are not on this server and `analysis.models.autoFetch` is off
     // (8C Decision 11): `details.models`; the fix names the fetch command.
-    Entry::open(F, "MODEL_MISSING", Unavailable),
+    Entry::typed::<ModelMissing>(F, Unavailable),
     // `models.rm` of a model a registered stage or a running job uses (8C Decision 21):
     // `details.stage` (a library stage, `analyze:<plugin>:<analyzer>`); of a model being
     // fetched or checked: `details.reason` (`fetching` or `verifying`) instead.
-    Entry::open(F, "MODEL_IN_USE", Unavailable),
+    Entry::typed::<ModelInUse>(F, Unavailable),
     Entry::typed::<ArtifactNotFound>(F, Validation),
     Entry::typed::<ArtifactStale>(F, Conflict),
     Entry::typed::<WordRangeInvalid>(F, Validation),
@@ -82,6 +86,12 @@ pub struct ArtifactStale {
     pub expected: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actual: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ArtifactStale {
@@ -115,6 +125,12 @@ pub struct WordRangeInvalid {
     /// The caption was remapped from another transcript.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remapped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for WordRangeInvalid {
@@ -122,7 +138,8 @@ impl Details for WordRangeInvalid {
 }
 
 /// `ANALYZER_NOT_FOUND` (pl §13): no enabled analyzer makes `kind` (for `language`), or the
-/// named `analyzer` is not one; a kind reserved for a later batch (8D–8F) too.
+/// named `analyzer` is not one; a kind reserved for a later batch (8D–8F) too. An `analyze`
+/// job ends with it, hence the job relays' `job`, `asset` and `fix`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AnalyzerNotFound {
@@ -132,6 +149,12 @@ pub struct AnalyzerNotFound {
     pub analyzer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AnalyzerNotFound {

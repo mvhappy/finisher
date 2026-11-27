@@ -6,9 +6,14 @@ use super::*;
 use crate::registry::{self, Command, Mark};
 use crate::registry_output::{Output, schema_of_output};
 
-/// The reads of part 7b (plan Task 7, after #571's output pass): not marked `Mark::Sees` yet.
-/// The marks are partial until then; 7b marks these and drops this list.
-const LATER: &[&str] = &["fonts.ls", "listen", "log", "look"];
+/// The answers of a read that report no branch state, by command and `kind` (#688): one
+/// record (`fin log <txId>`, or the one set aside) and the font catalog (`fin fonts ls` without
+/// `--pinned`). They answer no rev and move no cursor.
+const NOT_READ: &[(&str, &str)] = &[
+    ("fonts.ls", "catalog"),
+    ("log", "record"),
+    ("log", "setAside"),
+];
 
 fn row(name: &str) -> &'static Command {
     registry::find(name).unwrap_or_else(|| panic!("{name} is not a registry command"))
@@ -26,12 +31,21 @@ fn sees() -> Vec<&'static str> {
 fn sees_marks_reads() {
     let sees = sees();
     assert!(!sees.is_empty());
-    for name in sees.iter().chain(LATER) {
+    for name in &sees {
         assert!(!row(name).write, "{name} is a write, not a read");
     }
-    for name in LATER {
-        assert!(!sees.contains(name), "{name} is 7b's (drop it from LATER)");
+    // Part 7b (#688): every read of Task 7 point 1 is marked.
+    for name in ["look", "listen", "log", "fonts.ls"] {
+        assert!(sees.contains(&name), "{name} is a read");
     }
+}
+
+/// A union branch's `kind` (its const or one-value enum), from the branch or its definition.
+fn kind_of<'a>(b: &'a Value, def: Option<&'a Value>) -> Option<&'a str> {
+    [Some(b), def].into_iter().flatten().find_map(|v| {
+        let k = &v["properties"]["kind"];
+        k["const"].as_str().or(k["enum"][0].as_str())
+    })
 }
 
 /// `tests/cli_seen.rs` runs every marked read (its `READS`), and nothing else.
@@ -72,12 +86,50 @@ fn every_read_declares_since() {
                 continue;
             }
             assert!(b["properties"]["since"].is_object(), "{name}: {b}");
+            let kind = kind_of(b, target.map(|t| &defs[t]));
+            if kind.is_some_and(|k| NOT_READ.contains(&(name, k))) {
+                continue;
+            }
             let rev = b["properties"]
                 .get("rev")
                 .or(target.and_then(|t| defs[t]["properties"].get("rev")));
             assert!(rev.is_some(), "{name} answers its rev: {b}");
         }
     }
+}
+
+/// `with_read_keys` on a union (#688): `look` and `listen` answer one of several objects, and
+/// each takes `since` and names its `rev`; a document of each branch passes the check with and
+/// without `since`.
+#[test]
+fn a_union_read_takes_since_on_every_branch() {
+    for name in ["look", "listen", "log", "fonts.ls"] {
+        let schema = schema_of_output(row(name));
+        let branches = schema["anyOf"].as_array().or(schema["oneOf"].as_array());
+        assert!(
+            branches.is_some_and(|b| b.len() > 1),
+            "{name} is a union: {schema}"
+        );
+    }
+    let Output::Document(shape) = row("look").output else {
+        panic!("look declares a document")
+    };
+    let since = json!({ "fromRev": 3, "throughRev": 7, "others": [], "othersTotal": 0,
+                        "lines": [] });
+    let queued = json!({ "kind": "queued", "timeline": "tl1", "times": ["0"], "job": "01j",
+                         "rev": 7 });
+    assert_eq!((shape.check)(&queued), Ok(()));
+    let mut with = queued.clone();
+    with["since"] = since;
+    assert_eq!((shape.check)(&with), Ok(()));
+    with["since"] = json!({ "fromRev": "x" });
+    assert!((shape.check)(&with).is_err());
+    let mut no_rev = queued;
+    no_rev.as_object_mut().unwrap().remove("rev");
+    assert!(
+        (shape.check)(&no_rev).is_err(),
+        "a queued look names its rev"
+    );
 }
 
 fn at(rev: u64, g: &str) -> SeenCursor {

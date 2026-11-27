@@ -21,6 +21,8 @@ import { scrubLogText } from "./log.ts";
 import { pluginAnswerError } from "./plugin-errors.ts";
 import { nodeRuntimeEnv } from "./node-runtime.ts";
 import { type InstalledOf, jobRow, resolveRuntime } from "./program.ts";
+import { coldRootEnv, coldSpawnOf } from "./cold.ts";
+import { join } from "node:path";
 
 export const PLUGIN_FAMILY = "plugin";
 /** The plugin protocol a process speaks (`FIN_PLUGIN_PROTOCOL`, informational; `fin_jobs::plugin_wire::PLUGIN_PROTOCOL`). */
@@ -108,7 +110,12 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
   const key = warmKey !== undefined ? bareKey(warmKey) : pluginWarmKey(job, deps.rootSessionOf, gens);
   const tmp = keyTmpDir(deps.serverData, key);
   const data = pluginDataFor(deps, job);
-  const rt = resolveRuntime({ serverData: deps.serverData, installed: deps.installed, ...(deps.execPath === undefined ? {} : { execPath: deps.execPath }), ...(deps.platform === undefined ? {} : { platform: deps.platform }) }, job, tmp, data);
+  // A cold file job (8C Task 15, `cold.ts`) runs in its job directory, the `plugin` profile's
+  // call directory (its `in/` read, its `out/` written), with its handles' roots.
+  const cold = warmKey === undefined ? coldSpawnOf(job) : undefined;
+  const jobDir = join(deps.serverData, "jobs", job.id);
+  const coldFs = cold === undefined ? undefined : { read: [join(jobDir, "in"), ...Object.values(cold.roots)], write: [join(jobDir, "out")] };
+  const rt = resolveRuntime({ serverData: deps.serverData, installed: deps.installed, ...(deps.execPath === undefined ? {} : { execPath: deps.execPath }), ...(deps.platform === undefined ? {} : { platform: deps.platform }) }, job, tmp, data, coldFs);
   keyTmpReady(tmp);
   deps.onKey?.(key, warmKey === undefined ? { job: job.id, plugin: job.via?.plugin ?? "" } : undefined);
   const env: Record<string, string> = {
@@ -126,6 +133,7 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
     [PLUGIN_PACKAGE_ENV]: rt.storeDir,
     ...(rt.runtime === "node" ? nodeRuntimeEnv(deps.versions) : {}),
     [ORT_TELEMETRY_ENV.name]: ORT_TELEMETRY_ENV.value,
+    ...(cold === undefined ? {} : coldRootEnv(jobDir, cold.roots)),
   };
   return {
     path: rt.path,
@@ -133,7 +141,7 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
     process: {
       env,
       // One directory of server data, not the jobs root (7C's `plugin_input`).
-      cwd: tmp,
+      cwd: cold === undefined ? tmp : jobDir,
       grants: [
         { path: tmp, mode: "readWrite" },
         // The one package in the store; Node itself outside server data.

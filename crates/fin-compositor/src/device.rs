@@ -45,7 +45,9 @@ impl AdapterChoice {
                     "GPU_UNAVAILABLE",
                     format!("FIN_GPU={value} names no adapter choice"),
                 )
-                .with_details(json!({ "FIN_GPU": value, "reason": "unknownChoice" }))
+                .with_details(
+                    json!({ "env": "FIN_GPU", "value": value, "reason": "unknownChoice" }),
+                )
                 .with_fix("set FIN_GPU to auto, software, metal, dx12, vulkan or webgpu"));
             }
         })
@@ -292,6 +294,11 @@ impl Gpu {
 
     pub fn info(&self) -> AdapterSummary {
         self.summary.clone()
+    }
+
+    /// Whether this is a CPU adapter (`AdapterSummary::software`), without cloning the summary.
+    pub fn is_software(&self) -> bool {
+        self.summary.software
     }
 
     /// The adapter as reports name it: PCI vendor and device ids and the driver's major

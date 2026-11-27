@@ -315,6 +315,8 @@ pub struct MergeReport {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryLog {
     pub head: u64,
+    /// The branch's generation, read with `head` (#688: `fin log` marks the read cursor at it).
+    pub generation: crate::history::Generation,
     // As the log serves them ([`ServedTx`]: a newer record's stored JSON, arch D39); the
     // schema is `CommittedTx`'s.
     pub records: Vec<ServedTx>,

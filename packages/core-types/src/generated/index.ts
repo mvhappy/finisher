@@ -9794,6 +9794,10 @@ export interface HelperGrant {
  * via the `definition` "HistoryLog".
  */
 export interface HistoryLog {
+  /**
+   * The branch's generation, read with `head` (#688: `fin log` marks the read cursor at it).
+   */
+  generation: Generation;
   head: number;
   records: CommittedTx[];
 }
@@ -10662,7 +10666,7 @@ export interface JobSpawnRequest {
   role: JobSpawnRole;
 }
 /**
- * `job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `analyze`
+ * `job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `plugin.analyze`
  * naming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most
  * [`MAX_JOB_SUBMITS`] per job.
  *
@@ -11451,6 +11455,12 @@ export interface LookResult {
    * In `at` order.
    */
   frames: LookFrame[];
+  /**
+   * The branch rev of the snapshot drawn: the host's, from the snapshot its `prepare` wrote
+   * when the job ran (`extra.rev`), which may be past the params' `rev` (#688). The worker
+   * leaves it out; the host sets it on the result it keeps.
+   */
+  rev?: number;
   /**
    * Every frame's, in `at` order, bottom layer first within a frame.
    */

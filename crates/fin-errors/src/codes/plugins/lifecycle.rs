@@ -121,6 +121,12 @@ pub struct PluginTxInvalid {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 /// One of fin-core's refusals of a plugin's transaction: an error, `{code, message, details,
@@ -315,4 +321,117 @@ pub struct TooManySuggestions {
 
 impl Details for TooManySuggestions {
     const CODE: &'static str = "TOO_MANY_SUGGESTIONS";
+}
+
+/// `PLAN_MISMATCH`: what was planned is not what is there now. Raised by two families:
+///
+/// - **Plugins** (8A Task 9b): the plan's `digest` or `registry`, or the `installed` version
+///   or grants (a font catalog id taken since: `field: catalogIds`, its `rule`, the `entry`),
+///   changed since the plan (`fin-registry`'s `plan` and tree checks too).
+/// - **Media** (host and worker disagree): a plan sample's `hash` or `malformed` hash, or none
+///   (`noSample`, `extraSample`) at `at` / output `frame` (`want` the host's, `got` the
+///   worker's; `what: audio` for an export's audio plan; `what: factsDigest` for an export's
+///   facts); a cache `cacheKey` (`expected` the host's `key`, the worker's `decoderClass`,
+///   `layout`, `audio`, `audioDecoder`, `audioClass`; `key` and `got` at a commit) or
+///   `cacheEntry` (`file`); a frame feed's `frames` (`planned` against the sample `table`'s
+///   count) or `display`, thumbnails' `sprites` (`expected` and `found`); a render manifest's
+///   `proxyInRender` (`assets`); `encoderQuality` (`backend`, `checkVersion`,
+///   `workerCheckVersion`, `stale`; or `pool: hwenc`); a caption's `glyphs` (`layout: null`, the
+///   `words` counts `{layout, shaped, plan}`, a `word`'s `plan` and `shaped` boxes `{line, x,
+///   width}`, or a `font` file's SHA-256 and `face`); an export file's `exportReport` (`what`
+///   differs: `expected`, `actual`; a container over the check's sample limit copies
+///   `MEDIA_LIMIT`'s `limit`, `max`, `value`).
+///
+/// `expected`, `actual` and `found` are JSON values: their type is the fact's (`what` or
+/// `reason` says which): a key, a digest or a class as text, a count as a number, a size as
+/// `{width, height}`, an export fact as its report gives it. `audio` is the proxy's source
+/// audio (`none`, `unavailable` or `{decoded: <class>}`). The relays: a worker's `fix`
+/// (`job_error`), `retryable: true` from a preview frame's re-plan (`media/preview-frames.ts`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PlanMismatch {
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
+    /// A rational time, as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub want: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub got: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assets: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoder_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_decoder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_version: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_check_version: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shaped: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+}
+
+impl Details for PlanMismatch {
+    const CODE: &'static str = "PLAN_MISMATCH";
 }

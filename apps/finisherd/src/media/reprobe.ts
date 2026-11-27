@@ -157,7 +157,7 @@ export function reprobe(
           finError(
             "CODEC_UNAVAILABLE",
             `asset ${req.asset} cannot be decoded on this machine`,
-            { asset: req.asset, codec: d.codec ?? null, direction: "decode", failure: d.failure ?? null },
+            { asset: req.asset, codec: typeof d.codec === "string" ? d.codec : null, direction: "decode", failure: d.failure ?? null },
             "see fin media caps for what this machine decodes; reprobe without --deep to record the file's geometry anyway",
           ),
         );

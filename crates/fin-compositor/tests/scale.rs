@@ -226,6 +226,9 @@ mod gpu {
         let Some(gpu) = gpu() else { return };
         eprintln!("gpu: {:?}", gpu.info());
         let mut c = Compositor::new(&gpu);
+        // CI's adapters are software ones, where the exact halvings would take the CPU path
+        // (`scale::cpu`, tested in `scale_cpu.rs`): this test is the GPU path's, every row.
+        c.set_cpu_scale(false);
         for (w, h, ow, oh, colour) in [
             (1920, 1080, 960, 540, ColourTags::BT709),
             (1280, 720, 960, 540, ColourTags::BT709),

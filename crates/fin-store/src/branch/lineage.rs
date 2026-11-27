@@ -546,6 +546,34 @@ pub(crate) fn tip_hash(conn: &Connection, branch: &str) -> Result<Option<String>
         .and_then(|s| s.fork_hash))
 }
 
+impl crate::Store {
+    /// `history.log` (review batch L): the branch head and its last `limit` committed txs below
+    /// rev `before` (default: through the head), oldest first; below the fork they are its
+    /// ancestors' (each `tx.branch` names the branch that holds it). The head comes with the
+    /// branch's generation, read with it (#688: `fin log` marks the read cursor at it).
+    pub fn log(
+        &self,
+        branch: &str,
+        before: Option<u64>,
+        limit: u64,
+    ) -> Result<crate::HistoryLog, StoreError> {
+        let id = self.resolve_branch(branch)?;
+        if db::latest_rev(&self.conn, &id)?.is_none() {
+            return Err(crate::branch_not_found(branch).into());
+        }
+        let head = self.head_of(&id);
+        let through = before.map_or(head, |b| b.saturating_sub(1).min(head));
+        let after = through.saturating_sub(limit);
+        let records = records_between(&self.conn, &id, after, through)?;
+        let generation = self.generation_token(&id);
+        Ok(crate::HistoryLog {
+            head,
+            generation,
+            records,
+        })
+    }
+}
+
 #[cfg(test)]
 #[path = "lineage_tests.rs"]
 mod tests;

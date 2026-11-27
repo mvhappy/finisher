@@ -538,7 +538,7 @@ export function lineFramer(maxBytes: number = MAX_LINE_BYTES, harness: string = 
 
 /** The permission modes Finisher sets; `bypassPermissions` is never one of them. */
 export type HostPermissionMode = "default" | "acceptEdits" | "plan";
-export type HostRequest = { readonly subtype: "initialize" } | { readonly subtype: "interrupt" } | { readonly subtype: "set_permission_mode"; readonly mode: HostPermissionMode };
+export type HostRequest = { readonly subtype: "initialize" } | { readonly subtype: "interrupt" } | { readonly subtype: "set_permission_mode"; readonly mode: HostPermissionMode } | { readonly subtype: "get_sandbox_dialog" };
 export type CanUseToolAnswer =
   | { readonly behavior: "allow"; readonly updatedInput: Readonly<Record<string, unknown>> }
   | { readonly behavior: "deny"; readonly message: string; readonly interrupt?: boolean };
@@ -572,6 +572,10 @@ export function encodeControl(requestId: string, req: HostRequest): string {
       break;
     case "set_permission_mode":
       request = { subtype: "set_permission_mode", mode: req.mode };
+      break;
+    case "get_sandbox_dialog":
+      // The Bash sandbox's merged, enforced posture (#296; free, answered unsigned on 2.1.327).
+      request = { subtype: "get_sandbox_dialog" };
       break;
   }
   return line({ type: "control_request", request_id: requestId, request });
