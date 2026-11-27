@@ -43,6 +43,7 @@ EVAL_KEYS	crates/fin-core/src/events/names.rs	a name table's own name (journal e
 EXCLUDE_GLOB	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
 EXEC_FAILED	crates/fin-sandbox/src/bin/fin-sandbox-exec.rs	the sandbox launcher's stderr line (`failure_line`, no message), which the server does not relay
 FIN_ALLOW_NONLOCAL_SERVER_DATA	crates/fin-store/src/locality.rs	an environment variable's name
+FIN_BUNDLED_NATIVE_DIR	crates/fin-node/src/bundled_gen.rs	an environment variable's name
 FIN_CACHE_DIR	crates/fin/src/commands/plugin_cmd.rs	an environment variable's name
 FIN_CALL	crates/fin/src/agent_env.rs	an environment variable's name
 FIN_CALL_IDEM	crates/fin/src/agent_env.rs	an environment variable's name
@@ -60,6 +61,7 @@ FIN_PROJECT_DIR	apps/finisherd/src/agent/builtin/fin-tool.ts	an environment vari
 FIN_PROJECT_DIR	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
 FIN_PROJECT_DIR	crates/fin/src/agent_paths.rs	an environment variable's name
 FIN_QOS	crates/fin-jobs/src/qos.rs	an environment variable's name
+FIN_RELEASE_BUILD	crates/fin-node/src/bundled_gen.rs	an environment variable's name
 FIN_SANDBOX_NODE_GUARD	crates/fin-sandbox/src/windows/launcher.rs	an environment variable's name
 FIN_SANDBOX_SCOPE	apps/finisherd/src/sandbox/marked-sweep.ts	an environment variable's name
 FIN_SELF_SANDBOX	crates/fin-jobs/src/sandbox.rs	an environment variable's name
@@ -79,6 +81,7 @@ FIN_TEST_SANDBOX_NAMESPACES	crates/fin-sandbox/src/linux/namespace/mod.rs	an env
 FIN_TEST_SANDBOX_NETWORK	crates/fin-sandbox/src/status.rs	an environment variable's name
 FIN_TEST_SANDBOX_READY	crates/fin-sandbox/src/status.rs	an environment variable's name
 FIN_TEST_SANDBOX_STATUS	crates/fin-sandbox/src/status.rs	an environment variable's name
+FIN_TEST_SPEECH_LANGUAGES	apps/finisherd/src/analysis/test-hooks.ts	an environment variable's name
 FIN_TRAINING	crates/fin-journal/src/consent.rs	an environment variable's name
 GIT_CONFIG_COUNT	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
 GIT_CONFIG_GLOBAL	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
@@ -86,6 +89,7 @@ GIT_CONFIG_NOSYSTEM	apps/finisherd/src/agent/sandbox-env.ts	an environment varia
 ID_COLLISION	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
 ID_COLLISION	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code
 IMPORT_ERROR	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+INPUT_GONE	apps/finisherd/src/library/pump.ts	a library stage row's state code (a dependency's output gone), a row with no message, never sent as an error
 JOB_KINDS	crates/fin-core/src/events/names_jobs.rs	a name table's own name (journal event names), not a code
 JOB_LOST	apps/finisherd/src/library/pump.ts	a library stage row's state code, a row with no message, never sent as an error
 JOURNAL_DISK_FULL	crates/fin-journal/src/disk.rs	a journal suspension reason (`report.code`); the error sent is JOURNAL_UNAVAILABLE
@@ -101,7 +105,7 @@ MEDIA_CODECS	crates/fin-core/src/events/names_media.rs	a name table's own name (
 MEDIA_EXTS	crates/fin-core/src/events/names.rs	a name table's own name (journal event names), not a code
 MEDIA_PROFILES	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
 MEDIA_TYPES	crates/fin-core/src/events/names.rs	a name table's own name (journal event names), not a code
-METADATA_ONLY	apps/finisherd/src/library/pump.ts	a library probe row's state code, a row with no message, never sent as an error
+METADATA_ONLY	apps/finisherd/src/library/pump-submit.ts	a library probe row's state code, a row with no message, never sent as an error
 MOVED_SINCE_SEEN	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
 NODE_OPTIONS	crates/fin-sandbox/src/windows/launcher.rs	an environment variable's name
 NOTHING_TO_RECOVER	crates/fin-store/src/recover/run.rs	a recover plan's problem or note reason (a conflict `reason`), not an error code
