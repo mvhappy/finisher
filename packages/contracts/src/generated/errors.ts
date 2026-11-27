@@ -3202,6 +3202,10 @@ export interface HelperFailed {
  * (`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its
  * `generation` now and the `expected` one, the database's `incarnation` (and the
  * `expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).
+ * A client queue's sent edit that crossed a rewind or rebuild (`@finisher/preview`
+ * `PendingQueue`, arch D50) adds what `tx.get` said of it on the new history: `status`
+ * (`setAside`, `unseen`, or `unknown` with the `cause` code `tx.get` failed with) and, when
+ * set aside, its `setAside` reason and origin.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HistoryRewound".
@@ -3210,6 +3214,7 @@ export interface HistoryRewound {
   asset?: string | null;
   baseRev?: number | null;
   branch?: string | null;
+  cause?: string | null;
   expected?: number | null;
   expectedIncarnation?: string | null;
   fix?: string | null;
@@ -3221,6 +3226,18 @@ export interface HistoryRewound {
   reason?: string | null;
   rev?: number | null;
   seenRev?: number | null;
+  setAside?: RewoundSetAside | null;
+  status?: string | null;
+}
+/**
+ * `HISTORY_REWOUND.setAside`: why `tx.get` says the edit was set aside, and where it came from.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RewoundSetAside".
+ */
+export interface RewoundSetAside {
+  origin: string;
+  reason: string;
 }
 /**
  * `HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`
@@ -9811,10 +9828,16 @@ export const HelperFailedSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const helperFailedMatches: Same<typeof HelperFailedSchema.Type, HelperFailed> = true;
+export const RewoundSetAsideSchema = Schema.Struct({
+  origin: Schema.String,
+  reason: Schema.String,
+});
+export const rewoundSetAsideMatches: Same<typeof RewoundSetAsideSchema.Type, RewoundSetAside> = true;
 export const HistoryRewoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   expectedIncarnation: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9826,6 +9849,8 @@ export const HistoryRewoundSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   seenRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  setAside: Schema.optionalKey(Schema.NullOr(RewoundSetAsideSchema)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const historyRewoundMatches: Same<typeof HistoryRewoundSchema.Type, HistoryRewound> = true;
 export const HookBlockedSchema = Schema.Struct({

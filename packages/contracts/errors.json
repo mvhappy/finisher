@@ -7045,7 +7045,7 @@
     },
     "HistoryRewound": {
       "additionalProperties": false,
-      "description": "`HISTORY_REWOUND`: `branch`'s history from `rev` is gone since the caller read it\n(`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its\n`generation` now and the `expected` one, the database's `incarnation` (and the\n`expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).",
+      "description": "`HISTORY_REWOUND`: `branch`'s history from `rev` is gone since the caller read it\n(`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its\n`generation` now and the `expected` one, the database's `incarnation` (and the\n`expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).\nA client queue's sent edit that crossed a rewind or rebuild (`@finisher/preview`\n`PendingQueue`, arch D50) adds what `tx.get` said of it on the new history: `status`\n(`setAside`, `unseen`, or `unknown` with the `cause` code `tx.get` failed with) and, when\nset aside, its `setAside` reason and origin.",
       "properties": {
         "asset": {
           "type": [
@@ -7062,6 +7062,12 @@
           ]
         },
         "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
           "type": [
             "string",
             "null"
@@ -7140,6 +7146,22 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "setAside": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RewoundSetAside"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -17391,6 +17413,23 @@
       "required": [
         "itemId",
         "pending"
+      ],
+      "type": "object"
+    },
+    "RewoundSetAside": {
+      "additionalProperties": false,
+      "description": "`HISTORY_REWOUND.setAside`: why `tx.get` says the edit was set aside, and where it came from.",
+      "properties": {
+        "origin": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "origin"
       ],
       "type": "object"
     },

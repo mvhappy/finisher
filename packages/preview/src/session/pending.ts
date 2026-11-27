@@ -29,12 +29,17 @@
  *   between arrive and the core rebases the queue. **A forced re-snapshot** drops every queued tx
  *   (`PENDING_DROPPED {reason: "resync", cause}`, or `"historyChanged"` on another generation;
  *   never sent, so proposing it again is safe); none is proposed again unmapped. The sent one is
- *   **carried** (its row's state): not drawn on the new handle, settled by its own record there, or
- *   by its answer when that answer's generation is the handle's and its rev at or below the
- *   handle's; an answer of another generation drops it with `HISTORY_REWOUND {reason:
- *   "GENERATION"}` (the history it was committed in is gone). It keeps the one in-flight slot: new
- *   edits queue behind it and its record rebases them as another author's. No pending tx is ever
- *   applied to a handle of another epoch.
+ *   **carried** (its row's state): not drawn on the new handle, settled by its own record there.
+ *   On the same generation its answer settles it too, at or below the handle's rev, and a lost
+ *   reply is resent. **Across a rewind or rebuild** (Fable ruling, 2026-11-27) it is never sent
+ *   again (the store would commit a retry whose `baseRev` is below the fork) and no answer is
+ *   judged by itself: once any send out has ended, `tx.get` asks the new history. Committed on
+ *   this branch resolves (at once at or below the handle's rev, else on its record); set aside or
+ *   unseen drops it with `HISTORY_REWOUND {reason: "GENERATION", status}`; a lost `tx.get` asks
+ *   again with the same backoff, a new handle asks afresh. A definitive refusal drops it with the
+ *   server's error (the dedupe runs first). It keeps the one in-flight slot: new edits queue
+ *   behind it and its record rebases them as another author's. No pending tx is ever applied to
+ *   a handle of another epoch.
  * - **Becoming partial.** Once the copy may no longer write (`writable()`: `NEWER_FORMAT`, the
  *   final `SERVER_TOO_OLD`), the queued txs drop with that error; the sent one waits for its own.
  * - **Drags** (Task 6): `setTransient` and `clearTransient` pass to the core (drawn, never sent,
@@ -49,10 +54,9 @@
  * Listeners never affect the queue: one that throws is reported (`reportError`). Every reader of
  * the core's events and rows skips a `type` or `state` it does not know (arch D39).
  */
-import type { ErrorDetails } from "@finisher/contracts";
 import type { CommittedTx, Generation, PendingEvent, PendingProposed, PendingRow, PendingSendForm } from "@finisher/core-types";
-import { ERROR_CLASS } from "../generated/error-class.ts";
-import { finError, isFinError, type ClientRpc, type FinErrorLike, type TxCommitParams } from "./rpc.ts";
+import { type Absent, dropped, errorJson, parseGeneration, rewound, sameGeneration, transport } from "./pending-errors.ts";
+import { finError, isFinError, type ClientRpc, type FinErrorLike, type TxCommitParams, type TxGetWire } from "./rpc.ts";
 import { BACKOFF_FIRST_MS, BACKOFF_MAX_MS, type PreviewSession, type SessionHandle, sleepFor } from "./snapshot.ts";
 import type { WritableHandle } from "./write.ts";
 
@@ -101,7 +105,8 @@ export interface QueueRow {
 
 export interface PendingQueueOptions<S extends PendingHandle> {
   readonly session: PreviewSession<S>;
-  readonly rpc: Pick<ClientRpc, "txCommit">;
+  /** `txGet` judges a sent edit that crossed a rewind or rebuild. */
+  readonly rpc: Pick<ClientRpc, "txCommit" | "txGet">;
   readonly projectId: string;
   readonly branch: string;
   readonly author: string;
@@ -128,13 +133,12 @@ interface Entry {
   attempts: number;
   /** Counts sends: a backoff that woke after a later send does nothing. */
   sends: number;
+  /** The `tx.get` out for it (a token): an answer to an older one is discarded. */
+  asking: object | undefined;
+  /** A `tx.get` lost in transport: asked again after a backoff, or at once on a reopen. */
+  askLost: boolean;
+  asks: number;
 }
-
-/** Codes a tx is sent again after (besides none, and an unknown one stamped `unavailable`). */
-const TRANSPORT = new Set(["SERVER_TIMEOUT", "ENGINE_CLOSED", "ENGINE_BUSY"]);
-
-/** No answer that decides: the tx stays sent and goes again. */
-const transport = (e: unknown): boolean => !isFinError(e) || TRANSPORT.has(e.code) || (!Object.hasOwn(ERROR_CLASS, e.code) && e.class === "unavailable");
 
 const defaultReport = (e: unknown): void => {
   const report = (globalThis as { reportError?: (e: unknown) => void }).reportError;
@@ -144,38 +148,6 @@ const defaultReport = (e: unknown): void => {
       throw e;
     });
 };
-
-const parseGeneration = (json: string | undefined): Generation | undefined => (json === undefined ? undefined : (JSON.parse(json) as Generation));
-const sameGeneration = (a: Generation | undefined, b: Generation | undefined): boolean => a !== undefined && b !== undefined && a.incarnation === b.incarnation && a.n === b.n;
-
-/** `reason`: why a queued tx was dropped by a re-snapshot (`cause` the code that forced it) or a withdraw. */
-function dropped(reason: "resync" | "historyChanged" | "withdrawn", txId: string, cause?: string): FinErrorLike {
-  const message =
-    reason === "withdrawn"
-      ? `the pending edit ${txId} was withdrawn before it was sent`
-      : reason === "resync"
-        ? `the branch was read again, so the pending edit ${txId} could not be kept: it was not sent`
-        : `the branch's history changed, so the pending edit ${txId} was not sent`;
-  const details = (cause === undefined ? { reason } : { reason, cause }) satisfies ErrorDetails["PENDING_DROPPED"];
-  return finError("PENDING_DROPPED", message, details, reason === "withdrawn" ? undefined : "make the edit again on the branch as it is now");
-}
-
-/** A carried tx answered on a history that is gone: the store's own refusal of such a commit. */
-function rewound(branch: string, rev: number, now: Generation | undefined, sent: Generation | undefined): FinErrorLike {
-  // The shape of fin-store's own refusal (finisherd's `rewoundAt`, which the page cannot import).
-  const details = {
-    branch,
-    rev,
-    reason: "GENERATION",
-    ...(now === undefined ? {} : { generation: now.n, incarnation: now.incarnation }),
-    ...(sent === undefined ? {} : { expected: sent.n, expectedIncarnation: sent.incarnation }),
-  } satisfies ErrorDetails["HISTORY_REWOUND"];
-  return finError("HISTORY_REWOUND", `the history of ${branch} the edit was committed in was rewound or rebuilt`, details, `read ${branch} again and make the edit there`);
-}
-
-/** The error object `reject` decodes (`{code, message, details, fix?, class?}`). */
-const errorJson = (e: FinErrorLike): string =>
-  JSON.stringify({ code: e.code, message: e.message ?? "", details: e.details ?? {}, ...(e.fix === undefined ? {} : { fix: e.fix }), ...(e.class === undefined ? {} : { class: e.class }) });
 
 export class PendingQueue<S extends PendingHandle = PendingHandle> {
   readonly #o: PendingQueueOptions<S>;
@@ -218,7 +190,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     const settled = new Promise<Settled>((res, rej) => ((resolve = res), (reject = rej)));
     // A caller that only listens to notices must not trip an unhandled rejection.
     settled.catch(() => {});
-    this.#entries.set(out.txId, { txId: out.txId, resolve, reject, done: false, lost: false, attempts: 0, sends: 0 });
+    this.#entries.set(out.txId, { txId: out.txId, resolve, reject, done: false, lost: false, attempts: 0, sends: 0, asking: undefined, askLost: false, asks: 0 });
     this.#drain(handle);
     this.#o.session.changed();
     this.#pump();
@@ -402,21 +374,88 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
       }
     }
     const c = this.#carried;
-    if (c !== null && c.ack !== undefined) this.#judgeCarried(c, handle);
-    else if (c !== null && this.#inflight === null) this.#send(c);
+    if (c === null) return;
+    if (this.#crossed(c, handle)) {
+      // Never sent again (the store would commit a retry below the fork): `tx.get` judges it,
+      // once any send still out has ended.
+      c.lost = false;
+      if (this.#inflight !== c.txId) this.#ask(c);
+    } else if (c.ack !== undefined) this.#judgeAck(c, handle);
+    else if (this.#inflight === null) this.#send(c);
   }
 
-  /** A carried tx's answer against the current handle: resolve, wait for its record, or drop. */
-  #judgeCarried(c: Entry, handle: S): void {
+  /** The frozen form's generation. */
+  #sentGeneration(c: Entry): Generation | undefined {
+    return (JSON.parse(c.form!) as PendingSendForm).generation as Generation | undefined;
+  }
+
+  /** Whether the carried tx was sent to another history than `handle`'s (a rewind or rebuild since). */
+  #crossed(c: Entry, handle: S): boolean {
+    return !sameGeneration(this.#sentGeneration(c), parseGeneration(handle.generation));
+  }
+
+  /** A carried tx's answer on its own history: resolve at or below the handle's rev, else wait for its record. */
+  #judgeAck(c: Entry, handle: S): void {
     const ack = c.ack!;
-    const sent = (JSON.parse(c.form!) as PendingSendForm).generation as Generation | undefined;
-    const now = parseGeneration(handle.generation);
-    if (!sameGeneration(sent, now)) this.#dropped(c.txId, rewound(this.#o.branch, ack.rev, now, sent));
-    else if (ack.rev <= handle.rev) this.#resolved(c.txId, ack.rev, { ...ack.bindings });
+    if (ack.rev <= handle.rev) this.#resolved(c.txId, ack.rev, { ...ack.bindings });
   }
 
-  /** A stream reopened: a tx waiting to go again goes now, its backoff reset. */
+  /** Asks the current history what became of a carried tx that crossed a rewind or rebuild. */
+  #ask(c: Entry): void {
+    const handle = this.#o.session.current();
+    const token = {};
+    c.asking = token;
+    c.askLost = false;
+    let answer: Promise<TxGetWire>;
+    try {
+      answer = Promise.resolve(this.#o.rpc.txGet({ projectId: this.#o.projectId, txId: c.txId }));
+    } catch (e) {
+      answer = Promise.reject(e);
+    }
+    const current = (): boolean => !c.done && !this.#closed && c.asking === token && this.#o.session.current() === handle;
+    answer
+      .then(
+        (r) => current() && this.#told(c, handle, r),
+        (e: unknown) => current() && this.#askFailed(c, e),
+      )
+      .catch((e: unknown) => (this.#o.reportError ?? defaultReport)(e))
+      .finally(() => this.#pump());
+  }
+
+  /** `tx.get`'s answer: committed on this branch resolves (now, or when its record arrives); else it drops. */
+  #told(c: Entry, handle: S, r: TxGetWire): void {
+    c.asking = undefined;
+    if (r.kind === "committed" && (r.record.tx as { branch?: string } | undefined)?.branch === this.#o.branch) {
+      if (r.record.rev <= handle.rev) this.#resolved(c.txId, r.record.rev, { ...r.record.bindings });
+      return; // else `#applied` resolves it when its record arrives
+    }
+    this.#absent(c, handle, r.kind === "setAside" ? { status: "setAside", setAside: { reason: r.setAside.reason, origin: r.setAside.origin } } : { status: "unseen" });
+  }
+
+  #askFailed(c: Entry, e: unknown): void {
+    c.asking = undefined;
+    if (!transport(e)) return this.#absent(c, this.#o.session.current(), { status: "unknown", cause: (e as FinErrorLike).code });
+    c.askLost = true;
+    c.asks++;
+    const asks = c.asks;
+    const ms = Math.min(BACKOFF_FIRST_MS * 2 ** (asks - 1), BACKOFF_MAX_MS);
+    void (this.#o.sleep ?? sleepFor)(ms, this.#abort.signal).then(() => {
+      if (c.askLost && c.asks === asks && !c.done && !this.#closed && c === this.#carried) this.#ask(c);
+    });
+  }
+
+  /** The carried tx is not on the new history: it drops (it is not drawn there, so nothing redraws). */
+  #absent(c: Entry, handle: S, absent: Absent): void {
+    this.#dropped(c.txId, rewound(this.#o.branch, parseGeneration(handle.generation), this.#sentGeneration(c), absent));
+  }
+
+  /** A stream reopened: a tx waiting to go again goes now, its backoff reset; a lost `tx.get` asks now. */
   #reopened(): void {
+    const c = this.#carried;
+    if (c !== null && c.askLost) {
+      c.asks = 0;
+      return this.#ask(c);
+    }
     const lost = this.#carried ?? [...this.#entries.values()].find((e) => e.lost);
     if (lost?.lost !== true) return;
     lost.attempts = 0;
@@ -488,14 +527,22 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
   #answered(entry: Entry, ack: CommittedTx): void {
     if (entry.done || this.#closed) return;
     entry.ack = ack;
-    if (entry === this.#carried) this.#judgeCarried(entry, this.#o.session.current());
+    if (entry !== this.#carried) return;
+    const handle = this.#o.session.current();
+    // An answer of a lost history is never judged by itself: the new one is asked.
+    if (this.#crossed(entry, handle)) this.#ask(entry);
+    else this.#judgeAck(entry, handle);
   }
 
   #failed(entry: Entry, e: unknown): void {
     if (entry.done || this.#closed) return;
-    if (transport(e)) return void (entry.lost = true);
-    const error = e as FinErrorLike;
     const handle = this.#o.session.current();
+    if (transport(e)) {
+      if (entry === this.#carried && this.#crossed(entry, handle)) return this.#ask(entry);
+      return void (entry.lost = true);
+    }
+    // A definitive refusal: the store dedupes first, so the edit is not committed on any history.
+    const error = e as FinErrorLike;
     const schema = (JSON.parse(entry.form!) as PendingSendForm).tx.schemaVersion;
     if (entry === this.#carried) {
       try {

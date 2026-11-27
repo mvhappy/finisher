@@ -101,6 +101,7 @@ export async function* holdable(items: AsyncIterable<CommittedTx>): AsyncGenerat
 function queueOf(run: PendingRun): PendingQueue<PendingSession> {
   if (queue !== undefined) return queue;
   const rpc = {
+    txGet: (p: Parameters<WireClient["txGet"]>[0]) => run.client.txGet(p),
     txCommit: async (p: Parameters<WireClient["txCommit"]>[0]) => {
       const ack = await run.client.txCommit(p);
       replyCount++;

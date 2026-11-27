@@ -3,6 +3,8 @@
 //! `line` where a batch can meet it.
 
 use fin_core::details_type;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 details_type! {
     /// `BRANCH_NOT_FOUND`: no branch `branch` (with the active ones as `alternatives`, `fin`), or
@@ -96,6 +98,10 @@ details_type! {
     /// (`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its
     /// `generation` now and the `expected` one, the database's `incarnation` (and the
     /// `expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).
+    /// A client queue's sent edit that crossed a rewind or rebuild (`@finisher/preview`
+    /// `PendingQueue`, arch D50) adds what `tx.get` said of it on the new history: `status`
+    /// (`setAside`, `unseen`, or `unknown` with the `cause` code `tx.get` failed with) and, when
+    /// set aside, its `setAside` reason and origin.
     "HISTORY_REWOUND" HistoryRewound {} ? {
         rev: u64,
         branch: String,
@@ -107,8 +113,19 @@ details_type! {
         base_rev: u64,
         seen_rev: u64,
         project_id: String,
+        status: String,
+        set_aside: RewoundSetAside,
+        cause: String,
         line: u64, job: String, asset: String, fix: String,
     }
+}
+
+/// `HISTORY_REWOUND.setAside`: why `tx.get` says the edit was set aside, and where it came from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RewoundSetAside {
+    pub reason: String,
+    pub origin: String,
 }
 
 details_type! {

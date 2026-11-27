@@ -303,25 +303,6 @@ describe("PendingQueue", () => {
     await session.close();
   });
 
-  it("changed_generation_lost_ack_rejects", async () => {
-    const rpc = new FakeRpc();
-    rpc.snapshots = [snap("A", 3, 0), snap("B", 4, 1)];
-    const lost = deferred<CommittedTx>();
-    rpc.commit = (_p, n) => (n === 1 ? lost.promise : record(4, "t1"));
-    const { queue, session, f } = await started(rpc);
-    const s = watch(queue.propose([{ op: "item.trim" }]).settled);
-    await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(1));
-    rpc.streams[0]!.fail(finErr("HISTORY_REWOUND", { branch: "main", rev: 3 }));
-    await vi.waitFor(() => expect(f.sessions).toHaveLength(2));
-    lost.reject(new Error("socket closed"));
-    // Resent with its frozen form (the old generation); an answer of the old history settles nothing.
-    await vi.waitFor(() => expect(s.times).toBe(1));
-    expect(rpc.commitCalls[1]).toEqual(rpc.commitCalls[0]);
-    // The history it was committed in is gone: the store's own refusal of such a commit.
-    expect(s.error).toMatchObject({ code: "HISTORY_REWOUND", details: { branch: "main", rev: 4, reason: "GENERATION", generation: 1, expected: 0 } });
-    await session.close();
-  });
-
   it("partial_mid_queue_drops_queued_keeps_applying", async () => {
     const rpc = new FakeRpc();
     rpc.snapshots = [snap("A", 3)];
@@ -473,7 +454,7 @@ describe("PendingQueue", () => {
 
 describe("the codes the queue acts on", () => {
   it("are catalogue codes", () => {
-    const src = readFileSync(new URL("../src/session/pending.ts", import.meta.url), "utf8");
+    const src = ["pending.ts", "pending-errors.ts"].map((f) => readFileSync(new URL(`../src/session/${f}`, import.meta.url), "utf8")).join("\n");
     const codes = new Set([...src.matchAll(/(?:finError\(|TRANSPORT = new Set\(\[[^\]]*?)"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]!));
     const transport = /const TRANSPORT = new Set\(\[([^\]]*)\]\)/.exec(src)?.[1] ?? "";
     for (const m of transport.matchAll(/"([A-Z][A-Z0-9_]+)"/g)) codes.add(m[1]!);

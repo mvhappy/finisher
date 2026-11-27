@@ -1,6 +1,6 @@
 /** A scripted `PreviewRpc` and a fake wasm `Session`, for the session and capability tests. */
 import type { CommittedTx } from "@finisher/core-types";
-import type { FinErrorLike, JobWatchEvent, MediaProxyResult, MediaUrlParams, MediaUrlResult, OpsSubscribeParams, PreviewRpc, SnapshotGetParams, SnapshotGetResult, TxCommitParams } from "../../src/session/rpc.ts";
+import type { FinErrorLike, JobWatchEvent, MediaProxyResult, MediaUrlParams, MediaUrlResult, OpsSubscribeParams, PreviewRpc, SnapshotGetParams, SnapshotGetResult, TxCommitParams, TxGetParams, TxGetWire } from "../../src/session/rpc.ts";
 
 /** One live `ops.subscribe` call: push items, end it or fail it from the test. */
 export class FakeStream {
@@ -82,6 +82,15 @@ export class FakeRpc implements PreviewRpc {
   async txCommit(p: TxCommitParams): Promise<CommittedTx> {
     this.commitCalls.push(p);
     return this.commit(p, this.commitCalls.length);
+  }
+  readonly getCalls: TxGetParams[] = [];
+  /** `tx.get`'s answer to its `n`th call (1-based), or it throws. */
+  get: (p: TxGetParams, n: number) => TxGetWire | Promise<TxGetWire> = () => {
+    throw new Error("no txGet scripted");
+  };
+  async txGet(p: TxGetParams): Promise<TxGetWire> {
+    this.getCalls.push(p);
+    return this.get(p, this.getCalls.length);
   }
   async snapshotGet(p: SnapshotGetParams): Promise<SnapshotGetResult> {
     this.snapshotCalls.push(p);
