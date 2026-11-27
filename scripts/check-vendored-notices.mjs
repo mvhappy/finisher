@@ -3,10 +3,13 @@
 // `dist/vendor/dotlottie-web/`, with THIRD_PARTY_NOTICES.md's dotlottie-web section as
 // `NOTICES.md`), and no other gate sees an npm package's bundled code (check-notices walks the Cargo
 // graph). So: every component `third_party/preview-tools.json` `dotlottieWeb.bundledComponents`
-// lists (each `{name, version?, licence, takenUnder, text?}`) must be
-// - named in backticks in the notices' dotlottie-web section, with its version when one is listed;
-// - given its licence text: a heading `### dotlottie-web: <text>` in that section, or, when it is
-//   taken under Apache-2.0, the Apache License 2.0's text somewhere in the notices (carried once).
+// lists (each `{name, version?, licence, takenUnder, texts?}`) must be
+// - named in backticks in the notices' dotlottie-web section, with its exact version (a whole
+//   token) when one is listed; and the list must be of the release pinned (its `dotlottie-web`
+//   entry's version is `dotlottieWeb.version`);
+// - given each of its licence texts: every heading of `texts` in the NOTICES.md shipped beside it
+//   (the dotlottie-web and thorvg sections and the Apache-2.0 text) with a non-empty fenced text
+//   under it; or, when it is taken under Apache-2.0, that Apache License 2.0 text.
 // Each breach is NOTICE_VENDORED.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,6 +59,27 @@ export function vendoredNotices(notices) {
   return parts.every((p) => p !== "") ? `${parts.map((p) => p.trimEnd()).join("\n\n")}\n` : "";
 }
 
+/** Whether `text` has a heading starting with `heading` with a non-empty fenced block under it (before the next heading). */
+export function hasText(text, heading) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => l.startsWith(heading));
+  if (at < 0) return false;
+  let fenced = false;
+  let body = 0;
+  for (const l of lines.slice(at + 1)) {
+    if (!fenced && /^#{1,3} /.test(l)) break;
+    if (l.startsWith("```")) {
+      if (fenced && body > 0) return true;
+      fenced = !fenced;
+      body = 0;
+    } else if (fenced && l.trim() !== "") body++;
+  }
+  return false;
+}
+
+/** `\`name\` version` as a whole token (11.1.5 is not 11.1.50). */
+const versionNamed = (section, name, version) => new RegExp(`\`${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\` ${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`).test(section);
+
 /** Violation lines for `tools` (preview-tools.json, parsed) against the `notices` text. */
 export function check({ tools, notices }) {
   const out = [];
@@ -65,23 +89,29 @@ export function check({ tools, notices }) {
     fail(`${TOOLS} lists no bundledComponents for dotlottieWeb: name what its wasm bundles`);
     return out;
   }
+  // The list is of the release pinned: a new release is a new list.
+  const self = components.find((c) => c.name === "dotlottie-web");
+  if (self === undefined) fail(`dotlottieWeb's bundledComponents list no \`dotlottie-web\` (the package itself, at dotlottieWeb.version)`);
+  else if (self.version !== tools.dotlottieWeb.version)
+    fail(`dotlottieWeb.version is ${tools.dotlottieWeb.version}, its bundledComponents list \`dotlottie-web\` ${self.version}: list what the new release bundles`);
   const section = dotlottieSection(notices);
   if (section === "") {
     fail(`${NOTICES} has no dotlottie-web section (\`${SECTION} …\`)`);
     return out;
   }
-  const apache = apacheText(notices) !== "";
   if (sectionOf(notices, THORVG) === "") fail(`${NOTICES} has no thorvg section, whose texts dotlottie-web's thorvg shares`);
+  // What ships beside dotlottie-web, so what each text must be in.
+  const shipped = [section, sectionOf(notices, THORVG), apacheText(notices)].join("\n\n");
   for (const c of components) {
     const named = section.includes(`\`${c.name}\``);
-    const versioned = c.version === undefined || section.includes(`\`${c.name}\` ${c.version}`);
+    const versioned = c.version === undefined || versionNamed(section, c.name, c.version);
     if (!named || !versioned) fail(`dotlottie-web bundles \`${c.name}\`${c.version === undefined ? "" : ` ${c.version}`}, which ${NOTICES}'s dotlottie-web section does not name`);
     if (c.takenUnder === "Apache-2.0") {
-      if (!apache) fail(`dotlottie-web bundles \`${c.name}\` taken under Apache-2.0, and Apache-2.0's text is not in ${NOTICES}`);
-    } else if (typeof c.text !== "string" || c.text === "") {
-      fail(`dotlottie-web bundles \`${c.name}\` taken under ${c.takenUnder}, names no text (its \`### dotlottie-web: …\` heading) in ${TOOLS}`);
-    } else if (!section.split("\n").some((l) => l.startsWith(`### dotlottie-web: ${c.text}`))) {
-      fail(`dotlottie-web bundles \`${c.name}\` (${c.licence}), whose text has no heading \`### dotlottie-web: ${c.text}\` in the dotlottie-web section`);
+      if (apacheText(notices) === "") fail(`dotlottie-web bundles \`${c.name}\` taken under Apache-2.0, and Apache-2.0's text is not in the NOTICES.md shipped beside it`);
+    } else if (!Array.isArray(c.texts) || c.texts.length === 0) {
+      fail(`dotlottie-web bundles \`${c.name}\` taken under ${c.takenUnder}, lists no texts (their headings) in ${TOOLS}`);
+    } else {
+      for (const t of c.texts) if (!hasText(shipped, t)) fail(`dotlottie-web bundles \`${c.name}\` (${c.licence}), and the NOTICES.md shipped beside it has no \`${t}\` text`);
     }
   }
   return out;

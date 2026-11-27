@@ -73,7 +73,8 @@ each text by BLAKE3:
   this software are based in part on the work of the FreeType Team** (copyright © 1996-2002,
   2006 The FreeType Project, `https://www.freetype.org`);
 - the cubic-Bézier easing in `src/loaders/lottie/tvgLottieInterpolator.cpp`: MPL-2.0, unmodified
-  (its source is listed under "MPL-2.0 §3.2" below).
+  (its source, as MPL-2.0 §3.2 asks: Finisher's copy is listed under "MPL-2.0 §3.2" in
+  `THIRD_PARTY_NOTICES.md`; the copy inside dotlottie-web is linked in the dotlottie-web section).
 
 ### thorvg: MIT (`LICENSE`)
 ```text
