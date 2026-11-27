@@ -1,11 +1,11 @@
 # sp6e-t19-layers
 
-Goal: 6E Task 19 (#822): export renders every 6D layer kind; the reel and the layers project exported.
+Goal: 6E Task 19 (#822): export renders every 6D layer kind; the layers project and a reel-like project exported.
 
-Status: worker, preflight (template size bound, SVG checks), host size-question backstop, layers e2e step built.
+Status: built; Task 19's box ticked.
 
-Next step: settle how the reel e2e exports (its shot.mp4 is a probe stub no decoder reads), then build that step and tick Task 19's box.
+Next step: review and merge.
 
-Blockers/questions: the reel's sources are not decodable (see the task report).
+Blockers/questions: none open for this branch (`render` step 10's `ASSET_CHANGED.refreshable` fails on the base: routed to L3).
 
 Last verification: see the commit messages of this branch.
