@@ -21,9 +21,9 @@ use fin_core::{Record, Tx, apply_committed, apply_tx, encode_record};
 /// `asset.add` names its file by location, arch D40): a record without `via` must keep them
 /// exactly, or every stored chain would re-hash.
 const PINNED: &str = concat!(
-    r#"{"txId":"tx-test","seq":1,"kind":"edit","schemaVersion":13,"parentHash":"blake3:00","#,
+    r#"{"txId":"tx-test","seq":1,"kind":"edit","schemaVersion":14,"parentHash":"blake3:00","#,
     r#""author":"test","committedAt":1700000000000,"intent":{"txId":"tx-test","author":"test","#,
-    r#""branch":"main","baseRev":0,"schemaVersion":13,"ops":[{"op":"asset.add","id":"$a","#,
+    r#""branch":"main","baseRev":0,"schemaVersion":14,"ops":[{"op":"asset.add","id":"$a","#,
     r#""kind":"media","location":{"root":{"kind":"project"},"path":"media/a.mov"},"#,
     r#""fingerprint":"fp2:0000000000000000000000000000000000000000000000000000000000000000","duration":"60","#,
     r#""video":{"width":1920,"height":1080,"rate":"30"},"audio":{"sampleRate":48000,"channels":2}}]},"#,

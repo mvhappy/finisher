@@ -177,7 +177,7 @@ fn replaying_a_newer_intent_is_newer_format() {
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_floor_is_omitted_while_it_equals_the_version() {
-    assert_eq!((MIN_READER_SCHEMA, S), (13, 13));
+    assert_eq!((MIN_READER_SCHEMA, S), (14, 14));
     assert_eq!((floor_for(S), floor_for(S - 1)), (None, None));
     let r = sample();
     assert_eq!(r.min_schema_version, None);
@@ -196,7 +196,7 @@ fn the_floor_is_omitted_while_it_equals_the_version() {
     );
     assert_eq!(
         e.details,
-        json!({ "kind": "record", "schemaVersion": 13, "minSchemaVersion": 13, "supported": 12,
+        json!({ "kind": "record", "schemaVersion": 14, "minSchemaVersion": 14, "supported": 13,
                 "class": "breaking" })
     );
     let snap = serde_json::to_string(&project()).unwrap();

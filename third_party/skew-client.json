@@ -1,6 +1,6 @@
 {
-  "commit": "a7883d90748f9b5f7ce8ea522597c9a0a64b1287",
-  "schemaVersion": 12,
+  "commit": "f74fe8050abc691d7bec2604032ea5d39984edd9",
+  "schemaVersion": 13,
   "firstClientSchema": 8,
   "seam": {
     "packages/preview/src/session/rpc.ts": ["PreviewRpc"],
