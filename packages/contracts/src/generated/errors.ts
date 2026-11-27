@@ -1227,11 +1227,17 @@ export interface AssetInUse {
   clips: string[];
   fix?: string | null;
   id: string;
+  index?: number | null;
   items: string[];
   /**
    * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
    */
   job?: string | null;
+  line?: number | null;
+  /**
+   * fin-core's `apply.rs` `at_op`: the op of the transaction that failed; `fin`'s batch and apply relays add the `line` or edit `index`.
+   */
+  opIndex?: number | null;
   pins: string[];
 }
 /**
@@ -1244,10 +1250,15 @@ export interface AssetNotFound {
   asset?: string | null;
   branch?: string | null;
   fix?: string | null;
+  index?: number | null;
   /**
    * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
    */
   job?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   path?: string | null;
   reason?: string | null;
 }
@@ -1282,15 +1293,20 @@ export interface AssetUnreadable {
   cause?: string | null;
   fix?: string | null;
   format?: string | null;
+  index?: number | null;
   /**
    * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
    */
   job?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   path?: string | null;
   reason?: string | null;
 }
 /**
- * `ASSET_UPDATE_INVALID`: the `asset` and the `reason` (`kindChanged` with `kind` and `to`, `fontPinned` with the pins' `keys` and the faces `missing`, `tooShort` with the length `needed` and `got`, the `items` and `transitions` past it, `slotsMissing` with the `slots` and `bySlot`, `sameContent` with the `fingerprint`, foreign `fields` of a `kind`). Built in `fin-core` (`ops/asset_update.rs` `refused`).
+ * `ASSET_UPDATE_INVALID`: the `asset` and the `reason` (`kindChanged` with `kind` and `to`, `layoutChanged` and `frameRateChanged` with `from` and `to`, `streamsMissing` with `streams`, `fontPinned` with the pins' `keys` and the faces `missing`, `tooShort` with the length `needed` and `got`, the `items` and `transitions` past it, `slotsMissing` with the `slots` and `bySlot`, `sameContent` with the `fingerprint`, foreign `fields` of a `kind`). Built in `fin-core` (`ops/asset_update.rs` `refused`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "AssetUpdateInvalid".
@@ -1301,7 +1317,9 @@ export interface AssetUpdateInvalid {
   fields?: string[] | null;
   fingerprint?: string | null;
   fix?: string | null;
+  from?: unknown;
   got?: unknown;
+  index?: number | null;
   items?: unknown;
   /**
    * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
@@ -1309,12 +1327,30 @@ export interface AssetUpdateInvalid {
   job?: string | null;
   keys?: string[] | null;
   kind?: string | null;
+  line?: number | null;
   missing?: unknown;
   needed?: unknown;
+  /**
+   * fin-core's `apply.rs` `at_op`: the op of the transaction that failed; `fin`'s batch and apply relays add the `line` or edit `index`.
+   */
+  opIndex?: number | null;
   reason: string;
   slots?: unknown;
-  to?: string | null;
+  /**
+   * `streamsMissing`: the streams the new file lacks.
+   */
+  streams?: string[] | null;
+  /**
+   * `kindChanged`'s kind, or (`layoutChanged`, `frameRateChanged`) the new value of the fact
+   * `reason` and `what` name, with the old one as `from`: any JSON, of that fact's type (as
+   * `PLAN_MISMATCH`'s `expected`, Task 4c).
+   */
+  to?: unknown;
   transitions?: unknown;
+  /**
+   * `layoutChanged`: which fact (`ops/util/media_format.rs`).
+   */
+  what?: string | null;
 }
 /**
  * `AUDIO_EFFECT_UNAVAILABLE` (an export's mix, `render_audio_skips.rs`): the effects of kinds
@@ -2623,6 +2659,10 @@ export interface IdemKeyReused {
   author?: string | null;
   branch?: string | null;
   committedOps?: unknown;
+  /**
+   * `fin`'s own (`commands/mod.rs`): how many ops the other commit has (`committedOps` lists at most 20).
+   */
+  committedOpsTotal?: number | null;
   expected?: number | null;
   fix?: string | null;
   /**
@@ -3742,10 +3782,15 @@ export interface PathAmbiguous {
 export interface PathNotAllowed {
   asset?: string | null;
   fix?: string | null;
+  index?: number | null;
   /**
    * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
    */
   job?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   path?: string | null;
   reason?: string | null;
   root?: string | null;
@@ -5815,8 +5860,11 @@ export const AssetInUseSchema = Schema.Struct({
   clips: Schema.mutable(Schema.Array(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   id: Schema.String,
+  index: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   items: Schema.mutable(Schema.Array(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   pins: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const assetInUseMatches: Same<typeof AssetInUseSchema.Type, AssetInUse> = true;
@@ -5824,7 +5872,9 @@ export const AssetNotFoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  index: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   path: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
@@ -5842,7 +5892,9 @@ export const AssetUnreadableSchema = Schema.Struct({
   cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   format: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  index: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   path: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
@@ -5853,17 +5905,23 @@ export const AssetUpdateInvalidSchema = Schema.Struct({
   fields: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  from: Schema.optionalKey(Schema.Unknown),
   got: Schema.optionalKey(Schema.Unknown),
+  index: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   items: Schema.optionalKey(Schema.Unknown),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   keys: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   missing: Schema.optionalKey(Schema.Unknown),
   needed: Schema.optionalKey(Schema.Unknown),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.String,
   slots: Schema.optionalKey(Schema.Unknown),
-  to: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  streams: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  to: Schema.optionalKey(Schema.Unknown),
   transitions: Schema.optionalKey(Schema.Unknown),
+  what: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const assetUpdateInvalidMatches: Same<typeof AssetUpdateInvalidSchema.Type, AssetUpdateInvalid> = true;
 export const ExportSkippedEffectSchema = Schema.Struct({
@@ -6575,6 +6633,7 @@ export const IdemKeyReusedSchema = Schema.Struct({
   author: Schema.optionalKey(Schema.NullOr(Schema.String)),
   branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
   committedOps: Schema.optionalKey(Schema.Unknown),
+  committedOpsTotal: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   genesis: Schema.optionalKey(Schema.Unknown),
@@ -7168,7 +7227,9 @@ export const pathAmbiguousMatches: Same<typeof PathAmbiguousSchema.Type, PathAmb
 export const PathNotAllowedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  index: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   path: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   root: Schema.optionalKey(Schema.NullOr(Schema.String)),

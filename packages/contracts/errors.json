@@ -465,6 +465,14 @@
         "id": {
           "type": "string"
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "type": "string"
@@ -475,6 +483,23 @@
           "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "description": "fin-core's `apply.rs` `at_op`: the op of the transaction that failed; `fin`'s batch and apply relays add the `line` or edit `index`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -515,10 +540,27 @@
             "null"
           ]
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "job": {
           "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -605,10 +647,27 @@
             "null"
           ]
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "job": {
           "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -629,7 +688,7 @@
     },
     "AssetUpdateInvalid": {
       "additionalProperties": false,
-      "description": "`ASSET_UPDATE_INVALID`: the `asset` and the `reason` (`kindChanged` with `kind` and `to`, `fontPinned` with the pins' `keys` and the faces `missing`, `tooShort` with the length `needed` and `got`, the `items` and `transitions` past it, `slotsMissing` with the `slots` and `bySlot`, `sameContent` with the `fingerprint`, foreign `fields` of a `kind`). Built in `fin-core` (`ops/asset_update.rs` `refused`).",
+      "description": "`ASSET_UPDATE_INVALID`: the `asset` and the `reason` (`kindChanged` with `kind` and `to`, `layoutChanged` and `frameRateChanged` with `from` and `to`, `streamsMissing` with `streams`, `fontPinned` with the pins' `keys` and the faces `missing`, `tooShort` with the length `needed` and `got`, the `items` and `transitions` past it, `slotsMissing` with the `slots` and `bySlot`, `sameContent` with the `fingerprint`, foreign `fields` of a `kind`). Built in `fin-core` (`ops/asset_update.rs` `refused`).",
       "properties": {
         "asset": {
           "type": "string"
@@ -656,7 +715,16 @@
             "null"
           ]
         },
+        "from": true,
         "got": true,
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "items": true,
         "job": {
           "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
@@ -680,19 +748,50 @@
             "null"
           ]
         },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "missing": true,
         "needed": true,
+        "opIndex": {
+          "description": "fin-core's `apply.rs` `at_op`: the op of the transaction that failed; `fin`'s batch and apply relays add the `line` or edit `index`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "reason": {
           "type": "string"
         },
         "slots": true,
+        "streams": {
+          "description": "`streamsMissing`: the streams the new file lacks.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "to": {
+          "description": "`kindChanged`'s kind, or (`layoutChanged`, `frameRateChanged`) the new value of the fact\n`reason` and `what` name, with the old one as `from`: any JSON, of that fact's type (as\n`PLAN_MISMATCH`'s `expected`, Task 4c)."
+        },
+        "transitions": true,
+        "what": {
+          "description": "`layoutChanged`: which fact (`ops/util/media_format.rs`).",
           "type": [
             "string",
             "null"
           ]
-        },
-        "transitions": true
+        }
       },
       "required": [
         "asset",
@@ -4237,6 +4336,15 @@
           ]
         },
         "committedOps": true,
+        "committedOpsTotal": {
+          "description": "`fin`'s own (`commands/mod.rs`): how many ops the other commit has (`committedOps` lists at most 20).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "expected": {
           "format": "uint64",
           "minimum": 0,
@@ -7383,10 +7491,27 @@
             "null"
           ]
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "job": {
           "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },

@@ -149,9 +149,21 @@ pub fn handshake_answer_with(frame: &Value, key: &[u8], capabilities: &[&str]) -
     }
 }
 
+/// The details a refusal of `code` carries at least (its catalogue row's required fields).
+fn details_of(code: &str) -> Value {
+    match code {
+        "HUMAN_ONLY" => json!({ "tag": "fonts.status", "principal": "agent", "where": "console" }),
+        "BRANCH_PROTECTED" | "BRANCH_NOT_ALLOWED" => json!({ "branch": "main" }),
+        "APPROVAL_REQUIRED" => {
+            json!({ "tag": "fonts.status", "approvalId": "a1", "reason": "ask" })
+        }
+        _ => json!({}),
+    }
+}
+
 fn failing_answer(frame: &Value, key: &[u8], code: &str) -> Value {
     handshake_answer(frame, key).unwrap_or_else(|| {
-        let error = json!({ "_tag": "FinError", "code": code, "message": "denied", "details": {}, "fix": "ask the owner" });
+        let error = json!({ "_tag": "FinError", "code": code, "message": "denied", "details": details_of(code), "fix": "ask the owner" });
         json!({ "_tag": "Exit", "requestId": frame["id"], "exit": { "_tag": "Failure", "cause": [{ "_tag": "Fail", "error": error }] } })
     })
 }

@@ -65,6 +65,9 @@ pub struct IdemKeyReused {
     pub asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    /// `fin`'s own (`commands/mod.rs`): how many ops the other commit has (`committedOps` lists at most 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed_ops_total: Option<u64>,
 }
 
 impl Details for IdemKeyReused {
