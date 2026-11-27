@@ -23167,6 +23167,14 @@
             "$ref": "#/$defs/RangeMask"
           },
           "type": "array"
+        },
+        "raster": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/RangeRaster"
+            }
+          ],
+          "description": "A Lottie graphic's raster bound over the range (6E Task 19, [`RangeRaster`]); omitted\nfor every other kind."
         }
       },
       "required": [
@@ -23218,6 +23226,38 @@
         "mask",
         "track",
         "items"
+      ],
+      "type": "object"
+    },
+    "RangeRaster": {
+      "description": "A graphic item's raster facts over the range (see the module docs).",
+      "properties": {
+        "fit": {
+          "$ref": "#/$defs/Fit"
+        },
+        "nested": {
+          "description": "The item is on a nested timeline (drawn into a group's target, not the output);\nomitted when false.",
+          "type": "boolean"
+        },
+        "resolution": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            }
+          ],
+          "description": "The resolution of the timeline the item is on (its frame)."
+        },
+        "scale": {
+          "description": "`S` in [`SCALE_UNIT`]s, rounded up: the largest `max(|sx|, |sy|)` of its transform's\nscale over the span, through every visit in the range.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scale",
+        "fit",
+        "resolution"
       ],
       "type": "object"
     },
@@ -24121,6 +24161,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "templates": {
+          "description": "Each Lottie graphic item's raster bound (Task 19, `export::template_sides`), in the\norder met; omitted when empty, so a range without templates keeps its bytes.",
+          "items": {
+            "$ref": "#/$defs/TemplateBound"
+          },
+          "type": "array"
         },
         "timeline": {
           "type": "string"
@@ -27041,6 +27088,56 @@
       ],
       "type": "object"
     },
+    "TemplateBound": {
+      "description": "A graphic item's raster bound in the render facts (see the module docs).",
+      "properties": {
+        "asset": {
+          "description": "The template asset.",
+          "type": "string"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "item": {
+          "type": "string"
+        },
+        "nested": {
+          "description": "The item is on a nested timeline (its frame is a group target); omitted when false.",
+          "type": "boolean"
+        },
+        "resolution": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            }
+          ],
+          "description": "The resolution of the timeline the item is on."
+        },
+        "scale": {
+          "description": "`fit × S` in `SCALE_UNIT`s (millionths), rounded up.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "description": "The template's composition size (its `LottieInfo`; whole pixels, as the worker reads it).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "item",
+        "asset",
+        "width",
+        "height",
+        "scale",
+        "resolution"
+      ],
+      "type": "object"
+    },
     "TemplateCheckParams": {
       "additionalProperties": false,
       "description": "`media.templateCheck` v2: check the dotLottie in `in/template.lottie`, whose BLAKE3 is\n`blake3` (the identity the host keeps the verdict and dedupes the job under; v1 had none) and\nwhose probe fingerprint is `fingerprint` (for errors). `asset`: the asset id the commit gate\nchecks it for (absent for `asset.probe`: no id yet), for its errors.",
@@ -27187,6 +27284,33 @@
       "required": [
         "name",
         "version"
+      ],
+      "type": "object"
+    },
+    "TemplateSide": {
+      "description": "The class one template is checked at for an export: above the base check's side only.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "items": {
+          "description": "Its items in the range, in id order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "side": {
+          "description": "The size class ([`template_size_class`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "asset",
+        "items",
+        "side"
       ],
       "type": "object"
     },

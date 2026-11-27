@@ -189,6 +189,37 @@ pub fn bezier_y(c: [f64; 4], u: f64) -> f64 {
     y.at(solve(&x, u))
 }
 
+/// The extremes of a `cubic-bezier`'s y coordinate over its curve parameter `s` in `[0, 1]`
+/// (`y1`, `y2` its control points' y): `y(0) = 0`, `y(1) = 1` and `y(s)` at each root of
+/// `y'(s) = 0` inside (0, 1). Since `x(s)` covers `[0, 1]` (its control points are clamped
+/// there), these bound every value the ease gives, an overshoot included (6E Task 19).
+pub(crate) fn bezier_y_extremes(y1: f64, y2: f64) -> Vec<f64> {
+    let y = Poly::new(y1, y2);
+    let mut out = vec![0.0, 1.0];
+    // y'(s) = 3a·s² + 2b·s + c.
+    let (qa, qb, qc) = (3.0 * y.a, 2.0 * y.b, y.c);
+    let mut roots = Vec::new();
+    if qa.abs() < 1e-12 {
+        if qb.abs() >= 1e-12 {
+            roots.push(-qc / qb);
+        }
+    } else {
+        let disc = qb * qb - 4.0 * qa * qc;
+        if disc >= 0.0 {
+            let r = disc.sqrt();
+            roots.push((-qb + r) / (2.0 * qa));
+            roots.push((-qb - r) / (2.0 * qa));
+        }
+    }
+    out.extend(
+        roots
+            .into_iter()
+            .filter(|s| *s > 0.0 && *s < 1.0)
+            .map(|s| y.at(s)),
+    );
+    out
+}
+
 /// `((a·s + b)·s + c)·s`, the cubic Bézier coordinate with end points 0 and 1.
 struct Poly {
     a: f64,

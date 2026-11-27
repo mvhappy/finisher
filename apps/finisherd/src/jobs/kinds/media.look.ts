@@ -48,6 +48,7 @@ import type { SvgCheckKindDeps } from "./media.svgCheck.ts";
 import type { MediaProbeWorker } from "../../media/probe-worker.ts";
 import type { TemplateCheckKindDeps } from "./media.templateCheck.ts";
 import { MEDIA_PREVIEW_FRAMES, PREVIEW_TIMEOUT_S } from "./media.previewFrames.ts";
+import { MEDIA_RENDER, RENDER_STALL_S, RENDER_TIMEOUT_S } from "./media.render.ts";
 import type { RenderHooks } from "../../media/render-hooks.ts";
 import type { ProxyKindDeps } from "./media.proxy.ts";
 import { bindInputs, INPUT_FILES, type JobInputMaterialiser, localJobInputMaterialiser, rootsJsonOf } from "../materialiser.ts";
@@ -101,7 +102,7 @@ export interface MediaKindDeps {
   /** `media.probe` for a file over the in-process sample limit (the matte's probe; MEDIAIO-2 part 2). */
   readonly mediaProbes?: MediaProbeWorker;
   /** `media.templateCheck`'s verdicts (6D Decisions 17, 27 and 29); absent: no `media.templateCheck`, and a look loads no template. */
-  readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
+  readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure"> & Partial<Pick<TemplateChecks, "stagePath" | "discard" | "checkSized">>;
   /** What each look's and preview's `prepare` listed, which their size questions trust (#238; `template-size-wait.ts`). */
   readonly templateJobs?: LookTemplateJobs;
   /** Tests shorten `media.templateCheck`'s limits. */
@@ -268,14 +269,19 @@ export function registerMediaFamily(
     env: ["FIN_GPU", "FIN_GPU_ADAPTER", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"],
     // The kinds the worker may send as `diag` (Task 14); the journal sink records them.
     diagKinds: ["media.capabilities", "render.stats"],
-    // A look's wait for a template's size class (#238, `template-size-wait.ts`).
+    // A look's or an export's wait for a template's size class (#238, `template-size-wait.ts`).
     ...(checks === undefined || jobs === undefined
       ? {}
       : {
           onCall: templateSizeOnCall({
             checks,
             jobs,
-            kinds: { [MEDIA_LOOK]: { timeoutS: LOOK_TIMEOUT_S, stallS: LOOK_STALL_S }, [MEDIA_PREVIEW_FRAMES]: { timeoutS: PREVIEW_TIMEOUT_S, stallS: PREVIEW_TIMEOUT_S } },
+            kinds: {
+              [MEDIA_LOOK]: { timeoutS: LOOK_TIMEOUT_S, stallS: LOOK_STALL_S },
+              [MEDIA_PREVIEW_FRAMES]: { timeoutS: PREVIEW_TIMEOUT_S, stallS: PREVIEW_TIMEOUT_S },
+              // An export's backstop to its preflight's sized check (6E Task 19): checked directly.
+              [MEDIA_RENDER]: { timeoutS: RENDER_TIMEOUT_S, stallS: RENDER_STALL_S, run: "direct" },
+            },
           }),
         }),
   });
