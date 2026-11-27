@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { BUDGETS, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
+import { BUDGETS, WASM_PROFILE, builtWasm, cargoArgs, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
 import { loadMain, rasterHashesEqualUnderWasm } from "../crates/fin-wasm/tests/node/t0.mjs";
 import { loadWorklet } from "../crates/fin-wasm/tests/node/a0.mjs";
 
@@ -175,4 +175,27 @@ test("entry_points_run_from_a_path_with_spaces", async () => {
     const r = spawnSync(process.execPath, [join(dir, name)], { encoding: "utf8", env: { ...process.env, WASM_BINDGEN: "/nonexistent/wasm-bindgen" } });
     assert.notEqual(r.status, 0, `${name} exited 0 from a path with a space: it did not run (stdout: ${r.stdout}, stderr: ${r.stderr})`);
   }
+});
+
+test("wasm_build_uses_the_wasm_release_profile_and_its_directory", () => {
+  for (const features of [[], ["--no-default-features", "--features", "worklet"]]) {
+    const args = cargoArgs(features);
+    assert.equal(args[args.indexOf("--profile") + 1], "wasm-release");
+    assert.ok(!args.includes("--release"), "--release would build the native profile");
+    assert.deepEqual(args.slice(args.length - features.length), features);
+  }
+  assert.equal(WASM_PROFILE, "wasm-release");
+  assert.equal(builtWasm(join("t", "x")), join("t", "x", "wasm32-unknown-unknown", "wasm-release", "fin_wasm.wasm"));
+});
+
+test("cargo_toml_defines_wasm_release_and_leaves_release_symbols_alone", () => {
+  const toml = readFileSync(join(repoRoot(), "Cargo.toml"), "utf8");
+  const section = (name) => toml.match(new RegExp(`^\\[profile\\.${name}\\]\\n((?:(?!\\[).*\\n?)*)`, "m"))?.[1];
+  const wasm = section("wasm-release");
+  assert.ok(wasm, "Cargo.toml has no [profile.wasm-release]");
+  assert.match(wasm, /^inherits = "release"$/m);
+  assert.match(wasm, /^codegen-units = 1$/m);
+  assert.match(wasm, /^strip = "symbols"$/m);
+  // Native release builds keep their symbols (check-release-binaries.mjs fails a stripped release).
+  assert.doesNotMatch(section("release") ?? "", /strip/);
 });

@@ -30,7 +30,7 @@ import { locateWasmBindgen, lockedVersion, verifyWasmBindgen } from "./build-was
 import { rootArg } from "./walk.mjs";
 
 export const CLASSES = ["additive", "breaking"];
-const PROFILE_DIRS = new Set(["debug", "release", "doc", "tmp", "build", "deps"]);
+const PROFILE_DIRS = new Set(["debug", "release", "wasm-release", "doc", "tmp", "build", "deps"]);
 const MIN_FREE_GB = 25;
 const BINARIES = ["fin-workers", "fin-sandbox-exec"];
 

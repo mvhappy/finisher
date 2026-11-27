@@ -1,8 +1,10 @@
 // The two wasm builds of `fin-wasm` (6F Decision 2) and their checks:
-//   main    cargo build --release --target wasm32-unknown-unknown -p fin-wasm
+//   main    cargo build --profile wasm-release --target wasm32-unknown-unknown -p fin-wasm
 //           → wasm-bindgen --target web → packages/preview/dist/wasm/{fin_wasm.js, fin_wasm_bg.wasm}
-//   worklet cargo build … --no-default-features --features worklet
+//   worklet cargo build --profile wasm-release … --no-default-features --features worklet
 //           → copied as is → packages/preview/dist/wasm/fin_wasm_worklet.wasm (imports nothing)
+// Both use `[profile.wasm-release]` (Cargo.toml: release + codegen-units 1 + stripped symbols), so
+// they read target/wasm32-unknown-unknown/wasm-release/, not release/.
 // then the size budget (main ≤ 14 MiB, worklet ≤ 2 MiB, uncompressed; raised only by a plan note:
 // 12 → 14 MiB by 6F Task 17's, for Lottie's plan in the main build; the next breach is met by a
 // size pass, wasm-opt or a wasm-only size profile with the owner's approval, before any raise).
@@ -92,13 +94,26 @@ function targetDirectory(root, env) {
   return JSON.parse(r.stdout).target_directory;
 }
 
+/** The cargo profile of both builds (Cargo.toml's `[profile.wasm-release]`). */
+export const WASM_PROFILE = "wasm-release";
+
+/** The cargo arguments of one build of `fin-wasm`. */
+export function cargoArgs(features) {
+  return ["build", "--profile", WASM_PROFILE, "--locked", "--target", "wasm32-unknown-unknown", "-p", "fin-wasm", ...features];
+}
+
+/** Where cargo leaves `fin_wasm.wasm` under a target directory (the profile's directory, not `release/`). */
+export function builtWasm(target) {
+  return join(target, "wasm32-unknown-unknown", WASM_PROFILE, "fin_wasm.wasm");
+}
+
 export function build({ root = repoRoot(), env = process.env } = {}) {
   const want = lockedVersion(root, "wasm-bindgen");
   const tool = locateWasmBindgen({ root, env, lockedVersion: want });
   verifyWasmBindgen(tool.path, want);
   const out = outDir(root, env);
-  const built = join(targetDirectory(root, env), "wasm32-unknown-unknown/release/fin_wasm.wasm");
-  const cargo = (features) => run("cargo", ["build", "--release", "--locked", "--target", "wasm32-unknown-unknown", "-p", "fin-wasm", ...features], env, "cargo build");
+  const built = builtWasm(targetDirectory(root, env));
+  const cargo = (features) => run("cargo", cargoArgs(features), env, "cargo build");
   mkdirSync(out, { recursive: true });
   // Both builds write fin_wasm.wasm: the worklet is copied out before the main build replaces it.
   cargo(["--no-default-features", "--features", "worklet"]);
