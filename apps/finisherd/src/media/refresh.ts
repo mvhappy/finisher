@@ -134,6 +134,37 @@ export class AutoRefresh {
     this.#log = deps.log ?? (() => undefined);
   }
 
+  /**
+   * Task 28's dry run: why the file `probed` (asset `asset`'s, on branch id `branch`) would not be
+   * refreshed on its own; empty when it would. Never fails: what cannot be read is `unreadable`.
+   */
+  async reasonsFor(projectId: string, branch: string, asset: string, record: AssetRecord, probed: Probe): Promise<RefreshHeld[]> {
+    const b = await Effect.runPromise(Effect.result(this.#branchHeld(projectId, branch)));
+    if (b._tag === "Failure") return [held("unreadable", { code: b.failure.code })];
+    if (b.success.length > 0) return b.success;
+    const t = await this.#trust(projectId, asset, record, this.#rootsOnce()).catch((e: unknown) => ({ held: [held("unreadable", { code: toFinError(e).code })] }));
+    if ("held" in t) return [...t.held];
+    const out = formatHeld(record, probed);
+    if (t.row.declined.includes(probed.fingerprint)) out.push(held("declined", { fingerprint: probed.fingerprint }));
+    return out;
+  }
+
+  /** The assets of branch id `branch` whose file no longer holds the record's fingerprint (`fin asset refresh --all`). */
+  async changedOn(projectId: string, branch: string): Promise<string[]> {
+    const snap = await Effect.runPromise(this.#deps.registry.snapshot(projectId, branch));
+    const records = ((snap.project ?? {}) as { assets?: Record<string, AssetRecord> }).assets ?? {};
+    const out: string[] = [];
+    for (const [asset, record] of Object.entries(records)) {
+      if (typeof record.fingerprint === "string" && !(await this.#fileHolds(projectId, asset, record))) out.push(asset);
+    }
+    return out;
+  }
+
+  /** A person refreshed or kept the asset (Task 28): it is no longer listed. */
+  forget(projectId: string, branch: string, asset: string): void {
+    this.#forget(projectId, branch, asset);
+  }
+
   /** The assets of `projectId` not refreshed on their own, with their reasons (Task 28). */
   listed(projectId: string): Listed[] {
     return [...(this.#listed.get(projectId)?.values() ?? [])];
@@ -156,7 +187,7 @@ export class AutoRefresh {
       const changed: string[] = [];
       for (const row of this.#deps.vetted.list(projectId)) {
         try {
-          if (!(await this.#holds(row.path, row.fingerprint))) changed.push(row.asset);
+          if (!(await fileHolds(row.path, row.fingerprint))) changed.push(row.asset);
         } catch (e) {
           this.#log(`media: the refresh sweep could not read an original: ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -279,6 +310,7 @@ export class AutoRefresh {
     if ("refused" in o) return list([held("refused", { code: o.refused.code, ...((o.refused.details ?? {}) as Record<string, unknown>) })]);
     this.#forget(projectId, branch, asset);
     if ("unchanged" in o) return { asset, unchanged: true };
+    if (!("refreshed" in o)) return undefined;
     // The row moves to the new file (`how: refresh`): its path, and the identity the probe read.
     this.#deps.vetted.refreshed(projectId, asset, { path: row.path, fileId: ident, fingerprint: o.fingerprint, by: "system" });
     return { asset, refreshed: { txId: o.txId, fingerprint: o.fingerprint, rev: o.rev } };
@@ -324,22 +356,7 @@ export class AutoRefresh {
   /** Whether the file the record's location leads to holds its fingerprint (a file that cannot be read counts as holding it). */
   async #fileHolds(projectId: string, asset: string, record: AssetRecord): Promise<boolean> {
     const file = await Effect.runPromise(Effect.result(assetFile(this.#deps.registry, projectId, asset, record)));
-    return file._tag === "Failure" || (await this.#holds(file.success, record.fingerprint as string).catch(() => true));
-  }
-
-  /** Whether the file at `at` still holds `fingerprint` (one sampled read, under the originals' limiter). */
-  async #holds(at: string, fingerprint: string): Promise<boolean> {
-    return ORIGINAL_FS.call(at, async () => {
-      const fh = await open(at, "r").catch(() => undefined);
-      // A file that is gone is not refreshed: its asset is offline, not changed.
-      if (fh === undefined) return true;
-      try {
-        const s = await fh.stat({ bigint: true });
-        return !s.isFile() || (await fingerprintMatches(fingerprint, fh, s.size, s.mtimeNs));
-      } finally {
-        await fh.close();
-      }
-    });
+    return file._tag === "Failure" || (await fileHolds(file.success, record.fingerprint as string).catch(() => true));
   }
 
   #note(projectId: string, l: Listed): void {
@@ -354,3 +371,18 @@ export class AutoRefresh {
 }
 
 const key = (branch: string, asset: string): string => `${branch}\0${asset}`;
+
+/** Whether the file at `at` still holds `fingerprint` (one sampled read, under the originals' limiter); a file that is gone does. */
+export async function fileHolds(at: string, fingerprint: string): Promise<boolean> {
+  return ORIGINAL_FS.call(at, async () => {
+    const fh = await open(at, "r").catch(() => undefined);
+    // A file that is gone is not refreshed: its asset is offline, not changed.
+    if (fh === undefined) return true;
+    try {
+      const s = await fh.stat({ bigint: true });
+      return !s.isFile() || (await fingerprintMatches(fingerprint, fh, s.size, s.mtimeNs));
+    } finally {
+      await fh.close();
+    }
+  });
+}

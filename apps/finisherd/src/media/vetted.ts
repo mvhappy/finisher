@@ -349,6 +349,13 @@ export class VettedOriginals {
     this.#drop.run(projectId, asset);
   }
 
+  /** A person kept the old file (Task 28): `fingerprint` is never refreshed to on its own; `false` with no row. */
+  decline(projectId: string, asset: string, fingerprint: string): boolean {
+    const r = this.get(projectId, asset);
+    if (r !== undefined && !r.declined.includes(fingerprint)) this.#write({ ...r, declined: [...r.declined, fingerprint] });
+    return r !== undefined;
+  }
+
   /** A refresh committed (Tasks 27–28): the row moves to the new file's fingerprint and identity. */
   refreshed(projectId: string, asset: string, to: { readonly path: string; readonly fileId: FileId; readonly fingerprint: string; readonly by: VettedBy }): void {
     this.#write({ projectId, asset, ...to, vettedAt: this.#clock(), how: "refresh", declined: this.get(projectId, asset)?.declined ?? [] });

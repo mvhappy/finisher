@@ -306,6 +306,8 @@ export const SESSION_REFUSED_RPCS: ReadonlySet<string> = new Set([
   "diagnostics.project",
   "diagnostics.consent",
   "diagnostics.purge",
+  // 6E Task 28: a person confirms a changed original (the handler refuses an MCP principal too).
+  "media.refresh",
 ]);
 
 /**
@@ -380,7 +382,9 @@ function refusedToSessions(tag: string): FinError {
   const fix =
     tag === "project.open" || tag === "project.create"
       ? "An agent session works in the project it was started for, which Finisher opens for it."
-      : "Only a person changes this: run it yourself, outside the agent session.";
+      : tag === "media.refresh"
+        ? "ask a person to run `fin asset refresh <asset>` (or `--all`)"
+        : "Only a person changes this: run it yourself, outside the agent session.";
   return finError("SCOPE_DENIED", `${tag} is not available to an agent session`, { tag, scopes: [], principal: "agent", reason: "agentSession" }, fix);
 }
 
