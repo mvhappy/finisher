@@ -305,7 +305,8 @@ const OPEN_DEFS: &[&str] = &[
     "/$defs/SafeArea",
     "/$defs/Via",
     // `fin-store`'s status and reports as the server sends them (#740): `project status`, the
-    // lease, read-only reason and font entries of `status`, `project verify|rebuild|compact`.
+    // leases, beat, read-only and font entries of `status`, `project verify|rebuild|compact`.
+    "/$defs/BeatState",
     "/$defs/BranchStatus",
     "/$defs/Busy",
     "/$defs/Check",

@@ -3,14 +3,14 @@
 //!
 //! - the lease reasons (`LEASE_HELD`, `LEASE_LOST`, `CATCHING_UP`) are a branch's:
 //!   `read_only_for(b)` answers `b`'s, and `Store::read_only` (the project's) carries none;
-//! - `branches[].readOnly` carries them (scope: the branch itself); `status.lease` stays
-//!   `main`'s state and `status.readOnly` the project's reason, else `main`'s lease reason, on
-//!   the wire until Task 12;
+//! - `branches[].readOnly` carries them (scope: the branch itself); `status.readOnly` is the
+//!   project's reason alone, and `status.leases` and `status.beat` publish
+//!   `Store::lease_states()` (Task 12, the wire change);
 //! - `LEASE_HELD` is `PROJECT_READ_ONLY` `{reason, projectId, branch, holder}`, the holder the
 //!   device hash its record names;
 //! - `Store::lease_states()` lists every branch this server holds or has seen held elsewhere,
 //!   with the beat's `{ageServerMs, check}`;
-//! - a beat alone sends no status event (ages are not compared).
+//! - a beat alone sends no status event (ages are not compared); a change of `leases` sends one.
 //!
 //! Setup ([`two_servers`]): A creates the project and a branch `side`, exports and closes; A
 //! opens again and commits to `main`, B opens and commits to `side`. Each then tries the
@@ -139,27 +139,71 @@ fn lease_held_is_the_branchs_reason_not_the_projects() {
 }
 
 #[test]
-fn the_wire_keeps_mains_lease_in_status_until_the_wire_change() {
-    let Two { a, b, .. } = two_servers();
-    // `status.lease` is `main`'s state, `status.readOnly` the project's reason else `main`'s
-    // lease reason (Task 12 moves both).
+fn status_publishes_leases_and_the_beat_and_the_projects_read_only() {
+    let Two { a, b, side, .. } = two_servers();
+    // `status.leases` is `lease_states().leases`, `status.beat` its beat (Task 12, the wire
+    // change); `status.readOnly` is the project's reason alone: a lease's is its branch's.
     let sb = b.status();
+    assert_eq!(sb.leases, b.lease_states().leases, "{sb:?}");
     assert!(
-        matches!(&sb.lease, LeaseState::HeldElsewhere { holder, .. } if *holder == a.device_hash_for_test()),
+        matches!(&sb.leases[MAIN], LeaseState::HeldElsewhere { holder, .. } if *holder == a.device_hash_for_test()),
         "{:?}",
-        sb.lease
+        sb.leases
+    );
+    assert!(
+        matches!(sb.leases[&side], LeaseState::Held { .. }),
+        "{sb:?}"
     );
     assert_eq!(
-        sb.read_only.map(|r| r.reason),
-        Some(ReadOnlyReason::LeaseHeld)
+        sb.read_only, None,
+        "LEASE_HELD is main's, not the project's"
     );
+    assert_eq!(branch_ro(&b, MAIN), ro(ReadOnlyReason::LeaseHeld, MAIN));
+    assert_eq!(sb.beat.check, None);
+    assert!(sb.beat.age_server_ms.is_some(), "B holds `side`: {sb:?}");
     let sa = a.status();
-    assert!(
-        matches!(sa.lease, LeaseState::Held { .. }),
-        "{:?}",
-        sa.lease
-    );
-    assert_eq!(sa.read_only, None, "A holds main; side's reason is side's");
+    assert!(matches!(sa.leases[MAIN], LeaseState::Held { .. }), "{sa:?}");
+    assert_eq!(sa.read_only, None);
+    // On the wire: `leases` by branch id and `beat`; `lease` and `leaseCheck` are gone, and
+    // `relays` is left out while no relay is held.
+    let json = serde_json::to_value(&sb).unwrap();
+    assert_eq!(json["leases"]["main"]["state"], "heldElsewhere", "{json}");
+    assert_eq!(json["leases"][side.as_str()]["state"], "held", "{json}");
+    assert_eq!(json["beat"]["check"], serde_json::Value::Null, "{json}");
+    assert!(json["beat"]["ageServerMs"].is_i64(), "{json}");
+    assert_eq!(json["readOnly"], serde_json::Value::Null, "{json}");
+    for gone in ["lease", "leaseCheck", "relays"] {
+        assert!(json.get(gone).is_none(), "{gone}: {json}");
+    }
+    let back: fin_store::ProjectStatus = serde_json::from_value(json).unwrap();
+    assert_eq!(back, sb, "it reads back");
+}
+
+#[test]
+fn a_change_of_leases_is_one_status_event() {
+    let Two { e, mut a, side, .. } = two_servers();
+    let statuses = |r: fin_store::TickReport| -> Vec<fin_store::ProjectStatus> {
+        r.events
+            .into_iter()
+            .filter_map(|x| match x {
+                StoreEvent::Status(s) => Some(*s),
+                _ => None,
+            })
+            .collect()
+    };
+    let _bound = integration_support::bind_main(&a);
+    let other = new_branch(&mut a, "other");
+    for _ in 0..3 {
+        e.flush(&mut a);
+    }
+    assert!(a.status().leases.contains_key(&other), "held");
+    // Letting `other` go takes it out of `leases`: one status event says so, the next poll none.
+    a.release_for_test(&other);
+    let got = statuses(e.poll(&mut a));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(!got[0].leases.contains_key(&other), "{:?}", got[0].leases);
+    assert!(got[0].leases.contains_key(&side), "still seen held by B");
+    assert_eq!(statuses(e.poll(&mut a)), vec![], "nothing changed since");
 }
 
 #[test]
@@ -247,7 +291,11 @@ fn catching_up_is_the_reason_of_the_branches_the_gate_holds() {
 #[test]
 fn a_beat_alone_sends_no_status_event() {
     let Two {
-        e, mut a, mut b, ..
+        e,
+        mut a,
+        mut b,
+        side,
+        ..
     } = two_servers();
     let statuses = |r: fin_store::TickReport| {
         r.events
@@ -256,6 +304,8 @@ fn a_beat_alone_sends_no_status_event() {
             .count()
     };
     let _bound = integration_support::bind_main(&a);
+    // B keeps `side` too: its idle release would change `leases` (a status event of its own).
+    let _bound_b = b.bind(&side).unwrap();
     // Settled: both exported, each imported the other's segments.
     for _ in 0..3 {
         e.flush(&mut a);

@@ -10,6 +10,15 @@ import { Schema, SchemaTransformation } from "effect";
 export { ERROR_CLASS, type ErrorClass, type ErrorCode } from "./error-class.ts";
 
 /**
+ * Whether a changed original refreshes on its own (`auto`), once a person confirms it
+ * (`confirm`, `fin asset refresh`) or not at all (`no`: the new file is not one `asset.update`
+ * takes).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "Refreshable".
+ */
+export type Refreshable = "auto" | "confirm" | "no";
+/**
  * An entry of `CAPTIONS_UNMEASURED`'s `items`: a caption item's id (the preflight, a skip) or,
  * in a render frame's refusal, a refusing skip.
  *
@@ -427,6 +436,7 @@ export interface ErrorDetails {
   PARAM_UNKNOWN: ParamUnknown;
   PATH_AMBIGUOUS: PathAmbiguous;
   PATH_NOT_ALLOWED: PathNotAllowed;
+  PENDING_DROPPED: PendingDropped;
   PENDING_FULL: PendingFull;
   PIPE_BUSY: {
     [k: string]: unknown;
@@ -1020,13 +1030,15 @@ export interface AssetChanged {
   warnings?: ReportError[] | null;
 }
 /**
- * One changed asset of an export's preflight (`ASSET_CHANGED.assets`).
+ * One changed asset of an export's preflight (`ASSET_CHANGED.assets`): with the automatic
+ * refresh (6E Task 27), whether it refreshes on its own.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ChangedAsset".
  */
 export interface ChangedAsset {
   asset: string;
+  refreshable?: Refreshable | null;
 }
 /**
  * The template a render without one took (finisherd's `TemplatePick`): `template`, the aspect's
@@ -3207,6 +3219,10 @@ export interface HelperFailed {
  * (`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its
  * `generation` now and the `expected` one, the database's `incarnation` (and the
  * `expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).
+ * A client queue's sent edit that crossed a rewind or rebuild (`@finisher/preview`
+ * `PendingQueue`, arch D50) adds what `tx.get` said of it on the new history: `status`
+ * (`setAside`, `unseen`, or `unknown` with the `cause` code `tx.get` failed with) and, when
+ * set aside, its `setAside` reason and origin.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HistoryRewound".
@@ -3215,6 +3231,7 @@ export interface HistoryRewound {
   asset?: string | null;
   baseRev?: number | null;
   branch?: string | null;
+  cause?: string | null;
   expected?: number | null;
   expectedIncarnation?: string | null;
   fix?: string | null;
@@ -3226,6 +3243,18 @@ export interface HistoryRewound {
   reason?: string | null;
   rev?: number | null;
   seenRev?: number | null;
+  setAside?: RewoundSetAside | null;
+  status?: string | null;
+}
+/**
+ * `HISTORY_REWOUND.setAside`: why `tx.get` says the edit was set aside, and where it came from.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RewoundSetAside".
+ */
+export interface RewoundSetAside {
+  origin: string;
+  reason: string;
 }
 /**
  * `HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`
@@ -5278,6 +5307,29 @@ export interface PathNotAllowed {
   why?: string | null;
 }
 /**
+ * `PENDING_DROPPED` (arch D50, #321): a pending edit of the client's queue
+ * (`@finisher/preview`'s `PendingQueue`) was dropped **before it was sent**, so the server never
+ * saw it and proposing it again is safe: the branch was read again (`resync`; `cause` the code
+ * that forced it), its history changed (`historyChanged`), or the user withdrew it
+ * (`withdrawn`). Never a sent edit's: that one settles with the server's own answer. A reader
+ * takes a `reason` it does not know as a drop of either kind.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PendingDropped".
+ */
+export interface PendingDropped {
+  /**
+   * The code that forced the new read (`REPLAY_FAILED`, `REV_GAP`, `HISTORY_REWOUND`,
+   * `REV_UNAVAILABLE`, …), when one did.
+   */
+  cause?: string | null;
+  /**
+   * Why it was dropped: `resync`, `historyChanged` or `withdrawn` so far. An open string, so
+   * a reader keeps a newer reason (and takes it as a drop) rather than refusing the details.
+   */
+  reason: string;
+}
+/**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
  * pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
  * of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
@@ -6152,9 +6204,10 @@ export interface ProjectOriginalUnreachable {
 }
 /**
  * `PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by
- * `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP`, `REMOTE_OWNER`, a subtree's `scope`, a
- * seed's `seedBranch` and the code its rebuild failed with as `seedRebuildFailed`); a write
- * across several names the `branches` refused. The server's hash and relink refusals name
+ * `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP` with the ordering rule's remaining
+ * wait as `retryAfterMs`, `REMOTE_OWNER`, a subtree's `scope`, a seed's `seedBranch` and the
+ * code its rebuild failed with as `seedRebuildFailed`); a write across several names the
+ * `branches` refused. The server's hash and relink refusals name
  * the `asset` alone.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -6171,6 +6224,7 @@ export interface ProjectReadOnly {
   line?: number | null;
   projectId?: string | null;
   reason?: string | null;
+  retryAfterMs?: number | null;
   scope?: string | null;
   seedBranch?: string | null;
   seedRebuildFailed?: string | null;
@@ -8554,8 +8608,11 @@ export const ArtifactStaleSchema = Schema.Struct({
   words: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const artifactStaleMatches: Same<typeof ArtifactStaleSchema.Type, ArtifactStale> = true;
+export const RefreshableSchema = Schema.Literals(["auto", "confirm", "no"]);
+export const refreshableMatches: Same<typeof RefreshableSchema.Type, Refreshable> = true;
 export const ChangedAssetSchema = Schema.Struct({
   asset: Schema.String,
+  refreshable: Schema.optionalKey(Schema.NullOr(RefreshableSchema)),
 });
 export const changedAssetMatches: Same<typeof ChangedAssetSchema.Type, ChangedAsset> = true;
 export const ExportTemplatePickSchema = Schema.Struct({
@@ -9829,10 +9886,16 @@ export const HelperFailedSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const helperFailedMatches: Same<typeof HelperFailedSchema.Type, HelperFailed> = true;
+export const RewoundSetAsideSchema = Schema.Struct({
+  origin: Schema.String,
+  reason: Schema.String,
+});
+export const rewoundSetAsideMatches: Same<typeof RewoundSetAsideSchema.Type, RewoundSetAside> = true;
 export const HistoryRewoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   expectedIncarnation: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9844,6 +9907,8 @@ export const HistoryRewoundSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   seenRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  setAside: Schema.optionalKey(Schema.NullOr(RewoundSetAsideSchema)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const historyRewoundMatches: Same<typeof HistoryRewoundSchema.Type, HistoryRewound> = true;
 export const HookBlockedSchema = Schema.Struct({
@@ -11044,6 +11109,11 @@ export const PathNotAllowedSchema = Schema.Struct({
   why: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pathNotAllowedMatches: Same<typeof PathNotAllowedSchema.Type, PathNotAllowed> = true;
+export const PendingDroppedSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const pendingDroppedMatches: Same<typeof PendingDroppedSchema.Type, PendingDropped> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records", "overlays"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
@@ -11471,6 +11541,7 @@ export const ProjectReadOnlySchema = Schema.Struct({
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  retryAfterMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
   seedBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
   seedRebuildFailed: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -12934,6 +13005,7 @@ export const ERROR_DETAILS_SCHEMA = {
   PARAM_UNKNOWN: ParamUnknownSchema,
   PATH_AMBIGUOUS: PathAmbiguousSchema,
   PATH_NOT_ALLOWED: PathNotAllowedSchema,
+  PENDING_DROPPED: PendingDroppedSchema,
   PENDING_FULL: PendingFullSchema,
   PIPE_SQUATTED: PipeSquattedSchema,
   PIPE_UNSUPPORTED: PipeUnsupportedSchema,

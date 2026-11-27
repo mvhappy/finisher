@@ -33,7 +33,7 @@
 //! the library indexer's wire types of `fin-library` (`RawRel`, `Expect`, `ScanEntry`,
 //! `DirDone`, `ScanBatch`, `KnownDir`, `VolumeIdentity`, `RootState`, `Placeholder`, the
 //! `library` family's params, results and calls; sub-project 5D), and fin-core's analysis
-//! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks, word ranges and their echo; 8C).
+//! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks, word ranges and their echo; 8C), and the pending queue's wire shapes of `fin-wasm` (`PendingEvent`, `PendingRow`, `PendingSendForm`, `PendingProposed`; arch D50, #321).
 //! `@finisher/core-types` is generated from it (`packages/core-types/scripts/generate.mjs`).
 //! Here, not in `fin-core`, because `fin-core` cannot depend on the crates above it.
 
@@ -78,6 +78,11 @@ fn main() {
         g.subschema_for::<CompactReport>();
         g.subschema_for::<Probe>();
         g.subschema_for::<fin_core::TextLayout>();
+        // Arch D50 (#321): the pending queue's wire shapes, which `@finisher/preview`'s queue reads.
+        g.subschema_for::<fin_wasm::core::pending::Event>();
+        g.subschema_for::<fin_wasm::core::pending::Row>();
+        g.subschema_for::<fin_wasm::core::pending::SendForm>();
+        g.subschema_for::<fin_wasm::core::pending::Proposed>();
         g.subschema_for::<fin_core::params::EffectDomain>();
         g.subschema_for::<fin_core::Fit>();
         g.subschema_for::<fin_core::FrameBlend>();
@@ -133,6 +138,8 @@ fn main() {
         // The export preflight (6E Task 8a): its facts and its report.
         g.subschema_for::<fin_media::export::preflight::PreflightFacts>();
         g.subschema_for::<fin_media::export::preflight::PreflightReport>();
+        // The size class each template of an export is checked at (6E Task 19).
+        g.subschema_for::<fin_media::export::template_sides::TemplateSide>();
         g.subschema_for::<fin_library::RawRel>();
         g.subschema_for::<fin_library::Expect>();
         g.subschema_for::<fin_library::ScanEntry>();

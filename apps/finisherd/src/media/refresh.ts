@@ -12,7 +12,7 @@
 //    size change is `asset.update`'s to refuse: OD12 keeps the dimensions);
 // 5–6. `asset.update`'s own checks pass (its `tooShort` is condition 5: every clip's source range
 //    on every timeline of the branch; `refreshOp` answers a refusal, nothing committed);
-// 7. the new fingerprint is not one a person declined (the row's `declined`).
+// 7. the new fingerprint is not one a person declined (`declined.ts`, and the row's `declined`).
 // It is never done on a protected branch (5E) nor on a branch in a live agent session's subtree.
 // Any failed condition commits nothing and lists the asset (`listed`) with its reasons, for Task
 // 28's one-click refresh; `refreshable` tells the export preflight whether a changed original
@@ -41,6 +41,7 @@ import { fingerprintMatches } from "./asset-url.ts";
 import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { type AssetRecord, type RefreshDeps, type RefreshHeld, refreshOp } from "./refresh-op.ts";
 import { assetFile } from "./roots.ts";
+import type { DeclinedFiles } from "./declined.ts";
 import { type FileId, fileIdOf, type UnconfinedSessions, type VettedOriginals, type VettedRow } from "./vetted.ts";
 
 /** The author of an automatic refresh. */
@@ -53,6 +54,8 @@ const HARD: ReadonlySet<string> = new Set(["refused", "mediaKindChanged", "notMe
 
 export interface AutoRefreshDeps extends RefreshDeps {
   readonly vetted: Pick<VettedOriginals, "get" | "list" | "refreshed">;
+  /** What a person kept the old file over (Task 28, `declined.ts`), with the row's own `declined`. */
+  readonly declined?: Pick<DeclinedFiles, "list">;
   readonly unconfined: Pick<UnconfinedSessions, "lastAt">;
   /** Every place an agent can write, canonical (module docs, condition 2). */
   readonly writeRoots: () => Promise<ReadonlyArray<string>>;
@@ -78,6 +81,8 @@ export interface Listed {
 export type Considered =
   | { readonly asset: string; readonly refreshed: { readonly txId: string; readonly fingerprint: string; readonly rev: number } }
   | { readonly asset: string; readonly unchanged: true }
+  /** A person kept the old file: its new file is not offered again (Task 28, OD2b). */
+  | { readonly asset: string; readonly declined: true }
   | { readonly asset: string; readonly listed: ReadonlyArray<RefreshHeld> };
 
 export type Refreshable = "auto" | "confirm" | "no";
@@ -134,6 +139,55 @@ export class AutoRefresh {
     this.#log = deps.log ?? (() => undefined);
   }
 
+  /**
+   * Task 28's dry run: why the file `probed` (asset `asset`'s, on branch id `branch`) would not be
+   * refreshed on its own; empty when it would. Never fails: what cannot be read is `unreadable`.
+   */
+  async reasonsFor(projectId: string, branch: string, asset: string, record: AssetRecord, probed: Probe): Promise<RefreshHeld[]> {
+    const b = await Effect.runPromise(Effect.result(this.#branchHeld(projectId, branch)));
+    if (b._tag === "Failure") return [held("unreadable", { code: b.failure.code })];
+    if (b.success.length > 0) return b.success;
+    const t = await this.#trust(projectId, asset, record, this.#rootsOnce()).catch((e: unknown) => ({ held: [held("unreadable", { code: toFinError(e).code })] }));
+    if ("held" in t) return [...t.held];
+    const out = formatHeld(record, probed);
+    if (this.#declinedOf(projectId, asset).includes(probed.fingerprint)) out.push(held("declined", { fingerprint: probed.fingerprint }));
+    return out;
+  }
+
+  /** The assets of branch id `branch` whose file no longer holds the record's fingerprint (`fin asset refresh --all`). */
+  async changedOn(projectId: string, branch: string): Promise<string[]> {
+    const snap = await Effect.runPromise(this.#deps.registry.snapshot(projectId, branch));
+    const records = ((snap.project ?? {}) as { assets?: Record<string, AssetRecord> }).assets ?? {};
+    const out: string[] = [];
+    for (const [asset, record] of Object.entries(records)) {
+      if (typeof record.fingerprint !== "string" || (await this.#fileHolds(projectId, asset, record))) continue;
+      // A file a person kept the old one over is not offered again (Task 28).
+      if (await this.#declinedNow(projectId, asset, record)) continue;
+      out.push(asset);
+    }
+    return out;
+  }
+
+  /** The fingerprints a person declined for the asset: `declined_files` and the vetted row's own. */
+  #declinedOf(projectId: string, asset: string): string[] {
+    return [...new Set([...(this.#deps.declined?.list(projectId, asset) ?? []), ...(this.#deps.vetted.get(projectId, asset)?.declined ?? [])])];
+  }
+
+  /** Whether the asset's file now is one a person declined. */
+  async #declinedNow(projectId: string, asset: string, record: AssetRecord): Promise<boolean> {
+    const declined = this.#declinedOf(projectId, asset);
+    if (declined.length === 0) return false;
+    const file = await Effect.runPromise(Effect.result(assetFile(this.#deps.registry, projectId, asset, record)));
+    if (file._tag === "Failure") return false;
+    for (const d of declined) if (await fileHolds(file.success, d).catch(() => false)) return true;
+    return false;
+  }
+
+  /** A person refreshed or kept the asset (Task 28): it is no longer listed. */
+  forget(projectId: string, branch: string, asset: string): void {
+    this.#forget(projectId, branch, asset);
+  }
+
   /** The assets of `projectId` not refreshed on their own, with their reasons (Task 28). */
   listed(projectId: string): Listed[] {
     return [...(this.#listed.get(projectId)?.values() ?? [])];
@@ -156,7 +210,7 @@ export class AutoRefresh {
       const changed: string[] = [];
       for (const row of this.#deps.vetted.list(projectId)) {
         try {
-          if (!(await this.#holds(row.path, row.fingerprint))) changed.push(row.asset);
+          if (!(await fileHolds(row.path, row.fingerprint))) changed.push(row.asset);
         } catch (e) {
           this.#log(`media: the refresh sweep could not read an original: ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -247,6 +301,8 @@ export class AutoRefresh {
       return { asset, listed: reasons };
     };
     if (branchHeld.length > 0) return list(branchHeld);
+    // A file a person kept the old one over is never refreshed to nor listed again, vetted or not (Task 28).
+    if (await this.#declinedNow(projectId, asset, record).catch(() => false)) return { asset, declined: true };
     let trust: Trust;
     try {
       trust = await this.#trust(projectId, asset, record, roots);
@@ -263,7 +319,7 @@ export class AutoRefresh {
       const id = now === row.path ? await fileIdOf(row.path) : undefined;
       if (id === undefined || id.dev !== ident.dev || id.ino !== ident.ino) return [held("linkChanged", { during: "probe" })];
       const h = formatHeld(rec, probed);
-      if (row.declined.includes(probed.fingerprint)) h.push(held("declined", { fingerprint: probed.fingerprint }));
+      if (this.#declinedOf(projectId, asset).includes(probed.fingerprint)) h.push(held("declined", { fingerprint: probed.fingerprint }));
       return h;
     };
     const ran = await Effect.runPromise(Effect.result(refreshOp(this.#deps, { projectId, branch, asset, fingerprint, author: REFRESH_AUTHOR, path: row.path, accept })));
@@ -275,10 +331,13 @@ export class AutoRefresh {
       return list([held("unreadable", { code: e.code })]);
     }
     const o = ran.success;
+    // Declined by a person: not listed again, the notice is not repeated (Task 28).
+    if ("held" in o && o.held.some((h) => h.reason === "declined")) return { asset, declined: true };
     if ("held" in o) return list(o.held);
     if ("refused" in o) return list([held("refused", { code: o.refused.code, ...((o.refused.details ?? {}) as Record<string, unknown>) })]);
     this.#forget(projectId, branch, asset);
     if ("unchanged" in o) return { asset, unchanged: true };
+    if (!("refreshed" in o)) return undefined;
     // The row moves to the new file (`how: refresh`): its path, and the identity the probe read.
     this.#deps.vetted.refreshed(projectId, asset, { path: row.path, fileId: ident, fingerprint: o.fingerprint, by: "system" });
     return { asset, refreshed: { txId: o.txId, fingerprint: o.fingerprint, rev: o.rev } };
@@ -324,22 +383,7 @@ export class AutoRefresh {
   /** Whether the file the record's location leads to holds its fingerprint (a file that cannot be read counts as holding it). */
   async #fileHolds(projectId: string, asset: string, record: AssetRecord): Promise<boolean> {
     const file = await Effect.runPromise(Effect.result(assetFile(this.#deps.registry, projectId, asset, record)));
-    return file._tag === "Failure" || (await this.#holds(file.success, record.fingerprint as string).catch(() => true));
-  }
-
-  /** Whether the file at `at` still holds `fingerprint` (one sampled read, under the originals' limiter). */
-  async #holds(at: string, fingerprint: string): Promise<boolean> {
-    return ORIGINAL_FS.call(at, async () => {
-      const fh = await open(at, "r").catch(() => undefined);
-      // A file that is gone is not refreshed: its asset is offline, not changed.
-      if (fh === undefined) return true;
-      try {
-        const s = await fh.stat({ bigint: true });
-        return !s.isFile() || (await fingerprintMatches(fingerprint, fh, s.size, s.mtimeNs));
-      } finally {
-        await fh.close();
-      }
-    });
+    return file._tag === "Failure" || (await fileHolds(file.success, record.fingerprint as string).catch(() => true));
   }
 
   #note(projectId: string, l: Listed): void {
@@ -354,3 +398,18 @@ export class AutoRefresh {
 }
 
 const key = (branch: string, asset: string): string => `${branch}\0${asset}`;
+
+/** Whether the file at `at` still holds `fingerprint` (one sampled read, under the originals' limiter); a file that is gone does. */
+export async function fileHolds(at: string, fingerprint: string): Promise<boolean> {
+  return ORIGINAL_FS.call(at, async () => {
+    const fh = await open(at, "r").catch(() => undefined);
+    // A file that is gone is not refreshed: its asset is offline, not changed.
+    if (fh === undefined) return true;
+    try {
+      const s = await fh.stat({ bigint: true });
+      return !s.isFile() || (await fingerprintMatches(fingerprint, fh, s.size, s.mtimeNs));
+    } finally {
+      await fh.close();
+    }
+  });
+}

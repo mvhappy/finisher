@@ -56,7 +56,8 @@ pub struct RecoverArgs {
     pub dismiss: Option<String>,
 }
 
-/// Take the project's lease over from a server that stopped.
+/// Take a branch's lease over from a server that stopped: the global `--branch` (an id, a name
+/// or `<name>#<id>`), default `main` (not `fin try`'s default branch).
 #[derive(Debug, Clone, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TakeoverArgs {
@@ -287,13 +288,27 @@ fn recover(backend: &dyn Backend, g: &Globals, a: &RecoverArgs) -> Result<Value,
     Ok(report)
 }
 
+/// The branch `fin project takeover` takes the lease of (spec 4 §4.9.3 "Takeover"): the global
+/// `--branch` resolved to its id (`BRANCH_AMBIGUOUS`, `BRANCH_NOT_FOUND` as elsewhere, before
+/// anything is taken over), else `main`. A lease is the server's, not the person's: the
+/// `fin try` default branch (`fin-config.json`) does not apply.
+fn takeover_branch(backend: &dyn Backend, g: &Globals) -> Result<String, CoreError> {
+    let Some(r) = g.branch.as_deref() else {
+        return Ok(fin_core::branch::MAIN.to_string());
+    };
+    let view = super::branch::find(&super::branch::list(backend, true)?, r)?;
+    Ok(view["id"].as_str().unwrap_or(r).to_string())
+}
+
 /// The storage commands (`status` … `acknowledge`). `create` and `open` are handled above.
 pub fn storage(backend: &dyn Backend, g: &Globals, cmd: &ProjectCmd) -> Result<Value, CoreError> {
     let call = |tag: &str, payload: Value| backend.project_call(tag, payload);
     Ok(match cmd {
         ProjectCmd::Status(_) => json!({ "projectStatus": call("project.status", json!({}))? }),
         ProjectCmd::Takeover(a) => {
-            json!({ "projectStatus": call("project.takeover", json!({ "confirm": a.confirm }))? })
+            let branch = takeover_branch(backend, g)?;
+            let payload = json!({ "confirm": a.confirm, "branch": branch });
+            json!({ "projectStatus": call("project.takeover", payload)? })
         }
         ProjectCmd::Verify(_) => {
             let report = call("project.verify", json!({}))?;
@@ -334,3 +349,7 @@ pub fn storage(backend: &dyn Backend, g: &Globals, cmd: &ProjectCmd) -> Result<V
 /// The declared outputs (arch D54, #325).
 #[path = "project_out.rs"]
 pub mod out;
+
+#[cfg(test)]
+#[path = "project_tests.rs"]
+mod tests;

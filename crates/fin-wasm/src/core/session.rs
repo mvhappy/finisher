@@ -251,9 +251,10 @@ impl Session {
     /// know nothing of it. Owner decision (2026-11-23, #298): a copy that understood every
     /// record in full sends at its own version (the server stores at its own). `commitGuarded`
     /// (`@finisher/preview`), [`Session::propose`], [`Session::send_form`] and
-    /// [`Session::mark_sent`] ask it before anything is sent: a tx queued while the copy was
-    /// writable stays queued, unsent, until a reconnect onto a branch the copy reads in full (or
-    /// the user, withdrawing it) decides.
+    /// [`Session::mark_sent`] ask it before anything is sent, so nothing more goes once it
+    /// refuses. The client's queue (`@finisher/preview` `PendingQueue`, D50 plan Task 5 review
+    /// fix 4) then withdraws every queued tx with that error at once; the sent one waits for its
+    /// own answer, and later known records keep applying.
     ///
     /// A server below this build's reader floor ([`fin_core::MIN_READER_SCHEMA`]: a breaking
     /// step ahead, #720) cannot read what this build writes: `SERVER_TOO_OLD {serverSchema,

@@ -133,6 +133,7 @@ export async function run() {
     humanOnly(["diagnostics", "purge", "--all"]);
     humanOnly(["diagnostics", "consent", "diagnostics", "off"]);
     humanOnly(["project", "takeover", "--confirm"]);
+    humanOnly(["project", "takeover", "--branch", "main", "--confirm"]);
     const training = consoleCli(sd, ["diagnostics", "consent", "training", "on"]);
     assertEqual([training.status, training.code], [2, "CONSENT_UI_ONLY"], "training on from the console");
     const noTty = consoleCli(sd, ["diagnostics", "purge", "--all"]);

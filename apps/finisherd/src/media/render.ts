@@ -70,7 +70,7 @@ export interface RenderHookPort {
 }
 
 export interface RenderRpcDeps extends Omit<ExportPreflightDeps, "projects"> {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "resolveBranch" | "snapshot" | "onBranch" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "resolveBranch" | "snapshot" | "onBranch" | "dirOf" | "rootsOf">;
   readonly engine: Pick<JobEngine, "submit" | "wait">;
   /** `@pub/pack:name` templates (`content.templateByRef`); absent: none. */
   readonly packs?: PackTemplates;
@@ -193,7 +193,7 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
     const preflightOf = (template: FormatTemplate): Effect.Effect<ExportPreflight, FinError> =>
       exportPreflightOf(
         { ...deps, projects: deps.registry, ...(proxies === undefined ? {} : { proxies }) },
-        { projectId: req.projectId, branch, timeline: tl.id, from: req.from, to, rev: snap.rev, template, purpose, out: req.out, overwrite: req.overwrite, confine },
+        { projectId: req.projectId, branch, timeline: tl.id, from: req.from, to, rev: snap.rev, template, purpose, out: req.out, overwrite: req.overwrite, confine, assets },
       );
 
     // The template (owner answers 6 (b) and 12).

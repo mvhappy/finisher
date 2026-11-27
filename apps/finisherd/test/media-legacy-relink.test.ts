@@ -62,7 +62,7 @@ async function setup(readOnly = false) {
   const commits: Array<{ author: string; branch: string; ops: Array<Record<string, unknown>> }> = [];
   let rev = 4;
   /** Branches the store answers CATCHING_UP for (status `SEED_DIFFERS` `details.readOnly`, #578). */
-  const state: { catchingUp?: string[] | undefined; mainState?: string | undefined; mergedInStore?: boolean | undefined } = {};
+  const state: { catchingUp?: string[] | undefined; mainState?: string | undefined; mergedInStore?: boolean | undefined; mainReadOnly?: string | undefined } = {};
   /** Each runs once, before the next snapshot or commit: another writer's edit landing then. */
   const hooks: { beforeSnapshot?: (() => void) | undefined; beforeCommit?: (() => void) | undefined } = {};
   const apply = (ops: Array<Record<string, unknown>>) => {
@@ -96,6 +96,8 @@ async function setup(readOnly = false) {
     status: () =>
       Effect.succeed({
         ...(readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
+        // `main`'s own reason (its lease held elsewhere, U2 stage 3): `branches[].readOnly`.
+        branches: state.mainReadOnly === undefined ? [] : [{ branch: "main", readOnly: { reason: state.mainReadOnly, scope: "main", fix: `fix of ${state.mainReadOnly}` } }],
         warnings: state.catchingUp === undefined ? [] : [{ code: "SEED_DIFFERS", message: "", details: { readOnly: state.catchingUp } }],
       }),
     branches: () => Effect.succeed({ branches: [{ id: "main", state: state.mainState ?? "active" }] }),
@@ -133,6 +135,19 @@ describe("legacy assets (Task 15)", () => {
     expect(commits).toHaveLength(0);
     expect(assets.a1!.location.root.kind).toBe("legacy");
     await expect(Effect.runPromise(Effect.flip(relink.relink("p", "main", "a1")))).resolves.toMatchObject({ code: "PROJECT_READ_ONLY" });
+  });
+
+  test("a branch whose lease is held elsewhere is never converted (its own readOnly)", async () => {
+    const { relink, commits, assets, state } = await setup();
+    // `status.readOnly` is the project's alone; `main`'s lease reason is `branches[].readOnly` (U2 stage 3 Task 12).
+    state.mainReadOnly = "LEASE_HELD";
+    await relink.atOpen("p");
+    expect(commits).toHaveLength(0);
+    expect(assets.a1!.location.root.kind).toBe("legacy");
+    await expect(Effect.runPromise(Effect.flip(relink.relink("p", "main", "a1")))).resolves.toMatchObject({ code: "PROJECT_READ_ONLY", details: { reason: "LEASE_HELD", branch: "main", projectId: "p" }, fix: "fix of LEASE_HELD" });
+    state.mainReadOnly = undefined;
+    await relink.atOpen("p");
+    expect(commits.map((c) => c.ops[0]!.id)).toEqual(["a1", "a2"]);
   });
 
   test("a branch catching up is skipped at open and converted when it runs again after the swap (#762)", async () => {

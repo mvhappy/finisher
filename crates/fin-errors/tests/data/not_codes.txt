@@ -43,6 +43,7 @@ EVAL_KEYS	crates/fin-core/src/events/names.rs	a name table's own name (journal e
 EXCLUDE_GLOB	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
 EXEC_FAILED	crates/fin-sandbox/src/bin/fin-sandbox-exec.rs	the sandbox launcher's stderr line (`failure_line`, no message), which the server does not relay
 FIN_ALLOW_NONLOCAL_SERVER_DATA	crates/fin-store/src/locality.rs	an environment variable's name
+FIN_BUNDLED_NATIVE_DIR	crates/fin-node/src/bundled_gen.rs	an environment variable's name
 FIN_CACHE_DIR	crates/fin/src/commands/plugin_cmd.rs	an environment variable's name
 FIN_CALL	crates/fin/src/agent_env.rs	an environment variable's name
 FIN_CALL_IDEM	crates/fin/src/agent_env.rs	an environment variable's name
@@ -60,6 +61,7 @@ FIN_PROJECT_DIR	apps/finisherd/src/agent/builtin/fin-tool.ts	an environment vari
 FIN_PROJECT_DIR	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
 FIN_PROJECT_DIR	crates/fin/src/agent_paths.rs	an environment variable's name
 FIN_QOS	crates/fin-jobs/src/qos.rs	an environment variable's name
+FIN_RELEASE_BUILD	crates/fin-node/src/bundled_gen.rs	an environment variable's name
 FIN_SANDBOX_NODE_GUARD	crates/fin-sandbox/src/windows/launcher.rs	an environment variable's name
 FIN_SANDBOX_SCOPE	apps/finisherd/src/sandbox/marked-sweep.ts	an environment variable's name
 FIN_SELF_SANDBOX	crates/fin-jobs/src/sandbox.rs	an environment variable's name
@@ -79,6 +81,8 @@ FIN_TEST_SANDBOX_NAMESPACES	crates/fin-sandbox/src/linux/namespace/mod.rs	an env
 FIN_TEST_SANDBOX_NETWORK	crates/fin-sandbox/src/status.rs	an environment variable's name
 FIN_TEST_SANDBOX_READY	crates/fin-sandbox/src/status.rs	an environment variable's name
 FIN_TEST_SANDBOX_STATUS	crates/fin-sandbox/src/status.rs	an environment variable's name
+FIN_TEST_SPEECH_LANGUAGES	apps/finisherd/src/analysis/test-hooks.ts	an environment variable's name
+FIN_TEST_TERMINAL	crates/fin/src/commands/asset_refresh.rs	an environment variable's name
 FIN_TRAINING	crates/fin-journal/src/consent.rs	an environment variable's name
 GIT_CONFIG_COUNT	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
 GIT_CONFIG_GLOBAL	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name

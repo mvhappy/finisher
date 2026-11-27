@@ -383,6 +383,12 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         &["asset", "hash", "$a1", "--wait"],
     ),
     ("asset.relink", By::Person, &["asset", "relink", "$a1"]),
+    // 6E Task 28: the dry run of an unchanged file lists it, asks nothing.
+    (
+        "asset.refresh",
+        By::Person,
+        &["asset", "refresh", "$a1", "--dry-run"],
+    ),
     (
         "track.add",
         By::Person,

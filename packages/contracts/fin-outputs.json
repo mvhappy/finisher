@@ -8821,6 +8821,260 @@
       ],
       "title": "asset.move"
     },
+    "asset.refresh": {
+      "$defs": {
+        "AssetRefreshCommit": {
+          "properties": {
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "rev"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshDiff": {
+          "description": "One difference, each side as a person reads it (`10 → 12`, `320x180`, `video, audio`).",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "what": {
+              "description": "`duration`, `frameRate`, `size`, `streams`, `channels` or `sampleRate`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "what",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshError": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshItem": {
+          "description": "One asset of the answer.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "auto": {
+              "description": "Whether it would refresh on its own (a dry run).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "changed": {
+              "description": "The file changed again during the call: nothing committed for it.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "differs": {
+              "description": "What differs between the record and the file.",
+              "items": {
+                "$ref": "#/$defs/AssetRefreshDiff"
+              },
+              "type": "array"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshError"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "This asset could not be read or refreshed; the others are answered."
+            },
+            "fingerprint": {
+              "description": "The record's fingerprint.",
+              "type": "string"
+            },
+            "kept": {
+              "description": "`--keep`: the new file is declined (`false`: not saved, `needs` says why).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "needs": {
+              "description": "Why it does not refresh on its own, or why a keep was not saved (`noVettedRow`, …).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "refreshed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshCommit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "refused": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshRefusal"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`asset.update` refuses the file (OD2b): nothing is committed."
+            },
+            "to": {
+              "description": "The file's fingerprint now (what a confirmed call names in `expect`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unchanged": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "asset",
+            "fingerprint"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshKind": {
+          "oneOf": [
+            {
+              "enum": [
+                "refreshed",
+                "kept"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "planned",
+              "description": "`--dry-run`: listed only.",
+              "type": "string"
+            },
+            {
+              "const": "nothing",
+              "description": "No listed file can be refreshed (unchanged, or refused): nothing asked or sent.",
+              "type": "string"
+            }
+          ]
+        },
+        "AssetRefreshRefusal": {
+          "description": "`asset.update`'s refusal: its `code` and `reason`, the notice (`message`), the refusal's\n`details`, and what a person may do (`keep`; `relink` once it is built).",
+          "properties": {
+            "actions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "additionalProperties": true,
+              "default": {},
+              "type": "object"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "reason",
+            "actions"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin asset refresh`: `{kind, assets, lines}` (`--json`: without `lines`).",
+      "properties": {
+        "assets": {
+          "items": {
+            "$ref": "#/$defs/AssetRefreshItem"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "kind": {
+          "$ref": "#/$defs/AssetRefreshKind"
+        },
+        "lines": {
+          "description": "One line per asset, for a person (left out with `--json`).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "assets"
+      ],
+      "title": "asset.refresh",
+      "type": "object"
+    },
     "asset.relink": {
       "$defs": {
         "AssetLocation": {
@@ -63269,6 +63523,27 @@
     },
     "project.status": {
       "$defs": {
+        "BeatState": {
+          "description": "This server's beat in the project (`beat` in spec 4 §4.9.3 \"Status\").",
+          "properties": {
+            "ageServerMs": {
+              "description": "Milliseconds since this server's last beat that passed (or the acquisition that started\nits beat), by the lease's clock; `None` while it holds nothing.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "check": {
+              "description": "The last fencing check failed only because `.finisher/` could not be listed (the leases\nstand).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "BranchReadOnly": {
           "description": "Why a branch is read-only by its subtree, or by itself (`branches[].readOnly` in\n`project.status`).",
           "properties": {
@@ -63687,6 +63962,10 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "beat": {
+              "$ref": "#/$defs/BeatState",
+              "description": "This server's beat in the project: its age and the last fencing check's trouble."
+            },
             "branches": {
               "items": {
                 "$ref": "#/$defs/BranchStatus"
@@ -63759,15 +64038,12 @@
                 "null"
               ]
             },
-            "lease": {
-              "$ref": "#/$defs/LeaseState"
-            },
-            "leaseCheck": {
-              "description": "The last fencing check failed only because `.finisher/` could not be listed.",
-              "type": [
-                "string",
-                "null"
-              ]
+            "leases": {
+              "additionalProperties": {
+                "$ref": "#/$defs/LeaseState"
+              },
+              "description": "The branch leases by branch id ([`Store::lease_states`]): `main` always, and every\nother branch this server holds, saw held or stale elsewhere, or lost (spec 4 §4.9.3\n\"Status\").",
+              "type": "object"
             },
             "pending": {
               "description": "Segments neither imported nor set aside yet (beyond a fork, behind a gap).",
@@ -63790,7 +64066,15 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "The project's reason (`NEWER_FORMAT`, `OLD_LAYOUT`, `IMPORT_ERROR`, a fork or a conflict\ncopy scoped to `main`, …); a branch's own, its lease's included, is `branches[].readOnly`."
+            },
+            "relays": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "By branch id: the device each lease held here as a relay is held for (`relayFor`, spec\n4 §4.9.4); absent while no relay is held.",
+              "type": "object"
             },
             "storage": {
               "$ref": "#/$defs/StorageKind"
@@ -63825,7 +64109,8 @@
           "required": [
             "projectId",
             "storage",
-            "lease",
+            "leases",
+            "beat",
             "branches",
             "quarantine",
             "foreign",
@@ -63948,7 +64233,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
+      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: the leases by branch and the beat, the project's read-only reason,\nbranches with their own, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
       "properties": {
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -63980,6 +64265,27 @@
     },
     "project.takeover": {
       "$defs": {
+        "BeatState": {
+          "description": "This server's beat in the project (`beat` in spec 4 §4.9.3 \"Status\").",
+          "properties": {
+            "ageServerMs": {
+              "description": "Milliseconds since this server's last beat that passed (or the acquisition that started\nits beat), by the lease's clock; `None` while it holds nothing.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "check": {
+              "description": "The last fencing check failed only because `.finisher/` could not be listed (the leases\nstand).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "BranchReadOnly": {
           "description": "Why a branch is read-only by its subtree, or by itself (`branches[].readOnly` in\n`project.status`).",
           "properties": {
@@ -64398,6 +64704,10 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "beat": {
+              "$ref": "#/$defs/BeatState",
+              "description": "This server's beat in the project: its age and the last fencing check's trouble."
+            },
             "branches": {
               "items": {
                 "$ref": "#/$defs/BranchStatus"
@@ -64470,15 +64780,12 @@
                 "null"
               ]
             },
-            "lease": {
-              "$ref": "#/$defs/LeaseState"
-            },
-            "leaseCheck": {
-              "description": "The last fencing check failed only because `.finisher/` could not be listed.",
-              "type": [
-                "string",
-                "null"
-              ]
+            "leases": {
+              "additionalProperties": {
+                "$ref": "#/$defs/LeaseState"
+              },
+              "description": "The branch leases by branch id ([`Store::lease_states`]): `main` always, and every\nother branch this server holds, saw held or stale elsewhere, or lost (spec 4 §4.9.3\n\"Status\").",
+              "type": "object"
             },
             "pending": {
               "description": "Segments neither imported nor set aside yet (beyond a fork, behind a gap).",
@@ -64501,7 +64808,15 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "The project's reason (`NEWER_FORMAT`, `OLD_LAYOUT`, `IMPORT_ERROR`, a fork or a conflict\ncopy scoped to `main`, …); a branch's own, its lease's included, is `branches[].readOnly`."
+            },
+            "relays": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "By branch id: the device each lease held here as a relay is held for (`relayFor`, spec\n4 §4.9.4); absent while no relay is held.",
+              "type": "object"
             },
             "storage": {
               "$ref": "#/$defs/StorageKind"
@@ -64536,7 +64851,8 @@
           "required": [
             "projectId",
             "storage",
-            "lease",
+            "leases",
+            "beat",
             "branches",
             "quarantine",
             "foreign",
@@ -64659,7 +64975,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
+      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: the leases by branch and the beat, the project's read-only reason,\nbranches with their own, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
       "properties": {
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -76077,6 +76393,27 @@
     },
     "status": {
       "$defs": {
+        "BeatState": {
+          "description": "This server's beat in the project (`beat` in spec 4 §4.9.3 \"Status\").",
+          "properties": {
+            "ageServerMs": {
+              "description": "Milliseconds since this server's last beat that passed (or the acquisition that started\nits beat), by the lease's clock; `None` while it holds nothing.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "check": {
+              "description": "The last fencing check failed only because `.finisher/` could not be listed (the leases\nstand).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "BranchRef": {
           "properties": {
             "id": {
@@ -76266,6 +76603,28 @@
           },
           "required": [
             "unmeasured"
+          ],
+          "type": "object"
+        },
+        "LeaseRow": {
+          "description": "One branch lease of `fin status` (U2 stage 3, spec 4 §4.9.3 \"Status\"): held here, held or\nstale elsewhere, or lost; `main` first, then by id.",
+          "properties": {
+            "branch": {
+              "description": "The branch id.",
+              "type": "string"
+            },
+            "lease": {
+              "$ref": "#/$defs/LeaseState"
+            },
+            "name": {
+              "description": "The branch as people name it (its id when the branch is not listed).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "branch",
+            "name",
+            "lease"
           ],
           "type": "object"
         },
@@ -76602,7 +76961,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the lease, read-only state,\nlast export, unmerged branches and warnings too; offline (`FIN_OFFLINE_SNAPSHOT`, a dry\nrun): `server: false` and only the snapshot's parts. A list cut to\n[`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.\n`lease`, `readOnly` and the font entries are the server's `project.status` parts as it\nsends them (`ProjectStatusView` in `@finisher/contracts`); `readOnly` is the project's, else\nthe branch's own `branches[].readOnly` (`{reason, scope}`, a fork or conflict copy in its\nsubtree).",
+      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the leases and the beat,\nread-only state, last export, unmerged branches and warnings too; offline\n(`FIN_OFFLINE_SNAPSHOT`, a dry run): `server: false` and only the snapshot's parts. A list\ncut to [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest,\n`<key>Next`. `beat`, `readOnly` and the font entries are the server's `project.status` parts\nas it sends them (`ProjectStatusView` in `@finisher/contracts`); `leases` is its `leases` as\na table ([`LeaseRow`]); `readOnly` is the project's, else the branch's own\n`branches[].readOnly` (`{reason, scope}`: a fork or conflict copy in its subtree, another\ndevice's branch, or its lease's reason).",
       "properties": {
         "assets": {
           "items": {
@@ -76625,6 +76984,17 @@
             "integer",
             "null"
           ]
+        },
+        "beat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BeatState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "branch": {
           "description": "The branch's reference as people name it.",
@@ -76665,16 +77035,15 @@
             "null"
           ]
         },
-        "lease": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/LeaseState"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+        "leaseTable": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/LeaseRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "project": {
           "$ref": "#/$defs/ProjectRef"

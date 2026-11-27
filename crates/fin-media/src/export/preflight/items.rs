@@ -235,11 +235,14 @@ pub(super) fn captions(f: &PreflightFacts) -> Option<CoreError> {
 
 /// The layer codes with a refusal of their own, in this order; any other refusing code
 /// follows, in the order first met.
-const LAYER_ORDER: [&str; 5] = [
+const LAYER_ORDER: [&str; 8] = [
     "LAYER_UNAVAILABLE",
     "MATTE_MISSING",
     "LUT_INVALID",
     "TEMPLATE_INVALID",
+    "TEMPLATE_UNCHECKED",
+    "SVG_UNSAFE",
+    "SVG_INVALID",
     "MEDIA_LIMIT",
 ];
 
@@ -361,6 +364,16 @@ fn layer_error(code: &str, facts: &[&LayerFact]) -> CoreError {
         "TEMPLATE_INVALID" => (
             format!("the graphic template {listed} is invalid"),
             Some("fix or replace the template, or remove the graphics that use it"),
+        ),
+        // The template checks the preflight ran (Task 19): one that could not run, or not in time.
+        "TEMPLATE_UNCHECKED" => (
+            format!("the graphic template {listed} could not be checked here"),
+            Some("run fin render again when media workers are available (fin status)"),
+        ),
+        // The SVG checks the preflight ran (Task 19): the check's own refusal.
+        "SVG_UNSAFE" | "SVG_INVALID" => (
+            format!("the SVG {listed} cannot be drawn ({code})"),
+            Some("fix or replace the SVG, or remove the layers that use it"),
         ),
         "MEDIA_LIMIT" => {
             let (message, fix) = mask_limits(facts, &listed);

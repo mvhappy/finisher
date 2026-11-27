@@ -8,6 +8,8 @@ pub mod analysis_run;
 pub mod apply;
 pub mod approval;
 pub mod asset;
+pub mod asset_refresh;
+pub mod asset_refresh_out;
 pub mod asset_update;
 pub mod bin;
 pub mod bounded;

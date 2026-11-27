@@ -171,6 +171,19 @@ describe("the gate", () => {
     await Effect.runPromise(gate.exclusive(A, Effect.void, 50));
   });
 
+  test("a lease takeover never waits for the gate, nor holds a policy write behind it (spec 4 §4.9.4)", async () => {
+    const gate = new PolicyGate();
+    const held = latch();
+    const h = chainHarness({ 3: AGENT }, { projects, reviews: { item: () => undefined, protectedBranches: () => [] }, gate });
+    const policy = Effect.runPromise(gate.exclusive(A, held.wait));
+    await tick();
+    // A takeover writes no records: it is not a write a policy change must not land within.
+    expect(await within(h.call(3, "project.takeover", { projectId: A, confirm: false, branch: "main" }))).toBe(true);
+    held.open();
+    await policy;
+    expect(h.seen.filter((s) => s.tag === "project.takeover")).toHaveLength(1);
+  });
+
   test("a presence update without a drag never waits for the gate; one with a drag does (#691)", async () => {
     const gate = new PolicyGate();
     const held = latch();
