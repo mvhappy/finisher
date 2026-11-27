@@ -128,6 +128,7 @@ test("a TS-only change: the package and its dependents, fin for finisherd, and c
   assert.deepEqual(p.crates, ["fin", "fin-wasm"]);
   assert.ok(p.packages.includes("finisherd"));
   assert.ok(names(p).includes("codex pin"));
+  assert.ok(!names(p).includes("clippy"), "no Rust source changed: nothing new to lint");
   const q = run(["packages/eval/src/index.ts"]);
   assert.deepEqual(q.crates, []);
   assert.deepEqual(q.packages, ["@finisher/eval"]);

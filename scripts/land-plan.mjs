@@ -27,7 +27,7 @@
 //   one feature resolution, so a subset never rebuilds dependencies with other features) and only
 //   the selected crates' test binaries run (scripts/land-rust-tests.mjs), while vitest runs beside
 //   them; then the doc tests, CI's separate lines (SEPARATE_LINES) and the plugin tooling. Clippy
-//   runs CI's lines when any crate is selected (cached for the rest). CI_STEPS places every step
+//   runs CI's lines when a Rust source changed (cached for the crates it did not touch). CI_STEPS places every step
 //   of ci.yml's `ci` job: planned here, setup, or skipped with the reason.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -183,7 +183,9 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
   const tsOnly = new Set(); // a package's sources read the file: not its dependents
   const why = [];
   const namedBy = new Map(); // "crate x" → the first changed file its sources name
-  const flags = { wasm: false, plugins: false, gateTests: false };
+  // rustChanged: a Rust source (or what builds it) changed, not only a crate whose tests a change
+  // elsewhere reaches: clippy's verdict depends on nothing else.
+  const flags = { wasm: false, plugins: false, gateTests: false, rustChanged: false };
   let allRust = false;
   let allTs = false;
   for (const f of changed) {
@@ -202,7 +204,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       ts.add(PLUGIN_TS_PACKAGE);
     }
     const c = owner(f, crates);
-    if (c) rust.add(c.name);
+    if (c) rust.add(c.name), (flags.rustChanged = true);
     const p = owner(f, packages);
     if (p) ts.add(p.name);
     let named = false;
@@ -215,10 +217,12 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       if (!namedBy.has(key)) namedBy.set(key, `${f} (it names ${r.path}${r.propagate ? ", compiled in" : ""})`);
       if (r.owner.kind === "package") tsOnly.add(r.owner.name);
       else (r.propagate ? rust : rustOnly).add(r.owner.name);
+      if (r.owner.kind === "crate" && r.propagate) flags.rustChanged = true;
     }
     for (const [crate, dir] of Object.entries(patched)) {
       if (!under(f, dir)) continue;
       named = true;
+      flags.rustChanged = true;
       for (const m of crates) if (m.registryDeps.includes(crate)) rust.add(m.name);
     }
     // Vendored sources or a submodule pointer nothing names: every crate and package. A pin file
@@ -229,7 +233,10 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
     }
   }
   for (const [key, what] of namedBy) why.push(`${key}: ${what}`);
-  if (allRust) for (const c of crates) rust.add(c.name);
+  if (allRust) {
+    flags.rustChanged = true;
+    for (const c of crates) rust.add(c.name);
+  }
   if (allTs) for (const p of packages) ts.add(p.name);
   // The edges between the two sides feed each other (fin-node → @finisher/fin-node → finisherd
   // → fin): iterate to a fixpoint.
@@ -280,7 +287,8 @@ export function steps(sel, { crates, packages }) {
   // builds it, else against none (they skip), never a build an earlier landing left behind.
   if (sel.gateTests && !sel.wasm) add("gate tests", 'FIN_WASM_DIR="$(mktemp -d)" pnpm test:gates');
   add("gates", "pnpm gates");
-  if (sel.crates.length > 0) {
+  // Lints only when Rust changed: a crate selected through TypeScript has nothing new to lint.
+  if (sel.rustChanged && sel.crates.length > 0) {
     add("clippy", [...CLIPPY_LINES, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
   }
   // fin's online tests start finisherd on packages/fin-node's production addon (crates/fin/tests/support/mod.rs).
