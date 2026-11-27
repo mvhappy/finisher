@@ -19,8 +19,9 @@
 //! - a server whose beats failed past the self-fence (20 s) never writes at the epoch it held,
 //!   before anyone took its branch or after another server did (it may acquire it again);
 //! - once every server has exported what it can, every server and a fresh follower converge
-//!   (heads, quarantine), and every acknowledged write is on the follower's history or set
-//!   aside in its writer's quarantine, never gone;
+//!   (heads, and the quarantine of records from the folder; a server's own unexported records it
+//!   set aside are its alone, each one of its acknowledged writes), and every acknowledged write
+//!   is on the follower's history or set aside in its writer's quarantine, never gone;
 //! - every store verifies.
 //!
 //! The steps run one after another on one thread (the servers' beat threads run beside them):
@@ -443,8 +444,23 @@ fn folder_epochs(dot: &Path) -> Vec<((String, u64), String, &'static str)> {
     out
 }
 
-fn quarantine(s: &Store) -> BTreeMap<String, u32> {
-    s.status().quarantine.reasons
+/// The quarantine every server shares: `(txHash, reason)` of each record set aside from the
+/// folder. A server's own records it set aside before exporting them (origin `local`: an
+/// acknowledged write a stalled or overtaken holder never exported, e.g. `DIVERGED_TAIL`) exist
+/// only in its own database, so a follower never has them; they are left out here and checked
+/// against that server's acknowledged writes instead.
+fn shared_quarantine(s: &Store) -> Vec<(String, String)> {
+    (s.quarantined_for_test().into_iter())
+        .filter(|(_, _, origin)| origin != "local")
+        .map(|(h, reason, _)| (h, reason))
+        .collect()
+}
+
+/// How many of `s`'s own unexported records it set aside (origin `local`).
+fn local_set_aside(s: &Store) -> usize {
+    (s.quarantined_for_test().into_iter())
+        .filter(|(_, _, origin)| origin == "local")
+        .count()
 }
 
 proptest! {
@@ -544,7 +560,12 @@ proptest! {
         let want = heads(&f);
         for (i, s) in run.stores.iter().enumerate() {
             prop_assert_eq!(heads(s), want.clone(), "server {} against the follower", i);
-            prop_assert_eq!(quarantine(s), quarantine(&f), "the quarantine of server {}", i);
+            prop_assert_eq!(shared_quarantine(s), shared_quarantine(&f), "the quarantine of server {}", i);
+            // Each record it set aside alone is one of its acknowledged writes, set aside.
+            let own = (run.seen.accepted.iter())
+                .filter(|(id, w, ..)| *w == i && matches!(s.tx_status(id).unwrap(), TxStatus::SetAside { .. }))
+                .count();
+            prop_assert_eq!(local_set_aside(s), own, "server {}'s own set-aside records", i);
             let v = s.verify();
             prop_assert!(v.ok, "server {i}: {v:?}");
         }
