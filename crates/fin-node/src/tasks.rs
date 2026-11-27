@@ -238,6 +238,7 @@ fn tx_json(tx_id: &str, status: TxStatus) -> Result<Reply> {
 /// event up to `seq` is then older than this status, and no later one is older (one may
 /// repeat a change already in it, e.g. a commit's events emitted by the next tick).
 fn status(store: &Shared, at: bool) -> Result<Reply> {
+    let _in = store.door.enter();
     let mut guard = lock(&store.state);
     let (value, busy) = match &mut *guard {
         State::Open(s) => {

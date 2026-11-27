@@ -54,6 +54,7 @@ mod cert;
 mod client_tx;
 mod commit_log;
 mod create_beneath;
+mod door;
 mod engine;
 mod eval;
 mod fonts;
@@ -100,7 +101,6 @@ mod tx_input;
 mod vault;
 mod worker;
 mod workspace_tree;
-mod writer_turn;
 
 pub use analysis::{
     AnalysisCache, analysis_artifact_ref, analysis_cache_open, analyze_result_check,

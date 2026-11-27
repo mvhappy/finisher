@@ -40,8 +40,8 @@
 //! so a writer's first commit acquires it (`lease acquisition`, that phase's time). Rows of
 //! (a′): `branch lock wait` / `under branch lock`, `folder phase` (all of it) and `phase engine
 //! wait` (its steps' waits for the engine, summed per write), `engine wait` (the transaction's
-//! wait for the engine after its turn), `writer turn wait` (fin-node's `WriterTurn`, taken after
-//! the phase: transactions in arrival order), `txn queue` (phase end → planning's start: the
+//! wait for the engine once through the door), `door wait` (fin-node's door, `door.rs`: in a1 every
+//! entry to the engine, the reader's and the tick's too, goes through it in arrival order), `txn queue` (phase end → planning's start: the
 //! wait for other writes' transactions alone). `baseline` is Task 0's model (one `commitLock`, no phase).
 //!
 //! `FIN_BENCH_MIX`: `insert` (Task 0's: one insert at the head per tx) or `mixed` (default): every
@@ -121,7 +121,7 @@ struct Commit {
     phase: Option<(Instant, Duration)>,
     /// (a′): this write's phase acquired its branch's lease.
     acquired: bool,
-    /// When it held its writer turn (a′; else when it asked for the engine).
+    /// When it was through the door (a′; else when it asked for the engine).
     turn: Instant,
     engine: Instant,
     plan_start: Instant,
@@ -131,15 +131,18 @@ struct Commit {
     commit_lock_released: Instant,
 }
 
-/// A write's view of the engine mutex in its folder phase: each step's wait is summed.
+/// A write's view of the engine mutex in its folder phase (through the door): each step's wait
+/// is summed.
 struct PhaseAccess<'a> {
     engine: &'a Mutex<Store>,
+    door: &'a FifoLock,
     waited: Duration,
 }
 
 impl StoreAccess for PhaseAccess<'_> {
     fn with<R>(&mut self, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
         let t = Instant::now();
+        let _in = self.door.lock();
         let mut s = self.engine.lock().unwrap();
         self.waited += t.elapsed();
         let r = f(&mut s);
@@ -211,14 +214,17 @@ fn pct(v: &[Duration]) -> (f64, f64, f64) {
     (ms(at(0.50)), ms(at(0.95)), ms(*v.last().unwrap()))
 }
 
-/// The tick's view of the engine mutex, timing each step it holds it for.
+/// The tick's view of the engine mutex (through the door in a1), timing each step it holds it
+/// for.
 struct Access<'a> {
     engine: &'a Mutex<Store>,
+    door: Option<&'a FifoLock>,
     held: &'a Mutex<Vec<Duration>>,
 }
 
 impl StoreAccess for Access<'_> {
     fn with<R>(&mut self, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+        let _in = self.door.map(FifoLock::lock);
         let mut s = self.engine.lock().unwrap();
         let t = Instant::now();
         let r = f(&mut s);
@@ -302,17 +308,23 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
     let engine = Arc::new(Mutex::new(store));
     let commit_lock = Arc::new(FifoLock::default());
     let branch_locks: Arc<Vec<FifoLock>> = Arc::new((0..n).map(|_| FifoLock::default()).collect());
-    // fin-node's writer turn (`writer_turn.rs`): transactions in arrival order.
-    let writer_turn = Arc::new(FifoLock::default());
+    // fin-node's door (`door.rs`, a1 only): every entry to the engine in arrival order.
+    let door = Arc::new(FifoLock::default());
     let stop = Arc::new(AtomicBool::new(false));
     let start = Arc::new(Barrier::new(n + 1));
     let tick_held = Arc::new(Mutex::new(Vec::new()));
     let ticker = {
-        let (engine, stop, held) = (engine.clone(), stop.clone(), tick_held.clone());
+        let (engine, stop, held, door) = (
+            engine.clone(),
+            stop.clone(),
+            tick_held.clone(),
+            door.clone(),
+        );
         std::thread::spawn(move || {
             while !stop.load(Ordering::Relaxed) {
                 let mut access = Access {
                     engine: &engine,
+                    door: (mode == Mode::A1).then_some(&*door),
                     held: &held,
                 };
                 Store::tick_phased(&mut access, Instant::now(), LIGHT).unwrap();
@@ -321,12 +333,14 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
         })
     };
     let reader = {
-        let (engine, stop, branches) = (engine.clone(), stop.clone(), branches.clone());
+        let (engine, stop, branches, door) =
+            (engine.clone(), stop.clone(), branches.clone(), door.clone());
         std::thread::spawn(move || {
             let mut waits = Vec::new();
             let mut i = 0;
             while !stop.load(Ordering::Relaxed) {
                 let t = Instant::now();
+                let _in = (mode == Mode::A1).then(|| door.lock());
                 let s = engine.lock().unwrap();
                 waits.push(t.elapsed());
                 let _ = s.snapshot(&branches[i % branches.len()]).unwrap();
@@ -342,11 +356,11 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
         .cloned()
         .enumerate()
         .map(|(w, branch)| {
-            let (engine, commit_lock, branch_locks, writer_turn, start, a) = (
+            let (engine, commit_lock, branch_locks, door, start, a) = (
                 engine.clone(),
                 commit_lock.clone(),
                 branch_locks.clone(),
-                writer_turn.clone(),
+                door.clone(),
                 start.clone(),
                 a.clone(),
             );
@@ -365,9 +379,13 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
                             Mode::A1 => {
                                 let mut access = PhaseAccess {
                                     engine: &engine,
+                                    door: &door,
                                     waited: Duration::ZERO,
                                 };
-                                let was = engine.lock().unwrap().lease_state_of(&branch);
+                                let was = {
+                                    let _in = door.lock();
+                                    engine.lock().unwrap().lease_state_of(&branch)
+                                };
                                 let p = Store::write_phase(&mut access, &[branch.as_str()])
                                     .unwrap()
                                     .expect("the store is there");
@@ -376,7 +394,7 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
                                 (Some((Instant::now(), access.waited)), Some(p), acquired)
                             }
                         };
-                        let turn = (mode == Mode::A1).then(|| writer_turn.lock());
+                        let entry = (mode == Mode::A1).then(|| door.lock());
                         let turn_at = Instant::now();
                         let mut s = engine.lock().unwrap();
                         let engine_at = Instant::now();
@@ -392,7 +410,7 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
                             .expect("the commit planned on this thread");
                         drop(s);
                         let engine_released = Instant::now();
-                        drop(turn);
+                        drop(entry);
                         drop(held);
                         Commit {
                             request,
@@ -444,7 +462,7 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
             None => c.commit_lock,
         };
         if mode == Mode::A1 {
-            out.push("writer turn wait", c.turn - ready);
+            out.push("door wait", c.turn - ready);
         }
         out.push("engine wait", c.engine - c.turn);
         out.push("under engine", c.engine_released - c.engine);
@@ -481,7 +499,7 @@ const ROWS: [&str; 18] = [
     "phase engine wait",
     "lease acquisition",
     "txn queue",
-    "writer turn wait",
+    "door wait",
     "engine wait",
     "under engine",
     "pre-txn",

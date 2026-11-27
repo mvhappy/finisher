@@ -321,6 +321,8 @@ impl StoreAccess for Access<'_> {
         }
         let inner = self.inner;
         let first = std::mem::replace(&mut self.first, false);
+        // In arrival order, as every short call (`crate::door`).
+        let _in = inner.door.enter();
         let mut guard = lock(&inner.state);
         let State::Open(store) = &mut *guard else {
             return None;
