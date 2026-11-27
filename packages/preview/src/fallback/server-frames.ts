@@ -106,6 +106,9 @@ export class ServerFrames implements FrameProvider {
   readonly #answers = new Map<string, Entry>();
   readonly #byFrame = new Map<number, Entry>();
   readonly #images = new Map<string, Promise<unknown>>();
+  /** Shows in flight per image, and the evicted images whose close waits for them. */
+  readonly #holds = new Map<Promise<unknown>, number>();
+  readonly #retired = new Set<Promise<unknown>>();
   #shown: { seq: number; time: string; frame: number | null } | undefined;
   #pending: Waiting | undefined;
   #pumping = false;
@@ -142,7 +145,7 @@ export class ServerFrames implements FrameProvider {
     this.#closed = true;
     this.#pending?.done?.(this.#stale(this.#pending.r));
     this.#pending = undefined;
-    for (const img of this.#images.values()) void img.then(close, () => undefined);
+    for (const img of this.#images.values()) this.#retire(img);
     this.#images.clear();
   }
 
@@ -232,7 +235,20 @@ export class ServerFrames implements FrameProvider {
     if (e.frame !== null && this.#byFrame.get(e.frame) === e) this.#byFrame.delete(e.frame);
     const img = this.#images.get(e.time);
     this.#images.delete(e.time);
-    void img?.then(close, () => undefined);
+    if (img !== undefined) this.#retire(img);
+  }
+
+  /** Closes an image no longer kept, once no show holds it. */
+  #retire(img: Promise<unknown>): void {
+    if ((this.#holds.get(img) ?? 0) > 0) this.#retired.add(img);
+    else void img.then(close, () => undefined);
+  }
+
+  #release(img: Promise<unknown>): void {
+    const n = (this.#holds.get(img) ?? 1) - 1;
+    if (n > 0) return void this.#holds.set(img, n);
+    this.#holds.delete(img);
+    if (this.#retired.delete(img)) void img.then(close, () => undefined);
   }
 
   /** The latest held frame at or before `frame`, not behind the one shown. */
@@ -251,25 +267,31 @@ export class ServerFrames implements FrameProvider {
       while (this.#images.size > KEPT_IMAGES) {
         const [t, old] = this.#images.entries().next().value!;
         this.#images.delete(t);
-        void old.then(close, () => undefined);
+        this.#retire(old);
       }
     }
     return img;
   }
 
   async #show(r: DrawRequest, e: Entry, nearest: boolean): Promise<Drawn> {
-    let img: unknown;
+    const held = this.#image(e);
+    this.#holds.set(held, (this.#holds.get(held) ?? 0) + 1);
     try {
-      img = await this.#image(e);
-    } catch (err) {
-      this.#forget(e);
-      this.#notice(err);
-      return this.#stale(r);
+      let img: unknown;
+      try {
+        img = await held;
+      } catch (err) {
+        this.#forget(e);
+        this.#notice(err);
+        return this.#stale(r);
+      }
+      if (this.#closed || (this.#shown !== undefined && this.#shown.seq > r.seq)) return this.#stale(r);
+      this.#o.surface.show(img);
+      this.#shown = { seq: r.seq, time: e.time, frame: e.frame };
+      return { seq: r.seq, time: e.time, frame: e.frame, stale: nearest, skipped: e.skipped };
+    } finally {
+      this.#release(held);
     }
-    if (this.#closed || (this.#shown !== undefined && this.#shown.seq > r.seq)) return this.#stale(r);
-    this.#o.surface.show(img);
-    this.#shown = { seq: r.seq, time: e.time, frame: e.frame };
-    return { seq: r.seq, time: e.time, frame: e.frame, stale: nearest, skipped: e.skipped };
   }
 
   #stale(r: DrawRequest): Drawn {

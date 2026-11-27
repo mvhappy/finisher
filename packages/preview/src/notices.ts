@@ -11,8 +11,8 @@
  * - `PREVIEW_STALLED`, `PROXY_UNAVAILABLE`, `GPU_DEVICE_LOST`, look's skip codes: raised by the
  *   pieces that see them (pool, feeder, worklet, providers) and kept here.
  *
- * [`NoticeLog`] keeps each distinct notice once (by code, item, asset, reason and part), in the
- * order raised, so a condition that holds on every frame is reported once, not 60 times a second.
+ * [`NoticeLog`] keeps each distinct notice once (by code, item, asset, reason, part, what, then
+ * and where), in the order raised, so a condition that holds on every frame is reported once, not 60 times a second.
  */
 import type { FinErrorLike } from "./session/rpc.ts";
 
@@ -111,7 +111,7 @@ export function absentLayers(plan: FramePlanLike, shown: string | null): Notice[
 export function noticeKey(n: FinErrorLike): string {
   const d = (n.details ?? {}) as Record<string, unknown>;
   const k = (x: unknown): string => (typeof x === "string" || typeof x === "number" ? String(x) : "");
-  return [n.code, k(d.item), k(d.asset), k(d.reason), k(d.part), k(d.what), k(d.then)].join("\u0000");
+  return [n.code, k(d.item), k(d.asset), k(d.reason), k(d.part), k(d.what), k(d.then), k(d.where)].join("\u0000");
 }
 
 export class NoticeLog {

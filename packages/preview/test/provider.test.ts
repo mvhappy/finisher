@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { chooseProvider, type DrawRequest, type LayerAvailability, PROVIDER_ORDER, skipsFor } from "../src/provider.ts";
 import { ServerFrames, type ServerFramesRpc } from "../src/fallback/server-frames.ts";
 import type { CapTarget } from "../src/session/cap-urls.ts";
+import { NoticeLog } from "../src/notices.ts";
 import { finErr } from "./support/fake-rpc.ts";
 
 const base = { blend: "normal", crop: { top: 0, left: 0, right: 0, bottom: 0 }, opacity: 1, local: "0", transform: {} };
@@ -40,6 +41,9 @@ describe("skips", () => {
       { at: "2", item: "img1", kind: "image", code: "LAYER_UNAVAILABLE", details: { reason: "svgUnchecked", asset: "a5", why: "noVerdict", retryable: true } },
       { at: "2", item: "cap1", kind: "caption", code: "CAPTIONS_UNMEASURED", details: { reason: "fontMissing", keys: ["Inter|700|normal"], items: ["cap1"] } },
     ]);
+    // A failed check of these bytes lists no passing verdict, which look reports retryably too
+    // (`svgs.rs`: `noVerdict` is always retryable; only `otherBytes` is not).
+    expect(skipsFor(PLAN, avail({ svgVerdict: () => "fail" })).find((x) => x.item === "img1")?.details).toEqual({ reason: "svgUnchecked", asset: "a5", why: "noVerdict", retryable: true });
     // Everything there: nothing is skipped; a passing verdict draws the SVG.
     expect(skipsFor(PLAN, avail({ proxy: () => "ready", svgVerdict: () => "pass" })).map((s) => s.code)).toEqual(["CAPTIONS_UNMEASURED"]);
   });
@@ -193,5 +197,15 @@ describe("server frames", () => {
     const p = serverFrames(rpc, new FakeSurface());
     const d = await p.draw(req("1", 30));
     expect(d.skipped.map((s) => [s.item, s.code])).toEqual([["cap1", "CAPTIONS_UNMEASURED"]]);
+  });
+});
+
+describe("notice log", () => {
+  it("internal_errors_from_different_places_are_kept_apart", () => {
+    const log = new NoticeLog();
+    expect(log.add({ code: "INTERNAL", message: "a", details: { where: "player" } })).toBe(true);
+    expect(log.add({ code: "INTERNAL", message: "b", details: { where: "renderWorker" } })).toBe(true);
+    expect(log.add({ code: "INTERNAL", message: "c", details: { where: "player" } })).toBe(false);
+    expect(log.list().map((n) => n.details.where)).toEqual(["player", "renderWorker"]);
   });
 });

@@ -144,8 +144,9 @@ interface LayerOf extends PlanLayerLike {
  * The layers of `plan` the client cannot draw, as `fin look` skips them
  * (`fin-workers/src/media/`): a caption with no layout is `CAPTIONS_UNMEASURED {reason, keys,
  * items}` (`captions_src.rs`); an SVG without a passing check of its bytes is `LAYER_UNAVAILABLE
- * {reason: svgUnchecked, asset, why: noVerdict, retryable}` (`svgs.rs`: retryable while a check
- * may still pass); a graphic with no Lottie raster is `LAYER_UNAVAILABLE {reason:
+ * {reason: svgUnchecked, asset, why: noVerdict, retryable: true}` (`svgs.rs`: no passing check is
+ * listed for its bytes, a failed one included; look's one non-retryable case, `otherBytes`, is a
+ * file that changed after its check, which the client never reads); a graphic with no Lottie raster is `LAYER_UNAVAILABLE {reason:
  * lottieUnmeasured, asset}` (Decision 20 (4)). A clip whose proxy is not ready is the reused
  * `PROXY_UNAVAILABLE {asset, tier}`: look falls back to the original there, which the browser is
  * never served (Decision 17). A nested item's children are walked.
@@ -163,7 +164,7 @@ export function skipsFor(plan: FramePlanLike, a: LayerAvailability): Skipped[] {
         skip(l, "PROXY_UNAVAILABLE", { asset: l.source.asset, tier: "1080" });
       } else if (l.kind === "image" && l.source !== undefined && a.assetKind(l.source.asset) === "svg") {
         const v = a.svgVerdict(l.source.asset);
-        if (v !== "pass") skip(l, "LAYER_UNAVAILABLE", { reason: "svgUnchecked", asset: l.source.asset, why: "noVerdict", retryable: v !== "fail" });
+        if (v !== "pass") skip(l, "LAYER_UNAVAILABLE", { reason: "svgUnchecked", asset: l.source.asset, why: "noVerdict", retryable: true });
       } else if (l.kind === "caption" && l.caption !== undefined && (l.caption.layout === null || l.caption.layout === undefined)) {
         const u = l.caption.unmeasured;
         skip(l, "CAPTIONS_UNMEASURED", { reason: u?.reason ?? null, keys: [...(u?.keys ?? [])], items: [l.item] });
