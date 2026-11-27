@@ -292,7 +292,7 @@ impl Store {
             && !(kind.is_sync() && self.follow.arriving())
             && self.holding()
         {
-            self.ctl.gate = Gate::Open;
+            self.ctl.set_gate(Gate::Open);
         }
     }
 

@@ -39,6 +39,8 @@ struct Counters {
     events: AtomicU64,
     in_flight: AtomicU64,
     bindings: AtomicU64,
+    /// Maintenance holds ([`Activity::hold`]): no event, never busy.
+    holds: AtomicU64,
     unexported: AtomicBool,
     gate_pending: AtomicBool,
 }
@@ -96,6 +98,21 @@ impl Activity {
         self.0.bindings.fetch_add(1, Ordering::SeqCst);
         self.bump();
         Binding(self.clone())
+    }
+
+    /// A maintenance step (a compaction run) relies on the lease until the guard is dropped: an
+    /// idle release falling due meanwhile is put off to the next beat. A hold is no activity:
+    /// taking or dropping it is no event and it never makes a sample busy, so the window runs on
+    /// under it, and a run that does nothing (or only waits) keeps no lease past its window.
+    #[must_use = "the lease is held for the step only while the guard lives"]
+    pub fn hold(&self) -> Hold {
+        self.0.holds.fetch_add(1, Ordering::SeqCst);
+        Hold(self.clone())
+    }
+
+    /// Whether a maintenance hold lives ([`Activity::hold`]).
+    pub(crate) fn held(&self) -> bool {
+        self.0.holds.load(Ordering::SeqCst) > 0
     }
 
     /// Whether the branch has rows not yet exported ([`Activity::set_unexported`]).
@@ -176,5 +193,15 @@ impl Drop for Binding {
     fn drop(&mut self) {
         (self.0).0.bindings.fetch_sub(1, Ordering::SeqCst);
         self.0.bump();
+    }
+}
+
+/// A maintenance hold ([`Activity::hold`]).
+#[derive(Debug)]
+pub struct Hold(Activity);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        (self.0).0.holds.fetch_sub(1, Ordering::SeqCst);
     }
 }

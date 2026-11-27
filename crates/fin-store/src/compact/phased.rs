@@ -9,7 +9,7 @@ use super::phase1::phase1;
 use super::planned::{Planned, Point};
 use super::state::{self, ObservePlan, Observed, State};
 use super::{CompactReport, OVERTAKEN, RETRY, Step, TRIGGER, cleanup, finish};
-use crate::lease::activity::Binding;
+use crate::lease::activity::Hold;
 use crate::names::ManifestName;
 use crate::{ReadOnlyReason, Store, StoreAccess, StoreError, db};
 
@@ -60,13 +60,14 @@ fn cannot_run(store: &mut Store) -> Option<String> {
     Some(format!("the project is read-only ({})", r.code()))
 }
 
-/// The leases a run's steps work under, when it has work: `main` (the project's own files,
-/// until U2 stage 3 Task 7), each branch due for phase 1 (held already, [`branch_due`]) and
-/// each branch of a manifest past its grace, an abandoned manifest to remove or orphan packs
-/// (their files go under the branch's lease). `None`: nothing to do. `main` held: the run
-/// does what it always did (claim sets, the seed supersede).
+/// The branches a run's steps work under, when it has work: each branch due for phase 1
+/// (held already, [`branch_due`]) and each branch of a manifest past its grace, an abandoned
+/// manifest to remove or orphan packs (their files go under the branch's lease), each one a
+/// step may take now ([`takeable`]). `None`: nothing to do. `main` held: the run does what it
+/// always did (claim sets, the seed supersede); any step also needs `main` (the project's own
+/// files, until U2 stage 3 Task 7), taken by [`start`] only when a step can run.
 fn work_leases(store: &Store, now: Instant, force: bool) -> Option<BTreeSet<String>> {
-    let mut want: BTreeSet<String> = ready(store, now)
+    let want: BTreeSet<String> = ready(store, now)
         .into_iter()
         .chain(cleanup::expired(store, now))
         .map(|(_, m)| m.branch)
@@ -81,8 +82,15 @@ fn work_leases(store: &Store, now: Instant, force: bool) -> Option<BTreeSet<Stri
     if want.is_empty() && !force && !store.holds(crate::MAIN) {
         return None;
     }
-    want.insert(crate::MAIN.to_string());
     Some(want)
+}
+
+/// Whether a step on `branch`'s files may run now as far as the leases go: `branch` and
+/// `main` (every step's other lease) each held, or not backed off after a refusal and not
+/// read-only by its subtree ([`Store::may_take`]). A step whose branch is held elsewhere is
+/// left out until its retry, so it is not due at every poll (nor taken, nor `main` for it).
+pub(super) fn takeable(store: &Store, branch: &str) -> bool {
+    store.may_take(branch) && store.may_take(crate::MAIN)
 }
 
 /// What a run's steps may do after its listing ([`start`]).
@@ -136,22 +144,29 @@ fn ready(store: &Store, now: Instant) -> Vec<(ManifestName, Manifest)> {
                 && s.observed.is_some_and(|t| {
                     now.saturating_duration_since(t) >= state::grace_of(store, Some(m))
                 })
-                && s.retry_at.is_none_or(|t| now >= t);
+                && s.retry_at.is_none_or(|t| now >= t)
+                && takeable(store, &m.branch);
             ready.then(|| (n.clone(), m.clone()))
         })
         .collect()
 }
 
-/// What a run started against: its fences, the listing's plan, its now, and the bindings
-/// that keep the leases its steps work under from an idle release while it runs (never
-/// across a grace period: phase 2 takes them again).
-type Started = (Planned, ObservePlan, Instant, Vec<Binding>);
+/// What a run started against: its fences, the listing's plan, its now, and the holds that
+/// keep the leases its steps work under from an idle release while it runs (never across a
+/// grace period: phase 2 takes them again; a hold is no activity, [`Hold`]).
+type Started = (Planned, ObservePlan, Instant, Vec<Hold>);
+
+/// Why the leases a run took go.
+const RUN_OVER: &str = "released: the compaction run that took it is over";
 
 /// The start of a run, with the store: why it cannot run, or what it started against and
-/// what its steps may do. With work to do, the run takes `main` and the branches its steps
-/// need ([`work_leases`]; a run is a write, spec 4 §4.9.3), each attempt backed off after a
-/// refusal as a poll's are; nothing is acquired for a run with nothing to do. Without `main`
-/// the run only observes the manifests.
+/// what its steps may do. With work to do, the run takes the branches its steps need
+/// ([`work_leases`]; a run is a write, spec 4 §4.9.3), each attempt backed off after a refusal
+/// as a poll's are, and then `main`, only when a step can run with what it holds; nothing is
+/// acquired for a run with nothing to do. A run that cannot run lets go of what runs took (as
+/// before, the ordering rule's block included), except while catching up: they stay for the
+/// next run, as a write's stay for its retry (D2), and it lets go of them ([`end`]). Without
+/// `main` the run only observes the manifests.
 fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), String>, StoreError> {
     // It may rewrite the folder and the `segments` rows: an import read before is stale.
     store.phase.io_gen += 1;
@@ -170,29 +185,82 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
             }
         }
     }
+    let gate = store.ctl.gate;
     let want = work_leases(store, now, force);
+    // A step can run: one of its branches is held (or it is `main`'s, or the run was asked
+    // for), or `main`'s holder has its own work.
+    let runs = |s: &Store, want: &BTreeSet<String>| {
+        force || s.holds(crate::MAIN) || want.iter().any(|b| s.holds(b))
+    };
     if let Some(want) = &want {
-        let want: Vec<String> = want.iter().cloned().collect();
-        store.acquire_for_run(&want)?;
+        let steps: Vec<String> = want.iter().cloned().collect();
+        let main_step = want.contains(crate::MAIN);
+        let taken = store.acquire_for_run(&steps, |s| main_step || runs(s, want))?;
+        store.compact.taken.extend(taken);
         if let Some(why) = cannot_run(store) {
+            if store.read_only() != Some(ReadOnlyReason::CatchingUp) {
+                let_go(store, gate);
+            }
             return Ok(Err(why));
         }
     }
     // In memory only: every write and delete takes the full check first.
-    let (steps, bound) = match want {
+    let (steps, holds) = match want {
         None => (Steps::Nothing, Vec::new()),
-        Some(want) => match store.export.leases.quick_check(crate::MAIN) {
-            Err(e) => (Steps::Cannot(e.message), Vec::new()),
+        Some(want) if !runs(store, &want) => {
+            let_go(store, gate);
+            (Steps::Nothing, Vec::new())
+        }
+        Some(mut want) => match store.export.leases.quick_check(crate::MAIN) {
+            Err(e) => {
+                let_go(store, gate);
+                (Steps::Cannot(e.message), Vec::new())
+            }
             Ok(_) => {
+                want.insert(crate::MAIN.to_string());
                 let held = want.iter().filter(|b| store.holds(b));
                 let held: Vec<String> = held.cloned().collect();
-                let bound = held.iter().map(|b| store.ctl.activity(b).bind()).collect();
-                (Steps::Run, bound)
+                let holds = held.iter().map(|b| store.ctl.activity(b).hold()).collect();
+                (Steps::Run, holds)
             }
         },
     };
-    let started = (Planned::new(store), ObservePlan::new(store), now, bound);
+    let started = (Planned::new(store), ObservePlan::new(store), now, holds);
     Ok(Ok((started, steps)))
+}
+
+/// A run that cannot run lets go of the leases runs took (`CompactState::taken`), and of the
+/// ordering rule's block they armed (`gate`, as at its start), as a refused write does.
+fn let_go(store: &mut Store, gate: crate::tick::Gate) {
+    let taken: Vec<String> = std::mem::take(&mut store.compact.taken)
+        .into_iter()
+        .collect();
+    if taken.is_empty() {
+        return;
+    }
+    store.release_taken_by(&taken, RUN_OVER, false);
+    if store.ctl.gate != crate::tick::Gate::Open {
+        store.ctl.set_gate(gate);
+    }
+}
+
+/// The end of a run that started (also after an error, with the store): the leases runs took
+/// go (another server's writes to a branch need not wait out its idle window), except one a
+/// session binds or with rows unexported, and `main` after a run that did some work (it is
+/// idle-released as any). A run that did nothing leaves no lease behind.
+fn end(store: &mut Store, worked: bool) {
+    let taken = std::mem::take(&mut store.compact.taken);
+    let go: Vec<String> = taken
+        .iter()
+        .filter(|b| !worked || b.as_str() != crate::MAIN)
+        .cloned()
+        .collect();
+    store.release_taken_by(&go, RUN_OVER, true);
+}
+
+/// Whether a run's report shows work done (a manifest written, one finished, a file deleted).
+fn worked(report: &CompactReport) -> bool {
+    !report.manifests.is_empty() || !report.finished.is_empty() || report.deleted > 0
 }
 
 /// One compaction run through `access` (module docs), doing at most `units` steps (a
@@ -203,16 +271,56 @@ pub(crate) fn run_with<A: StoreAccess>(
     access: &mut A,
     now_ms: i64,
     force: bool,
-    mut units: usize,
+    units: usize,
 ) -> Result<Option<CompactReport>, StoreError> {
-    let mut report = CompactReport::default();
-    let ((planned, observe, now, _bound), steps) = match with!(access, |s| start(s, force))? {
+    let ((planned, observe, now, holds), steps) = match with!(access, |s| start(s, force))? {
         Ok(started) => started,
         Err(why) => {
-            report.skipped = Some(why);
+            let report = CompactReport {
+                skipped: Some(why),
+                ..CompactReport::default()
+            };
             return Ok(Some(report));
         }
     };
+    let run = Run {
+        planned,
+        now,
+        now_ms,
+        force,
+        units,
+    };
+    let out = run_started(access, run, observe, steps);
+    drop(holds);
+    let did = matches!(&out, Ok(Some(r)) if worked(r));
+    access.with(|s| end(s, did));
+    out
+}
+
+/// What a run's steps run with.
+struct Run {
+    planned: Planned,
+    now: Instant,
+    now_ms: i64,
+    force: bool,
+    units: usize,
+}
+
+/// The steps of a run that started ([`run_with`]).
+fn run_started<A: StoreAccess>(
+    access: &mut A,
+    run: Run,
+    observe: ObservePlan,
+    steps: Steps,
+) -> Result<Option<CompactReport>, StoreError> {
+    let Run {
+        planned,
+        now,
+        now_ms,
+        force,
+        mut units,
+    } = run;
+    let mut report = CompactReport::default();
     let read = observe.read();
     planned.at(Point::CompactList);
     match with!(access, |s| {
@@ -358,9 +466,7 @@ pub(crate) fn run_with<A: StoreAccess>(
     }
     // Also after a stop: what was done before it counts.
     with!(access, |s| {
-        let worked =
-            !report.manifests.is_empty() || !report.finished.is_empty() || report.deleted > 0;
-        if worked {
+        if worked(&report) {
             s.compact.last_run_ms = Some(now_ms);
         }
         s.compact.last_error = report
@@ -374,8 +480,9 @@ pub(crate) fn run_with<A: StoreAccess>(
 
 /// The cheap part of a run (`Store::tick` under `TickOptions { compaction: false }`): observes
 /// the manifests (their grace periods start here as in a run) and tells whether a run would
-/// do anything: a manifest past its grace, or a branch to plan. `main` need not be held (the
-/// run takes it, [`start`]); its holder's work (the seed supersede) is due only while held.
+/// do anything: a manifest past its grace, or a branch to plan, whose leases a run may take now
+/// ([`takeable`]: not one held elsewhere before its retry). `main` need not be held (the run
+/// takes it, [`start`]); its holder's work (the seed supersede) is due only while held.
 /// Acquires nothing and writes nothing to the folder; lists and reads `compaction/` without
 /// the store. `None`: `access` lost the store.
 pub(crate) fn due_with<A: StoreAccess>(

@@ -67,7 +67,7 @@ impl LeaseAuthority for Observing {
         self.inner.fence_pass(held)
     }
 
-    fn holder(&self, scope: &LeaseScope) -> Option<(String, u64)> {
+    fn holder(&self, scope: &LeaseScope) -> fin_store::lease::authority::RecordHolder {
         self.inner.holder(scope)
     }
 }

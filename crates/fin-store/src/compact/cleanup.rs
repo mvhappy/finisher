@@ -115,6 +115,7 @@ pub(super) fn orphan_branches(store: &Store, now: Instant) -> Vec<String> {
         .values()
         .filter(|o| now.saturating_duration_since(o.since) >= grace)
         .filter(|o| o.retry_at.is_none_or(|t| now >= t))
+        .filter(|o| super::phased::takeable(store, &o.branch))
         .map(|o| o.branch.clone())
         .collect();
     v.sort();
@@ -136,7 +137,8 @@ pub(super) fn expired(store: &Store, now: Instant) -> Vec<(ManifestName, Manifes
                 && s.abandoned_at.is_some_and(|t| {
                     now.saturating_duration_since(t) >= state::grace_of(store, Some(m))
                 })
-                && s.retry_at.is_none_or(|t| now >= t);
+                && s.retry_at.is_none_or(|t| now >= t)
+                && super::phased::takeable(store, &m.branch);
             due.then(|| (n.clone(), m.clone()))
         })
         .collect()

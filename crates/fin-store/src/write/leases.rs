@@ -17,8 +17,8 @@ use fin_core::CoreError;
 use serde_json::json;
 
 use super::TRUSTS_CHECK;
+use crate::lease::LeaseState;
 use crate::lease::activity::WriteFence;
-use crate::lease::{LeaseState, LostKind};
 use crate::tick::Gate;
 use crate::{ReadOnlyReason, Store, StoreError};
 
@@ -157,24 +157,9 @@ impl Store {
     /// kept for that branch's next acquisition (`LeaseCtl::waits`, D2); a block a clean pass
     /// of this write lifted stays lifted.
     pub(super) fn release_taken(&mut self, taken: &[String], gate: Gate) {
-        for b in taken {
-            let Some(l) = self.export.leases.get(b) else {
-                continue;
-            };
-            if l.quick_check().is_err() {
-                self.release_lost(b);
-                continue;
-            }
-            if let Some(l) = self.export.leases.remove(b) {
-                l.release();
-            }
-            let why = "released: the write that took it was refused";
-            self.ctl
-                .set_seen(b, LeaseState::lost(LostKind::Released, why));
-            self.phase.io_gen += 1;
-        }
+        self.release_taken_by(taken, "released: the write that took it was refused", false);
         if self.ctl.gate != Gate::Open {
-            self.ctl.gate = gate;
+            self.ctl.set_gate(gate);
         }
     }
 

@@ -146,6 +146,9 @@ pub(crate) struct CompactState {
     pub(super) supersede: super::supersede::Supersede,
     /// Claim sets that do not decode, by name, and since when (`super::claim_sets`, #522).
     pub(super) corrupt_sets: BTreeMap<String, Instant>,
+    /// The leases compaction runs took and still hold (`super::phased`: let go when a run
+    /// ends or cannot run; kept only across a run refused while catching up).
+    pub(super) taken: std::collections::BTreeSet<String>,
     /// Test hook: a grace period replacing [`grace`].
     pub(crate) grace: Option<Duration>,
     #[cfg(any(test, feature = "test-hooks"))]

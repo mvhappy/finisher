@@ -50,7 +50,12 @@ pub(crate) struct LeaseCtl {
     pub(super) observed_at: Option<Instant>,
     /// Per branch a poll's attempt was refused for: no attempt by a poll before then.
     pub(super) retry_at: BTreeMap<String, Instant>,
+    /// Set through [`LeaseCtl::set_gate`] only (it lets go of [`LeaseCtl::gate_on`]).
     pub(crate) gate: Gate,
+    /// The branches whose acquisition the pending gate waits on: each lease is kept from its
+    /// idle release until the gate opens (D2: `Activity::set_gate_pending`; one gate for the
+    /// store until Task 7).
+    gate_on: BTreeSet<String>,
     /// Per branch: the end of the directory-cache wait its last acquisition armed, kept after
     /// the lease goes (a refused write's release, an idle release): a pending wait survives
     /// release and re-acquisition in the process (D2), so a re-take of our own record inside
@@ -81,6 +86,7 @@ impl LeaseCtl {
             observed_at: None,
             retry_at: BTreeMap::new(),
             gate: Gate::Open,
+            gate_on: BTreeSet::new(),
             waits: BTreeMap::new(),
             check_error: None,
             last_poll: None,
@@ -166,6 +172,24 @@ impl LeaseCtl {
     /// Whether a test lease is in force.
     pub(crate) fn is_fixed(&self) -> bool {
         self.fixed.is_some()
+    }
+
+    /// The ordering rule's gate is `gate` now; open, no lease is kept for it any more.
+    pub(crate) fn set_gate(&mut self, gate: Gate) {
+        self.gate = gate;
+        if gate == Gate::Open {
+            for b in std::mem::take(&mut self.gate_on) {
+                if let Some(a) = self.activities.get(&b) {
+                    a.set_gate_pending(false);
+                }
+            }
+        }
+    }
+
+    /// `branch`'s acquisition made the gate pending (its lease is kept until it opens).
+    pub(crate) fn gate_pending_on(&mut self, branch: &str) {
+        self.activity(branch).set_gate_pending(true);
+        self.gate_on.insert(branch.to_string());
     }
 
     /// The block can lift on the very next pass (no directory-cache wait).
@@ -280,7 +304,7 @@ impl Store {
         self.ctl.set_seen(branch, state);
         self.export.leases.remove(branch);
         if !self.holding() {
-            self.ctl.gate = Gate::Open;
+            self.ctl.set_gate(Gate::Open);
             self.ctl.check_error = None;
         }
         self.phase.io_gen += 1;
@@ -299,7 +323,7 @@ impl Store {
         let branches: Vec<String> = gone.keys().cloned().collect();
         drop(gone);
         self.ctl.set_seen_all(&branches, why);
-        self.ctl.gate = Gate::Open;
+        self.ctl.set_gate(Gate::Open);
         self.ctl.check_error = None;
         self.ctl.contenders.clear();
         self.phase.io_gen += 1;
@@ -352,7 +376,7 @@ impl Store {
             self.ctl.set_seen(b, state);
         }
         self.phase.io_gen += 1;
-        self.ctl.gate = Gate::Open;
+        self.ctl.set_gate(Gate::Open);
         self.ctl.contenders.clear();
     }
 

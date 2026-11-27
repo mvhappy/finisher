@@ -6,7 +6,8 @@
 //! lifts it the same way: an import pass at once when no wait is due. Outside the tick that is
 //! [`Store::acquire_lifting`], the only way in for a write's set, a sweep, `set_collect`, a
 //! genesis backfill, an asked-for compaction and the test hook, and
-//! [`Store::acquire_for_run`] for a compaction run's start. The open
+//! [`Store::acquire_for_run`] for a compaction run's start (which lets go of what it took,
+//! [`Store::release_taken_by`], when it ends or cannot run). The open
 //! ([`Store::acquire_at_open`]) and a poll ([`Store::acquire_unexported`]) run that pass
 //! themselves right after: an open's step 7, a poll's pass through its access
 //! (`tick::phased`).
@@ -16,7 +17,7 @@ use std::collections::BTreeSet;
 use fin_core::branch::{MAIN, order_key};
 
 use super::leases::Gate;
-use crate::lease::authority::{HeldLease, Holder, LeaseContender, LeaseScope};
+use crate::lease::authority::{HeldLease, Holder, LeaseContender, LeaseScope, RecordHolder};
 use crate::lease::{LeaseLost, LeaseState, LostKind};
 use crate::{Store, StoreError};
 
@@ -120,7 +121,7 @@ impl Store {
         let scope = LeaseScope::Branch(MAIN.to_string());
         self.ctl.looks.0 += 1;
         match self.ctl.authority.holder(&scope) {
-            Some((holder, epoch)) if holder != own => {
+            RecordHolder::Held { holder, epoch } if holder != own => {
                 let state = LeaseState::HeldElsewhere {
                     holder,
                     epoch,
@@ -128,7 +129,10 @@ impl Store {
                 };
                 self.ctl.observed.insert(MAIN.to_string(), state);
             }
-            _ => {
+            // A record that cannot be read (torn, an I/O error) says nothing: what was noted
+            // stays until a look that can tell.
+            RecordHolder::Unknown => {}
+            RecordHolder::Held { .. } | RecordHolder::Free => {
                 self.ctl.observed.remove(MAIN);
                 // The holder an attempt found has let go: its note no longer says why `main`
                 // is not held (else it would read `LEASE_HELD` until the next attempt).
@@ -227,7 +231,7 @@ impl Store {
             self.ctl.waits.insert(branch.to_string(), t);
         }
         // One gate until Task 7: a pending wait is never shortened by another acquisition.
-        self.ctl.gate = match self.ctl.gate {
+        let gate = match self.ctl.gate {
             Gate::Pending {
                 wait_until: Some(t),
             } if wait_until.is_none_or(|w| w < t) => Gate::Pending {
@@ -235,6 +239,9 @@ impl Store {
             },
             _ => Gate::Pending { wait_until },
         };
+        self.ctl.set_gate(gate);
+        // Not idle-released while the gate waits for it (D2).
+        self.ctl.gate_pending_on(branch);
         self.ctl.contenders.remove(branch);
         self.ctl.retry_at.remove(branch);
         self.ctl.check_error = None;
@@ -293,21 +300,66 @@ impl Store {
         acquired
     }
 
-    /// A compaction run's acquisitions at its start (a run is a write, spec 4 §4.9.3; `main`
-    /// and the branches its steps work under): each of `branches` not held, backed off after a
-    /// refusal as a poll's attempts are, then the pass that lifts the block when one was
-    /// acquired and no wait is due ([`Store::acquire_lifting`]).
-    pub(crate) fn acquire_for_run(&mut self, branches: &[String]) -> Result<(), StoreError> {
-        let mut acquired = false;
-        for b in in_id_order(branches) {
-            if !self.holds(&b) {
-                acquired |= self.acquire_backed_off(&b);
+    /// A compaction run's acquisitions at its start (a run is a write, spec 4 §4.9.3): the
+    /// branches its steps work under (`steps`, in id order; never one its subtree makes
+    /// read-only), each not held attempted, backed off after a refusal as a poll's attempts
+    /// are; then `main` (the project's own files) only when `runs`, asked with what is held
+    /// now, says a step can run. Then the pass that lifts the block when one was acquired and
+    /// no wait is due ([`Store::acquire_lifting`]). The branches acquired now, in that order.
+    pub(crate) fn acquire_for_run(
+        &mut self,
+        steps: &[String],
+        runs: impl FnOnce(&Store) -> bool,
+    ) -> Result<Vec<String>, StoreError> {
+        let mut taken = Vec::new();
+        for b in in_id_order(steps) {
+            if b != MAIN && self.may_take(&b) && !self.holds(&b) && self.acquire_backed_off(&b) {
+                taken.push(b);
             }
         }
-        if acquired && self.ctl.gate_needs_no_wait() {
+        if !self.holds(MAIN) && runs(self) && self.acquire_backed_off(MAIN) {
+            taken.push(MAIN.to_string());
+        }
+        if !taken.is_empty() && self.ctl.gate_needs_no_wait() {
             self.import_pass()?;
         }
-        Ok(())
+        Ok(taken)
+    }
+
+    /// Whether a maintenance step may work under `branch`'s lease now: not read-only by its
+    /// subtree (`crate::scope`), and held, or not backed off after a refused attempt (a branch
+    /// held elsewhere is attempted again after a beat, never at every poll).
+    pub(crate) fn may_take(&self, branch: &str) -> bool {
+        if self.import.scopes.contains_key(branch) {
+            return false;
+        }
+        let now = self.ctl.now();
+        self.holds(branch) || self.ctl.retry_at.get(branch).is_none_or(|t| now >= *t)
+    }
+
+    /// Releases each of `taken` (leases one call acquired) that is still held, as before that
+    /// call, each then reading `why`; one lost meanwhile is dropped. With `keep_busy`, a branch
+    /// a session binds or with rows unexported is kept (it has a holder's work of its own now).
+    pub(crate) fn release_taken_by(&mut self, taken: &[String], why: &str, keep_busy: bool) {
+        for b in taken {
+            let Some(l) = self.export.leases.get(b) else {
+                continue;
+            };
+            if l.quick_check().is_err() {
+                self.release_lost(b);
+                continue;
+            }
+            let a = self.ctl.activity(b);
+            if keep_busy && (a.bindings() > 0 || a.unexported()) {
+                continue;
+            }
+            if let Some(l) = self.export.leases.remove(b) {
+                l.release();
+            }
+            self.ctl
+                .set_seen(b, LeaseState::lost(LostKind::Released, why));
+            self.phase.io_gen += 1;
+        }
     }
 
     /// A poll's attempt at `branch`, none while a refusal's back-off runs (a beat: the
