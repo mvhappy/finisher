@@ -3,15 +3,15 @@
 Goal: scripts/land-check.sh for the merge queue: gates, golden-schema check, affected cargo/wasm/vitest tests (land-plan.mjs), < 10 min warm on the queue machine.
 
 ## Status
-- Review findings 1-14 fixed (fixpoint selection, land-refs.mjs scanner, preview → wasm, gate env, per-checkout target dir, clippy + CI step map, ndjson goldens, renames, tree-clean check, target-dir pruning).
-- Time cut: default members built once (land-rust-tests.mjs build), selected binaries run beside vitest; release incremental measured (no gain), off.
+- Review findings 1-14 fixed; default members built once as CI does (land-rust-tests.mjs), selected binaries run beside vitest; release incremental measured (no gain), off.
+- Measured (queue machine, warm): docs 1m24s-3m50s; fin-wasm-only 9m10s; TS-only 18m20s; fin-core 79m11s; cold 115m18s.
 
 ## Next step
-- Re-measure docs, TS-only, fin-wasm-only and fin-core ranges (cold and warm) on fresh heads; incremental on vs off for fin-core.
-- After the review: land as before, `land-runner --once`, enable the service (left disabled for the maintenance).
+- Owner: LAND_TIMEOUT (fin-core ranges take ~80 min) and whether to shard vitest or run fin-core landings on a faster host.
+- After that: land as before, `land-runner --once`, enable the service (left disabled for the maintenance).
 
 ## Blockers/questions
-- #849 (plugin host / command registry tests) still red on integration; LAND_TIMEOUT is the owner's call.
+- Integration red under the check: #849 (plugin host, command registry, envelope, host_common, public_api, schema-9 test fixtures); #859 lease tests flake under load.
 
 ## Last verification
-- node --test scripts/land-*.test.mjs scripts/check-golden-schema.test.mjs: 37 pass; shellcheck clean.
+- node --test scripts/land-*.test.mjs scripts/check-golden-schema.test.mjs: 39 pass; shellcheck clean; check-file-size ok.
