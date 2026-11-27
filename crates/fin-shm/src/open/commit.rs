@@ -250,7 +250,7 @@ pub(crate) fn copy_exact(src: &File, size: u64, dst: &mut File, plan: &Plan) -> 
             Err(e) => return Err(Fail::io(e)),
         }
     }
-    dst.sync_all().map_err(Fail::io)?;
+    crate::sync::sync_file(dst).map_err(Fail::io)?;
     plan.check_cancel()
 }
 

@@ -63,7 +63,7 @@ impl PrivateFile {
             move || {
                 let written = file
                     .write_all(text.as_bytes())
-                    .and_then(|()| file.sync_all());
+                    .and_then(|()| fin_store::fsio::sync_file(&file));
                 drop(file);
                 written.map_err(|e| {
                     let _ = std::fs::remove_file(&path);
