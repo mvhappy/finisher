@@ -51,7 +51,7 @@ import type { FinError } from "@finisher/contracts";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { foldFor, hostMountPoints, mountOf, type PlatformSep, under, winForm } from "../mounts.ts";
 
 /** A metadata call's deadline (`realpath`, `lstat`, `stat`, `open`): a healthy share answers in ms. */
@@ -510,7 +510,7 @@ export function forClient(e: unknown): unknown {
   const d = (typeof f.details === "object" && f.details !== null ? f.details : {}) as Record<string, unknown>;
   const { path: _path, mount: _mount, ...rest } = d;
   const hide = (v: string) => [d.path, d.mount].reduce<string>((out, x) => (typeof x === "string" && x !== "" ? out.split(x).join("<path>") : out), v);
-  return finError("MEDIA_BUSY", hide(f.message), rest, f.fix === undefined ? undefined : hide(f.fix));
+  return finErrorRaw("MEDIA_BUSY", hide(f.message), rest, f.fix === undefined ? undefined : hide(f.fix));
 }
 
 /** The process's one limiter (module docs). */
