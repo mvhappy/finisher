@@ -59,6 +59,13 @@ export type NameChangeReason = "dropped" | "retiredEarly" | "revived" | "noAlias
  */
 export type NetworkUnfilteredReason = "filterMissing" | "statusUnreadable";
 /**
+ * Why [`PendingDropped`] dropped an edit.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PendingDroppedReason".
+ */
+export type PendingDroppedReason = "resync" | "historyChanged" | "withdrawn";
+/**
  * What [`PendingFull`] counts.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -556,6 +563,7 @@ export interface ErrorDetails {
   PATH_NOT_ALLOWED: {
     [k: string]: unknown;
   };
+  PENDING_DROPPED: PendingDropped;
   PENDING_FULL: PendingFull;
   PIPE_BUSY: {
     [k: string]: unknown;
@@ -4459,6 +4467,28 @@ export interface ParamUnknown {
   segment?: string | null;
   seq?: number | null;
   specOnly?: boolean | null;
+}
+/**
+ * `PENDING_DROPPED` (arch D50, #321): a pending edit of the client's queue
+ * (`@finisher/preview`'s `PendingQueue`) was dropped **before it was sent**, so the server never
+ * saw it and proposing it again is safe: the branch was read again (`resync`; `cause` the code
+ * that forced it), its history changed (`historyChanged`), or the user withdrew it
+ * (`withdrawn`). Never a sent edit's: that one settles with the server's own answer. A reader
+ * takes a `reason` it does not know as a drop of either kind.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PendingDropped".
+ */
+export interface PendingDropped {
+  /**
+   * The code that forced the new read (`REPLAY_FAILED`, `REV_GAP`, `HISTORY_REWOUND`,
+   * `REV_UNAVAILABLE`, …), when one did.
+   */
+  cause?: string | null;
+  /**
+   * Why it was dropped.
+   */
+  reason: "resync" | "historyChanged" | "withdrawn";
 }
 /**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
@@ -9145,6 +9175,13 @@ export const ParamWrongTypeSchema = Schema.Struct({
   specOnly: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });
 export const paramWrongTypeMatches: Same<typeof ParamWrongTypeSchema.Type, ParamWrongType> = true;
+export const PendingDroppedReasonSchema = Schema.Literals(["resync", "historyChanged", "withdrawn"]);
+export const pendingDroppedReasonMatches: Same<typeof PendingDroppedReasonSchema.Type, PendingDroppedReason> = true;
+export const PendingDroppedSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: PendingDroppedReasonSchema,
+});
+export const pendingDroppedMatches: Same<typeof PendingDroppedSchema.Type, PendingDropped> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records", "overlays"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
@@ -10682,6 +10719,7 @@ export const ERROR_DETAILS_SCHEMA = {
   PARAM_NOT_ANIMATABLE: ParamNotAnimatableSchema,
   PARAM_TYPE: ParamWrongTypeSchema,
   PARAM_UNKNOWN: ParamUnknownSchema,
+  PENDING_DROPPED: PendingDroppedSchema,
   PENDING_FULL: PendingFullSchema,
   PLAN_EXPIRED: PlanExpiredSchema,
   PLAN_MISMATCH: PlanMismatchSchema,

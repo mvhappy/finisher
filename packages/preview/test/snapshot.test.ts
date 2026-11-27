@@ -238,7 +238,39 @@ describe("PreviewSession fixes", () => {
     rpc.streams[0]?.fail(finErr("REV_UNAVAILABLE", { branch: "main", rev: 3, reason: "folded" }));
     await vi.waitFor(() => expect(rpc.streams).toHaveLength(2));
     expect(rpc.streams[1]?.params.fromRev).toBe(8);
-    expect(events.filter((e) => e.type === "snapshot").map((e) => (e as { reason: string }).reason)).toEqual(["start", "unavailable"]);
+    expect(events.filter((e) => e.type === "snapshot").map((e) => (e as { reason: string }).reason)).toEqual(["start", "revUnavailable"]);
+    await session.close();
+  });
+
+  it("rev_unavailable_from_snapshot_is_final", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [finErr("REV_UNAVAILABLE", { branch: "main", rev: 3 }), snap("A", 3)];
+    const { session } = open(rpc);
+    await expect(session.ready).rejects.toMatchObject({ code: "REV_UNAVAILABLE" });
+    expect(rpc.snapshotCalls).toHaveLength(1);
+    await session.close();
+  });
+
+  it("base_rev_ahead_resnapshots_only_a_kept_handle", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 3), snap("B", 2)];
+    const { session, events } = open(rpc);
+    let holds = true;
+    session.attach({ applied: () => {}, replaced: () => {}, opened: () => {}, holds: () => holds });
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(1));
+    // Something is pending: the lost stream keeps the handle and subscribes again from rev 3.
+    rpc.streams[0]?.end();
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(2));
+    expect(rpc.snapshotCalls).toHaveLength(1);
+    // That start is past the branch's head now: read it again.
+    holds = false;
+    rpc.streams[1]?.fail(finErr("BASE_REV_AHEAD", { baseRev: 3, head: 2 }));
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(3));
+    expect(rpc.streams[2]?.params.fromRev).toBe(2);
+    expect(events.filter((e) => e.type === "snapshot").map((e) => (e as { reason: string }).reason)).toEqual(["start", "revUnavailable"]);
+    // From a fresh handle's own stream it is final.
+    rpc.streams[2]?.fail(finErr("BASE_REV_AHEAD", { baseRev: 2, head: 1 }));
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "error", error: { code: "BASE_REV_AHEAD" } }));
     await session.close();
   });
 });

@@ -3,7 +3,9 @@
 // lost reply resends the frozen form; a lost stream keeps the handle while anything is pending;
 // a forced re-snapshot drops the queued edits and carries the sent one. With `FakeRpc` and a
 // scripted pending core (`FakePendingSession`).
+import { readFileSync } from "node:fs";
 import type { CommittedTx } from "@finisher/core-types";
+import { isKnownCode } from "@finisher/contracts/errors";
 import { describe, expect, it, vi } from "vitest";
 import { PendingQueue, type PendingNotice } from "../src/session/pending.ts";
 import type { FinErrorLike, TxCommitParams } from "../src/session/rpc.ts";
@@ -25,7 +27,7 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
-function open(rpc: FakeRpc, o: { reportError?: (e: unknown) => void } = {}) {
+function open(rpc: FakeRpc, o: { reportError?: (e: unknown) => void; sleep?: (ms: number) => Promise<void> } = {}) {
   const f = fakePendingFactory();
   const events: SessionEvent[] = [];
   const session = PreviewSession.start({ rpc, projectId: "p1", branch: "main", fromSnapshot: f.fromSnapshot, sleep: async () => {} });
@@ -39,7 +41,7 @@ function open(rpc: FakeRpc, o: { reportError?: (e: unknown) => void } = {}) {
     author: "me",
     schemaVersion: 9,
     newTxId: () => `t${++n}`,
-    sleep: async () => {},
+    sleep: o.sleep ?? (async () => {}),
     ...(o.reportError === undefined ? {} : { reportError: o.reportError }),
   });
   const notices: PendingNotice[] = [];
@@ -196,12 +198,12 @@ describe("PendingQueue", () => {
     await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(1));
     rpc.streams[0]!.fail(finErr("REPLAY_FAILED"));
     await vi.waitFor(() => expect(b.times).toBe(1));
-    expect(b.error).toMatchObject({ code: "PENDING_DROPPED", details: { reason: "resync" } });
+    expect(b.error).toMatchObject({ code: "PENDING_DROPPED", details: { reason: "resync", cause: "REPLAY_FAILED" } });
     expect(notices).toContainEqual(expect.objectContaining({ type: "dropped", txId: "t2" }));
     // Never re-proposed unmapped on the new handle; the sent one is carried, not dropped.
     expect(f.sessions[1]!.proposed).toEqual([]);
     expect(a.times).toBe(0);
-    expect(queue.rows().map((r) => r.txId)).toEqual(["t1"]);
+    expect(queue.rows()).toEqual([{ txId: "t1", state: "carried" }]);
     // Its answer is past the new snapshot's rev: its record settles it.
     answer.resolve(record(4, "t1"));
     await settle();
@@ -222,7 +224,7 @@ describe("PendingQueue", () => {
     await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(1));
     rpc.streams[0]!.fail(finErr("HISTORY_REWOUND", { branch: "main", rev: 3 }));
     await vi.waitFor(() => expect(b.times).toBe(1));
-    expect(b.error).toMatchObject({ code: "PENDING_DROPPED", details: { reason: "historyChanged" } });
+    expect(b.error).toMatchObject({ code: "PENDING_DROPPED", details: { reason: "historyChanged", cause: "HISTORY_REWOUND" } });
     await session.close();
   });
 
@@ -371,7 +373,8 @@ describe("PendingQueue", () => {
     // Resent with its frozen form (the old generation); an answer of the old history settles nothing.
     await vi.waitFor(() => expect(s.times).toBe(1));
     expect(rpc.commitCalls[1]).toEqual(rpc.commitCalls[0]);
-    expect(s.error).toMatchObject({ code: "PENDING_DROPPED", details: { reason: "historyChanged" } });
+    // The history it was committed in is gone: the store's own refusal of such a commit.
+    expect(s.error).toMatchObject({ code: "HISTORY_REWOUND", details: { branch: "main", rev: 4, reason: "GENERATION", generation: 1, expected: 0 } });
     await session.close();
   });
 
@@ -396,6 +399,77 @@ describe("PendingQueue", () => {
     rpc.streams[0]!.pushRecord(record(6, "t1"));
     await vi.waitFor(() => expect(a.value).toEqual({ rev: 6, bindings: {} }));
     expect(handle().applied).toEqual([4, 5, 6]);
+    await session.close();
+  });
+
+  it("transport_codes_resend_others_refuse", async () => {
+    const outcome = async (error: unknown): Promise<"resent" | "refused"> => {
+      const rpc = new FakeRpc();
+      rpc.snapshots = [snap("A", 3)];
+      rpc.commit = (_p, n) => {
+        if (n === 1) throw error;
+        return new Promise<never>(() => {});
+      };
+      const { queue, session } = await started(rpc);
+      const s = watch(queue.propose([{ op: "item.trim" }]).settled);
+      await vi.waitFor(() => expect(rpc.commitCalls.length === 2 || s.times === 1).toBe(true));
+      await session.close();
+      return s.times === 1 ? "refused" : "resent";
+    };
+    const withClass = (code: string, cls: string): FinErrorLike => ({ ...finErr(code), class: cls });
+    for (const e of [new Error("socket closed"), finErr("SERVER_TIMEOUT"), finErr("ENGINE_CLOSED"), finErr("ENGINE_BUSY"), withClass("A_NEWER_SERVERS_CODE", "unavailable")]) {
+      expect(await outcome(e), JSON.stringify(e)).toBe("resent");
+    }
+    // A known code keeps its own rule whatever class it carries; an unknown one needs `unavailable`.
+    for (const e of [finErr("CONFLICT"), withClass("PROJECT_NOT_FOUND", "unavailable"), withClass("A_NEWER_SERVERS_CODE", "conflict")]) {
+      expect(await outcome(e), JSON.stringify(e)).toBe("refused");
+    }
+  });
+
+  it("reopen_resends_at_once", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 3)];
+    rpc.commit = (_p, n) => {
+      if (n === 1) throw new Error("socket closed");
+      return new Promise<never>(() => {});
+    };
+    // The backoff never ends here: only the reopened stream can send it again.
+    const o = open(rpc, { sleep: () => new Promise<never>(() => {}) });
+    await o.session.ready;
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(1));
+    o.queue.propose([{ op: "item.trim" }]);
+    await settle();
+    expect(rpc.commitCalls).toHaveLength(1);
+    rpc.streams[0]!.fail(new Error("socket closed"));
+    await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(2));
+    expect(rpc.streams).toHaveLength(2);
+    expect(rpc.commitCalls[1]).toEqual(rpc.commitCalls[0]);
+    await o.session.close();
+  });
+
+  it("carried_holds_new_edits_behind_it", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 3), snap("B", 3)];
+    const answer = deferred<CommittedTx>();
+    rpc.commit = (_p, n) => (n === 1 ? answer.promise : new Promise<never>(() => {}));
+    const { queue, session, f } = await started(rpc);
+    queue.propose([{ op: "item.trim" }]);
+    await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(1));
+    rpc.streams[0]!.fail(finErr("REPLAY_FAILED"));
+    await vi.waitFor(() => expect(f.sessions).toHaveLength(2));
+    const c = watch(queue.propose([{ op: "marker.add" }]).settled);
+    answer.resolve(record(4, "t1"));
+    await settle();
+    // The carried one keeps the slot: the new edit is queued on the new handle, not sent.
+    expect(ids(rpc.commitCalls)).toEqual(["t1"]);
+    expect(queue.rows()).toEqual([
+      { txId: "t1", state: "carried" },
+      { txId: "t2", state: "queued" },
+    ]);
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(2));
+    rpc.streams[1]!.pushRecord(record(4, "t1"));
+    await vi.waitFor(() => expect(ids(rpc.commitCalls)).toEqual(["t1", "t2"]));
+    expect(c.times).toBe(0);
     await session.close();
   });
 
@@ -448,5 +522,16 @@ describe("PendingQueue", () => {
     queue.clearTransient("self");
     expect(f.sessions[1]!.transients.size).toBe(0);
     await session.close();
+  });
+});
+
+describe("the codes the queue acts on", () => {
+  it("are catalogue codes", () => {
+    const src = readFileSync(new URL("../src/session/pending.ts", import.meta.url), "utf8");
+    const codes = new Set([...src.matchAll(/(?:finError\(|TRANSPORT = new Set\(\[[^\]]*?)"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]!));
+    const transport = /const TRANSPORT = new Set\(\[([^\]]*)\]\)/.exec(src)?.[1] ?? "";
+    for (const m of transport.matchAll(/"([A-Z][A-Z0-9_]+)"/g)) codes.add(m[1]!);
+    expect([...codes]).toEqual(expect.arrayContaining(["PENDING_DROPPED", "HISTORY_REWOUND", "PREVIEW_SESSION_CLOSED", "ENGINE_BUSY"]));
+    for (const code of codes) expect(isKnownCode(code), code).toBe(true);
   });
 });

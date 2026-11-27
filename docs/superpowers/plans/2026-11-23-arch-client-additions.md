@@ -488,6 +488,33 @@ through `packages/core-types`' generator, never hand-written (#599 item 3).
   (needs gates-plan Task 3): the canvas readback changes before the record is released. (7) The
   step name `pending` is added to `gate-steps.json`, not to the checker.
 
+- **Decided (Fable judge, 2026-11-27), the points the list above left open.**
+  1. *The error of a queued edit a forced re-snapshot drops:* a new catalogue code
+     `PENDING_DROPPED {reason: "resync" | "historyChanged", cause?}` (class conflict; `cause` the
+     code that forced the read). It promises that the edit never reached the server, so
+     proposing it again is safe, which the forcing codes (a stream's or a handle's) cannot say.
+     Queued edits only: a sent one settles with the server's own answer. A reader takes an
+     unknown `reason` as a drop. (Implementer: `withdrawn` is a third reason, for `withdraw`, the
+     same promise.)
+  2. *`HISTORY_REWOUND {reason: EVENTS_LAGGED}` while pending:* resubscribe on the kept handle.
+     A lag may hide a rewind, but the resubscribe tests that itself: the first page is read at
+     `fromRev`, and a generation mismatch ends it with `HISTORY_REWOUND {reason: GENERATION}`, a
+     refusal (`apps/finisherd/src/op-stream.ts`). A resubscribe emits no `snapshot` event.
+  3. *`REV_UNAVAILABLE`:* a re-snapshot reason (`revUnavailable`), pending or not, from the stream
+     only (from `snapshot.get` it stays final, so it cannot loop); `BASE_REV_AHEAD` the same on a
+     kept handle's resubscribe.
+  4. *Resends:* no code, `SERVER_TIMEOUT` (the client's own timeout: the stream may be healthy, so
+     never wait only for a reopen), `ENGINE_CLOSED`, `ENGINE_BUSY`, and an unknown code stamped
+     `unavailable` are transport; every other coded answer is definitive. Backoff 250 ms doubling
+     to 5 s, no cap; a reopen sends at once and resets it; once the record is in, a late answer
+     is ignored.
+  5. *The sent tx across a re-snapshot* is tracked by the TS queue, not adopted by the core (its
+     form sits at the old handle's base, and the core would have no steps to rebase it through):
+     not drawn, it keeps the in-flight slot (new edits queue behind it and its record rebases
+     them as another author's), its row's state is `carried`. An answer of another generation
+     drops it with `HISTORY_REWOUND {reason: "GENERATION"}` (implementer: the store's own refusal
+     of a commit on a history that is gone; not `PENDING_DROPPED`, which is for unsent edits).
+
 - [ ] **5.1 Failing tests** (`pending.test.ts`, with `FakeRpc` and a fake handle):
   `one_in_flight`, `settles_on_stream_not_on_answer`, `refusal_rejects_and_sends_next`,
   `transport_error_resends_same_tx_id`, `resnapshot_resolves_acknowledged`,

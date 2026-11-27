@@ -17,6 +17,7 @@
  * the old handle and stream are dropped; items of an old stream are never applied to a new handle.
  * Re-snapshots happen on: `REV_GAP` or `REPLAY_FAILED` from the handle, `HISTORY_REWOUND`
  * (a rewind, a rebuild, or `{reason: EVENTS_LAGGED}`, the server's "events were dropped"),
+ * `REV_UNAVAILABLE` from the stream (its start can no longer be served),
  * `ENGINE_CLOSED`, a stream that ends without an error and a transport error (every reconnect).
  * Any other `FinError` (no access, no such project) is final: the session reports it and stops.
  * Snapshots that fail in a row back off 250 ms, 500 ms … 5 s; so do streams that end within
@@ -28,8 +29,10 @@
  * replaces another, and while it holds anything a lost stream (a transport error, a stream that
  * ended, `ENGINE_CLOSED`, `SERVER_TIMEOUT`, a lag) does **not** re-snapshot: the session subscribes
  * again from the handle's own rev and generation and keeps the handle, so the records in between
- * arrive and the core rebases the queue over them. Only a refusal of that (`HISTORY_REWOUND`,
- * `REV_UNAVAILABLE`, `REV_GAP`, `REPLAY_FAILED`) takes a new snapshot. `changed()` reports a drawn
+ * arrive and the core rebases the queue over them (a resubscribe emits no `snapshot` event). Only a
+ * refusal of that (`HISTORY_REWOUND`, `REV_UNAVAILABLE` or `BASE_REV_AHEAD`, `REV_GAP`,
+ * `REPLAY_FAILED`) takes a new snapshot. A stream ended by `REV_UNAVAILABLE` (its start can no
+ * longer be served) re-snapshots whether or not anything is pending. `changed()` reports a drawn
  * state that changed without a record (an edit proposed, a drag moved) as a `speculative` event.
  *
  * Listeners never affect the sync loop: one that throws is reported (`reportError`) and the
@@ -57,8 +60,11 @@ export interface SessionHandle {
 
 export type FromSnapshot<S extends SessionHandle = SessionHandle> = (projectJson: string, rev: number, generationJson: string | undefined) => S;
 
-/** `unavailable`: `REV_UNAVAILABLE`, the rev subscribed from can no longer be read. */
-export type ResyncReason = "start" | "revGap" | "replayFailed" | "rewound" | "lagged" | "reconnect" | "unavailable";
+/**
+ * `revUnavailable`: the stream cannot be served from the rev subscribed from (`REV_UNAVAILABLE`, or
+ * `BASE_REV_AHEAD` on a kept handle's resubscribe).
+ */
+export type ResyncReason = "start" | "revGap" | "replayFailed" | "rewound" | "lagged" | "reconnect" | "revUnavailable";
 
 /** An open union for its readers (arch D39): skip a `type` you do not know. */
 export type SessionEvent =
@@ -74,8 +80,11 @@ export type SessionEvent =
 export interface SessionHooks<S extends SessionHandle = SessionHandle> {
   /** `handle` applied `record`; called before the record's `applied` event. */
   applied(handle: S, record: CommittedTx): void;
-  /** `handle` is current now, replacing `old` (`null` for the first); before its `snapshot` event. */
-  replaced(handle: S, old: S | null): void;
+  /**
+   * `handle` is current now, replacing `old` (`null` for the first); before its `snapshot` event.
+   * `cause`: the code of the error that forced the new read, when one did.
+   */
+  replaced(handle: S, old: S | null, cause: string | undefined): void;
   /** A stream is opening on `handle`, a new one or the kept one again. */
   opened(handle: S): void;
   /** Whether a lost stream keeps the handle (something is pending). */
@@ -101,7 +110,7 @@ export const BACKOFF_MAX_MS = 5_000;
 export const HEALTHY_STREAM_MS = 10_000;
 
 /** Codes after which a new snapshot may help; every other coded error is final. */
-const RETRYABLE = new Set(["SERVER_TIMEOUT", "ENGINE_CLOSED", "HISTORY_REWOUND", "REV_GAP", "REPLAY_FAILED", "REV_UNAVAILABLE"]);
+const RETRYABLE = new Set(["SERVER_TIMEOUT", "ENGINE_CLOSED", "HISTORY_REWOUND", "REV_GAP", "REPLAY_FAILED"]);
 /** Endings after which a handle that holds pending edits subscribes again from its own rev. */
 const HOLDABLE = new Set<ResyncReason>(["reconnect", "lagged"]);
 
@@ -140,7 +149,7 @@ function reasonOf(e: unknown): ResyncReason {
   if (!isFinError(e)) return "reconnect";
   if (e.code === "REV_GAP") return "revGap";
   if (e.code === "REPLAY_FAILED") return "replayFailed";
-  if (e.code === "REV_UNAVAILABLE") return "unavailable";
+  if (e.code === "REV_UNAVAILABLE" || e.code === "BASE_REV_AHEAD") return "revUnavailable";
   if (e.code === "HISTORY_REWOUND") return (e.details as { reason?: unknown } | undefined)?.reason === "EVENTS_LAGGED" ? "lagged" : "rewound";
   return "reconnect";
 }
@@ -151,6 +160,13 @@ function reasonOf(e: unknown): ResyncReason {
  * final otherwise (#323 Task 3b); a known code's rules are `RETRYABLE`'s alone.
  */
 const retryable = (e: unknown): boolean => !isFinError(e) || RETRYABLE.has(e.code) || (!Object.hasOwn(ERROR_CLASS, e.code) && e.class === "unavailable");
+
+/**
+ * A stream's ending a new snapshot may cure: `retryable`'s, and a start the stream can no longer
+ * serve (`REV_UNAVAILABLE`; `BASE_REV_AHEAD` when it was a kept handle's resubscribe). From
+ * `snapshot.get` neither is retried, so they cannot loop.
+ */
+const streamRetryable = (e: unknown, kept: boolean): boolean => retryable(e) || (isFinError(e) && (e.code === "REV_UNAVAILABLE" || (kept && e.code === "BASE_REV_AHEAD")));
 
 export class PreviewSession<S extends SessionHandle = SessionHandle> {
   /** Resolves with the first snapshot taken; rejects with the final error when it was refused. */
@@ -255,6 +271,8 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
     let first = true;
     /** The handle a lost stream left in place, with its generation: subscribed again as it is. */
     let kept: { handle: S; generation: OpsSubscribeParams["generation"] } | null = null;
+    /** The code of the error that ended the last stream, for the next handle's hooks. */
+    let cause: string | undefined;
     const backoff = async (): Promise<void> => {
       const n = failures > 0 ? failures : short - 1;
       if (n > 0) await sleep(Math.min(BACKOFF_FIRST_MS * 2 ** (n - 1), BACKOFF_MAX_MS), signal);
@@ -269,7 +287,8 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
       let handle: S;
       let generation: OpsSubscribeParams["generation"];
       let rev: number;
-      if (kept !== null && kept.handle === this.#handle) {
+      const resubscribe = kept !== null && kept.handle === this.#handle;
+      if (kept !== null && resubscribe) {
         ({ handle, generation } = kept);
         rev = handle.rev;
       } else {
@@ -290,7 +309,8 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
         this.#handle = handle; // the old one is not freed: a render in flight may still hold it
         this.epoch++;
         const h = handle;
-        this.#hook((k) => k.replaced(h, old));
+        const c = cause;
+        this.#hook((k) => k.replaced(h, old, c));
         this.#emit({ type: "snapshot", epoch: this.epoch, rev, reason });
         if (first) ready();
         first = false;
@@ -314,10 +334,12 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
           this.#emit({ type: "applied", epoch, rev: applied });
         }
         reason = "reconnect";
+        cause = undefined;
       } catch (e) {
         if (this.#closed) break;
-        if (!retryable(e)) return stop(e);
+        if (!streamRetryable(e, resubscribe)) return stop(e);
         reason = reasonOf(e);
+        cause = isFinError(e) ? e.code : undefined;
       } finally {
         streamAbort.abort();
         signal.removeEventListener("abort", stopStream);

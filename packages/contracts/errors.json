@@ -11169,6 +11169,36 @@
       ],
       "type": "string"
     },
+    "PendingDropped": {
+      "additionalProperties": false,
+      "description": "`PENDING_DROPPED` (arch D50, #321): a pending edit of the client's queue\n(`@finisher/preview`'s `PendingQueue`) was dropped **before it was sent**, so the server never\nsaw it and proposing it again is safe: the branch was read again (`resync`; `cause` the code\nthat forced it), its history changed (`historyChanged`), or the user withdrew it\n(`withdrawn`). Never a sent edit's: that one settles with the server's own answer. A reader\ntakes a `reason` it does not know as a drop of either kind.",
+      "properties": {
+        "cause": {
+          "description": "The code that forced the new read (`REPLAY_FAILED`, `REV_GAP`, `HISTORY_REWOUND`,\n`REV_UNAVAILABLE`, …), when one did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/PendingDroppedReason",
+          "description": "Why it was dropped."
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "PendingDroppedReason": {
+      "description": "Why [`PendingDropped`] dropped an edit.",
+      "enum": [
+        "resync",
+        "historyChanged",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
     "PendingFull": {
       "additionalProperties": false,
       "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then. Also why a queued tx is\ndropped behind a sent one held past 4,096 records (#586), and why a new drag overlay is\nrefused while 8 are set (`core::transient`; nothing changes): clear one, then set it.",
@@ -20575,6 +20605,14 @@
         "type": "object"
       },
       "feature": "auth"
+    },
+    {
+      "class": "conflict",
+      "code": "PENDING_DROPPED",
+      "details": {
+        "$ref": "#/$defs/PendingDropped"
+      },
+      "feature": "core"
     },
     {
       "class": "unavailable",

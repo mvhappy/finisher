@@ -19,16 +19,22 @@
  *   `dropped` notice: the edit reverts and the editor says so (owner, 2026-11-23). A failed local
  *   prediction never settles a sent tx (`sentUnpredicted`): the server may still commit it.
  * - **The answer** is an acknowledgement and carries the refusals. A transport failure (no code,
- *   `SERVER_TIMEOUT`, `ENGINE_CLOSED`, or a code of class `unavailable`) leaves the tx sent: it is
- *   sent again with the same form, after a backoff or at once when the stream reopens, until its
- *   record or a definitive answer arrives (`commit.rs`: a committed `txId` answers that commit).
+ *   `SERVER_TIMEOUT`, `ENGINE_CLOSED`, `ENGINE_BUSY`, or a code this page does not know that the
+ *   server stamped `unavailable`) leaves the tx sent: it is sent again with the same form, after a
+ *   backoff (250 ms doubling to 5 s) or at once when the stream reopens (which resets the backoff),
+ *   until its record or a definitive answer arrives (`commit.rs`: a committed `txId` answers that
+ *   commit); there is no cap. Every other coded answer is definitive (`reject`). An answer after
+ *   the record is ignored.
  * - **A lost stream** keeps the handle while anything is pending (`PreviewSession`): the records in
  *   between arrive and the core rebases the queue. **A forced re-snapshot** drops every queued tx
- *   (`PENDING_DROPPED {reason: "resync"}`, or `"historyChanged"` on another generation); none is
- *   proposed again unmapped. The sent one is carried: not drawn on the new handle, settled by its
- *   own record there, or by its answer when that answer's generation is the handle's and its rev at
- *   or below the handle's; an answer of another generation drops it (`historyChanged`). Nothing new
- *   is sent while one is carried. No pending tx is ever applied to a handle of another epoch.
+ *   (`PENDING_DROPPED {reason: "resync", cause}`, or `"historyChanged"` on another generation;
+ *   never sent, so proposing it again is safe); none is proposed again unmapped. The sent one is
+ *   **carried** (its row's state): not drawn on the new handle, settled by its own record there, or
+ *   by its answer when that answer's generation is the handle's and its rev at or below the
+ *   handle's; an answer of another generation drops it with `HISTORY_REWOUND {reason:
+ *   "GENERATION"}` (the history it was committed in is gone). It keeps the one in-flight slot: new
+ *   edits queue behind it and its record rebases them as another author's. No pending tx is ever
+ *   applied to a handle of another epoch.
  * - **Becoming partial.** Once the copy may no longer write (`writable()`: `NEWER_FORMAT`, the
  *   final `SERVER_TOO_OLD`), the queued txs drop with that error; the sent one waits for its own.
  * - **Drags** (Task 6): `setTransient` and `clearTransient` pass to the core (drawn, never sent,
@@ -79,9 +85,10 @@ export type PendingNotice =
   /** The edit reverted: `error` says why, `because` names the tx it followed from. */
   | { readonly type: "dropped"; readonly txId: string; readonly error: FinErrorLike; readonly because?: string };
 
-/** A pending tx's row: the carried one first, then the core's in queue order. */
+/** A pending tx's row: the carried one first (`carried`, a state of this queue's), then the core's in queue order. */
 export interface QueueRow {
   readonly txId: string;
+  /** `PendingState`, or `carried`: sent from a handle a new snapshot replaced, waiting for its answer. */
   readonly state: string;
 }
 
@@ -112,18 +119,15 @@ interface Entry {
   /** A transport failure: waiting to be sent again. */
   lost: boolean;
   attempts: number;
+  /** Counts sends: a backoff that woke after a later send does nothing. */
+  sends: number;
 }
 
-/** Codes a tx is sent again after (besides no code and class `unavailable`). */
-const TRANSPORT = new Set(["SERVER_TIMEOUT", "ENGINE_CLOSED"]);
+/** Codes a tx is sent again after (besides none, and an unknown one stamped `unavailable`). */
+const TRANSPORT = new Set(["SERVER_TIMEOUT", "ENGINE_CLOSED", "ENGINE_BUSY"]);
 
 /** No answer that decides: the tx stays sent and goes again. */
-function transport(e: unknown): boolean {
-  if (!isFinError(e)) return true;
-  if (TRANSPORT.has(e.code)) return true;
-  const known = (ERROR_CLASS as Record<string, string>)[e.code];
-  return (known ?? e.class) === "unavailable";
-}
+const transport = (e: unknown): boolean => !isFinError(e) || TRANSPORT.has(e.code) || (!Object.hasOwn(ERROR_CLASS, e.code) && e.class === "unavailable");
 
 const defaultReport = (e: unknown): void => {
   const report = (globalThis as { reportError?: (e: unknown) => void }).reportError;
@@ -137,15 +141,27 @@ const defaultReport = (e: unknown): void => {
 const parseGeneration = (json: string | undefined): Generation | undefined => (json === undefined ? undefined : (JSON.parse(json) as Generation));
 const sameGeneration = (a: Generation | undefined, b: Generation | undefined): boolean => a !== undefined && b !== undefined && a.incarnation === b.incarnation && a.n === b.n;
 
-/** `reason`: why a queued tx was dropped by a re-snapshot (or a withdraw). */
-function dropped(reason: "resync" | "historyChanged" | "withdrawn", txId: string): FinErrorLike {
+/** `reason`: why a queued tx was dropped by a re-snapshot (`cause` the code that forced it) or a withdraw. */
+function dropped(reason: "resync" | "historyChanged" | "withdrawn", txId: string, cause?: string): FinErrorLike {
   const message =
     reason === "withdrawn"
       ? `the pending edit ${txId} was withdrawn before it was sent`
       : reason === "resync"
         ? `the branch was read again, so the pending edit ${txId} could not be kept: it was not sent`
         : `the branch's history changed, so the pending edit ${txId} was not sent`;
-  return finError("PENDING_DROPPED", message, { reason, txId }, reason === "withdrawn" ? undefined : "make the edit again on the branch as it is now");
+  return finError("PENDING_DROPPED", message, cause === undefined ? { reason } : { reason, cause }, reason === "withdrawn" ? undefined : "make the edit again on the branch as it is now");
+}
+
+/** A carried tx answered on a history that is gone: the store's own refusal of such a commit. */
+function rewound(branch: string, rev: number, now: Generation | undefined, sent: Generation | undefined): FinErrorLike {
+  const details = {
+    branch,
+    rev,
+    reason: "GENERATION",
+    ...(now === undefined ? {} : { generation: now.n, incarnation: now.incarnation }),
+    ...(sent === undefined ? {} : { expected: sent.n, expectedIncarnation: sent.incarnation }),
+  };
+  return finError("HISTORY_REWOUND", `the history of ${branch} the edit was committed in was rewound or rebuilt`, details, `read ${branch} again and make the edit there`);
 }
 
 /** The error object `reject` decodes (`{code, message, details, fix?, class?}`). */
@@ -168,7 +184,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     this.#o = o;
     this.#detach = o.session.attach({
       applied: (h, rec) => this.#applied(h, rec),
-      replaced: (h, old) => this.#replaced(h, old),
+      replaced: (h, old, cause) => this.#replaced(h, old, cause),
       opened: () => this.#reopened(),
       holds: () => this.#entries.size > 0,
     });
@@ -189,7 +205,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     const settled = new Promise<Settled>((res, rej) => ((resolve = res), (reject = rej)));
     // A caller that only listens to notices must not trip an unhandled rejection.
     settled.catch(() => {});
-    this.#entries.set(out.txId, { txId: out.txId, resolve, reject, done: false, lost: false, attempts: 0 });
+    this.#entries.set(out.txId, { txId: out.txId, resolve, reject, done: false, lost: false, attempts: 0, sends: 0 });
     this.#drain(handle);
     this.#o.session.changed();
     this.#pump();
@@ -221,7 +237,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
   }
 
   rows(): QueueRow[] {
-    const out: QueueRow[] = this.#carried === null ? [] : [{ txId: this.#carried.txId, state: "sent" }];
+    const out: QueueRow[] = this.#carried === null ? [] : [{ txId: this.#carried.txId, state: "carried" }];
     let handle: S;
     try {
       handle = this.#o.session.current();
@@ -317,13 +333,13 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     this.#pump();
   }
 
-  #replaced(handle: S, old: S | null): void {
+  #replaced(handle: S, old: S | null, cause: string | undefined): void {
     if (old !== null) {
       const same = sameGeneration(parseGeneration(old.generation), parseGeneration(handle.generation));
       for (const e of [...this.#entries.values()]) {
         if (e === this.#carried) continue;
         if (e.form !== undefined) this.#carried = e;
-        else this.#dropped(e.txId, dropped(same ? "resync" : "historyChanged", e.txId));
+        else this.#dropped(e.txId, dropped(same ? "resync" : "historyChanged", e.txId, cause));
       }
     }
     for (const [key, json] of [...this.#transients]) {
@@ -342,13 +358,17 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
   #judgeCarried(c: Entry, handle: S): void {
     const ack = c.ack!;
     const sent = (JSON.parse(c.form!) as PendingSendForm).generation as Generation | undefined;
-    if (!sameGeneration(sent, parseGeneration(handle.generation))) this.#dropped(c.txId, dropped("historyChanged", c.txId));
+    const now = parseGeneration(handle.generation);
+    if (!sameGeneration(sent, now)) this.#dropped(c.txId, rewound(this.#o.branch, ack.rev, now, sent));
     else if (ack.rev <= handle.rev) this.#resolved(c.txId, ack.rev, { ...ack.bindings });
   }
 
+  /** A stream reopened: a tx waiting to go again goes now, its backoff reset. */
   #reopened(): void {
     const lost = this.#carried ?? [...this.#entries.values()].find((e) => e.lost);
-    if (lost?.lost === true && this.#inflight === null) this.#send(lost);
+    if (lost?.lost !== true) return;
+    lost.attempts = 0;
+    if (this.#inflight === null) this.#send(lost);
   }
 
   /** Sends the head when nothing is out (and nothing is carried). */
@@ -376,6 +396,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     this.#inflight = entry.txId;
     entry.lost = false;
     entry.attempts++;
+    entry.sends++;
     const form = JSON.parse(entry.form!) as PendingSendForm;
     const params = {
       projectId: this.#o.projectId,
@@ -438,7 +459,8 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
 
   async #retryLater(entry: Entry): Promise<void> {
     const ms = Math.min(BACKOFF_FIRST_MS * 2 ** (entry.attempts - 1), BACKOFF_MAX_MS);
+    const sends = entry.sends;
     await (this.#o.sleep ?? ((t: number) => new Promise<void>((r) => setTimeout(r, t))))(ms);
-    if (entry.lost && !entry.done && !this.#closed && this.#inflight === null) this.#send(entry);
+    if (entry.sends === sends && entry.lost && !entry.done && !this.#closed && this.#inflight === null) this.#send(entry);
   }
 }
