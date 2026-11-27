@@ -183,6 +183,7 @@ impl BranchContender {
                 Expected::Missing | Expected::Placeholder | Expected::Corrupt(_) => None,
             },
             damaged: matches!(expected, Expected::Corrupt(_)),
+            released: matches!(&expected, Expected::Record(r) if r.released),
             claims: claims
                 .iter()
                 .filter(|c| c.epoch < epoch)
