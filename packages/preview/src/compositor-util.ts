@@ -1,0 +1,34 @@
+// Small helpers of the compositor provider (`compositor-provider.ts`).
+import type { Adapter } from "./provider.ts";
+
+/** What the helpers use of `fin-wasm`'s `Compositor`. */
+interface Freeable {
+  free(): void;
+  adapterJson(): string;
+}
+
+/** Lower-case hex of `b`. */
+export const hex = (b: ArrayBuffer): string => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
+
+/** Frees `c`; one a failed render left borrowed is let go. */
+export function freeQuietly(c: Pick<Freeable, "free">): void {
+  try {
+    c.free();
+  } catch {
+    // Borrowed by the render that failed.
+  }
+}
+
+/** A capability URL's bytes, fetched against the worker's origin. */
+export async function fetchBytes(url: string): Promise<Uint8Array> {
+  const origin = (globalThis as { location?: { origin: string } }).location?.origin ?? "http://localhost";
+  const res = await fetch(new URL(url, origin));
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** The adapter `c` reports, as a provider's report names it. */
+export function adapterOf(c: Pick<Freeable, "adapterJson">): Adapter {
+  const a = JSON.parse(c.adapterJson()) as { vendor?: number; device?: number; name?: string };
+  return { vendor: a.vendor ?? 0, device: a.device ?? 0, description: a.name ?? "" };
+}

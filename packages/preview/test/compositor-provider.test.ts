@@ -638,27 +638,34 @@ describe("lottie verdict back-off", () => {
     // Asked: the first verdict and the side at once (t 0), then the side at t 250 and t 500.
     expect(s.asked).toHaveLength(4);
     expect(drawn.indexOf(true)).toBe(10);
-    expect(p.report().lottieDraws).toEqual({ drawn: 2, sizeRefusedAfterPass: 0 });
+    expect(p.report().lottieDraws).toEqual({ drawn: 2, pastSizeGate: 2, sizeRefusedAfterPass: 0 });
     p.close();
   });
 
-  // A sized check that ended without covering the side (hung, failed, no worker) is not asked
-  // for again for 30 s.
-  it("a_sized_check_that_did_not_cover_the_side_backs_off_30_s", async () => {
+  // A sized answer that does not cover the side is the base pass while the side's check runs, or
+  // after it ended without a pass (hung, failed, no worker): the client cannot tell them apart, so
+  // it asks again on a doubling back-off from 250 ms, at most every 30 s, never on every frame.
+  it("a_sized_check_that_does_not_cover_the_side_backs_off_doubling_to_30_s", async () => {
     let t = 0;
     const uncovered = { state: "pass", blake3: "b3", side: 512 };
-    const s = setup({ now: () => t, verdicts: Array.from({ length: 10 }, () => uncovered), lottie: async (job) => ({ layer: job.layer, ok: false, error: refusal }) });
+    const s = setup({ now: () => t, verdicts: Array.from({ length: 40 }, () => uncovered), lottie: async (job) => ({ layer: job.layer, ok: false, error: refusal }) });
     const p = await s.open();
-    for (let i = 0; i < 100; i++) {
-      t = i * 100;
+    const at: number[] = [];
+    const before = () => s.asked.length;
+    for (let i = 0; i < 4000; i++) {
+      t = i * 50;
+      const n = before();
       await p.draw(req(i + 1));
+      if (s.asked.length > n) at.push(t);
     }
-    // The first verdict and the side at once, nothing more within 10 s.
-    expect(s.asked).toHaveLength(2);
-    t = 31_000;
-    await p.draw(req(200));
-    expect(s.asked).toHaveLength(3);
-    expect(p.report().lottieDraws).toEqual({ drawn: 0, sizeRefusedAfterPass: 0 });
+    // At t 0 (the base verdict and the side), then 250, 750, 1750, 3750, … each gap twice the last, up to 30 s.
+    const gaps = at.slice(1).map((x, i) => x - at[i]!);
+    expect(gaps.slice(0, 5)).toEqual([250, 500, 1000, 2000, 4000]);
+    expect(gaps.every((g, i) => i === 0 || g >= gaps[i - 1]!)).toBe(true);
+    expect(Math.max(...gaps)).toBe(30_000);
+    // 200 s of playback at 20 fps: a handful of asks, not 4000.
+    expect(s.asked.length).toBeLessThan(20);
+    expect(p.report().lottieDraws).toEqual({ drawn: 0, pastSizeGate: 0, sizeRefusedAfterPass: 0 });
     p.close();
   });
 
@@ -672,7 +679,21 @@ describe("lottie verdict back-off", () => {
     await p.draw(req(3));
     // Drawn on frame 1; refused at the side it drew at on frame 2 (counted), drawn again there after
     // the side's verdict was asked; drawn on frame 3.
-    expect(p.report().lottieDraws).toEqual({ drawn: 3, sizeRefusedAfterPass: 1 });
+    expect(p.report().lottieDraws).toEqual({ drawn: 3, pastSizeGate: 3, sizeRefusedAfterPass: 1 });
+    p.close();
+  });
+});
+
+describe("lottie draws past the size gate", () => {
+  // The look's own refusal of the layer (here `FONT_UNPINNED`: the layer not drawn, as the look) once
+  // the size is covered counts as past the size gate, not as drawn.
+  it("a_refusal_after_the_size_gate_counts_past_the_gate", async () => {
+    const unpinned = { code: "FONT_UNPINNED", message: "x", details: { families: ["Inter"] } };
+    const s = setup({ verdicts: [{ state: "pass", blake3: "b3", side: 1024 }], lottie: async (job) => ({ layer: job.layer, ok: false, error: unpinned }) });
+    const p = await s.open();
+    await p.draw(req(1));
+    await p.draw(req(2));
+    expect(p.report().lottieDraws).toEqual({ drawn: 0, pastSizeGate: 2, sizeRefusedAfterPass: 0 });
     p.close();
   });
 });

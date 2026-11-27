@@ -304,11 +304,12 @@ test("picture_mismatch_names_the_provider", () => {
 });
 
 test("lottie_draw_evidence_for_the_compositor", () => {
-  // The compositor with client Lottie on must have drawn the reel's Lottie layer, and no size
-  // refusal may follow a draw at that side (the by-design refusal is the first draw's only).
-  assert.deepEqual(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 12, sizeRefusedAfterPass: 0 } }), []);
-  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 0, sizeRefusedAfterPass: 0 } }).join(), /never drawn/);
-  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 3, sizeRefusedAfterPass: 2 } }).join(), /2 size refusals after/);
+  // The compositor with client Lottie on must have taken the reel's Lottie layer past the size gate
+  // (drawn, or answered with the look's own verdict for it), and no size refusal may follow.
+  assert.deepEqual(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 12, pastSizeGate: 12, sizeRefusedAfterPass: 0 } }), []);
+  assert.deepEqual(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 0, pastSizeGate: 40, sizeRefusedAfterPass: 0 } }), []);
+  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 0, pastSizeGate: 0, sizeRefusedAfterPass: 0 } }).join(), /never got past the size gate/);
+  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 3, pastSizeGate: 3, sizeRefusedAfterPass: 2 } }).join(), /2 size refusals after/);
   assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client" }).join(), /no lottieDraws/);
   // Nothing is asked of server frames, or of the compositor with client Lottie off.
   assert.deepEqual(lottieDrawProblems({ provider: "serverFrames", lottie: "server" }), []);

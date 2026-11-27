@@ -79,8 +79,12 @@ export interface ProviderReport {
   readonly ingest: "external" | "planes";
   readonly adapter: Adapter;
   readonly lottie: "client" | "server";
-  /** The compositor provider's Lottie draws while client Lottie is on: frames drawn, and size refusals at a side a template was drawn at before. */
-  readonly lottieDraws?: { readonly drawn: number; readonly sizeRefusedAfterPass: number };
+  /**
+   * The compositor provider's Lottie draws while client Lottie is on: frames drawn; draws past the
+   * size gate (drawn, or answered with the look's own verdict for the layer, such as
+   * `FONT_UNPINNED`); and size refusals at a side already past the gate.
+   */
+  readonly lottieDraws?: { readonly drawn: number; readonly pastSizeGate: number; readonly sizeRefusedAfterPass: number };
 }
 
 export interface FrameProvider {

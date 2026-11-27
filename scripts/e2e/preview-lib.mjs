@@ -189,9 +189,12 @@ const PICTURE_TOLERANCE = { serverFrames: 1, compositor: 1 };
 
 /**
  * What the compositor's report must show of its Lottie draws while client Lottie is on (6F Task 9):
- * the reel's Lottie layer drawn at least once (`lottieDraws.drawn`), and no size refusal at a side it
- * was drawn at before (`sizeRefusedAfterPass`). The first draw's `TEMPLATE_UNCHECKED {sizeUnchecked}`
- * is accepted by design only because of these. Nothing is asked of another provider, or of client
+ * the reel's Lottie layer taken past the size gate at least once (`lottieDraws.pastSizeGate`: drawn,
+ * or answered with the look's own verdict for it), and no size refusal at a side already past the
+ * gate (`sizeRefusedAfterPass`). The first draw's `TEMPLATE_UNCHECKED {sizeUnchecked}` is accepted by
+ * design only because of these. The reel's template names a family the project does not pin on an
+ * offline host, so the look and the client both answer `FONT_UNPINNED` (the layer not drawn) past the
+ * gate: `drawn` is reported but not required. Nothing is asked of another provider, or of client
  * Lottie off.
  */
 export function lottieDrawProblems(report) {
@@ -199,7 +202,7 @@ export function lottieDrawProblems(report) {
   const d = report.lottieDraws;
   if (d === undefined) return ["the compositor's report has no lottieDraws"];
   const out = [];
-  if (!(d.drawn > 0)) out.push("the reel's Lottie layer was never drawn by the compositor");
+  if (!(d.pastSizeGate > 0)) out.push("the reel's Lottie layer never got past the size gate in the compositor");
   if (d.sizeRefusedAfterPass !== 0) out.push(`${d.sizeRefusedAfterPass} size refusals after the Lottie layer was drawn at that side`);
   return out;
 }

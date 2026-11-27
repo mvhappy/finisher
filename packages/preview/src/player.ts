@@ -57,7 +57,7 @@ export interface PlayerReport {
   adapter: Adapter;
   lottie: "client" | "server";
   /** The provider's Lottie draws (the compositor's, client Lottie on): `ProviderReport.lottieDraws`. */
-  lottieDraws?: { drawn: number; sizeRefusedAfterPass: number };
+  lottieDraws?: { drawn: number; pastSizeGate: number; sizeRefusedAfterPass: number };
   notices: Notice[];
   mode: "engine" | "fallback";
   provider: ProviderName;

@@ -38,6 +38,8 @@ import type { DemuxLike } from "./decode/gop-fetcher.ts";
 import { DecoderPool, type FrameLike, type PoolCaps, type SourceFramesLike } from "./decode/pool.ts";
 import { type Ingest, type IngestCompositor, importFrame, measureIngest } from "./ingest.ts";
 import { LottieHost, type TemplateVerdict } from "./lottie/host.ts";
+import { adapterOf, fetchBytes, freeQuietly, hex } from "./compositor-util.ts";
+import { lottieScale } from "./lottie/scale.ts";
 import { lottieUpload, writeLottieFrame } from "./lottie/upload.ts";
 import type { FrameReply } from "./lottie/worker.ts";
 import type { FramePlanLike, PlanLayerLike } from "./notices.ts";
@@ -124,32 +126,13 @@ interface Layer extends PlanLayerLike {
   readonly fit?: string;
 }
 
-/**
- * The scale a Lottie template of `intrinsic` size is drawn at in an output of `out` (the look's
- * `effective_scale`, `fin-workers` `lotties.rs`, as an SVG's): the `fit` base box over the intrinsic
- * width, × the larger transform scale, × the larger `out / frame` ratio. With no intrinsic size
- * known, the fit counts as 1.
- */
-export function lottieScale(
-  intrinsic: { readonly width: number; readonly height: number } | undefined,
-  l: { readonly fit?: string; readonly transform?: { readonly scale?: readonly number[] } | undefined },
-  frame: { readonly width: number; readonly height: number },
-  out: { readonly width: number; readonly height: number },
-): number {
-  let fit = 1;
-  if (intrinsic !== undefined) {
-    const [dw, dh] = [Math.max(intrinsic.width, 1), Math.max(intrinsic.height, 1)];
-    fit = l.fit === "none" ? 1 : l.fit === "cover" ? Math.max(frame.width / dw, frame.height / dh) : Math.min(frame.width / dw, frame.height / dh);
-  }
-  const [sx = 1, sy = 1] = l.transform?.scale ?? [1, 1];
-  const ratio = Math.max(out.width / Math.max(frame.width, 1), out.height / Math.max(frame.height, 1));
-  return fit * Math.max(Math.abs(sx), Math.abs(sy)) * ratio;
-}
 
 /** The key a layer's picture is set under: `item@local`, an image's item (`fin-wasm` `core::compositor::picture_key`). */
 export function pictureKey(l: { readonly item: string; readonly kind: string; readonly local?: string }): string {
   return l.kind === "image" ? l.item : `${l.item}@${l.local ?? "0"}`;
 }
+
+export { lottieScale };
 
 /** The ingest this worker measured (once per render worker: the browser and OS do not change). */
 let measured: Ingest | undefined;
@@ -175,10 +158,14 @@ const finError = (e: unknown): FinErrorLike | undefined => (typeof e === "object
 const FONT_RETRY_MS = 30_000;
 /** How often a template whose sized check is still running (`checking`) is asked about again. */
 const CHECKING_REASK_MS = 250;
-/** How long a sized answer that does not cover the side asked (its check ended without a pass: hung, failed, no worker) is kept before the side is asked about again. */
+/**
+ * The longest a sized answer that does not cover the side asked is kept. Such an answer is the base
+ * pass while the side's check runs, or after it ended without a pass (hung, failed, no worker), which
+ * the client cannot tell apart: it asks again after a back-off that doubles from
+ * [`CHECKING_REASK_MS`] up to this.
+ */
 const SIZE_RETRY_MS = 30_000;
 
-const hex = (b: ArrayBuffer): string => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
 
 type Raster = { width: number; height: number; colour: string; rgba: Uint8Array };
 type Skip = (l: Layer, code: string, d: Record<string, unknown>) => void;
@@ -197,9 +184,11 @@ export class CompositorProvider implements FrameProvider {
   readonly #verdicts = new Map<string, { v: TemplateVerdict; at: number; retryAt?: number }>();
   /** The largest side each template was drawn at (a verdict's), and the Lottie draws counted for the report. */
   readonly #drawnSide = new Map<string, number>();
-  readonly #lottieDraws = { drawn: 0, sizeRefusedAfterPass: 0 };
+  readonly #lottieDraws = { drawn: 0, pastSizeGate: 0, sizeRefusedAfterPass: 0 };
   /** The largest raster side a template's draws were refused for (`sizeUnchecked`): every verdict asked for it carries it, so its sized check is the one waited for. */
   readonly #sides = new Map<string, number>();
+  /** Each template's next back-off for a sized answer that does not cover its side (doubling, reset by a new side). */
+  readonly #sizeBackoff = new Map<string, number>();
   /** The Lottie upload textures by layer path, reused while the frame size holds. */
   readonly #uploads = new Map<string, { texture: UploadTexture; width: number; height: number }>();
   /** The font files the Lottie worker holds (by SHA-256), and the slot images' bytes by asset. */
@@ -419,6 +408,7 @@ export class CompositorProvider implements FrameProvider {
         // A size the pass does not cover: its sized check is asked for (and started) from now on;
         // a pass the server already holds for it is drawn in this same frame.
         this.#sides.set(asset, side);
+        this.#sizeBackoff.set(asset, CHECKING_REASK_MS);
         this.#verdicts.delete(asset);
         const sized = await this.#verdict(asset);
         if (sized.state === "pass") {
@@ -427,11 +417,22 @@ export class CompositorProvider implements FrameProvider {
         }
       }
     }
-    // A size still refused by a pass that does not cover it: asked about again (with the side) after
-    // SIZE_RETRY_MS. A check still running is asked about again sooner (#verdict).
+    // A size still refused by a pass that does not cover it: asked about again (with the side)
+    // after the back-off, which doubles each time up to SIZE_RETRY_MS. A `checking` answer is asked
+    // about again every CHECKING_REASK_MS (#verdict).
     if (!got.ok && got.error.code === "TEMPLATE_UNCHECKED" && got.error.details.reason === "sizeUnchecked") {
       const h = this.#verdicts.get(asset);
-      if (h !== undefined && h.v.state !== "checking" && h.retryAt === undefined) h.retryAt = this.#now() + SIZE_RETRY_MS;
+      if (h !== undefined && h.v.state !== "checking" && h.retryAt === undefined) {
+        const wait = this.#sizeBackoff.get(asset) ?? CHECKING_REASK_MS;
+        h.retryAt = this.#now() + wait;
+        this.#sizeBackoff.set(asset, Math.min(wait * 2, SIZE_RETRY_MS));
+      }
+    }
+    // Past the size gate: drawn, or answered with the look's own verdict for the layer (a code other
+    // than the gate's TEMPLATE_UNCHECKED or a crash). The side the verdict covers is remembered.
+    if (got.ok || (got.error.code !== "TEMPLATE_UNCHECKED" && got.error.code !== "LAYER_UNAVAILABLE")) {
+      this.#lottieDraws.pastSizeGate++;
+      this.#drawnSide.set(asset, Math.max(this.#drawnSide.get(asset) ?? 0, (used as { side?: number }).side ?? 0));
     }
     if (!got.ok) {
       // A worker that crashed held no fonts any more: the next one is sent them again.
@@ -441,7 +442,6 @@ export class CompositorProvider implements FrameProvider {
     }
     for (const [sha] of fonts) this.#fontsSent.add(sha);
     this.#lottieDraws.drawn++;
-    this.#drawnSide.set(asset, Math.max(this.#drawnSide.get(asset) ?? 0, (used as { side?: number }).side ?? 0));
     try {
       return this.#upload(path, key, got.frame);
     } catch (e) {
@@ -454,7 +454,7 @@ export class CompositorProvider implements FrameProvider {
   /**
    * Template `asset`'s verdict (with the largest refused side, when there is one). A check still
    * running is asked about again at most every [`CHECKING_REASK_MS`]; a pass is kept, unless a draw
-   * found it does not cover the side, when it is asked about again after [`SIZE_RETRY_MS`].
+   * found it does not cover the side, when it is asked about again after its back-off.
    */
   async #verdict(asset: string): Promise<TemplateVerdict> {
     const side = this.#sides.get(asset);
@@ -564,21 +564,7 @@ export class CompositorProvider implements FrameProvider {
   }
 }
 
-/** Frees `c`; one a failed render left borrowed is let go. */
-function freeQuietly(c: WasmCompositor): void {
-  try {
-    c.free();
-  } catch {
-    // Borrowed by the render that failed.
-  }
-}
 
-async function fetchBytes(url: string): Promise<Uint8Array> {
-  const origin = (globalThis as { location?: { origin: string } }).location?.origin ?? "http://localhost";
-  const res = await fetch(new URL(url, origin));
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return new Uint8Array(await res.arrayBuffer());
-}
 
 /** A compositor on `o.canvas`, warmed; `taken` is told once the canvas is its (review B1). A compositor that fails is freed. */
 async function openOn(o: CompositorOptions, taken: (() => void) | undefined): Promise<WasmCompositor> {
@@ -594,10 +580,6 @@ async function openOn(o: CompositorOptions, taken: (() => void) | undefined): Pr
   }
 }
 
-function adapterOf(c: WasmCompositor): Adapter {
-  const a = JSON.parse(c.adapterJson()) as { vendor?: number; device?: number; name?: string };
-  return { vendor: a.vendor ?? 0, device: a.device ?? 0, description: a.name ?? "" };
-}
 
 /** For tests: forget the measured ingest, or set it. */
 export function resetMeasuredIngest(to?: Ingest): void {
