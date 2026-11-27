@@ -36,7 +36,7 @@ pub(crate) struct ImportPlan {
     hydrate_from: Option<PathBuf>,
     genesis: String,
     /// The fence of every branch held when planned.
-    fences: Vec<Fence>,
+    pub(super) fences: Vec<Fence>,
     forked: bool,
     lease_seen: Option<LeaseSeen>,
     lease_top: LeaseTops,
@@ -45,6 +45,11 @@ pub(crate) struct ImportPlan {
     pub(super) io_gen: u64,
     /// `ImportState::cancel`: the scan stops between segment files once it is raised.
     cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// D2's inline pass (`super::filtered`): only these branch directories are listed, nothing
+    /// is hydrated, and the project file, `devices/` and the lease files are not read.
+    pub(super) only: Option<Vec<String>>,
+    /// `devices/` as the last pass read it (kept by a filtered pass).
+    claims: crate::branch::authority::Claims,
     #[cfg(any(test, feature = "test-hooks"))]
     hooks: crate::tick::hooks::TickHooks,
 }
@@ -99,7 +104,8 @@ impl Store {
             project_dir: self.project_dir.clone(),
             folder: self.folder.clone(),
             dir_cache: self.dir_cache(),
-            scanner: std::mem::take(&mut self.import.scanner),
+            // A snapshot (shared): the store keeps its cache for a pass beside this one.
+            scanner: self.import.scanner.clone(),
             // Cloned (shared segments): status and compaction read it meanwhile.
             segrefs: self.import.segrefs.clone(),
             hydrate_from: self.import.hydrate_from.clone(),
@@ -117,6 +123,8 @@ impl Store {
             clock: self.ctl.params.clock.clone(),
             io_gen: self.phase.io_gen,
             cancel: self.import.cancel.clone(),
+            only: None,
+            claims: self.import.claims.clone(),
             #[cfg(any(test, feature = "test-hooks"))]
             hooks: self.phase.hooks.clone(),
         })
@@ -126,6 +134,20 @@ impl Store {
 impl ImportPlan {
     /// Reads the folder (no store, no database).
     pub(crate) fn read(mut self) -> ImportRead {
+        if self.only.is_some() {
+            let folder = self.folder();
+            return ImportRead {
+                scanner: self.scanner,
+                hydrate_from: self.hydrate_from,
+                genesis: self.genesis,
+                fences: self.fences,
+                io_gen: self.io_gen,
+                folder,
+                project_file: None,
+                project_file_copies: Vec::new(),
+                claims: self.claims,
+            };
+        }
         let project_file = crate::project_file::read_once_in(self.folder.as_ref()).ok();
         let project_file_copies = crate::status::project_file_copies(self.folder.as_ref());
         let claims = crate::branch::authority::Claims::read(self.folder.as_ref());
@@ -151,14 +173,16 @@ impl ImportPlan {
         let folder = self.folder.clone();
         let folder = folder.as_ref();
         self.scanner.cancel = self.cancel.clone();
-        let listed = if folder.is_dir(&FolderKey::dot()) {
-            self.scanner.scan_folder_for(folder, self.dir_cache)
-        } else {
-            // The folder vanished (unmounted, renamed): never read that as "empty".
+        // The folder vanished (unmounted, renamed): never read that as "empty".
+        let listed = if !folder.is_dir(&FolderKey::dot()) {
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!("{} is missing", dot.display()),
             ))
+        } else if let Some(only) = &self.only {
+            self.scanner.scan_branch_dirs(folder, self.dir_cache, only)
+        } else {
+            self.scanner.scan_folder_for(folder, self.dir_cache)
         };
         let entries = listed.map_err(|e| {
             CoreError::new(
@@ -167,7 +191,9 @@ impl ImportPlan {
             )
             .with_details(json!({ "path": self.project_dir.to_string_lossy() }))
         })?;
-        report.hydrated = hydrate::run(folder, &entries, &mut self.hydrate_from);
+        if self.only.is_none() {
+            report.hydrated = hydrate::run(folder, &entries, &mut self.hydrate_from);
+        }
 
         // Classify. A segment written under another genesis (`genesisHash`) is another
         // project's history under this id (a hand-made copy, an edited project): it is not
@@ -245,7 +271,9 @@ impl ImportPlan {
             .collect();
         // Lease files for the rewind rule, never under the database lock (module docs).
         let lease_seen: LeaseSeen = (present.keys().cloned().collect(), held.clone());
-        let lease_top = if self.forked || self.lease_seen.as_ref() != Some(&lease_seen) {
+        let lease_top = if self.only.is_none()
+            && (self.forked || self.lease_seen.as_ref() != Some(&lease_seen))
+        {
             LeaseTops::read(&dot)
         } else {
             self.lease_top.clone()

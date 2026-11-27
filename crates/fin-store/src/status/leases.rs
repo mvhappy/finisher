@@ -6,9 +6,9 @@
 //! and `REMOTE_OWNER` (`Store::read_only_for`), and `branches[].readOnly` shows it (scope: the
 //! branch itself). `Store::read_only`, the project's reason, carries none.
 //!
-//! *Until Task 7* the ordering rule's gate is one for the store: while it is pending every
-//! write waits, so every branch with no reason of its own answers `CATCHING_UP` (the branches
-//! it gates). Task 7's gate per branch narrows that to the branches whose acquisition armed it.
+//! `CATCHING_UP` is a branch's own too: the ordering rule's block after its acquisition (the
+//! gate per branch, Task 7), else a differing seed it rests on (#578, the write path's
+//! refusal), reported alike by `read_only_for(b)`, `branches[].readOnly` and the write path.
 //!
 //! *Until Task 12* (the wire change) `status.lease` is `main`'s state and `status.readOnly` the
 //! project's reason, else `main`'s lease reason ([`Store::main_read_only`]), as before; the
@@ -25,7 +25,6 @@ use super::ProjectStatus;
 use crate::Store;
 use crate::import::ReadOnlyReason;
 use crate::lease::{LeaseState, LostKind};
-use crate::tick::Gate;
 
 /// Every branch lease this server holds or has seen held elsewhere, and its beat
 /// ([`Store::lease_states`]; spec 4 §4.9.3 "Status": `leases` and `beat`).
@@ -97,33 +96,39 @@ impl Store {
     }
 
     /// `branch`'s lease reason (spec 4 §4.9.3). Held: `CATCHING_UP` while the ordering rule
-    /// blocks. Not held: what its last attempt or look found (`LEASE_HELD` held or stale
-    /// elsewhere; `LEASE_LOST` lost by evidence, the self-fence, an unreachable folder), and
-    /// else only the rule's block (the next write takes it; module docs for the one gate).
+    /// blocks it. Not held: what its last attempt or look found (`LEASE_HELD` held or stale
+    /// elsewhere; `LEASE_LOST` lost by evidence, the self-fence, an unreachable folder); not
+    /// taken or let go, none (the next write takes it).
     pub(crate) fn lease_read_only_of(&self, branch: &str) -> Option<ReadOnlyReason> {
         if self.holds(branch) {
-            return self.gate_read_only();
+            return self.gate_read_only_of(branch);
         }
         match self.lease_state_of(branch) {
             LeaseState::HeldElsewhere { .. } | LeaseState::Stale { .. } => {
                 Some(ReadOnlyReason::LeaseHeld)
             }
             s if has_reason(&s) => Some(ReadOnlyReason::LeaseLost),
-            _ => self.gate_read_only(),
+            _ => None,
         }
+    }
+
+    /// What a write on `branch` meets after its subtree and `REMOTE_OWNER`: its lease reason,
+    /// else `CATCHING_UP` while it rests on a differing seed (#578; the write path's order,
+    /// lease before seed). `read_only_for(b)` and `branches[].readOnly` show it; the work done
+    /// for the project under `main`'s lease ([`Store::main_read_only`]) looks at the lease's
+    /// alone, as before.
+    pub(crate) fn branch_write_reason(&self, branch: &str) -> Option<ReadOnlyReason> {
+        self.lease_read_only_of(branch)
+            .or_else(|| self.seed_of(branch).map(|_| ReadOnlyReason::CatchingUp))
     }
 
     /// `PROJECT_READ_ONLY` for a write on `branch` refused by its lease reason, if it has one:
     /// `LEASE_HELD` `{branch, holder}`, `LEASE_LOST` `{branch, cause}`, `CATCHING_UP`
-    /// `{branch}`.
+    /// `{branch, retryAfterMs}` as the write path refuses it (`Store::gate_refusal`, with the
+    /// seed's `seedBranch` when both hold).
     pub(crate) fn lease_refusal_of(&self, branch: &str) -> Option<CoreError> {
         match self.lease_read_only_of(branch)? {
-            ReadOnlyReason::CatchingUp => {
-                let mut e =
-                    crate::import::read_only_core(&self.project_id, ReadOnlyReason::CatchingUp);
-                e.details["branch"] = serde_json::json!(branch);
-                Some(e)
-            }
+            ReadOnlyReason::CatchingUp => self.gate_refusal(std::iter::once(&branch.to_string())),
             _ => {
                 let state = self.lease_state_of(branch);
                 Some(crate::write::lease_refusal(
@@ -135,13 +140,10 @@ impl Store {
         }
     }
 
-    /// `CATCHING_UP` while the ordering rule blocks after an acquisition (one gate until U2
-    /// stage 3 Task 7).
-    pub(crate) fn gate_read_only(&self) -> Option<ReadOnlyReason> {
-        match self.ctl.gate() {
-            Gate::Open => None,
-            Gate::Pending { .. } => Some(ReadOnlyReason::CatchingUp),
-        }
+    /// `CATCHING_UP` while the ordering rule blocks `branch` after its acquisition (the gate
+    /// per branch, Task 7).
+    pub(crate) fn gate_read_only_of(&self, branch: &str) -> Option<ReadOnlyReason> {
+        self.ctl.gated(branch).then_some(ReadOnlyReason::CatchingUp)
     }
 
     /// The device `branch`'s lease is held here for as a relay, as its record names it

@@ -3,8 +3,8 @@
 //! catching up, D2). A run lets go only of a lease nobody used since it took it: no use of
 //! its activity since ([`Activity::uses`]; a hold is none, nor the gate opening), none a
 //! session binds, none with rows unexported. One used meanwhile is the user's now: it is
-//! idle-released as any. While any lease a run took stays held, the ordering rule's block
-//! stays pending (D2): only a run that let go of all it took puts the gate back as it was.
+//! idle-released as any. Each lease a run took and kept keeps its own ordering-rule block
+//! (D2, the gate per branch); one it lets go of takes its block with it.
 //!
 //! [`Activity::uses`]: crate::lease::activity::Activity::uses
 
@@ -22,7 +22,7 @@ pub(super) fn take(
     store: &mut Store,
     steps: &[String],
     runs: impl FnOnce(&Store) -> bool,
-    gate: Gate,
+    gate: &Gate,
 ) -> Result<(), StoreError> {
     let taken = store.acquire_for_run(steps, runs);
     for b in &taken {
@@ -51,20 +51,18 @@ fn unused(store: &mut Store, keep: impl Fn(&str) -> bool) -> Vec<String> {
 }
 
 /// A run that cannot run lets go of the leases runs took that nobody used since, and of the
-/// ordering rule's block they armed (`gate`, as at its start), as a refused write does; but
-/// only once every lease runs took is gone. One kept (used since, busy) was acquired with no
-/// pass after it: the block stays pending on it until one ran (D2; the gate's flag on it too,
-/// so it is not idle-released meanwhile).
-pub(super) fn let_go(store: &mut Store, gate: Gate) {
+/// ordering rule's blocks they armed (`gate`, as at its start), as a refused write does. One
+/// kept (used since, busy) was acquired with no pass after it: its block stays pending until
+/// one ran (D2; the gate's flag on it too, so it is not idle-released meanwhile).
+pub(super) fn let_go(store: &mut Store, gate: &Gate) {
     if store.compact.taken.is_empty() {
         return;
     }
-    let all: Vec<String> = store.compact.taken.keys().cloned().collect();
     let go = unused(store, |_| false);
     store.release_taken_by(&go, RUN_OVER, true);
-    if store.ctl.gate() != Gate::Open && !all.iter().any(|b| store.holds(b)) {
-        store.ctl.set_gate(gate);
-    }
+    // Only those it let go of: a kept one keeps its own block.
+    let gone: Vec<String> = go.into_iter().filter(|b| !store.holds(b)).collect();
+    store.restore_gates(&gone, gate);
 }
 
 /// The end of a run that started (also after an error, with the store): the leases runs took
