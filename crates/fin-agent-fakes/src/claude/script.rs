@@ -34,6 +34,9 @@ pub struct Script {
     pub auto_mode: AutoMode,
     /// What `sandbox status` finds on this host for `sandbox.enabled` (`runner/auto.rs`).
     pub bash_sandbox: SandboxHost,
+    /// The answer to the `get_sandbox_dialog` control request (2.1.327's merged posture, #296);
+    /// absent: `{}`, as for any request the fake does not model.
+    pub sandbox_dialog: Option<Value>,
     pub steps: Vec<Step>,
 }
 

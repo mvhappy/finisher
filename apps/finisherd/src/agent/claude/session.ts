@@ -43,7 +43,7 @@ import { isMcpToolCall, type McpHostPort, mcpHost } from "./mcp-host.ts";
 import { claudePermissions } from "./permissions.ts";
 import { firstTurnGate } from "./probe-check.ts";
 import type { CliInstance } from "../cli/instances.ts";
-import { type CliLine, decodeLine, encodeAnswer, encodeControl, encodeUser, lineFramer } from "./protocol.ts";
+import { type CliLine, decodeLine, encodeAnswer, encodeControl, encodeUser, type HostRequest, lineFramer } from "./protocol.ts";
 import { CLOSE_EXIT_WAIT_MS, CLOSE_GRACE_MS, INTERRUPT_WAIT_MS, type InstanceOptions, SIGINT_GRACE_MS } from "./session-options.ts";
 
 export { CLOSE_EXIT_WAIT_MS, CLOSE_GRACE_MS, INTERRUPT_WAIT_MS, SIGINT_GRACE_MS } from "./session-options.ts";
@@ -84,6 +84,8 @@ export class ClaudeInstance implements CliInstance {
   #early: { readonly subtype: string; readonly text: string } | null = null;
   #wake: (() => void)[] = [];
   #control = 0;
+  /** Open control requests of `ask` (their ids), each resolved with the answer's body. */
+  readonly #asks = new Map<string, (body: unknown) => void>();
   /** The open interrupt request's id and, once answered, its answer. */
   #interruptAsk: { readonly id: string; answer?: "success" | "error" } | null = null;
   /** The `initialize` answer's body; null when it was refused or the process ended first. */
@@ -183,6 +185,24 @@ export class ClaudeInstance implements CliInstance {
       }
     });
     return { sent, acked };
+  }
+
+  /**
+   * One host control request's answer body (`get_sandbox_dialog`, #296): undefined on an error
+   * answer, on none within `timeoutMs`, or when the process is gone.
+   */
+  ask(request: Extract<HostRequest, { subtype: "get_sandbox_dialog" }>, timeoutMs: number): Promise<unknown> {
+    const id = `finisher-ask-${++this.#control}`;
+    return new Promise((resolve) => {
+      const done = (body: unknown) => {
+        clearTimeout(timer);
+        this.#asks.delete(id);
+        resolve(body);
+      };
+      const timer = setTimeout(() => done(undefined), timeoutMs);
+      this.#asks.set(id, done);
+      if (!this.#write(encodeControl(id, request))) done(undefined);
+    });
   }
 
   /** One of the adapter's own events for the open turn, behind the init gate like `turnStarted`. */
@@ -301,6 +321,8 @@ export class ClaudeInstance implements CliInstance {
       if (id === INITIALIZE_ID) {
         if (l.response.subtype === "success") this.#o.onInitialize?.(l.response.response);
         this.#answerInitialize(l.response.subtype === "success" ? (l.response.response ?? null) : null);
+      } else if (this.#asks.has(id)) {
+        this.#asks.get(id)!(l.response.subtype === "success" ? (l.response.response ?? null) : undefined);
       } else if (this.#interruptAsk?.id === id) {
         this.#interruptAsk.answer = l.response.subtype;
         // Verified on 2.1.321 (7D Task 0, s1b): `{still_queued: []}`; nothing is queued in the

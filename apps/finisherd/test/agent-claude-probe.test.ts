@@ -386,8 +386,8 @@ describe("the probe", () => {
     expect(await failure(completeProbe(data(), { version: VERSION, flagsHash: "hb", os: process.platform }, init({ permissionMode: "default" }), auto))).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "autoModeUnavailable" } });
   });
 
-  withFake("probe_asks_sandbox_status_only_with_keys: the CLI's own Bash sandbox posture, cost-free (2.1.322+)", async () => {
-    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, network: { allowAllUnixSockets: true } } as const;
+  withFake("probe_asks_sandbox_status_only_with_keys: the CLI's own Bash sandbox posture, cost-free (2.1.321+)", async () => {
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, enableWeakerNestedSandbox: false, network: { allowLocalBinding: false, allowedDomains: ["127.0.0.1:1"] } } as const;
     const V = SANDBOX_STATUS_SINCE;
     const { binary } = install(UNSIGNED, V);
     expect((await run(probe(detection(V), "s0", probeDeps(binary)))).bashSandbox).toBeUndefined();
@@ -403,20 +403,20 @@ describe("the probe", () => {
     expect(asked).toBe(false);
   });
 
-  withFake("probe_skips_sandbox_status_before_2_1_322 (review S5): an older CLI is not asked; the sandbox is unavailable", async () => {
-    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false } as const;
+  withFake("probe_skips_sandbox_status_before_2_1_321 (review S5): an older CLI is not asked; the sandbox is unavailable", async () => {
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, enableWeakerNestedSandbox: false, network: { allowLocalBinding: false } } as const;
     const inv = join(tmp, "invocations.log");
-    const { binary } = install(UNSIGNED, "2.1.321");
-    writeFileSync(join(binary, "..", "fake-claude.json"), JSON.stringify({ script: "script.json", observed: join(tmp, "observed.json"), version: "2.1.321", invocations: [inv] }));
-    const r = await run(probe(detection("2.1.321"), "o1", { ...probeDeps(binary), bashSandboxKeys: keys, bashSandboxProof: async () => "pass" }));
+    const { binary } = install(UNSIGNED, "2.1.320");
+    writeFileSync(join(binary, "..", "fake-claude.json"), JSON.stringify({ script: "script.json", observed: join(tmp, "observed.json"), version: "2.1.320", invocations: [inv] }));
+    const r = await run(probe(detection("2.1.320"), "o1", { ...probeDeps(binary), bashSandboxKeys: keys, bashSandboxProof: async () => "pass" }));
     expect(r.bashSandbox).toEqual({ enabled: false, reason: "noStatusCommand" });
     expect(readFileSync(inv, "utf8")).not.toMatch(/sandbox/);
-    expect(sandboxStatusKnown("2.1.321")).toBe(false);
-    expect(["2.1.322", "2.1.327", "2.2.0", "3.0.0"].map(sandboxStatusKnown)).toEqual([true, true, true, true]);
+    expect(sandboxStatusKnown("2.1.320")).toBe(false);
+    expect(["2.1.321", "2.1.322", "2.1.327", "2.2.0", "3.0.0"].map(sandboxStatusKnown)).toEqual([true, true, true, true, true]);
   });
 
   test("flags_hash_follows_the_sandbox_helpers (review nit): a bwrap or socat appearing probes again", () => {
-    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false } as const;
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, enableWeakerNestedSandbox: false, network: { allowLocalBinding: false } } as const;
     const base = probeFlagsHash("linux", { mode: "auto", bashSandboxKeys: keys, helpers: ["bwrap"] });
     expect(probeFlagsHash("linux", { mode: "auto", bashSandboxKeys: keys, helpers: ["bwrap", "socat"] })).not.toBe(base);
     expect(probeFlagsHash("linux", { mode: "auto", bashSandboxKeys: keys, helpers: ["bwrap"] })).toBe(base);
