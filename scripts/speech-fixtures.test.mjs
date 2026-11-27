@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { archivePath, fetchFixtures } from "./speech-fixtures.mjs";
+import { createHash } from "node:crypto";
+import { archivePath, fetchFixtures, importArchive, pinArchive } from "./speech-fixtures.mjs";
 import { sha, tarGz } from "./archive-fixture.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
@@ -124,4 +125,67 @@ test("the committed fixture list names only pinned archives and 64-hex hashes", 
     assert.match(ar?.sha256 ?? "", /^[0-9a-f]{64}$/, `${f.id}: its archive is pinned`);
     assert.match(f.sha256, /^[0-9a-f]{64}$/, f.id);
   }
+});
+
+// 8C Task 23a: an archive the publisher pins by MD5 only is fetched once by that MD5 and its
+// SHA-256 recorded, so every later fetch is SHA-256-pinned.
+const md5 = (data) => createHash("md5").update(data).digest("hex");
+
+function owed(a) {
+  const l = lists(a);
+  Object.assign(l.corpora.corpora[0].archives[0], { sha256: null, sha256Owed: "first fetch", md5: md5(a) });
+  return l;
+}
+
+test("pins_archive_by_publisher_md5: the first fetch checks the MD5 and the size, then records the SHA-256", async () => {
+  const a = archive();
+  const cache = join(fixtureRoot({}), "cache");
+  const l = owed(a);
+  const got = await pinArchive(l, "librispeech", "test-clean.tar.gz", { cacheDir: cache, fetchFn: async () => new Response(a), today: "2026-11-27" });
+  assert.equal(got.sha256, sha(a));
+  const row = l.corpora.corpora[0].archives[0];
+  assert.equal(row.sha256, sha(a));
+  assert.equal(row.sha256Owed, undefined);
+  assert.match(row.sha256From, /2026-11-27.*MD5/);
+  assert.deepEqual(readFileSync(archivePath(cache, row)), a);
+  // From here on the ordinary SHA-256-pinned path serves it without a download.
+  await fetchFixtures(l, { cacheDir: cache, fetchFn: () => assert.fail("cached") });
+});
+
+test("pin_refuses_md5_mismatch_and_keeps_nothing", async () => {
+  const a = archive();
+  const cache = join(fixtureRoot({}), "cache");
+  const l = owed(a);
+  l.corpora.corpora[0].archives[0].md5 = md5("another");
+  await assert.rejects(pinArchive(l, "librispeech", "test-clean.tar.gz", { cacheDir: cache, fetchFn: async () => new Response(a) }), /MD5 mismatch/);
+  assert.equal(l.corpora.corpora[0].archives[0].sha256, null);
+  assert.deepEqual(existsSync(join(cache, "archives")) ? readdirSync(join(cache, "archives")) : [], []);
+});
+
+test("pin_refuses_without_md5_or_size_and_an_already_pinned_archive", async () => {
+  const a = archive();
+  const cache = join(fixtureRoot({}), "cache");
+  const no = (f) => assert.fail(`no fetch (${f})`);
+  const noMd5 = owed(a);
+  noMd5.corpora.corpora[0].archives[0].md5 = null;
+  await assert.rejects(pinArchive(noMd5, "librispeech", "test-clean.tar.gz", { cacheDir: cache, fetchFn: no }), /no published MD5/);
+  const noBytes = owed(a);
+  noBytes.corpora.corpora[0].archives[0].bytes = null;
+  await assert.rejects(pinArchive(noBytes, "librispeech", "test-clean.tar.gz", { cacheDir: cache, fetchFn: no }), /no pinned size/);
+  await assert.rejects(pinArchive(lists(a), "librispeech", "test-clean.tar.gz", { cacheDir: cache, fetchFn: no }), /already pinned/);
+  await assert.rejects(pinArchive(owed(a), "librispeech", "nope.tar.gz", { cacheDir: cache, fetchFn: no }), /no archive nope\.tar\.gz/);
+});
+
+test("import_places_a_hand_downloaded_archive_by_its_pinned_sha256", async () => {
+  const a = archive();
+  const root = fixtureRoot({});
+  const cache = join(root, "cache");
+  const l = lists(a);
+  const file = join(root, "download.tar.gz");
+  writeFileSync(file, a);
+  const at = await importArchive(l, "librispeech", file, { cacheDir: cache });
+  assert.equal(at, archivePath(cache, l.corpora.corpora[0].archives[0]));
+  await fetchFixtures(l, { cacheDir: cache, fetchFn: () => assert.fail("imported") });
+  writeFileSync(file, "not it");
+  await assert.rejects(importArchive(l, "librispeech", file, { cacheDir: cache }), /matches no pinned archive/);
 });
