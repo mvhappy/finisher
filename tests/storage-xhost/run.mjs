@@ -7,7 +7,10 @@
 //
 // Scenarios: race, race-stale, stall, stall-short, stall-check, stall-sigstop, follow, skew,
 // history, mixed; the 4C rows (plan 4C Task 29) upgrade4c, mixed4c, newer4c, edit4c, whose
-// 4B nodes take a 4B `xhost` in XHOST_<N>_BIN (README.md, "4C rows").
+// 4B nodes take a 4B `xhost` in XHOST_<N>_BIN (README.md, "4C rows"); the per-branch rows
+// (U2 stage 3) branch-race, branch-race-stale, branch-stall, branch-stall-short,
+// branch-stall-check, branch-stall-sigstop, branch-skew, branch-follow, branch-deleted and
+// branch-two (scenarios-branch.mjs).
 // Host and share access come only from XHOST_* variables (README.md); nothing about hosts is
 // written into this repository.
 import { randomBytes } from "node:crypto";
@@ -17,6 +20,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyseRound, summarise } from "./analyse.mjs";
 import { roundLine4c, reportLines4c } from "./analyse-edit4c.mjs";
+import { BRANCH_SCENARIOS, planBranch } from "./scenarios-branch.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const env = process.env;
@@ -132,6 +136,7 @@ function plan(scenario, nodes, o, dir, round) {
     ],
   });
   const stallFor = Number(o["stall-for-ms"] ?? 90_000);
+  if (BRANCH_SCENARIOS.includes(scenario)) return planBranch(scenario, { a, b, c, d, P, base, o });
   switch (scenario) {
     case "race":
     case "race-stale": {
@@ -141,7 +146,7 @@ function plan(scenario, nodes, o, dir, round) {
       // later (to let `a` claim first).
       const skew = o["skew-ms"] === undefined ? [] : ["--skew-ms", Number(o["skew-ms"])];
       return {
-        create: { node: a, args: ["create", "--data", d(a, "creator"), "--dir", P(a), "--label", "create", ...(scenario === "race" ? ["--free"] : [])] },
+        create: { node: a, args: ["create", "--data", d(a, "creator"), "--dir", P(a), "--label", "create", ...(scenario === "race" ? ["--free"] : ["--stop"])] },
         procs: [
           { node: a, role: "holder", args: ["holder", ...base(a, "a", "a", secs), "--commit-every-ms", 300, ...skew], delayMs: 0 },
           { node: b, role: "holder", args: ["holder", ...base(b, "b", "b", secs), "--commit-every-ms", 300], delayMs: Number(o["b-delay-ms"] ?? 0) },
@@ -352,7 +357,7 @@ function loadRound(rdir) {
 
 function report(outDir, scenario, rounds, tolMs) {
   const s = summarise(rounds);
-  const out = { scenario, tolMs, ...s, perRound: rounds.map((r, i) => ({ round: i + 1, critical: r.critical, counts: r.counts, problems: r.problems, notes: r.notes })) };
+  const out = { scenario, tolMs, ...s, perRound: rounds.map((r, i) => ({ round: i + 1, critical: r.critical, counts: r.counts, perBranch: r.perBranch, problems: r.problems, notes: r.notes })) };
   writeFileSync(join(outDir, scenario, "summary.json"), JSON.stringify(out, null, 1));
   writeFileSync(join(outDir, scenario, "detail.json"), JSON.stringify(rounds.map((r) => ({ ...r.detail, latencyMs: r.latencyMs })), null, 1));
   const c = s.counts;
@@ -364,6 +369,9 @@ function report(outDir, scenario, rounds, tolMs) {
   if (c.historyViews !== undefined) console.log(`  history: merged ${c.historyMerged}, skipped ${c.historySkipped} (missing ${c.historySkippedMissing}), wrong merge count ${c.historyMergedWrong}, hash mismatches ${c.historyHashMismatches} over ${c.historyViews} views`);
   if (c.mixedEditOnly !== undefined) console.log(`  mixed: 4A follower followed ${c.mixedFollowed}/${c.mixedEditOnly} edit-only records (${c.mixedEditsInBranchSegment} more exported in the branch record's v2 segment), applied past the branch record ${c.mixedAppliedPastBranch}, NEWER_FORMAT in ${c.mixedNewerFormat} rounds`);
   for (const line of reportLines4c(c)) console.log(`  ${line}`);
+  if (c.branchTwoLeaseHeld !== undefined) console.log(`  branch-two: LEASE_HELD between the two servers ${c.branchTwoLeaseHeld}`);
+  if (c.deletedHolderLost !== undefined) console.log(`  branch-deleted: holders that lost the lease after the deletion ${c.deletedHolderLost}, kept it ${c.deletedHolderKept}; taken over by another server ${c.deletedTakenOver}`);
+  for (const [br, x] of Object.entries(s.perBranch)) console.log(`  branch ${br}: double holders ${x.doubleHolders}, unsafe takeovers ${x.unsafeTakeovers}, stale applied ${x.staleApplied}, id reuse ${x.idReuse}, lost acknowledged ${x.lostAcked}`);
   console.log(`  follow latency ms: n=${s.latencyMs.n} p50=${s.latencyMs.p50} p95=${s.latencyMs.p95} max=${s.latencyMs.max}`);
   for (const p of s.problems.slice(0, 20)) console.log(`  problem: ${p}`);
   return out;
@@ -376,7 +384,7 @@ async function main() {
   if (scenario === "analyse") {
     for (const sc of readdirSync(arg).filter((x) => statSync(join(arg, x)).isDirectory() && x !== "data")) {
       const rds = readdirSync(join(arg, sc)).filter((x) => /^r\d+$/.test(x)).sort((x, y) => x.slice(1) - y.slice(1));
-      report(arg, sc, rds.map((r) => analyseRound(loadRound(join(arg, sc, r)), { tolMs })), tolMs);
+      report(arg, sc, rds.map((r) => analyseRound(loadRound(join(arg, sc, r)), { tolMs, scenario: sc })), tolMs);
     }
     return;
   }
@@ -391,7 +399,7 @@ async function main() {
   const results = [];
   for (let k = 1; k <= rounds; k++) {
     const procs = await round(scenario, nodes, o, outDir, runId, k);
-    const r = analyseRound(procs, { tolMs });
+    const r = analyseRound(procs, { tolMs, scenario });
     results.push(r);
     const c = r.counts;
     console.log(`${scenario} r${k}: dbl=${c.doubleHolders} early=${c.earlyTakeovers} staleApplied=${c.staleApplied} left=${c.staleLeftApplied} idReuse=${c.idReuse} lostAck=${c.lostAcked}(vanished ${c.lostAckedVanished}) rewinds=${c.rewinds} verifyFail=${c.verifyFailed} chain=${c.chain}${c.historyViews !== undefined ? ` merged=${c.historyMerged} skipped=${c.historySkipped} hashMismatch=${c.historyHashMismatches}` : ""}${c.mixedEditOnly !== undefined ? ` 4aFollowed=${c.mixedFollowed}/${c.mixedEditOnly} pastBranch=${c.mixedAppliedPastBranch} newer=${c.mixedNewerFormat}` : ""}${roundLine4c(c)}${r.problems.length ? ` problems=${r.problems.length}` : ""}`);

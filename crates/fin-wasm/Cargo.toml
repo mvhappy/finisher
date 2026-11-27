@@ -61,6 +61,9 @@ js-sys = { version = "=0.3.106", optional = true }
 web-sys = { version = "=0.3.106", optional = true }
 
 [dev-dependencies]
+# The error catalogue's rows, to check the compositor binding's refusals against (Task 8);
+# already in the tree through fin-media.
+fin-errors = { path = "../fin-errors" }
 # The image fixture writers (PNG, lossless WebP, the test JPEG) of the raster corpus (Task 10).
 fin-graphics = { path = "../fin-graphics", default-features = false, features = ["image", "svg", "lottie-plan", "testing"] }
 # The A0 corpus's generated sources and the master stage, for the worklet's corpus runs.

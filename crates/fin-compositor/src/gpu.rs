@@ -14,8 +14,9 @@
 //! 256-byte rows.
 //!
 //! Pipelines are made once per (stage, mode) on first use; intermediates come from the texture
-//! pool. Each frame runs inside out-of-memory, internal and validation error scopes. After
-//! `GPU_DEVICE_LOST`, make a new [`Gpu`] and a new `Compositor`.
+//! pool. Each frame runs inside out-of-memory, internal and validation error scopes, recorded
+//! and finished by one of two drivers (`drive.rs`: blocked on natively, awaited in the
+//! browser). After `GPU_DEVICE_LOST`, make a new [`Gpu`] and a new `Compositor`.
 
 use fin_core::CoreError;
 use fin_core::eval::{FramePlan, Layer};
@@ -23,13 +24,13 @@ use fin_media::{Rotation, Size};
 
 use crate::accum::Start;
 use crate::blend;
-use crate::device::{Gpu, map_error};
+use crate::clock::Clock;
+use crate::device::Gpu;
 pub(crate) use crate::gpu_pass::{ACC, OUT, bind, bind_from, pass, too_large, uniform, view};
 use crate::gpu_pass::{Frame, clear};
 use crate::group::Group;
 use crate::ingest;
 use crate::layer;
-use crate::memory;
 use crate::mipgen::{chain_sizes, pick};
 use crate::output::RenderOutput;
 use crate::picture::{FramePair, PartPicture, Picture, PictureProvider};
@@ -89,7 +90,7 @@ pub struct Compositor {
     /// The stage inputs uploaded (LUTs, mattes), by `Arc`.
     pub(crate) inputs: InputCache,
     pub(crate) sampler: wgpu::Sampler,
-    readback: Readback,
+    pub(crate) readback: Readback,
     shader_blends: bool,
     /// Whether `scale_nv12` may take the CPU path on a software adapter (`scale::cpu`).
     cpu_scale: bool,
@@ -211,10 +212,9 @@ impl Compositor {
         // The render is waited for first, so the readback time is the map and copy out alone,
         // as `scale_nv12`'s is (#113).
         readback::wait(gpu)?;
-        let started = std::time::Instant::now();
+        let started = Clock::now_micros();
         let rgba8 = readback::read(gpu, &buffer, out.width, out.height)?;
-        self.last_readback_micros =
-            u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.last_readback_micros = Clock::since(started);
         Ok(RenderOutput {
             size: out,
             rgba8,
@@ -222,48 +222,8 @@ impl Compositor {
         })
     }
 
-    /// Runs `f` (which records and submits GPU work for an output of `out`) inside
-    /// out-of-memory, internal and validation error scopes, as a frame of the pool (its caps,
-    /// [`crate::memory`]); the first error a scope caught, or a lost device, wins over `f`'s own
-    /// answer. Anything but `INTERNAL` clears the pool and the readback buffer.
-    pub(crate) fn scoped<T>(
-        &mut self,
-        gpu: &Gpu,
-        out: Size,
-        f: impl FnOnce(&mut Self) -> Result<T, CoreError>,
-    ) -> Result<T, CoreError> {
-        self.pool.begin_frame(memory::frame_cap(out));
-        let oom = gpu
-            .device()
-            .push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        // A pipeline the backend failed to compile (an FXC error) is an internal error, and
-        // the cause of the validation errors that follow it; it is reported first.
-        let internal = gpu.device().push_error_scope(wgpu::ErrorFilter::Internal);
-        let validation = gpu.device().push_error_scope(wgpu::ErrorFilter::Validation);
-        let encoded = f(self);
-        let invalid = pollster::block_on(validation.pop());
-        let broken = pollster::block_on(internal.pop());
-        let no_memory = pollster::block_on(oom.pop());
-        self.pool.end_frame(memory::retained_cap(out));
-        self.inputs.end_frame();
-        let failed = gpu
-            .check_lost()
-            .and_then(|()| no_memory.map_or(Ok(()), |e| Err(map_error(&e))))
-            .and_then(|()| broken.map_or(Ok(()), |e| Err(map_error(&e))))
-            .and_then(|()| invalid.map_or(Ok(()), |e| Err(map_error(&e))))
-            .and_then(|()| gpu.take_uncaptured());
-        if let Err(e) = failed {
-            if e.code != "INTERNAL" {
-                self.pool.clear();
-                self.inputs.clear();
-                self.readback.clear();
-            }
-            return Err(e);
-        }
-        encoded
-    }
-
-    fn encode(
+    /// Records and submits one frame (the encode path both drivers share, `drive.rs`).
+    pub(crate) fn encode(
         &mut self,
         gpu: &Gpu,
         plan: &FramePlan,

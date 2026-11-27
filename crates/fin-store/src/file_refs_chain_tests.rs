@@ -32,6 +32,7 @@ fn previous(claims: &[(u64, Option<&str>)]) -> Previous {
     Previous {
         record: Some("me".into()),
         damaged: false,
+        released: false,
         claims: claims
             .iter()
             .map(|(e, o)| (*e, o.map(str::to_string)))

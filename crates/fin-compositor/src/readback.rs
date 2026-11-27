@@ -1,6 +1,12 @@
 //! Readback (spec §5.2): the 8-bit output texture is copied into a staging buffer with rows
 //! padded to 256 bytes, mapped, and the padding stripped. One buffer is kept and reused while
-//! the output size stays the same.
+//! the output size stays the same. The map is awaited ([`read_async`], the browser's driver) or
+//! blocked on ([`read`], natively), 6F Decision 3.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll, Waker};
 
 use fin_core::CoreError;
 
@@ -117,7 +123,8 @@ pub(crate) fn wait(gpu: &Gpu) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// [`read`] of texels of `bpp` bytes.
+/// [`read`] of texels of `bpp` bytes: [`read_async`] driven to completion here (the native
+/// driver; `wait` has finished the map before the future is first polled).
 pub(crate) fn read_bytes(
     gpu: &Gpu,
     buffer: &wgpu::Buffer,
@@ -125,21 +132,33 @@ pub(crate) fn read_bytes(
     height: u32,
     bpp: u32,
 ) -> Result<Vec<u8>, CoreError> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    buffer.map_async(wgpu::MapMode::Read, .., move |r| {
-        let _ = tx.send(r);
-    });
+    pollster::block_on(read_async(gpu, buffer, width, height, bpp))
+}
+
+/// Maps `buffer` after the submission and returns the unpadded rows of `bpp`-byte texels, once
+/// the map completes: natively `wait` blocks until it has; in the browser (where `poll` does
+/// nothing and the device runs on its own) the map's promise resolves it (6F Decision 3).
+pub(crate) async fn read_async(
+    gpu: &Gpu,
+    buffer: &wgpu::Buffer,
+    width: u32,
+    height: u32,
+    bpp: u32,
+) -> Result<Vec<u8>, CoreError> {
+    let mapped = Mapped::default();
+    let done = Done(Arc::clone(&mapped.0));
+    buffer.map_async(wgpu::MapMode::Read, .., move |r| done.send(r));
     wait(gpu)?;
-    match rx.recv() {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
+    match mapped.await {
+        Some(Ok(())) => {}
+        Some(Err(e)) => {
             gpu.check_lost()?;
             return Err(CoreError::new(
                 "INTERNAL",
                 format!("GPU readback failed: {e}"),
             ));
         }
-        Err(_) => {
+        None => {
             gpu.check_lost()?;
             return Err(device_lost("the readback never completed"));
         }
@@ -157,4 +176,57 @@ pub(crate) fn read_bytes(
     }
     buffer.unmap();
     Ok(out)
+}
+
+/// A map's answer: `None` until its callback ran, then the result, or the callback dropped
+/// without running (the device went away).
+#[derive(Default)]
+struct Slot {
+    answer: Option<Option<Result<(), wgpu::BufferAsyncError>>>,
+    waker: Option<Waker>,
+}
+
+/// The future of a map's answer: `Some(result)`, or `None` when its callback was dropped
+/// without running.
+#[derive(Default)]
+struct Mapped(Arc<Mutex<Slot>>);
+
+/// The map callback's end of [`Mapped`]: it answers once, by running or by being dropped.
+struct Done(Arc<Mutex<Slot>>);
+
+impl Done {
+    fn send(self, r: Result<(), wgpu::BufferAsyncError>) {
+        self.answer(Some(r));
+    }
+
+    fn answer(&self, a: Option<Result<(), wgpu::BufferAsyncError>>) {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.answer.is_none() {
+            slot.answer = Some(a);
+            if let Some(w) = slot.waker.take() {
+                w.wake();
+            }
+        }
+    }
+}
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        self.answer(None);
+    }
+}
+
+impl Future for Mapped {
+    type Output = Option<Result<(), wgpu::BufferAsyncError>>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match slot.answer.take() {
+            Some(a) => Poll::Ready(a),
+            None => {
+                slot.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
 }
