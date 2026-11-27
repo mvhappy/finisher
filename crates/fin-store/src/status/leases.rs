@@ -36,6 +36,10 @@ pub struct LeaseStates {
     /// last seen, or lost (by evidence, the self-fence, an unreachable folder). A branch never
     /// taken, or let go by this server, is not listed.
     pub leases: BTreeMap<String, LeaseState>,
+    /// By branch id: the device each lease held here as a relay is held for (`relayFor`, spec
+    /// 4 §4.9.4). Empty unless a relay is held.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub relays: BTreeMap<String, String>,
     pub beat: BeatState,
 }
 
@@ -140,6 +144,17 @@ impl Store {
         }
     }
 
+    /// The device `branch`'s lease is held here for as a relay, as its record names it
+    /// (`relayFor`, spec 4 §4.9.4: set at the acquisition, `crate::tick::relay`); `None` when
+    /// not held or no relay. In memory.
+    pub fn lease_relay_for(&self, branch: &str) -> Option<String> {
+        let id = self.branch_or_raw(branch);
+        if !self.holds(&id) {
+            return None;
+        }
+        self.export.leases.get(&id)?.relay_for().map(str::to_string)
+    }
+
     /// Every branch lease this server holds or has seen held elsewhere (or lost), `main`
     /// always, and the beat's age and last check ([`LeaseStates`]). In memory: no folder I/O.
     pub fn lease_states(&self) -> LeaseStates {
@@ -157,8 +172,19 @@ impl Store {
             .filter(|b| self.holds(b))
             .find_map(|b| self.lease_of(b)?.scheduler().since_beat())
             .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        let relays = held
+            .iter()
+            .filter(|b| self.holds(b))
+            .filter_map(|b| {
+                Some((
+                    b.clone(),
+                    self.export.leases.get(b)?.relay_for()?.to_string(),
+                ))
+            })
+            .collect();
         LeaseStates {
             leases,
+            relays,
             beat: BeatState {
                 age_server_ms: age,
                 check: self.ctl.check_error.clone(),

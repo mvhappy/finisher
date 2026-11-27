@@ -346,14 +346,23 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
 
 **Files:** `lease/authority.rs` (`Holder::relay_for: Option<String>`, `Holder::relaying`), `lease/record.rs` (the field, Task 1), `branch/authority.rs` (403: the effective appender feeds the holder), `write/refuse.rs`, `status/leases.rs`; tests `tests/relay.rs` (new).
 
-- [ ] **Failing tests:**
+- [x] **Failing tests:**
   - a lease acquired for a branch whose effective appender (`branch/authority.rs` `effective`) is not claimed in this folder's `devices/` carries `relayFor: <that hash>` in its record; one whose appender is claimed carries none;
   - local writes to a relayed branch are `PROJECT_READ_ONLY` reason `REMOTE_OWNER`, `fix` `fin branch new --from <b>` (stage 2's refusal; the relay adds nothing to precedence);
   - a relay lease exports and compacts the branch's imported records like any held lease;
   - a transfer that makes the appender local (through `append_link_for_test`) drops `relayFor` at the next acquisition, not by rewriting the record in place;
   - a lease takeover never writes a transfer (§4.9.4 "Leases are not authority").
-- [ ] **Implement.** A relay lease is acquired only through `Store::acquire_relay_for_test(branch)` (test hooks) until sub-project 12's push imports branches; nothing in stage 3 acquires one in production.
-- [ ] **Done:** `cargo test -p fin-store --test relay`, and the lease regression set (`branch_authority` in it).
+- [x] **Implement.** A relay lease is acquired only through `Store::acquire_relay_for_test(branch)` (test hooks) until sub-project 12's push imports branches; nothing in stage 3 acquires one in production.
+- [x] **Done:** `cargo test -p fin-store --test relay`, and the lease regression set (`branch_authority` in it).
+
+**Built notes (Task 9).**
+- *Point for the owner 2, read strictly:* no production path writes `relayFor`. Only `Store::acquire_relay` (`tick/relay.rs`, behind `Store::acquire_relay_for_test`; `expect(dead_code)` outside test hooks, for sub-project 12's push) derives it, from `Authority::relay_for` (`branch/authority.rs`: the effective appender when it is a device this folder's claims, read whole, do not list; none while a claim set fails to decode (fail closed, no appender known to be another folder's, ours included); `main` untransferred in a pulled folder has the home folder, no device, and is never relayed). Every other acquisition (a write's, an export's, the restart shortcut's re-take, a compaction run's, a takeover's) writes none, also for a `REMOTE_OWNER` branch (a claim set that does not decode turns local branches foreign: their export's lease is no relay). The relay device is passed into the attempt (`Store::lifting`, `acquire_as`): a contender of its own for that attempt only, never put in the map, so a panic or a `let_go_all` mid-pass leaves no relaying contender behind and the branch's ordinary one (and its evidence) is untouched (review round 1). A relay's staleness evidence therefore starts afresh at each attempt (a test hook's limit).
+- *Seam:* `Holder::relay_for` and `Holder::relaying(device)`; `FolderLeaseAuthority` refuses a `relayFor` that is not a device hash (nothing written); `BranchContender::relaying` (`pub(crate)`) puts it in the v4 record it takes (claims, `serverId` and `holder` stay this server's own hash); `HeldLease::relay_for` (default `None`) reads it from the lease held. A held lease is never rewritten for it: a transfer that makes the appender local shows at the next acquisition.
+- *Status:* `Store::lease_relay_for(b)` and `LeaseStates::relays` (branch → device; not serialised when empty, not on the wire: Task 12 publishes it with `leases`).
+- *Write path:* unchanged; `write/refuse.rs` documents that a relayed branch is refused `REMOTE_OWNER` like any foreign one (the held lease passes the lease checks; a refused write keeps the relay it did not acquire).
+- *Export:* a relay exports rows at their own epoch (the fence admits `a.epoch <= e`), as any re-taken lease does; the segment carries its rows' epoch, not the relay's.
+- *Tests:* `tests/relay.rs` (6), the first five shown failing first on their `relayFor` assertion (with the hooks in place but no derivation), the sixth (no relay while the claim set fails to decode, review round 1) failing first on a relay for our own hash; round 1 also added a branch of another device claimed here (no relay) and the taker's record without `relayFor` after a takeover; test hook `release_for_test(b)` lets a lease go with rows unexported (a push's branch, left unleased). `lease::authority_tests` gains a seam test (a relaying holder's record, a raw id refused), written after the implementation.
+- *For sub-project 12:* the restart shortcut re-takes our own relay record of another run as an ordinary lease (no `relayFor`), and a takeover of a relay lease writes none; both should derive it as `acquire_relay` does once relays are acquired in production.
 
 ## Task 10: the lifted single writer (§4.9.7 check 1; D1 decided)
 

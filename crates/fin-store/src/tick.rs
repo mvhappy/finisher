@@ -332,6 +332,7 @@ mod acquire;
 pub mod hooks;
 mod leases;
 mod phased;
+mod relay;
 #[cfg(test)]
 mod tests;
 

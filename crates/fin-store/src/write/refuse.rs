@@ -15,6 +15,10 @@ impl WriteCtx<'_> {
     ///
     /// A branch this Finisher reads only in part (arch D39, `crate::partial`) is refused here,
     /// before anything is applied: `NEWER_FORMAT` `{class: "additive"}`.
+    ///
+    /// A branch held here as a relay (spec 4 §4.9.4 `relayFor`, `crate::tick::relay`) is
+    /// refused `REMOTE_OWNER` as any foreign branch: its lease passes the lease's checks, but a
+    /// lease is no authority, and the relay adds nothing to the order.
     pub(crate) fn guarded(&mut self, info: &BranchInfo) -> Result<(), StoreError> {
         self.refuse_subtree(&info.id)?;
         if !self.dry_run

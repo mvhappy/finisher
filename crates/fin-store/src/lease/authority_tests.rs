@@ -124,6 +124,39 @@ fn a_project_contender_refuses() {
 }
 
 #[test]
+fn a_relaying_holder_names_the_device_in_its_record_and_claims_as_itself() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let auth = authority(&dot, &c);
+    // Not a device hash: refused, nothing written (a raw id never reaches the folder).
+    let mut raw = auth.contender(&main(), &Holder::new(A).relaying(B));
+    assert!(matches!(
+        acquire(raw.as_mut()),
+        Err(LeaseState::Lost { .. })
+    ));
+    assert_eq!(std::fs::read_dir(&dot).unwrap().count(), 0);
+    let device = names::own_id("p", B);
+    let mut a = auth.contender(&main(), &Holder::new(A).relaying(&device));
+    let held = acquire(a.as_mut()).unwrap();
+    assert_eq!(held.relay_for(), Some(device.as_str()));
+    let path = dot
+        .join(names::LEASES_DIR)
+        .join(names::branch_record("main"));
+    let r = super::super::record::decode_branch(&std::fs::read(path).unwrap()).unwrap();
+    let own = names::own_id("p", A);
+    assert_eq!(r.relay_for.as_deref(), Some(device.as_str()));
+    assert_eq!(
+        (r.server_id.as_str(), r.holder.as_str()),
+        (own.as_str(), own.as_str())
+    );
+    // Released, the next ordinary holder's lease names nobody.
+    assert!(held.release());
+    let mut b = contender(&auth, A);
+    let again = acquire(b.as_mut()).unwrap();
+    assert_eq!(again.relay_for(), None);
+}
+
+#[test]
 fn a_takeover_goes_through_the_contender() {
     let (_t, dot) = folder();
     let c = FakeClock::new();
