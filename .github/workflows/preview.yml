@@ -133,11 +133,13 @@ jobs:
         run: |
           cargo install wasm-bindgen-cli --version "=$(node -e 'import("./scripts/build-wasm.mjs").then(m => console.log(m.lockedVersion(".", "wasm-bindgen")))')" --locked --root "$RUNNER_TEMP/fin-tools"
           echo "WASM_BINDGEN=$RUNNER_TEMP/fin-tools/bin/wasm-bindgen" >> "$GITHUB_ENV"
-      - name: Build fin, the fixture writer, fin-node and the preview (wasm and harness page)
+      - name: Build fin, the fixture writer, fin-node (and its test-hooks build) and the preview (wasm and harness page)
+        # The test-hooks fin-node runs the client-path spec's scripted agent (its `presence` step, #321).
         run: |
           cargo build --release -p fin
           cargo build --release -p fin-codecs --features testing --example make_fixture
           pnpm --filter @finisher/fin-node build
+          pnpm --filter @finisher/fin-node build:test
           pnpm --filter @finisher/preview build
       - name: The pinned previous client's commit
         id: pin

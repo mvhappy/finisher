@@ -798,7 +798,7 @@ drawn half of the `presence` step.
 - Decided (design review, 2026-11-23): `Presence.start({rpc, projectId, session})` publishes
   the local `"self"` transient as `state.drag` (throttled to 20 a second, cleared on drop,
   refreshed every 4 s while set), and applies every other sender's `drag.ops` on the same
-  branch as a transient overlay keyed by `connection` (Task 6), removing it on `left`, on an
+  branch as a transient overlay (Task 6; keyed by rank, ruling below), removing it on `left`, on an
   empty state and on expiry. Senders on other branches and `focus` states are exposed as a
   list (`presence.others()`), not drawn by the engine. A sender's ops are data: they are
   applied only inside the core's client-mode apply, bounded by Task 6, and a failure draws
@@ -841,7 +841,7 @@ drawn half of the `presence` step.
   changed are set again, synchronously. After a resubscribe the start times re-anchor (the hub's
   `age` is the latest state's), so drags may restack once: within "deterministic for one
   receiver". `ninth_overlay_not_drawn` counts the local drag as the ninth overlay.
-- [ ] **9.1 Failing tests:** `publishes_self_transient_throttled`, `clears_on_drop`,
+- [x] **9.1 Failing tests:** `publishes_self_transient_throttled`, `clears_on_drop`,
   `foreign_drag_becomes_overlay`, `left_removes_overlay`, `other_branch_listed_not_drawn`,
   `unknown_item_type_skipped`, `playhead_sent_on_seek_not_per_frame`,
   `playing_playhead_extrapolated`, `selection_listed_not_drawn`; harness `presence` step (two pages on one project: a transient
@@ -855,6 +855,13 @@ drawn half of the `presence` step.
   `rtk pnpm gates`. **Commit**
   `feat(preview): presence in the client: drags of others as overlays; agents, playheads and selections listed (#321)`.
   Close #321 citing the merge commit.
+  Done (2026-11-27, branch `arch-321-presence-client`): `session/presence.ts` and
+  `presence-read.ts`, the `presence` step (`harness/client-presence.ts`, `presence-agent.ts`;
+  the server runs the test-hooks fin-node, which the CI preview job now builds). The step's drawn
+  half asserts the drag on the canvas when the player's provider is the compositor; with the
+  server-frames provider (all this tree has until 6F Task 9 lands) it asserts the canvas keeps the
+  committed picture and records an annotation, so #321 stays open until the compositor lands and
+  the half runs.
 
 ---
 

@@ -4,19 +4,21 @@
 //! still until the drop. On the drop the editor clears the overlay and proposes the final ops.
 //!
 //! - **Keys.** [`Session::set_transient`] replaces the overlay of a key (never stacks on it) and
-//!   [`Session::clear_transient`] removes it. The local drag is `"self"`; another sender's drag
-//!   (Task 9) is keyed by that sender, so a drag is described once, as ops, for the dragger and
-//!   for everyone watching.
+//!   [`Session::clear_transient`] removes it. The local drag is `"self"`; other senders' drags
+//!   (Task 9, `@finisher/preview` `Presence`) are keyed `p0`…`p6` by rank, so a drag is
+//!   described once, as ops, for the dragger and for everyone watching.
 //! - **Never state.** An overlay is never queued, never sent and never an event: `pending()`,
 //!   `take_events()`, the committed [`crate::core::session::state_hash`] and
 //!   [`Session::speculative_hash`] (the queue's state) do not see it. Frames, audio and the
 //!   timeline's end ([`Session::drawn`]) do. With no overlay drawn nothing is cloned or computed
 //!   and [`Session::drawn`] *is* the speculative state.
 //! - **Order.** After the queue: other senders' overlays in key order, then `"self"` last, each
-//!   over the result of the one before. Each screen keys its own drag `"self"` and the others by
-//!   sender, so no order of keys is the same on every screen; a fixed place for `"self"` is a
-//!   rule every screen applies alike: everyone's own drag is drawn over the others' (what the
-//!   user drags is what they see under the pointer), the others always in one order beneath it.
+//!   over the result of the one before. `Presence` ranks the others by when each drag began on
+//!   that screen (ties by connection) and keeps one of the [`TRANSIENT_MAX`] for `"self"` (Fable
+//!   ruling, 2026-11-27), so no order of keys is the same on every screen; a fixed place for
+//!   `"self"` is a rule every screen applies alike: everyone's own drag is drawn over the
+//!   others' (what the user drags is what they see under the pointer), the others always in one
+//!   order beneath it.
 //!   Two screens may still compose two interacting drags differently: both are transient, and
 //!   what the server commits on the drops decides.
 //! - **How it applies.** As the queue's txs are applied: normalized

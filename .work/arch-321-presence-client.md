@@ -1,21 +1,21 @@
 # arch-321-presence-client (Task 9 of arch-client-additions, #844, #321)
 
 ## Goal
-Presence in the client (`packages/preview/src/session/presence.ts`): publish the local drag,
-playhead and selection; draw others' drags as transient overlays; list the rest. Harness
-`presence` step in `gate-steps.json` and `specs/client-path.spec.ts`.
+Presence in the client (`packages/preview/src/session/presence.ts`) and the client-path
+harness's `presence` step (`gate-steps.json`, `specs/client-path.spec.ts`).
 
 ## Status
-- Unit half done: `presence.ts`, `presence-read.ts`, `ClientRpc` + ws-client methods, tests green.
+- Unit half and harness step done; specs (arch §6.6/§17, media §12), README, CI updated.
 - Overlay order ruled by a Fable judge (2026-11-27), recorded in the plan.
+- The step's canvas half runs only once the compositor provider (6F Task 9,
+  `fu-6f-t9-canvas`) lands; until then it asserts the server-frames canvas is unchanged.
 
 ## Next step
-- Harness: `client-presence.ts` (page side), second page in the spec, fake agent row (test-hooks
-  fin-node, `FIN_TEST_FAKE_SCRIPTS`), "nothing stored" check; gate-steps.json + spec in one commit.
-- Spec text: media §12, arch §6.6/§17 "Built", `harness/README.md`.
+- Final verification (`pnpm regen`, `node scripts/gates.mjs`), then hand back for review/merge.
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- `pnpm --filter @finisher/preview test`: 287 passed, 5 skipped; tsc (3 configs) clean.
+- preview vitest 287 passed / 5 skipped; tsc x3 clean; harness client-path 3/3 shells (x2);
+  check-client-gates ok; fin-wasm test + clippy ok.
