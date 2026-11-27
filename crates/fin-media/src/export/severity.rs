@@ -38,6 +38,17 @@ pub const REFUSE: &[&str] = &[
     "TEMPLATE_INVALID",
     "FONT_UNPINNED",
     "UNSUPPORTED_PIXEL_FORMAT",
+    // 6D's other layer skips (Task 19, `tests/export_severity_6d.rs` collects them from 6D's
+    // sources): a template or SVG without a passing check of its bytes, or that the check
+    // refused; a picture past a limit (pixels, nodes, bytes, group memory, a caption raster);
+    // a group nested too deep; an image or matte original that does not parse.
+    "TEMPLATE_UNCHECKED",
+    "SVG_INVALID",
+    "SVG_UNSAFE",
+    "MEDIA_LIMIT",
+    "NESTED_CYCLE",
+    "MEDIA_CORRUPT",
+    "UNSUPPORTED_CONTAINER",
     // An audio effect of a kind this engine does not know (a newer model's): the mix would
     // play the item without it.
     "AUDIO_EFFECT_UNAVAILABLE",
