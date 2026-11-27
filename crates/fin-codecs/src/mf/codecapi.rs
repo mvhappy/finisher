@@ -13,8 +13,8 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonQuality,
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
     CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoEncodeQP, CODECAPI_AVEncVideoForceKeyFrame,
-    CODECAPI_AVEncVideoMaxQP, eAVEncCommonRateControlMode_PeakConstrainedVBR,
-    eAVEncCommonRateControlMode_Quality, eAVEncCommonRateControlMode_UnconstrainedVBR,
+    eAVEncCommonRateControlMode_PeakConstrainedVBR, eAVEncCommonRateControlMode_Quality,
+    eAVEncCommonRateControlMode_UnconstrainedVBR,
 };
 
 use super::sys::{CodecApi, Hr};
@@ -123,11 +123,6 @@ pub(crate) fn configure(
                     "bufferSize",
                     api.set_u32(&CODECAPI_AVEncCommonBufferSize, l.peak),
                 )?;
-                // The whole quantiser range, so the rate control can reach the peak on any
-                // content (H.264's top QP is 51).
-                if api.supports(&CODECAPI_AVEncVideoMaxQP) {
-                    set("maxQp", api.set_u32(&CODECAPI_AVEncVideoMaxQP, 51))?;
-                }
             }
         }
         RateControl::Crf(q) => {
