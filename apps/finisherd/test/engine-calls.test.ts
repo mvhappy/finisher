@@ -30,7 +30,7 @@ function fakeOn(n: number, generations: (call: number) => number = () => 0, busy
       reads.push({ after, limit });
       if (busy > 0) {
         busy -= 1;
-        throw finError("ENGINE_BUSY", "a long call has the project");
+        throw finError("ENGINE_BUSY", "a long call has the project", { operation: "rebuild", sinceMs: 0 });
       }
       const ops = Array.from({ length: Math.max(0, Math.min(limit ?? n, n - after)) }, (_, i) => rec(after + i + 1, (after + i + 1) % 3 === 0));
       return JSON.stringify({ generation: { incarnation: "i", n: generations(reads.length) }, ops });

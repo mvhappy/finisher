@@ -48,7 +48,7 @@ const routes: Record<string, Route> = {
   "GET /.well-known/finisher": async () => ({ status: 200, body: { envId: "01envenvenvenvenvenvenvenv", protocol: { min: 2, max: 2 }, spki: "x" } }),
   "POST /pair/redeem": async (_req, body) => ({ status: 200, body: { echo: body } }),
   "POST /auth/token": async () => {
-    throw finError("DPOP_NONCE", "a fresh nonce is needed", {});
+    throw finError("DPOP_NONCE", "a fresh nonce is needed", { reason: "nonce" });
   },
   "POST /auth/ws-ticket": async () => {
     throw new Error("a secret detail of what failed");
