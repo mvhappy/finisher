@@ -526,3 +526,38 @@ fn render_size_from_ladder_not_rect() {
     // At most 8192 a side, as the look's.
     assert_eq!(t.raster_size(1000.0).width, 8192);
 }
+
+#[test]
+fn size_classes_gate_as_the_looks() {
+    use fin_media::jobs::{TemplateChecked, TemplateSizeRefusal};
+    let checked = |side, refused: Option<u32>| TemplateChecked {
+        fingerprint: String::new(),
+        blake3: String::new(),
+        side,
+        refused: refused.map(|side| TemplateSizeRefusal {
+            side,
+            reason: "memory".into(),
+        }),
+    };
+    // The base check (256) covers a raster up to 256 a side; 1024 covers up to 1024.
+    assert!(lottie_frame::size_gate(Size::new(256, 100), &checked(256, None)).is_ok());
+    assert!(lottie_frame::size_gate(Size::new(900, 1000), &checked(1024, None)).is_ok());
+    let e = lottie_frame::size_gate(Size::new(300, 100), &checked(256, None)).unwrap_err();
+    assert_eq!(
+        (e.code.as_ref(), &e.details),
+        (
+            "TEMPLATE_UNCHECKED",
+            &json!({ "reason": "sizeUnchecked", "side": 1024, "retryable": true })
+        )
+    );
+    let e = lottie_frame::size_gate(Size::new(5000, 100), &checked(1024, Some(4096))).unwrap_err();
+    assert_eq!(
+        (e.code.as_ref(), &e.details),
+        (
+            "TEMPLATE_INVALID",
+            &json!({ "reason": "memory", "side": 4096 })
+        )
+    );
+    let e = lottie_frame::size_gate(Size::new(2000, 100), &checked(1024, Some(4096))).unwrap_err();
+    assert_eq!(e.details["side"], 2048);
+}

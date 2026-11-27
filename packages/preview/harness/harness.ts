@@ -6,6 +6,7 @@
 import type { AudioRows } from "./audio-rows.ts";
 import type { ClientPath } from "./client-path.ts";
 import type { DecodeRows } from "./decode-rows.ts";
+import type { LottieRows } from "./lottie-rows.ts";
 import type { PlayerRows } from "./player-rows.ts";
 
 /** WebGPU as far as the smoke rows use it (no `@webgpu/types` dependency). */
@@ -91,6 +92,8 @@ export interface Harness {
   audio: AudioRows;
   /** 6F Task 16's player rows: `player-rows.ts`. */
   player: PlayerRows;
+  /** 6F Task 17's Lottie worker rows: `lottie-rows.ts`. */
+  lottie: LottieRows;
 }
 
 declare global {
@@ -306,5 +309,6 @@ const audio = lazy(() => import("./audio-rows.ts").then((m) => m.audioRows));
 
 const decode = lazy(() => import("./decode-rows.ts").then((m) => m.decodeRows));
 const player = lazy(() => import("./player-rows.ts").then((m) => m.playerRows));
+const lottie = lazy(() => import("./lottie-rows.ts").then((m) => m.lottieRows));
 
-window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player };
+window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player, lottie };

@@ -18,6 +18,7 @@ use fin_core::layout::{Measured, TextLayout, TextMeasurer, TextRequest};
 use fin_core::{CoreError, Fonts, Rational};
 use fin_graphics::lottie::budget::{self, Budget};
 use fin_graphics::lottie::{self, Prepared, SlotImage, SlotValue, TextImage, TextSlot, plan};
+use fin_media::jobs::{SizeCover, TemplateChecked, template_size_class};
 use fin_media::{Size, graphic_time};
 use serde_json::json;
 
@@ -305,4 +306,29 @@ fn text_image(
         at: [o[0] + r.origin[0], o[1] + r.origin[1]],
         scale,
     }))
+}
+
+/// Whether the template's listed verdicts (`media.templateVerdict`'s pass: the largest class with
+/// a kept pass, `side`, and the smallest with a kept refusal) cover a raster of `raster`, as the
+/// look's `lottie_sizes.rs` `size_gate` decides it (#238): a covered class draws; a refused one is
+/// `TEMPLATE_INVALID {reason, side}`; neither is `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side,
+/// retryable: true}` (the client asks the verdict again with that `side`, which starts its check).
+pub fn size_gate(raster: Size, checked: &TemplateChecked) -> Result<(), CoreError> {
+    let class = template_size_class(raster);
+    match checked.covers(class) {
+        SizeCover::Checked => Ok(()),
+        SizeCover::Refused(r) => Err(CoreError::new(
+            "TEMPLATE_INVALID",
+            format!(
+                "the template's check refused rasters of {} px a side",
+                r.side
+            ),
+        )
+        .with_details(json!({ "reason": r.reason, "side": r.side }))),
+        SizeCover::Unchecked => Err(CoreError::new(
+            "TEMPLATE_UNCHECKED",
+            format!("the template is not yet checked at {class} px a side"),
+        )
+        .with_details(json!({ "reason": "sizeUnchecked", "side": class, "retryable": true }))),
+    }
 }

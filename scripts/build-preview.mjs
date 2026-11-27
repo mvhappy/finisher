@@ -2,8 +2,10 @@
 // emits ES modules into packages/preview/dist/ (relative imports only, `.ts` rewritten to `.js`)
 // and the data files next to the code are copied as they are. The wasm half is build-wasm.mjs
 // (dist/wasm/); Task 20 adds the harness page (index.html, harness.js, smoke/) at the root of dist/, which
-// `finisherd --preview-harness` serves at /harness/; Tasks 17 and 21 add the vendored dotlottie-web.
+// `finisherd --preview-harness` serves at /harness/; Task 17 adds the vendored dotlottie-web
+// (dist/vendor/dotlottie-web/: its import-free `index.js`, its software renderer's wasm and its licence).
 import { pnpmSync } from "./run-pnpm.mjs";
+import { createRequire } from "node:module";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -34,8 +36,27 @@ export function buildPreview({ root = repoRoot() } = {}) {
     mkdirSync(dirname(to), { recursive: true });
     cpSync(file, to);
   }
+  vendorDotlottie({ pkg, dist });
   buildHarness({ root, pkg, dist });
   return dist;
+}
+
+/** The dotlottie-web files the Lottie worker loads (6F Task 17), copied as installed (pinned, `third_party/preview-tools.json`). */
+export const DOTLOTTIE_FILES = ["index.js", "dotlottie-player.wasm"];
+
+/**
+ * dotlottie-web beside the compiled code (Decision 30: no bare specifier at run time): its
+ * `dist/index.js` (no imports of its own) and `dotlottie-player.wasm`, and its LICENSE, into
+ * `dist/vendor/dotlottie-web/`. The Lottie worker imports it there by a relative URL and sets the
+ * wasm's URL itself, so the library never falls back to a CDN.
+ */
+export function vendorDotlottie({ pkg, dist }) {
+  const main = createRequire(join(pkg, "package.json")).resolve("@lottiefiles/dotlottie-web");
+  const from = dirname(main);
+  const to = join(dist, "vendor/dotlottie-web");
+  mkdirSync(to, { recursive: true });
+  for (const f of DOTLOTTIE_FILES) cpSync(join(from, f), join(to, f));
+  cpSync(join(from, "../LICENSE"), join(to, "LICENSE"));
 }
 
 /**
