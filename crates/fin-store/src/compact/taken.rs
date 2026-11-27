@@ -50,14 +50,18 @@ fn unused(store: &mut Store, keep: impl Fn(&str) -> bool) -> Vec<String> {
 }
 
 /// A run that cannot run lets go of the leases runs took that nobody used since, and of the
-/// ordering rule's block they armed (`gate`, as at its start), as a refused write does.
+/// ordering rule's block they armed (`gate`, as at its start), as a refused write does; but
+/// only once every lease runs took is gone. One kept (used since, busy) was acquired with no
+/// pass after it: the block stays pending on it until one ran (D2; the gate's flag on it too,
+/// so it is not idle-released meanwhile).
 pub(super) fn let_go(store: &mut Store, gate: Gate) {
     if store.compact.taken.is_empty() {
         return;
     }
+    let all: Vec<String> = store.compact.taken.keys().cloned().collect();
     let go = unused(store, |_| false);
     store.release_taken_by(&go, RUN_OVER, true);
-    if store.ctl.gate() != Gate::Open {
+    if store.ctl.gate() != Gate::Open && !all.iter().any(|b| store.holds(b)) {
         store.ctl.set_gate(gate);
     }
 }

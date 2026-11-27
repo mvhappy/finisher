@@ -13,7 +13,9 @@
 //!   user wrote after a `CATCHING_UP` hold is kept when the run ends (O2);
 //! - round 5: a kept orphan pack is not looked at again with leases once they are released,
 //!   and a parked step is retried with leases once per [`COMPACT_PARKED_RETRY`], so a folder
-//!   whose delete failed still converges.
+//!   whose delete failed still converges;
+//! - round 6: a phase 2 waiting for a missing pack stays parked while a user writes its
+//!   branch; an asked-for run unparks a parked phase 2 and a parked orphan.
 
 mod integration_support;
 
@@ -205,37 +207,46 @@ fn record(e: &Env, branch: &str) -> Vec<u8> {
     fs::read(leases(e).join(names::branch_record(branch))).unwrap()
 }
 
-#[test]
-fn a_waiting_phase_2_on_a_sync_folder_lets_main_and_its_branch_idle_release() {
-    let e = env();
-    let (mut a, side) = synced_side(&e);
-    // The pack has not arrived (as on a sync folder): phase 2 waits, retried every 60 s.
+/// `side`'s pack moved away (as on a sync folder, not arrived yet): where it went, and the
+/// path it comes back to.
+fn pack_away(e: &Env, side: &str) -> (PathBuf, PathBuf) {
     let away = e.root.join("away");
     fs::create_dir_all(&away).unwrap();
-    let dir = e.dir.join(".finisher/segments").join(&side);
+    let dir = e.dir.join(".finisher/segments").join(side);
     let pack = fs::read_dir(&dir)
         .unwrap()
         .flatten()
         .map(|f| f.path())
         .find(|p| fin_store::segment::decode(&fs::read(p).unwrap()).is_ok_and(|s| s.header.pack))
         .unwrap();
-    fs::rename(&pack, away.join(pack.file_name().unwrap())).unwrap();
-    // Twelve minutes (the window is ten on a sync folder), a poll every 10 s.
+    let to = away.join(pack.file_name().unwrap());
+    fs::rename(&pack, &to).unwrap();
+    (to, pack)
+}
+
+/// Phase 2 of `side`'s manifest waits for its missing pack, retried every 60 s, for twelve
+/// minutes (the idle window is ten on a sync folder), a poll every 10 s; then `main` and the
+/// branch are idle-released.
+fn waited_until_released(e: &Env, a: &mut Store, side: &str) {
     let mut waits = 0;
     for _ in 0..72 {
         e.advance(10);
-        waits += poll_with(&e, &mut a, TickOptions::default())
+        waits += poll_with(e, a, TickOptions::default())
             .compact
             .waiting
             .len();
     }
     assert!(waits >= 5, "phase 2 waited: {:?}", a.compaction_status());
-    assert!(released_within(&a, MAIN, 2), "{:?}", a.lease_state());
-    assert!(
-        released_within(&a, &side, 2),
-        "{:?}",
-        a.lease_state_of(&side)
-    );
+    assert!(released_within(a, MAIN, 2), "{:?}", a.lease_state());
+    assert!(released_within(a, side, 2), "{:?}", a.lease_state_of(side));
+}
+
+#[test]
+fn a_waiting_phase_2_on_a_sync_folder_lets_main_and_its_branch_idle_release() {
+    let e = env();
+    let (mut a, side) = synced_side(&e);
+    let (away, pack) = pack_away(&e, &side);
+    waited_until_released(&e, &mut a, &side);
     // Released, the step is not retried on a timer: twelve more minutes with the pack still
     // missing leave both records as they are (B1, round 4).
     let record = |b: &str| record(&e, b);
@@ -251,8 +262,11 @@ fn a_waiting_phase_2_on_a_sync_folder_lets_main_and_its_branch_idle_release() {
         assert!(record(&side) == side_rec, "{side}'s record changed");
     }
     assert_eq!(retried, 0, "{:?}", a.compaction_status());
+    // Round 6 (optional 4): an asked-for run (`fin project compact`) unparks it.
+    let r = a.compact(true).unwrap();
+    assert_eq!(r.waiting.len(), 1, "an asked-for run left it parked: {r:?}");
     // The pack arrives: phase 2 runs again and finishes.
-    fs::rename(away.join(pack.file_name().unwrap()), &pack).unwrap();
+    fs::rename(&away, &pack).unwrap();
     let mut finished = false;
     for _ in 0..12 {
         e.advance(10);
@@ -267,6 +281,41 @@ fn a_waiting_phase_2_on_a_sync_folder_lets_main_and_its_branch_idle_release() {
     }
     assert!(finished, "{:?}", a.compaction_status());
     assert_eq!(manifests(&e), 0);
+}
+
+// Round 6 (optional 3): a phase 2 waiting for a missing pack waits for that file alone; a
+// user writing its branch (holding it, not `main`) does not unpark it at every commit.
+
+#[test]
+fn a_phase_2_waiting_for_its_pack_stays_parked_while_a_user_writes_its_branch() {
+    let e = env();
+    let (mut a, side) = synced_side(&e);
+    let (away, pack) = pack_away(&e, &side);
+    waited_until_released(&e, &mut a, &side);
+    let main_rec = record(&e, MAIN);
+    for i in 0..6 {
+        let ops = vec![asset(&format!("/m/u{i}.mov"))];
+        try_on(&e, &mut a, &format!("u{i}"), &side, ops).unwrap();
+        for _ in 0..3 {
+            e.advance(10);
+            let r = poll_with(&e, &mut a, TickOptions::default());
+            assert!(r.compact.waiting.is_empty(), "retried: {:?}", r.compact);
+        }
+        assert!(record(&e, MAIN) == main_rec, "main's record changed");
+    }
+    assert!(held(&a, &side).is_some());
+    // The pack arrives: phase 2 runs again (it may still wait for the new segments' grace).
+    fs::rename(&away, &pack).unwrap();
+    let mut ran = false;
+    for _ in 0..12 {
+        e.advance(10);
+        let r = poll_with(&e, &mut a, TickOptions::default());
+        if !r.compact.finished.is_empty() || !r.compact.waiting.is_empty() {
+            ran = true;
+            break;
+        }
+    }
+    assert!(ran, "{:?}", a.compaction_status());
 }
 
 // O-a: a foreign branch a run took is released at the run's end.
@@ -486,7 +535,12 @@ fn set_mode(dir: &std::path::Path, mode: u32) {
 
 /// The steps of `r` that waited because a delete failed.
 fn failed_deletes(r: &fin_store::TickReport) -> usize {
-    let w = &r.compact.waiting;
+    failed_deletes_in(&r.compact)
+}
+
+/// The steps of a run's report `r` that waited because a delete failed.
+fn failed_deletes_in(r: &fin_store::CompactReport) -> usize {
+    let w = &r.waiting;
     w.iter()
         .filter(|(_, why)| why.contains("cannot delete"))
         .count()
@@ -495,32 +549,36 @@ fn failed_deletes(r: &fin_store::TickReport) -> usize {
 // Round 5 (1): a kept orphan pack is looked at again every 60 s, taking leases; once they
 // are released it is parked as a waiting phase 2 is.
 
+/// A kept orphan pack of `side` (no manifest names it; its delete fails: `side`'s segments
+/// read-only while the guard lives), looked at with leases until they idle-release, then
+/// parked: twelve more minutes leave both records. `(a, side, guard, packs of side)`.
 #[cfg(unix)]
-#[test]
-fn a_kept_orphan_pack_lets_main_and_its_branch_idle_release_and_stay_released() {
-    let e = env();
-    let (mut a, side) = synced_side(&e);
+fn parked_orphan(e: &Env) -> (Store, String, ReadOnlyDir, impl Fn() -> usize) {
+    let (mut a, side) = synced_side(e);
     // As a crash between the packs and the manifest leaves it: no manifest names the pack.
     for f in fs::read_dir(e.dir.join(".finisher/compaction")).unwrap() {
         fs::remove_file(f.unwrap().path()).unwrap();
     }
     let dir = e.dir.join(".finisher/segments").join(&side);
-    let packs = || {
-        let files = fs::read_dir(&dir).unwrap().flatten();
-        files
-            .filter(|f| {
-                fin_store::segment::decode(&fs::read(f.path()).unwrap())
-                    .is_ok_and(|s| s.header.pack)
-            })
-            .count()
+    let packs = {
+        let dir = dir.clone();
+        move || {
+            let files = fs::read_dir(&dir).unwrap().flatten();
+            files
+                .filter(|f| {
+                    fin_store::segment::decode(&fs::read(f.path()).unwrap())
+                        .is_ok_and(|s| s.header.pack)
+                })
+                .count()
+        }
     };
     assert_eq!(packs(), 1);
     // Its delete fails: the orphan is kept, and looked at again later.
-    let ro = ReadOnlyDir::new(dir.clone());
+    let ro = ReadOnlyDir::new(dir);
     let mut looks = 0;
     for _ in 0..72 {
         e.advance(10);
-        looks += failed_deletes(&poll_with(&e, &mut a, TickOptions::default()));
+        looks += failed_deletes(&poll_with(e, &mut a, TickOptions::default()));
     }
     assert!(
         looks >= 5,
@@ -534,15 +592,23 @@ fn a_kept_orphan_pack_lets_main_and_its_branch_idle_release_and_stay_released() 
         a.lease_state_of(&side)
     );
     // Released, it is not looked at with leases: twelve more minutes leave both records.
-    let (main_rec, side_rec) = (record(&e, MAIN), record(&e, &side));
+    let (main_rec, side_rec) = (record(e, MAIN), record(e, &side));
     let mut again = 0;
     for _ in 0..72 {
         e.advance(10);
-        again += failed_deletes(&poll_with(&e, &mut a, TickOptions::default()));
-        assert!(record(&e, MAIN) == main_rec, "main's record changed");
-        assert!(record(&e, &side) == side_rec, "{side}'s record changed");
+        again += failed_deletes(&poll_with(e, &mut a, TickOptions::default()));
+        assert!(record(e, MAIN) == main_rec, "main's record changed");
+        assert!(record(e, &side) == side_rec, "{side}'s record changed");
     }
     assert_eq!(again, 0, "{:?}", a.compaction_status());
+    (a, side, ro, packs)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kept_orphan_pack_lets_main_and_its_branch_idle_release_and_stay_released() {
+    let e = env();
+    let (mut a, _side, ro, packs) = parked_orphan(&e);
     // The folder writable again, the long fallback looks once more and deletes it.
     drop(ro);
     let mut deleted = 0;
@@ -557,6 +623,22 @@ fn a_kept_orphan_pack_lets_main_and_its_branch_idle_release_and_stay_released() 
     }
     assert_eq!(deleted, 1, "{:?}", a.compaction_status());
     assert_eq!(packs(), 0);
+}
+
+// Round 6 (optional 4): an asked-for run (`fin project compact`) looks at a parked orphan.
+
+#[cfg(unix)]
+#[test]
+fn an_asked_for_run_unparks_a_parked_orphan() {
+    let e = env();
+    let (mut a, _side, _ro, packs) = parked_orphan(&e);
+    let r = a.compact(true).unwrap();
+    assert_eq!(
+        failed_deletes_in(&r),
+        1,
+        "an asked-for run left it parked: {r:?}"
+    );
+    assert_eq!(packs(), 1);
 }
 
 // Round 5 (2): a step parked after a plain I/O failure on an idle server is retried with

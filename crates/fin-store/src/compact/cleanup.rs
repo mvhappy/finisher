@@ -46,7 +46,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use super::manifest::{self, Manifest};
-use super::park::{self, Park};
+use super::park::{self, Listing, Park, Waits};
 use super::planned::{Planned, Point};
 use super::state::{self, State};
 use super::view::{self, Scanned, View};
@@ -71,6 +71,13 @@ pub(crate) struct Orphan {
     listing: u64,
     /// Kept, it waits for its branch to change (`super::park`).
     parked: Option<Park>,
+}
+
+impl Orphan {
+    /// Its listing as its park watches it.
+    fn watched(&self) -> Option<Listing> {
+        Some(Listing::of(self.listing))
+    }
 }
 
 /// Notes the orphan packs among the last import's segments, after the manifests are noted
@@ -128,7 +135,7 @@ pub(super) fn orphan_branches(store: &Store, now: Instant) -> Vec<String> {
         .values()
         .filter(|o| now.saturating_duration_since(o.since) >= grace)
         .filter(|o| o.retry_at.is_none_or(|t| now >= t))
-        .filter(|o| !park::parked(store, o.parked.as_ref(), &o.branch, Some(o.listing), now))
+        .filter(|o| !park::parked(store, o.parked.as_ref(), &o.branch, o.watched(), now))
         .filter(|o| super::phased::takeable(store, &o.branch))
         .map(|o| o.branch.clone())
         .collect();
@@ -381,18 +388,20 @@ fn record_originals(store: &Store, branch: &str, d: &Doomed) -> Result<bool, Sto
     Ok(ends > 0)
 }
 
-/// Parks the orphans of `branch` that a run kept at `now` (`fresh`: nothing changed since the
-/// run started, `super::park::park`), against the listing the run started with.
+/// Parks the orphans of `branch` that a run looked at and kept at `now` (past their grace;
+/// `fresh`: nothing changed since the run started, `super::park::park`), against the listing
+/// the run started with. One still in its grace was not looked at: it stays unparked.
 pub(super) fn park_orphans(store: &mut Store, branch: &str, fresh: bool, now: Instant) {
+    let grace = state::grace_of(store, None);
     let parks: Vec<(String, Option<Park>)> = store
         .compact
         .orphans
         .iter()
-        .filter(|(_, o)| o.branch == branch)
+        .filter(|(_, o)| o.branch == branch && now.saturating_duration_since(o.since) >= grace)
         .map(|(h, o)| {
             (
                 h.clone(),
-                park::park(store, branch, Some(o.listing), fresh, now),
+                park::park(store, branch, o.watched(), Waits::Anything, fresh, now),
             )
         })
         .collect();
@@ -557,3 +566,7 @@ pub(super) fn removed(
     }
     Ok(false)
 }
+
+#[cfg(test)]
+#[path = "park_tests.rs"]
+mod park_tests;

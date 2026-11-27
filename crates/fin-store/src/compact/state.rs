@@ -97,7 +97,7 @@ pub(super) struct Seen {
     /// When this server, holding the lease, first listed it.
     pub(super) listed_at: Instant,
     /// Its branch's listing as the last run read it, once its grace is over (`super::park`).
-    pub(super) listing: Option<u64>,
+    pub(super) listing: Option<super::park::Listing>,
     /// Its phase 2 waits for something to change (`super::park`).
     pub(super) parked: Option<super::park::Park>,
 }
@@ -403,7 +403,7 @@ pub(super) fn observe(
         if let Some(m) = s.manifest.as_ref().filter(|_| s.observed.is_some())
             && let Some(present) = read.present.get(&m.branch)
         {
-            s.listing = Some(super::park::listing(present));
+            s.listing = Some(super::park::listing(m, present));
         }
         let s = &store.compact.seen[name];
         let Some(m) = s.manifest.as_ref().filter(|_| s.observed.is_none()) else {

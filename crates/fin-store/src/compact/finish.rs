@@ -18,6 +18,10 @@ use crate::snapfile::Snapshot;
 use crate::storage_kind::StorageKind;
 use crate::{Store, StoreAccess, StoreError};
 
+/// How a wait for a file the manifest names (a pack, its snapshot) ends: it waits for that file
+/// alone (`super::park::Waits::Files`).
+pub(super) const NOT_IN_FOLDER: &str = "is not in the folder";
+
 /// What checking a manifest against the folder decided.
 enum Checked {
     /// Delete these files (the replaced segments still present), in order.
@@ -222,7 +226,7 @@ fn check(
             )));
         }
         let Some(s) = v.by_name.get(p) else {
-            return Ok(Checked::Wait(format!("pack {p} is not in the folder")));
+            return Ok(Checked::Wait(format!("pack {p} {NOT_IN_FOLDER}")));
         };
         if !s.header().pack {
             return Ok(Checked::Abandon(format!("{p} is not a pack")));
@@ -253,9 +257,7 @@ fn check(
     }
     if let Some(snap) = &m.snapshot {
         let Some(s) = v.snaps.iter().find(|s| s.name.to_string() == *snap) else {
-            return Ok(Checked::Wait(format!(
-                "snapshot {snap} is not in the folder"
-            )));
+            return Ok(Checked::Wait(format!("snapshot {snap} {NOT_IN_FOLDER}")));
         };
         if s.header.project_id != store.project_id
             || v.chain.get(&s.header.seq) != Some(&s.header.tx_hash)

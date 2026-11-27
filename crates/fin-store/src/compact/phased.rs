@@ -531,11 +531,17 @@ fn phase2_done(
         }
         Step::Wait(why) => {
             if let Some(mut s) = store.compact.seen.remove(&name) {
+                // A file its manifest names not in the folder: it waits for that alone.
+                let waits = if why.ends_with(super::finish::NOT_IN_FOLDER) {
+                    super::park::Waits::Files
+                } else {
+                    super::park::Waits::Anything
+                };
                 s.state = State::Waiting(why.clone());
                 s.retry_at = Some(now + RETRY);
                 let branch = s.manifest.as_ref().map(|m| m.branch.clone());
                 let branch = branch.unwrap_or_default();
-                s.parked = super::park::park(store, &branch, s.listing, fresh, now);
+                s.parked = super::park::park(store, &branch, s.listing, waits, fresh, now);
                 store.compact.seen.insert(name, s);
             }
             report.waiting.push((label, why));
