@@ -15,9 +15,9 @@
 // - Items whose file is not what the catalog says cost no attempt; their directories are
 //   listed again (`rescan`). A prioritized stage whose dependency failed for good is dropped,
 //   whether that failure came before the prioritize or after it.
-// - `inputsGone(fp)` naming dependencies (their output gone, their rows `done`) sets those rows
-//   `stale` (once an hour per file and stage) and passes over the file, so one file never holds
-//   up the stage (8C Task 18).
+// - `inputsGone(fp)`: the file's dependency is made again and the file passed over
+//   (`gone-inputs.ts`). A prioritized one stays wanted: its dependency is prioritized, and it
+//   runs at `normal` once that is done.
 // - `isDone(fp)` marks a row `done` without a job; `appliesTo` false marks it `skipped`.
 // - Completion comes from `JobEngine.onDone` (`stage-outcome.ts`); at attach the catalog's
 //   `queued`/`running` rows are reconciled with `engine.get(jobId)`.
@@ -32,6 +32,7 @@ import type { StageFile, StageSpec, StageState } from "./api.ts";
 import type { Catalogs } from "./catalog/client.ts";
 import type { StagePendingFile } from "./catalog/core/stage-rows.ts";
 import type { FileEvents } from "./events.ts";
+import { GoneInputs } from "./gone-inputs.ts";
 import { type JobClaim, InFlight } from "./inflight.ts";
 import { PROBE_BATCH, probeExtensions } from "./kind-params.ts";
 import type { LibraryPoolBook } from "./pools.ts";
@@ -79,14 +80,14 @@ export class StagePump {
   /** `stage\0fp` the caller prioritized, waiting for a dependency. */
   readonly #wanted = new Map<string, { fp: string; stage: string }>();
   readonly #turns = new Map<string, { again: boolean }>();
-  /** `stage\0fp` whose inputs were found gone, and when their rows were last set `stale`. */
-  readonly #gone = new Map<string, number>();
+  readonly #gone: GoneInputs;
   #sweep: (() => void) | undefined;
   #reservations = 0;
   #closed = false;
 
   constructor(deps: PumpDeps) {
     this.#d = deps;
+    this.#gone = new GoneInputs(deps.stages);
   }
 
   /** Armed once a stage is registered: the built-in probe stage needs no retry hour. */
@@ -172,7 +173,8 @@ export class StagePump {
     }
   }
 
-  async #pumpStage(id: string, spec: StageSpec, only?: ReadonlyArray<string>, priority?: Priority): Promise<boolean> {
+  /** `out.gone`: the dependencies `inputsGone` named for a prioritized file (`only`). */
+  async #pumpStage(id: string, spec: StageSpec, only?: ReadonlyArray<string>, priority?: Priority, out?: { gone: string[] }): Promise<boolean> {
     const deps = this.#d.stages.dependencies(spec);
     if (deps === undefined) return false;
     const max = spec.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT;
@@ -181,10 +183,11 @@ export class StagePump {
       const row = this.#usable(id);
       if (row === undefined || (only === undefined && this.inflight.count(id, spec.name) >= max)) return submitted;
       const now = this.#d.clock();
+      const skip = only === undefined ? this.#gone.passedOver(spec.name, now) : [];
       const { files } = await exec(
         this.#d.catalogs.indexer.pendingStage(id, {
           stage: spec.name, version: spec.version, maxAttempts: MAX_ATTEMPTS, limit: Math.min(1000, spec.batch * 4), dependsOn: deps,
-          hydrate: row.hydrate, ...(only === undefined ? { retryBefore: now - RETRY_AFTER_MS } : { fps: only }),
+          hydrate: row.hydrate, ...(only === undefined ? { retryBefore: now - RETRY_AFTER_MS } : { fps: only }), ...(skip.length === 0 ? {} : { notFps: skip }),
         }),
       );
       if (files.length === 0) return submitted;
@@ -208,7 +211,12 @@ export class StagePump {
           rows.push({ fp: f.fp, stage: spec.name, version: spec.version, state: "skipped", code: "NOT_APPLICABLE", at: now });
           continue;
         }
-        if (await this.#inputsGone(spec, file, rows, now)) continue;
+        const { gone, stale } = await this.#gone.check(spec, file, now, only !== undefined);
+        if (gone.length > 0) {
+          rows.push(...stale);
+          out?.gone.push(...gone);
+          continue;
+        }
         if (spec.isDone !== undefined && (await Effect.runPromise(spec.isDone(f.fp, file).pipe(Effect.orElseSucceed(() => false))))) {
           rows.push({ fp: f.fp, stage: spec.name, version: spec.version, state: "done", code: "CACHED", at: now });
           done.push(file);
@@ -240,24 +248,6 @@ export class StagePump {
       if (only !== undefined || take.length === 0 && rows.length === 0) return submitted;
     }
     return submitted;
-  }
-
-  /** `spec.inputsGone` of `file` (module docs): whether to pass over it; its dependencies' `stale` rows go into `rows`. */
-  async #inputsGone(spec: StageSpec, file: StageFile, rows: TurnRow[], now: number): Promise<boolean> {
-    if (spec.inputsGone === undefined) return false;
-    const named = await Effect.runPromise(spec.inputsGone(file.fp, file).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => [])));
-    const gone = named.filter((d) => (spec.dependsOn ?? []).includes(d) && this.#d.stages.get(d) !== undefined);
-    const key = wantKey(file.fp, spec.name);
-    if (gone.length === 0) {
-      this.#gone.delete(key);
-      return false;
-    }
-    const at = this.#gone.get(key);
-    if (at === undefined || now - at >= RETRY_AFTER_MS) {
-      this.#gone.set(key, now);
-      for (const d of gone) rows.push({ fp: file.fp, stage: d, version: this.#d.stages.get(d)!.version, state: "stale", code: "INPUT_GONE", at: now });
-    }
-    return true;
   }
 
   #applies(spec: StageSpec, file: StageFile): boolean {
@@ -439,6 +429,11 @@ export class StagePump {
     this.inflight.forget(id);
   }
 
+  /** The registered stages `list` names without their dependencies (`StageRegistry.missingDependencies`). */
+  missingDependencies(list: ReadonlyArray<string>) {
+    return this.#d.stages.missingDependencies(list);
+  }
+
   /** Registers a stage and pumps it in every attached library. */
   register(spec: StageSpec): void {
     this.#d.stages.register(spec);
@@ -455,7 +450,7 @@ export class StagePump {
   async unregister(name: string): Promise<void> {
     if (!this.#d.stages.unregister(name)) return;
     for (const [key, w] of this.#wanted) if (w.stage === name) this.#wanted.delete(key);
-    for (const key of this.#gone.keys()) if (key.startsWith(`${name}\u0000`)) this.#gone.delete(key);
+    this.#gone.forget(name);
     for (const row of this.#d.registry.list()) {
       for (const c of this.inflight.jobsOf(row.id)) {
         if (c.stage !== name || c.reserved) continue;
@@ -531,10 +526,17 @@ export class StagePump {
     }
     // Still wanted until the submit holds it: a background pump turn between the two (the
     // dependency's end kicks one) would otherwise take it into a background batch.
+    const out = { gone: [] as string[] };
     try {
-      await this.#pumpStage(id, spec, [fp], "normal");
+      await this.#pumpStage(id, spec, [fp], "normal", out);
     } finally {
-      unwanted(true);
+      if (out.gone.length === 0) unwanted(true);
+    }
+    if (out.gone.length > 0) {
+      // A dependency's output was gone (its row is `stale` now): wanted until it is made again,
+      // at `normal` too; its end submits this one (`#dependentsReady`).
+      this.#wanted.set(key, { fp, stage });
+      for (const dep of new Set(out.gone)) await this.#prioritize(fp, dep, path).catch(() => unwanted(false));
     }
     return true;
   }

@@ -21,6 +21,18 @@ export const MAX_ATTEMPTS = 3;
 
 const invalid = (why: string): Error => new Error(`registerStage: ${why}`);
 
+/** A stage a `stages` list names and the dependencies it leaves out (`library.set`'s `INVALID_REQUEST`). */
+export interface MissingDependency {
+  readonly stage: string;
+  readonly needs: ReadonlyArray<string>;
+}
+
+/** `library.set`'s `INVALID_REQUEST` details for a `stages` list that leaves out dependencies. */
+export type StagesMissingDependencies = {
+  readonly field: "stages";
+  readonly missing: ReadonlyArray<MissingDependency>;
+};
+
 /** Every registered stage, by name. */
 export class StageRegistry {
   readonly #specs = new Map<string, StageSpec>();
@@ -69,6 +81,21 @@ export class StageRegistry {
   /** The stages `lib` runs (`runsStage`). */
   forLibrary(lib: Pick<LibraryRow, "stages">): StageSpec[] {
     return this.list().filter((s) => runsStage(lib, s));
+  }
+
+  /**
+   * The registered stages `list` names whose dependencies it leaves out (8C Task 18: a library
+   * that names stages runs only those, so a dependency left out is never made). Stages not
+   * registered now are not checked.
+   */
+  missingDependencies(list: ReadonlyArray<string>): MissingDependency[] {
+    const named = new Set(list);
+    const out: MissingDependency[] = [];
+    for (const name of list) {
+      const needs = (this.#specs.get(name)?.dependsOn ?? []).filter((d) => !named.has(d));
+      if (needs.length > 0) out.push({ stage: name, needs });
+    }
+    return out;
   }
 
   /** `spec`'s dependencies with their versions; `undefined` when one is not registered (nothing is pending until it is). */
