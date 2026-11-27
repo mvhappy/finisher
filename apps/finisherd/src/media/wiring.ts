@@ -88,7 +88,7 @@ import { RenderHooks } from "./render-hooks.ts";
 import { type MatteStagings, matteStagings } from "./matte-staging.ts";
 import { type MatteSweep, makeMatteSweep } from "./matte-sweep.ts";
 import { UnconfinedSessions, VettedOriginals } from "./vetted.ts";
-import { AutoRefresh } from "./refresh.ts";
+import { AutoRefresh, changedOfJob } from "./refresh.ts";
 import type { RefreshPolicy } from "./refresh-wiring.ts";
 import { libraryCanonicalRoot } from "@finisher/fin-node";
 import type { VolumeIdentity } from "@finisher/core-types";
@@ -363,6 +363,9 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       let frames: FramesService | undefined;
       engine.onDone((job) => {
         hashFill?.jobDone(job);
+        // 6E Task 27: a media job that met a changed original asks for its refresh.
+        const changed = changedOfJob(job);
+        if (changed !== undefined) void autoRefresh?.consider(changed.projectId, changed.branch, changed.assets).catch(() => undefined);
         if (job.kind === MEDIA_FRAMES) frames?.jobEnded(job);
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN || job.kind === MEDIA_PREVIEW_FRAMES) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_PREVIEW_FRAMES) templateJobs.ended(job.id);

@@ -9,10 +9,10 @@ Refresh a vetted original that changed on disk by itself (plan 6E Task 27), via 
 - Wiring done: media/wiring.ts bindRefresh + open sweep, handler-ctx.ts binds the policy, media/rpc.ts passes refresh to media.render.
 
 ## Next step
-Review on claudeAgent_claude_oleh; fix; merge integration; targeted tests + gates on the merge; land.
+Re-check of review fixes (B1, B2, G1, S2) on claudeAgent_claude_oleh; merge integration; targeted tests + gates on the merge; land.
 
 ## Blockers/questions
 None.
 
 ## Last verification
-tsc clean; vitest refresh, refresh-op, render-preflight, vetted: 93/93.
+tsc clean; vitest media-refresh 27/27.

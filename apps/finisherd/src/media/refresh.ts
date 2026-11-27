@@ -20,9 +20,16 @@
 //
 // What asks: the export preflight (render facts with an original whose fingerprint is not the
 // model's, `preflight.ts`, never inline: the refresh runs in the background and the next render
-// sees the new rev), and a background sweep of the project's vetted rows when it opens (`sweep`,
-// on `main`; one file at a time under the originals' limiter). Other branches are considered when
-// they are next used. Runs of one project are serialised.
+// sees the new rev), a media job that failed `ASSET_CHANGED` (`changedOfJob`, on its branch), and
+// a background sweep of the project's vetted rows when it opens (`sweep`, on `main`, the branch
+// every project has; one file at a time under the originals' limiter). Other branches are
+// considered when they are next used. Runs of one project are serialised.
+//
+// The probe reads the vetted row's canonical path, not the path the location spells (a link on
+// the way could be swapped between the checks and the probe), and the file must still be the one
+// checked (device and inode) once it has been read. The row is one per asset (Task 25): once one
+// branch refreshes it, another branch still on the old fingerprint has no vetted row for it and
+// needs a person (Task 28).
 import { open } from "node:fs/promises";
 import path from "node:path";
 import type { FinError, Probe } from "@finisher/contracts";
@@ -34,7 +41,7 @@ import { fingerprintMatches } from "./asset-url.ts";
 import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { type AssetRecord, type RefreshDeps, type RefreshHeld, refreshOp } from "./refresh-op.ts";
 import { assetFile } from "./roots.ts";
-import { fileIdOf, type UnconfinedSessions, type VettedOriginals, type VettedRow } from "./vetted.ts";
+import { type FileId, fileIdOf, type UnconfinedSessions, type VettedOriginals, type VettedRow } from "./vetted.ts";
 
 /** The author of an automatic refresh. */
 export const REFRESH_AUTHOR = "system:refresh";
@@ -95,6 +102,22 @@ export function formatHeld(record: AssetRecord, probed: Probe): RefreshHeld[] {
 }
 
 const sep = { platform: process.platform, path };
+
+/** What conditions 1–3 found: the row and the vetted file's identity, or why not. */
+type Trust = { readonly held: ReadonlyArray<RefreshHeld> } | { readonly row: VettedRow; readonly ident: FileId };
+
+/**
+ * A media job that failed because an original's file is not the model's (`ASSET_CHANGED`, from
+ * fin-node's `locate` or a job's own check): the project, branch and assets to consider.
+ */
+export function changedOfJob(job: { readonly kind: string; readonly params: unknown; readonly error?: { readonly code: string; readonly details?: unknown } | undefined }): { projectId: string; branch: string; assets: string[] } | undefined {
+  if (!job.kind.startsWith("media.") || job.error?.code !== "ASSET_CHANGED") return undefined;
+  const p = (job.params ?? {}) as { projectId?: unknown; branch?: unknown };
+  if (typeof p.projectId !== "string") return undefined;
+  const d = (job.error.details ?? {}) as { asset?: unknown; assets?: ReadonlyArray<{ asset?: unknown }> };
+  const assets = [...new Set([d.asset, ...(Array.isArray(d.assets) ? d.assets.map((a) => a.asset) : [])].filter((a): a is string => typeof a === "string"))];
+  return assets.length === 0 ? undefined : { projectId: p.projectId, branch: typeof p.branch === "string" ? p.branch : OPEN_BRANCH, assets };
+}
 
 export class AutoRefresh {
   readonly #deps: AutoRefreshDeps;
@@ -161,7 +184,7 @@ export class AutoRefresh {
           out[asset] = "no";
           continue;
         }
-        const reasons = branchHeld.length > 0 ? branchHeld : yield* Effect.promise(() => self.#trustHeld(projectId, asset, record).catch(() => [held("unreadable")]));
+        const reasons = branchHeld.length > 0 ? branchHeld : yield* Effect.promise(() => self.#trust(projectId, asset, record).then((t) => ("held" in t ? t.held : []), () => [held("unreadable")]));
         out[asset] = reasons.length === 0 ? "auto" : "confirm";
       }
       return out;
@@ -213,22 +236,26 @@ export class AutoRefresh {
       return { asset, listed: reasons };
     };
     if (branchHeld.length > 0) return list(branchHeld);
-    let trust: RefreshHeld[];
+    let trust: Trust;
     try {
-      trust = await this.#trustHeld(projectId, asset, record);
+      trust = await this.#trust(projectId, asset, record);
     } catch (e) {
       return list([held("unreadable", { code: toFinError(e).code })]);
     }
-    if (trust.length > 0) return list(trust);
-    const row = this.#deps.vetted.get(projectId, asset) as VettedRow;
-    let probedPath: string | undefined;
-    const accept = (probed: Probe, rec: AssetRecord, at: string): RefreshHeld[] => {
-      probedPath = at;
+    if ("held" in trust) return list(trust.held);
+    const { row, ident } = trust;
+    // The vetted path itself is probed (canonical: no link on it to swap, and none of its folders
+    // an agent writes, condition 2), and must still be the file checked (device and inode) once
+    // the probe has read it (review B1).
+    const accept = async (probed: Probe, rec: AssetRecord): Promise<RefreshHeld[]> => {
+      const now = await canonicalPath(row.path).catch(() => undefined);
+      const id = now === row.path ? await fileIdOf(row.path) : undefined;
+      if (id === undefined || id.dev !== ident.dev || id.ino !== ident.ino) return [held("linkChanged", { during: "probe" })];
       const h = formatHeld(rec, probed);
       if (row.declined.includes(probed.fingerprint)) h.push(held("declined", { fingerprint: probed.fingerprint }));
       return h;
     };
-    const ran = await Effect.runPromise(Effect.result(refreshOp(this.#deps, { projectId, branch, asset, fingerprint, author: REFRESH_AUTHOR, accept })));
+    const ran = await Effect.runPromise(Effect.result(refreshOp(this.#deps, { projectId, branch, asset, fingerprint, author: REFRESH_AUTHOR, path: row.path, accept })));
     if (ran._tag === "Failure") {
       const e = ran.failure;
       const d = (e.details ?? {}) as { reason?: unknown };
@@ -241,9 +268,8 @@ export class AutoRefresh {
     if ("refused" in o) return list([held("refused", { code: o.refused.code, ...((o.refused.details ?? {}) as Record<string, unknown>) })]);
     this.#forget(projectId, branch, asset);
     if ("unchanged" in o) return { asset, unchanged: true };
-    // The row moves to the new file (`how: refresh`); its identity read now, the path the row's.
-    const fileId = (probedPath === undefined ? undefined : await fileIdOf(probedPath).catch(() => undefined)) ?? row.fileId;
-    this.#deps.vetted.refreshed(projectId, asset, { path: row.path, fileId, fingerprint: o.fingerprint, by: "system" });
+    // The row moves to the new file (`how: refresh`): its path, and the identity the probe read.
+    this.#deps.vetted.refreshed(projectId, asset, { path: row.path, fileId: ident, fingerprint: o.fingerprint, by: "system" });
     return { asset, refreshed: { txId: o.txId, fingerprint: o.fingerprint, rev: o.rev } };
   }
 
@@ -257,24 +283,31 @@ export class AutoRefresh {
     });
   }
 
-  /** Conditions 1–3 (module docs). Throws when the file's place cannot be read now (a stalled volume). */
-  async #trustHeld(projectId: string, asset: string, record: AssetRecord): Promise<RefreshHeld[]> {
+  /**
+   * Conditions 1–3 (module docs): the row, and the vetted file's identity now; or why not. Both the
+   * path as the location spells it and the canonical one are held against the write places (a
+   * link inside a workspace may lead outside it). Throws when the file's place cannot be read now
+   * (a stalled volume).
+   */
+  async #trust(projectId: string, asset: string, record: AssetRecord): Promise<Trust> {
     const deps = this.#deps;
     const row = deps.vetted.get(projectId, asset);
-    if (row === undefined || row.fingerprint !== record.fingerprint) return [held("noVettedRow")];
+    if (row === undefined || row.fingerprint !== record.fingerprint) return { held: [held("noVettedRow")] };
     const file = await Effect.runPromise(Effect.result(assetFile(deps.registry, projectId, asset, record)));
-    if (file._tag === "Failure") return [held("linkChanged")];
-    const real = await canonicalPath(file.success).catch((e: unknown) => {
+    if (file._tag === "Failure") return { held: [held("linkChanged")] };
+    const written = path.resolve(file.success);
+    const real = await canonicalPath(written).catch((e: unknown) => {
       if (isBusy(e)) throw e;
       return undefined;
     });
-    const id = real === undefined ? undefined : await fileIdOf(real);
-    if (real !== row.path || id === undefined || id.dev !== row.fileId.dev) return [held("linkChanged")];
+    const ident = real === undefined ? undefined : await fileIdOf(real);
+    if (real !== row.path || ident === undefined || ident.dev !== row.fileId.dev) return { held: [held("linkChanged")] };
     const out: RefreshHeld[] = [];
-    if ((await deps.writeRoots()).some((r) => under(row.path, r, sep))) out.push(held("agentWriteRoot"));
+    const roots = await deps.writeRoots();
+    if (roots.some((r) => under(row.path, r, sep) || under(written, r, sep))) out.push(held("agentWriteRoot"));
     const last = deps.unconfined.lastAt();
     if (last !== undefined && last >= row.vettedAt) out.push(held("unconfinedSession"));
-    return out;
+    return out.length > 0 ? { held: out } : { row, ident };
   }
 
   /** Whether the row's file still holds the row's fingerprint (one sampled read, under the originals' limiter). */

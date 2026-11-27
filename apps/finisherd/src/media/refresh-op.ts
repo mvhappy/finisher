@@ -31,7 +31,7 @@ import { Effect } from "effect";
 import type { ChainProjects } from "../chain/resolve.ts";
 import { ulid } from "../control/ulid.ts";
 import type { CallMeta } from "../diagnostics.ts";
-import { finError } from "../errors.ts";
+import { finError, toFinError } from "../errors.ts";
 import { probeFor } from "../probe.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { headMoved } from "./hash-fill.ts";
@@ -70,7 +70,9 @@ export interface RefreshRequest {
    * the asset's record and the path probed: what it lists holds the refresh (`{held}`), and
    * nothing is committed. Absent: every file `asset.update` takes.
    */
-  readonly accept?: ((probed: Probe, record: AssetRecord, path: string) => ReadonlyArray<RefreshHeld>) | undefined;
+  readonly accept?: ((probed: Probe, record: AssetRecord, path: string) => Promise<ReadonlyArray<RefreshHeld>>) | undefined;
+  /** Task 27: the canonical path to probe (the vetted row's), in place of the one the record's location leads to now. */
+  readonly path?: string | undefined;
 }
 
 /** Why a refresh was held before its commit (Task 27's conditions), with what differs. */
@@ -166,11 +168,12 @@ export function refreshOp(deps: RefreshDeps, req: RefreshRequest): Effect.Effect
         finError("ASSET_CHANGED", `the file of asset ${req.asset} changed since it was added`, { asset: req.asset, reason: "legacy" }, `point the asset at its file: fin asset update ${req.asset} <path>`),
       );
     }
-    const path = yield* assetFile(deps.registry, req.projectId, req.asset, head.asset);
+    const path = req.path ?? (yield* assetFile(deps.registry, req.projectId, req.asset, head.asset));
     const worker = deps.mediaProbes === undefined ? undefined : { probes: deps.mediaProbes };
     const probed: Probe = yield* probeFor(req.principal ?? REFRESH_PRINCIPAL, deps.projects, req.projectId, path, head.asset.kind === "matte" ? "matte" : undefined, undefined, worker);
     if (sameFile(head.asset, probed)) return { unchanged: true, asset: req.asset, rev: head.rev };
-    const held = req.accept?.(probed, head.asset, path) ?? [];
+    const accept = req.accept;
+    const held = accept === undefined ? [] : yield* Effect.tryPromise({ try: () => accept(probed, head.asset, path), catch: toFinError });
     if (held.length > 0) return { held, fingerprint: probed.fingerprint };
     const op = refreshUpdate(req.asset, head.asset.location, probed);
     const meta: CallMeta = req.meta ?? { actor: { kind: "system" } };

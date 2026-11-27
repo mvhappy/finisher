@@ -2,7 +2,7 @@
 // and the real vetted-originals record, with real files in a temp folder. A vetted original that
 // changed on disk is refreshed on its own only when every condition holds; each failed condition
 // commits nothing and lists the asset with its reason (Task 28's list).
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { SCHEMA_VERSION, type FormatTemplate } from "@finisher/core-types";
@@ -13,9 +13,9 @@ import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { toFinError } from "../src/errors.ts";
 import { exportPreflightOf } from "../src/media/preflight.ts";
-import { AutoRefresh, type AutoRefreshDeps, type Considered, REFRESH_AUTHOR } from "../src/media/refresh.ts";
+import { AutoRefresh, type AutoRefreshDeps, changedOfJob, type Considered, REFRESH_AUTHOR } from "../src/media/refresh.ts";
 import { fileIdOf, UnconfinedSessions, VettedOriginals } from "../src/media/vetted.ts";
-import { agentWritePlaces, refreshPolicy } from "../src/media/refresh-wiring.ts";
+import { agentWritePlaces, cliWritePlaces, refreshPolicy } from "../src/media/refresh-wiring.ts";
 import { BranchLineage } from "../src/agent/reach.ts";
 
 let work: string;
@@ -104,11 +104,26 @@ async function setup(opts: Setup = {}) {
   const writeRoots: string[] = [];
   const protectedIds: string[] = [];
   const sessionBranches: string[] = [];
+  /** Runs before each head the refresh reads (the second is `refreshOp`'s, just before its probe). */
+  let snapshots = 0;
+  let onSnapshot: ((n: number) => Promise<void> | void) | undefined;
+  const setOnSnapshot = (f: typeof onSnapshot) => {
+    snapshots = 0;
+    onSnapshot = f;
+  };
   const projects = { isOpen: () => true, dirOf: () => dir, resolveBranch: (_: string, b: string) => Effect.succeed(b), branches: () => Effect.succeed([]) } as unknown as ChainProjects;
   const deps = {
     registry: {
       resolveBranch: (_: string, b: string) => Effect.succeed(b),
-      snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)), catch: toFinError }),
+      snapshot: (_: string, b: string) =>
+        Effect.tryPromise({
+          try: async () => {
+            snapshots += 1;
+            await onSnapshot?.(snapshots);
+            return JSON.parse(await engine.snapshot(b));
+          },
+          catch: toFinError,
+        }),
       commit: (_: string, t: { author: string; ops: Array<Record<string, unknown>> }, _g: unknown, meta: unknown) =>
         Effect.tryPromise({
           try: async () => {
@@ -138,7 +153,7 @@ async function setup(opts: Setup = {}) {
   const tick = (ms = 1_000) => {
     now += ms;
   };
-  return { base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick };
+  return { base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick, setOnSnapshot };
 }
 
 type S = Awaited<ReturnType<typeof setup>>;
@@ -281,6 +296,41 @@ describe("automatic refresh (6E Task 27)", () => {
     await listedWith(s, "linkChanged");
   }, 60_000);
 
+  test("a link swapped after the checks: the vetted path is probed, not the link's (review B1)", async () => {
+    const s = await setup({ place: "linked" });
+    s.rewrite({ seconds: 5 });
+    const other = join(s.base, "agent");
+    mkdirSync(other);
+    testHooks!.writeFixtureMp4(join(other, "clip.mp4"), { seconds: 6, fps: 25, audio: true, sampleRate: 48_000 });
+    // The second head read is `refreshOp`'s, after the checks and before its probe.
+    s.setOnSnapshot((n) => {
+      if (n !== 2) return;
+      unlinkSync(s.folder);
+      symlinkSync(other, s.folder);
+    });
+    expect(await s.consider()).toEqual([expect.objectContaining({ refreshed: expect.anything() })]);
+    expect((await s.read()).duration).toBe("5");
+  }, 60_000);
+
+  test("the file replaced while it was probed is held (review B1)", async () => {
+    const s = await setup();
+    s.rewrite({ seconds: 5 });
+    const next = join(s.real, "next.mp4");
+    s.setOnSnapshot((n) => {
+      if (n !== 2) return;
+      testHooks!.writeFixtureMp4(next, { seconds: 5, fps: 25, audio: true, sampleRate: 48_000 });
+      renameSync(next, s.clip);
+    });
+    await listedWith(s, "linkChanged", { during: "probe" });
+  }, 60_000);
+
+  test("a path that passes through a write place is held, wherever it leads", async () => {
+    const s = await setup({ place: "linked" });
+    s.writeRoots.push(s.folder);
+    s.rewrite({ seconds: 5 });
+    await listedWith(s, "agentWriteRoot");
+  }, 60_000);
+
   test("declined_fingerprint_not_retried", async () => {
     const s = await setup();
     const next = join(s.base, "next.mp4");
@@ -349,17 +399,33 @@ describe("automatic refresh (6E Task 27)", () => {
 });
 
 describe("the refresh's server side (refresh-wiring.ts)", () => {
+  test("a media job that met a changed original names what to consider", () => {
+    const err = { code: "ASSET_CHANGED", details: { asset: "a1", reason: "changed" } };
+    expect(changedOfJob({ kind: "media.matteEncode", params: { projectId: "p", branch: "b" }, error: err })).toEqual({ projectId: "p", branch: "b", assets: ["a1"] });
+    expect(changedOfJob({ kind: "media.render", params: { projectId: "p" }, error: { code: "ASSET_CHANGED", details: { asset: "a1", assets: [{ asset: "a1" }, { asset: "a2" }] } } })).toEqual({ projectId: "p", branch: "main", assets: ["a1", "a2"] });
+    expect(changedOfJob({ kind: "media.proxy", params: { projectId: "p" }, error: { code: "ORIGINALS_MISSING", details: { asset: "a1" } } })).toBeUndefined();
+    expect(changedOfJob({ kind: "agent.turn", params: { projectId: "p" }, error: err })).toBeUndefined();
+  });
+
   test("an agent's write places: every project's workspace, the session folders, the sign-in stores", () => {
-    const places = agentWritePlaces("/srv/data", ["/p/one", "/p/two"], "/home/u", { CLAUDE_CONFIG_DIR: "/cfg/claude", CODEX_HOME: "" });
-    expect(places).toEqual(["/p/one/workspace", "/p/two/workspace", "/srv/data/agents", "/home/u/.claude", "/home/u/.claude.json", "/home/u/.codex", "/cfg/claude"]);
+    expect(agentWritePlaces("/srv/data", ["/p/one", "/p/two"])).toEqual(["/p/one/workspace", "/p/two/workspace", "/srv/data/agents"]);
+  });
+
+  test("each CLI's write grant is a write place (review B2)", async () => {
+    const home = join(work, "no-such-home");
+    const linux = await cliWritePlaces("linux", { HOME: home });
+    for (const p of [".claude", ".claude.json", ".codex", ".cache/claude-cli-nodejs", ".local/state/claude"]) expect(linux).toContain(join(home, p));
+    expect(linux.some((p) => p.includes("anthropic"))).toBe(true);
+    const set = await cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: join(work, "cfg-claude"), CODEX_HOME: join(work, "cfg-codex") });
+    expect(set).toEqual(expect.arrayContaining([join(work, "cfg-claude"), join(work, "cfg-codex")]));
   });
 
   test("without the session tree every branch is a live session's (fail closed)", async () => {
     const projects = { isOpen: () => true, dirOf: () => undefined, resolveBranch: (_: string, b: string) => Effect.succeed(b), branches: () => Effect.succeed([]) } as unknown as ChainProjects;
     const sessions = { get: () => undefined, recordTx: () => undefined };
-    const p = refreshPolicy({ serverData: work, projectDirs: () => [], sessions, lineage: new BranchLineage(), projects, protectedBranches: () => [] });
+    const p = refreshPolicy({ serverData: work, projectDirs: () => [], sessions, lineage: new BranchLineage(), projects, protectedBranches: () => [], cliPlaces: async () => [] });
     expect(await Effect.runPromise(p.inSession("p", "main"))).toBe(true);
-    const none = refreshPolicy({ serverData: work, projectDirs: () => [], sessions: { ...sessions, tree: { liveRoots: () => [] } }, lineage: new BranchLineage(), projects, protectedBranches: () => [] });
+    const none = refreshPolicy({ serverData: work, projectDirs: () => [], sessions: { ...sessions, tree: { liveRoots: () => [] } }, lineage: new BranchLineage(), projects, protectedBranches: () => [], cliPlaces: async () => [] });
     expect(await Effect.runPromise(none.inSession("p", "main"))).toBe(false);
     // A place that exists is named in both spellings.
     expect(await p.writeRoots()).toContain(join(work, "agents"));
