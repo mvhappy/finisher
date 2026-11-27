@@ -111,6 +111,7 @@
 //!    `reasonType`, `reason`, `slowMs`, `hookAnswersFirst` and `commitBeforeResultAck` beside it.
 //!    The script's `autoMode` (`available`, `unavailable`, `{circuitBreakAfterTurn}`) sets what
 //!    the init reports; `bashSandbox` (`works`, `missingDeps`) what `sandbox status` reports.
+//!    `sandboxDialog` is the answer to `get_sandbox_dialog` (the merged sandbox posture, #296).
 //!    `toolUseId` names the call (default `toolu_fake_<n>`). `bash: true` plays the CLI's `Bash`
 //!    tool as 2.1.321 does: an `assistant` `tool_use` before the prompt (whose fields are the
 //!    CLI's Bash request's); once answered, an allowed `input.command` runs with `/bin/sh -c`

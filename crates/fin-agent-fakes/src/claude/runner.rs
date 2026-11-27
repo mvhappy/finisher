@@ -298,6 +298,10 @@ impl Runner {
                         self.respond(&rid, json!({"still_queued": queued}));
                         return Some(self.interrupt(false).unwrap_or(Ev::Control(sub)));
                     }
+                    "get_sandbox_dialog" => {
+                        let body = self.script.sandbox_dialog.clone().unwrap_or(json!({}));
+                        self.respond(&rid, body);
+                    }
                     _ => self.respond(&rid, json!({})),
                 }
                 Some(Ev::Control(sub))

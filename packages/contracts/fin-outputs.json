@@ -22800,7 +22800,7 @@
             },
             {
               "const": "other",
-              "description": "A GPU API (the compositor's), or a backend not in [`MEDIA_BACKENDS`].",
+              "description": "A GPU API (the compositor's), `cpu`, or a backend not in [`MEDIA_BACKENDS`].",
               "type": "string"
             }
           ]
@@ -32537,6 +32537,42 @@
             "pinned"
           ],
           "type": "object"
+        },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -32585,6 +32621,51 @@
                 "array",
                 "null"
               ]
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             }
           },
           "required": [
@@ -32635,6 +32716,51 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             }
           },
           "required": [
@@ -44643,6 +44769,42 @@
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
           "type": "string"
+        },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -44682,6 +44844,57 @@
               },
               "type": "array"
             },
+            "rev": {
+              "description": "The branch rev measured: the head the job read when it ran (#688).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
+            },
             "timeline": {
               "type": "string"
             },
@@ -44692,6 +44905,7 @@
           "required": [
             "kind",
             "timeline",
+            "rev",
             "from",
             "to",
             "lines"
@@ -44740,6 +44954,51 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             },
             "stats": {
               "$ref": "#/$defs/ListenJobStats"
@@ -44810,6 +45069,57 @@
               "const": "queued",
               "type": "string"
             },
+            "rev": {
+              "description": "The branch head read as the job was submitted (#688): the job measures the head it reads\nwhen it runs, this one or a later one, which its result names. A server before #688\nnames none: then it is the head `fin` read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
+            },
             "timeline": {
               "type": "string"
             },
@@ -44828,6 +45138,7 @@
           "required": [
             "kind",
             "timeline",
+            "rev",
             "job"
           ],
           "type": "object"
@@ -48484,6 +48795,42 @@
           ],
           "type": "object"
         },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
+        },
         "SetAside": {
           "description": "A record kept in quarantine ([`TxStatus::SetAside`](crate::TxStatus)). `reason`:\n`SUPERSEDED`, `DIVERGED_TAIL`, `SALVAGED`, `MISSING_FROM_FOLDER`, `STALE_EPOCH`,\n`MALFORMED`, `CONFLICT_COPY`, `ID_COLLISION`, `IMPORTED`; `origin`: `local`, `folder`,\n`foreign`, `salvage`.",
           "properties": {
@@ -49212,12 +49559,64 @@
                 "$ref": "#/$defs/LogLine"
               },
               "type": "array"
+            },
+            "rev": {
+              "description": "The rev the page was read at: the head, under the key every read answers (#688).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             }
           },
           "required": [
             "kind",
             "branch",
             "head",
+            "rev",
             "records",
             "next"
           ],
@@ -49247,6 +49646,51 @@
             "kind": {
               "const": "record",
               "type": "string"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             },
             "tx": {
               "$ref": "#/$defs/LogEntry"
@@ -49285,6 +49729,51 @@
             },
             "setAside": {
               "$ref": "#/$defs/SetAside"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
             },
             "txId": {
               "type": "string"
@@ -49641,6 +50130,42 @@
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
           "type": "string"
+        },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -49675,6 +50200,57 @@
               "const": "drawn",
               "type": "string"
             },
+            "rev": {
+              "description": "The branch head the stills were drawn at: the one the job read when it ran, which may be\npast the head `fin` resolved `times` against (#688). A server before #688 names none:\nthen it is the head `fin` read, which the stills are of or come after, and no read is\nmarked.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
+            },
             "skipped": {
               "description": "The layers left out, and why.",
               "items": {
@@ -49706,6 +50282,7 @@
             "kind",
             "timeline",
             "times",
+            "rev",
             "stills",
             "skipped",
             "adapter",
@@ -49741,6 +50318,57 @@
               "const": "queued",
               "type": "string"
             },
+            "rev": {
+              "description": "The branch head read as the job was submitted (#688): the job draws the head it reads\nwhen it runs, this one or a later one, which its result names. A server before #688\nnames none: then it is the head `fin` read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since": {
+              "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+              "properties": {
+                "fromRev": {
+                  "description": "The reader's cursor: what came after it is told.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lines": {
+                  "description": "One line per record, and one saying what is left untold.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others": {
+                  "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+                  "items": {
+                    "$ref": "#/$defs/SeenNotice"
+                  },
+                  "type": "array"
+                },
+                "othersTotal": {
+                  "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "throughRev": {
+                  "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromRev",
+                "throughRev",
+                "others",
+                "othersTotal",
+                "lines"
+              ],
+              "type": "object"
+            },
             "timeline": {
               "type": "string"
             },
@@ -49755,6 +50383,7 @@
             "kind",
             "timeline",
             "times",
+            "rev",
             "job"
           ],
           "type": "object"

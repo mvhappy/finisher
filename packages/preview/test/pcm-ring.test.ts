@@ -39,7 +39,11 @@ describe("PcmRing", () => {
     const done = new SharedArrayBuffer(4);
     const [reader, writer] = await Promise.all([run("behind", span, done, 0), run("writer", span, done, -3000)]);
     expect(writer.blocks).toBeGreaterThan(10);
-    expect(reader.reads).toBeGreaterThan(100);
+    // A read the writer outran (its frames evicted before the copy) is a correct refusal and is
+    // left out; every other short read fails the test. Evictions stay rare, so a runaway `lo`
+    // cannot turn the test into a pass.
+    expect(reader.reads! - reader.evicted!, JSON.stringify(reader)).toBeGreaterThan(100);
+    expect(reader.evicted!, JSON.stringify(reader)).toBeLessThan(reader.reads! / 10);
     expect(reader.wrong).toBe(0);
     expect(reader.refused, JSON.stringify(reader)).toBe(0);
   });

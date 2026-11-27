@@ -78,7 +78,7 @@ import { remainingIn } from "./claude/usage.ts";
 import { type ClaudeAccess, ClaudeModelCache, claudeAccess, withClaudePricing } from "./claude/models.ts";
 import { type SessionSandboxDeps, sessionSandboxes } from "./sandbox.ts";
 import { launcherServer } from "./sandbox-input.ts";
-import { claudeCodeSettings, codexSettings, framesOffAnywhere, framesPolicy, readAgentSettings, resolveFinPath } from "./settings.ts";
+import { claudeBashSandbox, claudeCodeSettings, codexSettings, framesOffAnywhere, framesPolicy, readAgentSettings, resolveFinPath } from "./settings.ts";
 import type { AgentStore } from "./store.ts";
 import { liveWriters, recordedWriters, reviewPort } from "./review-link.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -331,6 +331,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       loginPath,
       localEndpoint: d.endpoint,
       ...(d.agentListener === undefined ? {} : { agentListener: d.agentListener }),
+      // #296 (owner Q2): a Linux Claude Code session with its own Bash sandbox reaches `fin` over the listener.
+      listenerFor: (h) => h === "claudeCode" && claudeBashSandbox(claudeCodeSettings(serverData)),
       libraryRoots: async () => d.libraryRoots?.() ?? [],
       ...(d.acl === undefined ? {} : { acl: d.acl }),
       ...(d.allowPipe === undefined ? {} : { allowPipe: d.allowPipe }),

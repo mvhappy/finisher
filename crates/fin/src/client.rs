@@ -315,9 +315,16 @@ impl Client {
                     .map_err(failed)?;
                 TimedConn::new(stream, timeout)
             }
-            // The agent listener (plan 7C Task 6): the same framing over loopback TCP.
+            // The agent listener (plan 7C Task 6): the same framing over loopback TCP, through
+            // the sandbox's proxy when Claude Code's Bash sandbox names one (#296).
             Endpoint::Tcp(addr) => {
-                let stream = std::net::TcpStream::connect_timeout(addr, wait).map_err(failed)?;
+                let stream = crate::proxy_tunnel::connect(addr, wait).map_err(|e| {
+                    if crate::proxy_tunnel::is_refusal(&e) {
+                        down(e.to_string())
+                    } else {
+                        failed(e)
+                    }
+                })?;
                 let _ = stream.set_nodelay(true);
                 TimedConn::new(stream, timeout)
             }

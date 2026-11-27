@@ -2357,7 +2357,7 @@
         },
         {
           "const": "other",
-          "description": "A GPU API (the compositor's), or a backend not in [`MEDIA_BACKENDS`].",
+          "description": "A GPU API (the compositor's), `cpu`, or a backend not in [`MEDIA_BACKENDS`].",
           "type": "string"
         }
       ]
@@ -9599,6 +9599,14 @@
       "additionalProperties": false,
       "description": "`history.log`: the branch's head rev and a window of its records, oldest first (review\nbatch L; `fin log` summarises them).",
       "properties": {
+        "generation": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Generation"
+            }
+          ],
+          "description": "The branch's generation, read with `head` (#688: `fin log` marks the read cursor at it)."
+        },
         "head": {
           "format": "uint64",
           "minimum": 0,
@@ -9613,6 +9621,7 @@
       },
       "required": [
         "head",
+        "generation",
         "records"
       ],
       "type": "object"
@@ -14698,6 +14707,12 @@
             "$ref": "#/$defs/LookFrame"
           },
           "type": "array"
+        },
+        "rev": {
+          "description": "The branch rev of the snapshot drawn: the host's, from the snapshot its `prepare` wrote\nwhen the job ran (`extra.rev`), which may be past the params' `rev` (#688). The worker\nleaves it out; the host sets it on the result it keeps.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "skipped": {
           "description": "Every frame's, in `at` order, bottom layer first within a frame.",

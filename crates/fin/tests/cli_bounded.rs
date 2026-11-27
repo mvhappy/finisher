@@ -97,7 +97,7 @@ fn a_listen_that_finishes_answers_its_job_result() {
     assert_eq!(count(&fake, "media.listen"), 1);
     // A failed job is its error, as the server's waiting call answers it.
     let failed = json!({ "jobs": [{ "id": "01listen", "state": "failed",
-        "error": { "code": "PLAN_MISMATCH", "message": "moved", "details": { "rev": 2 } } }] });
+        "error": { "code": "PLAN_MISMATCH", "message": "moved", "details": { "at": "1", "reason": "hash", "want": "a1", "got": "b2" } } }] });
     let fake = listen_server(Reply::Ok(failed));
     let (code, doc) = run(&fake, &["listen"]);
     assert_ne!(code, 0);

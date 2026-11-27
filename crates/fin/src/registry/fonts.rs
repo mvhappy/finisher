@@ -3,8 +3,8 @@
 //! `index_gen.rs`.
 
 use crate::commands::{fonts, project};
-use crate::registry::{Command, Example, act, edit, read, schema_of};
-use crate::registry_output::output_of;
+use crate::registry::{Command, Example, Mark, act, edit, read, schema_of};
+use crate::registry_output::{output_of, read_output_of};
 use crate::registry_rpcs::{NONE, Row, row, rpc};
 use crate::registry_rpcs_edit::{TX, op};
 
@@ -13,7 +13,8 @@ pub const ORDER: u32 = 1020;
 
 pub const COMMANDS: &[Command] = &[
     Command {
-        output: output_of::<fonts::out::FontsLsOutput>(),
+        output: read_output_of::<fonts::out::FontsLsOutput>(),
+        marks: &[Mark::Sees],
         sample: "fonts ls --cached --detail",
         ..read(
             1020,

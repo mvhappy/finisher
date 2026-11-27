@@ -3,8 +3,8 @@
 //! `index_gen.rs`.
 
 use crate::commands::{drop, history, log, project};
-use crate::registry::{Command, read, schema_of};
-use crate::registry_output::output_of;
+use crate::registry::{Command, Mark, read, schema_of};
+use crate::registry_output::{output_of, read_output_of};
 use crate::registry_rpcs::{PB, Row, row, rpc};
 
 /// The module's place in the generated index; registry order is each row's `ord`.
@@ -131,7 +131,8 @@ pub const COMMANDS: &[Command] = &[
         examples: &[],
     },
     Command {
-        output: output_of::<log::out::LogOutput>(),
+        output: read_output_of::<log::out::LogOutput>(),
+        marks: &[Mark::Sees],
         sample: "log --before 9 --limit 5",
         ..read(
             1170,
