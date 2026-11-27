@@ -167,7 +167,7 @@ fn compose(base: &Project, t: &Transcript, r: &Req) -> Option<(Project, Vec<Op>)
             if *keep && rs.is_empty() {
                 return None;
             }
-            let c = paper_edit(base, "c1", t, &rs, mode, *fillers).unwrap();
+            let c = paper_edit(base, "c1", t, &art('a'), &rs, mode, *fillers).unwrap();
             (base.clone(), c.ops)
         }
     })
@@ -336,7 +336,7 @@ proptest! {
         let Some(s) = shown(&base, &t) else { return Ok(()) };
         TOTAL.fetch_add(1, Ordering::Relaxed);
         let mode = if keep { PaperMode::Keep } else { PaperMode::Cut };
-        let composed = match paper_edit(&base, "c1", &t, &ranges(s, &fr), mode, false) {
+        let composed = match paper_edit(&base, "c1", &t, &art('a'), &ranges(s, &fr), mode, false) {
             Ok(x) => x,
             Err(e) if e.code == "INVALID_REQUEST" => {
                 // Only a cut under a frame from a member's edge (no gap is refused since the
