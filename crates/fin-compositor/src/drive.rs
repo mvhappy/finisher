@@ -128,7 +128,10 @@ impl Compositor {
     /// awaited: the browser's driver (and the `testing` hooks' natively).
     // Natively only the `testing` hooks drive it (the native render keeps its own steps).
     #[cfg_attr(
-        not(any(target_arch = "wasm32", feature = "testing")),
+        not(any(
+            all(target_arch = "wasm32", not(target_os = "wasi")),
+            feature = "testing"
+        )),
         allow(dead_code)
     )]
     pub(crate) async fn render_async(
@@ -168,7 +171,7 @@ impl Compositor {
 
     /// Renders `plan` at `out` onto the opaque black frame and reads it back, awaiting the GPU
     /// (the browser's driver; natively, [`Compositor::render`]).
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     pub async fn render_readback(
         &mut self,
         gpu: &Gpu,
@@ -262,21 +265,31 @@ pub mod testing {
             }
         }
 
-        /// One frame of `out` through `driver`: `frame` runs on the device inside the scopes
-        /// (a real error it raises is caught), and `inject` is added to what they caught.
+        /// One frame of `out` through the native driver (`record`, the scopes popped, `finish`),
+        /// holding one pooled texture: `frame` runs on the device inside the scopes (a real error
+        /// it raises is caught), and `inject` is added to what they caught. The pooled texture
+        /// shows what `finish` does to the pool (kept, or cleared after anything but
+        /// `INTERNAL`). The async driver is checked end to end by `render_driven`.
         pub fn frame_for_test(
             &mut self,
             gpu: &Gpu,
             out: Size,
-            driver: Driver,
             inject: &[Injected],
             frame: impl FnOnce(&wgpu::Device) -> Result<(), CoreError>,
         ) -> Result<(), CoreError> {
-            let (encoded, scopes) = self.record(gpu, out, |_| frame(gpu.device()));
-            let mut popped = match driver {
-                Driver::Native => pollster::block_on(scopes.pop()),
-                Driver::Async => pollster::block_on(async { scopes.pop().await }),
-            };
+            let (encoded, scopes) = self.record(gpu, out, |c| {
+                let key = crate::pool::Key {
+                    width: 4,
+                    height: 4,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    mips: 1,
+                    depth: 1,
+                };
+                c.pool.acquire(gpu.device(), key)?;
+                frame(gpu.device())
+            });
+            let mut popped = pollster::block_on(scopes.pop());
             popped.inject(inject);
             self.finish(gpu, out, popped, encoded)
         }

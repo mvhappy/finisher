@@ -4,7 +4,8 @@
 //! `Session`'s `frameJson`) onto opaque black and reads it back, awaiting the GPU. Image layers'
 //! pictures are premultiplied RGBA8 rasters set by asset id (`setPicture`); a layer whose
 //! picture is not set is skipped as `LAYER_UNAVAILABLE {reason: notYet, asset}`. Task 9 adds the
-//! canvas output and texture pictures. A failure rejects with `{code, message, details, fix?}`.
+//! canvas output and texture pictures. A failure rejects with `{code, message, details, fix?}`;
+//! the argument checks and refusals are [`crate::core::compositor`]'s.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -12,8 +13,7 @@ use std::rc::Rc;
 
 use fin_compositor::wgpu;
 use fin_compositor::{Gpu, LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPicture, Skipped};
-use fin_core::CoreError;
-use fin_core::eval::{FramePlan, Layer};
+use fin_core::eval::Layer;
 use fin_media::Size;
 use js_sys::{Promise, Reflect, Uint8Array};
 use serde_json::json;
@@ -21,6 +21,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
 use super::session::throw;
+use crate::core::compositor::{self as checks, CanvasFormat};
 
 /// One premultiplied RGBA8 picture.
 struct Raster {
@@ -37,10 +38,7 @@ impl PictureProvider for Pictures {
     fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
         let asset = l.source.as_ref().map(|s| s.asset.as_str()).unwrap_or("");
         let Some(r) = self.0.get(asset) else {
-            return Err(LayerIssue {
-                code: "LAYER_UNAVAILABLE".into(),
-                details: json!({ "reason": "notYet", "asset": asset }),
-            });
+            return Err(checks::missing_picture(asset));
         };
         Ok(Picture::Rgba(RgbaPicture {
             size: r.size,
@@ -57,20 +55,8 @@ struct Inner {
     pictures: Pictures,
 }
 
-fn invalid(message: String, details: serde_json::Value) -> JsValue {
-    throw(&CoreError::new("INVALID_ARGUMENT", message).with_details(details))
-}
-
-/// A canvas format as `navigator.gpu.getPreferredCanvasFormat()` names it.
-fn canvas_format(name: &str) -> Result<wgpu::TextureFormat, JsValue> {
-    match name {
-        "bgra8unorm" => Ok(wgpu::TextureFormat::Bgra8Unorm),
-        "rgba8unorm" => Ok(wgpu::TextureFormat::Rgba8Unorm),
-        _ => Err(invalid(
-            format!("{name:?} is not a canvas format (bgra8unorm or rgba8unorm)"),
-            json!({ "canvasFormat": name }),
-        )),
-    }
+fn busy() -> JsValue {
+    throw(&checks::busy())
 }
 
 /// The GPU compositor on the browser's WebGPU device. Its state is taken out while a render
@@ -83,7 +69,10 @@ impl Compositor {
     /// Opens WebGPU for a canvas of `canvas_format` (`bgra8unorm` or `rgba8unorm`) and makes a
     /// compositor on it. `GPU_UNAVAILABLE` when the browser gives no adapter or device.
     pub async fn open(canvas_format_name: String) -> Result<Compositor, JsValue> {
-        let format = canvas_format(&canvas_format_name)?;
+        let format = match checks::canvas_format(&canvas_format_name).map_err(|e| throw(&e))? {
+            CanvasFormat::Bgra8Unorm => wgpu::TextureFormat::Bgra8Unorm,
+            CanvasFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
+        };
         let gpu = Gpu::open_web(format).await.map_err(|e| throw(&e))?;
         let compositor = fin_compositor::Compositor::new(&gpu);
         Ok(Compositor(Rc::new(RefCell::new(Some(Inner {
@@ -113,26 +102,8 @@ impl Compositor {
         colour: &str,
         rgba: Vec<u8>,
     ) -> Result<(), JsValue> {
-        let colour = match colour {
-            "srgb" => RgbaColour::Rec709Encoded,
-            "displayP3" => RgbaColour::DisplayP3Encoded,
-            _ => {
-                return Err(invalid(
-                    format!("{colour:?} is not a picture colour (srgb or displayP3)"),
-                    json!({ "colour": colour }),
-                ));
-            }
-        };
-        let want = u64::from(width) * u64::from(height) * 4;
-        if rgba.len() as u64 != want || width == 0 || height == 0 {
-            return Err(invalid(
-                format!(
-                    "a {width}×{height} picture is {want} bytes, not {}",
-                    rgba.len()
-                ),
-                json!({ "width": width, "height": height, "bytes": rgba.len() }),
-            ));
-        }
+        let colour = checks::picture_colour(colour).map_err(|e| throw(&e))?;
+        checks::picture_size(width, height, rgba.len()).map_err(|e| throw(&e))?;
         let mut held = self.0.borrow_mut();
         let inner = held.as_mut().ok_or_else(busy)?;
         inner.pictures.0.insert(
@@ -162,8 +133,7 @@ impl Compositor {
     pub fn render_readback(&self, plan_json: String, width: u32, height: u32) -> Promise {
         let inner = Rc::clone(&self.0);
         future_to_promise(async move {
-            let plan: FramePlan = serde_json::from_str(&plan_json)
-                .map_err(|e| invalid(format!("the frame plan does not parse: {e}"), json!({})))?;
+            let plan = checks::plan(&plan_json).map_err(|e| throw(&e))?;
             let mut taken = inner.borrow_mut().take().ok_or_else(busy)?;
             let out = Size::new(width, height);
             let rendered = taken
@@ -176,13 +146,6 @@ impl Compositor {
             answer(r.size, &r.skipped, micros, &r.rgba8)
         })
     }
-}
-
-fn busy() -> JsValue {
-    throw(&CoreError::new(
-        "CONFLICT",
-        "the compositor is busy with another render",
-    ))
 }
 
 /// `{width, height, skipped, readbackMicros, rgba}`.

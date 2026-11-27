@@ -56,9 +56,10 @@ fn digests(gpu: &Gpu) -> String {
 
 /// The GPU renders of the T1 corpus are byte for byte what the tree before the split drew on
 /// the same adapter. GPU bytes are T1, not T0 (they differ between drivers), so no digest is
-/// committed: `FIN_T1_BYTES=<file>` writes them when the file is missing (run it on the tree
-/// before a driver change) and compares against it when present. Without it, the digests are
-/// only checked to repeat.
+/// committed: `FIN_T1_BYTES=<file>` compares against that file, which must exist (a missing one
+/// fails, so a mistyped path cannot pass); `FIN_T1_BYTES_WRITE=1` writes it instead (run so on
+/// the tree before a driver change). Without `FIN_T1_BYTES`, the digests are only checked to
+/// repeat.
 #[test]
 fn render_api_unchanged_on_native() {
     let Some(gpu) = gpu() else { return };
@@ -68,13 +69,15 @@ fn render_api_unchanged_on_native() {
         eprintln!("notice: FIN_T1_BYTES unset, no before/after comparison");
         return;
     };
-    match std::fs::read_to_string(&path) {
-        Ok(want) => assert_eq!(got, want, "the renders changed against {path:?}"),
-        Err(_) => {
-            std::fs::write(&path, &got).unwrap();
-            eprintln!("notice: wrote {} digests to {path:?}", got.lines().count());
-        }
+    if std::env::var("FIN_T1_BYTES_WRITE").as_deref() == Ok("1") {
+        std::fs::write(&path, &got).unwrap();
+        eprintln!("notice: wrote {} digests to {path:?}", got.lines().count());
+        return;
     }
+    let want = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!("FIN_T1_BYTES={path:?} cannot be read ({e}); FIN_T1_BYTES_WRITE=1 writes it")
+    });
+    assert_eq!(got, want, "the renders changed against {path:?}");
 }
 
 /// The wasm driver's path (the encode, the scopes awaited, `read_async`) driven to completion
@@ -118,7 +121,9 @@ fn expected(inject: &[Injected], real_validation: bool) -> Option<(&'static str,
 
 /// Validation, out-of-memory and internal errors (injected through the `testing` hook, and a
 /// real validation error the frame raises) give the same codes in the same order through the
-/// split path (`record`, the scopes popped, `finish`) under either driver.
+/// split path (`record`, the scopes popped, `finish`); the frame's pooled texture shows `finish`
+/// clearing the pool after anything but `INTERNAL`. The async driver is checked end to end by
+/// `the_async_driver_renders_what_the_native_one_does`.
 #[test]
 fn scopes_record_then_finish_same_errors() {
     let Some(gpu) = gpu() else { return };
@@ -129,14 +134,14 @@ fn scopes_record_then_finish_same_errors() {
         Injected::Validation,
     ];
     let out = fin_media::Size::new(16, 16);
-    for driver in [Driver::Native, Driver::Async] {
+    {
         for mask in 0..8u32 {
             let inject: Vec<Injected> = (0..3)
                 .filter(|i| mask & (1 << i) != 0)
                 .map(|i| kinds[i])
                 .collect();
             for real in [false, true] {
-                let got = c.frame_for_test(&gpu, out, driver, &inject, |device| {
+                let got = c.frame_for_test(&gpu, out, &inject, |device| {
                     if real {
                         // A zero-sized texture is a validation error.
                         let _ = device.create_texture(&wgpu::TextureDescriptor {
@@ -156,17 +161,21 @@ fn scopes_record_then_finish_same_errors() {
                     }
                     Ok(())
                 });
-                let what = format!("{driver:?} {inject:?} real validation {real}");
+                let what = format!("{inject:?} real validation {real}");
+                // The frame took a pooled texture: kept after success or INTERNAL, dropped
+                // after anything else.
+                let kept = c.pool_stats().textures;
                 match (expected(&inject, real), got) {
-                    (None, Ok(())) => {}
+                    (None, Ok(())) => assert!(kept > 0, "{what}: the pool keeps its texture"),
                     (Some((code, gpu_kind)), Err(e)) => {
                         assert_eq!(e.code, code, "{what}: {e:?}");
                         if !gpu_kind.is_empty() {
                             assert_eq!(e.details["gpu"], gpu_kind, "{what}: {e:?}");
                         }
-                        // Anything but INTERNAL clears the pool.
-                        if code != "INTERNAL" {
-                            assert_eq!(c.pool_stats().textures, 0, "{what}");
+                        if code == "INTERNAL" {
+                            assert!(kept > 0, "{what}: INTERNAL keeps the pool");
+                        } else {
+                            assert_eq!(kept, 0, "{what}: the pool is cleared");
                         }
                     }
                     (want, got) => panic!("{what}: wanted {want:?}, got {got:?}"),
@@ -174,15 +183,15 @@ fn scopes_record_then_finish_same_errors() {
             }
         }
         // The frame's own answer when no scope caught anything.
-        let own = c.frame_for_test(&gpu, out, driver, &[], |_| {
+        let own = c.frame_for_test(&gpu, out, &[], |_| {
             Err(fin_core::CoreError::new("MEDIA_LIMIT", "the frame's own"))
         });
-        assert_eq!(own.unwrap_err().code, "MEDIA_LIMIT", "{driver:?}");
+        assert_eq!(own.unwrap_err().code, "MEDIA_LIMIT");
         // Any scope error wins over it.
-        let over = c.frame_for_test(&gpu, out, driver, &[Injected::Validation], |_| {
+        let over = c.frame_for_test(&gpu, out, &[Injected::Validation], |_| {
             Err(fin_core::CoreError::new("MEDIA_LIMIT", "the frame's own"))
         });
-        assert_eq!(over.unwrap_err().code, "INTERNAL", "{driver:?}");
+        assert_eq!(over.unwrap_err().code, "INTERNAL");
     }
     // And the compositor still renders afterwards.
     let all = cases();

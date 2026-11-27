@@ -20,7 +20,7 @@ pub mod compare;
 pub mod coverage;
 #[cfg(not(target_os = "wasi"))]
 mod device;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
 mod device_web;
 #[cfg(not(target_os = "wasi"))]
 mod digest;

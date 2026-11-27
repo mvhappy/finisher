@@ -10,7 +10,7 @@ pub struct Clock;
 impl Clock {
     /// Microseconds since the first reading in this process (natively), or since the page or
     /// worker started (`performance.now()`, on wasm32). 0 where neither is available.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"))))]
     #[allow(clippy::disallowed_methods)]
     pub fn now_micros() -> u64 {
         use std::sync::OnceLock;
@@ -22,7 +22,7 @@ impl Clock {
 
     /// Microseconds since the page or worker started (`performance.now()`, on wasm32). 0 where
     /// the global scope has no `performance`.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     pub fn now_micros() -> u64 {
         use wasm_bindgen::JsCast;
         let Ok(perf) = js_sys::Reflect::get(&js_sys::global(), &"performance".into()) else {

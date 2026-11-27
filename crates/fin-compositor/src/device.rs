@@ -189,6 +189,30 @@ fn no_device(
     }))
 }
 
+/// `GPU_UNAVAILABLE {choice: webgpu, reason}` from `Gpu::open_web`: the row's `noAdapter` when
+/// the browser gives no WebGPU adapter, `noDevice` (never `pinned`: the browser picks) when the
+/// adapter gives no device.
+#[cfg_attr(
+    not(all(target_arch = "wasm32", not(target_os = "wasi"))),
+    allow(dead_code)
+)]
+pub(crate) fn web_unavailable(no_device: bool, e: &dyn std::fmt::Display) -> CoreError {
+    let (what, details) = if no_device {
+        (
+            "device",
+            json!({ "choice": "webgpu", "reason": "noDevice", "pinned": false }),
+        )
+    } else {
+        (
+            "adapter",
+            json!({ "choice": "webgpu", "reason": "noAdapter" }),
+        )
+    };
+    CoreError::new("GPU_UNAVAILABLE", format!("WebGPU gave no {what}: {e}"))
+        .with_details(details)
+        .with_fix("use a browser with WebGPU enabled, or the server-rendered preview")
+}
+
 /// What every device is asked for, natively and in the browser (`device_web.rs`): no features,
 /// the downlevel limits raised to the adapter's resolution limits.
 pub(crate) fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
@@ -449,6 +473,22 @@ mod tests {
             let e = no_device(AdapterChoice::Auto, source, &"lost");
             assert_eq!(e.details["pinned"], json!(false), "{source:?}");
         }
+    }
+
+    #[test]
+    fn webgpu_refusals_use_the_rows_reasons() {
+        let adapter = web_unavailable(false, &"none");
+        assert_eq!(adapter.code, "GPU_UNAVAILABLE");
+        assert_eq!(
+            adapter.details,
+            json!({ "choice": "webgpu", "reason": "noAdapter" })
+        );
+        // Never pinned in a browser, so a worker would never retry it (`job_error`).
+        let device = web_unavailable(true, &"lost");
+        assert_eq!(
+            device.details,
+            json!({ "choice": "webgpu", "reason": "noDevice", "pinned": false })
+        );
     }
 
     #[test]

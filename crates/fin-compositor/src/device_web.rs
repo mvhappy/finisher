@@ -7,23 +7,15 @@
 
 use fin_core::CoreError;
 use fin_core::events::payloads::{AdapterPick, AdapterPinSource};
-use serde_json::json;
 
-use crate::device::{Gpu, device_descriptor, summary_of};
-
-/// `GPU_UNAVAILABLE {choice: webgpu, reason}`: no WebGPU adapter, or it gave no device.
-fn unavailable(reason: &str, e: &dyn std::fmt::Display) -> CoreError {
-    CoreError::new("GPU_UNAVAILABLE", format!("WebGPU gave no {reason}: {e}"))
-        .with_details(json!({ "choice": "webgpu", "reason": reason }))
-        .with_fix("use a browser with WebGPU enabled, or the server-rendered preview")
-}
+use crate::device::{Gpu, device_descriptor, summary_of, web_unavailable};
 
 impl Gpu {
     /// Opens the browser's WebGPU adapter and a device on it, for output onto a canvas of
     /// `canvas_format` (`navigator.gpu.getPreferredCanvasFormat()`). The summary is what the
     /// browser reports (`vendor` and `device` are often 0 there, recorded as they are), one
-    /// adapter seen, picked as the only one, unpinned. `GPU_UNAVAILABLE` (`reason: adapter` or
-    /// `device`) when WebGPU gives none.
+    /// adapter seen, picked as the only one, unpinned. `GPU_UNAVAILABLE` (`reason: noAdapter` or
+    /// `noDevice`, `choice: webgpu`) when WebGPU gives none.
     pub async fn open_web(canvas_format: wgpu::TextureFormat) -> Result<Gpu, CoreError> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::BROWSER_WEBGPU;
@@ -32,11 +24,11 @@ impl Gpu {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions::default())
             .await
-            .map_err(|e| unavailable("adapter", &e))?;
+            .map_err(|e| web_unavailable(false, &e))?;
         let (device, queue) = adapter
             .request_device(&device_descriptor(&adapter))
             .await
-            .map_err(|e| unavailable("device", &e))?;
+            .map_err(|e| web_unavailable(true, &e))?;
         let summary = summary_of(
             &adapter.get_info(),
             1,
