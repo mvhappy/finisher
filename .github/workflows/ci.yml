@@ -145,7 +145,7 @@ jobs:
         run: cargo test --release -p fin-fetch
       - name: fin-registry's test hooks (the fixtures' unsynced writes, #556)
         # Alone, as fin-fetch's line: `test-hooks` must not unify into the default members' build.
-        run: cargo test --release -p fin-registry --features test-hooks --lib atomic::
+        run: "cargo test --release -p fin-registry --features test-hooks --lib atomic::"
       - name: Plugin conformance (both example plugins through `fin-plugin test --profile command`; the harness's tests)
         # The plugin tooling and the examples are outside the default members, so they are tested
         # here: the Rust example runs from its build output (`--exec`), the TypeScript one from
