@@ -13,6 +13,9 @@
 //! - `codecs`: what the shallow probe of each opened media original says it holds (container,
 //!   video codec and profile, audio codec), from the same handle as the fingerprint.
 //! - The captions that do not measure are [`RangeRefs::unmeasured`].
+//! - `templates`: each Lottie graphic item's `fit × S` and its timeline's resolution (Task 19):
+//!   the export's output is applied by `export::template_sides`, so the facts stay free of the
+//!   template and the destination.
 //!
 //! Nothing here depends on the clock or the destination, so the same project at the same rev
 //! over unchanged files gives the same facts and the same [`RenderFacts::digest`].
@@ -22,6 +25,7 @@ use fin_core::{AssetKind, Rational, Resolution};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::export::template_sides::TemplateBound;
 use crate::jobs::RenderRange;
 use crate::{AudioCodec, ContainerKind, VideoCodec};
 
@@ -44,6 +48,10 @@ pub struct RenderFacts {
     pub refs: RangeRefs,
     pub originals: Vec<OriginalFact>,
     pub codecs: Vec<CodecFact>,
+    /// Each Lottie graphic item's raster bound (Task 19, `export::template_sides`), in the
+    /// order met; omitted when empty, so a range without templates keeps its bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub templates: Vec<TemplateBound>,
 }
 
 impl RenderFacts {

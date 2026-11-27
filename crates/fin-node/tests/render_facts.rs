@@ -869,6 +869,96 @@ fn large_project_facts_time() {
     assert!(took < Duration::from_secs(2), "facts took {took:?}");
 }
 
+/// A Lottie template asset `id` of composition `w × h` at `path`.
+fn template(id: &str, path: &str, fp: &str, (w, h): (u32, u32)) -> Asset {
+    let mut a = media(id, path, fp);
+    a.kind = AssetKind::LottieTemplate;
+    (a.video, a.duration) = (None, None);
+    a.lottie = Some(fin_core::LottieInfo {
+        width: w,
+        height: h,
+        rate: secs(30),
+        duration: secs(4),
+        slots: Vec::new(),
+        fonts: Vec::new(),
+    });
+    a
+}
+
+/// A graphic item of template `asset` whose scale eases 0.5 → 1 with a `bezier:0.3,3,0.7,1`
+/// overshoot over its first second.
+fn keyed_graphic(id: String, asset: &str, start: Rational, d: Rational) -> Item {
+    let mut g = Item::new(
+        id,
+        start,
+        d,
+        ItemBody::Graphic {
+            asset: asset.into(),
+            slots: BTreeMap::new(),
+            source_in: secs(0),
+        },
+    );
+    let kf = |at: Rational, v: f64, interp: fin_core::Interp| fin_core::Keyframe {
+        id: format!("k{at}"),
+        at,
+        value: fin_core::ParamValue::Vec2([v, v]),
+        interp,
+    };
+    let ease = fin_core::Interp::Bezier {
+        x1: 0.3,
+        y1: 3.0,
+        x2: 0.7,
+        y2: 1.0,
+    };
+    g.common.keyframes.insert(
+        "transform.scale".into(),
+        vec![
+            kf(secs(0), 0.5, ease),
+            kf(secs(1), 1.0, fin_core::Interp::Linear),
+        ],
+    );
+    g
+}
+
+/// 6E Task 19: a graphic's `templates` bound is `fit × S` (S the overshoot's peak over the
+/// range), and a 2 h timeline of 2,000 keyframed graphics still takes the facts in < 2 s.
+#[test]
+fn large_project_facts_time_with_keyframed_graphics() {
+    let tmp = TempDir::new().unwrap();
+    let fp = write(tmp.path(), "media/t.json", 9);
+    let assets = vec![template("t1", "media/t.json", &fp, (512, 512))];
+    let step = r("18/5");
+    let items = (0..2000)
+        .map(|i| {
+            let start = step.checked_mul(Rational::from_int(i)).unwrap();
+            keyed_graphic(format!("g{i}"), "t1", start, step)
+        })
+        .collect();
+    let p = project(assets, vec![track("v1", TrackKind::Video, items)]);
+    let t = Instant::now();
+    let f = facts(
+        &at(p, tmp.path()),
+        "tl1",
+        None,
+        None,
+        Some(&FakeMeasurer::default()),
+    )
+    .unwrap();
+    let took = t.elapsed();
+    assert_eq!(f.templates.len(), 2000);
+    let b = &f.templates[0];
+    // fit: 512² contained in 1080p = 1080/512; S = 0.5 + 0.5 × 81/49 (the peak at s = 3/7).
+    let want = 1080.0 / 512.0 * (0.5 + 0.5 * 81.0 / 49.0);
+    assert_eq!(
+        (b.item.as_str(), b.asset.as_str(), b.width, b.height),
+        ("g0", "t1", 512, 512)
+    );
+    // Rounded up (an upper bound), by at most a few millionths over the two roundings.
+    let got = b.scale as f64 / 1e6;
+    assert!(got >= want && got - want < 3e-6, "{} for {want}", b.scale);
+    assert!(took < Duration::from_secs(2), "facts took {took:?}");
+}
+
 /// Schema 9 (plan arch-schema9 step 9.1): each original is found under the request's roots; a
 /// library or linked folder this server has no folder for is `unmapped`, and a `legacy`
 /// asset's `fp1` (schema 8's, with the file's mtime) is compared as `fp1`.

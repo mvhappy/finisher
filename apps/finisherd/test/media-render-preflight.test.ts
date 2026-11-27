@@ -301,8 +301,8 @@ describe("the start-up sweep (Decision 16)", () => {
   });
 });
 
-describe("layer verdicts before export moves onto Pictures (Task 19)", () => {
-  test("captions, graphics, images and nested items are LAYER_UNAVAILABLE {reason: notYet}; clips and adjustment layers are drawn", () => {
+describe("layer verdicts on the export path over Pictures (Task 19)", () => {
+  test("clips, captions, graphics, images, nested items and adjustment layers are drawn: no verdict", () => {
     const refs: RangeRefs = {
       assets: ["a1", "g1"],
       fonts: [],
@@ -316,9 +316,7 @@ describe("layer verdicts before export moves onto Pictures (Task 19)", () => {
         { item: "adj1", kind: "adjustment", assets: [] },
       ],
     };
-    expect(layerFacts(refs)).toEqual(
-      ["n1", "cap1", "g1", "i1"].map((item, i) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", kind: ["nested", "caption", "graphic", "image"][i] } })),
-    );
+    expect(layerFacts(refs)).toEqual([]);
   });
 
   test("a generator item is LAYER_UNAVAILABLE {reason: notYet} (arch D47: no source until 8H)", () => {
@@ -387,15 +385,16 @@ describe("the mask list's verdicts (arch D47, #314)", () => {
     const refs = refsOf(
       [
         { item: "c1", kind: "clip", assets: [], masks: [{ mask: "mk1", track: "t3" }] },
-        { item: "g1", kind: "graphic", assets: [] },
+        { item: "g1", kind: "generator", assets: [] },
         { item: "c3", kind: "clip", assets: [], masks: [{ mask: "mk2", track: "t4" }] },
-        { item: "i4", kind: "image", assets: [] },
+        { item: "i4", kind: "generator", assets: [] },
+        { item: "i5", kind: "image", assets: [] },
         { item: "c5", kind: "clip", assets: [], masks: [{ mask: "mk5", track: "t3" }] },
       ],
       {
         mattes: [
           { item: "c1", mask: "mk1", track: "t3", items: ["g1", "c3"] },
-          { item: "c3", mask: "mk2", track: "t4", items: ["i4"] },
+          { item: "c3", mask: "mk2", track: "t4", items: ["i4", "i5"] },
           { item: "c5", mask: "mk5", track: "t3", items: ["c3"] },
         ],
       },
@@ -404,8 +403,8 @@ describe("the mask list's verdicts (arch D47, #314)", () => {
     const on = (item: string, details: object) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", ...details } });
     const via = [{ track: "t3", source: "c3", mask: "mk2" }];
     expect(layerFacts(refs, [])).toEqual([
-      own("g1", "graphic"),
-      own("i4", "image"),
+      own("g1", "generator"),
+      own("i4", "generator"),
       on("c1", { mask: "mk1", track: "t3", source: "g1" }),
       on("c1", { mask: "mk1", track: "t4", source: "i4", via }),
       on("c3", { mask: "mk2", track: "t4", source: "i4" }),
@@ -585,7 +584,7 @@ describe("the facts gathered (Decision 9)", () => {
     const adjusted = await run(exportPreflightOf(deps, req));
     expect(adjusted.facts.layers ?? []).toEqual([]);
     expect(adjusted.report.refusals).toEqual([]);
-    // An image (not drawn on the export path yet) on another video track: refused before submit.
+    // An image (drawn on the export path since Task 19) whose original is gone: only that is refused.
     const snap2 = JSON.parse(await s.engine.snapshot("main")) as { rev: number };
     await s.engine.commit(
       tx("t4", snap2.rev, [
@@ -595,16 +594,16 @@ describe("the facts gathered (Decision 9)", () => {
       ]),
     );
     const r = await run(exportPreflightOf(deps, req));
-    expect(r.facts.layers).toEqual([{ code: "LAYER_UNAVAILABLE", item: expect.any(String), details: { reason: "notYet", kind: "image" } }]);
-    expect(r.report.refusals.map((e) => e.code)).toEqual(["ORIGINALS_MISSING", "LAYER_UNAVAILABLE"]);
+    expect(r.facts.layers ?? []).toEqual([]);
+    expect(r.report.refusals.map((e) => e.code)).toEqual(["ORIGINALS_MISSING"]);
     const past = await Effect.runPromise(Effect.flip(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", from: "0", to: "9", template: av1Web(), purpose: "export" })));
     expect(past.code).toBe("INVALID_RANGE");
   });
 
-  test("a matte track holding a layer an export cannot draw refuses the export up front, on the reader too (arch D47 plan step 7.1)", async () => {
+  test("a matte track holding an image is drawn on the export path (Task 19): only its gone original refuses, on no reader (arch D47 plan step 7.1)", async () => {
     const s = await setup();
     const snap = JSON.parse(await s.engine.snapshot("main")) as { rev: number };
-    // A hidden video track holding an image (not drawn on the export path), read by an
+    // A hidden video track holding an image (drawn through `Pictures` since Task 19), read by an
     // adjustment layer's track mask.
     await s.engine.commit(
       tx("t3", snap.rev, [
@@ -623,16 +622,10 @@ describe("the facts gathered (Decision 9)", () => {
     const reader = items.find((i) => i.kind === "adjustment");
     const track = reader?.masks?.[0]?.track;
     expect(reader?.masks).toEqual([{ mask: expect.stringMatching(/^mk/), track: expect.any(String) }]);
-    expect(r.facts.layers).toEqual([
-      { code: "LAYER_UNAVAILABLE", item: image, details: { reason: "notYet", kind: "image" } },
-      { code: "LAYER_UNAVAILABLE", item: reader?.item, details: { reason: "notYet", mask: reader?.masks?.[0]?.mask, track, source: image } },
-    ]);
-    expect(r.report.refusals.map((e) => e.code)).toEqual(["ORIGINALS_MISSING", "LAYER_UNAVAILABLE"]);
-    const rows = (r.report.refusals[1]?.details as { items: Array<{ item: string; source?: string }> }).items;
-    expect(rows.map((row) => [row.item, row.source])).toEqual([
-      [image, undefined],
-      [reader?.item, image],
-    ]);
+    // The reader's folded list reads the hidden track, which holds the image: the walk saw it, and it is drawn.
+    expect(r.facts.render.refs.mattes).toEqual([{ item: reader?.item, mask: reader?.masks?.[0]?.mask, track, items: [image] }]);
+    expect(r.facts.layers ?? []).toEqual([]);
+    expect(r.report.refusals.map((e) => e.code)).toEqual(["ORIGINALS_MISSING"]);
   });
 });
 
