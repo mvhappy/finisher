@@ -8,7 +8,7 @@
 //   installed manifest, by `job.via.plugin`), the artifact id is its recipe's, the recipe names
 //   the analyzer qualified by that plugin (`<plugin>:<analyzer>`, 17-run) and the run's own
 //   input, language and params, and every model is one the analyzer names, with the manifest's hash.
-// - A batch of one item (the input fingerprint; 5D's stage contract), `crashRestarts` (a crash
+// - A batch of one item (the input fingerprint; 5D's stage contract, its result in 5D's shape too: `analyzeCombine`), `crashRestarts` (a crash
 //   restarts from the start; the transcript is deterministic), at most 2 attempts, pool `cpu`,
 //   4 h, a stall after 120 s without progress, deduped by artifact id (per owner: a deduped
 //   submit for another project shares the job, and its project is served by its caller, 17-run). Memory: the analyzer's
@@ -49,10 +49,22 @@ export const ANALYZE_STALL_S = 120;
 /** pl §3.3: an analyzer may declare up to 16 GiB. */
 export const MAX_ANALYZER_MIB = 16_384;
 
-/** What an analysis commits: the artifact and whether it was cached already. */
+/** What an analysis commits: the artifact, whether it was cached already, and its input. */
 export interface AnalyzeOutcome {
   readonly artifact: string;
   readonly existed: boolean;
+  readonly fingerprint: string;
+}
+
+/**
+ * The job's result: the outcome, and 5D's batch shape `{items, itemErrors}` keyed by the input
+ * fingerprint, so a library stage's pump reads it as done (8C Task 18; `stage-outcome.ts`).
+ */
+export type AnalyzeResult = AnalyzeOutcome & { readonly items: Readonly<Record<string, { readonly artifact: string; readonly existed: boolean }>>; readonly itemErrors: readonly [] };
+
+export function analyzeCombine(results: ReadonlyArray<unknown>): AnalyzeResult | null {
+  const last = results.at(-1) as AnalyzeOutcome | undefined;
+  return last === undefined ? null : { ...last, items: { [last.fingerprint]: { artifact: last.artifact, existed: last.existed } }, itemErrors: [] };
 }
 
 export interface AnalyzeKindDeps {
@@ -181,7 +193,7 @@ function commitAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun }
       projects: job.project === undefined ? [] : [job.project],
       ...(pack && analyzer.artifactSchema !== undefined ? { schema: analyzer.artifactSchema } : {}),
     });
-    return { artifact: committed.entry.artifact, existed: committed.existed } satisfies AnalyzeOutcome;
+    return { artifact: committed.entry.artifact, existed: committed.existed, fingerprint: p.input.fingerprint } satisfies AnalyzeOutcome;
   });
 }
 
@@ -195,7 +207,7 @@ export function analyzeKind(d: AnalyzeKindDeps): KindSpec<AnalyzeRun, AnalyzeOut
     maxAttempts: 2,
     defaultPriority: "normal",
     resources: ["cpu"],
-    batch: { items: (p) => [p.input.fingerprint], restrict: (p) => p, combine: (results) => results.at(-1) ?? null },
+    batch: { items: (p) => [p.input.fingerprint], restrict: (p) => p, combine: analyzeCombine },
     crashRestarts: true,
     dedupe: (p) => JSON.stringify([ANALYZE_KIND, p.artifact]),
     // The limit is fixed at dispatch: a job whose analyzer is gone gets the family's and is refused at `prepare`.

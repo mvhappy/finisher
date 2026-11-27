@@ -1,0 +1,126 @@
+// The `transcripts` catalog extension (plan 8C Task 18, Decision 21; 5D Decision 24's module
+// rule): a module loaded by URL in both catalog threads, its migration run by the indexer, its
+// ops in the indexer and its `match` query in the reader. Over the real catalog threads.
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, type TranscriptMatch, transcriptSpans } from "../src/analysis/catalog-ext.ts";
+import { CatalogExtensionRegistry } from "../src/library/catalog/extensions.ts";
+import { catalogPath } from "../src/library/catalog/open.ts";
+import { type Scratch, failCode, newLib, run, scratch, stopAll, threads } from "./library/support/catalog.ts";
+
+let s: Scratch;
+beforeEach(() => {
+  s = scratch();
+});
+afterEach(async () => {
+  await stopAll();
+  s.cleanup();
+});
+
+const withTranscripts = (): CatalogExtensionRegistry => {
+  const r = new CatalogExtensionRegistry();
+  r.register({ name: TRANSCRIPTS_EXTENSION, module: TRANSCRIPTS_MODULE });
+  return r;
+};
+
+const peek = <A>(path: string, f: (db: DatabaseSync) => A): A => {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return f(db);
+  } finally {
+    db.close();
+  }
+};
+
+const word = (text: string, i: number) => ({ text, startMs: i * 500, endMs: i * 500 + 400, conf: 0.9, timing: "aligned", filler: false });
+
+/** A transcript of two segments: "the quick brown fox" and "jumps over the lazy dog". */
+const TRANSCRIPT = {
+  language: "en",
+  words: ["the", "quick", "brown", "fox", "jumps", "over", "the", "lazy", "dog"].map(word),
+  segments: [
+    { startMs: 0, endMs: 1900, words: [0, 4] },
+    { startMs: 2000, endMs: 4400, words: [4, 9] },
+  ],
+};
+
+const upsert = (fileId: number, artifact: string, t = TRANSCRIPT) => ({ fileId, artifact, language: t.language, spans: transcriptSpans(t) });
+
+test("catalog_ext_migrates_in_both_threads", async () => {
+  const c = await threads(s, { extensions: withTranscripts() });
+  const lib = newLib();
+  await run(c.indexer.open(lib));
+  // The indexer ran the chain; the reader imported the module too (its query answers).
+  expect(await run(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query: "fox", limit: 10 }))).toEqual([]);
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(1, "ar:transcript:0000000000000001")));
+  const hits = (await run(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query: "fox", limit: 10 }))) as TranscriptMatch[];
+  expect(hits.map((h) => h.fileId)).toEqual([1]);
+  // A query cannot write (the reader's connection is read-only).
+  expect(await failCode(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(2, "ar:transcript:0000000000000002")))).toBe("CATALOG_OP_UNKNOWN");
+  await c.shutdown();
+  const path = catalogPath(s.serverData, lib);
+  expect(peek(path, (db) => db.prepare("SELECT chain, n FROM migrations WHERE chain = ?").all(TRANSCRIPTS_EXTENSION))).toEqual([{ chain: TRANSCRIPTS_EXTENSION, n: 1 }]);
+  const meta = peek(path, (db) => Object.fromEntries((db.prepare("SELECT key, value FROM meta").all() as Array<{ key: string; value: string }>).map((r) => [r.key, r.value])));
+  expect(meta).toMatchObject({ "formatVersion.transcripts": "1", "minReaderVersion.transcripts": "1" });
+  // Contentless: the text itself is not stored, only its index.
+  const tables = peek(path, (db) => (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name));
+  expect(tables).toContain("transcript_spans");
+  expect(tables).not.toContain("transcript_text_content");
+});
+
+test("catalog_upsert_and_match", async () => {
+  const c = await threads(s, { extensions: withTranscripts() });
+  const lib = newLib();
+  await run(c.indexer.open(lib));
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(7, "ar:transcript:00000000000000a7")));
+  const other = { language: "de", words: ["der", "schnelle", "Fuchs"].map(word), segments: [{ startMs: 0, endMs: 1400, words: [0, 3] }] };
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(8, "ar:transcript:00000000000000a8", other)));
+  const match = (query: string, limit = 10) => run(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query, limit })) as Promise<TranscriptMatch[]>;
+  // Word offsets: the matching segment's words, `[a, b)` in the transcript's word array.
+  const lazy = await match("lazy dog");
+  expect(lazy).toEqual([{ fileId: 7, artifact: "ar:transcript:00000000000000a7", language: "en", words: [4, 9], score: expect.any(Number) }]);
+  expect(await match("quick")).toEqual([expect.objectContaining({ fileId: 7, words: [0, 4] })]);
+  // Both segments hold "the": ranked, best first, `limit` honoured.
+  const the = await match("the");
+  expect(the.map((h) => h.words)).toHaveLength(2);
+  expect(the[0]!.score).toBeLessThanOrEqual(the[1]!.score);
+  expect(await match("the", 1)).toHaveLength(1);
+  // Case and diacritics folded (unicode61).
+  expect(await match("fuchs")).toEqual([expect.objectContaining({ fileId: 8, language: "de", words: [0, 3] })]);
+  // Upsert replaces a file's rows: a new artifact for file 7 drops the old one's.
+  const again = { language: "en", words: ["hello", "world"].map(word), segments: [{ startMs: 0, endMs: 900, words: [0, 2] }] };
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(7, "ar:transcript:00000000000000b7", again)));
+  expect(await match("lazy")).toEqual([]);
+  expect(await match("hello")).toEqual([expect.objectContaining({ fileId: 7, artifact: "ar:transcript:00000000000000b7", words: [0, 2] })]);
+  // A query is FTS5 syntax over words only: a malformed one is refused, not a crash.
+  expect(await failCode(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query: "\"unclosed", limit: 5 }))).toBe("CATALOG_OP_FAILED");
+  // Bad args are refused.
+  expect(await failCode(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query: "x", limit: 0 }))).toBe("CATALOG_OP_FAILED");
+  expect(await failCode(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", { fileId: "7" }))).toBe("CATALOG_OP_FAILED");
+});
+
+test("transcript spans: segments, else windows of words", () => {
+  expect(transcriptSpans(TRANSCRIPT)).toEqual([
+    { words: [0, 4], text: "the quick brown fox" },
+    { words: [4, 9], text: "jumps over the lazy dog" },
+  ]);
+  const bare = { language: "en", words: Array.from({ length: 70 }, (_, i) => word(`w${i}`, i)), segments: [] };
+  expect(transcriptSpans(bare).map((s) => s.words)).toEqual([
+    [0, 32],
+    [32, 64],
+    [64, 70],
+  ]);
+  expect(transcriptSpans({ language: "en", words: [], segments: [] })).toEqual([]);
+});
+
+test("catalog_remove_on_file_gone (the op)", async () => {
+  const c = await threads(s, { extensions: withTranscripts() });
+  const lib = newLib();
+  await run(c.indexer.open(lib));
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(1, "ar:transcript:0000000000000001")));
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(2, "ar:transcript:0000000000000002")));
+  expect(await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "remove", { fileIds: [1] }))).toEqual({ removed: 2 });
+  const hits = (await run(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query: "fox", limit: 10 }))) as TranscriptMatch[];
+  expect(hits.map((h) => h.fileId)).toEqual([2]);
+  expect(await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "remove", { fileIds: [1] }))).toEqual({ removed: 0 });
+});

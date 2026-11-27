@@ -288,13 +288,15 @@ export class StagePump {
     try {
       const pools = this.#d.book.pools(row.id);
       if (pools === undefined) throw new FinError({ code: "LIBRARY_NOT_FOUND", message: "the library has no pools", details: { id: row.id } });
-      const params = spec.params(files, { library: row.id, pools });
-      const view = await exec(this.#d.engine.submit(SYSTEM_OWNER, { kind: spec.jobKind, params, library: row.id, priority }));
+      const params: unknown = await spec.params(files, { library: row.id, pools });
+      // A plugin stage's job names its plugin and its owner's rights (8C Decision 21).
+      const job = spec.job?.(files, { library: row.id });
+      const view = await exec(this.#d.engine.submit(SYSTEM_OWNER, { kind: spec.jobKind, params, library: row.id, priority, ...(job === undefined ? {} : { via: job.via, rights: job.rights }) }));
       const claim = this.inflight.rename(reserved, view.id);
       // Its end waits until its rows say `queued` (`#recorded`): a quick end must not be overwritten.
       if (claim !== undefined) claim.recording = true;
-      if (claim !== undefined && this.#usable(row.id) === undefined) {
-        // Paused or offline while the submit ran: cancelled like the library's other jobs.
+      if (claim !== undefined && (this.#usable(row.id) === undefined || this.#d.stages.get(spec.name)?.version !== spec.version)) {
+        // Paused, offline or unregistered while the submit ran: cancelled like the library's other jobs.
         claim.free = true;
         await exec(this.#d.engine.cancel(view.id)).catch(() => undefined);
       }
@@ -454,6 +456,23 @@ export class StagePump {
     this.#armSweep();
     const registered = this.#d.stages.get(spec.name)!;
     for (const row of this.#d.registry.list()) void this.attach(row.id, registered).catch((e) => this.#d.log("warning", `stage pump: ${spec.name} in library ${row.id}: ${toFin(e).code}`));
+  }
+
+  /**
+   * Unregisters a stage (8C Decision 21): nothing more is submitted for it, prioritized entries
+   * of it go, and its queued and running jobs are cancelled on the free path, so their rows go
+   * back to pending with no attempt spent; its rows stay, and `register` resumes them.
+   */
+  async unregister(name: string): Promise<void> {
+    if (!this.#d.stages.unregister(name)) return;
+    for (const [key, w] of this.#wanted) if (w.stage === name) this.#wanted.delete(key);
+    for (const row of this.#d.registry.list()) {
+      for (const c of this.inflight.jobsOf(row.id)) {
+        if (c.stage !== name || c.reserved) continue;
+        c.free = true;
+        await exec(this.#d.engine.cancel(c.jobId)).catch(() => undefined);
+      }
+    }
   }
 
   /** Decision 41: `stage` of `fp` now, alone, at `normal` priority, after its dependencies. */

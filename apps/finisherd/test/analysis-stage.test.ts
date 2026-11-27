@@ -1,0 +1,418 @@
+// The library stage per analyzer (plan 8C Task 18, Decision 21), through the real stage pump:
+// registered once its analyzer's models are ready, versioned by the effective recipe, after
+// `pcm16m`, unregistered on disable (its jobs cancelled on the free path, its rows kept),
+// fetching models for default stages, and the `transcripts` catalog extension kept in step.
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { Effect } from "effect";
+import { afterEach, describe, expect, test } from "vitest";
+import { TRANSCRIPTS_EXTENSION, type TranscriptMatch } from "../src/analysis/catalog-ext.ts";
+import type { AnalyzerRow } from "../src/analysis/choose.ts";
+import { ModelManager } from "../src/analysis/models.ts";
+import { stageNameOf, stageVersionOf } from "../src/analysis/stage.ts";
+import { scanLibrary } from "../src/library/admin.ts";
+import { FREE_CODES, itemFates } from "../src/library/stage-outcome.ts";
+import { type TestStageKnobs, testStage } from "./library/support/stages.ts";
+import {
+  closeStageRigs, eventually, ID, MODEL, MODEL_B, sleeping, STAGE, STAGE_ANALYZER, type StageRig, stageRig, VERSION, WAIT,
+} from "./support/analysis-stage-rig.ts";
+
+afterEach(closeStageRigs, 60_000);
+
+const T = 120_000;
+const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(e);
+
+/** The analyze jobs of `fp`. */
+const jobsOf = (rig: StageRig, fp: string) => rig.jobs().filter((j) => (j.params as { input?: { fingerprint?: string } }).input?.fingerprint === fp);
+
+const done = (rig: StageRig, fp: string, lib?: string) => eventually(async () => ((await rig.row(fp, lib))?.state === "done" ? rig.row(fp, lib) : undefined));
+
+const match = (rig: StageRig, lib: string, query: string) =>
+  run(rig.live.catalogs.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query, limit: 10 })) as Promise<TranscriptMatch[]>;
+
+describe("registration", () => {
+  test(
+    "stage_registered_per_library_analyzer",
+    async () => {
+      const other = { ...STAGE_ANALYZER, id: "loose" };
+      const { stage: _none, ...plain } = { ...STAGE_ANALYZER, id: "plain" };
+      const rig = await stageRig({ analyzers: [STAGE_ANALYZER, plain, { ...other, stage: { library: false } }] });
+      await rig.stages.start();
+      expect(rig.registered.map((s) => s.name)).toEqual([STAGE]);
+      const spec = rig.registered[0]!;
+      expect(spec).toMatchObject({ jobKind: "plugin.analyze", batch: 1, maxInFlight: 1, priority: "background", dependsOn: ["pcm16m"] });
+      expect(spec.version).toMatch(/^[0-9a-f]{16}$/);
+      // The pump runs it: each file's transcript is made once.
+      const fa = await rig.fp("a.wav");
+      const fb = await rig.fp("b.wav");
+      await done(rig, fa);
+      await done(rig, fb);
+      expect(jobsOf(rig, fa)).toHaveLength(1);
+      // A name the 5D grammar takes: `@scope/name` is `scope.name`, a long one hashed.
+      expect(stageNameOf("@finisher/speech", "speech")).toBe("analyze:finisher.speech:speech");
+      const long = stageNameOf(`@${"s".repeat(39)}/${"n".repeat(60)}`, "a".repeat(32));
+      expect(long).toMatch(/^analyze:[0-9a-f]{16}$/);
+    },
+    T,
+  );
+
+  test(
+    "stage_not_registered_until_models_ready",
+    async () => {
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id] }], models: [MODEL] });
+      await rig.stages.start();
+      const fa = await rig.fp("a.wav");
+      await eventually(async () => (await run(rig.live.svc.stageStates(fa))).some((r) => r.stage === "pcm16m" && r.state === "done"));
+      expect(rig.registered).toEqual([]);
+      // No row at all: nothing is `skipped` (which `prioritize` would read as lost for good).
+      expect(await rig.row(fa)).toBeUndefined();
+      expect(rig.jobs()).toEqual([]);
+      // The fetch lands: registered at once, and the pump runs it.
+      rig.models.land(MODEL.sha256);
+      await eventually(() => rig.registered.length === 1);
+      await done(rig, fa);
+      // A model that fails unregisters it again (Decision 10), until it is ready again.
+      rig.models.fail(MODEL.sha256);
+      await eventually(() => rig.unregistered.includes(STAGE));
+      rig.models.land(MODEL.sha256);
+      await eventually(() => rig.registered.length === 2);
+    },
+    T,
+  );
+
+  test(
+    "stage_registered_late_is_pumped",
+    async () => {
+      // The library is attached and its `pcm16m` rows are done before the stage exists.
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id] }], models: [MODEL] });
+      const fa = await rig.fp("a.wav");
+      const fb = await rig.fp("b.wav");
+      await eventually(async () => (await run(rig.live.svc.stageStates(fb))).some((r) => r.stage === "pcm16m" && r.state === "done"));
+      await rig.stages.start();
+      rig.models.land(MODEL.sha256);
+      await done(rig, fa);
+      await done(rig, fb);
+    },
+    T,
+  );
+
+  test(
+    "enable_with_models_ready_registers_at_once",
+    async () => {
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id] }], models: [MODEL], ready: [MODEL.sha256] });
+      rig.setEnabled(false);
+      await rig.stages.start();
+      expect(rig.registered).toEqual([]);
+      rig.setEnabled(true);
+      await eventually(() => rig.registered.length === 1);
+      // Nothing was fetched: the models were ready.
+      expect(rig.models.asked).toEqual([]);
+      await done(rig, await rig.fp("a.wav"));
+    },
+    T,
+  );
+
+  test(
+    "stage_depends_on_pcm16m",
+    async () => {
+      let failing = "";
+      const rig = await stageRig({ pcm16m: (files) => (files[0]!.display === "a.wav" ? { failItems: { [files[0]!.fp]: "FEED_FAILED" } } : {}) });
+      failing = await rig.fp("a.wav");
+      await rig.stages.start();
+      const fb = await rig.fp("b.wav");
+      await done(rig, fb);
+      // `a.wav`'s feed failed: no analysis of it is pending or submitted.
+      expect(jobsOf(rig, failing)).toEqual([]);
+      expect(await rig.row(failing)).toBeUndefined();
+    },
+    T,
+  );
+
+  test(
+    "stage_job_carries_via_and_library_only_rights",
+    async () => {
+      const rig = await stageRig({ files: ["a.wav"] });
+      await rig.stages.start();
+      const fa = await rig.fp("a.wav");
+      await done(rig, fa);
+      const [job] = jobsOf(rig, fa);
+      expect(job).toBeDefined();
+      // `jobs/submit.ts`' plugin-job check passed: its plugin and its owner's rights.
+      expect(job!.owner).toEqual({ kind: "system", id: "library" });
+      expect(job!.via).toEqual({ plugin: `${ID}@${VERSION}` });
+      expect(job!.library).toBe(rig.lib);
+      expect(job!.project).toBeUndefined();
+      expect(job!.priority).toBe("background");
+      const rights = job!.rights!;
+      expect(rights.principal).toEqual({ kind: "system", id: "library" });
+      expect(rights.projects).toEqual([]);
+      expect(rights.branch ?? undefined).toBeUndefined();
+      expect(rights.libraries).toEqual([rig.lib]);
+      expect(rights.scopes).not.toContain("project.read");
+      expect(rights.scopes).not.toContain("project.write");
+      expect(rights.rightsHash).toMatch(/^[0-9a-f]{32}$/);
+    },
+    T,
+  );
+});
+
+describe("the stage's version", () => {
+  const row = (o: { sha?: string; defaults?: unknown } = {}): AnalyzerRow => ({
+    id: `${ID}:transcribe`,
+    plugin: { id: ID, version: VERSION, source: "registry", bundled: false },
+    grants: [],
+    contribution: { ...(STAGE_ANALYZER as object), models: [MODEL.id], ...(o.defaults === undefined ? {} : { defaults: o.defaults }) } as never,
+    models: [{ ...MODEL, sha256: o.sha ?? MODEL.sha256 } as never],
+  });
+
+  test(
+    "stage_version_moves_with_effective_recipe",
+    async () => {
+      const ort = (version: string) => () => ({ dir: "/nowhere", version });
+      const base = await run(stageVersionOf(row(), ort("1.31.0")));
+      expect(await run(stageVersionOf(row(), ort("1.31.0")))).toBe(base);
+      // A model's hash, a default param and the ORT version each move it.
+      expect(await run(stageVersionOf(row({ sha: "c".repeat(64) }), ort("1.31.0")))).not.toBe(base);
+      expect(await run(stageVersionOf(row({ defaults: { n: 2, probe: { text: "x" } } }), ort("1.31.0")))).not.toBe(base);
+      expect(await run(stageVersionOf(row(), ort("1.32.0")))).not.toBe(base);
+
+      // Through the pump: a new ORT re-registers the stage at its new version, and done rows run again.
+      let version = "1.31.0";
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id] }], models: [MODEL], ready: [MODEL.sha256], files: ["a.wav"], ort: () => version });
+      await rig.stages.start();
+      const fa = await rig.fp("a.wav");
+      const first = await done(rig, fa);
+      version = "1.32.0";
+      await rig.stages.sync();
+      expect(rig.unregistered).toEqual([STAGE]);
+      expect(rig.registered.map((s) => s.version)).toEqual([first!.version, expect.not.stringMatching(first!.version)]);
+      const second = await eventually(async () => {
+        const r = await rig.row(fa);
+        return r?.state === "done" && r.version !== first!.version ? r : undefined;
+      });
+      expect(second.version).toBe(rig.registered[1]!.version);
+      expect(jobsOf(rig, fa)).toHaveLength(2);
+    },
+    T,
+  );
+});
+
+describe("auto-fetch", () => {
+  const withModels = { ...STAGE_ANALYZER, models: [MODEL.id, MODEL_B.id] };
+
+  test(
+    "autofetch_at_start_for_default_stage",
+    async () => {
+      const rig = await stageRig({ analyzers: [withModels], models: [MODEL, MODEL_B] });
+      await rig.stages.start();
+      // Every model the analyzer names (deviation: no per-language subset, see the plan's As built).
+      expect(rig.models.asked).toEqual([{ plugin: ID, ids: [MODEL.id, MODEL_B.id] }]);
+      expect(rig.registered).toEqual([]);
+      // A stage that is not a default one fetches nothing unasked.
+      const quiet = await stageRig({ analyzers: [{ ...withModels, stage: { library: true, default: false, dependsOn: ["pcm16m"] } }], models: [MODEL, MODEL_B] });
+      await quiet.stages.start();
+      expect(quiet.models.asked).toEqual([]);
+      // With fetching switched off, nothing either (the refusal is the manager's).
+      const off = await stageRig({ analyzers: [withModels], models: [MODEL, MODEL_B] });
+      off.models.autoFetch = false;
+      await off.stages.start();
+      expect(off.registered).toEqual([]);
+    },
+    T,
+  );
+
+  test(
+    "autofetch_on_library_attach_and_plugin_enable",
+    async () => {
+      const rig = await stageRig({ analyzers: [withModels], models: [MODEL, MODEL_B], noLibrary: true });
+      await rig.stages.start();
+      // No library runs the stage yet: nothing to fetch for.
+      expect(rig.models.asked).toEqual([]);
+      await rig.attach(["a.wav"]);
+      await eventually(() => rig.models.asked.length === 1);
+      // Disabled and enabled again: fetched again.
+      rig.setEnabled(false);
+      await rig.stages.sync();
+      const before = rig.models.asked.length;
+      rig.setEnabled(true);
+      await eventually(() => rig.models.asked.length > before);
+    },
+    T,
+  );
+
+  test(
+    "autofetch_needs_supported_languages",
+    async () => {
+      // An empty list (Decision 24: nothing passed the gate) fetches nothing.
+      const none = await stageRig({ analyzers: [{ ...withModels, appliesTo: { media: ["audio"], languages: [] } }], models: [MODEL, MODEL_B] });
+      await none.stages.start();
+      expect(none.models.asked).toEqual([]);
+      // `en` only: every model the analyzer names (deviation, owner-directed: no manifest field
+      // ties a model to a language, and the job needs all of them).
+      const en = await stageRig({ analyzers: [withModels], models: [MODEL, MODEL_B] });
+      await en.stages.start();
+      expect(en.models.asked).toEqual([{ plugin: ID, ids: [MODEL.id, MODEL_B.id] }]);
+    },
+    T,
+  );
+});
+
+describe("disable and removal", () => {
+  test(
+    "disable_unregisters_stage_and_rows_stay",
+    async () => {
+      const rig = await stageRig({ files: ["a.wav"] });
+      await rig.stages.start();
+      const fa = await rig.fp("a.wav");
+      const row = await done(rig, fa);
+      rig.setEnabled(false);
+      await eventually(() => rig.unregistered.includes(STAGE));
+      // Its rows are left as they are.
+      expect(await rig.row(fa)).toEqual(row);
+      expect(rig.stages.registered()).toEqual([]);
+    },
+    T,
+  );
+
+  test(
+    "disable_mid_job_spends_no_attempt",
+    async () => {
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(20_000) }], files: ["a.wav"] });
+      await rig.stages.start();
+      const fa = await rig.fp("a.wav");
+      const job = await eventually(() => jobsOf(rig, fa).find((j) => j.state === "running"));
+      rig.setEnabled(false);
+      const ended = await rig.live.t.wait(job.id, WAIT);
+      expect(ended.state).toBe("cancelled");
+      // Back to pending, no attempt spent.
+      const pending = await eventually(async () => {
+        const r = await rig.row(fa);
+        return r?.state === "stale" ? r : undefined;
+      });
+      expect(pending.attempts).toBe(0);
+      // Registered again (at once: no model to wait for), `prioritize` finds it and runs it now.
+      rig.setEnabled(true);
+      await eventually(() => rig.registered.length === 2);
+      await run(rig.live.svc.prioritize(fa, STAGE));
+      await done(rig, fa);
+    },
+    T,
+  );
+
+  test(
+    "a job that ends PLUGIN_AUTHORITY_RETIRED, PLUGIN_DISABLED or PLUGIN_REVOKED spends no attempt",
+    async () => {
+      for (const code of ["PLUGIN_AUTHORITY_RETIRED", "PLUGIN_DISABLED", "PLUGIN_REVOKED"]) {
+        expect(FREE_CODES.has(code)).toBe(true);
+        const fates = itemFates({ state: "failed", error: { code, message: "m", details: {} } } as never, ["fp1"], false);
+        expect(fates.get("fp1")).toEqual({ fate: "pending", code });
+      }
+      // Through the real pump: the first job ends `PLUGIN_AUTHORITY_RETIRED`, the row goes back
+      // to pending with no attempt spent, and the next job makes it.
+      const rig = await stageRig({ files: ["a.wav"] });
+      const fa = await rig.fp("a.wav");
+      let calls = 0;
+      rig.live.svc.registerStage(testStage("t.retired", { dependsOn: ["pcm16m"], knobs: (): TestStageKnobs => (calls++ === 0 ? { jobError: "PLUGIN_AUTHORITY_RETIRED" } : {}) }));
+      const row = await eventually(async () => {
+        const stored = await run(rig.live.catalogs.reader.stageRows(rig.lib, { fps: [fa], stage: "t.retired" }));
+        return stored.rows.find((r) => r.state === "done");
+      });
+      expect(row.attempts).toBe(0);
+      expect(calls).toBeGreaterThanOrEqual(2);
+    },
+    T,
+  );
+
+  test(
+    "reregister_resumes_rows",
+    async () => {
+      // `b.wav`'s job is caught running at the disable; registered again at another version, it resumes.
+      let version = "1.31.0";
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id], defaults: sleeping(15_000) }], models: [MODEL], ready: [MODEL.sha256], files: ["b.wav"], ort: () => version });
+      await rig.stages.start();
+      const fb = await rig.fp("b.wav");
+      await eventually(() => jobsOf(rig, fb).find((j) => j.state === "running"));
+      rig.setEnabled(false);
+      await eventually(async () => (await rig.row(fb))?.state === "stale");
+      version = "1.32.0";
+      rig.setEnabled(true);
+      await eventually(() => rig.registered.length === 2);
+      const r = await eventually(async () => {
+        const x = await rig.row(fb);
+        return x?.state === "done" ? x : undefined;
+      }, 90_000);
+      expect(rig.registered[1]!.version).not.toBe(rig.registered[0]!.version);
+      expect(r.version).toBe(rig.registered[1]!.version);
+    },
+    150_000,
+  );
+
+  test(
+    "model_rm_refused_while_stage_needs_it",
+    async () => {
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id] }], models: [MODEL], ready: [MODEL.sha256], files: ["a.wav"] });
+      await rig.stages.start();
+      expect(rig.stages.stageOf(MODEL.sha256)).toBe(STAGE);
+      // The real manager asks the stages (its `stageOf`): `MODEL_IN_USE {stage}`.
+      const control = (rig.live as unknown as { control: { db: import("node:sqlite").DatabaseSync } }).control;
+      const manager = new ModelManager({ db: control.db, store: ModelManager.openStore(rig.serverData, control.db), autoFetch: () => false, stageOf: (sha) => rig.stages.stageOf(sha) });
+      manager.register(ID, "registry", [MODEL as never]);
+      const refused = await run(Effect.flip(manager.remove([MODEL.id])));
+      expect(refused).toMatchObject({ code: "MODEL_IN_USE", details: { stage: STAGE, model: MODEL.id } });
+      // Once the stage is unregistered, it can go.
+      rig.setEnabled(false);
+      await eventually(() => rig.stages.stageOf(MODEL.sha256) === undefined);
+      expect(await run(manager.remove([MODEL.id]))).toEqual({ removedModels: [MODEL.id] });
+      manager.close();
+    },
+    T,
+  );
+});
+
+describe("done by artifact and the catalog", () => {
+  test(
+    "stage_is_done_by_artifact",
+    async () => {
+      const rig = await stageRig({ files: ["a.wav"] });
+      await rig.stages.start();
+      const fa = await rig.fp("a.wav");
+      await done(rig, fa, rig.lib);
+      expect(jobsOf(rig, fa)).toHaveLength(1);
+      // Another library holding the same file: its row is done from the artifact, no job.
+      const { copyFileSync, mkdirSync } = await import("node:fs");
+      const other = join(rig.root, "..", "other");
+      mkdirSync(other, { recursive: true });
+      copyFileSync(join(rig.root, "a.wav"), join(other, "a.wav"));
+      const lib2 = await rig.attach([], other);
+      const r = await done(rig, fa, lib2);
+      expect(r!.code).toBe("CACHED");
+      expect(jobsOf(rig, fa)).toHaveLength(1);
+      // Its catalog has the transcript too.
+      await eventually(async () => (await match(rig, lib2, "hello")).length === 1);
+    },
+    T,
+  );
+
+  test(
+    "catalog_upsert_and_remove_on_file_gone",
+    async () => {
+      const rig = await stageRig({ files: ["a.wav", "b.wav"] });
+      await rig.stages.start();
+      const fa = await rig.fp("a.wav");
+      const fb = await rig.fp("b.wav");
+      await done(rig, fa);
+      await done(rig, fb);
+      // The stage's succeeded jobs wrote the transcripts' text (`TRANSCRIPT`: "hello world").
+      const hits = await eventually(async () => {
+        const h = await match(rig, rig.lib, "world");
+        return h.length === 2 ? h : undefined;
+      });
+      expect(hits.every((h) => h.language === "en" && h.words[0] === 0 && h.words[1] === 2 && h.artifact.startsWith("ar:transcript:"))).toBe(true);
+      // `a.wav` goes: its rows go with it.
+      rmSync(join(rig.root, "a.wav"));
+      await scanLibrary(rig.live.svc, rig.lib, { full: true });
+      await eventually(async () => (await match(rig, rig.lib, "world")).length === 1);
+    },
+    T,
+  );
+});

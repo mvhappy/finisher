@@ -1,0 +1,332 @@
+// The library stage per analyzer (plan 8C Task 18, Decision 21): an analyzer contribution with
+// `stage: {library: true, default?, dependsOn?}` is one 5D stage, registered only while the
+// analyzer's plugin is enabled and its models are `ready` (a missing model never marks a file
+// `skipped`, which `prioritize` reads as lost for good), and unregistered when the plugin goes
+// (disabled, revoked, crash-looped, removed) or a model turns `failed`. Its rows stay; registering
+// it again, at any version, resumes them.
+// - **Name** `analyze:<scope>.<name>:<analyzer>` (a plugin id `@scope/name` in 5D's stage-name
+//   grammar), else `analyze:` and 16 hex digits of BLAKE3 over `<plugin>:<analyzer>` when longer.
+// - **Version**: 16 hex digits of BLAKE3 over the canonical `{spec, feed, runtime}`: the recipe's
+//   spec with the resolved default params, the `pcm16m` feed's recipe and versions (not the
+//   decoder class: a file's own), and the runtime class; any change re-queues the stage.
+// - **Jobs**: `plugin.analyze`, one file each, one in flight per library, `background`, deduped
+//   by artifact id. The pump submits them as `system`; `job` gives the plugin (`via`) and rights
+//   `system` ∩ the plugin's grants with that library's reach alone (`libraryOnlyRights`: no
+//   project, no branch), so the job reaches its input by its catalogue row (no `admit`). The
+//   params are the recipe of the file's current `pcm16m` entry (the one `media.pcm` reads).
+// - **Done** when an artifact of the file's recipe exists (`isDone`): no job.
+// - **Models**: a default stage whose analyzer lists a language (`appliesTo.languages` absent or
+//   non-empty) fetches its analyzer's models in the background (`need`; `autoFetch` off: nothing)
+//   when an attached library runs it: at start, when a library is attached, when its plugin is
+//   enabled, and on the periodic sync (so `autoFetch` switched on is seen). Every model the
+//   analyzer names: the job needs them all, and no manifest field ties a model to a language
+//   (owner decision 2026-11-27, open: per-language subsets).
+// - **The `transcripts` catalog extension** (`catalog-ext.ts`), registered here: a transcript
+//   stage's done row (a job's or a cached one) writes the file's transcript text; a file gone or
+//   changed drops it.
+import type { FinError, ModelWatchEvent } from "@finisher/contracts";
+import type { EntryMeta, JobRights, ModelInfo, ModelRef, Permission } from "@finisher/core-types";
+import { blake3Hex, type TranscriptPage } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { finError, toFinError } from "../errors.ts";
+import { ANALYZE_KIND } from "../jobs/kinds/analyze.ts";
+import type { FileEvent, Libraries, StageFile, StageSpec } from "../library/api.ts";
+import type { IndexerClient } from "../library/catalog/client.ts";
+import { registerCatalogExtension } from "../library/catalog/extensions.ts";
+import { STAGE_NAME } from "../library/registry.ts";
+import { SYSTEM_OWNER } from "../library/states.ts";
+import { pcm16mEntryFor } from "../plugins/host/calls-analysis.ts";
+import { type Invoker, libraryOnlyRights, systemInvoker } from "../plugins/host/rights.ts";
+import type { AnalysesService } from "./api.ts";
+import { TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, transcriptSpans } from "./catalog-ext.ts";
+import { type AnalyzerRow, analyzersFor } from "./choose.ts";
+import type { OrtRuntime } from "./ort.ts";
+import { resolveAnalyzerParams } from "./params.ts";
+import { analyzeRunOf, feedOf, recipeOf, runtimeClassOf } from "./recipe.ts";
+
+registerCatalogExtension({ name: TRANSCRIPTS_EXTENSION, module: TRANSCRIPTS_MODULE });
+
+export const STAGE_PREFIX = "analyze:";
+/** The periodic sync (`autoFetch` switched on, missed triggers). */
+export const STAGE_SYNC_MS = 60_000;
+/** A transcript page read for the catalog (the RPC's most). */
+const PAGE_BYTES = 768_000;
+
+/** The model manager as the stages use it (`ModelManager`). */
+export interface StageModels {
+  register(plugin: string, source: string, refs: ReadonlyArray<ModelRef>): void;
+  list(): ReadonlyArray<ModelInfo>;
+  need(plugin: string, ids: ReadonlyArray<string>): Effect.Effect<unknown, FinError>;
+  onFailed(f: (sha256: string) => void): () => void;
+  watch(f: (e: ModelWatchEvent) => void): () => void;
+}
+
+export interface AnalysisStageDeps {
+  readonly libraries: Pick<Libraries, "list" | "registerStage" | "unregisterStage" | "onFile">;
+  readonly indexer: Pick<IndexerClient, "exec">;
+  readonly analyses: Pick<AnalysesService, "get" | "page">;
+  /** The plugin host's rights (invoker ∩ grants, at the class's generation now). */
+  readonly rightsOf: (invoker: Invoker, grants: ReadonlyArray<Permission>) => JobRights;
+  /** The media cache's entries of a fingerprint. */
+  readonly entriesFor: (fingerprint: string) => Promise<ReadonlyArray<EntryMeta>>;
+  readonly ort: () => OrtRuntime | FinError;
+  /** The server's model manager (opened only when an analyzer with a stage names models). */
+  readonly models: () => StageModels | undefined;
+  /** Installed plugins' changes (`PluginTables.onChange`). */
+  readonly plugins: { readonly onChange: (f: () => void) => () => void };
+  /** The analyzers (default: `analyzersFor(undefined)`, a library file's). */
+  readonly analyzers?: () => ReadonlyArray<AnalyzerRow>;
+  /** The periodic sync, ms (0: none; default `STAGE_SYNC_MS`). */
+  readonly syncEveryMs?: number;
+  readonly log?: (message: string) => void;
+}
+
+export interface AnalysisStages {
+  /** Subscribes to the triggers and syncs once. */
+  start(): Promise<void>;
+  /** Registers, re-registers and unregisters the stages as the analyzers and models are now. */
+  sync(): Promise<void>;
+  /** The registered stage whose analyzer needs model `sha256` (`models.rm`'s `MODEL_IN_USE`). */
+  stageOf(sha256: string): string | undefined;
+  registered(): string[];
+  close(): void;
+}
+
+/** The stage name of `plugin`'s `analyzer` (module docs). */
+export function stageNameOf(plugin: string, analyzer: string): string {
+  const plain = `${STAGE_PREFIX}${plugin.replace(/^@/, "").replace("/", ".")}:${analyzer}`;
+  return STAGE_NAME.test(plain) ? plain : `${STAGE_PREFIX}${blake3Hex(Buffer.from(`${plugin}:${analyzer}`)).slice(0, 16)}`;
+}
+
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v !== null && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v);
+}
+
+/** The stage version of `row` (module docs), or why it has none here (no runtime, bad defaults). */
+export function stageVersionOf(row: AnalyzerRow, ort: () => OrtRuntime | FinError): Effect.Effect<string, FinError> {
+  return Effect.gen(function* () {
+    const params = yield* resolveAnalyzerParams(row, undefined);
+    const runtime = runtimeClassOf(row, ort);
+    if (!("ort" in runtime)) return yield* Effect.fail(runtime);
+    const { decoderClass: _perFile, ...feed } = feedOf("");
+    const spec = { analyzer: row.id, analyzerVersion: row.contribution.version, models: row.models.map((m) => m.sha256).sort(), params };
+    return blake3Hex(Buffer.from(canonical({ spec, feed, runtime }))).slice(0, 16);
+  });
+}
+
+/** Whether `row` may fetch models unasked: it lists a language (absent: any; empty: none, Decision 24). */
+const listsLanguage = (row: AnalyzerRow): boolean => row.contribution.appliesTo.languages === undefined || row.contribution.appliesTo.languages.length > 0;
+
+interface Live {
+  readonly spec: StageSpec;
+  readonly row: AnalyzerRow;
+  readonly key: string;
+  /** The file's recipe and run, from its current `pcm16m` entry (undefined: none yet). */
+  readonly runOf: (fp: string) => Promise<{ readonly artifact: string; readonly params: unknown } | undefined>;
+}
+
+export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
+  const log = d.log ?? (() => {});
+  const analyzers = d.analyzers ?? (() => analyzersFor(undefined));
+  const live = new Map<string, Live>();
+  /** Stages whose models were asked for since their last trigger. */
+  const asked = new Set<string>();
+  let libraries = new Set<string>();
+  let running: Promise<void> | undefined;
+  let again = false;
+  let closed = false;
+  const subs: Array<() => void> = [];
+
+  const unregister = async (name: string): Promise<void> => {
+    if (!live.delete(name)) return;
+    await Effect.runPromise(d.libraries.unregisterStage(name));
+  };
+
+  const specOf = (row: AnalyzerRow, name: string, version: string): Live => {
+    const runOf = async (fp: string) => {
+      const entry = pcm16mEntryFor(await d.entriesFor(fp));
+      if (entry === undefined) return undefined;
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const params = yield* resolveAnalyzerParams(row, undefined);
+          const runtime = runtimeClassOf(row, d.ort);
+          if (!("ort" in runtime)) return yield* Effect.fail(runtime);
+          const made = yield* recipeOf({ row, params, fingerprint: fp, feed: feedOf(entry.decoderClass), runtime });
+          const frames = entry.files.reduce((n, f) => n + f.bytes, 0) / 4;
+          return { artifact: made.artifact, params: analyzeRunOf(row, made, Math.ceil((frames * 1000) / 16_000)) };
+        }),
+      );
+    };
+    const decl = row.contribution.stage!;
+    const spec: StageSpec = {
+      name,
+      version,
+      appliesTo: (f: StageFile) => f.kind === "media",
+      dependsOn: decl.dependsOn ?? [],
+      jobKind: ANALYZE_KIND,
+      batch: 1,
+      maxInFlight: 1,
+      priority: "background",
+      params: async (files) => {
+        const made = await runOf(files[0]!.fp);
+        if (made === undefined) throw finError("ANALYSIS_FAILED", "the file has no current pcm16m feed", { stage: "feed", reason: "feedMissing" });
+        return made.params;
+      },
+      job: (_files, ctx) => ({
+        via: { plugin: `${row.plugin.id}@${row.plugin.version}` },
+        rights: libraryOnlyRights(d.rightsOf(systemInvoker(SYSTEM_OWNER.id), row.grants), [ctx.library]),
+      }),
+      isDone: (fp) =>
+        Effect.promise(async () => {
+          const made = await runOf(fp).catch(() => undefined);
+          if (made === undefined) return false;
+          return (await Effect.runPromise(Effect.orElseSucceed(d.analyses.get(made.artifact), () => undefined))) !== undefined;
+        }),
+    };
+    return { spec, row, key: JSON.stringify([version, row.plugin.version, row.grants]), runOf };
+  };
+
+  /** Asks for `row`'s models when a default stage of it runs in an attached library (module docs). */
+  const fetchFor = async (row: AnalyzerRow, name: string, m: StageModels): Promise<void> => {
+    if (asked.has(name) || row.contribution.stage?.default !== true || !listsLanguage(row)) return;
+    if (!d.libraries.list().some((l) => l.stages.length === 0 || l.stages.includes(name))) return;
+    const got = await Effect.runPromise(Effect.result(m.need(row.plugin.id, row.models.map((x) => x.id))));
+    // `autoFetch` off (`MODEL_MISSING`): asked again on a later sync, so switching it on is seen.
+    if (got._tag === "Success") asked.add(name);
+  };
+
+  const once = async (): Promise<void> => {
+    const rows = analyzers().filter((r) => r.contribution.stage?.library === true);
+    const wanted = new Map(rows.map((r) => [stageNameOf(r.plugin.id, r.contribution.id), r] as const));
+    // A library attached since the last sync is a fetch trigger.
+    const now = new Set(d.libraries.list().map((l) => l.id));
+    if ([...now].some((id) => !libraries.has(id))) asked.clear();
+    libraries = now;
+    for (const name of [...live.keys()]) if (!wanted.has(name)) await unregister(name);
+    // A plugin gone (or never there) is a fetch trigger once it is back.
+    for (const name of [...asked]) if (!wanted.has(name)) asked.delete(name);
+    const m = rows.some((r) => r.models.length > 0) ? d.models() : undefined;
+    for (const [name, row] of wanted) {
+      if (row.models.length > 0) {
+        if (m === undefined) {
+          await unregister(name);
+          continue;
+        }
+        // The plugin's models, as every analyzer of it names them (registering replaces its set).
+        const refs = new Map(rows.filter((r) => r.plugin.id === row.plugin.id).flatMap((r) => r.models.map((x) => [x.sha256, x] as const)));
+        m.register(row.plugin.id, row.plugin.source, [...refs.values()]);
+        const ready = new Set(m.list().filter((i) => i.state === "ready").map((i) => i.sha256));
+        if (!row.models.every((x) => ready.has(x.sha256))) {
+          await unregister(name);
+          await fetchFor(row, name, m);
+          continue;
+        }
+      }
+      const version = await Effect.runPromise(Effect.result(stageVersionOf(row, d.ort)));
+      if (version._tag === "Failure") {
+        log(`finisherd: analysis: stage ${name} is not registered: ${version.failure.code}`);
+        await unregister(name);
+        continue;
+      }
+      const next = specOf(row, name, version.success);
+      if (live.get(name)?.key === next.key) continue;
+      await unregister(name);
+      d.libraries.registerStage(next.spec);
+      live.set(name, next);
+    }
+  };
+
+  const sync = (): Promise<void> => {
+    if (closed) return Promise.resolve();
+    if (running !== undefined) {
+      again = true;
+      return running;
+    }
+    running = (async () => {
+      try {
+        do {
+          again = false;
+          await once().catch((e: unknown) => log(`finisherd: analysis: library stages: ${toFinError(e).code}`));
+        } while (again && !closed);
+      } finally {
+        running = undefined;
+      }
+    })();
+    return running;
+  };
+
+  /** Writes the file's transcript into the `transcripts` extension (a transcript stage's done row). */
+  const index = async (e: FileEvent, s: Live): Promise<void> => {
+    if (s.row.contribution.artifact !== "transcript" || e.fp === undefined) return;
+    const made = await s.runOf(e.fp);
+    if (made === undefined) return;
+    const words: Array<{ text: string }> = [];
+    const segments: Array<{ words: readonly [number, number] }> = [];
+    let language = "und";
+    for (let cursor: number | null = 0; cursor !== null; ) {
+      const page: TranscriptPage = await Effect.runPromise(d.analyses.page(made.artifact, cursor, PAGE_BYTES));
+      const t = page.transcript as unknown as { language?: string; words?: Array<{ text: string }>; segments?: Array<{ words: [number, number] }> };
+      language = t.language ?? language;
+      words.push(...(t.words ?? []));
+      segments.push(...(t.segments ?? []));
+      cursor = page.nextCursor;
+    }
+    const spans = transcriptSpans({ words, segments });
+    await Effect.runPromise(d.indexer.exec(e.library, TRANSCRIPTS_EXTENSION, "upsert", { fileId: e.fileId, artifact: made.artifact, language, spans }));
+  };
+
+  const onFile = (e: FileEvent): void => {
+    if (closed) return;
+    if (!libraries.has(e.library)) void sync();
+    const s = e.type === "stage" && e.stage !== undefined ? live.get(e.stage) : undefined;
+    const work =
+      s !== undefined
+        ? index(e, s)
+        : e.type === "missing" || e.type === "changed"
+          ? Effect.runPromise(d.indexer.exec(e.library, TRANSCRIPTS_EXTENSION, "remove", { fileIds: [e.fileId] }))
+          : undefined;
+    void work?.catch((err: unknown) => log(`finisherd: analysis: transcripts catalog of library ${e.library}: ${toFinError(err).code}`));
+  };
+
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let modelsWatched = false;
+  return {
+    async start() {
+      subs.push(d.plugins.onChange(() => void sync()));
+      subs.push(d.libraries.onFile(onFile));
+      const every = d.syncEveryMs ?? STAGE_SYNC_MS;
+      if (every > 0) {
+        timer = setInterval(() => void sync(), every);
+        timer.unref();
+      }
+      // The model manager is watched once it is open (a server whose analyzers name none never opens it).
+      const watchModels = () => {
+        if (modelsWatched || closed) return;
+        const m = analyzers().some((r) => r.contribution.stage?.library === true && r.models.length > 0) ? d.models() : undefined;
+        if (m === undefined) return;
+        modelsWatched = true;
+        subs.push(m.watch((e) => void (e.state === "ready" && sync())), m.onFailed(() => void sync()));
+      };
+      watchModels();
+      subs.push(d.plugins.onChange(watchModels));
+      await sync();
+    },
+    sync,
+    stageOf: (sha256) => [...live].find(([, s]) => s.row.models.some((m) => m.sha256 === sha256))?.[0],
+    registered: () => [...live.keys()],
+    close() {
+      closed = true;
+      if (timer !== undefined) clearInterval(timer);
+      for (const s of subs.splice(0)) s();
+    },
+  };
+}

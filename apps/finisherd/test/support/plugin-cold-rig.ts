@@ -154,15 +154,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
     rmSync(serverData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     rmSync(dirname(ortDir), { recursive: true, force: true });
   });
-  // The probe, installed by hand, naming the cold kinds it serves.
-  const dir = `store/@test/probe/${VERSION}-t`;
-  const full = join(serverData, "plugins", ...dir.split("/"));
-  mkdirSync(dirname(full), { recursive: true });
-  cpSync(FIXTURE, full, { recursive: true });
-  const manifest = JSON.parse(readFileSync(join(full, "finisher-plugin.json"), "utf8")) as Record<string, unknown>;
-  writeFileSync(join(full, "finisher-plugin.json"), JSON.stringify({ ...manifest, version: VERSION, contributes: { analyzers: [ANALYZER] }, ...opts.manifest }));
-  writeFileSync(join(full, "kinds.json"), JSON.stringify([{ kind: "test.echo", version: 1 }, { kind: "plugin.analyze", version: 1 }]));
-  tables.addPlugin({ id: ID, version: VERSION, source: "registry", treeHash: "t", dir, kind: "code", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
+  installProbe(serverData, tables, opts.manifest);
   const roots = sessionRoots(control);
   const rightsOf = (owner: JobOwner, grants: ReadonlyArray<Permission> = GRANTS) => {
     const cls = principalClass(owner, roots);
@@ -206,6 +198,18 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
     },
   };
   return rig;
+}
+
+/** The probe, installed by hand into `serverData`, naming the cold kinds it serves; `manifest` over its own fields. */
+export function installProbe(serverData: string, tables: PluginTables, manifest: Record<string, unknown> = {}): void {
+  const dir = `store/@test/probe/${VERSION}-t`;
+  const full = join(serverData, "plugins", ...dir.split("/"));
+  mkdirSync(dirname(full), { recursive: true });
+  cpSync(FIXTURE, full, { recursive: true });
+  const own = JSON.parse(readFileSync(join(full, "finisher-plugin.json"), "utf8")) as Record<string, unknown>;
+  writeFileSync(join(full, "finisher-plugin.json"), JSON.stringify({ ...own, version: VERSION, contributes: { analyzers: [ANALYZER] }, ...manifest }));
+  writeFileSync(join(full, "kinds.json"), JSON.stringify([{ kind: "test.echo", version: 1 }, { kind: "plugin.analyze", version: 1 }]));
+  tables.addPlugin({ id: ID, version: VERSION, source: "registry", treeHash: "t", dir, kind: "code", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
 }
 
 /** A generic cold kind of the `plugin` family over `test.echo` (its params type is the test kinds'). */

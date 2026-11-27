@@ -52,6 +52,11 @@ export class StageRegistry {
     this.#specs.set(spec.name, { ...spec, dependsOn: deps });
   }
 
+  /** Forgets `name` (its rows stay; `register` takes it again at any version). Whether it was registered. */
+  unregister(name: string): boolean {
+    return this.#specs.delete(name);
+  }
+
   get(name: string): StageSpec | undefined {
     return this.#specs.get(name);
   }

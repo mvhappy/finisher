@@ -4,9 +4,11 @@
 // identities. `analysis.models.autoFetch` is read from `settings.json` when an analysis asks;
 // an unusable file keeps the last good value, or before any fetches nothing unasked. Which
 // plugins' models are registered, and the triggers of Decision 21, are 8C Tasks 15a and 18's.
+// The server makes its one manager in `main.ts` (`ModelsTag`, 8C Task 18): every transport's
+// `models.*` and `analysis.run`, and the library stages, share it (`models.rm` asks the stages).
 import type { DatabaseSync } from "node:sqlite";
 import type { FinError } from "@finisher/contracts";
-import { Effect, Option, Stream } from "effect";
+import { Context, Effect, Option, Stream } from "effect";
 import { readAnalysisSettings } from "../config.ts";
 import type { CallSlots } from "../call-slots.ts";
 import { ControlStoreTag } from "../control/db.ts";
@@ -27,8 +29,14 @@ export interface ModelWiring {
   readonly slots?: CallSlots;
 }
 
-/** The server's one manager, made on first use (`undefined`: this server has no control store). */
-export function lazyModels({ serverData, db, log }: Omit<ModelWiring, "guard" | "slots">): () => ModelManager | undefined {
+/** The server's one manager, made on first use, as every transport's handlers and the library stages share it. */
+export class ModelsTag extends Context.Service<ModelsTag, () => ModelManager | undefined>()("finisherd/Models") {}
+
+/**
+ * The server's one manager, made on first use (`undefined`: this server has no control store).
+ * `stageOf`: the registered library stage that needs a model (`models.rm`'s `MODEL_IN_USE`).
+ */
+export function lazyModels({ serverData, db, log, stageOf }: Omit<ModelWiring, "guard" | "slots"> & { readonly stageOf?: (sha256: string) => string | undefined }): () => ModelManager | undefined {
   let manager: ModelManager | undefined;
   let last: boolean | undefined;
   const autoFetch = (): boolean => {
@@ -41,7 +49,7 @@ export function lazyModels({ serverData, db, log }: Omit<ModelWiring, "guard" | 
   return () => {
     if (manager !== undefined || serverData === undefined || serverData === "" || db === undefined) return manager;
     const store = ModelManager.openStore(serverData, db);
-    manager = new ModelManager({ db, store, autoFetch, ...(log === undefined ? {} : { log }) });
+    manager = new ModelManager({ db, store, autoFetch, ...(log === undefined ? {} : { log }), ...(stageOf === undefined ? {} : { stageOf }) });
     manager.start().catch((e: unknown) => log?.(`finisherd: model check at start failed: ${toFinError(e).message}`));
     return manager;
   };
@@ -54,8 +62,10 @@ const unavailable = (): FinError => finError("SERVER_UNAVAILABLE", "this server 
  * call-site lines only), and the server's one manager they open, which `analysis.run` shares.
  */
 export const modelsLive = (w: Omit<ModelWiring, "db">) =>
-  Effect.map(Effect.serviceOption(ControlStoreTag), (c) => {
-    const manager = lazyModels({ ...w, db: Option.getOrUndefined(c)?.db });
+  Effect.gen(function* () {
+    const c = yield* Effect.serviceOption(ControlStoreTag);
+    // The server's own when it has one (`main.ts`); else this transport's (tests).
+    const manager = Option.getOrUndefined(yield* Effect.serviceOption(ModelsTag)) ?? lazyModels({ ...w, db: Option.getOrUndefined(c)?.db });
     return { rpcs: modelRpcs({ ...w, db: Option.getOrUndefined(c)?.db }, manager), manager };
   });
 
