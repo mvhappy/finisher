@@ -32,12 +32,17 @@ export interface ModelWiring {
 /** The server's one manager, made on first use, as every transport's handlers and the library stages share it. */
 export class ModelsTag extends Context.Service<ModelsTag, () => ModelManager | undefined>()("finisherd/Models") {}
 
+/** The lazily made manager, and its release (`close`: closed once, nothing made after). */
+export type LazyModels = (() => ModelManager | undefined) & { readonly close: () => void };
+
 /**
- * The server's one manager, made on first use (`undefined`: this server has no control store).
- * `stageOf`: the registered library stage that needs a model (`models.rm`'s `MODEL_IN_USE`).
+ * The server's one manager, made on first use (`undefined`: this server has no control store,
+ * or it was closed). `stageOf`: the registered library stage that needs a model (`models.rm`'s
+ * `MODEL_IN_USE`). `main.ts` closes it with the server's scope: no fetch starts after.
  */
-export function lazyModels({ serverData, db, log, stageOf }: Omit<ModelWiring, "guard" | "slots"> & { readonly stageOf?: (sha256: string) => string | undefined }): () => ModelManager | undefined {
+export function lazyModels({ serverData, db, log, stageOf }: Omit<ModelWiring, "guard" | "slots"> & { readonly stageOf?: (sha256: string) => string | undefined }): LazyModels {
   let manager: ModelManager | undefined;
+  let closed = false;
   let last: boolean | undefined;
   const autoFetch = (): boolean => {
     if (serverData === undefined) return false;
@@ -46,13 +51,20 @@ export function lazyModels({ serverData, db, log, stageOf }: Omit<ModelWiring, "
     else log?.(`finisherd: warning: settings.json ignored for analysis.models (${last === undefined ? "auto-fetch off until it is fixed" : "keeping the last good value"}): ${r.error}`);
     return last ?? false;
   };
-  return () => {
+  const get = () => {
+    if (closed) return undefined;
     if (manager !== undefined || serverData === undefined || serverData === "" || db === undefined) return manager;
     const store = ModelManager.openStore(serverData, db);
     manager = new ModelManager({ db, store, autoFetch, ...(log === undefined ? {} : { log }), ...(stageOf === undefined ? {} : { stageOf }) });
     manager.start().catch((e: unknown) => log?.(`finisherd: model check at start failed: ${toFinError(e).message}`));
     return manager;
   };
+  return Object.assign(get, {
+    close: () => {
+      closed = true;
+      manager?.close();
+    },
+  });
 }
 
 const unavailable = (): FinError => finError("SERVER_UNAVAILABLE", "this server has no model store (no control store)", {});

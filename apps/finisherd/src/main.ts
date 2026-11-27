@@ -379,7 +379,10 @@ export const serve = ({
       // 8C Task 18: the server's one model manager (every transport's `models.*` and runs share it)
       // and the library stage per analyzer, which `models.rm` asks (`MODEL_IN_USE`).
       let analysisStages: AnalysisStages | undefined;
-      const models = lazyModels({ serverData: realpathSync(serverData), db: controlStore.db, log: (m) => logSink("warning", m), stageOf: (sha) => analysisStages?.stageOf(sha) });
+      const models = yield* Effect.acquireRelease(
+        Effect.sync(() => lazyModels({ serverData: realpathSync(serverData), db: controlStore.db, log: (m) => logSink("warning", m), stageOf: (sha) => analysisStages?.stageOf(sha) })),
+        (m) => Effect.sync(() => m.close()),
+      );
       analysisStages = yield* Effect.acquireRelease(
         Effect.sync(() =>
           makeAnalysisStages({ libraries: library, indexer: catalogs.indexer, analyses, rightsOf: (i, g) => plugins.host.rightsOf(i, g), entriesFor: (fp) => mediaCache.cache?.entriesFor({ fingerprint: fp }) ?? Promise.resolve([]), ort: () => locateOrt(), models, plugins: plugins.tables, log: (m) => logSink("warning", m) }),
