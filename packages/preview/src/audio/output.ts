@@ -54,6 +54,8 @@ export class WorkletAudio {
   #playedAt = 0;
   #ahead = false;
   #lastPlayhead = 0;
+  /** Bumped by every `start` and `stop`: an older start that resumes finds it moved and gives up. */
+  #gen = 0;
 
   private constructor(ctx: AudioContext, node: AudioWorkletNode, module: WebAssembly.Module, status: SharedArrayBuffer, o: WorkletAudioOptions) {
     this.#ctx = ctx;
@@ -72,6 +74,11 @@ export class WorkletAudio {
     };
   }
 
+  /** Over parts made elsewhere (a host with its own context; tests): the node's processor is `fin-mixer`. */
+  static over(p: { readonly context: AudioContext; readonly node: AudioWorkletNode; readonly module: WebAssembly.Module; readonly status: SharedArrayBuffer }, o: WorkletAudioOptions): WorkletAudio {
+    return new WorkletAudio(p.context, p.node, p.module, p.status, o);
+  }
+
   static async open(o: WorkletAudioOptions): Promise<WorkletAudio> {
     const ctx = new AudioContext({ sampleRate: RATE, latencyHint: "interactive" });
     try {
@@ -88,17 +95,27 @@ export class WorkletAudio {
     }
   }
 
+  /**
+   * Plays `planJson` from timeline sample `sample`. Answers `NaN` when a `stop` or a newer `start`
+   * came before this one's sources did: it then neither loads its plan nor resumes the context.
+   */
   async start(planJson: string, sample: number): Promise<number> {
+    const gen = ++this.#gen;
+    const sources = await this.#client.request({ rw: "audioPlan", json: planJson, target: this.#target(), t: sample / RATE });
+    if (gen !== this.#gen) return Number.NaN;
     this.#plan = planJson;
     this.#startSample = sample;
-    const sources = await this.#client.request({ rw: "audioPlan", json: planJson, target: this.#target(), t: sample / RATE });
     const before = Atomics.load(this.#head, PLAYED);
     this.#playedAt = before;
-    if (this.#ahead) await this.#client.request({ rw: "audioAhead", module: this.#module, json: planJson, sample });
-    else this.#node.port.postMessage({ type: "plan", json: planJson, sources, sample });
+    if (this.#ahead) {
+      await this.#client.request({ rw: "audioAhead", module: this.#module, json: planJson, sample });
+      if (gen !== this.#gen) return Number.NaN;
+    } else this.#node.port.postMessage({ type: "plan", json: planJson, sources, sample });
     await this.#ctx.resume();
+    if (gen !== this.#gen) return Number.NaN;
     const deadline = performance.now() + START_TIMEOUT_MS;
     for (;;) {
+      if (gen !== this.#gen) return Number.NaN;
       const played = Atomics.load(this.#head, PLAYED);
       if (played !== before) return this.#ctx.currentTime - (played - before) / RATE;
       if (performance.now() > deadline) {
@@ -110,6 +127,7 @@ export class WorkletAudio {
   }
 
   stop(): void {
+    this.#gen++;
     void this.#ctx.suspend();
   }
 
