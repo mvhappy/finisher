@@ -1,11 +1,13 @@
-// The labelling tool's server (8C Task 23a): loopback only, a per-run token, saves through the
-// label schema, and nothing it serves carries a time (no model output, no alignment).
+// The labelling tool's server (8C Task 23a): loopback only, a token (per run, or kept in a token
+// file across restarts), an optional public origin that a TLS proxy in front of it answers on,
+// several languages in one process, saves through the label schema, and nothing it serves
+// carries a time (no model output, no alignment).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
-import { startServer } from "./speech-label/serve.mjs";
+import { loadToken, options, startServer } from "./speech-label/serve.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
 const AUDIO = Buffer.from("fLaC not really audio");
@@ -30,15 +32,17 @@ function doc() {
     seed: "test-seed",
     languages: {
       en: { clips: [clip("c1", "11", "select", "one two three"), clip("c2", "22", "gate", "four five"), { ...clip("c3", "33", "gate", "six seven"), role: "reserve", order: 2 }] },
+      de: { clips: [clip("g1", "44", "select", "eins zwei"), clip("g2", "55", "gate", "drei")] },
     },
   };
 }
 
-async function start(t) {
-  const root = fixtureRoot({});
+async function start(t, opts = {}) {
+  const root = opts.root ?? fixtureRoot({});
   const audio = join(root, "c1.flac");
   writeFileSync(audio, AUDIO);
-  const s = await startServer({ root, lang: "en", doc: doc(), files: new Map([["c1", audio], ["c2", audio]]), toolVersion: "test" });
+  const files = new Map(["c1", "c2", "g1", "g2"].map((id) => [id, audio]));
+  const s = await startServer({ root, lang: "en", doc: doc(), files, toolVersion: "test", ...opts });
   t.after(() => s.close());
   return { ...s, root };
 }
@@ -180,4 +184,138 @@ test("resave_cannot_uncall_a_labelled_replacement", async (t) => {
   assert.match(r.body.toString(), /would drop r1/);
   assert.equal((await post(s, "d1", skips)).status, 200, "the same judgement may be saved again");
   assert.equal((await call(s, tok(s, "/api/clips"))).status, 200);
+});
+
+const PUBLIC = "https://labels.example.ts.net";
+const json = (r) => JSON.parse(r.body.toString());
+
+test("token_file_created_once_and_reused", async (t) => {
+  const root = fixtureRoot({});
+  const file = join(root, "state/sub/token");
+  const token = loadToken(file);
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.equal(statSync(file).mode & 0o777, 0o600, "the token file is the owner's alone");
+  assert.equal(statSync(join(root, "state/sub")).mode & 0o777, 0o700, "and so is its directory");
+  assert.equal(loadToken(file), token, "a restart reuses the token, so the link stays valid");
+  assert.equal(readFileSync(file, "utf8").trim(), token);
+  const s = await start(t, { token });
+  assert.equal(s.token, token);
+  assert.equal((await call(s, tok(s, "/api/clips"))).status, 200);
+  const link = join(root, "state/link");
+  symlinkSync(file, link);
+  assert.throws(() => loadToken(link), /not a regular file/, "a symlink is refused, not followed");
+  chmodSync(file, 0o644);
+  assert.throws(() => loadToken(file), /readable by others/, "a token others can read is refused");
+  chmodSync(file, 0o600);
+  writeFileSync(file, "short\n");
+  assert.throws(() => loadToken(file), /not a token/);
+});
+
+test("public_origin_accepted_others_refused", async (t) => {
+  for (const bad of ["http://labels.example.ts.net", "https://labels.example.ts.net/path", "https://u:p@labels.example.ts.net", "https://labels.example.ts.net/?q=1", "labels.example.ts.net"]) {
+    await assert.rejects(startServer({ root: fixtureRoot({}), lang: "en", doc: doc(), files: new Map(), publicOrigin: bad }), /public origin/, bad);
+  }
+  const s = await start(t, { publicOrigin: `${PUBLIC}/` });
+  assert.equal(s.address, "127.0.0.1", "still bound to the loopback address only");
+  assert.equal(s.publicUrl, `${PUBLIC}/?token=${s.token}`);
+  const host = { host: "labels.example.ts.net" };
+  assert.equal((await call(s, tok(s, "/"), { headers: host })).status, 200, "the public Host");
+  assert.equal((await call(s, tok(s, "/api/clips"), { headers: { host: "LABELS.example.ts.net" } })).status, 200, "a Host is case-insensitive");
+  assert.equal((await call(s, tok(s, "/"))).status, 200, "the loopback Host still works");
+  assert.equal((await call(s, "/api/clips", { headers: host })).status, 403, "the public Host without the token");
+  assert.equal((await call(s, `/api/clips?token=${"0".repeat(64)}`, { headers: host })).status, 403, "with a wrong token");
+  for (const other of ["labels.example.ts.net:8443", "evil.example", "other.example.ts.net", "labels.example.ts.net.evil.example", "labels.example.ts.net.", `localhost:${s.port}`, "127.0.0.1"]) {
+    assert.equal((await call(s, tok(s, "/api/clips"), { headers: { host: other } })).status, 403, `Host ${other}`);
+  }
+  const words = [{ text: "one", startMs: 0, endMs: 10 }, { text: "two", startMs: 10, endMs: 20 }, { text: "three", startMs: 20, endMs: 30 }];
+  const out = join(s.root, "testdata/speech-gate/labels/en/c1.json");
+  for (const origin of ["https://evil.example", `http://labels.example.ts.net`, `${PUBLIC}:8443`, "null"]) {
+    assert.equal((await post(s, "c1", words, { ...host, origin })).status, 403, `Origin ${origin}`);
+  }
+  assert.equal((await post(s, "c1", words, { ...host, origin: `http://127.0.0.1:${s.port}` })).status, 403, "the Origin must be the Host's own");
+  assert.equal((await post(s, "c1", words, { origin: PUBLIC })).status, 403, "and the other way round");
+  assert.equal(existsSync(out), false);
+  assert.equal((await post(s, "c1", words, { ...host, origin: PUBLIC })).status, 200, "a save through the public origin");
+  assert.equal(JSON.parse(readFileSync(out, "utf8")).clip, "c1");
+  const dflt = await start(t, { publicOrigin: "https://Labels.Example.ts.net:443" });
+  assert.equal(dflt.publicUrl, `${PUBLIC}/?token=${dflt.token}`, "the default port and case are normalised");
+  assert.equal((await post(dflt, "c2", [{ text: "four", startMs: 0, endMs: 10 }, { text: "five", startMs: 10, endMs: 20 }], { ...host, origin: PUBLIC })).status, 200);
+  const plain = await start(t);
+  assert.equal((await call(plain, tok(plain, "/api/clips"), { headers: host })).status, 403, "no public origin: its Host is refused");
+});
+
+test("serves_several_languages", async (t) => {
+  const s = await start(t, { lang: undefined, langs: ["en", "de"] });
+  const en = json(await call(s, tok(s, "/api/clips")));
+  assert.equal(en.lang, "en", "the first language by default");
+  assert.deepEqual(en.langs, ["en", "de"]);
+  assert.deepEqual(en.clips.map((c) => c.id).sort(), ["c1", "c2"]);
+  const de = json(await call(s, tok(s, "/api/clips?lang=de")));
+  assert.equal(de.lang, "de");
+  assert.deepEqual(de.clips.map((c) => c.id).sort(), ["g1", "g2"]);
+  assert.equal((await call(s, tok(s, "/api/clips?lang=fr"))).status, 404, "a language not served");
+  assert.deepEqual(json(await call(s, tok(s, "/api/clip/g1?lang=de"))).words, ["eins", "zwei"]);
+  assert.equal((await call(s, tok(s, "/api/audio/g1?lang=de"))).status, 200);
+  for (const path of ["/api/clip/g1", "/api/clip/g1?lang=en", "/api/audio/g1?lang=en", "/api/clip/c1?lang=de"]) {
+    assert.equal((await call(s, tok(s, path))).status, 404, `${path}: a clip of another language`);
+  }
+  const g1 = [{ text: "eins", startMs: 0, endMs: 10 }, { text: "zwei", startMs: 10, endMs: 20 }];
+  const origin = { origin: `http://127.0.0.1:${s.port}` };
+  for (const path of [`/api/label/g1`, `/api/label/g1?lang=en`]) {
+    const r = await call(s, tok(s, path), { method: "POST", headers: { "content-type": "application/json", ...origin }, body: JSON.stringify({ words: g1 }) });
+    assert.equal(r.status, 404, `${path}: a de clip saved as en is refused`);
+  }
+  assert.equal(existsSync(join(s.root, "testdata/speech-gate/labels")), false);
+  const r = await call(s, tok(s, "/api/label/g1?lang=de"), { method: "POST", headers: { "content-type": "application/json", ...origin }, body: JSON.stringify({ words: g1 }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(readFileSync(join(s.root, "testdata/speech-gate/labels/de/g1.json"), "utf8")).words, g1);
+  assert.equal(existsSync(join(s.root, "testdata/speech-gate/labels/en")), false);
+  assert.equal(json(await call(s, tok(s, "/api/clips?lang=de"))).clips.find((c) => c.id === "g1").state, "saved");
+  assert.equal(json(await call(s, tok(s, "/api/clips?lang=en"))).progress.labelled, 0, "progress is per language");
+  // The page has a language switch, and every call the page makes names the language.
+  const page = (await call(s, tok(s, "/"))).body.toString();
+  assert.match(page, /<select id="langsel"/);
+  const js = (await call(s, tok(s, "/label.js"))).body.toString();
+  assert.match(js, /lang=\$\{encodeURIComponent\(lang\)\}/);
+  await assert.rejects(start(t, { lang: undefined, langs: ["en", "uk"] }), /no clips for uk/);
+});
+
+test("saves_and_draft_survive_restart", async (t) => {
+  const root = fixtureRoot({});
+  const tokenFile = join(root, "state/token");
+  const first = await start(t, { root, publicOrigin: PUBLIC, token: loadToken(tokenFile) });
+  const words = [{ text: "one", startMs: 0, endMs: 10 }, { text: "two", startMs: 10, endMs: 20 }, { text: "three", startMs: 20, endMs: 30 }];
+  assert.equal((await post(first, "c1", words)).status, 200);
+  const page = (await call(first, tok(first, "/"))).body.toString();
+  const { port, token } = first;
+  await first.close();
+  const again = await start(t, { root, port, publicOrigin: PUBLIC, token: loadToken(tokenFile) });
+  assert.equal(again.token, token, "the same token after a restart");
+  assert.equal(again.publicUrl, first.publicUrl, "so the same link");
+  assert.equal((await call(again, tok(first, "/"))).body.toString(), page, "the old link loads the same page");
+  assert.deepEqual(json(await call(again, tok(first, "/api/clip/c1"), { headers: { host: "labels.example.ts.net" } })).saved, words, "the server's save survives");
+  assert.equal(json(await call(again, tok(first, "/api/clips"))).clips.find((c) => c.id === "c1").state, "saved");
+  // The draft lives in the page's own storage, keyed by language and clip only (never the token
+  // or port), so the same origin finds it again after a restart.
+  const js = (await call(again, tok(again, "/label.js"))).body.toString();
+  const key = js.match(/const draftKey = \(id\) => `([^`]*)`/);
+  assert.ok(key, "label.js names its draft key");
+  assert.equal(key[1], "speech-label:${lang}:${id}");
+  assert.doesNotMatch(js, /localStorage[^\n]*TOKEN|TOKEN[^\n]*localStorage/);
+});
+
+test("options_from_argv", () => {
+  assert.deepEqual(options(["--lang", "en"], {}).langs, ["en"]);
+  const o = options(["--langs", "en,de, es ,fr", "--token-file", "/x/t", "--public-origin", PUBLIC, "--port", "8737"], { FIN_SPEECH_FIXTURES: "/c" });
+  assert.deepEqual(o.langs, ["en", "de", "es", "fr"]);
+  assert.equal(o.tokenFile, "/x/t");
+  assert.equal(o.publicOrigin, PUBLIC);
+  assert.equal(o.port, 8737);
+  assert.equal(o.cacheDir, "/c");
+  assert.throws(() => options([], {}), /usage/);
+  assert.throws(() => options(["--lang", "en", "--langs", "de"], {}), /not both/);
+  assert.throws(() => options(["--langs", "en,en"], {}), /twice/);
+  assert.throws(() => options(["--langs", "en,../x"], {}), /language/);
+  assert.throws(() => options(["--langs", "en", "--token-file"], {}), /--token-file needs a value/, "a flag with no value is not ignored");
+  assert.throws(() => options(["--langs", "en", "--token-file", "--port", "8737"], {}), /--token-file needs a value/, "nor does it eat the next flag");
 });
