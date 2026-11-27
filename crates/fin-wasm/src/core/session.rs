@@ -44,19 +44,19 @@ use crate::core::tolerant;
 
 /// What the client read the branch at (`snapshot.get`'s `generation`): the database's
 /// incarnation and the branch's rewind count, passed back to `ops.subscribe`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Generation {
+    pub incarnation: String,
+    pub n: u64,
+}
+
 /// A timeline's rate, end and resolution ([`Session::timeline`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TimelineInfo {
     pub rate: Rational,
     pub end: Rational,
     pub resolution: fin_core::Resolution,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Generation {
-    pub incarnation: String,
-    pub n: u64,
 }
 
 /// A branch's project at a revision, with the text measurer captions are laid out with.

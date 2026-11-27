@@ -21,6 +21,7 @@ import type { PcmAnswerLike } from "../audio/sources.ts";
 import type {
   JobsWatchPayload,
   JobWatchEventSchema,
+  MediaPcmPayload,
   MediaProxyPayload,
   MediaPreviewFramesPayload,
   MediaPreviewFramesSuccess,
@@ -68,14 +69,7 @@ export interface MediaProxyResult {
   readonly job?: string | null;
 }
 export type JobsWatchParams = typeof JobsWatchPayload.Type;
-/** `media.pcm`'s payload as the preview sends it (`MediaPcmPayload` in the contracts' `audio.ts`). */
-export interface MediaPcmParams {
-  readonly projectId: string;
-  readonly asset: string;
-  readonly branch?: string;
-  readonly recipe?: "pcm48" | "pcm16m";
-  readonly wait?: boolean;
-}
+export type MediaPcmParams = typeof MediaPcmPayload.Type;
 /** One `jobs.watch` item as the wire carries it (the job's view under `jobView`, #571). */
 export type JobWatchEvent = typeof JobWatchEventSchema.Encoded;
 /** Untyped in the contracts (`{timeline, rev, frames: [{at, key, file, plan, …}], …}`, `media.ts`). */
