@@ -22,6 +22,7 @@
 //   (`ServerSecrets.stageIdentity`, `recoverStaged`).
 // - The PEM goes only to the TLS context (Task 10); it is never logged.
 import { join } from "node:path";
+import type { ErrorDetails } from "@finisher/contracts";
 import { generateIdentityKey, identityKey, type IdentityKey, keychainAtStart, keychainWait, spkiPin, Vault, type VaultBackend } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import type { DeviceStore } from "../auth/devices.ts";
@@ -232,7 +233,7 @@ export function keychainFix(reason: string | undefined): string {
  * The details and fix of `SECRET_STORE_UNAVAILABLE` while the identity key is unavailable
  * (`ServerSecrets.missing`: the vault's reason, #76), for every path that needs the key.
  */
-export function identityUnavailable(reason: string | undefined): { details: Record<string, unknown>; fix: string } {
+export function identityUnavailable(reason: string | undefined): { details: ErrorDetails["SECRET_STORE_UNAVAILABLE"]; fix: string } {
   return { details: reason === undefined ? {} : { reason }, fix: keychainFix(reason) };
 }
 

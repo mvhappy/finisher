@@ -25,7 +25,13 @@
 //! txs, and the floor stays 9. Version 11 (`track.closeRange` and its internal inverse
 //! `track.openRange`, #724) is breaking (the op moves and trims items older readers know) with
 //! the shared identity as its record and snapshot steps; a client tx at 10 is one at 11, and the
-//! floor is 11 (= the version, so a record at 11 carries no `minSchemaVersion`).
+//! floor is 11 (= the version, so a record at 11 carries no `minSchemaVersion`). Version 12
+//! (an item's mask list and `mask.*`, #314) is additive: the shared identity, and the floor
+//! stays 11. Version 13 (`caption.merge` drops the source, #728) is breaking (an existing op
+//! changes meaning): its record step ([`record_v12`], frozen) writes the internal `keepSource:
+//! true` on every stored merge so it replays as written, its snapshot step is the shared
+//! identity, the client-op step from 12 ([`client_ops_v12`]) refuses a client's
+//! `caption.merge`, and the floor is 13.
 //! Adding version
 //! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, class, .. }` to each
 //! table in [`steps`], with a golden test (frozen old shape in, expected new shape out). The
@@ -36,11 +42,13 @@
 
 mod ahead;
 pub mod client_ops;
+mod client_ops_v12;
 mod client_ops_v8;
 mod committed;
 mod diff_v1;
 mod floor;
 mod record_v1;
+mod record_v12;
 mod record_v2;
 mod record_v3;
 mod record_v4;
@@ -211,7 +219,8 @@ mod tests {
     /// A schema bump decides whether its step is an identity for client txs: the table names
     /// every step from 2 up to 7, 8 → 9 is left out on purpose (a client-op step reads it,
     /// plan arch-schema9 Task 8 point 6), and 9 → 10 (additive, #316), 10 → 11 and 11 → 12
-    /// (additive, #314) are in; a new step fails
+    /// (additive, #314) are in, and 12 → 13 is left out (a client-op step refuses a merge,
+    /// #728); a new step fails
     /// here until it is decided. The test-only skew step past the real ones (#317) is decided
     /// by its own tests in [`super::steps`] and [`super::client_ops`].
     #[test]
@@ -223,13 +232,12 @@ mod tests {
             .filter(|&v| v < real)
             .collect();
         assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9, 10, 11]);
-        assert_eq!(real, 12, "decide the step from {}", real - 1);
+        assert_eq!(real, 13, "decide the step from {}", real - 1);
         assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
-        // A tx at 9, 10 or 11 is one at 12; every older schema crosses the non-identity step
-        // from 8.
-        #[cfg(not(feature = "test-skew-breaking"))]
-        assert!(client_tx_upgrades(9) && client_tx_upgrades(10) && client_tx_upgrades(11));
-        assert!((1..9).all(|v| !client_tx_upgrades(v)));
+        // No older tx is one at 13: every schema below crosses the non-identity step from 12
+        // (a client's `caption.merge` there kept a source, #728), and those below 9 the one
+        // from 8 as well.
+        assert!((1..real).all(|v| !client_tx_upgrades(v)));
         assert!(!client_tx_upgrades(SCHEMA_VERSION + 1));
     }
 

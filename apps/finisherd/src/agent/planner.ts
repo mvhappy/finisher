@@ -194,7 +194,7 @@ async function codexModel(deps: PlannerDeps, named: string | undefined): Promise
     throw finError(
       "MODEL_UNKNOWN",
       model === undefined ? "no model was named and the role has no default" : `${model} is not a model the bundled Codex offers this account`,
-      { harness: "codex", ...(model === undefined ? {} : { model: asked }), reason: model === undefined ? "noDefault" : "notOffered" },
+      { harness: "codex", ...(model === undefined ? {} : { model: asked ?? model }), reason: model === undefined ? "noDefault" : "notOffered" },
       models.length === 0 ? "name a model with --model" : `use one of: ${models.map((m) => m.id).join(", ")}`,
     );
   }

@@ -321,6 +321,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &CaptionCmd, suffix: &str) -> Result<Value
             b.push(Op::CaptionMerge(CaptionMerge {
                 item: a.item.clone(),
                 with: a.with.clone(),
+                keep_source: false,
             }))?;
             Ok(json!({ "item": a.item, "with": a.with, "words": caption_words(b, &a.item) }))
         }

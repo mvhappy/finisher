@@ -86,7 +86,7 @@ function selfSigned(secrets: ServerSecrets, routes: Routes, listenHost: string):
   const id = secrets.identity;
   if (id === undefined) {
     const { details, fix } = identityUnavailable(secrets.missing);
-    throw startFailed("SECRET_STORE_UNAVAILABLE", "the server's identity key is not available now", details, fix);
+    throw startFailed("SECRET_STORE_UNAVAILABLE", "the server's identity key is not available now", { ...details }, fix);
   }
   const sans = [...routes.sans(), ...(listenHost === "0.0.0.0" || listenHost === "::" ? [] : [listenHost])];
   const cert = selfSignedCert(id.pem, sans, CERT_DAYS);

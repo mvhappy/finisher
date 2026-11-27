@@ -291,7 +291,7 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
       const a = Object.hasOwn(assets, req.asset) ? assets[req.asset] : undefined;
       if (!isObj(a)) return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${req.asset} on ${branch}`, { asset: req.asset, branch }, "use the id of an existing asset"));
       if (a.kind !== "svg" || typeof a.fingerprint !== "string") {
-        return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${req.asset} is not an SVG asset`, { asset: req.asset, kind: a.kind ?? null }, "ask for the verdict of an svg asset"));
+        return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${req.asset} is not an SVG asset`, { asset: req.asset, kind: typeof a.kind === "string" ? a.kind : null }, "ask for the verdict of an svg asset"));
       }
       const fingerprint = a.fingerprint;
       const path = yield* assetFile(deps.registry, req.projectId, req.asset, a);

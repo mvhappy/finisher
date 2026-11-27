@@ -1,5 +1,5 @@
 {
-  "note": "The edits the skew rows write, keyed by model schema version (#317, arch D49). `plain`: an edit that uses nothing new in that version, in that version's edit shape. `new`: the first edit that uses what the version added; null when its step added nothing a row writes. `{timeline}` is the project's first timeline. 10 is the real additive step of arch D48 (#316): a style with a copied safe area. 11 is the synthetic step of the skew-next builds (`skew.probe`). A real step moves the pin and adds its version here.",
+  "note": "The edits the skew rows write, keyed by model schema version (#317, arch D49). `plain`: an edit that uses nothing new in that version, in that version's edit shape. `new`: the first edit that uses what the version added; null when its step added nothing a row writes. `{timeline}` is the project's first timeline. 10 is the real additive step of arch D48 (#316): a style with a copied safe area. 11 (`track.closeRange`, #724), 12 (the mask list, #314) and 13 (`caption.merge` drops the source, #728) are real steps whose new ops need items no row makes: their `new` is null. 14 is the synthetic step of the skew-next builds (`skew.probe`). A real step moves the pin and adds its version here, and the synthetic step moves one up.",
   "bySchema": {
     "9": { "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "0", "label": "from model 9" }], "new": null },
     "10": {
@@ -8,6 +8,18 @@
     },
     "11": {
       "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/15", "label": "from model 11" }],
+      "new": null
+    },
+    "12": {
+      "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/10", "label": "from model 12" }],
+      "new": null
+    },
+    "13": {
+      "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "2/15", "label": "from model 13" }],
+      "new": null
+    },
+    "14": {
+      "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/6", "label": "from model 14" }],
       "new": [{ "op": "skew.probe", "value": "seen" }]
     }
   }
