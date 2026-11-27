@@ -9,9 +9,12 @@
 //!   `commands/mod.rs` `batch`, `builder.rs` `at_line`); a record the store imports from the
 //!   project folder that does not apply names its `seq` and `segment` (fin-store
 //!   `import/records.rs`);
-//! - a parameter check of an item names the item (`item`, `ops::util::param_check::about_item`),
-//!   and a refusal that depends on this model's specs alone says so (`specOnly`,
+//! - a parameter check of an item names the item (`item`, `ops::util::param_check::about_item`)
+//!   on every code its check returns (`UNBOUND_PLACEHOLDER` and `NOT_FOUND` of an asset ref
+//!   too), and a refusal that depends on this model's specs alone says so (`specOnly`,
 //!   `params::spec_only`);
+//! - `fin` names each conflict of a `seenRev` write's `CONFLICT` as a line (`lines`,
+//!   `commands/fixes.rs` `seen_conflict_then`);
 //! - a job's relays add `job`, `asset` and `fix` (`fin-errors` `tests/job_codes.rs`): every
 //!   fin-core literal stands in what runs a job, so every type here declares the three.
 //!

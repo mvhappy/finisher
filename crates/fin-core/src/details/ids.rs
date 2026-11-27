@@ -10,10 +10,11 @@ use crate::details_type;
 
 details_type! {
     /// `UNBOUND_PLACEHOLDER`: a placeholder no earlier op of the transaction binds, or one a
-    /// stored record has no binding for (replay, `record`, a migration: `opIndex` and `rev`).
+    /// stored record has no binding for (replay, `record`, a migration: `opIndex` and `rev`);
+    /// an item's parameter check names the `item`.
     "UNBOUND_PLACEHOLDER" UnboundPlaceholder {
         placeholder: String,
-    } ? { rev: u64, op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? { item: String, rev: u64, op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
 }
 
 details_type! {
@@ -94,6 +95,7 @@ details_type! {
     /// `template`, an agent session's node (`sessionId`, `fromNode`) or blob (`ref`), a
     /// workspace or ACL `path`, a device `id`, a media file's `target`. `fin`'s stale default
     /// branch names the `source` it came from, a flag's lookup the `field` (`fin`'s `addr`).
+    /// An item's parameter check names the `item` whose asset ref names a missing asset.
     "NOT_FOUND" NotFoundDetails {} ? {
         kind: String,
         id: String,
@@ -116,6 +118,7 @@ details_type! {
         target: NotFoundTarget,
         source: String,
         field: String,
+        item: String,
         op_index: u64, line: u64, seq: u64, segment: String, job: String, fix: String,
     }
 }

@@ -13,8 +13,9 @@ details_type! {
     ///   `opIndex`, `againstTx` (null at the head) and `txId`, and every conflict as `conflicts`
     ///   (`rebase::Conflict`s, any JSON: each one's `details` are its refusal's own); `fin merge`
     ///   pages them (`conflictsTotal`, `conflictsFrom`, `conflictsNext`, `commands/refusal.rs`),
-    ///   a `seenRev` write adds the window it was read in (`seen`, fin-store `seen_window`), and
-    ///   an undo or redo the `author` and `branch` whose stack it looked at (`fin`
+    ///   a `seenRev` write adds the window it was read in (`seen`, fin-store `seen_window`) and
+    ///   `fin` one line per conflict naming the change since (`lines`, `commands/fixes.rs`
+    ///   `seen_conflict_then`), and an undo or redo the `author` and `branch` whose stack it looked at (`fin`
     ///   `commands/history.rs`).
     /// - `reason: headMoved`: the head is `head`, not the `expected` rev (or `expectHead`).
     ///   `branchMerged`: the `branch` was merged. `TIMELINE_GONE`: `timeline` read at `rev` is not
@@ -40,6 +41,7 @@ details_type! {
         conflicts_from: u64,
         conflicts_next: String,
         seen: Value,
+        lines: Vec<String>,
         author: String,
         branch: String,
         expected: u64,

@@ -128,7 +128,9 @@ describe("a write that overtakes its rewind (NODE-6)", () => {
     expect(f.seen).toEqual([4]);
     // The commit's answer reached the loop first: rev 5 of the history after a rewind (n 1).
     f.hubs.publishTx("p", rec(5), g1);
-    expect(await f.ended()).toMatchObject({ code: "HISTORY_REWOUND", details: { reason: "GENERATION", generation: g1, expected: g0 } });
+    // The generations as fin-store's own refusal names them: numbers beside the incarnations.
+    const details = { reason: "GENERATION", generation: 1, incarnation: "i", expected: 0, expectedIncarnation: "i" };
+    expect(await f.ended()).toMatchObject({ code: "HISTORY_REWOUND", details });
     expect(f.seen).toEqual([4]);
   });
 

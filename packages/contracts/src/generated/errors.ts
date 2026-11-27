@@ -1816,8 +1816,9 @@ export interface ConfirmationRequired {
  *   `opIndex`, `againstTx` (null at the head) and `txId`, and every conflict as `conflicts`
  *   (`rebase::Conflict`s, any JSON: each one's `details` are its refusal's own); `fin merge`
  *   pages them (`conflictsTotal`, `conflictsFrom`, `conflictsNext`, `commands/refusal.rs`),
- *   a `seenRev` write adds the window it was read in (`seen`, fin-store `seen_window`), and
- *   an undo or redo the `author` and `branch` whose stack it looked at (`fin`
+ *   a `seenRev` write adds the window it was read in (`seen`, fin-store `seen_window`) and
+ *   `fin` one line per conflict naming the change since (`lines`, `commands/fixes.rs`
+ *   `seen_conflict_then`), and an undo or redo the `author` and `branch` whose stack it looked at (`fin`
  *   `commands/history.rs`).
  * - `reason: headMoved`: the head is `head`, not the `expected` rev (or `expectHead`).
  *   `branchMerged`: the `branch` was merged. `TIMELINE_GONE`: `timeline` read at `rev` is not
@@ -1858,6 +1859,7 @@ export interface ConflictDetails {
   job?: string | null;
   late?: string | null;
   line?: number | null;
+  lines?: string[] | null;
   name?: string | null;
   opIndex?: number | null;
   ops?: unknown;
@@ -3877,6 +3879,7 @@ export interface NotAProjectDb {
  * `template`, an agent session's node (`sessionId`, `fromNode`) or blob (`ref`), a
  * workspace or ACL `path`, a device `id`, a media file's `target`. `fin`'s stale default
  * branch names the `source` it came from, a flag's lookup the `field` (`fin`'s `addr`).
+ * An item's parameter check names the `item` whose asset ref names a missing asset.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "NotFoundDetails".
@@ -3893,6 +3896,7 @@ export interface NotFoundDetails {
   fromNode?: string | null;
   group?: string | null;
   id?: string | null;
+  item?: string | null;
   job?: string | null;
   kind?: string | null;
   known?: string[] | null;
@@ -5907,7 +5911,8 @@ export interface TxTooLarge {
 }
 /**
  * `UNBOUND_PLACEHOLDER`: a placeholder no earlier op of the transaction binds, or one a
- * stored record has no binding for (replay, `record`, a migration: `opIndex` and `rev`).
+ * stored record has no binding for (replay, `record`, a migration: `opIndex` and `rev`);
+ * an item's parameter check names the `item`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "UnboundPlaceholder".
@@ -5915,6 +5920,7 @@ export interface TxTooLarge {
 export interface UnboundPlaceholder {
   asset?: string | null;
   fix?: string | null;
+  item?: string | null;
   job?: string | null;
   line?: number | null;
   opIndex?: number | null;
@@ -6696,6 +6702,7 @@ export const ConflictDetailsSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   late: Schema.optionalKey(Schema.NullOr(Schema.String)),
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   ops: Schema.optionalKey(Schema.Unknown),
@@ -7904,6 +7911,7 @@ export const NotFoundDetailsSchema = Schema.Struct({
   fromNode: Schema.optionalKey(Schema.NullOr(Schema.String)),
   group: Schema.optionalKey(Schema.NullOr(Schema.String)),
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   known: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
@@ -9011,6 +9019,7 @@ export const txTooLargeMatches: Same<typeof TxTooLargeSchema.Type, TxTooLarge> =
 export const UnboundPlaceholderSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),

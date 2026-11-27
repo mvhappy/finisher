@@ -2142,7 +2142,7 @@
     },
     "ConflictDetails": {
       "additionalProperties": false,
-      "description": "`CONFLICT`.\n- A rebase, merge, pick or revert (`rebase::Conflicts`): the first conflict's `reason`,\n  `opIndex`, `againstTx` (null at the head) and `txId`, and every conflict as `conflicts`\n  (`rebase::Conflict`s, any JSON: each one's `details` are its refusal's own); `fin merge`\n  pages them (`conflictsTotal`, `conflictsFrom`, `conflictsNext`, `commands/refusal.rs`),\n  a `seenRev` write adds the window it was read in (`seen`, fin-store `seen_window`), and\n  an undo or redo the `author` and `branch` whose stack it looked at (`fin`\n  `commands/history.rs`).\n- `reason: headMoved`: the head is `head`, not the `expected` rev (or `expectHead`).\n  `branchMerged`: the `branch` was merged. `TIMELINE_GONE`: `timeline` read at `rev` is not\n  on the `head`. `contentMismatch`: a placed file at `path` holds other bytes.\n  `assetEdited`: `asset` changed while it was relinked. `droppedByOther`: review item\n  `itemId`'s `txId` was dropped by `droppedBy` in `dropTx`.\n- An agent's call: `decisionLate` (`late`, the `rule`), `targetChanged`,\n  `targetMoved`, `fileInUse` (`path`); a rollback that is `notReversible` (`why`,\n  `branch`, the undo `tx`, `afterSeq`, the units it `got`).\n- An agent session's rollback that stopped on a `branch` (the agent's `rollback.ts`, beside\n  the failure's own details): its `sessionId`, the run it rolled back to (`toRun`), the\n  branches `redone`, and for a restore that failed part way `partial`, `redoFailed` and the\n  units still `undone`.\n- A plugin command's commit (`fin`'s `plugin_cmd`): its `name`, the `rev` it saw and the\n  `ops` it proposed (any JSON), beside the store's details.",
+      "description": "`CONFLICT`.\n- A rebase, merge, pick or revert (`rebase::Conflicts`): the first conflict's `reason`,\n  `opIndex`, `againstTx` (null at the head) and `txId`, and every conflict as `conflicts`\n  (`rebase::Conflict`s, any JSON: each one's `details` are its refusal's own); `fin merge`\n  pages them (`conflictsTotal`, `conflictsFrom`, `conflictsNext`, `commands/refusal.rs`),\n  a `seenRev` write adds the window it was read in (`seen`, fin-store `seen_window`) and\n  `fin` one line per conflict naming the change since (`lines`, `commands/fixes.rs`\n  `seen_conflict_then`), and an undo or redo the `author` and `branch` whose stack it looked at (`fin`\n  `commands/history.rs`).\n- `reason: headMoved`: the head is `head`, not the `expected` rev (or `expectHead`).\n  `branchMerged`: the `branch` was merged. `TIMELINE_GONE`: `timeline` read at `rev` is not\n  on the `head`. `contentMismatch`: a placed file at `path` holds other bytes.\n  `assetEdited`: `asset` changed while it was relinked. `droppedByOther`: review item\n  `itemId`'s `txId` was dropped by `droppedBy` in `dropTx`.\n- An agent's call: `decisionLate` (`late`, the `rule`), `targetChanged`,\n  `targetMoved`, `fileInUse` (`path`); a rollback that is `notReversible` (`why`,\n  `branch`, the undo `tx`, `afterSeq`, the units it `got`).\n- An agent session's rollback that stopped on a `branch` (the agent's `rollback.ts`, beside\n  the failure's own details): its `sessionId`, the run it rolled back to (`toRun`), the\n  branches `redone`, and for a restore that failed part way `partial`, `redoFailed` and the\n  units still `undone`.\n- A plugin command's commit (`fin`'s `plugin_cmd`): its `name`, the `rev` it saw and the\n  `ops` it proposed (any JSON), beside the store's details.",
       "properties": {
         "afterSeq": {
           "format": "uint64",
@@ -2273,6 +2273,15 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
@@ -8956,7 +8965,7 @@
     },
     "NotFoundDetails": {
       "additionalProperties": false,
-      "description": "`NOT_FOUND`: no such thing. For an entity, `kind` and `id`, with the ids of its kind\n(`alternatives`, the closest when there are more than `alternativesTotal` shows) and the\nwhole tagged ids it may mean (`didYouMean`, `apply::hint_not_found` and `fin`'s\n`addr::not_found`); a pending tx's `placeholder` (null when it names none); a checkpoint's\n`name` on its `branch`, a merge's `id`; a recover `group`; a font face of an `asset`\n(`alternatives` its faces); a file's video track (`kind: videoTrack`, `asset`). In the\nserver: a timeline among the `known` ones, a content pack's `name` (`available`), a format\n`template`, an agent session's node (`sessionId`, `fromNode`) or blob (`ref`), a\nworkspace or ACL `path`, a device `id`, a media file's `target`. `fin`'s stale default\nbranch names the `source` it came from, a flag's lookup the `field` (`fin`'s `addr`).",
+      "description": "`NOT_FOUND`: no such thing. For an entity, `kind` and `id`, with the ids of its kind\n(`alternatives`, the closest when there are more than `alternativesTotal` shows) and the\nwhole tagged ids it may mean (`didYouMean`, `apply::hint_not_found` and `fin`'s\n`addr::not_found`); a pending tx's `placeholder` (null when it names none); a checkpoint's\n`name` on its `branch`, a merge's `id`; a recover `group`; a font face of an `asset`\n(`alternatives` its faces); a file's video track (`kind: videoTrack`, `asset`). In the\nserver: a timeline among the `known` ones, a content pack's `name` (`available`), a format\n`template`, an agent session's node (`sessionId`, `fromNode`) or blob (`ref`), a\nworkspace or ACL `path`, a device `id`, a media file's `target`. `fin`'s stale default\nbranch names the `source` it came from, a flag's lookup the `field` (`fin`'s `addr`).\nAn item's parameter check names the `item` whose asset ref names a missing asset.",
       "properties": {
         "alternatives": {
           "items": {
@@ -9030,6 +9039,12 @@
           ]
         },
         "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
           "type": [
             "string",
             "null"
@@ -14905,7 +14920,7 @@
     },
     "UnboundPlaceholder": {
       "additionalProperties": false,
-      "description": "`UNBOUND_PLACEHOLDER`: a placeholder no earlier op of the transaction binds, or one a\nstored record has no binding for (replay, `record`, a migration: `opIndex` and `rev`).",
+      "description": "`UNBOUND_PLACEHOLDER`: a placeholder no earlier op of the transaction binds, or one a\nstored record has no binding for (replay, `record`, a migration: `opIndex` and `rev`);\nan item's parameter check names the `item`.",
       "properties": {
         "asset": {
           "type": [
@@ -14914,6 +14929,12 @@
           ]
         },
         "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
           "type": [
             "string",
             "null"
