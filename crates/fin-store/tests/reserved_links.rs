@@ -192,6 +192,34 @@ fn export_never_writes_through_a_linked_finisher_dir() {
     assert_export_refused(".finisher", |m| m.join("segments").join(MAIN));
 }
 
+/// The lease's own look finds the moved folder first (the beat thread may, at any time): the
+/// lease is lost, and the export it no longer makes is still refused for the link, not
+/// skipped in silence.
+#[test]
+fn a_link_the_lease_found_first_still_refuses_the_export() {
+    let (_tmp, data, dir) = exported_project();
+    let mut s = Store::open(&data, &dir).unwrap();
+    commit(&mut s, "b");
+    let (_out, moved) = replace_with_link(&dir, ".finisher");
+    let t0 = std::time::Instant::now();
+    let lost = || matches!(s.lease_state(), fin_store::lease::LeaseState::Lost { .. });
+    while !lost() && t0.elapsed() < std::time::Duration::from_secs(30) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        matches!(s.lease_state(), fin_store::lease::LeaseState::Lost { .. }),
+        "{:?}",
+        s.lease_state()
+    );
+    let r = s.close().unwrap();
+    assert_eq!(r.segments_written, 0, "{r:?}");
+    assert_eq!(
+        r.error.map(|e| e.code),
+        Some("PROJECT_DIR_UNWRITABLE".into())
+    );
+    assert_eq!(count_files(&moved.join("segments").join(MAIN)), 1);
+}
+
 #[test]
 fn export_never_writes_through_a_linked_segments_dir() {
     assert_export_refused(".finisher/segments", |m| m.join(MAIN));

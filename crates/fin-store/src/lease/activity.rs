@@ -43,6 +43,8 @@ struct Counters {
     holds: AtomicU64,
     unexported: AtomicBool,
     gate_pending: AtomicBool,
+    /// The events [`Activity::set_gate_pending`] bumped (no holder's work: [`Activity::uses`]).
+    gate_flips: AtomicU64,
 }
 
 /// What a lease's table reads of an [`Activity`] at one poll ([`Activity::sample`]).
@@ -79,6 +81,7 @@ impl Activity {
     /// Whether the branch's ordering-rule gate is pending (kept while it is, D2).
     pub fn set_gate_pending(&self, pending: bool) {
         if self.0.gate_pending.swap(pending, Ordering::SeqCst) != pending {
+            self.0.gate_flips.fetch_add(1, Ordering::SeqCst);
             self.bump();
         }
     }
@@ -108,6 +111,14 @@ impl Activity {
     pub fn hold(&self) -> Hold {
         self.0.holds.fetch_add(1, Ordering::SeqCst);
         Hold(self.clone())
+    }
+
+    /// The events of the holder's own work so far (a commit, a write, a binding, rows found
+    /// unexported or exported), the gate's left out: equal at two times, nobody used the
+    /// branch between them (a compaction run lets go only of such a lease).
+    pub(crate) fn uses(&self) -> u64 {
+        let flips = self.0.gate_flips.load(Ordering::SeqCst);
+        self.0.events.load(Ordering::SeqCst).saturating_sub(flips)
     }
 
     /// Whether a maintenance hold lives ([`Activity::hold`]).

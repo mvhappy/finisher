@@ -7,7 +7,10 @@
 //! - a foreign branch a run took is released when the run ends (O-a);
 //! - a run never takes a branch its subtree makes read-only (O-b);
 //! - an unreadable record of `main` keeps the note that another server holds it (O-c);
-//! - a lease whose ordering-rule gate is pending is not idle-released (D2, O-d).
+//! - a lease whose ordering-rule gate is pending is not idle-released (D2, O-d);
+//! - round 4: a waiting phase 2 is not retried on a timer once its leases are released (B1);
+//!   a run whose lifting pass fails lets go of what it took (O3); a branch the run took and a
+//!   user wrote after a `CATCHING_UP` hold is kept when the run ends (O2).
 
 mod integration_support;
 
@@ -17,7 +20,7 @@ use std::time::Duration;
 
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
 use fin_store::lease::{LeaseState, MonoClock, names, record};
-use fin_store::{BranchCreate, MAIN, ReadOnlyReason, Store, TickOptions};
+use fin_store::{BranchCreate, CompactFail, MAIN, ReadOnlyReason, Store, TickOptions};
 use integration_support::{Env, asset, commit, edit_project_file, env};
 
 const OFF: TickOptions = TickOptions {
@@ -216,6 +219,37 @@ fn a_waiting_phase_2_on_a_sync_folder_lets_main_and_its_branch_idle_release() {
         "{:?}",
         a.lease_state_of(&side)
     );
+    // Released, the step is not retried on a timer: twelve more minutes with the pack still
+    // missing leave both records as they are (B1, round 4).
+    let record = |b: &str| fs::read(leases(&e).join(names::branch_record(b))).unwrap();
+    let (main_rec, side_rec) = (record(MAIN), record(&side));
+    let mut retried = 0;
+    for _ in 0..72 {
+        e.advance(10);
+        retried += poll_with(&e, &mut a, TickOptions::default())
+            .compact
+            .waiting
+            .len();
+        assert!(record(MAIN) == main_rec, "main's record changed");
+        assert!(record(&side) == side_rec, "{side}'s record changed");
+    }
+    assert_eq!(retried, 0, "{:?}", a.compaction_status());
+    // The pack arrives: phase 2 runs again and finishes.
+    fs::rename(away.join(pack.file_name().unwrap()), &pack).unwrap();
+    let mut finished = false;
+    for _ in 0..12 {
+        e.advance(10);
+        if !poll_with(&e, &mut a, TickOptions::default())
+            .compact
+            .finished
+            .is_empty()
+        {
+            finished = true;
+            break;
+        }
+    }
+    assert!(finished, "{:?}", a.compaction_status());
+    assert_eq!(manifests(&e), 0);
 }
 
 // O-a: a foreign branch a run took is released at the run's end.
@@ -350,4 +384,60 @@ fn a_lease_whose_gate_is_pending_is_not_idle_released() {
     assert_eq!(a.read_only(), None);
     e.advance(35);
     assert!(released_within(&a, MAIN, 5), "{:?}", a.lease_state());
+}
+
+/// S writes `side` past the trigger (its manifest written) and stops: its leases idle-release.
+/// Then T opens, its grace period 5 s. `(s, t, side)`.
+fn handed_over(e: &Env) -> (Store, Store, String) {
+    released_project(e);
+    let mut s = e.open("a");
+    s.set_compaction_grace_for_test(Duration::from_secs(3600));
+    let side = side_with_manifest(e, &mut s);
+    e.advance(35);
+    poll_with(e, &mut s, OFF);
+    assert!(
+        released_within(&s, &side, 5),
+        "{:?}",
+        s.lease_state_of(&side)
+    );
+    assert!(released_within(&s, MAIN, 5), "{:?}", s.lease_state());
+    let mut t = e.open("b");
+    t.set_compaction_grace_for_test(Duration::from_secs(5));
+    (s, t, side)
+}
+
+// Round 4, O3: the pass that lifts a run's gate fails after the run took its leases.
+
+#[test]
+fn a_run_whose_lifting_pass_fails_lets_go_of_what_it_took() {
+    let e = env();
+    let (_s, mut t, side) = handed_over(&e);
+    t.fail_next_compaction_at(CompactFail::RunImportPass);
+    let mut failed = false;
+    for _ in 0..30 {
+        e.advance(2);
+        t.poll_now_for_test();
+        if t.tick_with(e.clock.now(), TickOptions::default()).is_err() {
+            failed = true;
+            break;
+        }
+    }
+    assert!(failed, "{:?}", t.compaction_status());
+    assert_eq!(held(&t, &side), None, "{:?}", t.lease_state_of(&side));
+    assert_eq!(held(&t, MAIN), None, "{:?}", t.lease_state());
+    assert_ne!(t.read_only(), Some(ReadOnlyReason::CatchingUp));
+    // The next run takes them again and finishes.
+    let mut finished = false;
+    for _ in 0..10 {
+        e.advance(2);
+        if !poll_with(&e, &mut t, TickOptions::default())
+            .compact
+            .finished
+            .is_empty()
+        {
+            finished = true;
+            break;
+        }
+    }
+    assert!(finished, "{:?}", t.compaction_status());
 }

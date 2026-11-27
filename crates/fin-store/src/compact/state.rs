@@ -96,6 +96,10 @@ pub(super) struct Seen {
     pub(super) abandoned_at: Option<Instant>,
     /// When this server, holding the lease, first listed it.
     pub(super) listed_at: Instant,
+    /// Its branch's listing as the last run read it, once its grace is over (`super::park`).
+    pub(super) listing: Option<u64>,
+    /// Its phase 2 waits for something to change (`super::park`).
+    pub(super) parked: Option<super::park::Park>,
 }
 
 /// Why a manifest whose packs have not all arrived a grace period after it was listed is
@@ -115,6 +119,8 @@ impl Seen {
             retry_at: None,
             abandoned_at: None,
             listed_at: now,
+            listing: None,
+            parked: None,
         }
     }
 
@@ -146,9 +152,10 @@ pub(crate) struct CompactState {
     pub(super) supersede: super::supersede::Supersede,
     /// Claim sets that do not decode, by name, and since when (`super::claim_sets`, #522).
     pub(super) corrupt_sets: BTreeMap<String, Instant>,
-    /// The leases compaction runs took and still hold (`super::phased`: let go when a run
-    /// ends or cannot run; kept only across a run refused while catching up).
-    pub(super) taken: std::collections::BTreeSet<String>,
+    /// The leases compaction runs took and still hold, each with its activity's uses when
+    /// taken (`super::taken`: let go when a run ends or cannot run, unless used since; kept
+    /// only across a run refused while catching up).
+    pub(super) taken: BTreeMap<String, u64>,
     /// Test hook: a grace period replacing [`grace`].
     pub(crate) grace: Option<Duration>,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -216,8 +223,9 @@ fn present_in(folder: &dyn SegmentStore, branch: &str) -> (HashSet<String>, Hash
 /// ([`ObservePlan::read`]) run without it, and [`observe`] applies them with it.
 pub(super) struct ObservePlan {
     folder: Arc<dyn SegmentStore>,
-    /// The manifests read already, each with the branch whose packs and snapshot are still
-    /// to be seen present (`None`: nothing to look for).
+    /// The manifests read already, each with the branch to list (`None`: nothing to look
+    /// for): one whose packs and snapshot are still to be seen present, or whose phase 2 is
+    /// due or waits (its listing, `super::park`).
     known: HashMap<ManifestName, Option<String>>,
 }
 
@@ -243,13 +251,20 @@ pub(super) enum Observed {
 
 impl ObservePlan {
     pub(super) fn new(store: &Store) -> ObservePlan {
+        let now = store.ctl.now();
         let known = store
             .compact
             .seen
             .iter()
             .filter_map(|(n, s)| {
                 let m = s.manifest.as_ref()?;
-                let look = s.observed.is_none() && !matches!(s.state, State::Abandoned(_));
+                let look = match (&s.state, s.observed) {
+                    (State::Abandoned(_) | State::Unreadable(_), _) => false,
+                    (_, None) | (State::Waiting(_), _) => true,
+                    (State::Grace, Some(t)) => {
+                        now.saturating_duration_since(t) >= grace_of(store, Some(m))
+                    }
+                };
                 Some((n.clone(), look.then(|| m.branch.clone())))
             })
             .collect();
@@ -379,8 +394,16 @@ pub(super) fn observe(
                     listed_at: now,
                     state,
                     retry_at: None,
+                    listing: None,
+                    parked: None,
                 },
             );
+        }
+        let s = store.compact.seen.get_mut(name).expect("noted above");
+        if let Some(m) = s.manifest.as_ref().filter(|_| s.observed.is_some())
+            && let Some(present) = read.present.get(&m.branch)
+        {
+            s.listing = Some(super::park::listing(present));
         }
         let s = &store.compact.seen[name];
         let Some(m) = s.manifest.as_ref().filter(|_| s.observed.is_none()) else {

@@ -323,7 +323,7 @@ impl Store {
             self.resolve_targets(targets)
         };
         // Every lease this write acquires, in any round: all let go if it is refused.
-        let (gate, mut taken) = (self.ctl.gate, Vec::new());
+        let (gate, mut taken) = (self.ctl.gate(), Vec::new());
         let out = self.write_rounds(first_tx_id, dry_run, want, &mut taken, &mut f);
         if let Err(e) = &out
             && leases::lets_go(e)

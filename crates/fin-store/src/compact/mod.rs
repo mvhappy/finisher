@@ -132,12 +132,16 @@ mod cleanup;
 mod finish;
 mod manifest;
 mod pack;
+mod park;
 mod phase1;
 mod phased;
 mod planned;
 mod snapshot;
 mod state;
 mod supersede;
+mod taken;
+#[cfg(test)]
+mod taken_tests;
 mod view;
 
 use std::io;
@@ -187,6 +191,8 @@ pub enum CompactFail {
     BeforeManifestDelete,
     /// An orphan pack's file is deleted (cleanup); its `segments` row is not.
     AfterOrphanDelete,
+    /// A run took leases; the step after it (the pass that lifts the gate they armed) fails.
+    RunImportPass,
 }
 
 /// The outcome of a step.

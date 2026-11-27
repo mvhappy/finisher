@@ -50,8 +50,9 @@ pub(crate) struct LeaseCtl {
     pub(super) observed_at: Option<Instant>,
     /// Per branch a poll's attempt was refused for: no attempt by a poll before then.
     pub(super) retry_at: BTreeMap<String, Instant>,
-    /// Set through [`LeaseCtl::set_gate`] only (it lets go of [`LeaseCtl::gate_on`]).
-    pub(crate) gate: Gate,
+    /// Set through [`LeaseCtl::set_gate`] only (it lets go of [`LeaseCtl::gate_on`]); read
+    /// with [`LeaseCtl::gate`].
+    gate: Gate,
     /// The branches whose acquisition the pending gate waits on: each lease is kept from its
     /// idle release until the gate opens (D2: `Activity::set_gate_pending`; one gate for the
     /// store until Task 7).
@@ -172,6 +173,11 @@ impl LeaseCtl {
     /// Whether a test lease is in force.
     pub(crate) fn is_fixed(&self) -> bool {
         self.fixed.is_some()
+    }
+
+    /// The ordering rule's gate now.
+    pub(crate) fn gate(&self) -> Gate {
+        self.gate
     }
 
     /// The ordering rule's gate is `gate` now; open, no lease is kept for it any more.

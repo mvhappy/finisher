@@ -231,7 +231,7 @@ impl Store {
             self.ctl.waits.insert(branch.to_string(), t);
         }
         // One gate until Task 7: a pending wait is never shortened by another acquisition.
-        let gate = match self.ctl.gate {
+        let gate = match self.ctl.gate() {
             Gate::Pending {
                 wait_until: Some(t),
             } if wait_until.is_none_or(|w| w < t) => Gate::Pending {
@@ -304,13 +304,13 @@ impl Store {
     /// branches its steps work under (`steps`, in id order; never one its subtree makes
     /// read-only), each not held attempted, backed off after a refusal as a poll's attempts
     /// are; then `main` (the project's own files) only when `runs`, asked with what is held
-    /// now, says a step can run. Then the pass that lifts the block when one was acquired and
-    /// no wait is due ([`Store::acquire_lifting`]). The branches acquired now, in that order.
+    /// now, says a step can run. The branches acquired now, in that order; the caller records
+    /// them, then runs [`Store::lift_after_run`].
     pub(crate) fn acquire_for_run(
         &mut self,
         steps: &[String],
         runs: impl FnOnce(&Store) -> bool,
-    ) -> Result<Vec<String>, StoreError> {
+    ) -> Vec<String> {
         let mut taken = Vec::new();
         for b in in_id_order(steps) {
             if b != MAIN && self.may_take(&b) && !self.holds(&b) && self.acquire_backed_off(&b) {
@@ -320,10 +320,16 @@ impl Store {
         if !self.holds(MAIN) && runs(self) && self.acquire_backed_off(MAIN) {
             taken.push(MAIN.to_string());
         }
+        taken
+    }
+
+    /// The pass that lifts the block a run's acquisitions (`taken`) armed, when one was
+    /// acquired and no wait is due ([`Store::acquire_lifting`]).
+    pub(crate) fn lift_after_run(&mut self, taken: &[String]) -> Result<(), StoreError> {
         if !taken.is_empty() && self.ctl.gate_needs_no_wait() {
             self.import_pass()?;
         }
-        Ok(taken)
+        Ok(())
     }
 
     /// Whether a maintenance step may work under `branch`'s lease now: not read-only by its

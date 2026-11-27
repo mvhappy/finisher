@@ -241,13 +241,13 @@ pub(crate) fn export_with<A: StoreAccess>(
         return Ok(None);
     };
     let Some((fence, sweep, dirs_of)) = begin else {
-        return Ok(Some(report));
+        return Ok(step::linked(access, report));
     };
     if fence.check().is_err() {
         if let Some(t) = sweep {
             access.with(|s| s.export.temps = t);
         }
-        return Ok(Some(report));
+        return Ok(step::linked(access, report));
     }
     let Some(twin) = access.with(|s| s.twin_mark()) else {
         return Ok(None);
@@ -320,7 +320,7 @@ fn begin(
     // Read-only for the project (or `main`'s subtree, the whole project), not caught up after
     // an acquisition, or holding no lease: nothing is exported. Each branch's own lease and
     // subtree are looked at per branch ([`after_sweep`]).
-    let gated = matches!(store.ctl.gate, crate::tick::Gate::Pending { .. });
+    let gated = matches!(store.ctl.gate(), crate::tick::Gate::Pending { .. });
     if store.project_read_only().is_some()
         || store.import.scopes.contains_key(crate::MAIN)
         || gated

@@ -460,7 +460,7 @@ impl Store {
     /// `CATCHING_UP` while the ordering rule blocks after an acquisition (one gate until U2
     /// stage 3 Task 7).
     pub(crate) fn gate_read_only(&self) -> Option<ReadOnlyReason> {
-        match self.ctl.gate {
+        match self.ctl.gate() {
             Gate::Open => None,
             Gate::Pending { .. } => Some(ReadOnlyReason::CatchingUp),
         }

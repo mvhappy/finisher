@@ -285,7 +285,7 @@ impl Store {
         let kind = self.storage_kind();
         self.follow
             .observe(r, kind, &self.project_dir, copies, started);
-        if let Gate::Pending { wait_until } = self.ctl.gate
+        if let Gate::Pending { wait_until } = self.ctl.gate()
             && wait_until.is_none_or(|t| started >= t)
             && r.waiting.is_empty()
             && r.error.is_none()

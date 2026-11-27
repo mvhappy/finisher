@@ -8,6 +8,7 @@ use super::manifest::Manifest;
 use super::phase1::phase1;
 use super::planned::{Planned, Point};
 use super::state::{self, ObservePlan, Observed, State};
+use super::taken::{end, let_go};
 use super::{CompactReport, OVERTAKEN, RETRY, Step, TRIGGER, cleanup, finish};
 use crate::lease::activity::Hold;
 use crate::names::ManifestName;
@@ -145,6 +146,7 @@ fn ready(store: &Store, now: Instant) -> Vec<(ManifestName, Manifest)> {
                     now.saturating_duration_since(t) >= state::grace_of(store, Some(m))
                 })
                 && s.retry_at.is_none_or(|t| now >= t)
+                && !super::park::parked(store, s, &m.branch)
                 && takeable(store, &m.branch);
             ready.then(|| (n.clone(), m.clone()))
         })
@@ -155,9 +157,6 @@ fn ready(store: &Store, now: Instant) -> Vec<(ManifestName, Manifest)> {
 /// keep the leases its steps work under from an idle release while it runs (never across a
 /// grace period: phase 2 takes them again; a hold is no activity, [`Hold`]).
 type Started = (Planned, ObservePlan, Instant, Vec<Hold>);
-
-/// Why the leases a run took go.
-const RUN_OVER: &str = "released: the compaction run that took it is over";
 
 /// The start of a run, with the store: why it cannot run, or what it started against and
 /// what its steps may do. With work to do, the run takes the branches its steps need
@@ -180,12 +179,13 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
         state::set_abandoned(store, &Default::default())?;
         for s in store.compact.seen.values_mut() {
             s.retry_at = None;
+            s.parked = None;
             if matches!(s.state, State::Abandoned(_)) {
                 s.state = State::Grace;
             }
         }
     }
-    let gate = store.ctl.gate;
+    let gate = store.ctl.gate();
     let want = work_leases(store, now, force);
     // A step can run: one of its branches is held (or it is `main`'s, or the run was asked
     // for), or `main`'s holder has its own work.
@@ -195,8 +195,7 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
     if let Some(want) = &want {
         let steps: Vec<String> = want.iter().cloned().collect();
         let main_step = want.contains(crate::MAIN);
-        let taken = store.acquire_for_run(&steps, |s| main_step || runs(s, want))?;
-        store.compact.taken.extend(taken);
+        super::taken::take(store, &steps, |s| main_step || runs(s, want), gate)?;
         if let Some(why) = cannot_run(store) {
             if store.read_only() != Some(ReadOnlyReason::CatchingUp) {
                 let_go(store, gate);
@@ -227,35 +226,6 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
     };
     let started = (Planned::new(store), ObservePlan::new(store), now, holds);
     Ok(Ok((started, steps)))
-}
-
-/// A run that cannot run lets go of the leases runs took (`CompactState::taken`), and of the
-/// ordering rule's block they armed (`gate`, as at its start), as a refused write does.
-fn let_go(store: &mut Store, gate: crate::tick::Gate) {
-    let taken: Vec<String> = std::mem::take(&mut store.compact.taken)
-        .into_iter()
-        .collect();
-    if taken.is_empty() {
-        return;
-    }
-    store.release_taken_by(&taken, RUN_OVER, false);
-    if store.ctl.gate != crate::tick::Gate::Open {
-        store.ctl.set_gate(gate);
-    }
-}
-
-/// The end of a run that started (also after an error, with the store): the leases runs took
-/// go (another server's writes to a branch need not wait out its idle window), except one a
-/// session binds or with rows unexported, and `main` after a run that did some work (it is
-/// idle-released as any). A run that did nothing leaves no lease behind.
-fn end(store: &mut Store, worked: bool) {
-    let taken = std::mem::take(&mut store.compact.taken);
-    let go: Vec<String> = taken
-        .iter()
-        .filter(|b| !worked || b.as_str() != crate::MAIN)
-        .cloned()
-        .collect();
-    store.release_taken_by(&go, RUN_OVER, true);
 }
 
 /// Whether a run's report shows work done (a manifest written, one finished, a file deleted).
@@ -358,7 +328,15 @@ fn run_started<A: StoreAccess>(
         let Some(step) = step else {
             return Ok(None);
         };
-        if with!(access, |s| phase2_done(s, &mut report, name, step, now))? {
+        let fresh = |s: &Store| planned.fresh(s);
+        if with!(access, |s| phase2_done(
+            s,
+            &mut report,
+            name,
+            step,
+            now,
+            fresh(s)
+        ))? {
             stopped = true;
             break;
         }
@@ -527,7 +505,8 @@ pub(crate) fn due_with<A: StoreAccess>(
     Ok(super::supersede::due(access, now)?.map(|b| !b.is_empty()))
 }
 
-/// Notes what phase 2 of manifest `name` did (with the store). `true`: the run stops (the
+/// Notes what phase 2 of manifest `name` did (with the store; `fresh`: nothing changed since
+/// the run started). A step that waits is parked (`super::park`). `true`: the run stops (the
 /// lease is lost, or the step was overtaken).
 fn phase2_done(
     store: &mut Store,
@@ -535,6 +514,7 @@ fn phase2_done(
     name: ManifestName,
     step: Step<()>,
     now: Instant,
+    fresh: bool,
 ) -> Result<bool, StoreError> {
     let label = name.to_string();
     match step {
@@ -546,9 +526,12 @@ fn phase2_done(
             store.compact.seen.remove(&name);
         }
         Step::Wait(why) => {
-            if let Some(s) = store.compact.seen.get_mut(&name) {
+            if let Some(mut s) = store.compact.seen.remove(&name) {
                 s.state = State::Waiting(why.clone());
                 s.retry_at = Some(now + RETRY);
+                let branch = s.manifest.as_ref().map(|m| m.branch.clone());
+                super::park::park(store, &mut s, &branch.unwrap_or_default(), fresh);
+                store.compact.seen.insert(name, s);
             }
             report.waiting.push((label, why));
         }

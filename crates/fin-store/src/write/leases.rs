@@ -158,7 +158,7 @@ impl Store {
     /// of this write lifted stays lifted.
     pub(super) fn release_taken(&mut self, taken: &[String], gate: Gate) {
         self.release_taken_by(taken, "released: the write that took it was refused", false);
-        if self.ctl.gate != Gate::Open {
+        if self.ctl.gate() != Gate::Open {
             self.ctl.set_gate(gate);
         }
     }
