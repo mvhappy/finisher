@@ -5,14 +5,13 @@
 
 ## Status
 - Done and ticked: stages, catalog extension, 5D additions, `PluginTables.onChange`, `ModelsTag`, `analyzeOutcome` fix; merged `home/sp4c-edit-breadth`.
-- Review fixes in progress: B1 (`StageSpec.default`, `runsStage`), B2 (`StageSpec.inputsGone`), optional 1-7; tests written, code in place.
+- Review fixes done (B1, B2, optional 1-7), each test first; As-built note updated.
 
 ## Next step
-- Run the new tests against the old code (fail first), then the full verification set; commit, push.
-- Then owner review and landing (lane p3b).
+- Review and landing (lane p3b).
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- tsc pass (fixes in place); vitest not yet run on the fixes.
+- tsc pass; vitest analysis-*, library/, plugins-calls*, plugins-lifecycle, plugins-bundled*, analysis-models* 473/473; `cargo test -p fin-errors` pass; clippy pass; `node scripts/gates.mjs`: all 58 passed.
