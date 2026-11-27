@@ -1,0 +1,221 @@
+// The latency and budget rows' page side (6F Task 22, `specs/budgets.spec.ts`, `specs/av-sync.spec.ts`):
+// the shipped player (`mount`) over the wire client, with what the page itself can see beside it:
+// its own rAF timestamps, the player's frame events, and a tap on the mixer's output that finds the
+// flash/beep timeline's beeps in what is played (the `fin-mixer` node is found when `WorkletAudio`
+// makes it; the tap is a worklet of its own after it). The rows return raw measurements; the
+// specs turn them into rows (`budgets.ts`). Test tooling, never shipped.
+import { measureQuanta, QuantumBudget } from "./audio/mix-ahead.ts";
+import { instantiate, MixerCore, QUANTUM } from "./audio/worklet.ts";
+import { tone, wholeRing } from "./audio-rows.ts";
+import { mount } from "./mount.ts";
+import type { Player, PlayerReport } from "./player.ts";
+import type { FrameSeen } from "./player-rows.ts";
+import { connect, type WireClient } from "./rpc/ws-client.ts";
+
+export interface BudgetMount {
+  ws: string;
+  projectId: string;
+  timeline: string;
+  width: number;
+  height: number;
+}
+
+export interface Beep {
+  /** The context frame of the beep's first sample. */
+  frame: number;
+  /** When that sample is heard (performance ms, through `getOutputTimestamp`). */
+  perfMs: number;
+}
+
+export interface Played {
+  rafs: number[];
+  frames: FrameSeen[];
+  beeps: Beep[];
+  tapped: boolean;
+  /** Timeline seconds played (the scheduler's position at the pause). */
+  played: number;
+  startedAt: number;
+  stoppedAt: number;
+  report: PlayerReport;
+}
+
+const RATE = 48_000;
+/** Silence is exactly 0 in the timeline's mix; a beep's first sample is its full amplitude. */
+const TAP = `
+class BeepTap extends AudioWorkletProcessor {
+  constructor() { super(); this.last = -1e12; }
+  process(inputs, outputs) {
+    const ins = inputs[0];
+    if (ins !== undefined && ins.length > 0) {
+      const n = ins[0].length;
+      for (let i = 0; i < n; i++) {
+        let v = 0;
+        for (const c of ins) v = Math.max(v, Math.abs(c[i]));
+        if (v < 0.05) continue;
+        const f = currentFrame + i;
+        if (f - this.last > sampleRate / 4) this.port.postMessage({ frame: f });
+        this.last = f;
+      }
+    }
+    for (const out of outputs) for (const c of out) c.fill(0);
+    return true;
+  }
+}
+registerProcessor("fin-beep-tap", BeepTap);
+`;
+
+interface Live {
+  client: WireClient;
+  player: Player;
+  canvas: HTMLCanvasElement;
+  frames: FrameSeen[];
+  mixer: { ctx: AudioContext; node: AudioWorkletNode } | undefined;
+  beeps: Beep[];
+  tap?: AudioWorkletNode;
+}
+let live: Live | undefined;
+const need = (): Live => {
+  if (live === undefined) throw new Error("no player is mounted");
+  return live;
+};
+
+/** Mounts the engine player; the `fin-mixer` node `WorkletAudio.open` makes is kept for the tap. */
+async function mountPlayer(o: BudgetMount): Promise<PlayerReport> {
+  if (live !== undefined) throw new Error("a player is mounted already");
+  const ticket = window.__finTicket;
+  if (ticket === undefined) throw new Error("the spec exposes __finTicket");
+  const client = connect({ url: o.ws, ticket: () => ticket() });
+  const canvas = document.createElement("canvas");
+  canvas.width = o.width;
+  canvas.height = o.height;
+  Object.assign(canvas.style, { position: "fixed", left: "0", top: "0", width: `${o.width}px`, height: `${o.height}px` });
+  document.body.append(canvas);
+  const Native = globalThis.AudioWorkletNode;
+  let mixer: Live["mixer"];
+  class Spy extends Native {
+    constructor(ctx: BaseAudioContext, name: string, opts?: AudioWorkletNodeOptions) {
+      super(ctx, name, opts);
+      if (name === "fin-mixer") mixer = { ctx: ctx as AudioContext, node: this };
+    }
+  }
+  globalThis.AudioWorkletNode = Spy;
+  let player: Player;
+  try {
+    player = await mount({ canvas, rpc: client, projectId: o.projectId, branch: "main", timeline: o.timeline });
+  } finally {
+    globalThis.AudioWorkletNode = Native;
+  }
+  const frames: FrameSeen[] = [];
+  player.on("frame", (e) => frames.push({ ...(e as Omit<FrameSeen, "at">), at: performance.now() }));
+  live = { client, player, canvas, frames, mixer, beeps: [] };
+  return player.report();
+}
+
+/** The tap after the mixer: each beep's first sample, as a context frame and the time it is heard. */
+async function attachTap(l: Live): Promise<void> {
+  if (l.mixer === undefined || l.tap !== undefined) return;
+  const { ctx, node } = l.mixer;
+  const url = URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }));
+  try {
+    await ctx.audioWorklet.addModule(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  const tap = new AudioWorkletNode(ctx, "fin-beep-tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+  tap.port.onmessage = (e: MessageEvent<{ frame: number }>) => {
+    const ts = ctx.getOutputTimestamp();
+    if (ts.contextTime === undefined || ts.performanceTime === undefined) return;
+    l.beeps.push({ frame: e.data.frame, perfMs: ts.performanceTime + (e.data.frame / ctx.sampleRate - ts.contextTime) * 1000 });
+  };
+  node.connect(tap);
+  tap.connect(ctx.destination);
+  l.tap = tap;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const seconds = (r: string): number => {
+  const [n, d = "1"] = r.split("/");
+  return Number(n) / Number(d);
+};
+
+/** Plays from 0 for `forSeconds` of timeline, recording every rAF, frame event and beep; then pauses. */
+async function play(forSeconds: number): Promise<Played> {
+  const l = need();
+  await attachTap(l);
+  await l.player.seek("0");
+  l.frames.length = 0;
+  l.beeps.length = 0;
+  const rafs: number[] = [];
+  let on = true;
+  const loop = (ts: number): void => {
+    if (!on) return;
+    rafs.push(ts);
+    requestAnimationFrame(loop);
+  };
+  const startedAt = performance.now();
+  l.player.play();
+  requestAnimationFrame(loop);
+  // Until the audio clock has run `forSeconds` (the scheduler's frames say how far it is).
+  const deadline = startedAt + forSeconds * 1000 + 30_000;
+  while (performance.now() < deadline) {
+    const last = l.frames.at(-1);
+    if (last !== undefined && last.time !== null && seconds(last.time) >= forSeconds) break;
+    if (l.player.report().state === "ended") break;
+    await sleep(50);
+  }
+  const stoppedAt = performance.now();
+  on = false;
+  l.player.pause();
+  const report = l.player.report();
+  const lastTime = l.frames.at(-1)?.time;
+  return { rafs, frames: [...l.frames], beeps: [...l.beeps], tapped: l.tap !== undefined, played: lastTime == null ? 0 : seconds(lastTime), startedAt, stoppedAt, report };
+}
+
+/** Seeks each of `times` in turn: the time from the call to the drawn frame (the seek's own promise), ms. */
+async function scrub(times: string[]): Promise<{ ms: number[]; shown: Array<string | null>; report: PlayerReport }> {
+  const l = need();
+  const ms: number[] = [];
+  const shown: Array<string | null> = [];
+  for (const t of times) {
+    const t0 = performance.now();
+    await l.player.seek(t);
+    ms.push(performance.now() - t0);
+    shown.push(l.frames.at(-1)?.time ?? null);
+  }
+  return { ms, shown, report: l.player.report() };
+}
+
+/**
+ * §14's quantum row: 128-frame quanta of 8 items, each with the A0 chain's effects (`05-chain`:
+ * EQ, compressor, gate, de-esser), unstretched and all stretched, 10 s of quanta each, on this
+ * thread (Chromium's worklet scope has no clock to time itself; Task 14's row says so too).
+ */
+async function quantum(chainJson: string): Promise<{ where: string; rows: Array<{ stretched: number; quanta: number; p50Us: number; p99Us: number; maxUs: number }> }> {
+  const chain = (JSON.parse(chainJson) as { plan: { items: Record<string, unknown>[] } }).plan;
+  const base = chain.items[0]!;
+  const planOf = (stretched: number): string => JSON.stringify({ ...chain, items: Array.from({ length: 8 }, (_, i) => ({ ...base, item: `c${i}`, sourceFrom: `${i}/2`, speed: i < stretched ? "3/2" : "1" })) });
+  const whole = [wholeRing(base.asset as string, tone(14 * RATE))];
+  const module = await WebAssembly.compileStreaming(fetch("wasm/fin_wasm_worklet.wasm"));
+  const rows = [];
+  for (const stretched of [0, 8]) {
+    const core = new MixerCore(instantiate(module));
+    core.load(planOf(stretched), whole);
+    const b = new QuantumBudget();
+    measureQuanta(core, (10 * RATE) / QUANTUM, b);
+    rows.push({ stretched, quanta: b.count, p50Us: b.percentile(0.5), p99Us: b.p99(), maxUs: b.percentile(1) });
+  }
+  return { where: "page", rows };
+}
+
+async function close(): Promise<void> {
+  const l = live;
+  live = undefined;
+  if (l === undefined) return;
+  l.tap?.disconnect();
+  await l.player.close();
+  l.client.close();
+  l.canvas.remove();
+}
+
+export const budgetRows = { mount: mountPlayer, play, scrub, quantum, close };
+export type BudgetRows = typeof budgetRows;
