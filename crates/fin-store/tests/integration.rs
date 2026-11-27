@@ -18,7 +18,7 @@ fn writer_and_follower_converge() {
     // B has no database: it builds one from the project file's genesis.
     let mut b = e.open("b");
     assert_eq!(b.head(MAIN), 0);
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     assert_eq!(e.flush(&mut a), 1);
 
     let r = e.poll(&mut b);
@@ -102,7 +102,7 @@ fn two_server_datas_one_folder() {
         e.poll(&mut b);
     }
     assert_eq!((held_epoch(&a), held_epoch(&b)), (Some(1), None));
-    assert_eq!(a.read_only(), None);
+    assert_eq!(a.read_only_for(MAIN), None);
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn conflict_copy_makes_read_only() {
     // Moved out by hand: writable on the next poll.
     fs::remove_file(&copy).unwrap();
     e.poll(&mut a);
-    assert_eq!(a.read_only(), None);
+    assert_eq!(a.read_only_for(MAIN), None);
     commit(&mut a, "t2", vec![insert(0, &a1)]);
 }
 
@@ -161,7 +161,11 @@ fn main_lease_record_conflict_copy_makes_read_only_on_sync() {
     });
     let mut a = e.open("a");
     assert!(a.storage_kind().is_sync());
-    assert_eq!(a.read_only(), None, "this process re-takes its own lease");
+    assert_eq!(
+        a.read_only_for(MAIN),
+        None,
+        "this process re-takes its own lease"
+    );
     let leases = e.dir.join(".finisher").join("leases");
     fs::copy(
         leases.join("main.json"),

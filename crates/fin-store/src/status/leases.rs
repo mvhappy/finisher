@@ -1,5 +1,25 @@
-//! The lease's part of the status and of read-only (spec 4 §4.9.3 "Read-only becomes per
-//! branch", "Status").
+//! The lease's part of read-only and of the status (spec 4 §4.9.3 "Read-only becomes per
+//! branch", "Refusals", "Status"; U2 stage 3 Task 8).
+//!
+//! The lease reasons (`LEASE_HELD`, `LEASE_LOST`, `CATCHING_UP`) are a branch's: each branch
+//! answers its own ([`Store::lease_read_only_of`]), under the project's reason, its subtree's
+//! and `REMOTE_OWNER` (`Store::read_only_for`), and `branches[].readOnly` shows it (scope: the
+//! branch itself). `Store::read_only`, the project's reason, carries none.
+//!
+//! *Until Task 7* the ordering rule's gate is one for the store: while it is pending every
+//! write waits, so every branch with no reason of its own answers `CATCHING_UP` (the branches
+//! it gates). Task 7's gate per branch narrows that to the branches whose acquisition armed it.
+//!
+//! *Until Task 12* (the wire change) `status.lease` is `main`'s state and `status.readOnly` the
+//! project's reason, else `main`'s lease reason ([`Store::main_read_only`]), as before; the
+//! per-branch states are [`Store::lease_states`], for Task 12 to publish as `leases` and
+//! `beat`.
+
+use std::collections::BTreeMap;
+
+use fin_core::CoreError;
+use fin_core::branch::MAIN;
+use serde::Serialize;
 
 use super::ProjectStatus;
 use crate::Store;
@@ -7,17 +27,75 @@ use crate::import::ReadOnlyReason;
 use crate::lease::{LeaseState, LostKind};
 use crate::tick::Gate;
 
+/// Every branch lease this server holds or has seen held elsewhere, and its beat
+/// ([`Store::lease_states`]; spec 4 §4.9.3 "Status": `leases` and `beat`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaseStates {
+    /// By branch id: `main` always; every other branch held here, held or stale elsewhere as
+    /// last seen, or lost (by evidence, the self-fence, an unreachable folder). A branch never
+    /// taken, or let go by this server, is not listed.
+    pub leases: BTreeMap<String, LeaseState>,
+    pub beat: BeatState,
+}
+
+/// This server's beat in the project (`beat` in spec 4 §4.9.3 "Status").
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeatState {
+    /// Milliseconds since this server's last beat that passed (or the acquisition that started
+    /// its beat), by the lease's clock; `None` while it holds nothing.
+    pub age_server_ms: Option<i64>,
+    /// The last fencing check failed only because `.finisher/` could not be listed (the leases
+    /// stand): `status.leaseCheck`.
+    pub check: Option<String>,
+}
+
+impl LeaseStates {
+    /// The states without what changes at every beat (the beat's age, another holder's age):
+    /// a change of this is a status change, a beat alone is not.
+    pub fn without_ages(&self) -> LeaseStates {
+        let mut s = self.clone();
+        s.beat.age_server_ms = None;
+        for l in s.leases.values_mut() {
+            clear_age(l);
+        }
+        s
+    }
+}
+
+fn clear_age(l: &mut LeaseState) {
+    if let LeaseState::HeldElsewhere { age_server_ms, .. } = l {
+        *age_server_ms = None;
+    }
+}
+
+/// Whether `state`, of a branch not held here, is a reason of its own: held or stale
+/// elsewhere, or lost. Never taken, or let go by this server: none (the next write takes it).
+fn has_reason(state: &LeaseState) -> bool {
+    !matches!(
+        state,
+        LeaseState::Held { .. }
+            | LeaseState::Lost {
+                kind: LostKind::NotTaken | LostKind::Released | LostKind::IdleReleased,
+                ..
+            }
+    )
+}
+
 impl Store {
-    /// The lease's reason for the project (`status.readOnly`): `main`'s (until U2 stage 3
-    /// Task 8 gives every branch its own in status).
-    pub(crate) fn lease_read_only(&self) -> Option<ReadOnlyReason> {
-        self.lease_read_only_of(crate::MAIN)
+    /// The project's reason, else `main`'s lease reason (no `REMOTE_OWNER`: the project's own
+    /// files are no branch's log): what `status.readOnly` shows until the wire change (Task
+    /// 12), and what gates the work this server does for the project under `main`'s lease (a
+    /// project-file write, a compaction run, a restore), as `Store::read_only` did before.
+    pub(crate) fn main_read_only(&self) -> Option<ReadOnlyReason> {
+        self.read_only().or_else(|| self.lease_read_only_of(MAIN))
     }
 
-    /// `branch`'s lease reason (spec 4 §4.9.3; U2 stage 3 Task 6). Held: `CATCHING_UP` while
-    /// the ordering rule blocks. Not held: what its last attempt found (`LEASE_HELD` held or
-    /// stale elsewhere; `LEASE_LOST` lost by evidence, the self-fence, an unreachable folder),
-    /// and nothing when it was never taken or was released (the next write takes it).
+    /// `branch`'s lease reason (spec 4 §4.9.3). Held: `CATCHING_UP` while the ordering rule
+    /// blocks. Not held: what its last attempt or look found (`LEASE_HELD` held or stale
+    /// elsewhere; `LEASE_LOST` lost by evidence, the self-fence, an unreachable folder), and
+    /// else only the rule's block (the next write takes it; module docs for the one gate).
     pub(crate) fn lease_read_only_of(&self, branch: &str) -> Option<ReadOnlyReason> {
         if self.holds(branch) {
             return self.gate_read_only();
@@ -26,12 +104,30 @@ impl Store {
             LeaseState::HeldElsewhere { .. } | LeaseState::Stale { .. } => {
                 Some(ReadOnlyReason::LeaseHeld)
             }
-            LeaseState::Lost {
-                kind: LostKind::NotTaken | LostKind::Released | LostKind::IdleReleased,
-                ..
-            } => self.gate_read_only(),
-            LeaseState::Lost { .. } => Some(ReadOnlyReason::LeaseLost),
-            LeaseState::Held { .. } => self.gate_read_only(),
+            s if has_reason(&s) => Some(ReadOnlyReason::LeaseLost),
+            _ => self.gate_read_only(),
+        }
+    }
+
+    /// `PROJECT_READ_ONLY` for a write on `branch` refused by its lease reason, if it has one:
+    /// `LEASE_HELD` `{branch, holder}`, `LEASE_LOST` `{branch, cause}`, `CATCHING_UP`
+    /// `{branch}`.
+    pub(crate) fn lease_refusal_of(&self, branch: &str) -> Option<CoreError> {
+        match self.lease_read_only_of(branch)? {
+            ReadOnlyReason::CatchingUp => {
+                let mut e =
+                    crate::import::read_only_core(&self.project_id, ReadOnlyReason::CatchingUp);
+                e.details["branch"] = serde_json::json!(branch);
+                Some(e)
+            }
+            _ => {
+                let state = self.lease_state_of(branch);
+                Some(crate::write::lease_refusal(
+                    &self.project_id,
+                    branch,
+                    &state,
+                ))
+            }
         }
     }
 
@@ -43,13 +139,37 @@ impl Store {
             Gate::Pending { .. } => Some(ReadOnlyReason::CatchingUp),
         }
     }
+
+    /// Every branch lease this server holds or has seen held elsewhere (or lost), `main`
+    /// always, and the beat's age and last check ([`LeaseStates`]). In memory: no folder I/O.
+    pub fn lease_states(&self) -> LeaseStates {
+        let mut leases = BTreeMap::new();
+        leases.insert(MAIN.to_string(), self.lease_state_of(MAIN));
+        let held = self.export.leases.branches();
+        for b in held.iter().cloned().chain(self.ctl.noted_branches()) {
+            let state = self.lease_state_of(&b);
+            if self.holds(&b) || has_reason(&state) {
+                leases.insert(b, state);
+            }
+        }
+        let age = held
+            .iter()
+            .filter(|b| self.holds(b))
+            .find_map(|b| self.lease_of(b)?.scheduler().since_beat())
+            .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        LeaseStates {
+            leases,
+            beat: BeatState {
+                age_server_ms: age,
+                check: self.ctl.check_error.clone(),
+            },
+        }
+    }
 }
 
-/// `status` without what changes on every poll.
+/// `status` without what changes on every poll (another holder's age).
 pub(super) fn stable(s: &ProjectStatus) -> ProjectStatus {
     let mut s = s.clone();
-    if let LeaseState::HeldElsewhere { age_server_ms, .. } = &mut s.lease {
-        *age_server_ms = None;
-    }
+    clear_age(&mut s.lease);
     s
 }

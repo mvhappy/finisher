@@ -152,7 +152,7 @@ fn open_acquires_nothing_and_a_write_acquires_its_branch() {
     assert_eq!(held(&a, MAIN), None);
     assert!(record_of(&e, MAIN).unwrap().released);
     assert_eq!(
-        a.read_only(),
+        a.read_only_for(MAIN),
         None,
         "not held is not read-only: a write acquires"
     );
@@ -663,7 +663,7 @@ mod review_fixes {
         let mut a = reopened(&e);
         let doubts = a.sweep_doubts().unwrap();
         assert!(!doubts.contains(&"readOnly"), "{doubts:?}");
-        assert_eq!(a.read_only(), None);
+        assert_eq!(a.read_only_for(MAIN), None);
         try_once(&mut a, "t1", MAIN, vec![asset("/m/1.mov")]).unwrap();
     }
 
@@ -672,7 +672,7 @@ mod review_fixes {
         let e = env();
         let mut a = reopened(&e);
         a.set_collect(CollectPolicy::Never).unwrap();
-        assert_eq!(a.read_only(), None);
+        assert_eq!(a.read_only_for(MAIN), None);
         try_once(&mut a, "t1", MAIN, vec![asset("/m/1.mov")]).unwrap();
     }
 
@@ -687,7 +687,7 @@ mod review_fixes {
         let mut a = e.open("a");
         let v: serde_json::Value = serde_json::from_slice(&fs::read(&pf).unwrap()).unwrap();
         assert!(v.get("genesis").is_some(), "backfilled");
-        assert_eq!(a.read_only(), None);
+        assert_eq!(a.read_only_for(MAIN), None);
         try_once(&mut a, "t1", MAIN, vec![asset("/m/1.mov")]).unwrap();
     }
 
@@ -982,7 +982,7 @@ mod review_fixes {
             }
         }
         assert!(a.acquire_for_test(&p));
-        assert_eq!(a.read_only(), Some(ReadOnlyReason::CatchingUp));
+        assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     }
 
     #[test]

@@ -54,7 +54,7 @@ fn cannot_run(store: &mut Store) -> Option<String> {
         forget(store);
         return Some("this server's id is shared with a live twin (SERVER_ID_SHARED)".into());
     }
-    let r = store.read_only()?;
+    let r = store.main_read_only()?;
     if r != ReadOnlyReason::CatchingUp {
         forget(store);
     }
@@ -199,7 +199,7 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
         let main_step = want.contains(crate::MAIN);
         super::taken::take(store, &steps, |s| main_step || runs(s, want), gate)?;
         if let Some(why) = cannot_run(store) {
-            if store.read_only() != Some(ReadOnlyReason::CatchingUp) {
+            if store.main_read_only() != Some(ReadOnlyReason::CatchingUp) {
                 let_go(store, gate);
             }
             return Ok(Err(why));

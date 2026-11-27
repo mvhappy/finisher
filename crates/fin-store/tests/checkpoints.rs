@@ -636,7 +636,7 @@ fn checkpoint_dry_run() {
     // On a follower, read-only: a dry run plans, a real one is refused.
     let mut f = e.open("f");
     e.poll(&mut f);
-    assert!(f.read_only().is_some());
+    assert!(f.read_only_for(MAIN).is_some());
     let before = rows(&f);
     let on_f = f.checkpoint(dry(cp_req("k1", MAIN, "v1"))).unwrap();
     assert_eq!(rows(&f), before);

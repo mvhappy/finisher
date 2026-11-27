@@ -80,7 +80,11 @@ fn a_takeover_restores_a_segment_its_database_holds() {
         fs::read(&path).is_ok_and(|b| b == bytes),
         "restored from b's database"
     );
-    assert_eq!(b.read_only(), None, "caught up, not CATCHING_UP for good");
+    assert_eq!(
+        b.read_only_for(MAIN),
+        None,
+        "caught up, not CATCHING_UP for good"
+    );
     assert!(warning(&b, "SEGMENTS_MISSING").is_some());
     commit(&mut b, "b1", vec![asset("/m/b.mov")]);
 }
@@ -106,7 +110,7 @@ fn a_server_that_cannot_restore_warns_once_its_waiting_persists() {
     let m = warning(&c, "SEGMENTS_MISSING").expect("waiting persisted");
     let hex = c.status().waiting[0].trim_start_matches("blake3:")[..12].to_string();
     assert!(m.contains(&hex), "{m}");
-    assert_eq!(c.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(c.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     // A steady warning is not a status event on every poll.
     e.poll_try(&mut c);
     e.advance(5);
@@ -210,7 +214,7 @@ fn a_segment_that_cannot_be_reproduced_is_not_written() {
     e.poll_try(&mut b);
     assert!(segments(&e.dir).is_empty(), "no guessed file");
     assert_eq!(b.status().waiting.len(), 1);
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     // The first segment comes back (a backup): A's id is known now.
     fs::write(&saved[0].0, &saved[0].1).unwrap();
     for _ in 0..4 {
@@ -221,7 +225,7 @@ fn a_segment_that_cannot_be_reproduced_is_not_written() {
     for (p, bytes) in &saved {
         assert!(fs::read(p).is_ok_and(|b| &b == bytes), "{}", p.display());
     }
-    assert_eq!(b.read_only(), None);
+    assert_eq!(b.read_only_for(MAIN), None);
 }
 
 /// Four one-record segments compacted into a pack whose originals are deleted, plus `tail`
@@ -284,7 +288,11 @@ fn a_follower_opened_after_compaction_restores_a_lost_pack() {
             fs::read(&pack).is_ok_and(|b| b == bytes),
             "tail {tail}: the pack re-written byte for byte"
         );
-        assert_eq!(b.read_only(), None, "tail {tail}: not CATCHING_UP for good");
+        assert_eq!(
+            b.read_only_for(MAIN),
+            None,
+            "tail {tail}: not CATCHING_UP for good"
+        );
         assert_eq!(b.snapshot(MAIN).unwrap(), snapshot);
         commit(&mut b, "b1", vec![asset("/m/b.mov")]);
         e.flush(&mut b);

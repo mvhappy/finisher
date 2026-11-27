@@ -388,10 +388,10 @@ fn a_copy_waits_for_its_sources_files() {
             Renewal::Copy => Some(ReadOnlyReason::CatchingUp),
             Renewal::Reset => None,
         };
-        assert_eq!(b.read_only(), wait, "{how:?}");
+        assert_eq!(b.read_only_for(fin_store::MAIN), wait, "{how:?}");
         e.advance(10);
         e.poll(&mut b);
-        assert_eq!(b.read_only(), None, "{how:?}: caught up");
+        assert_eq!(b.read_only_for(fin_store::MAIN), None, "{how:?}: caught up");
     }
 }
 

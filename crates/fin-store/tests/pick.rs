@@ -754,7 +754,7 @@ fn cherry_pick_and_revert_dry_run() {
     edit(&mut a, &br1, "e3", "alice", vec![trim(&t, "c2", -1)]);
     e.flush(&mut a);
     let mut f = e.open("f");
-    assert!(f.read_only().is_some());
+    assert!(f.read_only_for(MAIN).is_some());
     let before = rows(&a);
     let dry_pick = CherryPickReq {
         dry_run: true,

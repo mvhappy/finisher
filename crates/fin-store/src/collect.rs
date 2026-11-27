@@ -59,6 +59,10 @@ impl Store {
         if let Some(reason) = self.read_only() {
             return Err(crate::import::read_only_error(&self.project_id, reason));
         }
+        // `main`'s lease reason (`LEASE_HELD {branch, holder}`, `LEASE_LOST`, `CATCHING_UP`).
+        if let Some(e) = self.lease_refusal_of(crate::MAIN) {
+            return Err(e.into());
+        }
         let lost =
             |s: &Store, e: &fin_core::CoreError| crate::import::lease_lost_error(&s.project_id, e);
         // A write of the project file: under `main`'s lease, acquired for it (spec 4 §4.9.3).

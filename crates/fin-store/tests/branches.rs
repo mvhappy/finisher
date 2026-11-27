@@ -861,7 +861,7 @@ fn create_branch_dry_run_writes_nothing() {
     // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand). A real
     // create would not need `main`'s: a new branch takes its own lease (spec 4 §4.9.3).
     f.acquire_for_test(MAIN);
-    assert!(f.read_only().is_some());
+    assert!(f.read_only_for(MAIN).is_some());
     let mut r = create("b1", MAIN, Some("feature"));
     r.dry_run = true;
     let planned = f.create_branch(r).unwrap();

@@ -9,13 +9,17 @@ use crate::StoreError;
 
 /// `PROJECT_READ_ONLY` for `reason`.
 pub(crate) fn read_only_error(project_id: &str, reason: ReadOnlyReason) -> StoreError {
+    read_only_core(project_id, reason).into()
+}
+
+/// [`read_only_error`] as a [`CoreError`] (`details {reason, projectId}`).
+pub(crate) fn read_only_core(project_id: &str, reason: ReadOnlyReason) -> CoreError {
     CoreError::new(
         "PROJECT_READ_ONLY",
         format!("the project is read-only ({})", reason.code()),
     )
     .with_details(json!({ "reason": reason, "projectId": project_id }))
     .with_fix(reason.fix())
-    .into()
 }
 
 /// `PROJECT_READ_ONLY` (`CATCHING_UP`) for a write to `branch`, or one that reads it as a

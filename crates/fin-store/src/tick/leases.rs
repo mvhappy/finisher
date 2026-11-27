@@ -139,6 +139,20 @@ impl LeaseCtl {
         }
     }
 
+    /// The branches with a note of why they are not held (an attempt's answer, a loss, a look
+    /// at the holder), in id order of the map.
+    pub(crate) fn noted_branches(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .seen
+            .keys()
+            .chain(self.observed.keys())
+            .cloned()
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     /// Notes why `branch` is not held.
     pub(crate) fn set_seen(&mut self, branch: &str, state: LeaseState) {
         self.observed.remove(branch);

@@ -35,7 +35,7 @@ fn takeover_after_writer_stops() {
     e.advance(44);
     poll_try(&e, &mut b);
     assert_eq!(
-        b.read_only(),
+        b.read_only_for(MAIN),
         Some(ReadOnlyReason::LeaseHeld),
         "44 s: alive"
     );
@@ -50,11 +50,11 @@ fn takeover_after_writer_stops() {
     poll_try(&e, &mut b);
     assert_eq!(held_epoch(&b), Some(2), "taken over");
     // A wrote before: B waits out the directory-cache window and imports again first.
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     assert_eq!(refused(&mut b, "b1"), "CATCHING_UP");
     e.advance(10);
     poll_try(&e, &mut b);
-    assert_eq!(b.read_only(), None);
+    assert_eq!(b.read_only_for(MAIN), None);
     let c = commit(&mut b, "b1", vec![insert(0, &a1)]);
     assert_eq!(c.rev, 2);
     e.flush(&mut b);
@@ -71,7 +71,7 @@ fn a_clean_close_releases_the_lease_to_another_server_at_once() {
     e.flush(&mut a);
     let mut b = e.open("b");
     b.acquire_for_test(MAIN);
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     // A follower's close writes nothing.
     let lease = main_record(&e.dir);
     let before = fs::read(&lease).unwrap();
@@ -88,10 +88,10 @@ fn a_clean_close_releases_the_lease_to_another_server_at_once() {
     poll_try(&e, &mut b);
     assert_eq!(held_epoch(&b), Some(2), "taken at once");
     // A wrote before: the ordering rule still waits out the directory-cache window.
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     e.advance(10);
     poll_try(&e, &mut b);
-    assert_eq!(b.read_only(), None);
+    assert_eq!(b.read_only_for(MAIN), None);
     assert_eq!(
         folder_tx_ids(&e.dir),
         ["t1", "t2"],
@@ -112,7 +112,11 @@ fn a_close_with_records_left_unexported_releases_nothing() {
     a.fail_next_export_at(fin_store::FailPoint::AfterTempWrite);
     assert!(a.close().is_err());
     poll_try(&e, &mut b);
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld), "still held");
+    assert_eq!(
+        b.read_only_for(MAIN),
+        Some(ReadOnlyReason::LeaseHeld),
+        "still held"
+    );
 }
 
 /// A poll, then an attempt at `main`'s lease as a write would make (U2 stage 3 Task 6: leases
@@ -179,7 +183,7 @@ fn ordering_rule_imports_before_writing_after_an_acquisition() {
     // A: lost (self-fenced), follows, then re-acquires once B looks stopped.
     e.advance(2);
     poll_try(&e, &mut a);
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     poll_until_held(&e, &mut a, 80);
     assert_eq!(held_epoch(&a), Some(3));
     assert_eq!(refused(&mut a, "t2"), "CATCHING_UP");
@@ -199,7 +203,7 @@ fn ordering_rule_imports_before_writing_after_an_acquisition() {
     fin_store::scan::unhide_for_test(&u1);
     e.advance(2);
     poll_try(&e, &mut a);
-    assert_eq!(a.read_only(), None);
+    assert_eq!(a.read_only_for(MAIN), None);
     let t2 = commit(&mut a, "t2", vec![insert(7, &a1)]);
     assert_eq!(t2.rev, 4);
     e.flush(&mut a);
@@ -233,7 +237,11 @@ fn reacquiring_our_own_lease_needs_no_wait() {
     let mut a = e.open("a");
     a.acquire_for_test(MAIN);
     assert_eq!(held_epoch(&a), Some(2));
-    assert_eq!(a.read_only(), None, "writable as soon as it is taken");
+    assert_eq!(
+        a.read_only_for(MAIN),
+        None,
+        "writable as soon as it is taken"
+    );
     commit(&mut a, "t2", vec![insert(0, &a1)]);
     e.flush(&mut a);
 }
@@ -249,7 +257,7 @@ fn folder_vanishes_then_returns() {
     fs::rename(&e.dir, &away).unwrap();
     e.advance(1);
     poll_try(&e, &mut a);
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::LeaseLost));
+    assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::LeaseLost));
     assert!(matches!(a.lease_state(), LeaseState::Lost { .. }));
     assert_eq!(refused(&mut a, "t2"), "LEASE_LOST");
     let st = a.status();
@@ -265,7 +273,7 @@ fn folder_vanishes_then_returns() {
     e.advance(2);
     poll_try(&e, &mut a);
     assert_eq!(held_epoch(&a), Some(2), "re-acquired at a new epoch");
-    assert_eq!(a.read_only(), None);
+    assert_eq!(a.read_only_for(MAIN), None);
     commit(&mut a, "t2", vec![insert(0, &a1)]);
     e.flush(&mut a);
     let segs = segments(&e.dir);
@@ -295,7 +303,7 @@ fn takeover_on_a_sync_folder_needs_confirmation() {
         "{:?}",
         b.lease_state()
     );
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     let err = fin_core::CoreError::from(b.takeover(false).unwrap_err());
     assert_eq!(err.code, "LEASE_TAKEOVER_REFUSED");
     assert_eq!(err.details["reason"], "CONFIRM_REQUIRED");
@@ -307,7 +315,7 @@ fn takeover_on_a_sync_folder_needs_confirmation() {
     );
     e.advance(10);
     poll_try(&e, &mut b);
-    assert_eq!(b.read_only(), None);
+    assert_eq!(b.read_only_for(MAIN), None);
     commit(&mut b, "b1", vec![insert(0, &a1)]);
 }
 
@@ -329,7 +337,7 @@ fn a_restarted_server_retakes_its_own_lease_at_once() {
     let mut a = e.open("a");
     a.acquire_for_test(MAIN);
     assert_eq!(held_epoch(&a), Some(2), "{:?}", a.lease_state());
-    assert_eq!(a.read_only(), None);
+    assert_eq!(a.read_only_for(MAIN), None);
     commit(&mut a, "t2", vec![insert(0, &a1)]);
 }
 
@@ -341,7 +349,7 @@ fn a_second_process_on_the_same_server_data_follows() {
     let mut a2 = e.open("a");
     a2.acquire_for_test(MAIN);
     assert_eq!(
-        a2.read_only(),
+        a2.read_only_for(MAIN),
         Some(ReadOnlyReason::LeaseHeld),
         "{:?}",
         a2.lease_state()
@@ -351,7 +359,7 @@ fn a_second_process_on_the_same_server_data_follows() {
     drop(a);
     poll_try(&e, &mut a2);
     assert_eq!(held_epoch(&a2), Some(2));
-    assert_eq!(a2.read_only(), None);
+    assert_eq!(a2.read_only_for(MAIN), None);
 }
 
 #[test]
@@ -365,7 +373,7 @@ fn a_server_data_lock_held_by_someone_else_means_follow() {
     other.try_lock().unwrap();
     let mut a = e.open("a");
     a.acquire_for_test(MAIN);
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     other.unlock().unwrap();
     poll_try(&e, &mut a);
     assert_eq!(held_epoch(&a), Some(2));
@@ -391,7 +399,7 @@ fn on_a_sync_folder_catching_up_waits_for_files_still_arriving() {
     b.takeover(true).unwrap();
     e.advance(12);
     poll_try(&e, &mut b);
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     let st = b.status();
     assert!(
         st.warnings.iter().any(|w| w.code == "SYNC_ARRIVING"),
@@ -400,7 +408,7 @@ fn on_a_sync_folder_catching_up_waits_for_files_still_arriving() {
     fs::remove_file(&arriving).unwrap();
     e.advance(2);
     poll_try(&e, &mut b);
-    assert_eq!(b.read_only(), None);
+    assert_eq!(b.read_only_for(MAIN), None);
 }
 
 #[test]
@@ -430,10 +438,10 @@ fn a_missing_lease_record_still_waits_when_another_server_wrote() {
         Some(2),
         "free: taken, above the segment epoch"
     );
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     e.advance(10);
     poll_try(&e, &mut b);
-    assert_eq!(b.read_only(), None);
+    assert_eq!(b.read_only_for(MAIN), None);
 }
 
 // ---- Re-review: a cloned server data is another server ----
@@ -454,7 +462,7 @@ fn a_cloned_server_data_is_another_server_and_follows() {
         "the clone gets a server id of its own"
     );
     assert_eq!(
-        c.read_only(),
+        c.read_only_for(MAIN),
         Some(ReadOnlyReason::LeaseHeld),
         "{:?}",
         c.lease_state()
@@ -497,13 +505,13 @@ fn a_deleted_lease_record_is_lost_to_its_holder_and_held_to_others() {
     poll_try(&e, &mut b);
     assert_eq!(held_epoch(&a), None);
     assert_eq!(
-        a.read_only(),
+        a.read_only_for(MAIN),
         Some(ReadOnlyReason::LeaseLost),
         "{:?}",
         a.lease_state()
     );
     assert!(matches!(a.lease_state(), LeaseState::Lost { .. }));
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     match b.lease_state() {
         LeaseState::HeldElsewhere { holder, epoch, .. } => {
             assert_eq!((holder, epoch), (a.device_hash_for_test(), 1));
@@ -523,11 +531,11 @@ fn a_deleted_lease_record_is_lost_to_a_restarted_holder_and_held_while_another_p
     restart(&e); // "another process" from here on; the first still holds the lock
     let mut a2 = e.open("a");
     a2.acquire_for_test(MAIN);
-    assert_eq!(a2.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(a2.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     drop(a);
     poll_try(&e, &mut a2);
     assert_eq!(
-        a2.read_only(),
+        a2.read_only_for(MAIN),
         Some(ReadOnlyReason::LeaseLost),
         "{:?}",
         a2.lease_state()
@@ -538,7 +546,7 @@ fn a_deleted_lease_record_is_lost_to_a_restarted_holder_and_held_while_another_p
     }
     let mut b = e.open("b");
     poll_try(&e, &mut b);
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
 }
 
 #[cfg(unix)]
@@ -635,7 +643,7 @@ fn a_store_whose_folder_moved_away_exports_nothing_into_another_project_at_its_p
     drop(b.close().unwrap());
     drop(a.close().unwrap());
     let mut moved = e.try_open_at("a", &away).unwrap();
-    assert_eq!(moved.read_only(), None);
+    assert_eq!(moved.read_only_for(MAIN), None);
     // Its first poll takes the lease for the rows left to export (U2 stage 3 Task 6).
     e.poll(&mut moved);
     assert_eq!(e.flush(&mut moved), 1);

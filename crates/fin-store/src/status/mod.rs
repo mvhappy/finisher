@@ -1,8 +1,9 @@
 //! What `fin project status` shows (spec §3.7, §3.10) and the events `tick` emits.
 //!
-//! [`Store::read_only`] combines the import's verdict with the lease (precedence in
-//! [`ReadOnlyReason`]). [`Store::status`] adds the branches, export and import state,
-//! quarantine and warnings:
+//! [`Store::read_only`] is the project's reason (the import's verdict, the project file);
+//! [`Store::read_only_for`] a branch's, with its subtree's, `REMOTE_OWNER` and its lease's
+//! (precedence in [`ReadOnlyReason`]; the lease's part in `leases`). [`Store::status`] adds
+//! the branches, export and import state, quarantine and warnings:
 //! - `MOUNT_CACHE_UNSAFE`: the project folder's Linux mount (cifs `cache=loose`,
 //!   `actimeo`/`closetimeo` above 1 s, `vers=1.0`, ...; NFS `nocto`) lets the client serve the
 //!   lease files from a cache longer than the lease's timing allows
@@ -69,6 +70,7 @@ use crate::scan::NotArrivedWhy;
 use crate::storage_kind::StorageKind;
 use crate::{Store, StoreError};
 use leases::stable;
+pub use leases::{BeatState, LeaseStates};
 use warnings::quarantine_summary;
 
 /// Polls a file may stay incomplete on a non-sync root before it is a warning.
@@ -335,20 +337,20 @@ impl Follow {
 
 impl Store {
     /// Why the project is read-only, if it is (precedence in [`ReadOnlyReason`]): the
-    /// project's reasons, then the lease's. A branch's subtree reason is not among them
-    /// ([`Store::read_only_for`], U2 stage 2).
+    /// project's reasons only. A branch's subtree reason (U2 stage 2) and its lease's (U2
+    /// stage 3 Task 8: `LEASE_HELD`, `LEASE_LOST`, `CATCHING_UP`) are not among them
+    /// ([`Store::read_only_for`]).
     pub fn read_only(&self) -> Option<ReadOnlyReason> {
         // `main`'s subtree is the whole project: a fork or a conflict copy scoped to it is
         // the project's reason too (`status.readOnly`, and the callers that gate on it).
         self.project_read_only()
             .or_else(|| self.import.scopes.get(crate::MAIN).map(|s| s.reason))
-            .or_else(|| self.lease_read_only())
     }
 
     /// Why a write on `branch` is refused, if it is: the project's reason, else its
     /// subtree's (`CHAIN_FORK`, `CONFLICT_COPY` on it or an ancestor, [`crate::scope`]), else
-    /// `REMOTE_OWNER` (`crate::branch::authority`), else the lease's (spec 4 §4.9.3
-    /// precedence).
+    /// `REMOTE_OWNER` (`crate::branch::authority`), else its own lease's (`LEASE_HELD`,
+    /// `LEASE_LOST`, `CATCHING_UP`; spec 4 §4.9.3 precedence).
     pub fn read_only_for(&self, branch: &str) -> Option<ReadOnlyReason> {
         let id = self.branch_or_raw(branch);
         self.project_read_only()
@@ -431,9 +433,10 @@ impl Store {
         None
     }
 
-    /// The project's storage status (module docs).
+    /// The project's storage status (module docs). `readOnly` is the project's reason, else
+    /// `main`'s lease reason, until the wire change (U2 stage 3 Task 12, `leases`).
     pub fn status(&self) -> ProjectStatus {
-        let read_only = self.read_only().map(|reason| ReadOnly {
+        let read_only = self.main_read_only().map(|reason| ReadOnly {
             reason,
             fix: reason.fix().to_string(),
         });

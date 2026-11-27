@@ -180,7 +180,7 @@ fn records(s: &Store) -> Vec<Rec> {
 /// back), so what it wrote can be exported.
 fn settle(e: &is::Env, s: &mut Store) {
     for _ in 0..8 {
-        if s.read_only().is_none() {
+        if s.read_only_for(MAIN).is_none() {
             return;
         }
         e.advance(10);
@@ -293,7 +293,7 @@ proptest! {
                     // The new writer takes `main` as its first write would (U2 stage 3 Task 6).
                     run.s.acquire_for_test(MAIN);
                     for _ in 0..8 {
-                        if run.s.read_only().is_none() {
+                        if run.s.read_only_for(MAIN).is_none() {
                             break;
                         }
                         e.advance(10);

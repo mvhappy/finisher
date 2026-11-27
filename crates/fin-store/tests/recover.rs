@@ -893,7 +893,7 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     assert!(quarantine(&f).is_empty());
 
     // Import alone works while read-only (F follows: LEASE_HELD).
-    assert!(f.read_only().is_some());
+    assert!(f.read_only_for(MAIN).is_some());
     let mut imp = req("imp", None);
     imp.import_dir = Some(moved.clone());
     let r = f.recover(imp).unwrap();

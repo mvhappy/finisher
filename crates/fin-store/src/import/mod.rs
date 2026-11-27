@@ -101,7 +101,7 @@ use crate::lease::tops::LeaseTops;
 use crate::scan::Scanner;
 use crate::storage_kind::StorageKind;
 use crate::{Store, StoreError, db, refresh};
-pub(crate) use errors::{catching_up_error, lease_lost_error, read_only_error};
+pub(crate) use errors::{catching_up_error, lease_lost_error, read_only_core, read_only_error};
 pub(crate) use first::candidates as first_records;
 pub(crate) use known::{fork_point, known_now};
 pub(crate) use orphaned::refusal as orphan_refusal;

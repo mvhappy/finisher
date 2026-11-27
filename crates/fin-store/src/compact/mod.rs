@@ -7,7 +7,7 @@
 //!
 //! # When ([`run`]; `tick` calls it on every poll, [`Store::compact`] on demand)
 //!
-//! Only while this server holds the lease, the project is writable (`read_only()` is `None`:
+//! Only while this server holds the lease, the project is writable (`main_read_only()` is `None`:
 //! not `CATCHING_UP` after an acquisition, no fork, no conflict copy, no newer format, no
 //! import error), and a full lease check passes. Followers never compact. Losing the lease
 //! forgets every grace period observed. A branch whose state, or an ancestor's, rests on a

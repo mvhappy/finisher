@@ -247,7 +247,7 @@ fn a_collision_leaves_the_smaller_device_hash() {
 /// Polls `s` (the clock moving) until it holds the lease.
 fn take_lease(e: &Env, s: &mut Store) {
     for _ in 0..60 {
-        if held_epoch(s).is_some() && s.read_only().is_none() {
+        if held_epoch(s).is_some() && s.read_only_for(MAIN).is_none() {
             return;
         }
         e.advance(2);

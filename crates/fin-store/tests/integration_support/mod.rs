@@ -147,8 +147,8 @@ impl Env {
             self.poll(s);
         }
         // Until U2 stage 3 Task 7 one gate blocks every branch after an acquisition: caught up.
-        while s.read_only().is_some() {
-            assert!(waited <= 120, "not writable: {:?}", s.read_only());
+        while s.read_only_for(branch).is_some() {
+            assert!(waited <= 120, "not writable: {:?}", s.read_only_for(branch));
             self.advance(2);
             waited += 2;
             self.poll(s);

@@ -172,7 +172,7 @@ fn follower_that_applied_a_late_line_rewinds_and_converges() {
         "the rewind comes before the winner"
     );
     assert_eq!(
-        f.read_only(),
+        f.read_only_for(MAIN),
         Some(ReadOnlyReason::LeaseHeld),
         "not CHAIN_FORK"
     );
@@ -354,7 +354,7 @@ fn the_winner_may_reuse_a_lost_tx_id() {
     assert_eq!(rewound(&r.events).len(), 1);
     assert_eq!(applied(&r.events), ["t1"]);
     assert_eq!(
-        f.read_only(),
+        f.read_only_for(MAIN),
         Some(ReadOnlyReason::LeaseHeld),
         "no TxIdReused fork"
     );
