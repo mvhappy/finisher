@@ -2,7 +2,7 @@
 // label schema, and nothing it serves carries a time (no model output, no alignment).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { startServer } from "./speech-label/serve.mjs";
@@ -156,4 +156,28 @@ test("page_shows_no_times_before_labelling", async (t) => {
     const r = await call(s, tok(s, path));
     assert.doesNotMatch(r.body.toString(), /durationMs|9876|"startMs"\s*:\s*\d/, path);
   }
+});
+
+test("resave_cannot_uncall_a_labelled_replacement", async (t) => {
+  // Five drawn clips (limit floor(0.2 × 5) = 1) and one reserve in the gate half.
+  const words = "a b c d e f g h i j";
+  const clip = (id, role, order) => ({ id, corpus: "librispeech", archive: "a", file: `f/${id}.flac`, sha256: "0".repeat(64), bytes: 1, speaker: id, durationMs: 9000, words: 10, text: words, half: "gate", role, order });
+  const d = { seed: "s", languages: { en: { clips: [...["d1", "d2", "d3", "d4", "d5"].map((id, i) => clip(id, "draw", i)), clip("r1", "reserve", 5)] } } };
+  const root = fixtureRoot({});
+  const audio = join(root, "a.flac");
+  writeFileSync(audio, AUDIO);
+  mkdirSync(join(root, "testdata/speech-gate/labels/en"), { recursive: true });
+  writeFileSync(join(root, "testdata/speech-gate/labels/.DS_Store"), "x"); // a stray file never stops the tool
+  const s = await startServer({ root, lang: "en", doc: d, files: new Map(d.languages.en.clips.map((c) => [c.id, audio])), toolVersion: "t" });
+  t.after(() => s.close());
+  const timed = words.split(" ").map((w, i) => ({ text: w, startMs: i * 100, endMs: i * 100 + 50 }));
+  const skips = timed.map((w, i) => (i < 2 ? { text: w.text, skip: true, reason: "noise" } : w));
+  assert.equal((await post(s, "r1", timed)).status, 409, "not called up yet");
+  assert.equal((await post(s, "d1", skips)).status, 200, "d1 excluded (2 of 10 skipped)");
+  assert.equal((await post(s, "r1", timed)).status, 200, "r1 called up and labelled");
+  const r = await post(s, "d1", timed);
+  assert.equal(r.status, 409, "re-saving d1 without skips would drop r1");
+  assert.match(r.body.toString(), /would drop r1/);
+  assert.equal((await post(s, "d1", skips)).status, 200, "the same judgement may be saved again");
+  assert.equal((await call(s, tok(s, "/api/clips"))).status, 200);
 });

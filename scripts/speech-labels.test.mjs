@@ -2,8 +2,10 @@
 // its speaker-disjoint split, the skip rule's replacements and the minimum retained counts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { check, drawLanguage, keyOf, outcome, recordOutcome, validateLabel } from "./speech-labels.mjs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { check, drawLanguage, keyOf, outcome, readLabels, recordOutcome, validateLabel } from "./speech-labels.mjs";
+import { fixtureRoot } from "./gate-helpers.mjs";
 
 const SEED = "test-seed";
 
@@ -208,6 +210,22 @@ test("check_reports_unlabelled_and_skipped", () => {
   const r2 = check(doc, new Map([["en", labels]]));
   assert.ok(r2.errors.some((x) => /ghost.*not in clips\.json/.test(x)));
   assert.ok(r2.errors.some((x) => /select-0.*overlap/.test(x)));
+  // A recorded exclusion or replacement the labels do not produce is an error.
+  const recorded = structuredClone(doc);
+  recorded.languages.en.exclusions = [{ clip: "gate-2", reason: "skipped 9 of 32 words (> 10 %)", skipped: 9, words: 32 }];
+  recorded.languages.en.replacements = [{ for: "gate-2", by: "gate-10", why: "skipped" }];
+  const r3 = check(recorded, new Map([["en", labelsOf(e, ids)]]));
+  assert.ok(r3.errors.some((x) => /gate-2: recorded as excluded/.test(x)));
+  assert.ok(r3.errors.some((x) => /gate-10: recorded as a replacement/.test(x)));
+  // The draw's own invariants: words, one half per speaker, at most 3 clips a speaker.
+  const broken = structuredClone(doc);
+  broken.languages.en.clips[0].words = 99;
+  broken.languages.en.clips[1].speaker = broken.languages.en.clips.find((c) => c.half === "gate").speaker;
+  for (const c of broken.languages.en.clips.filter((c) => c.half === "select").slice(2, 6)) c.speaker = "select-spk2";
+  const r4 = check(broken, new Map()).errors.join("\n");
+  assert.match(r4, /select-0: words is 99, the text has 32/);
+  assert.match(r4, /in both halves/);
+  assert.match(r4, /select-spk2 has 4 clips \(at most 3\)/);
   // Fewer than 600 labelled words is reported as a shortfall.
   assert.deepEqual(r.languages.en.shortfall, [], "606 labelled words");
   assert.ok(check(doc, new Map()).languages.en.shortfall.some((x) => /0 labelled words, fewer than 600/.test(x)));
@@ -231,6 +249,10 @@ test("replacement_follows_draw_order_and_limit", () => {
   assert.equal(o.replaced, 4);
   assert.equal(o.measurable, false);
   assert.match(o.reason, /20 %/);
+  // Past the limit every exclusion is still judged and recorded, in both halves.
+  o = outcome(e, labelsOf(e, all, (c) => (/^gate-[0-4]$/.test(c.id) || c.id === "select-7" ? 6 : 0)));
+  assert.deepEqual(o.excluded.map((x) => x.clip).sort(), ["gate-0", "gate-1", "gate-2", "gate-3", "gate-4", "select-7"]);
+  assert.ok(!o.active.includes("select-7") && !o.active.includes("gate-4"));
   // An unlabelled replacement is what the labeller does next.
   o = outcome(e, labelsOf(e, drawIds(e), (c) => (c.id === "gate-1" ? 5 : 0)));
   assert.deepEqual(o.next, ["gate-10"]);
@@ -277,6 +299,9 @@ test("the committed clips.json and the protocol agree", () => {
   const protocol = read("PROTOCOL.md");
   assert.ok(protocol.includes(doc.seed), "the seed is the one PROTOCOL.md pre-registers");
   const r = check(doc, new Map());
+  assert.deepEqual(r.errors.filter((x) => !/not labelled/.test(x)), [], "the committed draw keeps its invariants");
+  const en = doc.languages.en.clips.filter((c) => c.role === "draw");
+  assert.ok(sum(en.filter((c) => c.stratum === "test-other")) >= 0.2 * sum(en), "at least 20 % of en words from test-other");
   for (const [lang, l] of Object.entries(doc.languages)) {
     if (l.status === "owed") continue;
     const d = l.clips.filter((c) => c.role === "draw");
@@ -287,4 +312,17 @@ test("the committed clips.json and the protocol agree", () => {
     }
     assert.ok(r.languages[lang], lang);
   }
+});
+
+test("readLabels skips what is not a label directory or a label file", () => {
+  const root = fixtureRoot({});
+  const dir = join(root, "testdata/speech-gate/labels");
+  mkdirSync(join(dir, "en"), { recursive: true });
+  writeFileSync(join(dir, ".DS_Store"), "x");
+  writeFileSync(join(dir, "en", ".DS_Store"), "x");
+  writeFileSync(join(dir, "en", "c1.json"), '{"clip":"c1"}');
+  writeFileSync(join(dir, "en", "c2.json"), "not json");
+  const got = readLabels(root);
+  assert.deepEqual([...got.keys()], ["en"]);
+  assert.deepEqual([...got.get("en").entries()], [["c1", { clip: "c1" }], ["c2", null]]);
 });

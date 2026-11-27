@@ -76,6 +76,6 @@ Each clip's label is saved to `testdata/speech-gate/labels/<lang>/<clip>.json` i
 When a language, or all of them, is done:
 
 1. Commit `testdata/speech-gate/labels/` (and any `clips.json` or `corpora.json` change from the Common Voice step) on a branch.
-2. Push it, or tell lane l2. 23b then runs `node scripts/speech-labels.mjs check` and writes `DATA_CARD.md`.
+2. Push the branch to Gitea. 23b then runs `node scripts/speech-labels.mjs check` and writes `DATA_CARD.md`.
 
 Do not edit a label by hand after it is saved; save it again through the tool.

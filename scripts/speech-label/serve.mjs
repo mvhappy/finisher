@@ -53,10 +53,23 @@ export function startServer({ root, lang, doc, files, toolVersion = "unknown", p
   let bound = port;
   const server = createServer((req, res) => {
     const send = (status, body, type = "application/json") => {
+      if (res.headersSent) return;
       res.writeHead(status, { ...HEADERS, "content-type": type });
       res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
     };
-    const url = new URL(req.url, "http://127.0.0.1");
+    try {
+      handle(req, res, send);
+    } catch (e) {
+      send(500, { error: String(e?.message ?? e) });
+    }
+  });
+  function handle(req, res, send) {
+    let url;
+    try {
+      url = new URL(req.url, "http://127.0.0.1");
+    } catch {
+      return send(400, { error: "bad request line" });
+    }
     const given = Buffer.from(String(req.headers["x-label-token"] ?? url.searchParams.get("token") ?? ""));
     if (given.length !== tokenBuf.length || !timingSafeEqual(given, tokenBuf)) return send(403, { error: "token" });
     if (req.headers.host !== `127.0.0.1:${bound}`) return send(403, { error: "host" });
@@ -98,6 +111,13 @@ export function startServer({ root, lang, doc, files, toolVersion = "unknown", p
       else chunks.push(c);
     });
     req.on("end", () => {
+      try {
+        save();
+      } catch (e) {
+        send(500, { error: String(e?.message ?? e) });
+      }
+    });
+    function save() {
       if (over) return send(413, { error: "too large" });
       if (!ID.test(id ?? "") || !byId.has(id)) return send(404, { error: "no such clip in clips.json" });
       if (!state().o.called.includes(id)) return send(409, { error: `${id} is a reserve clip, not called up by any exclusion yet` });
@@ -110,14 +130,20 @@ export function startServer({ root, lang, doc, files, toolVersion = "unknown", p
       const label = { clip: id, words: body?.words, labeller: LABELLER, tool: TOOL, toolVersion, date: today() };
       const errors = validateLabel(label, byId.get(id));
       if (errors.length) return send(400, { errors });
+      // A judgement is final once its replacement is labelled: a re-save that would drop an
+      // already labelled clip out of the set is refused.
+      const labels = saved();
+      const after = outcome(entry, new Map(labels).set(id, label));
+      const dropped = [...labels.keys()].filter((x) => x !== id && !after.called.includes(x));
+      if (dropped.length) return send(409, { error: `this save would drop ${dropped.join(", ")}, already labelled, out of the set; a clip's judgement is final once its replacement is labelled` });
       mkdirSync(labelDir, { recursive: true });
       const dest = join(labelDir, `${id}.json`);
       writeFileSync(`${dest}.tmp`, `${JSON.stringify(label, null, 2)}\n`);
       renameSync(`${dest}.tmp`, dest);
       const { o } = state();
       return send(200, { saved: id, next: o.next });
-    });
-  });
+    }
+  }
   return new Promise((resolve, reject) => {
     server.on("error", reject);
     server.listen(port, "127.0.0.1", () => {

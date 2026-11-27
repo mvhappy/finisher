@@ -26,7 +26,7 @@ All evaluation data is permissive. No NC, ND or SA file enters any list. The pin
 - **Word.** A word is a whitespace-separated token of the NFC-normalised reference text that contains at least one letter or digit (`\p{L}` or `\p{N}`). Punctuation-only tokens, such as Common Voice's dashes, are not words. `text` is kept verbatim. `words` is the count.
 - **Seed:** `finisher-8c-speech-gate-1`.
 - **Key:** key(x) = SHA-256(seed ‖ 0x00 ‖ lang ‖ 0x00 ‖ x), as lower-case hex, compared as a string.
-- **Bootstrap seed** (Task 25): `finisher-8c-speech-gate-1/bootstrap`, with 10,000 resamples of a half's speakers.
+- **Bootstrap** (Task 25): seed `finisher-8c-speech-gate-1/bootstrap`, 10,000 resamples of a half's S speakers (sorted by key). Resample i (0 … 9,999) takes S speakers with replacement; its j-th speaker (0 … S − 1) is speaker number key′(`i:j`) mod S, where key′ is the key under the bootstrap seed, read as a big-endian integer. Each resample's hit rate pools the words of the speakers it took. The interval is the 250th and the 9,750th of the 10,000 rates in ascending order, counting from 1.
 
 ## 3. The draw and the split (review S5)
 
@@ -62,8 +62,11 @@ Decision 24 pre-registers these rules.
 - **Excluded clips.** A clip is judged once every word is timed or skipped. It is **excluded** when strictly more than 10 % of its words are skipped. It is then **replaced by the next reserve of its half** in queue order. A replacement that is itself excluded is replaced the same way.
 - **Minimum retained.** Once every clip of a half is labelled, the half must keep at least **270 retained words** (words not skipped, in clips not excluded) and **6 speakers**. If it keeps fewer, the next reserve of that half is added (`why: minimum`).
 - **Limit.** Replacements of both kinds, including those of excluded reserves, count against one limit per language: **floor(0.2 × drawn clips)**. If the rules would need more than that, the language is recorded **not measurable**. It is not redrawn further, and it cannot pass the gate under this revision.
+- **Order of the rules.** The exclusions are applied first, in both halves, until none is left to judge. Only then is the minimum rule applied. The two steps repeat until nothing changes. The minimum rule of one half therefore never spends the limit before the other half's exclusions.
+- **A judgement is final once its replacement is labelled.** The tool refuses a re-save of a clip that would drop an already-labelled clip out of the set.
+- **Past the limit,** every labelled clip is still judged, and every exclusion is recorded, even though no further reserve is called up.
 - **Reserves come in queue order.** A reserve becomes labelable only when the rules call it up, strictly in queue order. The tool refuses to save a label for a reserve that has not been called up.
-- **Nothing is removed from `clips.json`.** The original draw, every reserve, every exclusion `{clip, reason, skipped, words}` and every replacement `{for, by, why}` stay in it. `speech-labels.mjs check --record` (23b) writes the exclusions and replacements. It is idempotent and never deletes an entry or a label file.
+- **Nothing is removed from `clips.json`.** The original draw, every reserve, every exclusion `{clip, reason, skipped, words}` and every replacement `{for, by, why}` stay in it. `speech-labels.mjs check --record` (23b) writes the exclusions and replacements, and only from a complete, valid set of labels. It is idempotent and never deletes an entry or a label file. `check` reports any recorded entry that the labels do not produce.
 - **Skipped words** are excluded from the hit rate and reported (§7).
 
 ## 6. Freeze and append-only
@@ -83,7 +86,8 @@ These are the Task 25 rules, fixed here before any scoring.
   4. that corrector with a fixed offset of −20 … +20 ms, in 10 ms steps.
 
   The spike's own corrector is not a candidate.
-- **Selection.** For each language, the chosen end rule is the candidate with the best `select`-half hit rate on ends. A tie goes to the simpler rule, in the list order above and the smaller |offset|. Starts use Task 24's retrained start correction.
+- **Selection.** For each language, the chosen end rule is the candidate with the best `select`-half hit rate on ends. The hit rate is the one that excludes skipped words.
+- **Ties** go to the simpler rule: the earlier family in the list above, then the smaller |offset|, then the negative offset. The window is wider on the early side. Starts use Task 24's retrained start correction.
 - **The gate** runs once on the `gate` half, with the chosen rule. A language passes when its point estimate is **≥ 95 %** of starts and ≥ 95 % of ends (pl §8.3). English must pass for 8C to merge, and a failing language is unsupported (Decision 24).
 - **Recorded per language,** for starts and for ends:
   - `n`, with the unique words, clips and speakers behind it;
@@ -112,7 +116,8 @@ The MUSAN copies are filled by Task 24 mechanically, by this rule. They add no l
 - **Which clips:** every clip in a language's final set gets one copy. The final set is the drawn clips plus the replacements called up, minus the excluded clips.
 - **Music list:** every MUSAN music file, from all directories, that passes §1's licence filter, sorted by path. Task 24 may not sub-select.
 - **File:** list[key(`music:` ‖ clip id) mod N], with the key read as a big-endian integer.
-- **Excerpt:** starts at key(`offset:` ‖ clip id) mod (music samples − clip samples), at 16 kHz mono.
+- **Excerpt:** starts at sample key(`offset:` ‖ clip id) mod (M − C + 1), where M is the music's length and C the clip's, both in samples at 16 kHz mono. If the chosen file is shorter than the clip (M < C), the next file of the sorted list is taken instead, cyclically.
+- **Decoding:** speech and music are both decoded to mono and resampled to 16 kHz f32 by the product's own PCM feed (fin-media's `pcm16m`, which `media.pcm` serves to analyzers). The analyzer therefore hears what the gate scores, MLS Opus at 48 kHz included.
 - **Level:** **10 dB SNR**, as the mean-square of the speech over the whole clip against the mean-square of the music excerpt. If the mix peaks above 0.99, the whole mix is scaled down.
 - **Labels:** a copy inherits its clean clip's labels. Copies are scored as a separate condition and never pooled into `n`.
 

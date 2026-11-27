@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { extractTarGz, fetchPinned, scanTarGz } from "./archive.mjs";
 import { sha, tarGz } from "./archive-fixture.mjs";
 import { fixtureRoot, NO_LINKS } from "./gate-helpers.mjs";
@@ -78,4 +79,16 @@ test("scanTarGz visits every regular member and hands over at most the bytes ask
     ["a/two.bin", 3000],
     ["a/two.bin", "07070707"],
   ]);
+});
+
+test("scanTarGz stops where want returns a negative number, and refuses an archive cut short", async () => {
+  const root = fixtureRoot({});
+  const file = join(root, "a.tar.gz");
+  writeFileSync(file, tarGz([{ name: "a/1.txt", data: "one" }, { name: "b/2.txt", data: "two" }, { name: "c/3.txt", data: "three" }]));
+  const seen = [];
+  await scanTarGz(createReadStream(file), (name) => (name.startsWith("c/") ? -1 : (seen.push(name), 0)), () => {});
+  assert.deepEqual(seen, ["a/1.txt", "b/2.txt"]);
+  const raw = gunzipSync(readFileSync(file));
+  writeFileSync(file, gzipSync(raw.subarray(0, 512 + 100)));
+  await assert.rejects(scanTarGz(createReadStream(file), () => Infinity, () => {}), /cut short/);
 });

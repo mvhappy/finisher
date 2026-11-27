@@ -180,6 +180,7 @@ export function outcome(entry, labels) {
   let measurable = true;
   let reason;
   const callUp = (h, forId, why) => {
+    if (!measurable) return false; // past the limit: exclusions are still judged and recorded
     if (replacements.length >= limit || !reserves[h].length) {
       measurable = false;
       reason = replacements.length >= limit ? `more than 20 % of the clips (${limit}) would be replaced` : `the ${h} half has no reserve left`;
@@ -200,7 +201,9 @@ export function outcome(entry, labels) {
       complete: done.length === kept.length,
     };
   };
-  for (let changed = true; changed && measurable; ) {
+  // Exclusions first, in both halves, then the minimum rule, until nothing changes: so the
+  // minimum rule of one half never spends the limit before the other half's exclusions.
+  for (let changed = true; changed; ) {
     changed = false;
     for (const h of HALVES) {
       for (const c of [...active[h]]) {
@@ -210,14 +213,16 @@ export function outcome(entry, labels) {
         if (skipped / c.words > SKIP_LIMIT) {
           excluded.push({ clip: c.id, reason: `skipped ${skipped} of ${c.words} words (> 10 %)`, skipped, words: c.words });
           changed = true;
-          if (!callUp(h, c.id, "skipped")) break;
+          callUp(h, c.id, "skipped");
         }
       }
-      if (!measurable) break;
+    }
+    if (changed) continue;
+    for (const h of HALVES) {
       const s = stats(h);
-      if (s.complete && (s.retained < MIN_RETAINED_WORDS || s.speakers < MIN_HALF_SPEAKERS)) {
+      if (measurable && s.complete && (s.retained < MIN_RETAINED_WORDS || s.speakers < MIN_HALF_SPEAKERS)) {
         changed = true;
-        if (!callUp(h, null, "minimum")) break;
+        callUp(h, null, "minimum");
       }
     }
   }
@@ -252,6 +257,26 @@ export function recordOutcome(doc, lang, o) {
   return d;
 }
 
+/** The draw's own invariants: `words` is the text's count, no speaker in both halves, at most
+ * 3 clips a speaker, unique ids. */
+export function drawErrors(lang, entry) {
+  const errs = [];
+  const half = new Map();
+  const per = new Map();
+  const ids = new Set();
+  for (const c of entry.clips ?? []) {
+    if (ids.has(c.id)) errs.push(`${lang}/${c.id}: listed twice`);
+    ids.add(c.id);
+    if (c.words !== wordsOf(c.text).length) errs.push(`${lang}/${c.id}: words is ${c.words}, the text has ${wordsOf(c.text).length}`);
+    const s = `${c.corpus}:${c.speaker}`;
+    if (half.has(s) && half.get(s) !== c.half) errs.push(`${lang}: speaker ${s} is in both halves`);
+    half.set(s, c.half);
+    per.set(s, (per.get(s) ?? 0) + 1);
+  }
+  for (const [s, n] of per) if (n > MAX_PER_SPEAKER) errs.push(`${lang}: speaker ${s} has ${n} clips (at most ${MAX_PER_SPEAKER})`);
+  return errs;
+}
+
 /** Every rule over every label. `labels`: Map lang → Map clip id → label (as read from disk).
  * Returns `{errors, languages: {<lang>: report}}`. */
 export function check(doc, labels) {
@@ -271,7 +296,10 @@ export function check(doc, labels) {
       for (const e of errs) errors.push(`${lang}/${id}: ${e}`);
       if (!errs.length) valid.set(id, label);
     }
+    errors.push(...drawErrors(lang, entry));
     const o = outcome(entry, valid);
+    for (const x of entry.exclusions ?? []) if (!o.excluded.some((y) => y.clip === x.clip)) errors.push(`${lang}/${x.clip}: recorded as excluded, but the labels do not exclude it`);
+    for (const x of entry.replacements ?? []) if (!o.replacements.some((y) => y.by === x.by)) errors.push(`${lang}/${x.by}: recorded as a replacement, but the labels do not call it up`);
     for (const id of valid.keys()) if (!o.called.includes(id)) errors.push(`${lang}/${id}: a reserve clip no exclusion called up was labelled`);
     for (const id of o.unlabelled) errors.push(`${lang}/${id}: not labelled`);
     const done = o.active.filter((id) => valid.has(id));
@@ -291,9 +319,9 @@ export function readLabels(root) {
   const dir = join(root, "testdata/speech-gate/labels");
   const out = new Map();
   if (!existsSync(dir)) return out;
-  for (const lang of readdirSync(dir)) {
+  for (const lang of readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
     const m = new Map();
-    for (const f of readdirSync(join(dir, lang)).filter((x) => x.endsWith(".json"))) {
+    for (const f of readdirSync(join(dir, lang), { withFileTypes: true }).filter((x) => x.isFile() && x.name.endsWith(".json")).map((x) => x.name)) {
       let v = null;
       try {
         v = JSON.parse(readFileSync(join(dir, lang, f), "utf8"));
@@ -339,6 +367,11 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     for (const s of l.shortfall) console.log(`  shortfall: ${s}`);
   }
   if (argv.includes("--record")) {
+    // The record is append-only: it is written only from a complete, valid set of labels.
+    if (r.errors.length) {
+      for (const e of r.errors) console.error(`  ${e}`);
+      throw new Error("not recorded: fix the errors above first");
+    }
     let d = doc;
     for (const [lang, l] of Object.entries(r.languages)) d = recordOutcome(d, lang, l.outcome);
     writeClips(root, d);

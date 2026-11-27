@@ -350,6 +350,7 @@ export async function scanTarGz(stream, want, got) {
   let cur; // { name, keep, chunks, have } of a member being read
   let special;
   let override;
+  let finished = false; // the end blocks were read, or `want` stopped the scan
   const endBody = () => {
     if (cur) got(cur.name, Buffer.concat(cur.chunks));
     if (special) {
@@ -371,7 +372,10 @@ export async function scanTarGz(stream, want, got) {
           if (hdr.length < 512) continue;
           const h = hdr;
           hdr = Buffer.alloc(0);
-          if (h.every((b) => b === 0)) break outer;
+          if (h.every((b) => b === 0)) {
+            finished = true;
+            break outer;
+          }
           const type = String.fromCharCode(h[156] || 0x30);
           remaining = octal(h.subarray(124, 136));
           pad = (512 - (remaining % 512)) % 512;
@@ -383,7 +387,10 @@ export async function scanTarGz(stream, want, got) {
             if (type === "0" || type === "\0") {
               const name = memberName(raw);
               const keep = want(name, remaining);
-              if (keep < 0) break outer;
+              if (keep < 0) {
+                finished = true;
+                break outer;
+              }
               if (keep > 0) cur = { name, keep, chunks: [], have: 0 };
             }
           }
@@ -407,6 +414,7 @@ export async function scanTarGz(stream, want, got) {
         }
       }
     }
+    if (!finished) throw new Error("the archive is cut short");
   } finally {
     gunzip.destroy();
     stream.destroy?.();

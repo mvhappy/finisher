@@ -109,6 +109,7 @@ export async function listSource(src, stream) {
       else durations = new Map(tsv(body.toString("utf8")).map((r) => [r.clip, Number(r["duration[ms]"])]));
     });
     if (!rows) throw new Error(`${src.archive}: no ${loc}/test.tsv`);
+    if (!durations) throw new Error(`${src.archive}: no ${loc}/clip_durations.tsv`);
     for (const r of rows.list) {
       const id = r.path.replace(/\.mp3$/, "");
       texts.set(id, r.sentence.trim());
