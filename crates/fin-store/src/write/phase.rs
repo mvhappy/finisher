@@ -228,6 +228,15 @@ struct After {
     hook: Hook,
 }
 
+/// Steps 2–3's answer: the branches acquired, those refused, what follows, and how many times
+/// these acquisitions armed the block ([`GateAt`]).
+struct Acquired {
+    taken: Vec<String>,
+    refused: BTreeMap<String, LeaseState>,
+    after: After,
+    own: u64,
+}
+
 /// Steps 2–3: the attempts' folder I/O without the store, then their answers under it (and
 /// what follows, [`After`]). `None` when the store went (each lease acquired is let go).
 fn acquire<A: StoreAccess>(
@@ -237,7 +246,7 @@ fn acquire<A: StoreAccess>(
     mut refused: BTreeMap<String, LeaseState>,
     want: &[String],
     all: bool,
-) -> Option<((Vec<String>, BTreeMap<String, LeaseState>, After), u64)> {
+) -> Option<Acquired> {
     if let Some(h) = hook {
         h();
     }
@@ -263,7 +272,12 @@ fn acquire<A: StoreAccess>(
         }
         let own = s.writes.arms - before;
         let after = s.phase_after(want, all && !refused.is_empty());
-        ((taken, refused, after), own)
+        Acquired {
+            taken,
+            refused,
+            after,
+            own,
+        }
     });
     if answered.is_none() {
         for (_, _, r) in tried.into_iter().flatten() {
@@ -336,16 +350,14 @@ impl Store {
                 (std::mem::take(&mut taken_now), refused, after)
             }
             None => {
-                let Some((answered, own)) = acquire(access, hook, attempts, refused, &want, all)
-                else {
-                    // The store went with the leases in hand: nobody holds them for it any more.
+                let Some(mut a) = acquire(access, hook, attempts, refused, &want, all) else {
+                    // The store went: `acquire` let go of the leases it had in hand.
                     return Ok(None);
                 };
                 drop(flight);
-                at.own += own;
-                let (mut taken, refused, after) = answered;
-                taken_now.append(&mut taken);
-                (taken_now, refused, after)
+                at.own += a.own;
+                taken_now.append(&mut a.taken);
+                (taken_now, a.refused, a.after)
             }
         };
         let mut prepared = Prepared {

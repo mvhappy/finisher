@@ -19,7 +19,6 @@ use serde_json::json;
 use super::TRUSTS_CHECK;
 use crate::lease::LeaseState;
 use crate::lease::activity::WriteFence;
-use crate::tick::Gate;
 use crate::{ReadOnlyReason, Store, StoreError};
 
 /// How many rounds a write names its set in before it gives up (`LEASE_LOST`, naming the
