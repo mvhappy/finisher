@@ -5,8 +5,9 @@
 // submit it in process, through `analyzeSubmit`.
 // - Params `AnalyzeRun`, validated by fin-node (`jobhost/plugin_params.rs`) at every submit;
 //   `prepare` re-checks what a submitter could get wrong: the analyzer is the plugin's (its
-//   installed manifest, by `job.via.plugin`), the artifact id is its recipe's, and every model
-//   is one the analyzer names, with the manifest's hash.
+//   installed manifest, by `job.via.plugin`), the artifact id is its recipe's, the recipe names
+//   the analyzer qualified by that plugin (`<plugin>:<analyzer>`, 17-run) and the run's own
+//   input, language and params, and every model is one the analyzer names, with the manifest's hash.
 // - A batch of one item (the input fingerprint; 5D's stage contract), `crashRestarts` (a crash
 //   restarts from the start; the transcript is deterministic), at most 2 attempts, pool `cpu`,
 //   4 h, a stall after 120 s without progress, deduped by artifact id (per owner: a deduped
@@ -28,6 +29,7 @@ import type { AnalyzeRun, AnalyzerContribution, ModelPath, ModelRef, Permission 
 import { analysisArtifactRef, analyzeResultCheck } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { AnalysesService } from "../../analysis/api.ts";
+import { qualifiedAnalyzer } from "../../analysis/choose.ts";
 import type { OrtRuntime } from "../../analysis/ort.ts";
 import { finError, toFinError } from "../../errors.ts";
 import { coldPluginKind, type ColdHandle } from "../../plugins/host/cold.ts";
@@ -67,7 +69,7 @@ export interface AnalyzeKindDeps {
   readonly modelDirs: (models: ReadonlyArray<ModelPath>) => Effect.Effect<ReadonlyArray<{ readonly id: string; readonly dir: string }>, FinError>;
 }
 
-interface ManifestView {
+export interface ManifestView {
   readonly models?: ReadonlyArray<ModelRef>;
   readonly contributes?: { readonly analyzers?: ReadonlyArray<AnalyzerContribution> };
 }
@@ -100,6 +102,11 @@ function manifestOf(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, job: Pick
   return manifest;
 }
 
+/** The installed manifest of `via` (`<id>@<version>`), as the analyze kind reads it (17-run's analyzer rows). */
+export function installedManifest(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, via: string): ManifestView | undefined {
+  return manifestOf(d, { via: { plugin: via } });
+}
+
 /** The analyzers (id, artifact kind) the installed manifest of `via` (`<id>@<version>`) declares (`job.submit`, Task 16). */
 export function installedAnalyzers(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, via: string): ReadonlyArray<{ readonly id: string; readonly artifact: string }> {
   return manifestOf(d, { via: { plugin: via } })?.contributes?.analyzers?.map((a) => ({ id: a.id, artifact: a.artifact })) ?? [];
@@ -125,9 +132,13 @@ function prepareAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun 
     if (made !== p.artifact) return yield* Effect.fail(paramsInvalid("artifact", "is not the id its recipe makes for the analyzer's kind"));
     // The recipe is this analyzer's run, field for field: a submitter (a plugin's own `job.submit`,
     // Task 16) cannot commit its output under another analyzer's, version's or input's artifact.
+    // Its analyzer is qualified by the job's plugin (17-run, owner decision 2026-11-27): no
+    // plugin's run or submit makes another plugin's artifact ids.
     const spec = p.recipe.spec;
-    if (spec.analyzer !== p.analyzer || spec.analyzerVersion !== analyzer.version) return yield* Effect.fail(paramsInvalid("recipe", "names another analyzer or version than the job runs"));
+    if (spec.analyzer !== qualifiedAnalyzer(splitVia(job.via?.plugin ?? "").id, p.analyzer) || spec.analyzerVersion !== analyzer.version) return yield* Effect.fail(paramsInvalid("recipe", "names another analyzer or version than the job runs"));
     if (p.recipe.input.fingerprint !== p.input.fingerprint) return yield* Effect.fail(paramsInvalid("recipe", "is of another input than the job reads"));
+    // The forced language is the recipe's (17-run, owner decision 2026-11-27): none in both, or the same.
+    if ((p.recipe.input.language ?? null) !== (p.input.language ?? null)) return yield* Effect.fail(paramsInvalid("recipe", "forces another language than the job is given"));
     if (!isDeepStrictEqual(spec.params, p.params)) return yield* Effect.fail(paramsInvalid("recipe", "holds other params than the job runs with"));
     const declared = new Map((manifest?.models ?? []).map((m) => [m.id, m.sha256]));
     const wanted = analyzer.models ?? [];

@@ -23112,6 +23112,10 @@
           "description": "The source's content fingerprint.",
           "type": "string"
         },
+        "language": {
+          "description": "The content language the analysis is forced to, in its canonical BCP 47 spelling\n([`canonical_language`]); absent: the analyzer detects it. Left out of the canonical\nJSON when absent, so an id made without one is the id made before this field existed\n(8C Task 17-run, owner decision 2026-11-27).",
+          "type": "string"
+        },
         "stream": {
           "description": "The stream index within the source.",
           "format": "uint32",

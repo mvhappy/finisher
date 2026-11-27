@@ -14,8 +14,20 @@
 // - `analysis.status`: the ready half (what the project can get: the newest artifact of each kind
 //   of its assets' fingerprints it reaches, by asset, and what serves it, by ref; untouched). The
 //   reach here reads no file (no live check): an asset reached only by its file lists once a get
-//   has served it. `making` comes with 17-run. Without a project, the cache's totals.
-import type { AnalysisGetRequest, AnalysisMarksRequest, AnalysisReady, AnalysisStatusReply, AnalysisStatusRequest, FinError } from "@finisher/contracts";
+//   has served it. `making`: what this server is making for the project (`making.ts`). Without
+//   a project, the cache's totals.
+// - `analysis.run` and `analysis.runLibrary` (17-run): `run.ts`, `run-library.ts`; a server
+//   without the plugin host's job engine answers `SERVER_UNAVAILABLE`.
+import type {
+  AnalysisGetRequest,
+  AnalysisMarksRequest,
+  AnalysisReady,
+  AnalysisRunLibraryRequestWire,
+  AnalysisRunRequestWire,
+  AnalysisStatusReply,
+  AnalysisStatusRequest,
+  FinError,
+} from "@finisher/contracts";
 import { ANALYSIS_PAGE_MAX_BYTES } from "@finisher/contracts";
 import type { AnalysisEntry } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -24,7 +36,10 @@ import { finError } from "../errors.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 import { ANONYMOUS } from "../principal.ts";
 import type { AnalysesService } from "./api.ts";
+import type { Making } from "./making.ts";
 import type { ReachAsk } from "./reach.ts";
+import type { AnalysisRun } from "./run.ts";
+import type { AnalysisRunLibraryRequest, makeAnalysisRunLibrary } from "./run-library.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -40,7 +55,17 @@ export interface AnalysisRpcDeps {
   /** `fingerprintReach` over the server's evidence (`reach.ts`): the fingerprints the project reaches across projects. */
   readonly reach: (ask: ReachAsk) => Effect.Effect<ReadonlySet<string>, FinError>;
   readonly guard: Guard;
+  /** The run half (17-run), once the server's job engine and plugin host are up. */
+  readonly runs?: () => RunHandlers | undefined;
 }
+
+export interface RunHandlers {
+  readonly run: AnalysisRun["run"];
+  readonly runLibrary: ReturnType<typeof makeAnalysisRunLibrary>["run"];
+  readonly making: Pick<Making, "list">;
+}
+
+const noRuns = (): FinError => finError("SERVER_UNAVAILABLE", "this server does not run analyses (no job engine or plugin host)", {});
 
 /** The chain's principal (`anonymous` outside it: reaches no library). */
 const principalOf = (options: object) => chainOf(options)?.principal ?? ANONYMOUS;
@@ -58,7 +83,13 @@ const notCached = (asset: string, kind: string): FinError =>
 const refNotFound = (ref: string): FinError =>
   finError("ARTIFACT_NOT_FOUND", `no cached artifact ${ref} for this project`, { artifact: ref }, "ask by the asset and kind instead (analysis.get with asset and kind)");
 
-export function analysisHandlers({ analyses, assets, reach, guard }: AnalysisRpcDeps) {
+export function analysisHandlers({ analyses, assets, reach, guard, runs }: AnalysisRpcDeps) {
+  const withRuns = <A>(f: (r: RunHandlers) => Effect.Effect<A, FinError>): Effect.Effect<A, FinError> =>
+    Effect.suspend(() => {
+      const r = runs?.();
+      return r === undefined ? Effect.fail(noRuns()) : f(r);
+    });
+
   /** The ref `p` names that the project reaches (by asset: reached, found, then served). */
   const resolve = (p: AnalysisGetRequest, options: object): Effect.Effect<string, FinError> =>
     Effect.gen(function* () {
@@ -143,9 +174,13 @@ export function analysisHandlers({ analyses, assets, reach, guard }: AnalysisRpc
           // Only the fingerprints it reaches (no file read); what serves the project is listed anyway.
           const reached = yield* reach({ principal: principalOf(options), projectId: p.projectId, assets: held, live: false });
           const entries = yield* analyses.listing([...reached], p.projectId);
-          return { ready: ready(entries, byFingerprint), making: [] } satisfies AnalysisStatusReply;
+          const rows = runs?.()?.making;
+          const making = rows === undefined ? [] : (yield* rows.list(p.projectId)).map((m) => ({ ...m, assets: byFingerprint.get(m.fingerprint) ?? [] }));
+          return { ready: ready(entries, byFingerprint), making } satisfies AnalysisStatusReply;
         }),
       ),
+    "analysis.run": (p: AnalysisRunRequestWire, options: object) => guard("analysis.run", withRuns((r) => r.run(principalOf(options), p))),
+    "analysis.runLibrary": (p: AnalysisRunLibraryRequestWire, options: object) => guard("analysis.runLibrary", withRuns((r) => r.runLibrary(principalOf(options), p as AnalysisRunLibraryRequest))),
   };
 }
 

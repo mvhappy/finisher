@@ -368,6 +368,7 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
   expect(declared.sort()).toEqual(
     [
       "analysis.get",
+      "analysis.run",
       "analysis.status",
       "asset.probe",
       "eval.audio",

@@ -21,6 +21,7 @@
 mod artifact;
 mod cache;
 mod kind;
+mod language;
 mod marks;
 mod recipe;
 mod transcript;
@@ -32,6 +33,7 @@ pub use kind::{
     ArtifactKind, BuiltinArtifactKind, RESERVED_DEVICE_NAMES, decode_pack_kind_dir,
     encode_pack_kind_dir, is_device_name, pack_kind_name_ok, plugin_id_ok,
 };
+pub use language::canonical_language;
 pub use marks::{Mark, MarkSet, Marks, RESERVED_MARK_SETS, marks};
 pub use recipe::{
     FeedRef, Provider, Recipe, RecipeInput, RecipeSpec, RuntimeClass, canonical_json,

@@ -42,6 +42,8 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "agent.watch",
     "analysis.get",
     "analysis.marks",
+    "analysis.run",
+    "analysis.runLibrary",
     "analysis.status",
     "asset.hash",
     "asset.probe",

@@ -7,7 +7,9 @@
 import { Effect, Layer } from "effect";
 import type { Journal } from "@finisher/fin-node";
 import type { AnalysesService } from "../../analysis/api.ts";
+import { setAnalyzerSource } from "../../analysis/choose.ts";
 import { readyModelDirs } from "../../analysis/models.ts";
+import { analyzerSourceOf } from "../../analysis/run-wiring.ts";
 import { locateOrt } from "../../analysis/ort.ts";
 import type { Audit } from "../../control/audit.ts";
 import type { ControlStore } from "../../control/db.ts";
@@ -63,7 +65,8 @@ export const pluginWiring = (d: PluginWiringDeps) =>
       register(r: KindRegistry): void {
         host.register(r);
         r.registerKind(commands.kind);
-        // 8C Task 15: analyses run as cold `plugin.analyze` jobs.
+        // 8C Task 15: analyses run as cold `plugin.analyze` jobs; 17-run chooses among these analyzers.
+        setAnalyzerSource(analyzerSourceOf({ serverData: d.serverData, tables }));
         r.registerKind(analyzeKind({ serverData: d.serverData, host, tables, analyses: () => d.analyses, ort: () => locateOrt(), modelDirs: readyModelDirs(d.serverData, d.control.db) }) as unknown as KindSpec);
       },
       /** The started engine: stops go to it, its job ends feed the crash loop. */
