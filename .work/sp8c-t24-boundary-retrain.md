@@ -2,16 +2,15 @@
 
 Goal: 8C Task 24 (#816): MFA references, retrained boundary start model (+ end candidate), cards, boundary_model.rs tests.
 Status:
-- Failing tests committed (data/*.bin missing). `trained` lock row kind in check-model-pins/age committed (owner-approved).
-- Training tooling in archive/sp8c/train/ (untracked): dump (fin-speech features, wav2vec2 logits, music mixing),
-  prep (wav + .lab + grapheme dict for MFA), select (speaker-disjoint subsets), refs (TextGrid -> refs.tsv),
-  train (XGBoost, convex surrogate of the gate window, tree count by val hit rate), convert (FINGBT1).
-  Smoke-tested end to end on synthetic references.
-- Corpora pinned in corpora.json (LS 100, MLS opus x4, MUSAN + its 327 filtered music files; gate aligned to PROTOCOL §1).
-  LS 360 still downloading (its sha256 owed). de/es/fr/pt prepared (90k train + ~10k val words each, speaker-disjoint).
-- Dumps: val clean+music done for de/es/fr/pt; train clean done for pt/es, de/fr finishing; train music shards running.
-  Dumps from different platforms differ slightly (ORT logits; ~4 % of words a frame apart); each is self-consistent.
-Next step: en (LS 100+360, 200k words) prep + dumps on a free host; MFA references once allowed; then train/convert.
+- Committed: failing boundary_model.rs tests; `trained` lock rows in check-model-pins/age; corpus pins (LS 100/360,
+  MLS opus x4, MUSAN) + 327 filtered MUSAN files, gate aligned to PROTOCOL §1; plan records the conda-forge exception.
+- Tooling (archive/sp8c/train/, untracked): dump, prep, select, refs, train (XGBoost on a sigma^2-scaled
+  window surrogate), convert (FINGBT1), mfa-lock/mfa-run/mfa-align (+ mfa-train.yaml stage subsets).
+- Dumps complete for de/es/fr/pt/en (train ~90k words per language, en ~180k; ~40 % with music; val ~10k).
+- MFA env: 156 packages, exact pins, each >= 7 days, GPL-only ones left out (sox, readline, ld_impl, hicolor,
+  graphviz); MFA 3.4.4 trains our own grapheme models. pt trained; de/es training; then full-corpus alignment.
+- Pilot (pt refs only): start model hits 95.8 % clean / 87.1 % music vs raw 53.7 % (tiny val, 4 speakers).
+Next step: finish MFA (train + align all five), train start + end on all refs, convert, apply-check, cards, lock rows.
 Blockers/questions:
 - MFA install needs the owner's conda-forge exception (asked). Pins: MFA 3.4.4 pyhd8ed1ab_0 MIT, kaldi 5.5.1172
   cpu_h5f874f2_5, kalpy 0.10.5, openfst 1.8.4, baumwelch 0.3.11, ngram 1.3.17, pynini 2.1.7 (Apache/MIT), python 3.12.16,
