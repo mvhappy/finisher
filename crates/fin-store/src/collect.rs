@@ -61,8 +61,18 @@ impl Store {
         }
         let lost =
             |s: &Store, e: &fin_core::CoreError| crate::import::lease_lost_error(&s.project_id, e);
+        // A write of the project file: under `main`'s lease, acquired for it (spec 4 §4.9.3).
+        let main = [crate::MAIN.to_string()];
+        if let Some((_, Err(state))) = self.acquire_lifting(&main, false)?.pop() {
+            let e = crate::write::lease_refusal(&self.project_id, crate::MAIN, &state);
+            return Err(e.into());
+        }
         // A folder write takes a full check (the cached state may be a tick old).
-        let epoch = self.export.lease.check().map_err(|e| lost(self, &e))?;
+        let epoch = self
+            .export
+            .leases
+            .check(crate::MAIN)
+            .map_err(|e| lost(self, &e))?;
         let folder = self.folder.clone();
         let mut f = project_file::read_in(folder.as_ref())?;
         f.collect = match policy {
@@ -71,7 +81,7 @@ impl Store {
         };
         let key = crate::folder::FolderKey::project_file();
         let bytes = project_file::encode(&f)?;
-        let mut before_publish = || match self.export.lease.quick_check() {
+        let mut before_publish = || match self.export.leases.quick_check(crate::MAIN) {
             Ok(e) if e == epoch => Ok(()),
             Ok(e) => {
                 let cause = fin_core::CoreError::new(

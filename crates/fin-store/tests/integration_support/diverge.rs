@@ -13,9 +13,11 @@ pub fn freeze(s: &Store) {
     s.lease().expect("holding").fail_heartbeats(u32::MAX);
 }
 
+/// Tries `main`'s lease as a write would (leases are acquired on demand, U2 stage 3 Task 6),
+/// polling between attempts, until `s` holds it (at most `max` seconds of the fake clock).
 pub fn poll_until_held(e: &Env, s: &mut Store, max: u64) {
     let mut waited = 0;
-    while held_epoch(s).is_none() {
+    while !s.acquire_for_test(fin_store::MAIN) {
         assert!(waited <= max, "not acquired: {:?}", s.lease_state());
         e.advance(2);
         waited += 2;

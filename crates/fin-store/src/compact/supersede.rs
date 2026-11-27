@@ -318,7 +318,7 @@ fn check<A: StoreAccess>(
         Ok(Some(p)) => p,
     };
     // Without the store: the fence, the names, the fresh read.
-    if let super::Fence::Lost(why) = planned.check(0) {
+    if let super::Fence::Lost(why) = planned.check_in(branch, 0) {
         return Ok(Some(Step::Stopped(why)));
     }
     let Some(names) = names(ctx.folder.as_ref(), branch) else {

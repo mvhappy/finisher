@@ -10,6 +10,9 @@ use super::{LeaseLost, LeaseState};
 pub enum LostKind {
     /// Its holder released it (a clean close, `release`).
     Released,
+    /// The store has not taken it since its open (or it went with nothing to say why): leases
+    /// are acquired on demand (spec 4 §4.9.3), so the next write to the branch takes it.
+    NotTaken,
     /// A branch lease its table released after the branch's idle window (spec 4 §4.9.3 "Idle
     /// release"): nothing else holds the branch because of it; the next write may take it again.
     IdleReleased,

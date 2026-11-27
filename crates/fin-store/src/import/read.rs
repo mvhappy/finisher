@@ -2,7 +2,7 @@
 //! without the store ([`ImportPlan::read`], `crate::tick`'s unlocked phase) between
 //! [`Store::import_plan`] and [`Store::import_apply`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
@@ -22,8 +22,8 @@ use crate::segment::Segment;
 use crate::storage_kind::DirCache;
 use crate::{Store, StoreError};
 
-/// The lease-file read's key: the segment hashes listed and the lease held then.
-pub(super) type LeaseSeen = (BTreeSet<String>, Option<u64>);
+/// The lease-file read's key: the segment hashes listed and the leases held then.
+pub(super) type LeaseSeen = (BTreeSet<String>, BTreeMap<String, u64>);
 
 /// What an import pass takes out of the store to read the folder with.
 pub(crate) struct ImportPlan {
@@ -35,7 +35,8 @@ pub(crate) struct ImportPlan {
     segrefs: HashMap<String, SegRef>,
     hydrate_from: Option<PathBuf>,
     genesis: String,
-    fence: Fence,
+    /// The fence of every branch held when planned.
+    fences: Vec<Fence>,
     forked: bool,
     lease_seen: Option<LeaseSeen>,
     lease_top: LeaseTops,
@@ -67,8 +68,8 @@ pub(super) struct Folder {
     /// Damaged, incomplete and locked files, and when they were seen (verify's 60 s rule).
     pub(super) damaged: Vec<(PathBuf, u64, Option<SystemTime>)>,
     pub(super) seen_at: Instant,
-    /// The lease held right after the scan (a full check).
-    pub(super) held: Option<u64>,
+    /// The leases held right after the scan (a full check each), by branch.
+    pub(super) held: BTreeMap<String, u64>,
     pub(super) lease_seen: LeaseSeen,
     pub(super) lease_top: LeaseTops,
 }
@@ -78,7 +79,7 @@ pub(crate) struct ImportRead {
     pub(super) scanner: Scanner,
     pub(super) hydrate_from: Option<PathBuf>,
     pub(super) genesis: String,
-    pub(super) fence: Fence,
+    pub(super) fences: Vec<Fence>,
     pub(super) io_gen: u64,
     /// The folder could not be listed (`IO_ERROR`): nothing else was read.
     pub(super) folder: Result<Folder, CoreError>,
@@ -103,7 +104,13 @@ impl Store {
             segrefs: self.import.segrefs.clone(),
             hydrate_from: self.import.hydrate_from.clone(),
             genesis,
-            fence: self.export.lease.fence(),
+            fences: self
+                .export
+                .leases
+                .held()
+                .iter()
+                .map(|b| self.export.leases.fence(b))
+                .collect(),
             forked: self.import.forked,
             lease_seen: self.import.lease_seen.clone(),
             lease_top: self.import.lease_top.clone(),
@@ -129,7 +136,7 @@ impl ImportPlan {
             scanner: self.scanner,
             hydrate_from: self.hydrate_from,
             genesis: self.genesis,
-            fence: self.fence,
+            fences: self.fences,
             io_gen: self.io_gen,
             folder,
             project_file,
@@ -231,9 +238,13 @@ impl ImportPlan {
         for segs in by_branch.values_mut() {
             segs.sort_by(|a, b| a.hash().cmp(b.hash()));
         }
-        let held = self.fence.check().ok();
+        let held: BTreeMap<String, u64> = self
+            .fences
+            .iter()
+            .filter_map(|f| Some((f.branch().to_string(), f.check().ok()?)))
+            .collect();
         // Lease files for the rewind rule, never under the database lock (module docs).
-        let lease_seen: LeaseSeen = (present.keys().cloned().collect(), held);
+        let lease_seen: LeaseSeen = (present.keys().cloned().collect(), held.clone());
         let lease_top = if self.forked || self.lease_seen.as_ref() != Some(&lease_seen) {
             LeaseTops::read(&dot)
         } else {

@@ -277,6 +277,8 @@ fn newer_project_file_opens_read_only() {
     let written = std::fs::read(&path).unwrap();
 
     let mut s = Store::open(&e.data, &e.dir).unwrap();
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    s.acquire_for_test(MAIN);
     assert_eq!(s.read_only(), Some(fin_store::ReadOnlyReason::NewerFormat));
     let status = serde_json::to_value(s.status()).unwrap();
     assert_eq!(status["readOnly"]["reason"], "NEWER_FORMAT", "{status}");
@@ -733,6 +735,8 @@ fn two_stores_on_one_project_interleave_commits() {
     let mut a = with_asset(&e);
     let a1 = tg(&a, "a1");
     let mut b = Store::open(&e.data, &e.dir).unwrap();
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    b.acquire_for_test(MAIN);
     assert_eq!(b.head(MAIN), 1);
     // The second store of this process on the folder follows (A holds the lease); give it
     // A's epoch to exercise two writers on one database.
@@ -856,6 +860,8 @@ fn commit_through_write_keeps_4a_order() {
         .commit(tx("tx-1", 1, vec![insert("$c", 0, &a1, 5)]))
         .unwrap();
     let mut b = Store::open(&e.data, &e.dir).unwrap();
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    b.acquire_for_test(MAIN);
     assert_eq!(b.read_only(), Some(fin_store::ReadOnlyReason::LeaseHeld));
     // A retry of a committed tx is answered on a follower.
     assert_eq!(b.commit(tx("tx-1", 0, vec![asset("$x")])).unwrap(), first);

@@ -85,8 +85,10 @@ fn tx_on(s: &Store, id: &str, branch: &str, ops: Vec<Op>) -> Tx {
 }
 
 fn on(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) -> CommittedTx {
-    let tx = tx_on(s, id, branch, ops);
-    s.commit(tx).unwrap()
+    write_retrying(s, |s| {
+        let tx = tx_on(s, id, branch, ops.clone());
+        s.commit(tx).map_err(fin_core::CoreError::from)
+    })
 }
 
 fn branch(s: &mut Store, tx_id: &str, name: &str) -> String {

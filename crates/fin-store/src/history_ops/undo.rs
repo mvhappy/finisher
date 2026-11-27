@@ -158,7 +158,9 @@ impl Store {
             .into());
         }
         loop {
-            if let Some(c) = self.write(&r.tx_id, r.dry_run, |ctx| plan(ctx, r, which))? {
+            if let Some(c) =
+                self.write(&r.tx_id, r.dry_run, &[&r.branch], |ctx| plan(ctx, r, which))?
+            {
                 return self.undo_origins(which, result(c, r.dry_run));
             }
             // Deduped; gone again (an import rewound it since): the operation runs again.

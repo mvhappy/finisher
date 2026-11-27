@@ -32,12 +32,20 @@ pub fn env() -> Env {
 pub fn env_named(name: &str) -> Env {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_path_buf();
+    let clock = FakeClock::new();
+    CLOCK.with(|c| *c.borrow_mut() = Some(clock.clone()));
     Env {
         dir: root.join(name),
         root,
-        clock: FakeClock::new(),
+        clock,
         _tmp: tmp,
     }
+}
+
+thread_local! {
+    /// The clock of this thread's newest [`Env`]: [`try_commit`] waits out the ordering rule
+    /// on it.
+    static CLOCK: std::cell::RefCell<Option<Arc<FakeClock>>> = const { std::cell::RefCell::new(None) };
 }
 
 impl Env {
@@ -88,10 +96,13 @@ impl Env {
     /// parallel, a coarse timer) the thread can otherwise sleep through the 20 s self-fence while
     /// the fake clock runs on, and the lease is lost (#755). A wait that runs out (the thread
     /// gone, the lease lost) is not repeated: the rest is a plain advance, so the test fails fast.
+    /// `main` is bound for the advance (U2 stage 3 Tasks 5–6), so its idle window never runs
+    /// out under it: the store is still the holder after it, as before idle release.
     pub fn advance_held(&self, s: &Store, secs: u64) {
         let Some(l) = s.lease() else {
             return self.advance(secs);
         };
+        let _bound = bind_main(s);
         let (mut seen, mut since, mut waiting) = (l.heartbeats(), 0, true);
         for _ in 0..secs {
             if waiting && since >= 6 {
@@ -115,6 +126,33 @@ impl Env {
     pub fn poll(&self, s: &mut Store) -> TickReport {
         s.poll_now_for_test();
         s.tick_report(self.clock.now()).unwrap()
+    }
+
+    /// [`Env::poll`], then an attempt at `main`'s lease as a write would make (U2 stage 3
+    /// Task 6: leases are acquired on demand, never by a poll): what a poll did before.
+    pub fn poll_try(&self, s: &mut Store) -> TickReport {
+        let r = self.poll(s);
+        s.acquire_for_test(MAIN);
+        r
+    }
+
+    /// Takes `branch`'s lease as a writer retrying would: an attempt every 2 s (fake), polling
+    /// between, until held (at most 120 s).
+    pub fn take_branch(&self, s: &mut Store, branch: &str) {
+        let mut waited = 0;
+        while !s.acquire_for_test(branch) {
+            assert!(waited <= 120, "not taken: {:?}", s.lease_state_of(branch));
+            self.advance(2);
+            waited += 2;
+            self.poll(s);
+        }
+        // Until U2 stage 3 Task 7 one gate blocks every branch after an acquisition: caught up.
+        while s.read_only().is_some() {
+            assert!(waited <= 120, "not writable: {:?}", s.read_only());
+            self.advance(2);
+            waited += 2;
+            self.poll(s);
+        }
     }
 
     /// Exports what `s` has pending: a poll starts the 2 s delay, 3 s later a poll writes.
@@ -188,7 +226,61 @@ pub fn trim_item(item: &str, edge: fin_core::Edge, delta: Rational) -> Op {
     })
 }
 
+/// A commit to `main`. One refused `CATCHING_UP` by the ordering rule after the lease this
+/// commit acquired (U2 stage 3 Task 6: leases are acquired on demand; the 10 s directory-cache
+/// wait when another server wrote the branch before) is retried once the wait is over, on the
+/// clock of this thread's [`Env`], as a client retries. `CATCHING_UP` for a differing seed
+/// (#578) is not retried. [`try_commit_once`] retries nothing.
 pub fn try_commit(s: &mut Store, id: &str, ops: Vec<Op>) -> Result<CommittedTx, CoreError> {
+    match try_commit_once(s, id, ops.clone()) {
+        Err(e) if waits_out(&e) => {
+            catch_up(s);
+            try_commit_once(s, id, ops)
+        }
+        r => r,
+    }
+}
+
+/// Whether `e` is the ordering rule's `CATCHING_UP` after an acquisition (not #578's seed).
+pub fn waits_out(e: &CoreError) -> bool {
+    e.code == "PROJECT_READ_ONLY"
+        && e.details["reason"] == "CATCHING_UP"
+        && e.details.get("seedBranch").is_none()
+}
+
+/// Waits out the ordering rule's directory-cache wait on this thread's [`Env`] clock (11 s,
+/// a second at a time), then polls `s`, so the block after its acquisition lifts.
+pub fn catch_up(s: &mut Store) {
+    let clock = CLOCK
+        .with(|c| c.borrow().clone())
+        .expect("an Env on this thread");
+    for _ in 0..11 {
+        clock.advance(Duration::from_secs(1));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.poll_now_for_test();
+    s.tick_report(clock.now()).unwrap();
+}
+
+/// `w` until it is not refused for a lease (U2 stage 3 Task 6: a write acquires its branch's
+/// lease on demand): `CATCHING_UP` after the acquisition is waited out ([`catch_up`]), and a
+/// branch held elsewhere is tried again every 11 s (fake) until its holder's lease is stale
+/// (at most 120 s).
+pub fn write_retrying<T>(
+    s: &mut Store,
+    mut w: impl FnMut(&mut Store) -> Result<T, CoreError>,
+) -> T {
+    for _ in 0..12 {
+        match w(s) {
+            Err(e) if waits_out(&e) || e.details["reason"] == "LEASE_HELD" => catch_up(s),
+            r => return r.unwrap(),
+        }
+    }
+    w(s).unwrap()
+}
+
+/// [`try_commit`] with no retry.
+pub fn try_commit_once(s: &mut Store, id: &str, ops: Vec<Op>) -> Result<CommittedTx, CoreError> {
     s.commit(Tx {
         tx_id: id.into(),
         author: "test".into(),
@@ -211,10 +303,20 @@ pub fn commit(s: &mut Store, id: &str, ops: Vec<Op>) -> CommittedTx {
 
 /// The `details.reason` of a refused commit.
 pub fn refused(s: &mut Store, id: &str) -> String {
-    let e = try_commit(s, id, vec![asset("/m/refused.mov")]).unwrap_err();
+    let e = try_commit_once(s, id, vec![asset("/m/refused.mov")]).unwrap_err();
     assert_eq!(e.code, "PROJECT_READ_ONLY", "{e:?}");
     assert!(e.fix.is_some());
     e.details["reason"].as_str().unwrap().to_string()
+}
+
+/// A session bound to `s`'s `main` while the guard lives: its lease is never idle-released
+/// (U2 stage 3 Task 5; a test that keeps a store idle past the window while it must stay the
+/// holder binds it). `s` holds `main`.
+pub fn bind_main(s: &Store) -> fin_store::lease::activity::Binding {
+    use fin_store::lease::authority::HeldLease;
+    HeldLease::activity(s.lease().expect("holding main"))
+        .expect("a branch lease")
+        .bind()
 }
 
 pub fn held_epoch(s: &Store) -> Option<u64> {

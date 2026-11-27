@@ -214,6 +214,9 @@ fn a_concurrent_retry_does_not_take_the_creators_lease() {
     });
     assert_eq!(retry.project_id(), creator.project_id());
     assert_eq!(creator.read_only(), None);
+    let mut retry = retry;
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    retry.acquire_for_test(fin_store::MAIN);
     assert_eq!(
         retry.read_only(),
         Some(fin_store::ReadOnlyReason::LeaseHeld)

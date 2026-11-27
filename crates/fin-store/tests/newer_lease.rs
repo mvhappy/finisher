@@ -131,7 +131,7 @@ fn project_file_turning_newer_lets_go_of_the_lease() {
     refused_takeover(CoreError::from(a.takeover(true).unwrap_err()));
 
     bump_schema(&e.dir, SCHEMA_VERSION);
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     assert!(
         held_epoch(&a).is_some_and(|n| n > epoch),
         "re-acquired at a fresh epoch"

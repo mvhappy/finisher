@@ -146,6 +146,18 @@ impl FencePass {
     }
 }
 
+/// What a scope's record says of its holder ([`LeaseAuthority::holder`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordHolder {
+    /// Held by `holder` (a device hash, as the record names it) at `epoch`.
+    Held { holder: String, epoch: u64 },
+    /// No record, or a released one: nobody holds it.
+    Free,
+    /// It cannot tell: the record could not be read (an I/O error), is torn, of a newer
+    /// version, or an empty placeholder a publish left.
+    Unknown,
+}
+
 /// Who may write a project's folder (module docs).
 pub trait LeaseAuthority: Send + Sync + Debug {
     /// A contender for `scope` on behalf of `who`. Keep it across attempts while not holding:
@@ -156,11 +168,33 @@ pub trait LeaseAuthority: Send + Sync + Debug {
     /// for a creator that waits for another creator's lease.
     fn observe(&self, scope: &LeaseScope) -> Observed;
 
+    /// Who the scope's record names as holding it now, read without contending (no claim, no
+    /// write; staleness not judged). The store shows a branch held elsewhere by it before any
+    /// write to the branch attempts its lease (spec 4 §4.9.3: reads never acquire), and lets go
+    /// of that note only when the record says nobody holds it ([`RecordHolder::Free`]), never
+    /// when it cannot be read. By default: [`RecordHolder::Unknown`].
+    fn holder(&self, _scope: &LeaseScope) -> RecordHolder {
+        RecordHolder::Unknown
+    }
+
     /// The shared fence pass (spec 4 §4.9.3 "The holder", step 2) over leases this server holds,
     /// by scope and epoch: one uncached listing and one uncached read of each record. A lease
     /// with evidence against it is lost on its own; the others are unaffected. Its held leases'
     /// fences trust the pass for §3.5's 1 s ([`HeldLease::check_recent`]).
     fn fence_pass(&self, held: &[(LeaseScope, u64)]) -> FencePass;
+
+    /// The restart shortcut at open, per branch (spec 4 §4.9.3 "Liveness"): our own records of
+    /// another run are re-taken at a fresh epoch, then kept when `unexported(branch)` and
+    /// released otherwise, each handed `activity(branch)`. The leases kept, by branch. An
+    /// authority without the shortcut keeps none.
+    fn restart(
+        &self,
+        _who: &Holder,
+        _unexported: &mut dyn FnMut(&str) -> bool,
+        _activity: &mut dyn FnMut(&str) -> Activity,
+    ) -> Vec<(String, Box<dyn HeldLease>)> {
+        Vec::new()
+    }
 }
 
 /// One server's attempts at a lease. `floor` gives the highest epoch the
@@ -361,6 +395,15 @@ impl FolderLeaseAuthority {
 }
 
 impl LeaseAuthority for FolderLeaseAuthority {
+    fn restart(
+        &self,
+        who: &Holder,
+        unexported: &mut dyn FnMut(&str) -> bool,
+        activity: &mut dyn FnMut(&str) -> Activity,
+    ) -> Vec<(String, Box<dyn HeldLease>)> {
+        self.restart_with(who, unexported, activity)
+    }
+
     fn contender(&self, scope: &LeaseScope, who: &Holder) -> Box<dyn LeaseContender> {
         if let LeaseScope::Branch(b) = scope {
             return match self.project_id.as_ref().or(who.project_id.as_ref()) {
@@ -387,6 +430,30 @@ impl LeaseAuthority for FolderLeaseAuthority {
             "the project lease (lease.json) is no longer taken: the store takes branch leases"
                 .to_string(),
         ))
+    }
+
+    fn holder(&self, scope: &LeaseScope) -> RecordHolder {
+        let LeaseScope::Branch(b) = scope else {
+            return RecordHolder::Unknown;
+        };
+        if !names::is_branch_id(b) {
+            return RecordHolder::Unknown;
+        }
+        let path = self
+            .dot
+            .join(names::LEASES_DIR)
+            .join(names::branch_record(b));
+        let read = || crate::fsio::read_uncached_once(&path);
+        match super::record::read_as(&read, super::record::decode_branch) {
+            Ok(super::record::Seen::Valid(r)) if !r.released => RecordHolder::Held {
+                holder: r.holder,
+                epoch: r.epoch,
+            },
+            Ok(super::record::Seen::Valid(_) | super::record::Seen::Missing) => RecordHolder::Free,
+            Ok(super::record::Seen::Placeholder | super::record::Seen::Corrupt(_)) | Err(_) => {
+                RecordHolder::Unknown
+            }
+        }
     }
 
     fn observe(&self, scope: &LeaseScope) -> Observed {

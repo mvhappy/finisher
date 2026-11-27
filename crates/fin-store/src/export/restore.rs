@@ -17,8 +17,10 @@
 //!   those of the present segments) and each candidate predecessor (the segments ending just before it), until
 //!   the hash and name are the row's. The file is then the lost one, byte for byte; nothing
 //!   else is ever written, so a wrong guess fails and never writes another file;
-//! - written with `write_once` behind a full lease check, then read back. A segment this
-//!   store cannot reproduce is tried again only with a writer id it has not tried.
+//! - written with `write_once` behind a full check of its own branch's lease (leases are
+//!   per branch: a branch lost since the plan writes nothing, the others go on), then read
+//!   back. A segment this store cannot reproduce is tried again only with a writer id it has
+//!   not tried.
 //!
 //! A segment is re-written only once the import has waited for it for the directory-cache
 //! window ([`crate::Store::dir_cache`]: 10 s; 65 s on a macOS network share; a Linux NFS
@@ -70,8 +72,9 @@ enum Found {
     Never,
 }
 
-/// One segment to write again.
+/// One segment to write again, behind its branch's fence.
 struct Job {
+    fence: Fence,
     folder: Arc<dyn SegmentStore>,
     dir: FolderKey,
     name: String,
@@ -88,7 +91,7 @@ pub(super) fn restore_with<A: StoreAccess>(
     let Some(planned) = access.with(|s| plan(s, now)) else {
         return Ok(None);
     };
-    let Some((fence, twin, jobs)) = planned? else {
+    let Some((twin, jobs)) = planned? else {
         return Ok(Some(()));
     };
     #[cfg(any(test, feature = "test-hooks"))]
@@ -99,9 +102,13 @@ pub(super) fn restore_with<A: StoreAccess>(
     for job in jobs {
         #[cfg(any(test, feature = "test-hooks"))]
         hooks.at(crate::tick::hooks::TickPoint::RestoreWrite);
-        // The fence: the lease, and no twin marked since (#523).
-        if fence.check().is_err() || twin.marked() {
+        // No twin marked since (#523), and the fence of the segment's own branch: leases are
+        // per branch, so another branch's lease says nothing of this one (spec 4 §4.9.3).
+        if twin.marked() {
             break;
+        }
+        if job.fence.check().is_err() {
+            continue;
         }
         if write(&job) {
             done.push(job.name);
@@ -115,12 +122,12 @@ pub(super) fn restore_with<A: StoreAccess>(
     }))
 }
 
-/// Under the lock: the segments to write, with the fence to write them behind; `None` when
-/// there is nothing to do or this store may not write.
+/// Under the lock: the segments to write, each with its branch's fence to write it behind;
+/// `None` when there is nothing to do or this store may not write.
 fn plan(
     store: &mut Store,
     now: Instant,
-) -> Result<Option<(Fence, crate::devices::TwinMark, Vec<Job>)>, StoreError> {
+) -> Result<Option<(crate::devices::TwinMark, Vec<Job>)>, StoreError> {
     let writable = matches!(store.read_only(), None | Some(ReadOnlyReason::CatchingUp));
     if !writable || !store.holding() {
         return Ok(None);
@@ -144,12 +151,13 @@ fn plan(
     let mut jobs = vec![];
     for hash in waiting {
         match reproduce(store, &hash)? {
-            // A branch read-only by its subtree writes nothing (`crate::scope`).
+            // A branch read-only by its subtree, or whose lease this server does not hold,
+            // writes nothing (`crate::scope`; spec 4 §4.9.3).
             Found::Job(job)
                 if job
                     .dir
                     .name()
-                    .is_some_and(|b| store.import.scopes.contains_key(b)) => {}
+                    .is_some_and(|b| store.import.scopes.contains_key(b) || !store.holds(b)) => {}
             Found::Job(job) => jobs.push(job),
             Found::Tried(ids) => {
                 let r = &mut store.export.restore;
@@ -160,7 +168,7 @@ fn plan(
             }
         }
     }
-    Ok((!jobs.is_empty()).then(|| (store.export.lease.fence(), store.twin_mark(), jobs)))
+    Ok((!jobs.is_empty()).then(|| (store.twin_mark(), jobs)))
 }
 
 /// A lost file as the database knows it: its own `segments` row, or, for an original a
@@ -276,6 +284,7 @@ fn reproduce(store: &Store, hash: &str) -> Result<Found, StoreError> {
                 && name == l.name
             {
                 return Ok(Found::Job(Job {
+                    fence: store.export.leases.fence(&l.branch),
                     folder: store.folder.clone(),
                     dir: FolderKey::segments(&l.branch)?,
                     name,

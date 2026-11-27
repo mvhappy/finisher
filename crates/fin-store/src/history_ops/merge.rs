@@ -83,7 +83,7 @@ impl Store {
         check_include(r.include.as_deref())?;
         let first = format!("{}-1", r.tx_id);
         loop {
-            if let Some(report) = self.write(&first, r.dry_run, |ctx| plan(ctx, &r))? {
+            if let Some(report) = self.write(&first, r.dry_run, &[&r.into], |ctx| plan(ctx, &r))? {
                 return self.merge_origins(report);
             }
             // Deduped; gone again (an import rewound it since): the merge runs again.

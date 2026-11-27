@@ -42,20 +42,20 @@ fn the_holder_rewrites_a_vanished_segment_and_warns() {
     let e = env();
     let mut a = three_segments(&e);
     let (path, bytes) = remove_middle(&e);
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     // Not within the directory-cache window: a listing may not show a new file yet.
     e.advance(9);
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     assert!(!path.exists(), "not within the directory-cache window");
     e.advance(1);
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     assert!(
         fs::read(&path).is_ok_and(|b| b == bytes),
         "re-written byte for byte"
     );
     let m = warning(&a, "SEGMENTS_MISSING").expect("SEGMENTS_MISSING");
     assert!(m.contains("re-written"), "{m}");
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     assert!(a.status().waiting.is_empty());
     // A server that opens now has the whole history.
     let b = e.open("b");
@@ -71,11 +71,11 @@ fn a_takeover_restores_a_segment_its_database_holds() {
     assert_eq!(b.head(MAIN), 3);
     a.close().unwrap();
     let (path, bytes) = remove_middle(&e);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert!(fin_store::lease::LeaseState::Held { epoch: 2 } == b.lease_state());
     e.advance(10);
-    e.poll(&mut b);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
+    e.poll_try(&mut b);
     assert!(
         fs::read(&path).is_ok_and(|b| b == bytes),
         "restored from b's database"
@@ -94,7 +94,7 @@ fn a_server_that_cannot_restore_warns_once_its_waiting_persists() {
     // C never saw the middle segment: it waits for it and cannot write it.
     let mut c = e.open("c");
     assert_eq!(c.head(MAIN), 1);
-    e.poll(&mut c);
+    e.poll_try(&mut c);
     assert_eq!(c.status().waiting.len(), 1);
     assert_eq!(
         warning(&c, "SEGMENTS_MISSING"),
@@ -102,15 +102,15 @@ fn a_server_that_cannot_restore_warns_once_its_waiting_persists() {
         "not yet: it may be arriving"
     );
     e.advance(61);
-    e.poll(&mut c);
+    e.poll_try(&mut c);
     let m = warning(&c, "SEGMENTS_MISSING").expect("waiting persisted");
     let hex = c.status().waiting[0].trim_start_matches("blake3:")[..12].to_string();
     assert!(m.contains(&hex), "{m}");
     assert_eq!(c.read_only(), Some(ReadOnlyReason::CatchingUp));
     // A steady warning is not a status event on every poll.
-    e.poll(&mut c);
+    e.poll_try(&mut c);
     e.advance(5);
-    let r = e.poll(&mut c);
+    let r = e.poll_try(&mut c);
     assert!(
         !r.events
             .iter()
@@ -141,17 +141,17 @@ fn on_a_share_with_a_long_directory_cache_the_warning_waits_it_out() {
     });
     let window = c.dir_cache().window.as_secs();
     assert!(window > 60, "{window}");
-    e.poll(&mut c);
+    e.poll_try(&mut c);
     assert_eq!(c.status().waiting.len(), 1);
     e.advance(61);
-    e.poll(&mut c);
+    e.poll_try(&mut c);
     assert_eq!(
         warning(&c, "SEGMENTS_MISSING"),
         None,
         "a listing may still miss it"
     );
     e.advance(window - 61);
-    e.poll(&mut c);
+    e.poll_try(&mut c);
     let m = warning(&c, "SEGMENTS_MISSING").expect("the window waited out");
     assert!(m.contains(&format!("over {window} s")), "{m}");
 }
@@ -166,13 +166,13 @@ fn on_a_sync_folder_the_holder_waits_before_rewriting() {
         fin_store::conflict_names::Provider::Dropbox,
     ));
     let (path, bytes) = remove_middle(&e);
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     e.clock.advance(std::time::Duration::from_secs(590));
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     assert!(!path.exists(), "not yet");
     assert_eq!(warning(&a, "SEGMENTS_MISSING"), None);
     e.clock.advance(std::time::Duration::from_secs(11));
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     assert!(
         fs::read(&path).is_ok_and(|b| b == bytes),
         "re-written once waited out"
@@ -204,20 +204,20 @@ fn a_segment_that_cannot_be_reproduced_is_not_written() {
     for (p, _) in &saved {
         fs::remove_file(p).unwrap();
     }
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     e.advance(10);
-    e.poll(&mut b);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
+    e.poll_try(&mut b);
     assert!(segments(&e.dir).is_empty(), "no guessed file");
     assert_eq!(b.status().waiting.len(), 1);
     assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
     // The first segment comes back (a backup): A's id is known now.
     fs::write(&saved[0].0, &saved[0].1).unwrap();
     for _ in 0..4 {
-        e.poll(&mut b);
+        e.poll_try(&mut b);
         e.advance(10);
     }
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     for (p, bytes) in &saved {
         assert!(fs::read(p).is_ok_and(|b| &b == bytes), "{}", p.display());
     }
@@ -240,7 +240,7 @@ fn compacted(e: &Env, tail: usize) -> Store {
     }
     a.compact(true).unwrap();
     e.advance(6);
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     for i in 0..tail {
         commit(
             &mut a,
@@ -275,10 +275,10 @@ fn a_follower_opened_after_compaction_restores_a_lost_pack() {
             .0;
         let bytes = fs::read(&pack).unwrap();
         fs::remove_file(&pack).unwrap();
-        e.poll(&mut b);
+        e.poll_try(&mut b);
         e.advance(10);
         for _ in 0..3 {
-            e.poll(&mut b);
+            e.poll_try(&mut b);
         }
         assert!(
             fs::read(&pack).is_ok_and(|b| b == bytes),
@@ -353,11 +353,11 @@ fn a_format_4_folder_restores_a_lost_segment_byte_for_byte() {
     }
     // The branch's second segment is waited for first; once it is back, its predecessor (the
     // `branch` record's segment) is, each for the directory-cache window.
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     for _ in 0..2 {
         e.advance(10);
-        e.poll(&mut a);
-        e.poll(&mut a);
+        e.poll_try(&mut a);
+        e.poll_try(&mut a);
     }
     for (path, bytes) in &lost {
         assert!(
@@ -406,7 +406,7 @@ fn an_old_layout_folder_never_restores_a_segment() {
         assert_eq!(s.read_only(), Some(ReadOnlyReason::OldLayout));
         for _ in 0..4 {
             e.advance(20);
-            e.poll(&mut s);
+            e.poll_try(&mut s);
         }
         assert!(!path.exists(), "{server}: never re-written");
         assert_eq!(listing(&e), before, "{server}: nothing written");

@@ -18,7 +18,7 @@ use fin_store::lease::authority::{
 };
 use fin_store::lease::{LeaseState, Params};
 use fin_store::storage_kind::StorageKind;
-use fin_store::{OpenOptions, ReadOnlyReason, Store};
+use fin_store::{MAIN, OpenOptions, ReadOnlyReason, Store};
 use integration_support::*;
 use seam_support::mem_folder::MemFolder;
 use seam_support::mem_lease::MemLeaseAuthority;
@@ -65,6 +65,10 @@ impl LeaseAuthority for Observing {
 
     fn fence_pass(&self, held: &[(LeaseScope, u64)]) -> fin_store::lease::authority::FencePass {
         self.inner.fence_pass(held)
+    }
+
+    fn holder(&self, scope: &LeaseScope) -> fin_store::lease::authority::RecordHolder {
+        self.inner.holder(scope)
     }
 }
 
@@ -185,6 +189,8 @@ fn a_floor_that_cannot_be_read_refuses_the_claim(how: ListingFault) {
     a.close().unwrap();
     failing.fault_segment_listings(Some(how));
     e.poll(&mut b);
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    b.acquire_for_test(MAIN);
     assert_eq!(held_epoch(&b), None, "{how:?}: no claim on a partial floor");
     match b.lease_state() {
         LeaseState::Lost { reason, .. } => assert!(
@@ -205,6 +211,7 @@ fn a_floor_that_cannot_be_read_refuses_the_claim(how: ListingFault) {
     );
     failing.fault_segment_listings(None);
     e.poll(&mut b);
+    b.acquire_for_test(MAIN);
     assert_eq!(held_epoch(&b), Some(2), "{:?}", b.lease_state());
 }
 

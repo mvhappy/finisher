@@ -285,14 +285,14 @@ impl Store {
         let kind = self.storage_kind();
         self.follow
             .observe(r, kind, &self.project_dir, copies, started);
-        if let Gate::Pending { wait_until } = self.ctl.gate
+        if let Gate::Pending { wait_until } = self.ctl.gate()
             && wait_until.is_none_or(|t| started >= t)
             && r.waiting.is_empty()
             && r.error.is_none()
             && !(kind.is_sync() && self.follow.arriving())
             && self.holding()
         {
-            self.ctl.gate = Gate::Open;
+            self.ctl.set_gate(Gate::Open);
         }
     }
 
@@ -327,6 +327,7 @@ impl Store {
     }
 }
 
+mod acquire;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod hooks;
 mod leases;
@@ -334,6 +335,7 @@ mod phased;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use acquire::in_id_order;
 pub(crate) use leases::{Gate, LeaseCtl};
 pub use phased::StoreAccess;
 pub(crate) use phased::{Direct, Phase};

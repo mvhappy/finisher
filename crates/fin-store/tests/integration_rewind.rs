@@ -35,6 +35,8 @@ fn poll_until_held(e: &Env, s: &mut Store, max: u64) {
         e.advance(2);
         waited += 2;
         e.poll(s);
+        // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
+        s.acquire_for_test(fin_store::MAIN);
     }
 }
 

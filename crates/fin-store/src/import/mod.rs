@@ -163,7 +163,7 @@ pub(crate) struct ImportState {
     pub(crate) kind: StorageKind,
     resolves: u64,
     /// What decided the last lease-file read: the segment hashes and the lease held then.
-    lease_seen: Option<(BTreeSet<String>, Option<u64>)>,
+    lease_seen: Option<read::LeaseSeen>,
     /// The highest epoch the lease files back, per branch ([`LeaseTops`]).
     lease_top: LeaseTops,
     /// The last pass left an `AppliedLineLost` fork: read the lease files on every pass.
@@ -295,7 +295,7 @@ impl Store {
             scanner,
             hydrate_from,
             genesis,
-            fence,
+            fences,
             io_gen,
             folder,
             claims,
@@ -336,15 +336,20 @@ impl Store {
         self.damage.get_mut().observe(&damaged, seen_at);
         // Held as the full check after the scan found, if the lease it checked is still the
         // one in force and has not been lost since (in memory; no folder I/O here).
-        let held = held.filter(|e| {
-            fence.is_current(&self.export.lease) && self.export.lease.quick_check() == Ok(*e)
-        });
+        let held: std::collections::BTreeMap<String, u64> = held
+            .into_iter()
+            .filter(|(b, e)| {
+                fences
+                    .iter()
+                    .any(|f| f.branch() == b && f.is_current(&self.export.leases))
+                    && self.export.leases.quick_check(b) == Ok(*e)
+            })
+            .collect();
         if held != lease_seen.1 {
             // Lost since the read: the lease files once more (small, rare).
-            lease_seen.1 = held;
+            lease_seen.1 = held.clone();
             lease_top = LeaseTops::read(&dot);
         }
-        let holds = held.is_some();
         self.import.lease_top = lease_top.clone();
         self.import.lease_seen = Some(lease_seen);
         let Store {
@@ -377,8 +382,7 @@ impl Store {
             &mut import.fail_rewind,
             heads,
             &mut by_branch,
-            held,
-            holds,
+            &held,
             &lease_top,
             kind,
         )?;

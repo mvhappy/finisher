@@ -92,6 +92,9 @@ fn crashed_before_the_manifest(e: &Env) -> Store {
     assert_eq!(packs(&e.dir).len(), 1);
     assert!(manifests(&e.dir).is_empty());
     let mut a = e.open("a");
+    // Leases are acquired on demand (U2 stage 3 Task 6): the holder takes `main` back as its
+    // next write would.
+    assert!(a.acquire_for_test(fin_store::MAIN));
     short_grace(&mut a);
     assert_eq!(a.read_only(), None);
     a
@@ -269,6 +272,8 @@ fn poll_until_held(e: &Env, s: &mut Store) {
         e.advance(2);
         waited += 2;
         e.poll(s);
+        // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
+        s.acquire_for_test(fin_store::MAIN);
     }
 }
 

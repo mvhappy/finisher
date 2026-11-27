@@ -26,6 +26,8 @@
 //!   row: a crash between the two leaves a stale pack row that an original's row outranks.
 //!   A pack whose replaced segments are not all present (a finished compaction, here or on
 //!   another machine) is never an orphan.
+//!   An orphan kept (a check not met, a delete that failed) is looked at again after
+//!   [`RETRY`], and parked once the leases a look needs are not held (`super::park`).
 //!
 //! A manifest whose packs have not all arrived a grace period after it was listed, while
 //! every segment it replaces is here, is abandoned (`super::state::PACKS_NEVER_ARRIVED`):
@@ -44,6 +46,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use super::manifest::{self, Manifest};
+use super::park::{self, Listing, Park, Waits};
 use super::planned::{Planned, Point};
 use super::state::{self, State};
 use super::view::{self, Scanned, View};
@@ -64,6 +67,17 @@ pub(crate) struct Orphan {
     epoch: u64,
     since: Instant,
     retry_at: Option<Instant>,
+    /// Its branch's listing as the last import read it (`super::park::orphan_listing`).
+    listing: u64,
+    /// Kept, it waits for its branch to change (`super::park`).
+    parked: Option<Park>,
+}
+
+impl Orphan {
+    /// Its listing as its park watches it.
+    fn watched(&self) -> Option<Listing> {
+        Some(Listing::of(self.listing))
+    }
 }
 
 /// Notes the orphan packs among the last import's segments, after the manifests are noted
@@ -80,6 +94,7 @@ pub(super) fn note_orphans(store: &mut Store, now: Instant) {
         .flat_map(|m| m.packs.iter().map(|p| (m.branch.as_str(), p.as_str())))
         .collect();
     let present: HashSet<&str> = store.import.segrefs().map(|s| s.hash()).collect();
+    let mut listings: HashMap<String, u64> = HashMap::new();
     let mut next = HashMap::new();
     for s in store.import.segrefs().filter(|s| s.header().pack) {
         let h = s.header();
@@ -92,6 +107,9 @@ pub(super) fn note_orphans(store: &mut Store, now: Instant) {
             continue;
         }
         let old = store.compact.orphans.get(s.hash());
+        let listing = *listings
+            .entry(h.branch.clone())
+            .or_insert_with(|| park::orphan_listing(store, &h.branch));
         next.insert(
             s.hash().to_string(),
             Orphan {
@@ -100,6 +118,8 @@ pub(super) fn note_orphans(store: &mut Store, now: Instant) {
                 epoch: h.epoch,
                 since: old.map_or(now, |o| o.since),
                 retry_at: old.and_then(|o| o.retry_at),
+                listing,
+                parked: old.and_then(|o| o.parked.clone()),
             },
         );
     }
@@ -115,6 +135,8 @@ pub(super) fn orphan_branches(store: &Store, now: Instant) -> Vec<String> {
         .values()
         .filter(|o| now.saturating_duration_since(o.since) >= grace)
         .filter(|o| o.retry_at.is_none_or(|t| now >= t))
+        .filter(|o| !park::parked(store, o.parked.as_ref(), &o.branch, o.watched(), now))
+        .filter(|o| super::phased::takeable(store, &o.branch))
         .map(|o| o.branch.clone())
         .collect();
     v.sort();
@@ -136,7 +158,8 @@ pub(super) fn expired(store: &Store, now: Instant) -> Vec<(ManifestName, Manifes
                 && s.abandoned_at.is_some_and(|t| {
                     now.saturating_duration_since(t) >= state::grace_of(store, Some(m))
                 })
-                && s.retry_at.is_none_or(|t| now >= t);
+                && s.retry_at.is_none_or(|t| now >= t)
+                && super::phased::takeable(store, &m.branch);
             due.then(|| (n.clone(), m.clone()))
         })
         .collect()
@@ -273,7 +296,7 @@ pub(super) fn orphans<A: StoreAccess>(
     }
     for d in &packs {
         planned.at(Point::CompactDelete);
-        if let Fence::Lost(why) = planned.check(d.epoch) {
+        if let Fence::Lost(why) = planned.check_in(branch, d.epoch) {
             return Ok(Some(Step::Stopped(why)));
         }
         let key = v.seg_dir.child(&d.name)?;
@@ -363,6 +386,37 @@ fn record_originals(store: &Store, branch: &str, d: &Doomed) -> Result<bool, Sto
     )?;
     txn.commit()?;
     Ok(ends > 0)
+}
+
+/// Parks the orphans of `branch` that a run looked at and kept at `now` (past their grace;
+/// `fresh`: nothing changed since the run started, `super::park::park`), against the listing
+/// the run started with. One still in its grace was not looked at: it stays unparked.
+pub(super) fn park_orphans(store: &mut Store, branch: &str, fresh: bool, now: Instant) {
+    let grace = state::grace_of(store, None);
+    let parks: Vec<(String, Option<Park>)> = store
+        .compact
+        .orphans
+        .iter()
+        .filter(|(_, o)| o.branch == branch && now.saturating_duration_since(o.since) >= grace)
+        .map(|(h, o)| {
+            (
+                h.clone(),
+                park::park(store, branch, o.watched(), Waits::Anything, fresh, now),
+            )
+        })
+        .collect();
+    for (h, p) in parks {
+        if let Some(o) = store.compact.orphans.get_mut(&h) {
+            o.parked = p;
+        }
+    }
+}
+
+/// Every orphan unparked (`fin project compact`).
+pub(super) fn unpark(store: &mut Store) {
+    for o in store.compact.orphans.values_mut() {
+        o.parked = None;
+    }
 }
 
 /// Holds off the orphans of `branch` until `at` at least.
@@ -512,3 +566,7 @@ pub(super) fn removed(
     }
     Ok(false)
 }
+
+#[cfg(test)]
+#[path = "park_tests.rs"]
+mod park_tests;
