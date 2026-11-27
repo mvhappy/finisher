@@ -7,67 +7,9 @@ import { readFileSync } from "node:fs";
 import type { CommittedTx } from "@finisher/core-types";
 import { isKnownCode } from "@finisher/contracts/errors";
 import { describe, expect, it, vi } from "vitest";
-import { PendingQueue, type PendingNotice } from "../src/session/pending.ts";
-import type { FinErrorLike, TxCommitParams } from "../src/session/rpc.ts";
-import { PreviewSession, type SessionEvent } from "../src/session/snapshot.ts";
-import { FakePendingSession, FakeRpc, fakePendingFactory, finErr, gen, record } from "./support/fake-rpc.ts";
-
-const snap = (project: string, rev: number, n = 0) => ({ project, rev, generation: gen(n) });
-
-/** A promise and its settlers. */
-function deferred<T>(): { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void } {
-  let resolve!: (v: T) => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
-  return { promise, resolve, reject };
-}
-
-/** Lets every queued microtask and the fakes' immediate sleeps run. */
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
-};
-
-function open(rpc: FakeRpc, o: { reportError?: (e: unknown) => void; sleep?: (ms: number) => Promise<void> } = {}) {
-  const f = fakePendingFactory();
-  const events: SessionEvent[] = [];
-  const session = PreviewSession.start({ rpc, projectId: "p1", branch: "main", fromSnapshot: f.fromSnapshot, sleep: async () => {} });
-  session.on((e) => events.push(e));
-  let n = 0;
-  const queue = PendingQueue.attach({
-    session,
-    rpc,
-    projectId: "p1",
-    branch: "main",
-    author: "me",
-    schemaVersion: 9,
-    newTxId: () => `t${++n}`,
-    sleep: o.sleep ?? (async () => {}),
-    ...(o.reportError === undefined ? {} : { reportError: o.reportError }),
-  });
-  const notices: PendingNotice[] = [];
-  queue.on((e) => notices.push(e));
-  const handle = (i = 0): FakePendingSession => f.sessions[i]!;
-  return { session, queue, f, events, notices, handle };
-}
-
-/** A tracked `settled`: what it settled with, once. */
-function watch(p: Promise<{ rev: number; bindings: Record<string, string> }>) {
-  const out: { value?: { rev: number; bindings: Record<string, string> }; error?: FinErrorLike; times: number } = { times: 0 };
-  p.then(
-    (v) => ((out.value = v), out.times++),
-    (e: FinErrorLike) => ((out.error = e), out.times++),
-  );
-  return out;
-}
-
-const ids = (calls: TxCommitParams[]) => calls.map((c) => (c.tx as { txId: string }).txId);
-
-async function started(rpc: FakeRpc) {
-  const o = open(rpc);
-  await o.session.ready;
-  await vi.waitFor(() => expect(rpc.streams).toHaveLength(1));
-  return o;
-}
+import type { FinErrorLike } from "../src/session/rpc.ts";
+import { dedupingCommit, FakeRpc, finErr, gen, record } from "./support/fake-rpc.ts";
+import { deferred, ids, open, settle, snap, started, watch } from "./support/pending-kit.ts";
 
 describe("PendingQueue", () => {
   it("one_in_flight", async () => {
@@ -289,14 +231,14 @@ describe("PendingQueue", () => {
   it("reply_lost_before_commit_resends_and_commits_once", async () => {
     const rpc = new FakeRpc();
     rpc.snapshots = [snap("A", 3)];
-    // The first call never reached the server; the second commits.
-    rpc.commit = (_p, n) => {
-      if (n === 1) throw new Error("socket closed before the request was written");
-      return record(4, "t1");
-    };
+    // The first call never reached the server: the resend is the one that commits.
+    const server = dedupingCommit(3, "before");
+    rpc.commit = server.commit;
     const { queue, session, handle } = await started(rpc);
     const s = watch(queue.propose([{ op: "item.trim" }]).settled);
     await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(2));
+    expect(rpc.commitCalls[1]).toEqual(rpc.commitCalls[0]);
+    expect(server.committed).toEqual([record(4, "t1")]);
     rpc.streams[0]!.pushRecord(record(4, "t1"));
     await vi.waitFor(() => expect(s.times).toBe(1));
     await settle();
@@ -308,15 +250,15 @@ describe("PendingQueue", () => {
   it("reply_lost_after_commit_resend_answers_same_record", async () => {
     const rpc = new FakeRpc();
     rpc.snapshots = [snap("A", 3)];
-    // The first call committed but its reply was lost; the resend answers the same record.
-    rpc.commit = (_p, n) => {
-      if (n === 1) throw new Error("socket closed after the request was written");
-      return { ...record(4, "t1"), deduped: true } as unknown as CommittedTx;
-    };
+    // The first call committed but its reply was lost: the resend is deduped to that commit.
+    const server = dedupingCommit(3, "after");
+    rpc.commit = server.commit;
     const { queue, session } = await started(rpc);
     const s = watch(queue.propose([{ op: "item.trim" }]).settled);
     await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(2));
     expect(rpc.commitCalls[1]).toEqual(rpc.commitCalls[0]);
+    // Committed once, by the first call; the resend did not commit it again.
+    expect(server.committed).toEqual([record(4, "t1")]);
     rpc.streams[0]!.pushRecord(record(4, "t1"));
     await vi.waitFor(() => expect(s).toMatchObject({ value: { rev: 4 }, times: 1 }));
     await session.close();
@@ -340,7 +282,7 @@ describe("PendingQueue", () => {
     await session.close();
   });
 
-  it("same_generation_ripple_is_mapped_not_retargeted", async () => {
+  it("lost_socket_keeps_queued_on_the_handle_to_rebase", async () => {
     const rpc = new FakeRpc();
     rpc.snapshots = [snap("A", 3)];
     rpc.commit = () => new Promise<never>(() => {});
@@ -350,7 +292,8 @@ describe("PendingQueue", () => {
     await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(1));
     rpc.streams[0]!.fail(new Error("socket closed"));
     await vi.waitFor(() => expect(rpc.streams).toHaveLength(2));
-    // Another writer's ripple arrives on the reopened stream: the core maps the queued edit.
+    // Another writer's record arrives on the reopened stream: the queued edit stays on the same
+    // handle, for the core to rebase (the mapping itself: fin-wasm's `pending_rebase.rs`).
     rpc.streams[1]!.push(4);
     await vi.waitFor(() => expect(notices).toContainEqual({ type: "rebased", txId: "t2" }));
     expect(handle().proposed).toHaveLength(2);
@@ -413,8 +356,10 @@ describe("PendingQueue", () => {
       const { queue, session } = await started(rpc);
       const s = watch(queue.propose([{ op: "item.trim" }]).settled);
       await vi.waitFor(() => expect(rpc.commitCalls.length === 2 || s.times === 1).toBe(true));
+      // Read before the close, which rejects whatever is still unsettled.
+      const out = s.times === 1 ? "refused" : "resent";
       await session.close();
-      return s.times === 1 ? "refused" : "resent";
+      return out;
     };
     const withClass = (code: string, cls: string): FinErrorLike => ({ ...finErr(code), class: cls });
     for (const e of [new Error("socket closed"), finErr("SERVER_TIMEOUT"), finErr("ENGINE_CLOSED"), finErr("ENGINE_BUSY"), withClass("A_NEWER_SERVERS_CODE", "unavailable")]) {

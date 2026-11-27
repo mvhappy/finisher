@@ -29,11 +29,15 @@
  * replaces another, and while it holds anything a lost stream (a transport error, a stream that
  * ended, `ENGINE_CLOSED`, `SERVER_TIMEOUT`, a lag) does **not** re-snapshot: the session subscribes
  * again from the handle's own rev and generation and keeps the handle, so the records in between
- * arrive and the core rebases the queue over them (a resubscribe emits no `snapshot` event). Only a
+ * arrive and the core rebases the queue over them (a resubscribe emits no `snapshot` event). It
+ * asks before each read, not only when the stream ends: an edit made while a snapshot is being
+ * read (offline, say, while `snapshot.get` backs off) holds the handle too, and a snapshot that
+ * arrives while the handle holds anything is set aside. Only a
  * refusal of that (`HISTORY_REWOUND`, `REV_UNAVAILABLE` or `BASE_REV_AHEAD`, `REV_GAP`,
  * `REPLAY_FAILED`) takes a new snapshot. A stream ended by `REV_UNAVAILABLE` (its start can no
  * longer be served) re-snapshots whether or not anything is pending. `changed()` reports a drawn
  * state that changed without a record (an edit proposed, a drag moved) as a `speculative` event.
+ * `close()` tells the queue first (`closed`), so its edits settle and its timers stop.
  *
  * Listeners never affect the sync loop: one that throws is reported (`reportError`) and the
  * others still hear the event. `close()` settles `ready` (rejecting it with
@@ -46,7 +50,7 @@
  */
 import type { CommittedTx } from "@finisher/core-types";
 import { ERROR_CLASS } from "../generated/error-class.ts";
-import { finError, isFinError, type FinErrorLike, type OpsSubscribeParams, type PreviewRpc } from "./rpc.ts";
+import { finError, isFinError, type FinErrorLike, type OpsSubscribeParams, type PreviewRpc, type SnapshotGetResult } from "./rpc.ts";
 
 /** What the session needs of `fin-wasm`'s `Session` (which satisfies it). */
 export interface SessionHandle {
@@ -89,6 +93,8 @@ export interface SessionHooks<S extends SessionHandle = SessionHandle> {
   opened(handle: S): void;
   /** Whether a lost stream keeps the handle (something is pending). */
   holds(): boolean;
+  /** The session is closing: the queue settles what it holds and stops (`PendingQueue.close`). */
+  closed(): void;
 }
 
 export interface PreviewSessionOptions<S extends SessionHandle = SessionHandle> {
@@ -114,7 +120,8 @@ const RETRYABLE = new Set(["SERVER_TIMEOUT", "ENGINE_CLOSED", "HISTORY_REWOUND",
 /** Endings after which a handle that holds pending edits subscribes again from its own rev. */
 const HOLDABLE = new Set<ResyncReason>(["reconnect", "lagged"]);
 
-const sleepFor = (ms: number, signal: AbortSignal): Promise<void> =>
+/** Resolves after `ms`, or at once when `signal` aborts (its timer cleared). */
+export const sleepFor = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
     const onAbort = (): void => (clearTimeout(t), resolve());
     const t = setTimeout(() => (signal.removeEventListener("abort", onAbort), resolve()), ms);
@@ -122,6 +129,21 @@ const sleepFor = (ms: number, signal: AbortSignal): Promise<void> =>
   });
 
 const ABORTED = Symbol("aborted");
+
+/** A read that failed, with its error. */
+class Failed {
+  readonly error: unknown;
+  constructor(error: unknown) {
+    this.error = error;
+  }
+}
+
+/** A snapshot read into a new handle, not yet current. */
+interface Read<S> {
+  readonly handle: S;
+  readonly generation: OpsSubscribeParams["generation"];
+  readonly rev: number;
+}
 
 /** `p`, or `ABORTED` as soon as `signal` aborts (`p` is then left to settle unobserved). */
 function orAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T | typeof ABORTED> {
@@ -224,6 +246,7 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
   async close(): Promise<void> {
     if (this.#closed) return this.#done;
     this.#closed = true;
+    this.#hook((k) => k.closed());
     this.#abort.abort();
     // A no-op once the first snapshot landed.
     this.#failReady(finError("PREVIEW_SESSION_CLOSED", "the preview session was closed before its first snapshot", {}));
@@ -259,6 +282,26 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
     return out;
   }
 
+  /** One `snapshot.get`, or the error it failed with. */
+  async #read(signal: AbortSignal): Promise<SnapshotGetResult | Failed | typeof ABORTED> {
+    try {
+      return await orAbort(this.#o.rpc.snapshotGet({ projectId: this.#o.projectId, branch: this.#o.branch }), signal);
+    } catch (error) {
+      return new Failed(error);
+    }
+  }
+
+  /** A snapshot read into a new handle, not yet current. */
+  #handleOf(snap: SnapshotGetResult): Read<S> | Failed {
+    try {
+      if (snap.generation === undefined) throw finError("INVALID_FORMAT", "snapshot.get gave no generation; ops.subscribe needs one (protocol 2)", {}, "use a server that speaks protocol 2");
+      const { generation, rev } = snap;
+      return { handle: this.#o.fromSnapshot(JSON.stringify(snap.project), rev, JSON.stringify(generation)), generation, rev };
+    } catch (error) {
+      return new Failed(error);
+    }
+  }
+
   async #run(ready: () => void, failed: (e: unknown) => void): Promise<void> {
     const { signal } = this.#abort;
     const sleep = this.#o.sleep ?? sleepFor;
@@ -269,8 +312,12 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
     /** Streams in a row that ended within `HEALTHY_STREAM_MS`: back off from the second. */
     let short = 0;
     let first = true;
-    /** The handle a lost stream left in place, with its generation: subscribed again as it is. */
-    let kept: { handle: S; generation: OpsSubscribeParams["generation"] } | null = null;
+    /**
+     * The handle whose stream was lost (a reconnect or a lag), with its generation: subscribed again
+     * as it is when it holds pending edits at the time of the next read.
+     */
+    let lost: { handle: S; generation: OpsSubscribeParams["generation"] } | null = null;
+    const keeps = (): boolean => lost !== null && lost.handle === this.#handle && this.#holds();
     /** The code of the error that ended the last stream, for the next handle's hooks. */
     let cause: string | undefined;
     const backoff = async (): Promise<void> => {
@@ -284,27 +331,35 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
     while (!this.#closed) {
       await backoff();
       if (this.#closed) break;
+      let next: Read<S> | null = null;
+      if (!keeps()) {
+        const got = await this.#read(signal);
+        if (got === ABORTED || this.#closed) break;
+        if (!keeps()) {
+          const r = got instanceof Failed ? got : this.#handleOf(got);
+          if (r instanceof Failed) {
+            if (!retryable(r.error)) return stop(r.error);
+            failures++;
+            continue;
+          }
+          next = r;
+        } else if (got instanceof Failed) {
+          // Edits made while the read was out hold the handle: subscribe again once reachable.
+          failures++;
+          continue;
+        } // else the snapshot is set aside (and makes no handle): the kept one subscribes again
+
+      }
       let handle: S;
       let generation: OpsSubscribeParams["generation"];
       let rev: number;
-      const resubscribe = kept !== null && kept.handle === this.#handle;
-      if (kept !== null && resubscribe) {
-        ({ handle, generation } = kept);
+      const resubscribe = next === null;
+      if (next === null) {
+        // `keeps()` held, so `lost` is the current handle.
+        ({ handle, generation } = lost!);
         rev = handle.rev;
       } else {
-        try {
-          const snap = await orAbort(this.#o.rpc.snapshotGet({ projectId: this.#o.projectId, branch: this.#o.branch }), signal);
-          if (snap === ABORTED || this.#closed) break;
-          if (snap.generation === undefined) throw finError("INVALID_FORMAT", "snapshot.get gave no generation; ops.subscribe needs one (protocol 2)", {}, "use a server that speaks protocol 2");
-          generation = snap.generation;
-          rev = snap.rev;
-          handle = this.#o.fromSnapshot(JSON.stringify(snap.project), rev, JSON.stringify(generation));
-        } catch (e) {
-          if (this.#closed) break;
-          if (!retryable(e)) return stop(e);
-          failures++;
-          continue;
-        }
+        ({ handle, generation, rev } = next);
         const old = this.#handle;
         this.#handle = handle; // the old one is not freed: a render in flight may still hold it
         this.epoch++;
@@ -314,9 +369,9 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
         this.#emit({ type: "snapshot", epoch: this.epoch, rev, reason });
         if (first) ready();
         first = false;
-        failures = 0;
       }
-      kept = null;
+      failures = 0;
+      lost = null;
       const epoch = this.epoch;
       const opened = now();
       // One abort per stream, so the old one stops the moment the history is replaced.
@@ -345,7 +400,7 @@ export class PreviewSession<S extends SessionHandle = SessionHandle> {
         signal.removeEventListener("abort", stopStream);
       }
       short = now() - opened < HEALTHY_STREAM_MS ? short + 1 : 0;
-      if (HOLDABLE.has(reason) && this.#holds()) kept = { handle, generation };
+      if (HOLDABLE.has(reason)) lost = { handle, generation };
     }
   }
 }

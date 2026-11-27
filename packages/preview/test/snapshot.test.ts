@@ -256,7 +256,7 @@ describe("PreviewSession fixes", () => {
     rpc.snapshots = [snap("A", 3), snap("B", 2)];
     const { session, events } = open(rpc);
     let holds = true;
-    session.attach({ applied: () => {}, replaced: () => {}, opened: () => {}, holds: () => holds });
+    session.attach({ applied: () => {}, replaced: () => {}, opened: () => {}, holds: () => holds, closed: () => {} });
     await vi.waitFor(() => expect(rpc.streams).toHaveLength(1));
     // Something is pending: the lost stream keeps the handle and subscribes again from rev 3.
     rpc.streams[0]?.end();

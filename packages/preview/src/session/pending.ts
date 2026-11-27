@@ -39,6 +39,12 @@
  *   final `SERVER_TOO_OLD`), the queued txs drop with that error; the sent one waits for its own.
  * - **Drags** (Task 6): `setTransient` and `clearTransient` pass to the core (drawn, never sent,
  *   in neither hash) and are set again on a new handle.
+ * - **Close.** `close()`, or the session's own close, rejects every unsettled `settled` with
+ *   `PREVIEW_SESSION_CLOSED`, withdraws the queued txs and the drags from the core (redrawn: the
+ *   sent one stays, as the server may still commit it), and stops every send and backoff; a
+ *   `propose` or `setTransient` after it throws `PREVIEW_SESSION_CLOSED`.
+ * - **A failed freeze.** A `markSent` that throws something other than a `FinError` (a wasm trap)
+ *   drops the head with `INTERNAL` (the trap reported) and the queue goes on.
  *
  * Listeners never affect the queue: one that throws is reported (`reportError`). Every reader of
  * the core's events and rows skips a `type` or `state` it does not know (arch D39).
@@ -46,7 +52,7 @@
 import type { CommittedTx, Generation, PendingEvent, PendingProposed, PendingRow, PendingSendForm } from "@finisher/core-types";
 import { ERROR_CLASS } from "../generated/error-class.ts";
 import { finError, isFinError, type ClientRpc, type FinErrorLike, type TxCommitParams } from "./rpc.ts";
-import { BACKOFF_FIRST_MS, BACKOFF_MAX_MS, type PreviewSession, type SessionHandle } from "./snapshot.ts";
+import { BACKOFF_FIRST_MS, BACKOFF_MAX_MS, type PreviewSession, type SessionHandle, sleepFor } from "./snapshot.ts";
 import type { WritableHandle } from "./write.ts";
 
 /** What the queue needs of `fin-wasm`'s `Session` (which satisfies it). */
@@ -102,8 +108,8 @@ export interface PendingQueueOptions<S extends PendingHandle> {
   readonly schemaVersion: number;
   /** Default `crypto.randomUUID`. */
   readonly newTxId?: () => string;
-  /** For tests: resolves after `ms`. */
-  readonly sleep?: (ms: number) => Promise<void>;
+  /** For tests: resolves after `ms`, or once `signal` aborts (the queue's close). */
+  readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly reportError?: (e: unknown) => void;
 }
 
@@ -174,6 +180,8 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
   readonly #listeners = new Set<(n: PendingNotice) => void>();
   readonly #transients = new Map<string, string>();
   readonly #detach: () => void;
+  /** Aborts every backoff at close. */
+  readonly #abort = new AbortController();
   /** The txId whose `tx.commit` is out. */
   #inflight: string | null = null;
   /** The sent tx of a replaced handle, until it settles. */
@@ -187,6 +195,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
       replaced: (h, old, cause) => this.#replaced(h, old, cause),
       opened: () => this.#reopened(),
       holds: () => this.#entries.size > 0,
+      closed: () => this.close(),
     });
   }
 
@@ -196,6 +205,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
 
   /** Draws `ops` as a new tx and queues it; throws the core's refusal, queueing nothing. */
   propose(ops: readonly unknown[]): Proposal {
+    this.#open();
     const handle = this.#o.session.current();
     const txId = (this.#o.newTxId ?? (() => crypto.randomUUID()))();
     const { author, branch, schemaVersion } = this.#o;
@@ -214,6 +224,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
 
   /** Removes a queued tx the user undid before it was sent (its `settled` rejects `withdrawn`). */
   withdraw(txId: string): void {
+    if (this.#closed) return;
     const handle = this.#o.session.current();
     handle.withdraw(txId);
     this.#settle(txId, (e) => e.reject(dropped("withdrawn", txId)));
@@ -224,6 +235,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
 
   /** Sets the drag overlay `key` (`"self"` for the local drag) to `ops`: drawn, never sent. */
   setTransient(key: string, ops: readonly unknown[]): void {
+    this.#open();
     const json = JSON.stringify(ops);
     this.#o.session.current().setTransient(key, json);
     this.#transients.set(key, json);
@@ -231,6 +243,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
   }
 
   clearTransient(key: string): void {
+    if (this.#closed) return;
     this.#o.session.current().clearTransient(key);
     this.#transients.delete(key);
     this.#o.session.changed();
@@ -253,15 +266,45 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     return () => void this.#listeners.delete(listener);
   }
 
-  /** Detaches; every unsettled `settled` rejects `PREVIEW_SESSION_CLOSED`. */
+  /**
+   * Detaches and stops: every unsettled `settled` rejects `PREVIEW_SESSION_CLOSED`, the queued
+   * txs and the drags leave the core (the sent one stays: the server may still commit it), and
+   * no send or backoff goes on.
+   */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
     this.#detach();
+    this.#abort.abort();
+    let handle: S | undefined;
+    try {
+      handle = this.#o.session.current();
+    } catch {
+      // closed before its first snapshot: nothing is drawn
+    }
+    if (handle !== undefined) {
+      for (const r of JSON.parse(handle.pending()) as PendingRow[]) {
+        if (r.state !== "queued" || !this.#entries.has(r.txId)) continue;
+        try {
+          handle.withdraw(r.txId);
+        } catch {
+          // dropped meanwhile as a dependant
+        }
+      }
+      for (const key of this.#transients.keys()) handle.clearTransient(key);
+      handle.takeEvents(); // the withdrawals': the entries settle below
+    }
+    this.#transients.clear();
     const closed = finError("PREVIEW_SESSION_CLOSED", "the pending queue was closed", {});
     for (const e of this.#entries.values()) if (!e.done) ((e.done = true), e.reject(closed));
     this.#entries.clear();
     this.#carried = null;
+    this.#o.session.changed();
+  }
+
+  /** Throws `PREVIEW_SESSION_CLOSED` once closed. */
+  #open(): void {
+    if (this.#closed) throw finError("PREVIEW_SESSION_CLOSED", "the pending queue is closed", {}, "attach a new PendingQueue to an open session");
   }
 
   #emit(n: PendingNotice): void {
@@ -306,8 +349,12 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     }
   }
 
-  /** Drops every queued tx of `handle` with `error`, front to back (the core drops what named them). */
+  /**
+   * Drops every queued tx of `handle` with `error`, front to back (the core drops what named
+   * them), then redraws: the player must not keep drawing edits whose notices say they reverted.
+   */
   #dropQueued(handle: S, error: FinErrorLike): void {
+    let any = false;
     for (const r of JSON.parse(handle.pending()) as PendingRow[]) {
       if (r.state !== "queued" || !this.#entries.has(r.txId)) continue;
       try {
@@ -315,9 +362,11 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
       } catch {
         // dropped meanwhile as a dependant: its own event says so
       }
+      any = true;
       this.#dropped(r.txId, error);
       this.#drain(handle);
     }
+    if (any) this.#o.session.changed();
   }
 
   #applied(handle: S, rec: CommittedTx): void {
@@ -386,8 +435,18 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     try {
       entry.form = handle.markSent(head.txId);
     } catch (e) {
-      if (isFinError(e)) this.#dropQueued(handle, e);
-      return;
+      if (isFinError(e)) return this.#dropQueued(handle, e);
+      // Not the core's refusal (a wasm trap): the head cannot be frozen, so it goes and the rest go on.
+      (this.#o.reportError ?? defaultReport)(e);
+      try {
+        handle.withdraw(head.txId);
+      } catch {
+        // already gone from the core
+      }
+      this.#dropped(head.txId, finError("INTERNAL", `the pending edit ${head.txId} could not be prepared for sending`, { txId: head.txId, cause: String(e) }));
+      this.#drain(handle);
+      this.#o.session.changed();
+      return this.#pump();
     }
     this.#send(entry);
   }
@@ -444,23 +503,23 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
       this.#dropped(entry.txId, error);
       return;
     }
-    let final: unknown;
-    try {
-      handle.reject(entry.txId, errorJson(error));
-    } catch (f) {
-      final = f;
-    }
+    handle.reject(entry.txId, errorJson(error));
     this.#drain(handle);
-    // A refusal `reject` turned final (`SERVER_TOO_OLD`): the tx goes with its own error, the rest with that one.
     this.#dropped(entry.txId, error);
-    if (isFinError(final)) this.#dropQueued(handle, final);
     this.#o.session.changed();
+    // A final refusal (`SERVER_TOO_OLD`): `reject` returned, and the copy may no longer write, so the
+    // queued txs go now with that error (redrawn), not when the next `markSent` refuses.
+    try {
+      handle.writable();
+    } catch (e) {
+      if (isFinError(e)) this.#dropQueued(handle, e);
+    }
   }
 
   async #retryLater(entry: Entry): Promise<void> {
     const ms = Math.min(BACKOFF_FIRST_MS * 2 ** (entry.attempts - 1), BACKOFF_MAX_MS);
     const sends = entry.sends;
-    await (this.#o.sleep ?? ((t: number) => new Promise<void>((r) => setTimeout(r, t))))(ms);
+    await (this.#o.sleep ?? sleepFor)(ms, this.#abort.signal);
     if (entry.sends === sends && entry.lost && !entry.done && !this.#closed && this.#inflight === null) this.#send(entry);
   }
 }

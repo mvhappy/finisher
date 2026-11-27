@@ -66,8 +66,11 @@ export class FakeRpc implements PreviewRpc {
   readonly snapshotCalls: SnapshotGetParams[] = [];
   readonly streams: FakeStream[] = [];
   readonly urlCalls: MediaUrlParams[] = [];
-  /** Answers of `snapshotGet`, consumed in order (the last one repeats); an `Error`-like is thrown, `"hang"` never settles. */
-  snapshots: Array<SnapshotGetResult | FinErrorLike | Error | "hang"> = [];
+  /**
+   * Answers of `snapshotGet`, consumed in order (the last one repeats); an `Error`-like is thrown,
+   * `"hang"` never settles, a function is called for the answer (a gate a test opens).
+   */
+  snapshots: Array<SnapshotGetResult | FinErrorLike | Error | "hang" | (() => Promise<SnapshotGetResult>)> = [];
   mintUrl: (p: MediaUrlParams, n: number) => MediaUrlResult | Promise<MediaUrlResult> = () => {
     throw new Error("no mintUrl");
   };
@@ -86,6 +89,7 @@ export class FakeRpc implements PreviewRpc {
     const answer = this.snapshots[i];
     if (answer === undefined) throw new Error("no snapshot scripted");
     if (answer === "hang") return new Promise<never>(() => {});
+    if (typeof answer === "function") return answer();
     if (answer instanceof Error || "code" in answer) throw answer;
     return answer;
   }
@@ -175,6 +179,8 @@ export class FakePendingSession extends FakeSession {
   /** A tx dropped with `error` at the next foreign record. */
   dropOn = new Map<string, FinErrorLike>();
   unpredictOn = new Set<string>();
+  /** Thrown once by the next `markSent` (a wasm trap, say: not a `FinError`). */
+  markSentThrows: unknown;
   /** Extra events the next `takeEvents` reports (an unknown type, say). */
   extra: unknown[] = [];
 
@@ -187,8 +193,13 @@ export class FakePendingSession extends FakeSession {
   sendFloor(): number | undefined {
     return undefined;
   }
+  /** As the core's: a final refusal (`SERVER_TOO_OLD`) makes the copy read-only and is thrown. */
   serverRefused(errorJson: string): void {
     this.refused.push(errorJson);
+    const e = JSON.parse(errorJson) as { code: string; details?: Record<string, unknown> };
+    if (e.code !== "SERVER_TOO_OLD") return;
+    this.notWritable = finErr("SERVER_TOO_OLD", e.details ?? {});
+    throw this.notWritable;
   }
   propose(json: string): string {
     this.writable();
@@ -210,6 +221,11 @@ export class FakePendingSession extends FakeSession {
   }
   markSent(txId: string): string {
     this.writable();
+    const trap = this.markSentThrows;
+    if (trap !== undefined) {
+      this.markSentThrows = undefined;
+      throw trap;
+    }
     const e = this.entries[0];
     if (e === undefined || e.txId !== txId || e.state !== "queued") throw finErr("INVALID_REQUEST", { txId });
     e.state = "sent";
@@ -219,9 +235,11 @@ export class FakePendingSession extends FakeSession {
     const i = this.#at(txId);
     if (i < 0) throw finErr("NOT_FOUND", { txId });
     this.entries.splice(i, 1);
-    const error = JSON.parse(errorJson) as unknown;
+    const error = JSON.parse(errorJson) as FinErrorLike;
     this.rejected.push({ txId, error });
     this.#events.push({ type: "dropped", txId, error });
+    // As the core's `reject`: a final refusal returns, and from then on the copy may not write.
+    if (error.code === "SERVER_TOO_OLD") this.notWritable = error;
   }
   override apply(json: string): number {
     const rev = super.apply(json);
@@ -270,4 +288,25 @@ export function fakePendingFactory(): { sessions: FakePendingSession[]; fromSnap
       return s;
     },
   };
+}
+
+/**
+ * A `tx.commit` that dedupes by txId as the store does (`commit.rs`: a committed txId answers that
+ * commit), losing the first call's reply `before` or `after` it committed.
+ */
+export function dedupingCommit(head: number, lose: "before" | "after"): { commit: (p: TxCommitParams, n: number) => CommittedTx; committed: CommittedTx[] } {
+  const byId = new Map<string, CommittedTx>();
+  const committed: CommittedTx[] = [];
+  const commit = (p: TxCommitParams, n: number): CommittedTx => {
+    const txId = (p.tx as { txId: string }).txId;
+    let rec = byId.get(txId);
+    if (rec === undefined && !(lose === "before" && n === 1)) {
+      rec = record(++head, txId);
+      byId.set(txId, rec);
+      committed.push(rec);
+    }
+    if (n === 1) throw new Error(`socket closed ${lose} the commit`);
+    return rec!;
+  };
+  return { commit, committed };
 }
