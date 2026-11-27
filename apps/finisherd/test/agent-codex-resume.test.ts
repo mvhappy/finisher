@@ -196,6 +196,7 @@ describe("rollback (Decision 18)", () => {
     const first = await rollback(r, s.id, 1);
     expect(first.conversation).toBe("kept");
     expect(nodes(s.id).at(-1)).toMatchObject({ kind: "notice", payload: { rollback: { toRun: 1, conversation: "kept", reason: "PROVIDER_UNAVAILABLE" } } });
+    expect(nodes(s.id).at(-1)!.payload).toMatchObject({ rollback: { message: expect.stringContaining("Codex did not roll its thread back") } });
     // The runtime marked the runs; the map did not.
     expect(store().rollbacks.runs(s.id).size).toBe(2);
     expect(turnsByRun(s.id).map((t) => t.reverted)).toEqual([false, false, false]);
@@ -355,10 +356,12 @@ describe("crash and resume", () => {
     const thread = threadOf(s.id);
     await until(() => (sessions(r.fake.observed)[0]?.exit !== undefined ? true : undefined));
     rmSync(join(ctx.tmp, "home", ".codex", "sessions", `rollout-${thread}.json`));
-    ok(await r.local.call("agent.session.prompt", { sessionId: s.id, text: "two" }));
-    await until(() => (errors(nodes(s.id)).length > 0 ? true : undefined));
-    expect(errors(nodes(s.id))).toEqual([expect.objectContaining({ code: "PROVIDER_EXITED", details: expect.objectContaining({ reason: "transcriptLost" }) })]);
-    expect(errors(nodes(s.id))[0]!.details.signal).toBeUndefined();
+    // The prompt's lazy resume is refused as a lost transcript (its fix: a new session), not as an exit.
+    const e = await r.local.call("agent.session.prompt", { sessionId: s.id, text: "two" });
+    expect(e.ok ? undefined : e.error).toMatchObject({ code: "PROVIDER_EXITED", details: { harness: "codex", reason: "transcriptLost", threadId: thread }, fix: "end this session and start a new one" });
+    expect((e.ok ? {} : (e.error.details as Record<string, unknown>)).signal).toBeUndefined();
+    expect(sessions(r.fake.observed)).toHaveLength(2);
+    expect(sessions(r.fake.observed).flatMap((p) => sent(p, "turn/start"))).toHaveLength(1);
   });
 });
 

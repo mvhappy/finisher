@@ -247,11 +247,10 @@ describe("through the runtime", () => {
     apiKey();
     writeFileSync(join(ctx.tmp, "home", ".codex", "config.toml"), 'service_tier = "flex"\n');
     invalidateCodexDetection();
-    const s = await begin(r);
-    const done = await settle(r, s.id);
-    expect(done.status).not.toBe("idle");
-    expect(errors(nodes(s.id))).toEqual([expect.objectContaining({ code: "PRICING_UNKNOWN", details: expect.objectContaining({ reason: "serviceTier", tier: "flex" }) })]);
-    expect(usages(s.id)).toEqual([]);
+    // The start opens the first process: its check refuses it, so no session and no turn.
+    const e = await r.local.call("agent.session.start", { projectId: r.projectId, harness: "codex", model: MODEL, prompt: "go" });
+    expect(e.ok ? undefined : e.error).toMatchObject({ code: "PRICING_UNKNOWN", details: { provider: "openai", model: MODEL, reason: "serviceTier", tier: "flex" } });
+    expect(sessions(r.fake.observed).flatMap((p) => sent(p, "turn/start"))).toEqual([]);
   });
 
   withFake("guardian_usage_charged_if_reported (R4): only what the parent thread's updates report", async () => {

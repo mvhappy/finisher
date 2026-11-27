@@ -13,8 +13,8 @@
 //   `reverted` only once `thread/revert` answered success; a failed revert marks nothing, so a
 //   later rollback to the same or an earlier run reverts those turns then.
 // - Nothing unreverted after `toRun`: no call. A failure is the rollback's answer (7B keeps the
-//   conversation: `conversation: kept`); `threadRollbackFailed` reads `PROVIDER_UNAVAILABLE
-//   {reason: rollbackFailed}`.
+//   conversation: `conversation: kept`); Codex refusing it (`threadRollbackFailed`) reads
+//   `PROVIDER_UNAVAILABLE {reason: rollbackFailed, cause}`.
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../../errors.ts";
@@ -34,9 +34,13 @@ export function revertTarget(turns: readonly ProviderTurn[], toRun: number): str
   return later[0]?.turnId ?? null;
 }
 
-const rollbackFailed = (e: FinError): boolean => {
-  const data = (e.details as { rpcError?: { data?: { codexErrorInfo?: unknown } } } | null)?.rpcError?.data;
-  return data?.codexErrorInfo === "threadRollbackFailed";
+/**
+ * Codex refused the revert (an error response: `threadRollbackFailed`, a turn it does not know).
+ * The client keeps an error's code and message only (`rpc.ts`), so every refusal reads the same.
+ */
+const refused = (e: FinError): string | null => {
+  const d = e.details as { reason?: unknown; rpcError?: { message?: unknown } } | null;
+  return e.code === "PROVIDER_PROTOCOL" && d?.reason === "rpcError" ? String(d.rpcError?.message ?? "").slice(0, 200) : null;
 };
 
 /** Reverts `threadId` for a rollback to `toRun`, then marks the reverted turns (module docs). */
@@ -45,7 +49,10 @@ export function revertThread(o: { readonly rpc: Pick<CodexRpc, "request">; reado
     const before = revertTarget(o.turns.list(o.sessionId), o.toRun);
     if (before === null) return Effect.void;
     return o.rpc.request("thread/revert", { threadId: o.threadId, beforeTurnId: before }).pipe(
-      Effect.mapError((e): FinError => (rollbackFailed(e) ? finError("PROVIDER_UNAVAILABLE", "Codex did not roll its thread back", { harness: "codex", reason: "rollbackFailed" }, "roll back again") : e)),
+      Effect.mapError((e): FinError => {
+        const why = refused(e);
+        return why === null ? e : finError("PROVIDER_UNAVAILABLE", "Codex did not roll its thread back", { harness: "codex", reason: "rollbackFailed", cause: why }, "roll back again");
+      }),
       Effect.andThen(Effect.sync(() => void o.turns.reverted(o.sessionId, before))),
     );
   });
