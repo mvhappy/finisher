@@ -99,6 +99,9 @@ const VAD_STATE: usize = 2 * 128;
 pub struct Vad {
     model: ModelPath,
     session: Session,
+    /// The recurrent state and the last 64 samples, carried between windows and calls.
+    state: Vec<f32>,
+    context: Vec<f32>,
 }
 
 impl Vad {
@@ -108,21 +111,32 @@ impl Vad {
         Ok(Vad {
             session: m.session(model, Vad::FILE)?,
             model: model.clone(),
+            state: vec![0f32; VAD_STATE],
+            context: vec![0f32; VAD_CONTEXT],
         })
     }
 
     /// One probability per window of `samples` (16 kHz mono), from a fresh state.
     pub fn probs(&mut self, samples: &[f32]) -> Result<Vec<f32>, PluginError> {
+        self.stream(samples, true)
+    }
+
+    /// [`Vad::probs`] of one piece of a longer input: the state and context carry over from
+    /// the previous call unless `first`. Every piece but the last must hold whole windows (the
+    /// last window of a call is zero-padded).
+    pub fn stream(&mut self, samples: &[f32], first: bool) -> Result<Vec<f32>, PluginError> {
         let fail = |e: String| run_failed("vad", &self.model, e);
-        let mut state = vec![0f32; VAD_STATE];
-        let mut context = vec![0f32; VAD_CONTEXT];
+        if first {
+            self.state = vec![0f32; VAD_STATE];
+            self.context = vec![0f32; VAD_CONTEXT];
+        }
         let mut out = Vec::with_capacity(samples.len().div_ceil(VAD_WINDOW));
         for w in samples.chunks(VAD_WINDOW) {
             let mut input = Vec::with_capacity(VAD_CONTEXT + VAD_WINDOW);
-            input.extend_from_slice(&context);
+            input.extend_from_slice(&self.context);
             input.extend_from_slice(w);
             input.resize(VAD_CONTEXT + VAD_WINDOW, 0.0);
-            context.copy_from_slice(&input[VAD_WINDOW..]);
+            self.context.copy_from_slice(&input[VAD_WINDOW..]);
             let inputs = vec![
                 (
                     "input",
@@ -130,7 +144,7 @@ impl Vad {
                 ),
                 (
                     "state",
-                    tensor(vec![2, 1, 128], state.clone()).map_err(fail)?,
+                    tensor(vec![2, 1, 128], self.state.clone()).map_err(fail)?,
                 ),
                 ("sr", tensor(vec![], vec![16_000i64]).map_err(fail)?),
             ];
@@ -146,7 +160,7 @@ impl Vad {
                 )));
             }
             out.push(p[0]);
-            state = s;
+            self.state = s;
         }
         Ok(out)
     }
