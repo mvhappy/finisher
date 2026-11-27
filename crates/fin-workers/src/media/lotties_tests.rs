@@ -1,5 +1,9 @@
 //! `lotties.rs`: the frame cache's slot key and the per-frame budget.
 
+use std::collections::BTreeMap;
+
+use fin_graphics::lottie::budget;
+
 use super::*;
 
 /// Only the bound and text slots' values key a frame (`slot_key`): an unused slot's value
