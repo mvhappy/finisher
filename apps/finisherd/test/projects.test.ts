@@ -463,6 +463,74 @@ describe("ProjectRegistry", () => {
   });
 });
 
+describe("commit locks per branch (U2 stage 3 Task 10)", () => {
+  const settle = (ms = 200) => new Promise((res) => setTimeout(res, ms));
+  async function heldUntil(e: Engine, what: string): Promise<void> {
+    const end = Date.now() + 10_000;
+    while (!e.writePhaseHeldForTest()) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await settle(5);
+    }
+  }
+
+  /** A project with `main` written and a branch `side` whose lease the engine let go. */
+  async function twoBranches(r: ProjectRegistryShape): Promise<{ projectId: string; side: string; e: Engine }> {
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    await run(r.commit(projectId, tx("t0", 0, [addAsset("$a0")])));
+    const made = await run(r.history(projectId, "branchCreate", { projectId, txId: "b1", author: "test", name: "side", from: "main" }));
+    const side = made.branchInfo.id;
+    const e = r.engineOf(projectId)!;
+    e.releaseLeaseForTest(side);
+    return { projectId, side, e };
+  }
+
+  test("two clients on two branches both get their lock at once", async () => {
+    const r = await registry();
+    const { projectId, side, e } = await twoBranches(r);
+    e.holdNextWritePhaseForTest("acquire");
+    // By name: it resolves to `side`'s id, whose lock it holds while its phase is held.
+    const held = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: "side" }));
+    await heldUntil(e, "the write on side");
+    const other = await run(r.commit(projectId, tx("m1", 1, [addAsset("$m1", "media/m1.mov")])));
+    expect(other.rev).toBe(2);
+    e.releaseWritePhaseForTest();
+    expect((await held).rev).toBe(3);
+    expect(side).toMatch(/^br1_/);
+  });
+
+  test("two clients on one branch are serial, and the second's baseRev rebase sees the first", async () => {
+    const r = await registry();
+    const { projectId, side, e } = await twoBranches(r);
+    e.holdNextWritePhaseForTest("acquire");
+    const first = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: side }));
+    await heldUntil(e, "the first write");
+    let secondDone = false;
+    // The same branch by name: the same lock.
+    const second = run(r.commit(projectId, { ...tx("w2", 2, [addAsset("$w2", "media/w2.mov")]), branch: "side" })).then((c) => ((secondDone = true), c));
+    await settle();
+    expect(secondDone).toBe(false);
+    e.releaseWritePhaseForTest();
+    const [a, b] = await Promise.all([first, second]);
+    expect([a.rev, b.rev]).toEqual([3, 4]);
+    expect(b.tx.baseRev).toBe(3);
+  });
+
+  test("a close waits for a branch's write in flight (the project lock)", async () => {
+    const r = await registry();
+    const { projectId, side, e } = await twoBranches(r);
+    e.holdNextWritePhaseForTest("fence");
+    const held = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: side }));
+    await heldUntil(e, "the write");
+    let closed = false;
+    const closing = run(r.close(projectId)).then((c) => ((closed = c.closed), c));
+    await settle();
+    expect(closed).toBe(false);
+    e.releaseWritePhaseForTest();
+    expect((await held).rev).toBe(3);
+    expect((await closing).closed).toBe(true);
+  });
+});
+
 describe("toFinError", () => {
   test("passes through fin-node codes only", () => {
     const fin = Object.assign(new Error("conflict"), { code: "CONFLICT", details: { a: 1 }, fix: "retry", finNode: true });
