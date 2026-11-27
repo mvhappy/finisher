@@ -212,6 +212,15 @@
             "null"
           ]
         },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "model": {
           "type": [
             "string",
@@ -488,7 +497,7 @@
           ]
         },
         "line": {
-          "description": "`fin`'s batch relay (`builder.rs` `at_line`): the batch line whose transcript is missing\n(a `transcript.cut|keep` line only reads, 8C Task 20b).",
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -558,6 +567,15 @@
         "job": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -21943,6 +21961,15 @@
         "job": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },

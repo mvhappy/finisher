@@ -108,6 +108,21 @@ pub fn name(cmd: &TranscriptCmd) -> &'static str {
     }
 }
 
+/// A lone dry run's miss (it never starts an analysis, 8C Task 20b re-check 2): the server's
+/// `ARTIFACT_NOT_FOUND`, its fix naming the run that makes the transcript.
+pub(crate) fn dry_miss(e: CoreError) -> CoreError {
+    if e.code != "ARTIFACT_NOT_FOUND" {
+        return e;
+    }
+    let rerun = super::bounded::rerun();
+    let real: Vec<&str> = rerun.split(' ').filter(|w| *w != "--dry-run").collect();
+    e.with_fix(format!(
+        "a dry run never starts an analysis: fin {} analyzes the clip's asset first (or fin \
+         analysis run --clip <clip>), then dry-run it again",
+        real.join(" ")
+    ))
+}
+
 /// The asset clip `clip` shows (`INVALID_OP` for another kind, as `clip_span` answers).
 fn clip_asset(item: &Item) -> Result<&str, CoreError> {
     clip_span(item)?;

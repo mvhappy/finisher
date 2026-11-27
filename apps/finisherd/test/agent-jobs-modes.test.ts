@@ -84,6 +84,11 @@ describe("the policy (units)", () => {
     expect(admit(as("plan"), { kind: MEDIA_RENDER })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });
     expect(admit(as("plan"), { kind: "media.matteEncode" })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "media.matteEncode" } });
     expect(admit(as("plan"), { kind: "library.scan" })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "library.scan" } });
+    // An analysis (8C Task 20b re-check 3): the fix says to start it from draft or auto, then read it from plan.
+    const analyze = admit(as("plan"), { kind: "plugin.analyze" });
+    expect(analyze).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "plugin.analyze" } });
+    expect(analyze?.fix).toMatch(/draft or auto session \(fin analysis run or fin transcript show\)/);
+    expect(analyze?.fix).not.toMatch(/look|listen|render/i);
     for (const mode of ["draft", "auto"] as const) expect(admit(as(mode), { kind: MEDIA_RENDER }), mode).toBeUndefined();
     // Not a session's: a person, the server, a session-less agent credential (its scopes bound it).
     for (const owner of [{ kind: "local", id: "local" }, { kind: "system", id: "finisherd" }, { kind: "agent", id: "01MINTED" }, { kind: "mcp", id: session("plan").id }]) {

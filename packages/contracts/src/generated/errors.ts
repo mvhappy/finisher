@@ -803,6 +803,10 @@ export interface AlreadyLinked {
 export interface AnalysisFailed {
   artifact?: string | null;
   at?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   model?: string | null;
   reason?: string | null;
   rule?: string | null;
@@ -946,8 +950,7 @@ export interface ArtifactNotFound {
    */
   kind?: string | null;
   /**
-   * `fin`'s batch relay (`builder.rs` `at_line`): the batch line whose transcript is missing
-   * (a `transcript.cut|keep` line only reads, 8C Task 20b).
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
    */
   line?: number | null;
   /**
@@ -976,6 +979,10 @@ export interface ArtifactStale {
   fix?: string | null;
   item?: string | null;
   job?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   reason?: string | null;
   /**
    * `[first, end)` of the cited transcript.
@@ -8334,6 +8341,10 @@ export interface WordRangeInvalid {
   current?: string | null;
   fix?: string | null;
   job?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   reason: string;
   /**
    * The caption was remapped from another transcript.
@@ -8531,6 +8542,7 @@ export const alreadyLinkedMatches: Same<typeof AlreadyLinkedSchema.Type, Already
 export const AnalysisFailedSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rule: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -8610,6 +8622,7 @@ export const ArtifactStaleSchema = Schema.Struct({
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   item: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   wordRange: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
   words: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -12716,6 +12729,7 @@ export const WordRangeInvalidSchema = Schema.Struct({
   current: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.String,
   remapped: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   sourceMs: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),

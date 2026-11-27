@@ -188,10 +188,78 @@ fn transcript_waits_for_the_analysis_then_reads_what_it_made() {
         .filter(|r| r["tag"] == "analysis.get" && r["payload"]["ref"] == ART)
         .count();
     assert_eq!(by_ref, 1);
-    // A paper edit reads the new transcript the same way.
-    let r = run(&fake, &["transcript", "cut", "c1", "w:0", "--dry-run"]);
-    assert_eq!(r.code, 0, "{}", r.stdout);
-    assert_eq!(r.json["kind"], "planned", "{}", r.stdout);
+    // A lone paper edit starts and reads the new transcript the same way (its commit is this
+    // fake's refusal: only the reads before it are checked).
+    fake.clear();
+    let cut = ["transcript", "cut", "c1", "w:0"];
+    fake.cmd(&cut)
+        .env("FIN_TEST_WAIT_MS", WAIT_MS)
+        .output()
+        .unwrap();
+    assert_eq!(runs(&fake).len(), 2, "{:?}", fake.tags());
+    let read = fake
+        .requests()
+        .into_iter()
+        .any(|r| r["tag"] == "analysis.get" && r["payload"]["ref"] == ART);
+    assert!(read, "{:?}", fake.tags());
+}
+
+/// Re-check 2 (owner decision): a dry run never starts an analysis, lone or not; on a miss it
+/// answers as 20a did, its fix naming `fin analysis run` and the command without `--dry-run`.
+#[test]
+fn a_lone_dry_run_never_starts_an_analysis() {
+    let fake = server(|_| Reply::Ok(reply("making", Some("01job"))));
+    for args in [
+        &["--dry-run", "transcript", "cut", "c1", "w:0"][..],
+        &["transcript", "keep", "c1", "w:0", "--dry-run"],
+    ] {
+        fake.clear();
+        let r = run(&fake, args);
+        assert_error(&r, 3, "ARTIFACT_NOT_FOUND");
+        assert_eq!(
+            r.json["error"]["details"],
+            json!({ "asset": "a1", "kind": "transcript" })
+        );
+        let fix = r.json["error"]["fix"].as_str().unwrap();
+        let without: Vec<&str> = args.iter().copied().filter(|a| *a != "--dry-run").collect();
+        assert!(
+            fix.contains("fin analysis run") && fix.contains(&format!("fin {}", without.join(" "))),
+            "{fix}"
+        );
+        assert_eq!(runs(&fake).len(), 0, "{args:?}: {:?}", fake.tags());
+    }
+}
+
+/// Re-check 1: a word-range refusal of a batch or apply line names its line (`line`, declared on
+/// the transcript refusals a line relays, as on their siblings).
+#[test]
+fn a_lines_word_range_refusal_names_its_line() {
+    let snap = snapshot();
+    let fake = Scripted::start(move |tag, _| match tag {
+        "snapshot.get" => Reply::Ok(snap.clone()),
+        "analysis.get" => Reply::Ok(page()),
+        t => basics(t).unwrap_or_else(|| Reply::fail("NOT_FOUND", json!({ "unexpected": t }))),
+    });
+    let line = json!({ "cmd": "transcript.cut", "args": { "clip": "c1", "ranges": ["w:5"] } });
+    let mut cmd = fake.cmd(&["batch"]);
+    cmd.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    use std::io::Write as _;
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(format!("{line}\n").as_bytes()).unwrap();
+    drop(stdin);
+    let b = finish(&["batch"], child.wait_with_output().unwrap());
+    assert_error(&b, 3, "WORD_RANGE_INVALID");
+    assert_eq!(b.json["error"]["details"]["line"], 1, "{}", b.stdout);
+    let spec = json!({ "version": 1, "edits": [line] });
+    std::fs::write(fake.project.join("spec.json"), spec.to_string()).unwrap();
+    let a = run(&fake, &["apply", "spec.json"]);
+    assert_error(&a, 3, "APPLY_INVALID");
+    let inner = &a.json["error"]["details"]["error"];
+    assert_eq!(inner["code"], "WORD_RANGE_INVALID", "{}", a.stdout);
+    let row = fin_errors::find("WORD_RANGE_INVALID").unwrap();
+    (row.check)(&inner["details"]).unwrap_or_else(|e| panic!("{e}: {}", a.stdout));
 }
 
 #[test]

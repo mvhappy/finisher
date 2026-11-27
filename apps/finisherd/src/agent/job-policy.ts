@@ -20,6 +20,7 @@
 import { type FinError, type FinRpcTag, isAgentSession, type Principal, type Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { JobAdmission } from "../jobs/api.ts";
+import { ANALYZE_KIND } from "../jobs/kinds/analyze.ts";
 import { COMMAND_KIND } from "../jobs/kinds/plugin.command.ts";
 import { HOOK_KIND } from "../jobs/kinds/plugin.hook.ts";
 import { commandsOf } from "./command-of.ts";
@@ -40,9 +41,15 @@ export function kindCommand(kind: string): string {
   return commandsOf(kind, {}).find((n) => !n.startsWith("rpc:")) ?? kind;
 }
 
+/** A refused kind's fix: an analysis is started from draft or auto and read from plan (8C Task 20b). */
+function forbidsFix(kind: string): string {
+  if (kind === ANALYZE_KIND) return "Start the analysis from a draft or auto session (fin analysis run or fin transcript show), then read it from plan.";
+  return "Look and listen from plan; render from a draft or auto session.";
+}
+
 function modeForbids(mode: Session["mode"], kind: string): FinError {
   const command = kindCommand(kind);
-  return finError("MODE_FORBIDS", `a ${mode} session cannot run ${command}: its jobs only read`, { mode, command, kind }, "Look and listen from plan; render from a draft or auto session.");
+  return finError("MODE_FORBIDS", `a ${mode} session cannot run ${command}: its jobs only read`, { mode, command, kind }, forbidsFix(kind));
 }
 
 /** The kinds the plugin host submits for a session (`via`): admitted past the mode (module docs). */
