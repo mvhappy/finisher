@@ -500,6 +500,11 @@ fn failed_at_base(
 
 /// `e` as the error of a tx at its base rev `base_rev`: `details.baseRev`, and a fix to read
 /// the head and send the edit again (what it names may have been added since).
+///
+/// It reaches every error [`apply_tx_mode`] returns at the base: each op's (with `opIndex`,
+/// `apply.rs` `at_op`) and the tx's `SCHEMA_VERSION`; no measurer runs there, so never
+/// `CAPTION_OVERFLOW` from the tx's end. Each of those codes' details rows declares `baseRev`
+/// (optional), kept by `fin-errors`' `tests/op_relays.rs`: every row with `opIndex` declares it.
 fn at_base(mut e: CoreError, base_rev: u64) -> CoreError {
     if let Value::Object(map) = &mut e.details {
         map.insert("baseRev".into(), json!(base_rev));

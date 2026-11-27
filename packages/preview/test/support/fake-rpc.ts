@@ -110,6 +110,9 @@ export class FakeRpc implements PreviewRpc {
   async mediaPreviewFrames(): Promise<never> {
     throw new Error("no media.previewFrames here (the provider's tests have their own fake)");
   }
+  async mediaTemplateVerdict(): Promise<never> {
+    throw new Error("no media.templateVerdict here (the Lottie host's tests take verdicts as given)");
+  }
 }
 
 /** A `SessionHandle` over `{project: string}` JSON: apply takes only `rev + 1`, as the wasm one. */
