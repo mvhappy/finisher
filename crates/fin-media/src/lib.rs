@@ -16,6 +16,7 @@ pub mod frame_id;
 pub mod frames;
 pub mod info;
 pub mod jobs;
+pub mod layer_box;
 pub mod quality;
 pub mod raster;
 pub mod sample;

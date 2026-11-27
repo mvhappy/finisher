@@ -124,6 +124,7 @@ mod render_probe;
 mod render_verify;
 mod render_verify_edits;
 mod render_video;
+mod render_video_checks;
 pub mod replay;
 mod scale;
 mod shader_cache;

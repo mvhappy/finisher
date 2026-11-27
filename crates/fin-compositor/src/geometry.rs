@@ -10,36 +10,12 @@
 //! - **Matrices** are row-major 3×3 affine, frame pixels with the origin top-left, y down.
 
 use fin_core::eval::{PlanCrop, PlanTransform};
-use fin_core::{Fit, Resolution};
-use fin_media::{Rotation, Size};
+use fin_core::Resolution;
+use fin_media::Rotation;
 
-/// A rectangle in frame pixels.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RectF64 {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-/// Spec §5.1: the source's display size fitted to the frame, centred, by `fit` (6D Decision
-/// 21): `contain` with the smaller scale, `cover` with the larger, `none` unscaled.
-pub fn base_box(display: Size, frame: Resolution, fit: Fit) -> RectF64 {
-    let (dw, dh) = (display.width.max(1) as f64, display.height.max(1) as f64);
-    let (fw, fh) = (frame.width as f64, frame.height as f64);
-    let s = match fit {
-        Fit::Contain => (fw / dw).min(fh / dh),
-        Fit::Cover => (fw / dw).max(fh / dh),
-        Fit::None => 1.0,
-    };
-    let (w, h) = (dw * s, dh * s);
-    RectF64 {
-        x: (fw - w) / 2.0,
-        y: (fh - h) / 2.0,
-        width: w,
-        height: h,
-    }
-}
+/// The base box and its rectangle: one definition in `fin_media::layer_box` (6E Task 19: the
+/// export preflight bounds a template's raster with it).
+pub use fin_media::layer_box::{RectF64, base_box};
 
 fn mul(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
     let mut out = [0.0; 9];
