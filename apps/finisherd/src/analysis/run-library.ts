@@ -86,7 +86,7 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
           // The stage row's code is the reason (its own details stay the stage's: review B2).
           return yield* Effect.fail(finError("ANALYSIS_FAILED", `the library could not make the file's ${ANALYSIS_FEED} feed (${row.state})`, { stage: "feed", reason: row.code ?? row.state }, "check the file with fin library lookup"));
         }
-        if (Date.now() >= until) return yield* Effect.fail(finError("WAIT_TIMEOUT", "the file's analysis feed is still being made", { fingerprint, stage: ANALYSIS_FEED }, "ask again in a while"));
+        if (Date.now() >= until) return yield* Effect.fail(finError("WAIT_TIMEOUT", "the file's analysis feed is still being made", { timeoutMs: waitMs }, "ask again in a while"));
         yield* Effect.sleep(pollMs);
       }
     });
