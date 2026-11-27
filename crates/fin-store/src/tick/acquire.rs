@@ -2,13 +2,14 @@
 //! one attempt ([`Store::acquire`], private to the lease control), what a new lease sets
 //! ([`Store::acquired`]) and the entry points.
 //!
-//! Every acquisition arms the ordering rule's block (one gate until Task 7), and every one
-//! lifts it the same way: an import pass at once when no wait is due. Outside the tick that is
-//! [`Store::acquire_lifting`], the only way in for a write's set, a sweep, `set_collect`, a
-//! genesis backfill, an asked-for compaction and the test hook, and
+//! Every acquisition arms its own branch's ordering-rule block (Task 7; none for a brand-new
+//! branch of this device), and every one lifts it the same way once no wait is due
+//! (`super::gate`). Outside the tick that is [`Store::acquire_lifting`], the only way in for a
+//! write's set, a sweep, `set_collect`, a genesis backfill, an asked-for compaction and the
+//! test hook (D2's inline pass, filtered to the branches it named), and
 //! [`Store::acquire_for_run`] for a compaction run's start (which lets go of what it took,
 //! [`Store::release_taken_by`], when it ends or cannot run). The open
-//! ([`Store::acquire_at_open`]) and a poll ([`Store::acquire_unexported`]) run that pass
+//! ([`Store::acquire_at_open`]) and a poll ([`Store::acquire_unexported`]) run the full pass
 //! themselves right after: an open's step 7, a poll's pass through its access
 //! (`tick::phased`).
 
@@ -16,7 +17,7 @@ use std::collections::BTreeSet;
 
 use fin_core::branch::{MAIN, order_key};
 
-use super::leases::Gate;
+use super::leases::Pending;
 use crate::lease::authority::{HeldLease, Holder, LeaseContender, LeaseScope, RecordHolder};
 use crate::lease::{LeaseLost, LeaseState, LostKind};
 use crate::{Store, StoreError};
@@ -59,9 +60,10 @@ pub(crate) fn in_id_order<'a>(branches: impl IntoIterator<Item = &'a String>) ->
 
 impl Store {
     /// Attempts at the lease of each of `branches` this server does not hold, in id order,
-    /// outside any database lock; then, when one was acquired and its block needs no wait, the
-    /// import pass that lifts it (module docs). `all` (a write's set, all or nothing): no pass
-    /// when any was refused, as the write is refused and lets go of what it took.
+    /// outside any database lock; then the blocks of `branches` lifted where they may now
+    /// ([`Store::lift`]: D2's inline pass, one for the set). `all` (a write's set, all or
+    /// nothing): no pass when any was refused, as the write is refused and lets go of what it
+    /// took.
     pub(crate) fn acquire_lifting(
         &mut self,
         branches: &[String],
@@ -70,15 +72,18 @@ impl Store {
         self.lifting(branches, all, None)
     }
 
-    /// [`Store::acquire_lifting`] for a write whose set already met a refusal (`refused`, its
-    /// folder phase's: `crate::write::phase`): no pass then for a set.
+    /// [`Store::acquire_lifting`] for a write's round after its folder phase
+    /// (`crate::write::phase`): `refused`, the set already met a refusal there (no pass then
+    /// for a set); `phased`, the phase ran the targets' inline pass, so only a branch acquired
+    /// now (one the phase could not take) is lifted here, under the store.
     pub(crate) fn acquire_lifting_after(
         &mut self,
         branches: &[String],
         all: bool,
         refused: bool,
+        phased: bool,
     ) -> Result<Attempts, StoreError> {
-        self.lifting_as(branches, all, None, refused)
+        self.lifting_as(branches, all, None, (refused, phased))
     }
 
     /// [`Store::acquire_lifting`], each attempt holding its lease as a relay for `relay` when
@@ -89,7 +94,7 @@ impl Store {
         all: bool,
         relay: Option<&str>,
     ) -> Result<Attempts, StoreError> {
-        self.lifting_as(branches, all, relay, false)
+        self.lifting_as(branches, all, relay, (false, false))
     }
 
     fn lifting_as(
@@ -97,7 +102,7 @@ impl Store {
         branches: &[String],
         all: bool,
         relay: Option<&str>,
-        refused_before: bool,
+        (refused_before, phased): (bool, bool),
     ) -> Result<Attempts, StoreError> {
         let out: Attempts = in_id_order(branches)
             .into_iter()
@@ -107,9 +112,18 @@ impl Store {
             })
             .collect();
         let refused = refused_before || out.iter().any(|(_, r)| r.is_err());
-        let acquired = out.iter().any(|(_, r)| *r == Ok(true));
-        if acquired && !(all && refused) && self.ctl.gate_needs_no_wait() {
-            self.import_pass()?;
+        if all && refused {
+            return Ok(out);
+        }
+        if phased {
+            let now: Vec<String> = out
+                .iter()
+                .filter(|(_, r)| *r == Ok(true))
+                .map(|(b, _)| b.clone())
+                .collect();
+            self.lift(&now)?;
+        } else {
+            self.lift(branches)?;
         }
         Ok(out)
     }
@@ -361,19 +375,23 @@ impl Store {
         if let Some(t) = wait_until {
             self.ctl.waits.insert(branch.to_string(), t);
         }
-        // One gate until Task 7: a pending wait is never shortened by another acquisition.
-        let gate = match self.ctl.gate() {
-            Gate::Pending {
-                wait_until: Some(t),
-            } if wait_until.is_none_or(|w| w < t) => Gate::Pending {
-                wait_until: Some(t),
-            },
-            _ => Gate::Pending { wait_until },
-        };
-        self.ctl.set_gate(gate);
-        self.writes.arms += 1;
-        // Not idle-released while the gate waits for it (D2).
-        self.ctl.gate_pending_on(branch);
+        // Its own block (Task 7), kept from its idle release while pending (D2). A brand-new
+        // branch of this device has none: nothing can exist under a fresh id.
+        if wait_until.is_none() && self.fresh(branch) {
+            self.ctl.open_gate(branch);
+        } else {
+            let since = now;
+            let known = crate::db::latest_rev(&self.conn, branch)
+                .ok()
+                .flatten()
+                .is_some();
+            let pending = Pending {
+                since,
+                wait_until,
+                known,
+            };
+            self.ctl.arm(branch, pending);
+        }
         self.ctl.contenders.remove(branch);
         self.ctl.retry_at.remove(branch);
         self.ctl.check_error = None;
@@ -420,13 +438,16 @@ impl Store {
     }
 
     /// An attempt at the lease of each branch with rows to export that this store does not
-    /// hold (an export is a write; at open and at every poll): whether any was acquired.
-    pub(super) fn acquire_unexported(&mut self) -> bool {
+    /// hold (an export is a write; at open and at every poll): the branches acquired.
+    pub(super) fn acquire_unexported(&mut self) -> Vec<String> {
         let unexported = crate::export::unexported_branches(&self.conn).unwrap_or_default();
-        let mut acquired = false;
+        let mut acquired = Vec::new();
         for b in in_id_order(&unexported) {
-            if !self.holds(&b) && !self.import.scopes.contains_key(&b) {
-                acquired |= self.acquire_backed_off(&b);
+            if !self.holds(&b)
+                && !self.import.scopes.contains_key(&b)
+                && self.acquire_backed_off(&b)
+            {
+                acquired.push(b);
             }
         }
         acquired
@@ -455,13 +476,10 @@ impl Store {
         taken
     }
 
-    /// The pass that lifts the block a run's acquisitions (`taken`) armed, when one was
-    /// acquired and no wait is due ([`Store::acquire_lifting`]).
+    /// The pass that lifts the blocks a run's acquisitions (`taken`) armed where no wait is
+    /// due ([`Store::lift`]).
     pub(crate) fn lift_after_run(&mut self, taken: &[String]) -> Result<(), StoreError> {
-        if !taken.is_empty() && self.ctl.gate_needs_no_wait() {
-            self.import_pass()?;
-        }
-        Ok(())
+        self.lift(taken)
     }
 
     /// Whether a maintenance step may work under `branch`'s lease now: not read-only by its
@@ -494,6 +512,8 @@ impl Store {
             if let Some(l) = self.export.leases.remove(b) {
                 l.release();
             }
+            // Its block goes with it; a wait it armed is kept (`LeaseCtl::waits`, D2).
+            self.ctl.open_gate(b);
             self.ctl
                 .set_seen(b, LeaseState::lost(LostKind::Released, why));
             self.phase.io_gen += 1;
@@ -518,21 +538,24 @@ impl Store {
         }
     }
 
-    /// `branch`'s lease record was missing (deleted, or not synced yet): whether the folder
-    /// still shows another server's writes (a segment by another writer, or one of `branch`
-    /// above the epochs we know of it). A folder that cannot be listed counts as yes.
+    /// `branch`'s lease record was missing (deleted, or not synced yet): whether its own
+    /// directory still shows another server's writes (a segment of `branch` by another writer,
+    /// or one above the epochs we know of it; spec 4 §4.9.3: the wait is per branch). A
+    /// directory that cannot be listed counts as yes.
     fn folder_has_other_writes(&mut self, branch: &str, known: u64) -> bool {
         let own = crate::devices::own_hashes(&self.conn, &self.project_id, &self.server_id)
             .unwrap_or_default();
-        match self
-            .import
-            .scanner
-            .scan_folder_for(self.folder.as_ref(), self.dir_cache())
-        {
+        let dirs = [branch.to_string()];
+        let listed =
+            self.import
+                .scanner
+                .scan_branch_dirs(self.folder.as_ref(), self.dir_cache(), &dirs);
+        self.import.scanner.settle_dirs();
+        match listed {
             Ok(entries) => entries.iter().any(|e| {
                 matches!(e, crate::scan::Entry::Segment { seg, .. }
-                    if !own.contains(&seg.header.writer_id)
-                        || (seg.header.branch == branch && seg.header.epoch > known))
+                    if seg.header.branch == branch
+                        && (!own.contains(&seg.header.writer_id) || seg.header.epoch > known))
             }),
             Err(_) => true,
         }

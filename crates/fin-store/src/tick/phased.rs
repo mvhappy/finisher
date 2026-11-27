@@ -196,20 +196,10 @@ impl Store {
 
 /// One import pass through `access`; `Some(None)` when it was not applied.
 fn pass<A: StoreAccess>(access: &mut A) -> Result<Option<Option<ImportReport>>, StoreError> {
-    pass_with(access, || {})
-}
-
-/// [`pass`], running `between` without the store after the plan, before the read (a write's
-/// D2 pass, `crate::write::phase`, where its test hook holds it).
-pub(crate) fn pass_with<A: StoreAccess>(
-    access: &mut A,
-    between: impl FnOnce(),
-) -> Result<Option<Option<ImportReport>>, StoreError> {
     let Some(p) = access.with(Store::pass_plan) else {
         return Ok(None);
     };
     let p = p?;
-    between();
     let read = p.plan.read();
     access.with(|s| s.pass_apply(p.started, read)).transpose()
 }
@@ -359,7 +349,10 @@ impl Store {
         // Acquiring stays under the lock: a takeover (a long call) must not race it. Each
         // attempt reads the folder, so a refused branch is tried again only after a beat.
         let acquired = self.acquire_unexported();
-        acquired && self.ctl.gate_needs_no_wait()
+        let now = self.ctl.now();
+        acquired
+            .iter()
+            .any(|b| self.ctl.gate_of(b).is_some_and(|p| p.waited(now)))
     }
 
     /// Step 5 of a poll: the daily backup, or noting it due.

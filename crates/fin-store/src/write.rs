@@ -325,13 +325,12 @@ impl Store {
         };
         // Every lease this write acquires, in any round (and in its folder phase,
         // [`phase`]): all let go if it is refused.
-        let (at, mut taken) = self.take_prepared(dry_run);
+        let (gate, mut taken) = self.take_prepared(dry_run);
         let out = self.write_rounds(first_tx_id, dry_run, want, &mut taken, &mut f);
         if let Err(e) = &out
             && leases::lets_go(e)
         {
-            let at = self.with_own(at);
-            self.release_taken(&taken, at);
+            self.release_taken(&taken, gate);
         }
         out
     }
@@ -393,19 +392,14 @@ impl Store {
             // Acquisitions read the folder: before the database write lock is taken.
             let answer = self.acquire_set(want, taken)?;
             set_refusal = answer.set_refusal.clone();
-            // A block another acquisition armed after this write's folder phase lifted its own
-            // (one gate until Task 7, `phase`): lifted here as an acquisition's would be.
-            if set_refusal.is_none() && self.ctl.gate_needs_no_wait() {
-                self.import_pass()?;
-            }
             // A refused set is refused at its branch (precedence), whatever the gate says.
-            let gate = self.gate_read_only().filter(|_| set_refusal.is_none());
-            if let Some(reason) = gate {
-                let e = crate::import::read_only_error(&self.project_id, reason);
+            let gate = self.gate_refusal(want).filter(|_| set_refusal.is_none());
+            if let Some(e) = gate {
                 if !self.branch_reasons_possible() {
-                    return Err(e);
+                    return Err(e.into());
                 }
-                held_back = Some(reason);
+                held_back = Some(e.clone());
+                let e = e.into();
                 // A subtree reason and `REMOTE_OWNER` outrank the lease's (spec 4 §4.9.3),
                 // and which branch this write changes is known only inside `f`: it runs
                 // rolled back.
@@ -494,8 +488,15 @@ impl Store {
             if !dry_run {
                 // A real write without leases had its refusal held back: `f` met it and may
                 // have caught it, but the write is refused all the same, never a silent plan.
-                let reason = held_back.unwrap_or(ReadOnlyReason::LeaseLost);
-                return Err(crate::import::read_only_error(&self.project_id, reason));
+                // Unreachable: a real write runs unleased only with its refusal held back.
+                debug_assert!(
+                    held_back.is_some(),
+                    "an unleased real write without a refusal"
+                );
+                let reason = ReadOnlyReason::LeaseLost;
+                let e = held_back
+                    .unwrap_or_else(|| crate::import::read_only_core(&self.project_id, reason));
+                return Err(e.into());
             }
             self.write_outcome = Some(WriteOutcome::Planned);
             return Ok(Round::Done(Some(out)));

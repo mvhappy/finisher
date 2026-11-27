@@ -11,8 +11,10 @@
 //!    held branches takes the store once in its phase;
 //! 2. without it: each attempt's claim and record (`Attempt::run`);
 //! 3. under the store: each answer put in force or noted (`Store::acquire_end`), and what follows;
-//! 4. D2's pass when the ordering rule's block needs no wait: planned under the store, read
-//!    without it, applied under it ([`crate::tick::phased`]'s pass; one for the set);
+//! 4. D2's inline pass (Task 7, `crate::import::filtered`) for the targets whose block may lift
+//!    (held, blocked, their wait over): planned under the store, read without it, resolved under
+//!    it; each branch it found caught up is lifted unless an acquisition since armed it again
+//!    (`Store::lift_clean`). One pass for the set;
 //! 5. without the store: each held target's write marked in flight on its activity (no idle
 //!    release until the write ends), then its fence, trusting a pass up to half
 //!    `super::TRUSTS_CHECK` old, so the transaction's own fence (trusting `TRUSTS_CHECK`) finds
@@ -48,8 +50,8 @@ use hooks::PhaseHooks;
 pub use hooks::PhaseStep;
 use hooks::{Hook, PhaseHookAt};
 
-/// How many times a phase runs D2's pass when another pass overtook it (the block still
-/// needing no wait).
+/// How many times a phase runs D2's inline pass when something changed what it read against
+/// (`Phase::io_gen`) and its targets are still due.
 const PASSES: usize = 3;
 
 /// The phases' state in the store.
@@ -64,12 +66,9 @@ pub(crate) struct Phases {
     /// The branches the phase fenced, for that write's first round: one not held any more was
     /// lost after the write's fence (`LEASE_LOST`), never acquired again.
     pub(super) fenced: BTreeSet<String>,
-    /// How many times an acquisition armed the ordering rule's block so far (`Store::acquired`):
-    /// a write that lets go of what it took restores the block only if every arming since its
-    /// start was its own ([`GateAt`]).
-    pub(crate) arms: u64,
-    /// The arms of the write running now ([`Store::write`]), its phase's included.
-    pub(super) own: u64,
+    /// The write running now came from a phase: its first round lifts only what it acquires
+    /// itself (the phase ran the targets' inline pass, `super::leases`).
+    pub(super) phased: bool,
     #[cfg(any(test, feature = "test-hooks"))]
     hooks: PhaseHooks,
 }
@@ -87,8 +86,9 @@ pub(super) struct Prepared {
     refused: BTreeMap<String, LeaseState>,
     /// The branches it acquired: let go if the write is refused.
     pub(super) taken: Vec<String>,
-    /// The ordering rule's block before its acquisitions.
-    pub(super) at: GateAt,
+    /// The ordering rule's blocks before its acquisitions: a refused write restores the entries
+    /// of the branches it took, and only those (review round 1, B1; per branch since Task 7).
+    pub(super) gate: Gate,
     /// Several targets (all or nothing).
     all: bool,
     /// The branches it fenced.
@@ -98,60 +98,9 @@ pub(super) struct Prepared {
 /// Each fence of a phase that failed, by branch.
 type Failed = Vec<(String, LeaseLost)>;
 
-/// The ordering rule's block as a write found it at its start, and the armings since: a
-/// refused write restores `gate` only while every arming since `arms` is one of its own
-/// (`own`); another acquisition's (another phase's, a tick's) keeps its block (review round 1).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct GateAt {
-    gate: Gate,
-    arms: u64,
-    own: u64,
-}
-
-impl GateAt {
-    /// `self` (the earlier) with `later`'s armings counted as this write's too.
-    fn and(self, later: GateAt) -> GateAt {
-        GateAt {
-            own: self.own + later.own,
-            ..self
-        }
-    }
-
-    /// The block now, with no arming of this write yet.
-    fn now(s: &Store) -> GateAt {
-        GateAt {
-            gate: s.ctl.gate(),
-            arms: s.writes.arms,
-            own: 0,
-        }
-    }
-}
-
-impl Store {
-    /// Restores the block to `at` after a write let go of what it took (`taken`). With nothing
-    /// held the block opens, as `release_lost` opens it: no lease is in force for it to guard,
-    /// and a wait an acquisition armed is kept for that branch's next one (`LeaseCtl::waits`,
-    /// D2); an arming counts only while its lease is held (review round 2, L1). Else only when
-    /// none of `taken` is held any more (round 6's rule) and no other acquisition armed the
-    /// block since `at` (its wait stays, D2).
-    pub(super) fn restore_gate(&mut self, taken: &[String], at: GateAt) {
-        if self.ctl.gate() == Gate::Open {
-            return;
-        }
-        if !self.holding() {
-            self.ctl.set_gate(Gate::Open);
-            return;
-        }
-        let others = self.writes.arms - at.arms - at.own;
-        if others == 0 && !taken.iter().any(|b| self.holds(b)) {
-            self.ctl.set_gate(at.gate);
-        }
-    }
-}
-
 impl WritePhase {
-    /// A second run of the phase (`self`) after `first`: the acquisitions of both, the block
-    /// as `first` found it with the armings of both; the rest is the second's.
+    /// A second run of the phase (`self`) after `first`: the acquisitions of both, the blocks
+    /// as `first` found them; the rest is the second's.
     fn after(mut self, first: WritePhase) -> WritePhase {
         let mut taken = first.prepared.taken;
         for b in std::mem::take(&mut self.prepared.taken) {
@@ -160,7 +109,7 @@ impl WritePhase {
             }
         }
         self.prepared.taken = taken;
-        self.prepared.at = first.prepared.at.and(self.prepared.at);
+        self.prepared.gate = first.prepared.gate;
         self
     }
 }
@@ -181,7 +130,7 @@ enum Begun {
 
 struct Go {
     want: Vec<String>,
-    at: GateAt,
+    gate: Gate,
     attempts: Vec<(String, Attempt)>,
     /// Acquired in step 1 already (a test lease).
     taken: Vec<String>,
@@ -192,21 +141,20 @@ struct Go {
     after: Option<After>,
 }
 
-/// What follows the acquisitions, found under the store in their last step: whether D2's pass
-/// is due, and each held target's fence (with its activity, to mark the write in flight).
+/// What follows the acquisitions, found under the store in their last step: whether D2's inline
+/// pass may lift a target, and each held target's fence (with its activity, to mark the write
+/// in flight).
 struct After {
     pass: bool,
     fences: Vec<(String, Arc<dyn LeaseFence>, Option<Activity>)>,
     hook: Hook,
 }
 
-/// Steps 2–3's answer: the branches acquired, those refused, what follows, and how many times
-/// these acquisitions armed the block ([`GateAt`]).
+/// Steps 2–3's answer: the branches acquired, those refused, and what follows.
 struct Acquired {
     taken: Vec<String>,
     refused: BTreeMap<String, LeaseState>,
     after: After,
-    own: u64,
 }
 
 /// Steps 2–3: the attempts' folder I/O without the store, then their answers under it (and
@@ -231,7 +179,6 @@ fn acquire<A: StoreAccess>(
         .collect();
     let mut tried = Some(tried);
     let answered = access.with(|s| {
-        let before = s.writes.arms;
         let mut taken = Vec::new();
         for (b, t, r) in tried.take().into_iter().flatten() {
             match s.acquire_end(&b, t, r) {
@@ -242,13 +189,11 @@ fn acquire<A: StoreAccess>(
                 }
             }
         }
-        let own = s.writes.arms - before;
         let after = s.phase_after(want, all && !refused.is_empty());
         Acquired {
             taken,
             refused,
             after,
-            own,
         }
     });
     if answered.is_none() {
@@ -277,7 +222,7 @@ impl Store {
             None
         };
         After {
-            pass: !set_refused && self.ctl.gate_needs_no_wait(),
+            pass: !set_refused && !self.lift_due(want).is_empty(),
             fences,
             hook,
         }
@@ -286,7 +231,8 @@ impl Store {
     /// A write's folder phase for the branches `targets` names (module docs), through `access`:
     /// `None` when the store went (closed, taken by a long call), and any lease it acquired then
     /// is let go. Its answers (acquired, refused) are the write's: pass the result to
-    /// [`Store::write_in_phase`]. An error is the error of D2's pass.
+    /// [`Store::write_in_phase`]. It never errs on its own account: D2's inline pass that fails
+    /// lifts nothing (the write is refused `CATCHING_UP`), as [`Store::lift`].
     ///
     /// A lease lost at the phase's fence (lost before the write's transaction began: acquired
     /// again, as Task 6 does at a write's start) is acquired again here, once, without the
@@ -352,7 +298,7 @@ impl Store {
         };
         let Go {
             want,
-            mut at,
+            gate,
             attempts,
             taken: mut taken_now,
             refused,
@@ -373,7 +319,6 @@ impl Store {
                     return Ok(None);
                 };
                 drop(flight);
-                at.own += a.own;
                 taken_now.append(&mut a.taken);
                 (taken_now, a.refused, a.after)
             }
@@ -381,7 +326,7 @@ impl Store {
         let mut prepared = Prepared {
             refused,
             taken,
-            at,
+            gate,
             all,
             fenced: BTreeSet::new(),
         };
@@ -394,7 +339,7 @@ impl Store {
             return Ok(Some((phase, Vec::new())));
         }
         if after.pass {
-            d2_pass(access)?;
+            d2_lift(access, &want);
         }
         let (fences, failed) = fence(after);
         prepared.fenced = fences.iter().map(|(b, _)| b.clone()).collect();
@@ -417,38 +362,30 @@ impl Store {
             && p.all
             && !p.refused.is_empty()
         {
-            self.release_taken(&p.taken, p.at);
+            self.release_taken(&p.taken, p.gate);
         }
         self.writes.refused.clear();
         self.writes.fenced.clear();
+        self.writes.phased = false;
         out
     }
 
-    /// The phase's start for [`Store::write`]: the block and the acquisitions a phase already
-    /// made (its refusals go to the first round), else the block now and none. The write's own
-    /// armings are counted from there (`Phases::own`).
-    pub(super) fn take_prepared(&mut self, dry_run: bool) -> (GateAt, Vec<String>) {
-        let (at, taken) = match self.writes.prepared.take().filter(|_| !dry_run) {
+    /// The phase's start for [`Store::write`]: the blocks and the acquisitions a phase already
+    /// made (its refusals and fences go to the first round), else the blocks now and none.
+    pub(super) fn take_prepared(&mut self, dry_run: bool) -> (Gate, Vec<String>) {
+        match self.writes.prepared.take().filter(|_| !dry_run) {
             Some(p) => {
                 self.writes.refused = p.refused;
                 self.writes.fenced = p.fenced;
-                (p.at, p.taken)
+                self.writes.phased = true;
+                (p.gate, p.taken)
             }
             None => {
                 self.writes.refused.clear();
                 self.writes.fenced.clear();
-                (GateAt::now(self), Vec::new())
+                self.writes.phased = false;
+                (self.ctl.gate(), Vec::new())
             }
-        };
-        self.writes.own = at.own;
-        (at, taken)
-    }
-
-    /// `at` with the armings the write running now made since ([`Store::take_prepared`]).
-    pub(super) fn with_own(&self, at: GateAt) -> GateAt {
-        GateAt {
-            own: self.writes.own,
-            ..at
         }
     }
 
@@ -463,7 +400,7 @@ impl Store {
         };
         let mut go = Go {
             want: want.clone(),
-            at: GateAt::now(self),
+            gate: self.ctl.gate(),
             attempts: Vec::new(),
             taken: Vec::new(),
             refused: BTreeMap::new(),
@@ -516,33 +453,40 @@ impl Store {
     }
 }
 
-/// Step 4: D2's pass while the ordering rule's block needs no wait (an acquisition armed it:
-/// this phase's or one whose pass has not run yet), through `access`. A pass another one
-/// overtook runs again while the block still needs it.
-fn d2_pass<A: StoreAccess>(access: &mut A) -> Result<(), StoreError> {
+/// Step 4: D2's inline pass for the targets whose block may lift, through `access`: planned
+/// under the store, read without it (where its test hook holds it), resolved under it. Run
+/// again while something changed what it read against and a target is still due; a pass that
+/// fails lifts nothing (the write is refused `CATCHING_UP` with its `retryAfterMs`).
+fn d2_lift<A: StoreAccess>(access: &mut A, want: &[String]) {
     for _ in 0..PASSES {
-        let Some(needed) = access.with(|s| {
-            s.ctl
-                .gate_needs_no_wait()
-                .then(|| s.phase_hook(PhaseHookAt::Pass))
-        }) else {
-            return Ok(());
-        };
-        let Some(hook) = needed else {
-            return Ok(());
-        };
-        let between = move || {
-            if let Some(h) = hook {
-                h();
+        let planned = access.with(|s| {
+            let due = s.lift_due(want);
+            if due.is_empty() {
+                return None;
             }
+            let (started, io_gen) = (s.ctl.now(), s.phase.io_gen);
+            let plan = s.inline_plan(&due).ok()?;
+            Some((plan, started, io_gen, s.phase_hook(PhaseHookAt::Pass)))
+        });
+        let Some(Some((plan, started, io_gen, hook))) = planned else {
+            return;
         };
-        match crate::tick::pass_with(access, between)? {
-            // Applied, or the store went.
-            Some(Some(_)) | None => return Ok(()),
-            Some(None) => {}
+        if let Some(h) = hook {
+            h();
+        }
+        let (read, chains) = plan.read();
+        // Overtaken: something changed what it read against (another pass applied, an
+        // acquisition, an export): its verdict is void, so it runs again.
+        let overtaken = access.with(|s| {
+            let overtaken = s.phase.io_gen != io_gen;
+            let clean = s.inline_finish(chains, read).unwrap_or_default();
+            s.lift_clean(clean, started);
+            overtaken && !s.lift_due(want).is_empty()
+        });
+        if overtaken != Some(true) {
+            return;
         }
     }
-    Ok(())
 }
 
 /// Step 5, without the store: each held target's write marked in flight on its activity, then

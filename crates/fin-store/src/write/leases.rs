@@ -19,6 +19,7 @@ use serde_json::json;
 use super::TRUSTS_CHECK;
 use crate::lease::LeaseState;
 use crate::lease::activity::WriteFence;
+use crate::tick::Gate;
 use crate::{ReadOnlyReason, Store, StoreError};
 
 /// How many rounds a write names its set in before it gives up (`LEASE_LOST`, naming the
@@ -109,9 +110,9 @@ impl Store {
     /// Each refusal is answered at its branch, after the subtree and `REMOTE_OWNER`
     /// (precedence), for a set as for one branch. Several branches (all or nothing): any
     /// refusal refuses the write; a branch held elsewhere is `LEASE_HELD` listing every branch
-    /// held elsewhere (`details.branches`), one that cannot be reached `LEASE_LOST`. An
-    /// acquisition whose ordering-rule block needs no wait runs the import pass that lifts it
-    /// (`Store::acquire_lifting`; until Task 7's filtered pass), unless the set was refused.
+    /// held elsewhere (`details.branches`), one that cannot be reached `LEASE_LOST`. The set's
+    /// ordering-rule blocks whose wait is over are lifted by one inline pass
+    /// (`Store::acquire_lifting`, D2), unless the set was refused.
     pub(super) fn acquire_set(
         &mut self,
         want: &BTreeSet<String>,
@@ -139,10 +140,8 @@ impl Store {
             .iter()
             .cloned()
             .partition(|b| met.contains_key(b) && !self.holds(b));
-        let before = self.writes.arms;
-        let attempts = self.acquire_lifting_after(&want, all, !asked.is_empty());
-        self.writes.own += self.writes.arms - before;
-        let mut attempts = attempts?;
+        let phased = std::mem::take(&mut self.writes.phased);
+        let mut attempts = self.acquire_lifting_after(&want, all, !asked.is_empty(), phased)?;
         attempts.extend(asked.into_iter().map(|b| {
             let state = met[&b].clone();
             (b, Err(state))
@@ -181,14 +180,13 @@ impl Store {
     }
 
     /// Lets go of the leases a refused write acquired (`taken`), as they were before it: each
-    /// still held is released, and the ordering rule's block is as at the write's start
-    /// (`at`): what those acquisitions armed goes with them, unless another acquisition armed it
-    /// meanwhile (a phase runs without the store: `super::phase::GateAt`). A wait one of them armed is
-    /// kept for that branch's next acquisition (`LeaseCtl::waits`, D2); a block a clean pass
-    /// of this write lifted stays lifted.
-    pub(super) fn release_taken(&mut self, taken: &[String], at: super::phase::GateAt) {
+    /// still held is released, and its ordering-rule block is as at the write's start
+    /// (`gate`): what those acquisitions armed goes with them. A wait one of them armed is
+    /// kept for that branch's next acquisition (`LeaseCtl::waits`, D2); the other branches'
+    /// blocks are their own (a block a clean pass of this write lifted stays lifted).
+    pub(super) fn release_taken(&mut self, taken: &[String], gate: Gate) {
         self.release_taken_by(taken, "released: the write that took it was refused", false);
-        self.restore_gate(taken, at);
+        self.restore_gates(taken, &gate);
     }
 
     /// The error of a write that ran out of rounds: the branches its last round still needed

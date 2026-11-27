@@ -4,6 +4,7 @@
 //! checked, with the lock, against the database as it is then.
 
 mod integration_support;
+mod ordering_support;
 mod seed_support;
 
 use std::fs;
@@ -495,4 +496,46 @@ fn a_supersede_fenced_out_before_its_write_writes_nothing() {
     let r = compacted(tick);
     assert!(r.skipped.is_some(), "{r:?}");
     assert_eq!(seed_support::snapshots(&e.dir, MAIN).len(), 1);
+}
+
+/// The packs in `segments/<branch>/`.
+fn packs_on(e: &Env, branch: &str) -> usize {
+    ordering_support::sorted_files(e, branch)
+        .iter()
+        .filter_map(|p| fin_store::segment::decode(&fs::read(p).ok()?).ok())
+        .filter(|s| s.header.pack)
+        .count()
+}
+
+/// U2 stage 3 Task 7: compaction checks the branch each write touches, and a branch the
+/// ordering rule blocks (not caught up since its acquisition) is not among a run's until its
+/// block lifts; the other branches compact meanwhile.
+#[test]
+fn a_branch_the_ordering_rule_blocks_is_not_compacted_until_caught_up() {
+    let e = env();
+    let mut a = e.create("a");
+    let side = ordering_support::branch_from(&mut a, "mk", "side", MAIN);
+    for i in 0..3 {
+        ordering_support::on(&e, &mut a, &format!("m{i}"), MAIN);
+        ordering_support::on(&e, &mut a, &format!("s{i}"), &side);
+        e.flush(&mut a);
+    }
+    // Another server takes `side` and lets it go: A's next acquisition waits.
+    a.release_for_test(&side);
+    let mut s = e.open("s");
+    assert!(s.acquire_for_test(&side));
+    s.close().unwrap();
+    assert!(a.acquire_for_test(&side));
+    assert_eq!(
+        a.read_only_for(&side),
+        Some(fin_store::ReadOnlyReason::CatchingUp)
+    );
+    let r = a.compact(true).unwrap();
+    assert_eq!(packs_on(&e, MAIN), 1, "main waits for side's block: {r:?}");
+    assert_eq!(packs_on(&e, &side), 0, "compacted before catching up");
+    e.advance(11);
+    e.poll(&mut a);
+    assert_eq!(a.read_only_for(&side), None);
+    a.compact(true).unwrap();
+    assert_eq!(packs_on(&e, &side), 1);
 }
