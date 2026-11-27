@@ -67,3 +67,30 @@ test("copyJobAside judges only the files it copied this pass", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// The layers scenario's step 10 (6E Task 19): a look's host writes a size class it checked
+// mid-job into `in/template-checks.json`, after the first copy; `follow` keeps copying it until
+// the look ends, so the replay draws with what the look drew with.
+test("copyJobAside follows a file the host rewrites until the look ends", async () => {
+  const root = mkdtempSync(join(tmpdir(), "fin-look-lib-"));
+  try {
+    const jobs = join(root, "jobs");
+    const inDir = join(jobs, "j1", "in");
+    mkdirSync(inDir, { recursive: true });
+    for (const f of ["snapshot.json", "manifest.json", "params.json", "inputs.json", "inputs.local.json"]) writeFileSync(join(inDir, f), JSON.stringify({ f }));
+    const checks = (side) => JSON.stringify({ version: 1, checks: [{ fingerprint: "fp", blake3: "b", ...(side === undefined ? {} : { side }) }] });
+    writeFileSync(join(inDir, "template-checks.json"), checks());
+    const dest = join(root, "aside");
+    let done = false;
+    const copied = copyJobAside(jobs, dest, () => done, undefined, { follow: ["template-checks.json"] });
+    // The first copy is taken, then the host answers the look's size question.
+    await new Promise((r) => setTimeout(r, 50));
+    writeFileSync(join(inDir, "template-checks.json"), checks(1024));
+    await new Promise((r) => setTimeout(r, 50));
+    done = true;
+    assert.equal(await copied, join(jobs, "j1"));
+    assert.equal(JSON.parse(readFileSync(join(dest, "in", "template-checks.json"), "utf8")).checks[0].side, 1024);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

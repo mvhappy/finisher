@@ -37,6 +37,7 @@ const EXPECTED: Record<string, string[]> = {
     "exportCommitBound",
     "exportFileMatches",
     "exportPreflight",
+    "exportTemplateSides",
     "exportTemplateSupport",
     "exportVideoHardware",
     "generateIdentityKey",

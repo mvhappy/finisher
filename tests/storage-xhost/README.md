@@ -1,7 +1,8 @@
 # Cross-host storage harness
 
 Plan 4A Task 19 (spec `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` §3.12, §3.13),
-with the history rows of plan 4B Task 23 (§4.8) and the 4C rows of plan 4C Task 29 (§5.10).
+with the history rows of plan 4B Task 23 (§4.8), the 4C rows of plan 4C Task 29 (§5.10) and the
+per-branch rows of U2 stage 3 Task 14 (§4.9.6).
 It runs lease and follow scenarios between several Finisher "servers" on one project folder, then
 analyses what each server logged and what the folder ended up holding. A server is a server-data
 directory. Its nodes can be on one machine or on several.
@@ -16,7 +17,8 @@ into the spec.
 - `crates/fin-store-xhost` builds the `xhost` binary for one node. It is not shipped or published.
   Each subcommand prints JSONL events (see the crate docs in `src/main.rs`).
   - Every event carries the host's monotonic clock (`mono`, which counts sleep), its wall clock
-    (`wall`), the node's label, the server id, and the lease state and epoch where a store is open.
+    (`wall`), the node's label, the server id, and the lease state and epoch where a store is open (and `leaseBranch`, the branch that lease is
+    of, on a node run with `--branch`).
   - Holders log every commit: accepted with its seq, txHash and row epoch, or refused with its
     code and reason. They also log lease gains and losses with the reason and what the gain
     replaced, heartbeats, exports, and an `alive` sample every 500 ms.
@@ -32,9 +34,12 @@ into the spec.
     `xhost-clock-<label>` in the project folder and reads the file's mtime back (`clock`).
 - `run.mjs` is the controller. It runs a scenario round by round on N nodes, then collects and
   analyses the events.
-- `analyse.mjs` is the analyser, `analyse-history.mjs` its history checks and `analyse-edit4c.mjs`
-  its 4C checks. `analyse.test.mjs`, `analyse-history.test.mjs` and `analyse-edit4c.test.mjs` are
-  their self-tests on synthetic rounds: `node --test tests/storage-xhost/*.test.mjs`.
+- `scenarios-branch.mjs` plans the per-branch rows (below); `run.mjs` hands it every `branch-*`
+  scenario.
+- `analyse.mjs` is the analyser, `analyse-history.mjs` its history checks, `analyse-edit4c.mjs`
+  its 4C checks and `analyse-branch.mjs` its per-branch checks. `analyse.test.mjs`,
+  `analyse-history.test.mjs`, `analyse-edit4c.test.mjs` and `analyse-branch.test.mjs` are their
+  self-tests on synthetic rounds: `node --test tests/storage-xhost/*.test.mjs`.
 
 ## Building
 
@@ -89,10 +94,14 @@ node tests/storage-xhost/run.mjs upgrade4c                    # a 4B project ope
 node tests/storage-xhost/run.mjs mixed4c --nodes a,b,c,d      # 4B and 4C servers on one project
 node tests/storage-xhost/run.mjs newer4c                      # a 4C project on 4B
 node tests/storage-xhost/run.mjs edit4c [--nodes a,b,c]       # fonts and captions across hosts (5 rounds)
+node tests/storage-xhost/run.mjs branch-race --rounds 100     # the per-branch rows (below)
+node tests/storage-xhost/run.mjs branch-two                   # two servers on two branches at once
 node tests/storage-xhost/run.mjs <scenario> --storage local   # the same on a local disk (control)
 node tests/storage-xhost/run.mjs analyse <results dir>        # re-analyse saved results
 ```
 
+- `race-stale` and `branch-race-stale`: `create --stop` exports and stops without a clean close,
+  so the racers wait for the creator's lease to go stale (a clean close releases it).
 - `race`: `create --free` makes the project and removes the creator's lease files. Two holders
   then start at one wall-clock instant (`--start-at-ms`), commit every 300 ms for 12 s, and a
   verifier reads the result. `--b-delay-ms D` starts racer `b` D ms later (one OS may reach its
@@ -116,6 +125,42 @@ node tests/storage-xhost/run.mjs analyse <results dir>        # re-analyse saved
   (`followed`). Fresh verifiers run on nodes a and b.
 - `mixed`: a 4B `brancher` on node a edits `main` only for `--plain-ms` (20 s), then makes a
   branch and edits both; node b runs the `follower` of a 4A build (plan 4B Decision 4).
+
+## Per-branch rows
+
+U2 stage 3 (spec 4 §4.9.3, §4.9.6): the §3.13 lease items per branch, with one beat per server.
+`create --branches x,y` makes branches `x` and `y` off `main` (logged as `branches`); every node
+then runs with `--branch <name>`: it commits to that branch and reports that branch's lease,
+and every event that carries a lease also carries `leaseBranch` (the branch id). No row touches
+`main`'s lease.
+
+| Row | What | §3.13 item |
+|---|---|---|
+| `branch-race` | `race` on branch `x` (two holders on a fresh project; `--skew-ms`, `--b-delay-ms` as there) | 2, 4, 7 |
+| `branch-race-stale` | the race for the creator's lease of `x`, left to go stale | 2 |
+| `branch-stall`, `branch-stall-short`, `branch-stall-check`, `branch-stall-sigstop` | the `stall*` rows on `x`: holder, contender and follower all on `x` | 2 |
+| `branch-skew` | `skew` on `x` (`--skew-ms`, default −60000) | 2, 4, 5 |
+| `branch-follow` | `follow` on `x` | 2 |
+| `branch-deleted` | holder `a`'s record of `x` (`leases/<x>.json`) is deleted under it at `--delete-at-ms` (10 s; `holder --delete-record-at-ms`, logged `recordDeleted`); contender `b` and follower `f` on `x` | 18 |
+| `branch-two` | holder `a` on `x` and holder `b` on `y` start at one instant and write for 30 s; follower `f` (node c, else b) on `x` | §4.9.6 |
+
+Each row also runs with `--storage local` as the control. The analyser keys hold windows,
+epochs (lease gains, accepted commits, segment headers, every branch's claims), stale writes and
+takeovers by branch, so two servers holding different branches at one epoch are not a double
+holder. It reports, per branch by name (`perBranch` in `summary.json`, a `branch` line in the
+report): double holders, unsafe takeovers, stale writes applied (or left applied), id reuse and
+acknowledged writes lost (vanished; set aside is counted apart, as `lostAckedSetAside`). Row
+counts (`analyse-branch.mjs`):
+
+| Count | Meaning |
+|---|---|
+| `branchTwoLeaseHeld` | `branch-two`: writes refused `LEASE_HELD` (**critical**: the two servers hold different branches) |
+| `deletedHolderLost`, `deletedHolderKept` | `branch-deleted`: holders that reported the lease not held within one beat interval (5 s; 60 s on a sync folder) plus the tolerance of their record's deletion, and those that did not (**critical**) |
+| `deletedStaleCommits` | `branch-deleted`: writes the holder had accepted at the old epoch after it reported the loss (**critical**) |
+| `deletedTakenOver` | `branch-deleted`: deletions after which another server held the branch (by wall clock; information: the contender waits for the holder's claim to go stale, ~45 s) |
+
+A first write to a branch the creator held waits out the ordering rule's directory-cache wait
+(10 s; 65 s on a macOS share), refused `CATCHING_UP`: those refusals are expected in every row.
 
 ## 4C rows
 
@@ -189,9 +234,10 @@ share time (`wall` plus the node's median `clock` offset against the share's mti
 
 | Count | Meaning |
 |---|---|
-| `doubleHolders` | two servers' hold windows overlap between their last `held` samples (more than the tolerance across hosts), **or** one epoch is used by two servers (lease gains, accepted commits, segment writers, claims) |
+| `doubleHolders` | two servers' hold windows of one branch overlap between their last `held` samples (more than the tolerance across hosts), **or** one epoch of one branch is used by two servers (lease gains, accepted commits, segment writers, claims) |
 | `doubleHolderSuspects` | windows that overlap only within sampling granularity (up to the first non-held sample) |
 | `earlyTakeovers` / `takeovers` | a gain replacing another server's record less than 45 s (stale-after) after that server's last stamp: its acquisition or last successful heartbeat, as sampled. Expected when the old holder's view of server time is skewed back (`skew`) |
+| `releasedRetakes`, `releaseSuspects` | gains replacing a record its holder had released (a clean close, an idle release): not takeovers, so not judged early (information). A re-take when the gain read the record released (`previous.released`), or when the closing process logged the branch's record released (`closed.released`: `{branch, atMs}`, `atMs` the release write's share time, the record's mtime read after the close), was its server's last to hold the branch, and released more than the tolerance before the gain. A gain within the tolerance of that release is a release suspect (not critical); one before it is judged as a takeover. With the record gone (`branch-deleted`), the newest claim below the gain's epoch (`previous.claims`) names the holder replaced |
 | `unsafeTakeovers` | the same, under 25 s: sooner than the record must be seen unchanged, which outlasts the old holder's 20 s self-fence (**critical**) |
 | `staleAcceptedAfterNewerEpoch` | a commit accepted at epoch E after another server's commit at a higher epoch |
 | `staleExported` | records in the folder that are not on the resolved chain |
@@ -241,7 +287,7 @@ Lost records are the common `lostAcked` count: with `all`, every branch's accept
 (branch and merge records included) must be on the verifier's resolved rows.
 
 A round is critical when it has a double holder, an unsafe takeover, a lost acknowledged write that is not in
-quarantine, or a stale record left applied. `summary.json` holds the counts per scenario and round,
+quarantine, or a stale record left applied, or when a row's own check is (history, 4C, per-branch). `summary.json` holds the counts per scenario and round,
 and `detail.json` every finding with its evidence and the measured clock offsets.
 
 Limits:

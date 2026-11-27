@@ -1,3 +1,3 @@
 {
-  "specs/client-path.spec.ts": ["connect", "open", "subscribe", "edit", "state", "frame", "resync", "close"]
+  "specs/client-path.spec.ts": ["connect", "open", "subscribe", "edit", "state", "frame", "pending", "resync", "close"]
 }

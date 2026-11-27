@@ -3305,6 +3305,38 @@ export type PcmLayout = "mono" | "stereo";
  */
 export type PcmRecipe = "pcm48" | "pcm16m";
 /**
+ * What happened since the last drain; an open union for its readers (arch D39).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingEvent".
+ */
+export type PendingEvent =
+  | {
+      bindings: {
+        [k: string]: string;
+      };
+      rev: number;
+      txId: string;
+      type: "resolved";
+    }
+  | {
+      txId: string;
+      type: "rebased";
+    }
+  | {
+      because?: string;
+      error: CoreError;
+      txId: string;
+      type: "dropped";
+    };
+/**
+ * Where a pending transaction is.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingState".
+ */
+export type PendingState = "queued" | "sent" | "sentUnpredicted";
+/**
  * A cloud placeholder (Decision 12): catalogued from metadata only, never opened unless the
  * library has `hydrate`.
  *
@@ -12716,6 +12748,94 @@ export interface PcmResult {
   sourceRate: number;
 }
 /**
+ * What `propose` answers: the tx's id and its speculative bindings (placeholder to bare id;
+ * none for a retried one not drawn now).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingProposed".
+ */
+export interface PendingProposed {
+  bindings: {
+    [k: string]: string;
+  };
+  txId: string;
+}
+/**
+ * One row of [`Pending::rows`], in queue order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingRow".
+ */
+export interface PendingRow {
+  argsHash: string;
+  /**
+   * The committed rev when it was proposed.
+   */
+  proposedRev: number;
+  state: PendingState;
+  txId: string;
+}
+/**
+ * What `sendForm` and `markSent` answer: `tx.commit`'s `tx`, `generation` and `seenGeneration`,
+ * sent as they are (every retry the same bytes).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingSendForm".
+ */
+export interface PendingSendForm {
+  generation?: Generation;
+  seenGeneration?: Generation;
+  tx: PendingWireTx;
+}
+/**
+ * The tx as sent: its own fields in its own order, with the floor after them when set. With no
+ * floor these are exactly the tx's bytes, so a server at this build's version gets the form a
+ * client before #720 sent, byte for byte.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingWireTx".
+ */
+export interface PendingWireTx {
+  /**
+   * What produced the tx, for a client that sends an idempotency key as `txId`:
+   * `blake3:<64 hex>` of the command input (op kinds and canonical args, before they were
+   * resolved against a snapshot). A retry rebuilds `ops` against a newer head (positions
+   * move; the stored tx is rebased), so `ops` cannot tell a retry from another command;
+   * this can. The store refuses a `txId` it holds with another `argsHash`
+   * (`IDEM_KEY_REUSED`). Stored with the record, so every server that imported it checks.
+   */
+  argsHash?: string;
+  author: string;
+  baseRev: number;
+  branch: string;
+  minSchemaVersion?: number;
+  ops: Op[];
+  schemaVersion: number;
+  /**
+   * The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the
+   * head the tx was applied to. Stored as stamped. A write that carries it is to be judged
+   * over `(min(seenRev, baseRev), head]` against other authors' records and never remapped
+   * (until that judgment lands, nothing reads it). A rebase keeps it (the same write); a
+   * record a history planner makes (undo, redo, rollback, merge, pick, revert) has none.
+   * Absent: not written, so records keep their bytes.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when
+   * it differs from its author's own stack key: a rollback recorded as the person acting
+   * (arch D44, #309). Only the server sets it. Absent: not written.
+   */
+  stack?: string;
+  /**
+   * Reserved for the identity seam (arch D44, D53): the person the record was written by, a
+   * subject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The
+   * open core never writes it.
+   */
+  subject?: string;
+  txId: string;
+  via?: Via;
+}
+/**
  * One command as `plugin.commands` lists it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -13152,6 +13272,11 @@ export interface RenderFacts {
    * The rev the facts were read at: the head when none was asked for.
    */
   rev: number;
+  /**
+   * Each Lottie graphic item's raster bound (Task 19, `export::template_sides`), in the
+   * order met; omitted when empty, so a range without templates keeps its bytes.
+   */
+  templates?: TemplateBound[];
   timeline: string;
   /**
    * The `txHash` of the record at `rev` (absent at rev 0): the rev alone does not name a
@@ -13231,6 +13356,11 @@ export interface RangeItem {
    * Its enabled mask list entries, in order (arch D47); omitted when none.
    */
   masks?: RangeMask[];
+  /**
+   * A Lottie graphic's raster bound over the range (6E Task 19, [`RangeRaster`]); omitted
+   * for every other kind.
+   */
+  raster?: RangeRaster;
 }
 /**
  * One enabled entry of an item's mask list: its id, and the `matte` asset or the `track` it
@@ -13243,6 +13373,29 @@ export interface RangeMask {
   mask: string;
   matte?: string;
   track?: string;
+}
+/**
+ * A graphic item's raster facts over the range (see the module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeRaster".
+ */
+export interface RangeRaster {
+  fit: Fit;
+  /**
+   * The item is on a nested timeline (drawn into a group's target, not the output);
+   * omitted when false.
+   */
+  nested?: boolean;
+  /**
+   * The resolution of the timeline the item is on (its frame).
+   */
+  resolution: Resolution;
+  /**
+   * `S` in [`SCALE_UNIT`]s, rounded up: the largest `max(|sx|, |sy|)` of its transform's
+   * scale over the span, through every visit in the range.
+   */
+  scale: number;
 }
 /**
  * A track a folded mask list reads: the reading `item`, its entry (`mask`), the `track`, and
@@ -13284,6 +13437,36 @@ export interface UnmeasuredCaption {
   item: string;
   keys: string[];
   reason: UnmeasuredReason;
+}
+/**
+ * A graphic item's raster bound in the render facts (see the module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateBound".
+ */
+export interface TemplateBound {
+  /**
+   * The template asset.
+   */
+  asset: string;
+  height: number;
+  item: string;
+  /**
+   * The item is on a nested timeline (its frame is a group target); omitted when false.
+   */
+  nested?: boolean;
+  /**
+   * The resolution of the timeline the item is on.
+   */
+  resolution: Resolution;
+  /**
+   * `fit × S` in `SCALE_UNIT`s (millionths), rounded up.
+   */
+  scale: number;
+  /**
+   * The template's composition size (its `LottieInfo`; whole pixels, as the worker reads it).
+   */
+  width: number;
 }
 /**
  * What the preflight answers: empty refusals means the export may be submitted.
@@ -14874,6 +15057,23 @@ export interface TemplateSizeRefusal {
 export interface TemplateChecks {
   checks: TemplateChecked[];
   version: number;
+}
+/**
+ * The class one template is checked at for an export: above the base check's side only.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSide".
+ */
+export interface TemplateSide {
+  asset: string;
+  /**
+   * Its items in the range, in id order.
+   */
+  items: string[];
+  /**
+   * The size class ([`template_size_class`]).
+   */
+  side: number;
 }
 /**
  * `media.templateSizeCheck` v1 (#238): the base check's input, drawn at the class `side` (one
