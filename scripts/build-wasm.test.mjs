@@ -59,7 +59,7 @@ test("wasm_compositor_exports_present", async (t) => {
   for (const m of ["renderReadback", "setPicture", "clearPictures", "adapterJson", "free"]) {
     assert.equal(typeof wasm.Compositor.prototype[m], "function", `Compositor.prototype.${m}`);
   }
-  await assert.rejects(wasm.Compositor.open("rgb565"), (e) => e.code === "INVALID_ARGUMENT" && e.details.canvasFormat === "rgb565");
+  await assert.rejects(wasm.Compositor.open("rgb565"), (e) => e.code === "INVALID_ARGUMENT" && e.details.field === "canvasFormat" && e.details.value === "rgb565");
 });
 
 test("raster_hashes_equal_under_wasm", async (t) => {

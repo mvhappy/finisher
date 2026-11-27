@@ -134,65 +134,63 @@ fn scopes_record_then_finish_same_errors() {
         Injected::Validation,
     ];
     let out = fin_media::Size::new(16, 16);
-    {
-        for mask in 0..8u32 {
-            let inject: Vec<Injected> = (0..3)
-                .filter(|i| mask & (1 << i) != 0)
-                .map(|i| kinds[i])
-                .collect();
-            for real in [false, true] {
-                let got = c.frame_for_test(&gpu, out, &inject, |device| {
-                    if real {
-                        // A zero-sized texture is a validation error.
-                        let _ = device.create_texture(&wgpu::TextureDescriptor {
-                            label: Some("invalid"),
-                            size: wgpu::Extent3d {
-                                width: 0,
-                                height: 0,
-                                depth_or_array_layers: 1,
-                            },
-                            mip_level_count: 1,
-                            sample_count: 1,
-                            dimension: wgpu::TextureDimension::D2,
-                            format: wgpu::TextureFormat::Rgba8Unorm,
-                            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                            view_formats: &[],
-                        });
-                    }
-                    Ok(())
-                });
-                let what = format!("{inject:?} real validation {real}");
-                // The frame took a pooled texture: kept after success or INTERNAL, dropped
-                // after anything else.
-                let kept = c.pool_stats().textures;
-                match (expected(&inject, real), got) {
-                    (None, Ok(())) => assert!(kept > 0, "{what}: the pool keeps its texture"),
-                    (Some((code, gpu_kind)), Err(e)) => {
-                        assert_eq!(e.code, code, "{what}: {e:?}");
-                        if !gpu_kind.is_empty() {
-                            assert_eq!(e.details["gpu"], gpu_kind, "{what}: {e:?}");
-                        }
-                        if code == "INTERNAL" {
-                            assert!(kept > 0, "{what}: INTERNAL keeps the pool");
-                        } else {
-                            assert_eq!(kept, 0, "{what}: the pool is cleared");
-                        }
-                    }
-                    (want, got) => panic!("{what}: wanted {want:?}, got {got:?}"),
+    for mask in 0..8u32 {
+        let inject: Vec<Injected> = (0..3)
+            .filter(|i| mask & (1 << i) != 0)
+            .map(|i| kinds[i])
+            .collect();
+        for real in [false, true] {
+            let got = c.frame_for_test(&gpu, out, &inject, |device| {
+                if real {
+                    // A zero-sized texture is a validation error.
+                    let _ = device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("invalid"),
+                        size: wgpu::Extent3d {
+                            width: 0,
+                            height: 0,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    });
                 }
+                Ok(())
+            });
+            let what = format!("{inject:?} real validation {real}");
+            // The frame took a pooled texture: kept after success or INTERNAL, dropped
+            // after anything else.
+            let kept = c.pool_stats().textures;
+            match (expected(&inject, real), got) {
+                (None, Ok(())) => assert!(kept > 0, "{what}: the pool keeps its texture"),
+                (Some((code, gpu_kind)), Err(e)) => {
+                    assert_eq!(e.code, code, "{what}: {e:?}");
+                    if !gpu_kind.is_empty() {
+                        assert_eq!(e.details["gpu"], gpu_kind, "{what}: {e:?}");
+                    }
+                    if code == "INTERNAL" {
+                        assert!(kept > 0, "{what}: INTERNAL keeps the pool");
+                    } else {
+                        assert_eq!(kept, 0, "{what}: the pool is cleared");
+                    }
+                }
+                (want, got) => panic!("{what}: wanted {want:?}, got {got:?}"),
             }
         }
-        // The frame's own answer when no scope caught anything.
-        let own = c.frame_for_test(&gpu, out, &[], |_| {
-            Err(fin_core::CoreError::new("MEDIA_LIMIT", "the frame's own"))
-        });
-        assert_eq!(own.unwrap_err().code, "MEDIA_LIMIT");
-        // Any scope error wins over it.
-        let over = c.frame_for_test(&gpu, out, &[Injected::Validation], |_| {
-            Err(fin_core::CoreError::new("MEDIA_LIMIT", "the frame's own"))
-        });
-        assert_eq!(over.unwrap_err().code, "INTERNAL");
     }
+    // The frame's own answer when no scope caught anything.
+    let own = c.frame_for_test(&gpu, out, &[], |_| {
+        Err(fin_core::CoreError::new("MEDIA_LIMIT", "the frame's own"))
+    });
+    assert_eq!(own.unwrap_err().code, "MEDIA_LIMIT");
+    // Any scope error wins over it.
+    let over = c.frame_for_test(&gpu, out, &[Injected::Validation], |_| {
+        Err(fin_core::CoreError::new("MEDIA_LIMIT", "the frame's own"))
+    });
+    assert_eq!(over.unwrap_err().code, "INTERNAL");
     // And the compositor still renders afterwards.
     let all = cases();
     let case = all.iter().find(|c| c.name == "single-clip").unwrap();
