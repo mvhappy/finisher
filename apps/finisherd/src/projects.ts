@@ -21,6 +21,7 @@ import { OpenShare } from "./open-share.ts";
 import { ProjectIndex } from "./project-index.ts";
 import { changed, openTrusted, type TrustedRoot } from "./project-root.ts";
 import { branchReads } from "./branch-reads.ts";
+import { ProjectBindings } from "./project-bindings.ts";
 import type { ProjectRegistryShape, RegistryOptions } from "./project-registry-shape.ts";
 
 export type { MediaJobPrepared, OpenExpect, ProjectRef, ProjectRegistryShape, RegistryOptions };
@@ -61,6 +62,7 @@ export function makeProjectRegistry(
     const relocating = new Map<string, Promise<OpenProject>>(); // Relocations under way, by project (`relocateOnce`).
     let epochs = 0; // The last engine's `epoch`.
     const roots = new Map<string, TrustedRoot>(); // Each project's folder as its last engine opened it (`rootOf`, #626).
+    const bindings = new ProjectBindings((p) => byId.get(p.engine.projectId) === p, (id) => touch(id)); // Sessions' (U2 stage 3 Task 11).
 
     yield* Effect.addFinalizer(() =>
       Effect.suspend(() => {
@@ -112,6 +114,7 @@ export function makeProjectRegistry(
       index.touch(engine.projectId, dir, name);
       engine.onEvent((json, seq) => onEngineEvent(project, json, seq));
       pushRoots(project, rootDirs);
+      bindings.attachAll(project);
       if (libraryUse !== undefined) holdLibraries(project, libraryUse, rootDirs);
       if (onOpened !== undefined) queueMicrotask(() => onOpened(engine.projectId));
       onRootsChanged?.();
@@ -150,6 +153,7 @@ export function makeProjectRegistry(
       }
       p.release?.();
       p.release = () => {};
+      bindings.detach(p);
       const closing = p.engine.close();
       const settled = closing.then(
         () => undefined,
@@ -173,7 +177,7 @@ export function makeProjectRegistry(
       );
 
     const idle = (p: OpenProject, now: number): boolean =>
-      p.active === 0 && !hubs.holds(p.engine.projectId) && now - p.lastUsed >= idleCloseMs;
+      p.active === 0 && !hubs.holds(p.engine.projectId) && !bindings.holds(p.engine.projectId) && now - p.lastUsed >= idleCloseMs;
 
     /** Marks `p` used now, e.g. when its last subscriber left. */
     const touch = (projectId: string): void => {
@@ -521,6 +525,7 @@ export function makeProjectRegistry(
         ),
       acknowledgeSalvage: (projectId, copy, meta) => on<boolean>(projectId, async (e) => String(await e.acknowledgeSalvage(copy, metaJson(meta)))),
       ensure: (projectId) => Effect.asVoid(get(projectId)),
+      bind: (projectId, branch) => withOpen(projectId, (p) => using(p, attempt(() => bindings.add(p, branch)))),
       isOpen: (projectId) => byId.has(projectId) || closedHere.has(projectId),
       dirOf: (projectId) => byId.get(projectId)?.dir ?? closedHere.get(projectId),
       rootsOf: (projectId) => {

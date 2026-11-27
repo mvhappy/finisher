@@ -564,3 +564,52 @@ describe("toFinError", () => {
     expect(toFinError("boom")).toMatchObject({ code: "INTERNAL" });
   });
 });
+
+// U2 stage 3 Task 11 (spec 4 §4.9.3 "Bound sessions"): a session's binding keeps its project
+// open and binds the branch on each engine the project opens on.
+describe("session bindings", () => {
+  const until = async (what: string, ok: () => boolean, ms = 10_000) => {
+    const end = Date.now() + ms;
+    while (!ok()) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+
+  test("a bound project is not idle-closed; once its last binding goes, it is", async () => {
+    const r = await registry({ idleCloseMs: 40 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const first = await run(r.bind(projectId, "main"));
+    const second = await run(r.bind(projectId, "main"));
+    expect(r.engineOf(projectId)!.bindingsForTest("main")).toBe(2);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.engineOf(projectId)).toBeDefined();
+    first.release();
+    first.release();
+    expect(r.engineOf(projectId)!.bindingsForTest("main")).toBe(1);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.engineOf(projectId), "one binding left").toBeDefined();
+    second.release();
+    await until("the idle close", () => r.engineOf(projectId) === undefined);
+  });
+
+  test("a binding binds again on the engine a reopen opens", async () => {
+    const r = await registry({ idleCloseMs: 0 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const bound = await run(r.bind(projectId, "main"));
+    expect((await run(r.close(projectId))).closed).toBe(true);
+    await run(r.status(projectId));
+    const engine = r.engineOf(projectId)!;
+    await until("bound on the new engine", () => engine.bindingsForTest("main") === 1);
+    bound.release();
+    expect(engine.bindingsForTest("main")).toBe(0);
+  });
+
+  test("an unknown branch is refused and leaves no binding", async () => {
+    const r = await registry({ idleCloseMs: 40 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    expect((await failure(r.bind(projectId, "nope"))).code).toBe("BRANCH_NOT_FOUND");
+    await until("the idle close", () => r.engineOf(projectId) === undefined);
+  });
+});
+

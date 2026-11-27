@@ -64,6 +64,12 @@ export interface ProjectRegistryShape {
   readonly events: (projectId: string) => Stream.Stream<ProjectEvent, FinError>;
   readonly status: (projectId: string) => Effect.Effect<ProjectStatusView, FinError>;
   readonly takeover: (projectId: string, confirm: boolean) => Effect.Effect<ProjectStatusView, FinError>;
+  /**
+   * A session's binding of `branch` (U2 stage 3 Task 11): while any lives the project is not
+   * idle-closed and, on each engine it opens on, the branch's lease is kept from its idle
+   * release (`project-bindings.ts`). Acquires no lease.
+   */
+  readonly bind: (projectId: string, branch: string) => Effect.Effect<{ release(): void }, FinError>;
   readonly verify: (projectId: string) => Effect.Effect<VerifyReport, FinError>;
   readonly rebuild: (projectId: string) => Effect.Effect<RebuildReport, FinError>;
   readonly compact: (projectId: string) => Effect.Effect<CompactReport, FinError>;
