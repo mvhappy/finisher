@@ -828,7 +828,7 @@ describe("the commit (onSucceeded)", () => {
     expect(readFileSync(c.dest, "utf8")).toBe("old");
     expect(existsSync(s.out)).toBe(true);
     // fin-shm's own refusal (the race past this check) maps the same way.
-    const mapped = commitError(finError("SHM_REFUSED", "no replace", { reason: "replaceUnsupported" }), s.jobDir, { external: false, path: "cuts/x.mp4" });
+    const mapped = commitError(finError("SHM_REFUSED", "no replace", { file: "out.mp4", reason: "replaceUnsupported" }), s.jobDir, { external: false, path: "cuts/x.mp4" });
     expect(mapped).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "exists", file: { external: false, path: "cuts/x.mp4" } }, fix: "remove the existing file or export under a new name" });
   });
 

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use fin_core::CoreError;
 use serde_json::{Map, Value, json};
 
-use super::PreflightFacts;
+use super::{LayerFact, PreflightFacts};
 use crate::backend::{BACKENDS, Os};
 use crate::export::choose::CapsView;
 use crate::export::facts::OriginalState;
@@ -245,23 +245,11 @@ const LAYER_ORDER: [&str; 4] = [
 /// The layer verdicts grouped by code: the refusing ones (by `export::severity`) and the
 /// warning ones, each code once listing every entry.
 pub(super) fn layers(f: &PreflightFacts) -> (Vec<CoreError>, Vec<CoreError>) {
-    let mut groups: Vec<(&str, Vec<Value>)> = Vec::new();
+    let mut groups: Vec<(&str, Vec<&LayerFact>)> = Vec::new();
     for l in &f.layers {
-        let mut row = Map::new();
-        // Spec 6 §17: `LAYER_UNAVAILABLE {items: [{item, code}]}`; every row names its code.
-        row.insert("code".into(), json!(l.code));
-        if let Some(i) = &l.item {
-            row.insert("item".into(), json!(i));
-        }
-        if let Some(a) = &l.asset {
-            row.insert("asset".into(), json!(a));
-        }
-        for (k, v) in &l.details {
-            row.entry(k.clone()).or_insert_with(|| v.clone());
-        }
         match groups.iter_mut().find(|(c, _)| *c == l.code) {
-            Some((_, rows)) => rows.push(Value::Object(row)),
-            None => groups.push((l.code.as_str(), vec![Value::Object(row)])),
+            Some((_, facts)) => facts.push(l),
+            None => groups.push((l.code.as_str(), vec![l])),
         }
     }
     let rank = |code: &str| {
@@ -273,8 +261,8 @@ pub(super) fn layers(f: &PreflightFacts) -> (Vec<CoreError>, Vec<CoreError>) {
     // Stable: codes outside the table keep the order first met.
     groups.sort_by_key(|(c, _)| rank(c));
     let (mut refuse, mut warn) = (Vec::new(), Vec::new());
-    for (code, rows) in groups {
-        let e = layer_error(code, rows);
+    for (code, facts) in groups {
+        let e = layer_error(code, &facts);
         match severity::of(code) {
             Severity::Refuse => refuse.push(e),
             Severity::Warn => warn.push(e),
@@ -283,42 +271,65 @@ pub(super) fn layers(f: &PreflightFacts) -> (Vec<CoreError>, Vec<CoreError>) {
     (refuse, warn)
 }
 
-fn layer_error(code: &str, rows: Vec<Value>) -> CoreError {
-    // Codes the other checks list by asset are listed by asset here too, so a layer verdict
-    // merges into the same list (`merge_same_code`).
-    let by_asset = matches!(
-        code,
-        "LUT_INVALID"
-            | "TEMPLATE_INVALID"
-            | "ORIGINALS_MISSING"
-            | "ASSET_CHANGED"
-            | "CODEC_UNAVAILABLE"
-    );
-    let (key, id) = if by_asset {
-        ("assets", "asset")
-    } else {
-        ("items", "item")
-    };
-    let ids: Vec<String> = rows
+/// One entry of a layer refusal's `items` (the catalogue's `ExportSkipRow`): its code, item and
+/// asset, and its details, beside them for `LAYER_UNAVAILABLE` (spec 6 §17: `{items: [{item,
+/// code}]}`, with its `reason`, `kind` or `transition`), else nested, as the worker lists a
+/// frame's skips.
+fn skip_row(l: &LayerFact) -> Value {
+    let mut row = Map::new();
+    row.insert("code".into(), json!(l.code));
+    if let Some(i) = &l.item {
+        row.insert("item".into(), json!(i));
+    }
+    if let Some(a) = &l.asset {
+        row.insert("asset".into(), json!(a));
+    }
+    if l.code == "LAYER_UNAVAILABLE" {
+        for (k, v) in &l.details {
+            row.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    } else if !l.details.is_empty() {
+        row.insert("details".into(), Value::Object(l.details.clone()));
+    }
+    Value::Object(row)
+}
+
+/// A code's refusal (or warning) for its layer verdicts: `LAYER_UNAVAILABLE {items}`; any other
+/// code in its own shape, the first entry's (`item`, `asset` and its details), listing every
+/// entry as `items` (so a verdict of a code another check raised merges into it,
+/// `merge_same_code`).
+fn layer_error(code: &str, facts: &[&LayerFact]) -> CoreError {
+    let rows: Vec<Value> = facts.iter().map(|l| skip_row(l)).collect();
+    let ids: Vec<String> = facts
         .iter()
-        .map(|r| {
-            r[id]
-                .as_str()
-                .or(r["item"].as_str())
-                .or(r["asset"].as_str())
+        .map(|l| {
+            l.item
+                .as_deref()
+                .or(l.asset.as_deref())
                 .unwrap_or("?")
                 .to_string()
         })
         .collect();
     let listed = names(ids.iter().map(String::as_str));
-    // A code whose spec shape names one entry keeps it (the first) beside the list.
-    let mut details = match (code, rows.first()) {
+    let mut details = match (code, facts.first()) {
         ("LAYER_UNAVAILABLE", _) | (_, None) => Map::new(),
-        (_, Some(first)) => first.as_object().cloned().unwrap_or_default(),
+        (_, Some(first)) => {
+            let mut own = Map::new();
+            if let Some(i) = &first.item {
+                own.insert("item".into(), json!(i));
+            }
+            if let Some(a) = &first.asset {
+                own.insert("asset".into(), json!(a));
+            }
+            for (k, v) in &first.details {
+                own.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+            own
+        }
     };
     // A side of a transition of a kind this build does not draw (a pack's, arch D47, until 8H).
-    let transition = rows.iter().any(|r| r.get("transition").is_some());
-    details.insert(key.into(), Value::Array(rows));
+    let transition = facts.iter().any(|l| l.details.contains_key("transition"));
+    details.insert("items".into(), Value::Array(rows));
     let (message, fix) = match code {
         "LAYER_UNAVAILABLE" => (
             format!("layers in the range cannot be drawn in an export: {listed}"),
