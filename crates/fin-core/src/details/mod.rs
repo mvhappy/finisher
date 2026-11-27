@@ -9,6 +9,10 @@
 //!   `commands/mod.rs` `batch`, `builder.rs` `at_line`); a record the store imports from the
 //!   project folder that does not apply names its `seq` and `segment` (fin-store
 //!   `import/records.rs`);
+//! - a stale commit's rebase (fin-store `commit.rs`) relays the error of its tx at the base with
+//!   that `baseRev` (`rebase/engine.rs` `at_base`) and every error the rebase returns with the
+//!   tx's `txId` (fin-store `with_tx_id`), so every type with `opIndex` declares both
+//!   (`fin-errors` `tests/op_relays.rs`);
 //! - a parameter check of an item names the item (`item`, `ops::util::param_check::about_item`)
 //!   on every code its check returns (`UNBOUND_PLACEHOLDER` and `NOT_FOUND` of an asset ref
 //!   too), and a refusal that depends on this model's specs alone says so (`specOnly`,

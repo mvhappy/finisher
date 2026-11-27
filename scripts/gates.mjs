@@ -58,6 +58,8 @@ export const steps = [
   ["node", ["scripts/check-encoder-call-sites.mjs"]],
   ["node", ["scripts/check-native-deps.mjs"]],
   ["node", ["scripts/check-notices.mjs"]],
+  // What the vendored dotlottie-web bundles has its notice (6F Task 17 review B3).
+  ["node", ["scripts/check-vendored-notices.mjs"]],
   ["node", ["scripts/check-runtime-libs.mjs"]],
   // Model locks, the ONNX Runtime pin and the corpus list (8C Task 1): commit-pinned, licence read
   // at the upstream commit, nothing unpublished shipped. Ages are check-model-age.mjs (network).

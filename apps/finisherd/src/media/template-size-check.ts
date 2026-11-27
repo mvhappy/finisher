@@ -12,6 +12,7 @@
 // (`templateCheckKey` with a side); the base key is unchanged, so no verdict kept before moves.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { TEMPLATE_SIZE_CLASSES as CONTRACT_SIZE_CLASSES } from "@finisher/contracts";
 import type { RenderManifest } from "@finisher/core-types";
 import type { MemoryRule } from "../jobs/kinds.ts";
 import { readBinding } from "../jobs/materialiser.ts";
@@ -19,8 +20,8 @@ import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_RULE
 
 /** The base check's side: a raster whose longer side fits it needs only the base pass. */
 export const TEMPLATE_BASE_SIDE = 256;
-/** The size classes (fin-media's `TEMPLATE_SIZE_CLASSES`). */
-export const TEMPLATE_SIZE_CLASSES: readonly number[] = [1024, 2048, 4096, 8192];
+/** The size classes (fin-media's `TEMPLATE_SIZE_CLASSES`; contracts' copy, which `media.templateVerdict`'s `side` takes). */
+export const TEMPLATE_SIZE_CLASSES: readonly number[] = CONTRACT_SIZE_CLASSES;
 export const MEDIA_TEMPLATE_SIZE_CHECK = "media.templateSizeCheck";
 export const MEDIA_TEMPLATE_SIZE_CHECK_VERSION = 1;
 

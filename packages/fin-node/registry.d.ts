@@ -76,12 +76,20 @@ export declare class Registry {
    * which always means first-party content; `refName`; or the id's reason).
    */
   static parseContentRef(text: string): string;
-  /** The bundled plugins compiled into this binary: `[{ id, version, treeHash }]` JSON. */
+  /**
+   * The bundled plugins compiled into this binary: `[{ id, version, treeHash?, restHash? }]`
+   * JSON (a native package has `restHash`, its platform-free hash, and `treeHash` only when the
+   * build covered its executables; 8C Decision 18).
+   */
   bundledList(): string;
+  /** `verified` when the compiled-in hashes cover the bundled executables, else `unverified` (a dev or test build). */
+  bundledExecutables(): "verified" | "unverified";
   /**
    * Re-hashes each bundled plugin's tree under `root` and compares it with the compiled-in
-   * hash: `[{ id, version, treeHash, ok, code?, reason? }]` JSON (`code` is
-   * `PLUGIN_BUNDLED_MISMATCH`; `reason` is `missing`, `unreadable` or `treeHash`).
+   * hashes: `[{ id, version, treeHash, ok, code?, reason?, omitted? }]` JSON (`code` is
+   * `PLUGIN_BUNDLED_MISMATCH`; `reason` is `missing`, `unreadable`, `treeHash` or
+   * `executable`; `omitted`: an unverified build's native package with no executable for this
+   * platform, left out).
    */
   bundledVerify(root: string): Promise<string>;
   /** Test builds only: replaces the compiled-in list for this `Registry`; `null` restores it. */
