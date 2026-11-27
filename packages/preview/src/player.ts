@@ -16,7 +16,7 @@
  *   scheduler runs from the context time the first mixed sample is heard (`AudioOut.start`); a
  *   stall holds video (`PREVIEW_STALLED {what: audio}`); `audioPath` is `QuantumBudget.path()`.
  */
-import type { Rational } from "@finisher/core-types";
+import type { Asset, Project, Rational } from "@finisher/core-types";
 import type { AudioPath } from "./audio/mix-ahead.ts";
 import { WorkletAudio } from "./audio/output.ts";
 import { type AudioClockSource, Scheduler, type SchedulerReport } from "./clock/scheduler.ts";
@@ -100,6 +100,17 @@ export interface SessionLike {
 
 export type ProviderMake = () => Promise<FrameProvider>;
 
+/** Where a probe's Element Timing entries go: the scheduler (`Scheduler.presented`, `probeUnusable`). */
+export interface ProbeSink {
+  presented(id: number, presentationTime: number): void;
+  unusable(id: number): void;
+}
+
+export interface ProbeHost {
+  insert(id: number): void;
+  close(): void;
+}
+
 export interface CoreOptions {
   readonly projectId: string;
   readonly branch: string;
@@ -119,8 +130,11 @@ export interface CoreOptions {
   /** Notices the player starts with (the fallback's `PREVIEW_UNSUPPORTED`). */
   readonly notices?: readonly FinErrorLike[];
   readonly codec?: ProxyCodec;
-  /** Inserts an Element Timing probe (`attachElementTimingProbe`). */
-  readonly probe?: (id: number) => void;
+  /**
+   * The Element Timing probe (`attachElementTimingProbe`): made with the scheduler's sink, its
+   * `insert` called on the rAFs the scheduler names, closed with the player.
+   */
+  readonly probe?: (sink: ProbeSink) => ProbeHost;
   /** Gives the caller the player's notice sink (notices raised in the render worker, the `<video>`). */
   readonly connect?: (add: (n: FinErrorLike) => void) => void;
   readonly onClose?: () => void;
@@ -164,6 +178,7 @@ class Core implements Player {
   #stallTimer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
   readonly #unsub: Array<() => void> = [];
+  readonly #probe: ProbeHost | undefined;
 
   constructor(o: CoreOptions, info: TimelineInfo) {
     this.#o = o;
@@ -176,6 +191,7 @@ class Core implements Player {
     o.connect?.((n) => this.#log.add(n));
     if (o.audio !== undefined) this.#unsub.push(o.audio.onStall((n) => this.#stall(n)));
     this.#unsub.push(o.session.on((e) => this.#session(e)));
+    this.#probe = o.probe?.({ presented: (id, t) => this.#scheduler.presented(id, t), unusable: (id) => this.#scheduler.probeUnusable(id) });
   }
 
   async init(): Promise<void> {
@@ -226,7 +242,7 @@ class Core implements Player {
       }
       const plan = this.#o.session.current().audioJson(this.#o.timeline, "0", this.#info.end);
       const startCtx = await this.#o.audio!.start(plan, Math.round(seconds(pos) * RATE));
-      if (run !== this.#run || this.#state !== "playing" || this.#mode !== "engine") return;
+      if (Number.isNaN(startCtx) || run !== this.#run || this.#state !== "playing" || this.#mode !== "engine") return;
       this.#scheduler.play(startCtx, this.#o.now());
     } catch (e) {
       this.#notice(e);
@@ -295,7 +311,7 @@ class Core implements Player {
       return;
     }
     const k = this.#scheduler.tick(ts);
-    if (k.probe !== null) this.#o.probe?.(k.probe);
+    if (k.probe !== null) this.#probe?.insert(k.probe);
     if (this.#state !== "playing") return;
     this.#ticked = k.state;
     this.#o.audio?.playhead?.(k.seconds);
@@ -363,11 +379,18 @@ class Core implements Player {
       this.#log.add({ ...e, details: { ...((e.details ?? {}) as object), provider: p.name, then: remount ? "remount" : "fallback" } });
       if (remount) {
         this.#remounts++;
-        this.#provider = await this.#make!();
-        return;
+        try {
+          this.#provider = await this.#make!();
+          return;
+        } catch (err) {
+          // The new device was refused too (the usual case after a real loss): the fallback.
+          this.#notice(err);
+        }
       }
       await this.#toFallback();
-    })().finally(() => (this.#losing = undefined));
+    })()
+      .catch((err: unknown) => this.#notice(err))
+      .finally(() => (this.#losing = undefined));
     return this.#losing;
   }
 
@@ -377,8 +400,8 @@ class Core implements Player {
     this.#mode = "fallback";
     this.#o.audio?.stop();
     this.#o.audio?.close();
-    this.#provider = await this.#o.serverFrames();
     this.#video = this.#o.video();
+    this.#provider = await this.#o.serverFrames();
     if (wasPlaying) void this.#startPlayback();
   }
 
@@ -428,6 +451,7 @@ class Core implements Player {
     this.#run++;
     if (this.#raf !== undefined) this.#o.cancelRaf(this.#raf);
     clearTimeout(this.#stallTimer);
+    this.#probe?.close();
     for (const u of this.#unsub) u();
     this.#provider?.close();
     this.#video?.close();
@@ -473,22 +497,34 @@ async function session(o: PlayerOptions, onProject: (project: unknown) => void):
 }
 
 /** Each asset's audio as the snapshot holds it (the feeder's routing, `sourcesFor`). */
-function audioAssets(project: unknown): AudioTarget["assets"] {
-  const assets = ((project as { assets?: Record<string, { video?: unknown; audio?: { channels?: number } }> })?.assets ?? {}) as Record<string, { video?: unknown; audio?: { channels?: number } }>;
-  return Object.fromEntries(Object.entries(assets).filter(([, a]) => a.audio !== undefined).map(([id, a]) => [id, { channels: a.audio?.channels ?? 2, video: a.video !== undefined }]));
+function audioAssets(project: Project): AudioTarget["assets"] {
+  const out: Record<string, { channels: number; video: boolean }> = {};
+  for (const [id, a] of Object.entries(project.assets ?? {}) as Array<[string, Asset]>) if (a.audio !== undefined) out[id] = { channels: a.audio.channels, video: a.video !== undefined };
+  return out;
 }
 
-function pageClock(): Pick<CoreOptions, "raf" | "cancelRaf" | "now" | "display" | "displayIntervalMs" | "probe"> {
-  const probe = (onPresented: (id: number, t: number) => void) => attachElementTimingProbe({ document: document as never, PerformanceObserver: PerformanceObserver as never, onPresented });
-  let presented: ((id: number, t: number) => void) | undefined;
-  const p = typeof PerformanceObserver === "function" ? probe((id, t) => presented?.(id, t)) : undefined;
+/** The page globals `pageClock` reads (injected in tests). */
+export interface PageScope {
+  readonly document: unknown;
+  readonly PerformanceObserver?: unknown;
+  readonly requestAnimationFrame: (f: (ts: number) => void) => number;
+  readonly cancelAnimationFrame: (id: number) => void;
+  readonly performance: { now(): number };
+  readonly navigator: { userAgent: string };
+}
+
+/** rAF, the clock, the display row and the Element Timing probe of a page. */
+export function pageClock(g: PageScope = globalThis as unknown as PageScope): Pick<CoreOptions, "raf" | "cancelRaf" | "now" | "display" | "displayIntervalMs" | "probe"> {
+  const Observer = g.PerformanceObserver;
   return {
-    raf: (f) => requestAnimationFrame(f),
-    cancelRaf: (id) => cancelAnimationFrame(id),
-    now: () => performance.now(),
-    display: displayConstantsFor(detectDisplayPlatform(navigator)),
+    raf: (f) => g.requestAnimationFrame(f),
+    cancelRaf: (id) => g.cancelAnimationFrame(id),
+    now: () => g.performance.now(),
+    display: displayConstantsFor(detectDisplayPlatform(g.navigator)),
     displayIntervalMs: 1000 / 60,
-    ...(p === undefined ? {} : { probe: (id: number) => p.insert(id) }),
+    ...(typeof Observer !== "function"
+      ? {}
+      : { probe: (sink: ProbeSink) => attachElementTimingProbe({ document: g.document as never, PerformanceObserver: Observer as never, onPresented: (id, t) => sink.presented(id, t), onUnusable: (id) => sink.unusable(id) }) }),
   };
 }
 
@@ -510,11 +546,17 @@ export async function mount(o: PlayerOptions): Promise<Player> {
   const missing = missingApis();
   if (missing.length > 0) throw unsupported(missing);
   let assets: AudioTarget["assets"] = {};
-  const s = await session(o, (p) => (assets = audioAssets(p)));
-  await s.ready;
+  const s = await session(o, (p) => (assets = audioAssets(p as Project)));
+  try {
+    await s.ready;
+  } catch (e) {
+    await s.close();
+    throw e;
+  }
   const worker = new Worker(new URL("./render-worker.js", import.meta.url), { type: "module" });
   const client = new RenderWorkerClient(worker as never, o.rpc);
   let audio: WorkletAudio | undefined;
+  let video: HTMLVideoElement | undefined;
   try {
     await client.canvas(o.canvas.transferControlToOffscreen());
     const names = await client.providers();
@@ -522,7 +564,7 @@ export async function mount(o: PlayerOptions): Promise<Player> {
     const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end };
     const engine = PROVIDER_ORDER.filter((n) => names.includes(n)).map((n) => () => client.provider(n, ctx));
     audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets }) });
-    const video = videoBeside(o.canvas);
+    const el = (video = videoBeside(o.canvas));
     const caps = new CapUrls({ rpc: o.rpc, baseUrl: location.origin });
     let add: ((n: FinErrorLike) => void) | undefined;
     const notice = (n: FinErrorLike): void => add?.(n);
@@ -536,15 +578,16 @@ export async function mount(o: PlayerOptions): Promise<Player> {
       engine,
       audio: out,
       serverFrames: () => client.provider("serverFrames", ctx),
-      video: () => new VideoPlayback({ video, canvas: o.canvas, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t), onNotice: notice }),
+      video: () => new VideoPlayback({ video: el, canvas: o.canvas, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t), onNotice: notice }),
       connect: (a) => (add = a),
       onClose: () => {
         client.close();
         worker.terminate();
-        video.remove();
+        el.remove();
       },
     });
   } catch (e) {
+    video?.remove();
     audio?.close();
     client.close();
     worker.terminate();
@@ -560,21 +603,28 @@ export async function mount(o: PlayerOptions): Promise<Player> {
  */
 export async function mountFallback(o: PlayerOptions & { reason?: FinErrorLike }): Promise<Player> {
   const s = await session(o, () => undefined);
-  await s.ready;
-  const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
-  const caps = new CapUrls({ rpc: o.rpc, baseUrl: location.origin });
-  const surface = canvasSurface(o.canvas as never);
-  const video = videoBeside(o.canvas);
-  let add: ((n: FinErrorLike) => void) | undefined;
-  const notice = (n: FinErrorLike): void => add?.(n);
-  return createPlayer({
-    ...o,
-    ...pageClock(),
-    session: s,
-    serverFrames: async () => new ServerFrames({ rpc: o.rpc, bytes: caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, surface, onNotice: notice }),
-    video: () => new VideoPlayback({ video, canvas: o.canvas, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t), onNotice: notice }),
-    notices: o.reason === undefined ? [] : [o.reason],
-    connect: (a) => (add = a),
-    onClose: () => video.remove(),
-  });
+  let video: HTMLVideoElement | undefined;
+  try {
+    await s.ready;
+    const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
+    const caps = new CapUrls({ rpc: o.rpc, baseUrl: location.origin });
+    const surface = canvasSurface(o.canvas as never);
+    const el = (video = videoBeside(o.canvas));
+    let add: ((n: FinErrorLike) => void) | undefined;
+    const notice = (n: FinErrorLike): void => add?.(n);
+    return await createPlayer({
+      ...o,
+      ...pageClock(),
+      session: s,
+      serverFrames: async () => new ServerFrames({ rpc: o.rpc, bytes: caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, surface, onNotice: notice }),
+      video: () => new VideoPlayback({ video: el, canvas: o.canvas, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t), onNotice: notice }),
+      notices: o.reason === undefined ? [] : [o.reason],
+      connect: (a) => (add = a),
+      onClose: () => el.remove(),
+    });
+  } catch (e) {
+    video?.remove();
+    await s.close();
+    throw e;
+  }
 }

@@ -106,7 +106,7 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
           return reply(m.id, true);
         case "open": {
           const make = providers[m.name as ProviderName];
-          if (make === undefined) throw { code: "PREVIEW_UNSUPPORTED", message: `this render worker has no ${String(m.name)} provider`, details: { missing: [] } };
+          if (make === undefined) throw { code: "INTERNAL", message: `this render worker has no ${String(m.name)} provider`, details: { where: "renderWorker", provider: m.name } };
           const ctx = m.ctx as OpenContext;
           const p = await make({ ...ctx, rpc, bytes: caps, surface: surface(), onNotice: notice } as ProviderContext);
           const pid = ++pids;

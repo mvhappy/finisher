@@ -2,7 +2,7 @@
 // and the render worker's seam (`render-worker.ts`) over a real `MessageChannel`.
 import { MessageChannel } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
-import { type AudioOut, createPlayer, mount, type PlayerCore, type ProviderMake, type VideoPlaybackLike } from "../src/player.ts";
+import { type AudioOut, type CoreOptions, createPlayer, mount, pageClock, type PlayerCore, type ProviderMake, type VideoPlaybackLike } from "../src/player.ts";
 import { missingApis, PREVIEW_APIS } from "../src/notices.ts";
 import type { DrawRequest, Drawn, FrameProvider, ProviderContext } from "../src/provider.ts";
 import { RenderWorkerClient, serveRenderWorker } from "../src/render-worker.ts";
@@ -140,7 +140,7 @@ function fakeVideo() {
   return v satisfies VideoPlaybackLike;
 }
 
-async function core(o: { engine?: ProviderMake[]; serverFrames: ProviderMake; audio?: AudioOut; video?: () => VideoPlaybackLike }): Promise<{ p: PlayerCore; f: ReturnType<typeof frames> }> {
+async function core(o: { engine?: ProviderMake[]; serverFrames: ProviderMake; audio?: AudioOut; video?: () => VideoPlaybackLike; probe?: CoreOptions["probe"] }): Promise<{ p: PlayerCore; f: ReturnType<typeof frames> }> {
   const f = frames();
   const p = await createPlayer({
     projectId: "p1",
@@ -154,6 +154,7 @@ async function core(o: { engine?: ProviderMake[]; serverFrames: ProviderMake; au
     ...f,
     display: displayConstantsFor({ os: "linux", browser: "chromium" }),
     displayIntervalMs: 1000 / 60,
+    ...(o.probe === undefined ? {} : { probe: o.probe }),
   });
   return { p, f };
 }
@@ -221,6 +222,31 @@ describe("remount and fallback", () => {
     expect(server.made[0]!.closed).toBe(true);
   });
 
+  it("device_lost_remount_that_fails_goes_to_the_fallback", async () => {
+    // After a real device loss the new device is usually refused too: the remount fails.
+    const compositor = factory("compositor");
+    let made = 0;
+    const make: ProviderMake = async () => {
+      if (++made === 2) throw finErr("GPU_UNAVAILABLE", { reason: "deviceLost" });
+      return compositor.make();
+    };
+    const server = factory("serverFrames");
+    const { p } = await core({ engine: [make], serverFrames: server.make, audio: fakeAudio() });
+    await p.seek("1");
+    compositor.made[0]!.lose = true;
+    await p.seek("3/2");
+    expect(made).toBe(2);
+    expect(server.made).toHaveLength(1);
+    expect(server.made[0]!.draws.map((d) => d.time)).toEqual(["3/2"]);
+    const r = p.report();
+    expect(r).toMatchObject({ mode: "fallback", provider: "serverFrames", remounts: 1 });
+    expect(r.notices.map((n) => n.code)).toEqual(["GPU_DEVICE_LOST", "GPU_UNAVAILABLE"]);
+    // Later draws still draw.
+    await p.seek("2");
+    expect(server.made[0]!.draws.map((d) => d.time)).toEqual(["3/2", "2"]);
+    await p.close();
+  });
+
   it("fallback_reports_absent_layers", async () => {
     const server = factory("serverFrames");
     const video = fakeVideo();
@@ -281,6 +307,63 @@ describe("engine playback", () => {
   });
 });
 
+describe("presentation probe", () => {
+  it("probe_reaches_the_scheduler_and_closes_with_the_player", async () => {
+    const inserted: number[] = [];
+    let sink: Parameters<NonNullable<CoreOptions["probe"]>>[0] | undefined;
+    let closed = false;
+    const { p, f } = await core({
+      engine: [factory("compositor").make],
+      serverFrames: factory("serverFrames").make,
+      audio: fakeAudio(),
+      probe: (s) => {
+        sink = s;
+        return { insert: (id) => void inserted.push(id), close: () => void (closed = true) };
+      },
+    });
+    f.step();
+    expect(inserted).toEqual([0]);
+    sink!.presented(0, f.now() + 7);
+    expect(p.report().scheduler?.probes).toBe(1);
+    await p.close();
+    expect(closed).toBe(true);
+  });
+
+  it("page_clock_probe_wires_element_timing", () => {
+    const spans: Array<{ attrs: Record<string, string>; removed: boolean }> = [];
+    const document = {
+      createElement: () => {
+        const el = { attrs: {} as Record<string, string>, removed: false, style: {}, textContent: "", setAttribute: (k: string, v: string) => void (el.attrs[k] = v), remove: () => void (el.removed = true) };
+        spans.push(el);
+        return el;
+      },
+      body: { append: () => undefined },
+    };
+    let fire: ((list: { getEntries(): unknown[] }) => void) | undefined;
+    let disconnected = false;
+    class PerformanceObserver {
+      constructor(cb: (list: { getEntries(): unknown[] }) => void) {
+        fire = cb;
+      }
+      observe(): void {}
+      disconnect(): void {
+        disconnected = true;
+      }
+    }
+    const clock = pageClock({ document, PerformanceObserver, requestAnimationFrame: () => 1, cancelAnimationFrame: () => undefined, performance: { now: () => 0 }, navigator: { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0" } } as never);
+    const got: Array<[number, number]> = [];
+    const host = clock.probe!({ presented: (id, t) => void got.push([id, t]), unusable: () => undefined });
+    host.insert(3);
+    expect(spans[0]!.attrs.elementtiming).toBe("fin-probe-3");
+    fire!({ getEntries: () => [{ identifier: "fin-probe-3", presentationTime: 42 }] });
+    expect(got).toEqual([[3, 42]]);
+    host.insert(4);
+    host.close();
+    expect(disconnected).toBe(true);
+    expect(spans.every((s) => s.removed)).toBe(true);
+  });
+});
+
 describe("render worker", () => {
   it("remote_provider_draws_in_the_worker_and_calls_back", async () => {
     const { port1, port2 } = new MessageChannel();
@@ -306,6 +389,8 @@ describe("render worker", () => {
     const client = new RenderWorkerClient(port1 as unknown as MessagePort, rpc as never);
     try {
       expect(await client.providers()).toEqual(["serverFrames"]);
+      // A provider this worker does not have is the caller's mistake, not a missing browser API.
+      await expect(client.provider("compositor", { projectId: "p1", branch: "main", timeline: "tl1", fps: "30" })).rejects.toMatchObject({ code: "INTERNAL", details: { provider: "compositor" } });
       const remote = await client.provider("serverFrames", { projectId: "p1", branch: "main", timeline: "tl1", fps: "30" });
       expect(calls).toEqual([{ projectId: "p1", timeline: "tl1", at: ["0"] }]);
       const d = await remote.draw({ seq: 1, tick: 1, time: "1", frame: 30, planJson: "{}", dragging: false, playing: false });
