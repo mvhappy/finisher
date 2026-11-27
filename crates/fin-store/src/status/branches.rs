@@ -51,10 +51,11 @@ impl Store {
         Ok(out)
     }
 
-    /// `branch`'s own reason: [`Store::branch_read_only`], else its lease's.
+    /// `branch`'s own reason: [`Store::branch_read_only`], else its lease's, else a differing
+    /// seed's (#578).
     fn branch_own_read_only(&self, branch: &str) -> Option<crate::BranchReadOnly> {
         self.branch_read_only(branch).or_else(|| {
-            self.lease_read_only_of(branch)
+            self.branch_write_reason(branch)
                 .map(|reason| crate::BranchReadOnly {
                     reason,
                     scope: branch.to_string(),

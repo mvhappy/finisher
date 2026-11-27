@@ -10,7 +10,7 @@
 //! name its `branch` record (`branchRecord`, Decision 33); every other segment is classified
 //! after the worklist ([`super::aside::leftovers`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[cfg(any(test, feature = "test-hooks"))]
 use fin_core::CoreError;
@@ -36,7 +36,8 @@ pub(super) struct PassOut {
     pub(super) dirs: HashMap<String, Vec<SegRef>>,
 }
 
-/// Resolves and applies every branch the DB knows, inside the pass's transaction.
+/// Resolves and applies every branch the DB knows, inside the pass's transaction; with
+/// `only` (D2's inline pass, `super::filtered`), only those branches.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_branches(
     txn: &Transaction,
@@ -48,6 +49,7 @@ pub(super) fn resolve_branches(
     held_by_branch: &std::collections::BTreeMap<String, u64>,
     tops: &LeaseTops,
     kind: StorageKind,
+    only: Option<&BTreeSet<String>>,
 ) -> Result<PassOut, StoreError> {
     let mut cache = HashMap::new();
     let mut new_heads: Vec<(String, Option<Head>)> = vec![];
@@ -82,7 +84,7 @@ pub(super) fn resolve_branches(
     }
     let mut seen = HashSet::new();
     while let Some(branch) = work.pop_front() {
-        if seen.contains(&branch) {
+        if seen.contains(&branch) || only.is_some_and(|o| !o.contains(&branch)) {
             continue;
         }
         if let Some(cands) = firsts.get(&branch) {

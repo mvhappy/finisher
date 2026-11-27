@@ -256,6 +256,14 @@ impl Follow {
         !self.arriving_files.is_empty()
     }
 
+    /// Whether anything under `dir` (a `segments/<b>/`, as the folder describes it) has not
+    /// arrived yet: the sync gate of branch `b` (spec 4 §4.9.3).
+    pub(crate) fn arriving_in(&self, dir: &Path) -> bool {
+        self.arriving_files
+            .iter()
+            .any(|f| Path::new(f).starts_with(dir))
+    }
+
     /// Each waiting segment and how long it has waited, by `now`.
     pub(crate) fn waiting_for(
         &self,
@@ -350,12 +358,13 @@ impl Store {
     /// Why a write on `branch` is refused, if it is: the project's reason, else its
     /// subtree's (`CHAIN_FORK`, `CONFLICT_COPY` on it or an ancestor, [`crate::scope`]), else
     /// `REMOTE_OWNER` (`crate::branch::authority`), else its own lease's (`LEASE_HELD`,
-    /// `LEASE_LOST`, `CATCHING_UP`; spec 4 §4.9.3 precedence).
+    /// `LEASE_LOST`, `CATCHING_UP`; spec 4 §4.9.3 precedence), else `CATCHING_UP` while it rests
+    /// on a differing seed (#578).
     pub fn read_only_for(&self, branch: &str) -> Option<ReadOnlyReason> {
         let id = self.branch_or_raw(branch);
         self.project_read_only()
             .or_else(|| self.branch_read_only(branch).map(|s| s.reason))
-            .or_else(|| self.lease_read_only_of(&id))
+            .or_else(|| self.branch_write_reason(&id))
     }
 
     /// The branch's own reason, if it has one (`branch` an id or a name): its subtree's,

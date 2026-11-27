@@ -242,12 +242,17 @@ pub(crate) fn export_with<A: StoreAccess>(
     let Some((fence, sweep, dirs_of)) = begin else {
         return Ok(step::linked(access, report));
     };
-    if fence.check().is_err() {
-        if let Some(t) = sweep {
+    // The round's fresh fence pass. A branch it finds lost is skipped below, the others
+    // export (each segment fenced again by its own branch's lease); only the temp sweep
+    // needs the lease that fenced it.
+    let fenced = fence.check().is_ok();
+    let sweep = match sweep {
+        Some(t) if !fenced => {
             access.with(|s| s.export.temps = t);
+            None
         }
-        return Ok(step::linked(access, report));
-    }
+        sweep => sweep,
+    };
     let Some(twin) = access.with(|s| s.twin_mark()) else {
         return Ok(None);
     };
@@ -297,6 +302,10 @@ pub(crate) fn export_with<A: StoreAccess>(
                 }
             }
         }
+    }
+    if !fenced && report.segments_written == 0 && report.error.is_none() {
+        // Nothing written, its lease lost: as a pass that may write nothing.
+        return Ok(step::linked(access, report));
     }
     let error = report.error.clone();
     let Some(()) = access.with(|s| {

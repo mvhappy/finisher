@@ -110,9 +110,9 @@ impl Store {
     /// Each refusal is answered at its branch, after the subtree and `REMOTE_OWNER`
     /// (precedence), for a set as for one branch. Several branches (all or nothing): any
     /// refusal refuses the write; a branch held elsewhere is `LEASE_HELD` listing every branch
-    /// held elsewhere (`details.branches`), one that cannot be reached `LEASE_LOST`. An
-    /// acquisition whose ordering-rule block needs no wait runs the import pass that lifts it
-    /// (`Store::acquire_lifting`; until Task 7's filtered pass), unless the set was refused.
+    /// held elsewhere (`details.branches`), one that cannot be reached `LEASE_LOST`. The set's
+    /// ordering-rule blocks whose wait is over are lifted by one inline pass
+    /// (`Store::acquire_lifting`, D2), unless the set was refused.
     pub(super) fn acquire_set(
         &mut self,
         want: &BTreeSet<String>,
@@ -152,15 +152,13 @@ impl Store {
     }
 
     /// Lets go of the leases a refused write acquired (`taken`), as they were before it: each
-    /// still held is released, and the ordering rule's block is as at the write's start
+    /// still held is released, and its ordering-rule block is as at the write's start
     /// (`gate`): what those acquisitions armed goes with them. A wait one of them armed is
-    /// kept for that branch's next acquisition (`LeaseCtl::waits`, D2); a block a clean pass
-    /// of this write lifted stays lifted.
+    /// kept for that branch's next acquisition (`LeaseCtl::waits`, D2); the other branches'
+    /// blocks are their own (a block a clean pass of this write lifted stays lifted).
     pub(super) fn release_taken(&mut self, taken: &[String], gate: Gate) {
         self.release_taken_by(taken, "released: the write that took it was refused", false);
-        if self.ctl.gate() != Gate::Open {
-            self.ctl.set_gate(gate);
-        }
+        self.ctl.restore_gates(taken, &gate);
     }
 
     /// The error of a write that ran out of rounds: the branches its last round still needed

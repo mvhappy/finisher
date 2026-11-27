@@ -65,29 +65,53 @@
 //!
 //! # The ordering rule
 //!
-//! After every acquisition (at open, an automatic re-acquisition or takeover, a manual
-//! takeover) commits and exports are blocked (`CATCHING_UP`) until an import pass at the new
-//! epoch has resolved every branch with nothing `waiting` and no import error. Otherwise a
-//! stale local tail, or a commit on top of it, would be written at the new epoch and beat
-//! records other servers exported meanwhile (it would launder: the export labels segments with
-//! the commit epoch, but a new commit raises the tail's epoch).
+//! The rule is per branch (spec 4 §4.9.3 "The ordering rule is per branch"; U2 stage 3 Task
+//! 7). After an acquisition of branch `b` (a write's, the restart shortcut at open, a poll's
+//! for rows to export, a compaction run's, a takeover) commits and exports **on `b`** are
+//! blocked (`CATCHING_UP`, `details {branch, retryAfterMs}`) until an import pass that started
+//! after the acquisition has resolved `b` and its ancestor chain (fork points included) with
+//! nothing `waiting` and no import error. The other branches keep committing and exporting.
+//! Otherwise a stale local tail, or a commit on top of it, would be written at the new epoch
+//! and beat records other servers exported meanwhile (it would launder: the export labels
+//! segments with the commit epoch, but a new commit raises the tail's epoch). A brand-new
+//! branch of this device needs no pass: nothing can exist under a fresh id.
 //!
-//! When the replaced record (`leases/main.json`) names another server (or was damaged), or a
-//! claim above the highest epoch in our database belongs to another server, or the record was
-//! missing while
-//! the folder holds a segment by another writer or above our epochs, that server may have
-//! exported files our directory listing does not show yet. Then the pass that lifts the block must
-//! start at least the folder's directory-cache window after the acquisition (monotonic;
-//! [`Store::dir_cache`], [`DirCache::on`]): 10 s ([`DIR_CACHE_WINDOW`], the Windows SMB
-//! directory cache), 65 s on a network share mounted by macOS ([`MACOS_DIR_CACHE_WINDOW`]),
-//! or a Linux NFS mount's directory attribute timeout (the larger of `acdirmin` and
-//! `acdirmax`) plus 5 s (65 s by default). Passes before that still import.
+//! When `b`'s replaced record (`leases/<b>.json`) names another server (or was damaged), or a
+//! claim of `b` above the highest epoch of `b` in our database belongs to another server, or
+//! the record was missing while `segments/<b>/` holds a segment by another writer or above our
+//! epochs of `b`, that server may have exported files our directory listing does not show yet.
+//! Then the pass that lifts the block must start at least the folder's directory-cache window
+//! after the acquisition (monotonic; [`Store::dir_cache`], [`DirCache::on`]): 10 s
+//! ([`DIR_CACHE_WINDOW`], the Windows SMB directory cache), 65 s on a network share mounted by
+//! macOS ([`MACOS_DIR_CACHE_WINDOW`]), or a Linux NFS mount's directory attribute timeout (the
+//! larger of `acdirmin` and `acdirmax`) plus 5 s (65 s by default). Passes before that still
+//! import. Re-taking our own released record needs no wait. A wait an acquisition armed
+//! survives the lease's release and re-acquisition in the process (D2), and a lease whose
+//! block is pending is not idle-released.
 //!
-//! On a sync folder the block also stays while any file under `segments/` has not arrived
-//! (a placeholder, or incomplete). The window is a directory-cache bound, not a propagation
-//! bound: after a confirmed takeover on a sync folder the other machine's last edits may
-//! still be on their way; status lists what is arriving (`SYNC_ARRIVING`), and nothing
-//! bounds what has not started arriving.
+//! *Limit (#43):* the NFS window is sized from the mount's options as read at open, and
+//! measured only on a loopback share. A client that caches directory attributes longer than
+//! its options say (a remount with a longer `actimeo` after open, a caching layer in front of
+//! the server) can show a listing older than the wait, and the rule then lifts the block too
+//! early; per branch, the inline pass trusts the same window.
+//!
+//! On a sync folder the block also stays while any file under `segments/<b>/` has not arrived
+//! (a placeholder, or incomplete); other branches' directories do not hold it. The window is a
+//! directory-cache bound, not a propagation bound: after a confirmed takeover on a sync folder
+//! the other machine's last edits may still be on their way; status lists what is arriving
+//! (`SYNC_ARRIVING`), and nothing bounds what has not started arriving.
+//!
+//! The tick's full pass lifts every block it may (`Store::after_pass`). A write (D2 (a)),
+//! and every other acquisition outside the tick, lifts the blocks of the branches it named
+//! whose wait is over itself (`tick::gate`): a tick pass that started after them and is still
+//! running is used instead, else one inline pass, the ordinary pass filtered to those branches
+//! and their ancestor chains (`crate::import::filtered`). Its bound: one uncached listing per
+//! chain directory, applying nothing; if the chain has anything to import (a segment of `b`
+//! not imported yet) or the sync gate of `segments/<b>/` is closed, the write is refused
+//! `CATCHING_UP` with the next poll as `retryAfterMs` and the poll finishes the work. While
+//! the wait runs, `retryAfterMs` is what is left of it. A write to several branches lifts them
+//! in one pass and is refused for all of them at once (`details {branches, retryAfterMs}`,
+//! the largest), keeping the leases it acquired.
 
 use std::time::{Duration, Instant};
 
@@ -265,8 +289,8 @@ impl Store {
     }
 
     /// After an import pass that started at `started` (by the lease's clock): queues its
-    /// events, notes what it found for status and lifts the ordering rule's block when it may
-    /// (module docs). `copies`: the project file's conflict copies, listed with the pass.
+    /// events, notes what it found for status and lifts each branch's ordering-rule block it
+    /// may (module docs). `copies`: the project file's conflict copies, listed with the pass.
     fn after_pass(&mut self, started: Instant, r: &ImportReport, copies: Vec<String>) {
         // A newer project file or segment lets go of the lease (`crate::newer`).
         self.follow_if_newer();
@@ -285,14 +309,24 @@ impl Store {
         let kind = self.storage_kind();
         self.follow
             .observe(r, kind, &self.project_dir, copies, started);
-        if let Gate::Pending { wait_until } = self.ctl.gate()
-            && wait_until.is_none_or(|t| started >= t)
-            && r.waiting.is_empty()
-            && r.error.is_none()
-            && !(kind.is_sync() && self.follow.arriving())
-            && self.holding()
-        {
-            self.ctl.set_gate(Gate::Open);
+        if r.error.is_some() {
+            return;
+        }
+        // Each branch's block, by its own chain and directory (Task 7).
+        for b in self.ctl.gate().branches() {
+            let Some(p) = self.ctl.gate_of(&b) else {
+                continue;
+            };
+            let arriving = kind.is_sync()
+                && crate::folder::FolderKey::segments(&b)
+                    .is_ok_and(|d| self.follow.arriving_in(&self.folder.describe(&d)));
+            if p.lifted_by(started)
+                && self.holds(&b)
+                && !arriving
+                && self.settled(&self.chain_of(&b))
+            {
+                self.ctl.open_gate(&b);
+            }
         }
     }
 
@@ -328,6 +362,7 @@ impl Store {
 }
 
 mod acquire;
+mod gate;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod hooks;
 mod leases;
@@ -337,6 +372,8 @@ mod relay;
 mod tests;
 
 pub(crate) use acquire::in_id_order;
+#[cfg(test)]
+pub(crate) use leases::Pending;
 pub(crate) use leases::{Gate, LeaseCtl};
 pub use phased::StoreAccess;
 pub(crate) use phased::{Direct, Phase};

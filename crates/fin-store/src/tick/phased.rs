@@ -42,6 +42,9 @@ pub(crate) struct Phase {
     pub(crate) io_gen: u64,
     /// A tick is running: one at a time ([`TickGuard`]).
     ticking: Arc<AtomicBool>,
+    /// A tick's import pass reading the folder without the store: when it started (the lease
+    /// clock) and the `io_gen` it was planned at (`Phase::reading_pass`).
+    reading: Option<(Instant, u64)>,
     /// Why the last background replay step failed: the next runs at a poll, not every tick,
     /// and status warns `SEED_UNCOMPARED` while diffs stay pending.
     /// The branch it replayed and the error code.
@@ -66,6 +69,14 @@ pub(crate) struct Phase {
 }
 
 impl Phase {
+    /// When the tick's import pass that is reading the folder now started, if one is and it
+    /// will be applied (nothing changed what it reads against since its plan): D2's "a tick
+    /// pass that started after the acquisition and is running" (`super::gate`).
+    pub(crate) fn reading_pass(&self) -> Option<Instant> {
+        let (started, io_gen) = self.reading?;
+        (io_gen == self.io_gen && self.ticking.load(Ordering::SeqCst)).then_some(started)
+    }
+
     /// A fresh state whose connection's commits are counted into `commits`.
     pub(crate) fn counting(commits: Arc<crate::rebuild::Commits>) -> Phase {
         Phase {
@@ -117,7 +128,14 @@ impl Store {
         now: Instant,
         opts: TickOptions,
     ) -> Result<Option<TickReport>, StoreError> {
-        let Some(Some(_guard)) = access.with(|s| TickGuard::take(&s.phase.ticking)) else {
+        let Some(Some(_guard)) = access.with(|s| {
+            let guard = TickGuard::take(&s.phase.ticking);
+            if guard.is_some() {
+                // An earlier tick's pass that never reached its apply reads nothing now.
+                s.phase.reading = None;
+            }
+            guard
+        }) else {
             return Ok(None);
         };
         if let Some(Some(e)) = access.with(|s| s.disconnected_error()) {
@@ -165,6 +183,7 @@ impl Store {
         started: Instant,
         mut read: ImportRead,
     ) -> Result<Option<ImportReport>, StoreError> {
+        self.phase.reading = None;
         let file = read.project_file.take();
         let copies = std::mem::take(&mut read.project_file_copies);
         let Some(r) = self.import_apply(read)? else {
@@ -196,7 +215,13 @@ impl Store {
 
 /// One import pass through `access`; `Some(None)` when it was not applied.
 fn pass<A: StoreAccess>(access: &mut A) -> Result<Option<Option<ImportReport>>, StoreError> {
-    let Some(p) = access.with(Store::pass_plan) else {
+    let Some(p) = access.with(|s| {
+        let p = s.pass_plan();
+        if let Ok(p) = &p {
+            s.phase.reading = Some((p.started, s.phase.io_gen));
+        }
+        p
+    }) else {
         return Ok(None);
     };
     let p = p?;
@@ -349,7 +374,10 @@ impl Store {
         // Acquiring stays under the lock: a takeover (a long call) must not race it. Each
         // attempt reads the folder, so a refused branch is tried again only after a beat.
         let acquired = self.acquire_unexported();
-        acquired && self.ctl.gate_needs_no_wait()
+        let now = self.ctl.now();
+        acquired
+            .iter()
+            .any(|b| self.ctl.gate_of(b).is_some_and(|p| p.waited(now)))
     }
 
     /// Step 5 of a poll: the daily backup, or noting it due.

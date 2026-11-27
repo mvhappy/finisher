@@ -1,0 +1,70 @@
+//! A scan of some branch directories only (U2 stage 3 Task 7, D2's inline import pass: spec 4
+//! §4.9.3 "The ordering rule is per branch"): one listing of each `segments/<b>/` asked for
+//! (refreshed first where the client caches listings, as the full scan does), each file
+//! classified as the full scan classifies it. The cache keeps every other directory's entries.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+
+use super::{Entry, Place, Scanner, Walk, file, list, valid_branch};
+use crate::folder::{FolderKey, SegmentStore, What};
+use crate::storage_kind::DirCache;
+
+impl Scanner {
+    /// The entries of `segments/<b>/` for each of `branches` (names that are no branch id
+    /// are skipped), in that order, then by name. A listing that fails, or a reserved
+    /// directory that is a link, fails the scan, as in [`Scanner::scan_folder_for`].
+    pub(crate) fn scan_branch_dirs(
+        &mut self,
+        folder: &dyn SegmentStore,
+        cache: DirCache,
+        branches: &[String],
+    ) -> io::Result<Vec<Entry>> {
+        let mut w = Walk {
+            old: std::mem::take(&mut self.cache),
+            new: HashMap::new(),
+            out: Vec::new(),
+        };
+        let mut listed: Vec<PathBuf> = Vec::new();
+        let walked = self.walk_dirs(&mut w, folder, cache, branches, &mut listed);
+        // What the listings found replaces what was cached under them; the rest stays.
+        let mut kept = w.old;
+        kept.retain(|p, _| !listed.iter().any(|d| p.starts_with(d)));
+        kept.extend(w.new);
+        self.cache = kept;
+        walked.map(|()| w.out)
+    }
+
+    fn walk_dirs(
+        &self,
+        w: &mut Walk,
+        folder: &dyn SegmentStore,
+        cache: DirCache,
+        branches: &[String],
+        listed: &mut Vec<PathBuf>,
+    ) -> io::Result<()> {
+        let mut keys = vec![FolderKey::dot(), FolderKey::segments_root()];
+        for b in branches.iter().filter(|b| valid_branch(b)) {
+            let Ok(dir) = FolderKey::segments(b) else {
+                continue;
+            };
+            if cache.refresh {
+                // The probe is a write: never through a link.
+                folder.validate(std::slice::from_ref(&dir))?;
+                folder.refresh_listing(&dir);
+            }
+            let items = list(folder, &dir)?;
+            listed.push(folder.describe(&dir));
+            keys.push(dir);
+            for f in items {
+                self.check_cancel()?;
+                if f.meta.what != What::Dir {
+                    file::entry(w, folder, &f, Place::Seg(b));
+                }
+            }
+        }
+        // A link swapped in while the files were read: nothing read through it is used.
+        folder.validate(&keys)
+    }
+}

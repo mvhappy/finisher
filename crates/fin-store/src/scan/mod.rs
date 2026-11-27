@@ -49,6 +49,7 @@
 //! snapshot above [`SNAPSHOT_CAP`] is `Damaged("too large")`; a foreign file above
 //! [`SEGMENT_CAP`] is listed without decoding.
 
+mod dirs;
 pub(crate) mod file;
 
 use std::collections::HashMap;

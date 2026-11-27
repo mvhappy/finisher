@@ -11,23 +11,21 @@ use super::rows::{last_pending, pending_branches};
 use crate::folder::SegmentStore;
 use crate::{Store, StoreError};
 
-/// Under the lock: whether this server may export now (in memory), and the temp sweep if due.
+/// Under the lock: whether this server may export now (in memory), and the temp sweep if due,
+/// fenced by the lease of `main` or else the first branch held and not blocked: the round's
+/// one fresh fence pass (spec 4 §4.9.3 "Fencing rides on the shared beat").
 pub(super) fn begin(
     store: &mut Store,
     now: Instant,
 ) -> Option<(Fence, Option<TempSweep>, Arc<dyn SegmentStore>)> {
-    // Read-only for the project (or `main`'s subtree, the whole project), not caught up after
-    // an acquisition, or holding no lease: nothing is exported. Each branch's own lease and
-    // subtree are looked at per branch ([`after_sweep`]).
-    let gated = matches!(store.ctl.gate(), crate::tick::Gate::Pending { .. });
-    if store.project_read_only().is_some()
-        || store.import.scopes.contains_key(crate::MAIN)
-        || gated
-        || !store.holding()
-    {
+    // Read-only for the project (or `main`'s subtree, the whole project), or holding no lease
+    // that is caught up: nothing is exported. Each branch's own lease, block and subtree are
+    // looked at per branch ([`after_sweep`]).
+    if store.project_read_only().is_some() || store.import.scopes.contains_key(crate::MAIN) {
         return None;
     }
-    let held = store.export.leases.held();
+    let mut held = store.export.leases.held();
+    held.retain(|b| !store.ctl.gated(b));
     let sweep_by = held
         .iter()
         .find(|b| *b == crate::MAIN)
@@ -83,8 +81,10 @@ pub(super) fn after_sweep(
             continue;
         }
         // A branch is exported only under its own lease (spec 4 §4.9.5 "Segments": a segment's
-        // epoch is its branch's): one not held waits for its next acquisition.
-        if !store.holds(&b) {
+        // epoch is its branch's): one not held (lost in the round's fence pass, too) waits for
+        // its next acquisition, and one the ordering rule blocks until it has caught up (spec
+        // 4 §4.9.3); the others export.
+        if !store.holds(&b) || store.ctl.gated(&b) {
             continue;
         }
         if let Some(last) = last_pending(&store.conn, &b)? {
