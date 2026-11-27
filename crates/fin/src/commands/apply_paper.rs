@@ -1,6 +1,6 @@
 //! Paper edits in `fin apply` (plan 7G Task 5, Decision 8): `{cmd: "paper", clip, quotes |
 //! words, mode, noFillers?}` is another spelling of `fin transcript cut|keep <clip>` (8C Task
-//! 20a), planned by [`transcript::plan`](crate::commands::transcript::plan) into the spec's one
+//! 20a), planned by [`transcript::plan_from`](crate::commands::transcript::plan_from) into the spec's one
 //! transaction: `quotes` are its `--quote`s, `words` its ranges. The clip's own transcript is
 //! read (`transcripts::fetch`, every page, validated); a quote is matched in the words the clip
 //! shows; `compose::paper_edit` plans the splits and range closes, whose `$cut<g>` gain the
@@ -23,7 +23,7 @@ use crate::commands::Builder;
 use crate::commands::builder::with_detail;
 use crate::commands::fixes;
 use crate::commands::transcript::{self, PaperArgs, TranscriptCmd};
-use crate::transcripts::NO_ANALYZER_FIX;
+use crate::transcripts::NOT_ANALYZED_FIX;
 
 /// A paper edit's `argsHash` input: `{cmd: "paper", args}`, with `--branch` when given.
 pub fn hashed(p: &Paper, branch: Option<&str>) -> Value {
@@ -59,7 +59,7 @@ pub fn plan(b: &mut Builder<'_>, p: &Paper, index: usize) -> Result<Value, CoreE
     crate::diag::note_input(&input);
     b.inputs.push(input);
     let held = b.holds_error();
-    let planned = transcript::plan(b, &as_transcript(p), &index.to_string());
+    let planned = transcript::plan_from(b, &as_transcript(p), &index.to_string(), false);
     let resolved = match planned.map_err(|e| missing(fixes::for_cli(e), &p.clip)) {
         Ok(r) => r,
         Err(e) => {
@@ -84,7 +84,7 @@ fn missing(mut e: CoreError, clip: &str) -> CoreError {
     }
     e.message = format!("clip {clip} has no transcript: {}", e.message);
     e.with_fix(format!(
-        "{NO_ANALYZER_FIX}; once the asset has a transcript, fin transcript show {clip} prints \
+        "{NOT_ANALYZED_FIX}; once the asset has a transcript, fin transcript show {clip} prints \
          its words and fin apply can cut them"
     ))
 }

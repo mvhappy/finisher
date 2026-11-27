@@ -263,6 +263,6 @@ fn a_missing_transcript_says_no_analyzer_is_enabled() {
     let e = fetch(&b, A1).unwrap_err();
     assert_eq!(e.code, "ARTIFACT_NOT_FOUND");
     assert_eq!(e.details, json!({ "asset": "a1", "kind": "transcript" }));
-    assert_eq!(e.fix.as_deref(), Some(NO_ANALYZER_FIX));
+    assert_eq!(e.fix.as_deref(), Some(NOT_ANALYZED_FIX));
     assert_eq!(b.asked.borrow().len(), 1, "one read, nothing started");
 }

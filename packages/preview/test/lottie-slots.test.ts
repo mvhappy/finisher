@@ -88,6 +88,24 @@ const px = (rgba: Uint8Array, r: GoldenCase["raster"], d: GoldenCase["display"],
 };
 
 describe("the Lottie worker", () => {
+  // Task 9: a refusal from past the size gate (#238) says so (`pastGate`), one of the gate does not,
+  // so the compositor provider counts only draws that got past it.
+  run("a_refusal_past_the_size_gate_is_tagged", async () => {
+    const w = new LottieWorker(engine);
+    const c = golden.cases[0] as GoldenCase;
+    const at = (checked: { side: number }, imgs: [string, Uint8Array][], id: number) => w.draw({ id, template: { key: "t", verdict: engine.blake3(archive), bytes: archive }, draw: { graphic: c.graphic, scale: c.scale, pins: "{}", images: imgs, checked } });
+    const gate = await at({ side: 0 }, images, 1);
+    expect(gate.ok).toBe(false);
+    if (!gate.ok) {
+      expect(gate.error.code).toMatch(/^TEMPLATE_/);
+      expect(gate.error.pastGate).toBeUndefined();
+    }
+    // Past the gate: an image slot whose bytes were not sent is the frame's own refusal.
+    const past = await at({ side: 8192 }, [], 2);
+    expect(past.ok, JSON.stringify(past)).toBe(false);
+    if (!past.ok) expect(past.error.pastGate).toBe(true);
+  });
+
   run("slot_json_equals_native", async () => {
     expect(built, `${dist} has no wasm build (FIN_REQUIRE_WASM=1)`).toBe(true);
     players.length = 0;

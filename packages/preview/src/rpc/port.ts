@@ -88,7 +88,7 @@ export function servePort(port: PortLike, rpc: Record<string, unknown>): () => v
   };
 }
 
-type Calls = Pick<PreviewRpc, "snapshotGet" | "opsSubscribe" | "mediaUrl" | "mediaProxy" | "jobsWatch" | "mediaPcm" | "mediaPreviewFrames" | "mediaTemplateVerdict">;
+type Calls = Pick<PreviewRpc, "snapshotGet" | "opsSubscribe" | "mediaUrl" | "mediaProxy" | "jobsWatch" | "mediaPcm" | "mediaPreviewFrames" | "mediaTemplateVerdict" | "fontsUrl">;
 
 /** The worker's side: `PreviewRpc` whose calls are answered by `servePort` across `port`. */
 export function portRpc(port: PortLike): Calls {
@@ -156,5 +156,6 @@ export function portRpc(port: PortLike): Calls {
     mediaPcm: call("mediaPcm"),
     mediaPreviewFrames: call("mediaPreviewFrames"),
     mediaTemplateVerdict: call("mediaTemplateVerdict"),
+    fontsUrl: call("fontsUrl"),
   } as Calls;
 }

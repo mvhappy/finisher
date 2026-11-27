@@ -53,8 +53,7 @@ fn copy_verified(from: &Path, to: &Path, length: u64, sha256: &str) -> Result<()
         dst.write_all(&buf[..n])
             .map_err(|e| RegistryError::io("write", to, e))?;
     }
-    dst.sync_all()
-        .map_err(|e| RegistryError::io("sync", to, e))?;
+    crate::atomic::sync_file(&dst).map_err(|e| RegistryError::io("sync", to, e))?;
     let mismatch = |reason: &str, message: String| {
         RegistryError::new("TUF_TARGET_MISMATCH", message, json!({ "reason": reason }))
     };

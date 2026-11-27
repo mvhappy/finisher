@@ -39,7 +39,7 @@ pub(super) fn plan_import(
     addr::track(&b.work, &track)?;
     let clip_id = b.id(clip);
     let range = a.range.as_deref().map(parse_words).transpose()?;
-    let fetched = clip_transcript(b, &clip_id)?;
+    let fetched = clip_transcript(b, &clip_id, false)?;
     let style = b.id(&a.style);
     let composed = captions_from_transcript(
         &b.work,

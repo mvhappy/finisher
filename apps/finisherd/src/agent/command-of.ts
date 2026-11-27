@@ -86,9 +86,6 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // name `models.list|fetch` (8C Task 20a).
   "models.watch",
   "models.rm",
-  // 8C Task 17-run: no `fin` command starts an analysis until Task 20b's `fin analysis run`.
-  "analysis.run",
-  "analysis.runLibrary",
   // The library's person-only and internal RPCs (the `fin library` ones are its commands'), and
   // the training store.
   "library.add",

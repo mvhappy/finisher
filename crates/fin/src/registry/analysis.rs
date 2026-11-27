@@ -1,9 +1,9 @@
-//! The `analysis` commands (plan 8C Task 20a): each command's row, with its marks, and its RPC
+//! The `analysis` commands (plan 8C Tasks 20a, 20b): each command's row, with its marks, and its RPC
 //! row. A new `analysis` command is a row in both lists here; `pnpm regen` lists the module in
 //! `index_gen.rs`.
 
 use crate::commands::analysis as an;
-use crate::registry::{Command, read, schema_of};
+use crate::registry::{Command, act, read, schema_of};
 use crate::registry_output::output_of;
 use crate::registry_rpcs::{NONE, P, Row, row, rpc};
 
@@ -47,6 +47,19 @@ pub const COMMANDS: &[Command] = &[
             || schema_of::<an::StatusArgs>("analysis.status"),
         )
     },
+    Command {
+        output: output_of::<an::out::AnalysisRunOutput>(),
+        sample: "analysis run --clip c1 --language en --no-wait",
+        // It submits jobs and may start model downloads: it mutates (D4), as `models.fetch`.
+        ..act(
+            959,
+            "analysis.run",
+            "analysis",
+            "(--asset <a> | --clip <c> | --library <l> --fingerprint <fp>) [--kind <k>] [--language <tag>] [--analyzer <id>] [--params <json>] [--no-wait]",
+            "make or find an artifact (default a transcript): ready at once when cached, else waits for its job (90 s, then WAIT_TIMEOUT naming it); --no-wait: the job",
+            || schema_of::<an::RunArgs>("analysis.run"),
+        )
+    },
 ];
 
 pub const ROWS: &[Row] = &[
@@ -57,4 +70,17 @@ pub const ROWS: &[Row] = &[
         &["projectId", "ref"]
     ),
     row!("analysis.status", rpc!("analysis.status"), NONE),
+    row!(
+        "analysis.run",
+        rpc!("analysis.run", "analysis.runLibrary"),
+        &[
+            "projectId",
+            "branch",
+            "asset",
+            "clip",
+            "library",
+            "fingerprint",
+            "kind"
+        ]
+    ),
 ];

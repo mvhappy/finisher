@@ -70,7 +70,12 @@ export type ContentBlockOut = typeof ContentBlockOut.Type;
 const ev = <T extends string, F extends Schema.Struct.Fields>(type: T, fields: F) =>
   Schema.Struct({ type: Schema.Literal(type), ...fields });
 
-const TurnStarted = ev("turnStarted", {});
+/**
+ * A turn began. `providerTurnId` (plan 7E Decision 18): the provider's own id for it, where the
+ * provider names its turns (Codex: one event per Codex turn, once `turn/start` named it); the
+ * runtime records each with the run it started in (`run_provider_turns`), for a rollback.
+ */
+const TurnStarted = ev("turnStarted", { providerTurnId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))) });
 const MessageDelta = ev("messageDelta", { text: Schema.String });
 const Message = ev("message", { role: Schema.Literals(["assistant", "user"]), blocks: Schema.Array(ContentBlock) });
 const ReasoningDelta = ev("reasoningDelta", { text: Schema.String });

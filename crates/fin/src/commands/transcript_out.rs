@@ -9,8 +9,26 @@ use fin_core::Rational;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::super::analysis::out::{Making, RunReply};
 use super::super::edit::out::{Committed, Planned};
 use super::super::item::out::resolved;
+
+/// `fin transcript show`: the words shown (`state: ready`) or, with `--no-wait` and none cached,
+/// the analysis started (`state: making`, the run's answer: its `job`, or the `models` it
+/// downloads first).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum TranscriptShowAnswer {
+    Shown(TranscriptShowOutput),
+    Making(RunReply<Making>),
+}
+
+/// The one `state` of a transcript shown.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Shown {
+    Ready,
+}
 
 /// A transcript builder's answer: the commit, `noop` (nothing to change: no commit, no record;
 /// `rev` the head as read), or with `--dry-run` the plan; `kind` says which.
@@ -39,10 +57,11 @@ pub struct Noop<R> {
 }
 
 resolved! {
-    /// `fin transcript show`: the transcript's ref, analyzer and models, the clip (`null` for an
+    /// `fin transcript show` (`state: ready`): the transcript's ref, analyzer and models, the clip (`null` for an
     /// asset) and asset it is of, the words shown (`shown`, `null` for none; `lines`, one per
     /// word) and `next`, the range of the words past this page (`null` after the last).
     TranscriptShowOutput {
+        pub state: Shown,
         pub rev: u64,
         pub artifact: String,
         pub analyzer: String,

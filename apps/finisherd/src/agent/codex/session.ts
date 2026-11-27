@@ -22,7 +22,9 @@
 //   (S1, `permissions.ts`: best effort); the backstop's `patchChanged` (S2) is the guard.
 // - **Turns** (Decision 13): `startTurn` emits `turnStarted` and sends `turn/start {threadId,
 //   input: [facts?, text]}`; the turn ends at `turn/completed` for one of the run's turn ids
-//   (`map.ts` `turnEnd`). The budget gate is asked once per Codex turn (7D Task 9).
+//   (`map.ts` `turnEnd`). The budget gate is asked once per Codex turn (7D Task 9). Each Codex turn
+//   id, once named, is a further `turnStarted {providerTurnId}` (Task 13: the runtime records it
+//   with its run, for a rollback's `thread/revert`, `rollback.ts`).
 // - **Steer** (owner Q4(a)): `turn/steer {expectedTurnId}` joins the running turn (no new turn,
 //   no `turnCompleted`). A refusal (`activeTurnNotSteerable`, no active turn, an id race), a steer
 //   while the turn id is not known yet or while Finisher interrupts holds the text; at the turn's
@@ -95,6 +97,8 @@ export interface CodexInstanceOptions {
   readonly closeGraceMs?: number;
   readonly exitWaitMs?: number;
   readonly ref: () => ProviderRef | null;
+  /** Task 13: `thread/revert` for a rollback to `toRun` (`rollback.ts`); absent, a rollback is refused. */
+  readonly revert?: (toRun: number, threadId: string) => Effect.Effect<void, FinError>;
 }
 
 type Item = InstanceItem<ServerNotification>;
@@ -128,6 +132,8 @@ export class CodexInstance implements CliInstance {
   #turnId: string | null = null;
   /** Every Codex turn id of the open run (a held steer's turn is one more). */
   readonly #turnIds = new Set<string>();
+  /** Every Codex turn id this instance announced (`turnStarted {providerTurnId}`), once each. */
+  readonly #named = new Set<string>();
   /** A `turn/start` not answered yet. */
   #starting: Promise<void> | null = null;
   #turnWritten: Promise<boolean> = Promise.resolve(false);
@@ -350,7 +356,15 @@ export class CodexInstance implements CliInstance {
 
   #adopt(id: string): void {
     this.#turnId = id;
+    this.#name(id);
+  }
+
+  /** A Codex turn id of the run, announced once (Decision 18). */
+  #name(id: string): void {
     this.#turnIds.add(id);
+    if (this.#named.has(id) || id === "" || id.length > 128) return;
+    this.#named.add(id);
+    this.#emit({ type: "turnStarted", providerTurnId: id });
   }
 
   async #turnCompleted(turn: Extract<KnownNotification, { method: "turn/completed" }>["params"]["turn"]): Promise<void> {
@@ -408,7 +422,7 @@ export class CodexInstance implements CliInstance {
         const r = await run(this.#o.rpc.request("turn/start", { threadId: thread, input: texts.map(text) }));
         written(true);
         if (this.#turnId === null && this.#turnOpen && !this.#turnIds.has(r.turn.id)) this.#adopt(r.turn.id);
-        else this.#turnIds.add(r.turn.id);
+        else this.#name(r.turn.id);
       } catch (e) {
         written(false);
         if (this.#gone() !== null || !this.#turnOpen) return;
@@ -552,8 +566,14 @@ export class CodexInstance implements CliInstance {
           const e = this.#port === null ? finError("INVALID_REQUEST", "no such Codex request", { harness: "codex", id }) : this.#port.respond(id, a);
           return e === null ? Effect.void : Effect.fail(e);
         }),
-      // TODO(7E Task 13): `thread/revert` by the durable run → turn map (Decision 18).
-      rollback: () => Effect.fail(finError("PROVIDER_UNAVAILABLE", "rolling a Codex thread back is not built yet", { harness: "codex", reason: "rollbackNotBuilt" })),
+      rollback: (toRun: number) =>
+        Effect.suspend(() => {
+          const gone = this.#gone();
+          if (gone !== null) return Effect.fail(gone);
+          if (this.#turnOpen) return Effect.fail(finError("SESSION_BUSY", "a Codex turn is running", { instance: o.instance }));
+          if (this.#thread === null || o.revert === undefined) return Effect.fail(finError("PROVIDER_UNAVAILABLE", "this Codex instance cannot roll its thread back", { harness: "codex", reason: "noRevert" }));
+          return o.revert(toRun, this.#thread);
+        }),
       ref: () => o.ref(),
     };
   }

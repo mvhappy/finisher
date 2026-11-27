@@ -54,7 +54,9 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install cmake and nasm (SVT-AV1's build and its and dav1d's x86_64 assembly) and Mesa's lavapipe
         # libvulkan1 is the loader the `ash` crate opens at run time.
-        run: sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1
+        # The runner's Microsoft apt source is not needed here, and its 403s ("no longer signed")
+        # fail `apt-get update`, here and in Playwright's `--with-deps`: it is dropped first.
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1
       - name: Restore Playwright's Chromium (keyed by the pin file)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -119,7 +121,9 @@ jobs:
       - name: Install Rust toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install cmake, nasm, lavapipe and Electron's system libraries
-        run: sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1 libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+        # The runner's Microsoft apt source is not needed here, and its 403s ("no longer signed")
+        # fail `apt-get update`, here and in Playwright's `--with-deps`: it is dropped first.
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1 libgtk-3-0t64 libnss3 libasound2t64 libgbm1
       - name: Restore Playwright's Chromium (keyed by the pin file)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -133,11 +137,13 @@ jobs:
         run: |
           cargo install wasm-bindgen-cli --version "=$(node -e 'import("./scripts/build-wasm.mjs").then(m => console.log(m.lockedVersion(".", "wasm-bindgen")))')" --locked --root "$RUNNER_TEMP/fin-tools"
           echo "WASM_BINDGEN=$RUNNER_TEMP/fin-tools/bin/wasm-bindgen" >> "$GITHUB_ENV"
-      - name: Build fin, the fixture writer, fin-node and the preview (wasm and harness page)
+      - name: Build fin, the fixture writer, fin-node (and its test-hooks build) and the preview (wasm and harness page)
+        # The test-hooks fin-node runs the client-path spec's scripted agent (its `presence` step, #321).
         run: |
           cargo build --release -p fin
           cargo build --release -p fin-codecs --features testing --example make_fixture
           pnpm --filter @finisher/fin-node build
+          pnpm --filter @finisher/fin-node build:test
           pnpm --filter @finisher/preview build
       - name: The pinned previous client's commit
         id: pin

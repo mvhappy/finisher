@@ -140,7 +140,7 @@ impl Chunks<'_> {
         let path = self.out.join(&name);
         let mut f = fin_shm::create_output(&path).map_err(|e| inputs::relative(self.dir, e))?;
         f.write_all(&self.buf).map_err(|e| io_error(&path, e))?;
-        f.sync_all().map_err(|e| io_error(&path, e))?;
+        fin_shm::sync_file(&f).map_err(|e| io_error(&path, e))?;
         self.files.push(EntryFile {
             name,
             bytes: self.buf.len() as u64,

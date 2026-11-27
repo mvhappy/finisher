@@ -222,7 +222,7 @@ impl Compositor {
         })
     }
 
-    /// Records and submits one frame (the encode path both drivers share, `drive.rs`).
+    /// Records and submits one frame read back (the encode path both drivers share, `drive.rs`).
     pub(crate) fn encode(
         &mut self,
         gpu: &Gpu,
@@ -231,6 +231,65 @@ impl Compositor {
         out: Size,
         start: Start,
     ) -> Result<(Vec<crate::Skipped>, wgpu::Buffer), CoreError> {
+        let (skipped, bound, mut f) = self.compose(gpu, plan, src, out, start)?;
+        let device = gpu.device();
+        let target = self.pool.acquire(
+            device,
+            Key {
+                width: out.width,
+                height: out.height,
+                format: OUT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                mips: 1,
+                depth: 1,
+            },
+        )?;
+        // The walk's bound holds what the pool handed out (`memory::Ledger`).
+        debug_assert!(
+            self.pool.stats().peak <= bound,
+            "the pool held {} bytes, past the walk's bound {bound}",
+            self.pool.stats().peak
+        );
+        self.output(&mut f, &target, Stage::Output);
+        let buffer = self.readback.buffer(device, out.width, out.height);
+        readback::copy(&mut f.enc, &target, &buffer, out.width, out.height);
+        gpu.queue().submit([f.enc.finish()]);
+        Ok((skipped, buffer))
+    }
+
+    /// The output pass (`fs_output` of the pipeline `stage`): the frame's accumulation onto
+    /// `target`, cleared to black first.
+    pub(crate) fn output(&mut self, f: &mut Frame<'_>, target: &wgpu::Texture, stage: Stage) {
+        let device = f.gpu.device();
+        let p = self.pipelines.get(device, stage);
+        let acc_view = view(&f.acc[f.cur]);
+        // `fs_output` reads `acc` only (binding 1 of blend.wgsl).
+        let g = bind_from(
+            device,
+            &p,
+            1,
+            vec![wgpu::BindingResource::TextureView(&acc_view)],
+        );
+        pass(
+            &mut f.enc,
+            target,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            &p,
+            &g,
+            None,
+        );
+    }
+
+    /// Records one frame's layers onto its accumulation (`out`, from `start`): what was left
+    /// out, the walk's bound on the pool, and the frame, whose output pass is the caller's.
+    pub(crate) fn compose<'g>(
+        &mut self,
+        gpu: &'g Gpu,
+        plan: &FramePlan,
+        src: &mut dyn PictureProvider,
+        out: Size,
+        start: Start,
+    ) -> Result<(Vec<crate::Skipped>, u64, Frame<'g>), CoreError> {
         let device = gpu.device();
         let max = device.limits().max_texture_dimension_2d;
         if out.width > max || out.height > max {
@@ -290,44 +349,7 @@ impl Compositor {
             }
         })?;
         debug_assert!(f.parents.is_empty(), "every group closed");
-        let target = self.pool.acquire(
-            device,
-            Key {
-                width: out.width,
-                height: out.height,
-                format: OUT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                mips: 1,
-                depth: 1,
-            },
-        )?;
-        // The walk's bound holds what the pool handed out (`memory::Ledger`).
-        debug_assert!(
-            self.pool.stats().peak <= bound,
-            "the pool held {} bytes, past the walk's bound {bound}",
-            self.pool.stats().peak
-        );
-        let p = self.pipelines.get(device, Stage::Output);
-        let acc_view = view(&f.acc[f.cur]);
-        // `fs_output` reads `acc` only (binding 1 of blend.wgsl).
-        let g = bind_from(
-            device,
-            &p,
-            1,
-            vec![wgpu::BindingResource::TextureView(&acc_view)],
-        );
-        pass(
-            &mut f.enc,
-            &target,
-            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-            &p,
-            &g,
-            None,
-        );
-        let buffer = self.readback.buffer(device, out.width, out.height);
-        readback::copy(&mut f.enc, &target, &buffer, out.width, out.height);
-        gpu.queue().submit([f.enc.finish()]);
-        Ok((skipped, buffer))
+        Ok((skipped, bound, f))
     }
 
     /// Ingests `pic` into level 0 of `levels`.
@@ -346,8 +368,18 @@ impl Compositor {
             ),
             Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => (
                 Stage::IngestRgba,
-                ingest::rgba_uniforms(r).to_vec(),
+                ingest::rgba_uniforms(r.colour).to_vec(),
                 vec![ingest::upload_rgba(device, queue, &mut self.pool, r)?],
+            ),
+            // Already on the GPU (6F Task 9): ingested from its own view, without the upload.
+            Picture::Texture(t) => (
+                if t.premultiplied {
+                    Stage::IngestRgba
+                } else {
+                    Stage::IngestStraight
+                },
+                ingest::rgba_uniforms(t.colour).to_vec(),
+                vec![t.texture.clone()],
             ),
         };
         let pi = self.pipelines.get(device, stage);
