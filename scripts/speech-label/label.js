@@ -40,8 +40,11 @@
   const changed = () => { store.set(draftKey(clip.id), clip.marks); draw(); words(); };
 
   async function loadList(pick) {
+    const at = lang;
     let r = await api("/api/clips");
+    if (lang !== at) return; // the language was switched meanwhile: that switch lists its own
     if (r.status === 404 && lang) { lang = ""; r = await api("/api/clips"); } // a language no longer served
+    if (lang !== at && at !== "") return;
     if (!r.ok) throw new Error(`could not list the clips (${r.status})`);
     list = r.body;
     lang = list.lang;

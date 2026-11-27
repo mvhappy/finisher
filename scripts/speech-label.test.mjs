@@ -4,7 +4,7 @@
 // carries a time (no model output, no alignment).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { loadToken, options, startServer } from "./speech-label/serve.mjs";
@@ -201,6 +201,9 @@ test("token_file_created_once_and_reused", async (t) => {
   const s = await start(t, { token });
   assert.equal(s.token, token);
   assert.equal((await call(s, tok(s, "/api/clips"))).status, 200);
+  const link = join(root, "state/link");
+  symlinkSync(file, link);
+  assert.throws(() => loadToken(link), /not a regular file/, "a symlink is refused, not followed");
   chmodSync(file, 0o644);
   assert.throws(() => loadToken(file), /readable by others/, "a token others can read is refused");
   chmodSync(file, 0o600);
@@ -221,7 +224,7 @@ test("public_origin_accepted_others_refused", async (t) => {
   assert.equal((await call(s, tok(s, "/"))).status, 200, "the loopback Host still works");
   assert.equal((await call(s, "/api/clips", { headers: host })).status, 403, "the public Host without the token");
   assert.equal((await call(s, `/api/clips?token=${"0".repeat(64)}`, { headers: host })).status, 403, "with a wrong token");
-  for (const other of ["labels.example.ts.net:8443", "evil.example", "other.example.ts.net", "labels.example.ts.net.evil.example", `localhost:${s.port}`, "127.0.0.1"]) {
+  for (const other of ["labels.example.ts.net:8443", "evil.example", "other.example.ts.net", "labels.example.ts.net.evil.example", "labels.example.ts.net.", `localhost:${s.port}`, "127.0.0.1"]) {
     assert.equal((await call(s, tok(s, "/api/clips"), { headers: { host: other } })).status, 403, `Host ${other}`);
   }
   const words = [{ text: "one", startMs: 0, endMs: 10 }, { text: "two", startMs: 10, endMs: 20 }, { text: "three", startMs: 20, endMs: 30 }];
@@ -234,6 +237,9 @@ test("public_origin_accepted_others_refused", async (t) => {
   assert.equal(existsSync(out), false);
   assert.equal((await post(s, "c1", words, { ...host, origin: PUBLIC })).status, 200, "a save through the public origin");
   assert.equal(JSON.parse(readFileSync(out, "utf8")).clip, "c1");
+  const dflt = await start(t, { publicOrigin: "https://Labels.Example.ts.net:443" });
+  assert.equal(dflt.publicUrl, `${PUBLIC}/?token=${dflt.token}`, "the default port and case are normalised");
+  assert.equal((await post(dflt, "c2", [{ text: "four", startMs: 0, endMs: 10 }, { text: "five", startMs: 10, endMs: 20 }], { ...host, origin: PUBLIC })).status, 200);
   const plain = await start(t);
   assert.equal((await call(plain, tok(plain, "/api/clips"), { headers: host })).status, 403, "no public origin: its Host is refused");
 });
@@ -310,4 +316,6 @@ test("options_from_argv", () => {
   assert.throws(() => options(["--lang", "en", "--langs", "de"], {}), /not both/);
   assert.throws(() => options(["--langs", "en,en"], {}), /twice/);
   assert.throws(() => options(["--langs", "en,../x"], {}), /language/);
+  assert.throws(() => options(["--langs", "en", "--token-file"], {}), /--token-file needs a value/, "a flag with no value is not ignored");
+  assert.throws(() => options(["--langs", "en", "--token-file", "--port", "8737"], {}), /--token-file needs a value/, "nor does it eat the next flag");
 });

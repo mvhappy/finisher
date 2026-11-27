@@ -226,9 +226,13 @@ export async function startServer({ root, lang, langs = lang ? [lang] : [], doc,
   });
 }
 
+/** A flag's value; a flag with no value (last, or followed by another flag) is an error. */
 function arg(argv, flag) {
   const i = argv.indexOf(flag);
-  return i === -1 ? undefined : argv[i + 1];
+  if (i === -1) return undefined;
+  const v = argv[i + 1];
+  if (v === undefined || v.startsWith("--")) throw new Error(`${flag} needs a value`);
+  return v;
 }
 
 /** The tool's commit, recorded in every label (`toolVersion`); `-dirty` if the tool is edited. */
@@ -275,10 +279,15 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const lists = readLists(root);
   lists.fixtures = { fixtures: langs.flatMap((l) => clipFixtures(doc, l).fixtures) };
   console.log(`fetching and checking ${lists.fixtures.fixtures.length} clips of ${langs.join(", ")} in ${cacheDir} …`);
+  const ids = lists.fixtures.fixtures.map((f) => f.id);
+  if (new Set(ids).size !== ids.length) throw new Error("a clip id is listed under two languages in clips.json");
   const files = new Map((await fetchFixtures(lists, { cacheDir })).map((f) => [f.id, f.path]));
   const s = await startServer({ root, langs, doc, files, token, publicOrigin, toolVersion: toolCommit(root), port });
-  console.log(`labelling ${langs.join(", ")}: open ${s.publicUrl ?? s.url}`);
-  if (s.publicUrl) console.log(`(on this machine also ${s.url})`);
+  // With a token file the token stays out of the log (a service's log is read by more people than
+  // the file is): the link is printed without it.
+  const shown = (u) => (tokenFile === undefined ? u : `${u.replace(/\?token=.*$/, "")}?token=<the token in ${tokenFile}>`);
+  console.log(`labelling ${langs.join(", ")}: open ${shown(s.publicUrl ?? s.url)}`);
+  if (s.publicUrl) console.log(`(on this machine also ${shown(s.url)})`);
   console.log(`saves go to testdata/speech-gate/labels/<lang>/; stop with Ctrl-C`);
 }
 
