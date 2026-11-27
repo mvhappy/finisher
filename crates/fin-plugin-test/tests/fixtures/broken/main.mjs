@@ -7,7 +7,7 @@
 // - `bad-tx` proposes an op fin-core refuses; `readonly-tx` returns a transaction from a
 //   command that does not say `writes`;
 // - `far-fetch` fetches an origin the manifest does not name;
-// - `odd-calls` calls a later batch's method, an unknown one, and `log` with bad params;
+// - `odd-calls` calls a method the harness does not serve, an unknown one, and `log` with bad params;
 // - `no-ready` leaves out `ready` after its job in a warm process.
 import { createInterface } from "node:readline";
 
@@ -62,7 +62,7 @@ async function run(job) {
       return end(job, data({ refused: r.error?.code ?? null }));
     }
     case "odd-calls": {
-      await call("media.pcm", {});
+      await call("analysis.get", {});
       await call("no.such.method", {});
       await call("log", { level: "loud", msg: "x" });
       return end(job, data({}));
