@@ -40,8 +40,9 @@
 //! so a writer's first commit acquires it (`lease acquisition`, that phase's time). Rows of
 //! (a′): `branch lock wait` / `under branch lock`, `folder phase` (all of it) and `phase engine
 //! wait` (its steps' waits for the engine, summed per write), `engine wait` (the transaction's
-//! wait for the engine after the phase), `txn queue` (phase end → planning's start: the wait for
-//! other writes' transactions alone). `baseline` is Task 0's model (one `commitLock`, no phase).
+//! wait for the engine after its turn), `writer turn wait` (fin-node's `WriterTurn`, taken after
+//! the phase: transactions in arrival order), `txn queue` (phase end → planning's start: the
+//! wait for other writes' transactions alone). `baseline` is Task 0's model (one `commitLock`, no phase).
 //!
 //! `FIN_BENCH_MIX`: `insert` (Task 0's: one insert at the head per tx) or `mixed` (default): every
 //! third tx inserts five items, and every fourth is written against the head two records back,
@@ -120,6 +121,8 @@ struct Commit {
     phase: Option<(Instant, Duration)>,
     /// (a′): this write's phase acquired its branch's lease.
     acquired: bool,
+    /// When it held its writer turn (a′; else when it asked for the engine).
+    turn: Instant,
     engine: Instant,
     plan_start: Instant,
     plan_end: Instant,
@@ -299,6 +302,8 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
     let engine = Arc::new(Mutex::new(store));
     let commit_lock = Arc::new(FifoLock::default());
     let branch_locks: Arc<Vec<FifoLock>> = Arc::new((0..n).map(|_| FifoLock::default()).collect());
+    // fin-node's writer turn (`writer_turn.rs`): transactions in arrival order.
+    let writer_turn = Arc::new(FifoLock::default());
     let stop = Arc::new(AtomicBool::new(false));
     let start = Arc::new(Barrier::new(n + 1));
     let tick_held = Arc::new(Mutex::new(Vec::new()));
@@ -337,10 +342,11 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
         .cloned()
         .enumerate()
         .map(|(w, branch)| {
-            let (engine, commit_lock, branch_locks, start, a) = (
+            let (engine, commit_lock, branch_locks, writer_turn, start, a) = (
                 engine.clone(),
                 commit_lock.clone(),
                 branch_locks.clone(),
+                writer_turn.clone(),
                 start.clone(),
                 a.clone(),
             );
@@ -370,6 +376,8 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
                                 (Some((Instant::now(), access.waited)), Some(p), acquired)
                             }
                         };
+                        let turn = (mode == Mode::A1).then(|| writer_turn.lock());
+                        let turn_at = Instant::now();
                         let mut s = engine.lock().unwrap();
                         let engine_at = Instant::now();
                         let head = s.head(&branch);
@@ -384,12 +392,14 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
                             .expect("the commit planned on this thread");
                         drop(s);
                         let engine_released = Instant::now();
+                        drop(turn);
                         drop(held);
                         Commit {
                             request,
                             commit_lock: commit_lock_at,
                             phase,
                             acquired,
+                            turn: turn_at,
                             engine: engine_at,
                             plan_start,
                             plan_end,
@@ -433,7 +443,10 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
             }
             None => c.commit_lock,
         };
-        out.push("engine wait", c.engine - ready);
+        if mode == Mode::A1 {
+            out.push("writer turn wait", c.turn - ready);
+        }
+        out.push("engine wait", c.engine - c.turn);
         out.push("under engine", c.engine_released - c.engine);
         out.push("pre-txn", c.plan_start - c.engine);
         out.push("wait for txn", c.plan_start - c.request);
@@ -459,7 +472,7 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
     }
 }
 
-const ROWS: [&str; 17] = [
+const ROWS: [&str; 18] = [
     "commitLock wait",
     "under commitLock",
     "branch lock wait",
@@ -468,6 +481,7 @@ const ROWS: [&str; 17] = [
     "phase engine wait",
     "lease acquisition",
     "txn queue",
+    "writer turn wait",
     "engine wait",
     "under engine",
     "pre-txn",

@@ -61,6 +61,8 @@ pub(crate) struct Inner {
     pub(crate) project: String,
     /// The read-only reason last seen (its code), for `storage.state` on a change.
     pub(crate) read_only: Mutex<Option<&'static str>>,
+    /// Writes take the store for their transactions in arrival order ([`with_writer`]).
+    pub(crate) writer: crate::writer_turn::WriterTurn,
     #[cfg(feature = "test-hooks")]
     pub(crate) hooks: crate::test_hooks::Hooks,
 }
@@ -102,20 +104,23 @@ pub(crate) fn with_store<T>(shared: &Shared, f: impl FnOnce(&mut Store) -> Resul
 /// phase first (lease acquisition, D2's pass, the fence of each branch of `targets`), through
 /// the store's handle and without holding the state mutex between its steps
 /// (`Store::write_phase`), then `f` under the mutex for its one transaction
-/// (`Store::write_in_phase`). So a write waits for other writes only while they are in their
-/// transactions, never for their folder I/O, and reads never wait for folder I/O. No targets
-/// (a branch create, a plan): `f` alone, as [`with_store`].
+/// (`Store::write_in_phase`), in its turn (`crate::writer_turn`: writes take the store for
+/// their transactions in arrival order). So a write waits for other writes only while they are
+/// in their transactions, never for their folder I/O, and reads never wait for folder I/O. No
+/// targets (a branch create, a plan): no phase, `f` in its turn.
 pub(crate) fn with_writer<T>(
     shared: &Shared,
     targets: &[&str],
     f: impl FnOnce(&mut Store) -> Result<T>,
 ) -> Result<T> {
     if targets.is_empty() {
+        let _turn = shared.writer.take();
         return with_store(shared, f);
     }
     shared.auto.touch();
     let mut access = crate::maintenance::Access::new(shared);
     let phase = Store::write_phase(&mut access, targets).map_err(reject)?;
+    let _turn = shared.writer.take();
     with_store(shared, |s| match phase {
         Some(p) => s.write_in_phase(p, f),
         // The store went between the phase's steps: `with_store` answered why, or it is
@@ -177,6 +182,7 @@ impl Engine {
             diag,
             project: project_id.clone(),
             read_only: Mutex::new(read_only),
+            writer: Default::default(),
             #[cfg(feature = "test-hooks")]
             hooks: Default::default(),
         });
