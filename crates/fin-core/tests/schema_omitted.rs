@@ -184,3 +184,38 @@ fn a_style_without_area_or_origin_keeps_its_bytes() {
         ["width", "height", "top", "bottom", "left", "right"]
     );
 }
+
+/// #314 (arch D47): an item without a mask list keeps its bytes, and `masks` is optional in the
+/// schema (an older reader ignores it as an unknown key: the additive rule); an entry needs
+/// only its id and source, the rest at defaults is omitted.
+#[test]
+fn an_item_without_masks_keeps_its_bytes() {
+    let wire = r#"{"id":"c1","start":"0","duration":"1","kind":"clip","asset":"a1","sourceIn":"0","mask":{"matte":"a2"}}"#;
+    let item: fin_core::Item = serde_json::from_str(wire).unwrap();
+    assert!(item.common.masks.is_empty());
+    assert_eq!(serde_json::to_string(&item).unwrap(), wire);
+    let schema = fin_core::json_schema_with(|g| {
+        g.subschema_for::<fin_core::Item>();
+        g.subschema_for::<fin_core::MaskAdd>();
+    });
+    let defs = &schema["$defs"];
+    assert!(!required(&defs["Item"]).contains(&"masks"));
+    assert!(
+        defs["Item"]["properties"]["masks"].is_object(),
+        "{}",
+        defs["Item"]
+    );
+    assert_eq!(required(&defs["MaskEntry"]), ["id", "source"]);
+    assert_eq!(required(&defs["MaskSpec"]), ["source"]);
+    assert_eq!(required(&defs["MaskAdd"]), ["item", "id", "mask"]);
+    let kinds: Vec<&str> = defs["MaskSource"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            let tagged = v.get("allOf").map_or(v, |all| &all[1]);
+            tagged["properties"]["kind"]["const"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(kinds, fin_core::MASK_SOURCE_KINDS);
+}

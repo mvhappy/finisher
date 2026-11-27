@@ -4,7 +4,10 @@
 //!
 //! - An item is in `[from, to)` when its extent with transitions (as [`TrackIndex`] resolves
 //!   it for `eval_frame`) meets the range; drawn tracks are walked as `eval_frame` walks them
-//!   (video and caption tracks, a muted one skipped).
+//!   (video and caption tracks, a muted one skipped). A muted video track an enabled track
+//!   mask reads (arch D47) is walked too, only where the reading item is in the range: its
+//!   items are the matte's, as `eval_frame` plans them in the instance's `mattes` (a drawn
+//!   track's are walked already). Its items' own track masks are followed the same way.
 //! - A nested item is walked into at its mapped source range, `sourceIn` + the part of its
 //!   extent in range (a cycle, or more than [`MAX_NESTING`] timelines deep, is
 //!   `NESTED_CYCLE`; a missing timeline reaches nothing). More than [`MAX_RANGE_VISITS`] items
@@ -13,7 +16,8 @@
 //!   asset-valued effect parameter and graphic slot its keyframes reach in the range (a step
 //!   value holds between keyframes, so the value at the range's start and at each keyframe
 //!   inside it are all it takes); the mask's matte when the matte names an asset of the
-//!   project (6D Task 4 adds `AssetKind::Matte`; before it a matte may be an artifact).
+//!   project (6D Task 4 adds `AssetKind::Matte`; before it a matte may be an artifact), and
+//!   each enabled mask list entry's matte asset (arch D47).
 //! - A drawn track's transition whose window meets the range brings the assets its params
 //!   name (arch D47): in `assets`, not in an item's row. So does a sounding audio track's
 //!   (the audio evaluator's range, mute and solo rules, through nested timelines).
@@ -25,7 +29,10 @@
 //!   drawn) is an input too.
 //!
 //! `items` lists each item once, in the order met (drawn first, then sounded), with the
-//! assets it reaches itself (a nested item's are its own effects', not its timeline's).
+//! assets it reaches itself (a nested item's are its own effects', not its timeline's) and its
+//! enabled mask list entries; `mattes` each track a folded mask list reads, with the items it
+//! holds under the reader, and `composites` the most track matte composites at once
+//! ([`super::range_mattes`]).
 //! `transitions` lists each transition of a kind this build does not draw or mix (a pack's,
 //! arch D47) whose window meets the range, once: a drawn track's, then a sounding audio
 //! track's (the audio evaluator's range, mute and solo rules, through nested timelines), so an
@@ -53,6 +60,9 @@ use crate::model::{
 };
 use crate::time::Rational;
 
+use super::range_mattes::{CompositeKey, Read, is_zero, peak};
+pub use super::range_mattes::{MAX_MASKS, RangeMask, RangeMatte};
+
 /// How many items a range may meet inside nested timelines, at every level, in all: a timeline
 /// nested many times over, each holding many items, cannot make the walk unbounded.
 pub const MAX_RANGE_VISITS: usize = 1_000_000;
@@ -74,6 +84,13 @@ pub struct RangeRefs {
     /// range without one keeps its bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transitions: Vec<RangeTransition>,
+    /// Each track a folded mask list reads, with the items it holds under the reader (arch
+    /// D47); omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mattes: Vec<RangeMatte>,
+    /// The most track matte composites one instant of the range makes; omitted when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub composites: u32,
 }
 
 /// A transition in the range that this build does not draw: its id, kind and cut.
@@ -102,6 +119,9 @@ pub struct RangeItem {
     pub item: String,
     pub kind: ItemKind,
     pub assets: Vec<String>,
+    /// Its enabled mask list entries, in order (arch D47); omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masks: Vec<RangeMask>,
 }
 
 /// What `[from, to)` of `timeline` reaches; `m` measures caption blocks. Errors: `NOT_FOUND`
@@ -124,11 +144,16 @@ pub fn references(
         stack: Vec::new(),
         visits: 0,
         index: HashMap::new(),
+        mattes: HashMap::new(),
         at: HashMap::new(),
         measured: BTreeSet::new(),
+        path: Vec::new(),
+        offset: Rational::zero(),
+        spans: Vec::new(),
         refs: RangeRefs::default(),
     };
     w.walk(tl, from, to)?;
+    w.refs.composites = peak(&w.spans);
     let (plan, found) = sounded(p, timeline, from, to)?;
     w.sounded(&plan);
     w.refs.assets.extend(found.assets);
@@ -184,7 +209,7 @@ fn param_times(item: &Item, la: Rational, lb: Rational) -> BTreeSet<Rational> {
     out
 }
 
-struct Walk<'a> {
+pub(super) struct Walk<'a> {
     project: &'a Project,
     m: Option<&'a dyn TextMeasurer>,
     /// The timelines being walked, outermost first.
@@ -193,15 +218,26 @@ struct Walk<'a> {
     visits: usize,
     /// Each walked timeline's drawn tracks, indexed once.
     index: HashMap<&'a str, Rc<Vec<TrackIndex<'a>>>>,
+    /// Each hidden matte track read, by timeline and track, indexed once.
+    pub(super) mattes: HashMap<(&'a str, &'a str), Rc<TrackIndex<'a>>>,
     /// Where each item is in `refs.items`.
     at: HashMap<String, usize>,
     /// The caption items measured so far.
     measured: BTreeSet<String>,
-    refs: RangeRefs,
+    /// The nested items walked into, outermost first: the timeline instance being walked.
+    pub(super) path: Vec<&'a str>,
+    /// What an instance's time adds to be the range's timeline time.
+    pub(super) offset: Rational,
+    /// Each composite made, in the range's timeline time.
+    pub(super) spans: Vec<(CompositeKey<'a>, Rational, Rational)>,
+    pub(super) refs: RangeRefs,
 }
 
 impl<'a> Walk<'a> {
-    fn tracks(&mut self, tl: &'a Timeline) -> Result<Rc<Vec<TrackIndex<'a>>>, CoreError> {
+    pub(super) fn tracks(
+        &mut self,
+        tl: &'a Timeline,
+    ) -> Result<Rc<Vec<TrackIndex<'a>>>, CoreError> {
         if let Some(i) = self.index.get(tl.id.as_str()) {
             return Ok(Rc::clone(i));
         }
@@ -223,29 +259,74 @@ impl<'a> Walk<'a> {
         }
         let nested = !self.stack.is_empty();
         self.stack.push(&tl.id);
+        let mut reads = Vec::new();
         for index in self.tracks(tl)?.iter() {
-            for i in index.candidates(lo, hi, false) {
-                let item = &index.track.items[i];
-                let (into, out) = index.roles(i);
-                for w in [into, out].into_iter().flatten() {
-                    self.transition(index, w, lo, hi);
+            self.track_range(index, tl, lo, hi, nested, true, &mut reads, None)?;
+        }
+        self.mattes(tl, nested, reads)?;
+        self.stack.pop();
+        Ok(())
+    }
+
+    /// The items of `index`'s track on `tl` whose extent meets `[lo, hi)` (their ids into
+    /// `met`); the tracks their enabled track masks read are added to `reads` with the part of
+    /// the range the reader is shown over, `live` when the composite is made.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn track_range(
+        &mut self,
+        index: &TrackIndex<'a>,
+        tl: &'a Timeline,
+        lo: Rational,
+        hi: Rational,
+        nested: bool,
+        live: bool,
+        reads: &mut Vec<Read<'a>>,
+        mut met: Option<&mut Vec<&'a str>>,
+    ) -> Result<(), CoreError> {
+        for i in index.candidates(lo, hi, false) {
+            let item = &index.track.items[i];
+            let (into, out) = index.roles(i);
+            for w in [into, out].into_iter().flatten() {
+                self.transition(index, w, lo, hi);
+            }
+            let (start, end) = extent(item, into, out)?;
+            let (a, b) = (start.max(lo), end.min(hi));
+            if a >= b {
+                continue;
+            }
+            if nested {
+                self.visits += 1;
+                if self.visits > MAX_RANGE_VISITS {
+                    return Err(too_large(&self.stack));
                 }
-                let (start, end) = extent(item, into, out)?;
-                let (a, b) = (start.max(lo), end.min(hi));
-                if a >= b {
-                    continue;
+            }
+            if let Some(met) = met.as_deref_mut() {
+                met.push(&item.id);
+            }
+            let (la, lb) = (a.checked_sub(item.start)?, b.checked_sub(item.start)?);
+            self.item(item, tl.resolution, la, lb)?;
+            // A nested item whose timeline is missing draws no layer, so reads no matte.
+            let drawn = match &item.body {
+                ItemBody::Nested { timeline, .. } => timeline_of(self.project, timeline).is_ok(),
+                _ => true,
+            };
+            let enabled = item.common.masks.iter().filter(|m| m.enabled && drawn);
+            // A list past the fold's limit is left out: its tracks make no composite.
+            let live = live && enabled.clone().count() <= MAX_MASKS;
+            for m in enabled {
+                if let Some(track) = m.source.track() {
+                    let (reader, mask) = (item.id.as_str(), m.id.as_str());
+                    reads.push(Read {
+                        track,
+                        a,
+                        b,
+                        reader,
+                        mask,
+                        live,
+                    });
                 }
-                if nested {
-                    self.visits += 1;
-                    if self.visits > MAX_RANGE_VISITS {
-                        return Err(too_large(&self.stack));
-                    }
-                }
-                let (la, lb) = (a.checked_sub(item.start)?, b.checked_sub(item.start)?);
-                self.item(item, tl.resolution, la, lb)?;
             }
         }
-        self.stack.pop();
         Ok(())
     }
 
@@ -284,6 +365,18 @@ impl<'a> Walk<'a> {
         {
             assets.insert(mask.matte.clone());
         }
+        // An enabled mask list entry's matte (arch D47); a track matte's items are the matte
+        // track's own, walked with it (`track_range`).
+        let mut masks = Vec::new();
+        for m in item.common.masks.iter().filter(|m| m.enabled) {
+            let (mut matte, track) = (None, m.source.track().map(str::to_string));
+            if let crate::model::MaskSource::Matte { matte: id } = &m.source {
+                assets.insert(id.clone());
+                matte = Some(id.clone());
+            }
+            let mask = m.id.clone();
+            masks.push(RangeMask { mask, matte, track });
+        }
         match &item.body {
             ItemBody::Clip { asset, .. }
             | ItemBody::Image { asset }
@@ -295,14 +388,28 @@ impl<'a> Walk<'a> {
             | ItemBody::Nested { .. }
             | ItemBody::Generator { .. } => {}
         }
-        self.record(&item.id, kind_of(&item.body), assets);
+        let row = self.record(&item.id, kind_of(&item.body), assets);
+        if self.refs.items[row].masks.is_empty() {
+            self.refs.items[row].masks = masks;
+        }
         match &item.body {
             ItemBody::Caption { block } => self.caption(item, block, resolution),
             ItemBody::Nested {
                 timeline,
                 source_in,
             } => match timeline_of(self.project, timeline) {
-                Ok(tl) => self.walk(tl, source_in.checked_add(la)?, source_in.checked_add(lb)?),
+                Ok(tl) => {
+                    // The nested instance's times are the outer ones minus the item's start,
+                    // plus its source in.
+                    let outer = self.offset;
+                    self.offset = outer.checked_add(item.start)?.checked_sub(*source_in)?;
+                    self.path.push(&item.id);
+                    let walked =
+                        self.walk(tl, source_in.checked_add(la)?, source_in.checked_add(lb)?);
+                    self.path.pop();
+                    self.offset = outer;
+                    walked
+                }
                 Err(_) => Ok(()),
             },
             _ => Ok(()),
@@ -376,8 +483,9 @@ impl<'a> Walk<'a> {
         });
     }
 
-    /// `id` reaches `assets`: added to the range's, and to the item's row (made on first sight).
-    fn record(&mut self, id: &str, kind: ItemKind, assets: BTreeSet<String>) {
+    /// `id` reaches `assets`: added to the range's, and to the item's row (made on first sight,
+    /// its index answered).
+    fn record(&mut self, id: &str, kind: ItemKind, assets: BTreeSet<String>) -> usize {
         let row = match self.at.get(id) {
             Some(&row) => row,
             None => {
@@ -386,14 +494,17 @@ impl<'a> Walk<'a> {
                     item: id.to_string(),
                     kind,
                     assets: Vec::new(),
+                    masks: Vec::new(),
                 });
                 self.refs.items.len() - 1
             }
         };
+        let at = row;
         let row = &mut self.refs.items[row];
         let mut merged: BTreeSet<String> = row.assets.drain(..).collect();
         merged.extend(assets.iter().cloned());
         row.assets = merged.into_iter().collect();
         self.refs.assets.extend(assets);
+        at
     }
 }

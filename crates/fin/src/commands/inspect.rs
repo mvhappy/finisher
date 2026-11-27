@@ -79,6 +79,20 @@ pub struct EffectLsArgs {
     pub page: Paging,
 }
 
+/// List an item's mask list entries (arch D47), disabled ones included: item, id, index,
+/// source, mode, feather, choke, invert, enabled and animated params.
+#[derive(Debug, Clone, Default, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaskLsArgs {
+    /// Only this item's masks (default: every item's).
+    #[arg(value_name = "i")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub page: Paging,
+}
+
 /// Lists a summary (`fin status`) shows at most: the 20 of every other capped list.
 pub const SUMMARY_CAP: usize = 20;
 
@@ -298,6 +312,48 @@ pub fn effects(backend: &dyn Backend, g: &Globals, a: &EffectLsArgs) -> Result<V
         backend,
         &read,
         page("effects", rows, &a.page, &cmd)?,
+    ))
+}
+
+/// `fin mask ls [<i>]`: the mask list entries of `--timeline`'s items (default every
+/// timeline's), in timeline, track and item order, then list order (arch D47).
+pub fn masks(backend: &dyn Backend, g: &Globals, a: &MaskLsArgs) -> Result<Value, CoreError> {
+    let read = snapshot(backend, g)?;
+    let p = &read.1.project;
+    let only = a.item.as_deref().map(|i| addr::item(p, i)).transpose()?;
+    let mut rows = Vec::new();
+    for tl in timelines(p, g)? {
+        for it in tl.tracks.iter().flat_map(|t| &t.items) {
+            if only.is_some_and(|(_, _, o)| o.id != it.id) {
+                continue;
+            }
+            for (index, m) in it.common.masks.iter().enumerate() {
+                let prefix = fin_core::mask_prefix(&m.id);
+                let animated: Vec<&str> = it
+                    .common
+                    .keyframes
+                    .keys()
+                    .filter_map(|k| k.strip_prefix(&prefix))
+                    .collect();
+                rows.push(json!({
+                    "item": it.id, "id": m.id, "index": index, "source": m.source,
+                    "mode": m.mode, "feather": m.feather, "choke": m.choke, "invert": m.invert,
+                    "enabled": m.enabled, "animated": animated,
+                }));
+            }
+        }
+    }
+    let mut cmd = match &a.item {
+        Some(i) => format!("mask ls {}", follow::quote(i)),
+        None => "mask ls".to_string(),
+    };
+    if let Some(tl) = &g.timeline {
+        cmd.push_str(&format!(" --timeline {}", follow::quote(tl)));
+    }
+    Ok(with_rev(
+        backend,
+        &read,
+        page("masks", rows, &a.page, &cmd)?,
     ))
 }
 

@@ -361,3 +361,19 @@ fn root_suspects_and_the_watch_limit_are_unavailable() {
         assert_eq!((e.class, e.class.exit()), (Class::Unavailable, 5), "{code}");
     }
 }
+
+/// `MASK_CYCLE` and `MASK_SOURCE_IN_USE` (arch D47, #314) come from ops, so they carry the
+/// `opIndex` that `fin_core::apply` adds to every op error (the payloads as raised).
+#[test]
+fn mask_codes_take_the_op_index() {
+    let cycle = fin_errors::find("MASK_CYCLE").expect("a row");
+    assert!(!cycle.open);
+    assert_eq!(cycle.class, Class::Validation);
+    let raised = json!({ "opIndex": 0, "timeline": "tl1", "tracks": ["t1", "t3", "t1"] });
+    assert_eq!((cycle.check)(&raised), Ok(()));
+    assert!((cycle.check)(&json!({ "timeline": "tl1", "tracks": [], "extra": 1 })).is_err());
+    let in_use = fin_errors::find("MASK_SOURCE_IN_USE").expect("a row");
+    let raised = json!({ "opIndex": 2, "item": "c1", "mask": "mk1", "track": "t3" });
+    assert_eq!((in_use.check)(&raised), Ok(()));
+    assert!((in_use.check)(&json!({ "item": "c1", "mask": "mk1" })).is_err());
+}

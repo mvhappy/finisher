@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 use crate::model::caption::CaptionBlock;
-pub use crate::model::common_parts::{AudioParams, Effect, Mask};
+pub use crate::model::common_parts::{AudioParams, Effect};
 use crate::model::kind_name::KindName;
+pub use crate::model::mask::{Mask, MaskEntry};
 use crate::model::{is_default, is_one, is_one_time, is_zero, is_zero_time};
 use crate::time::Rational;
 
@@ -119,6 +120,10 @@ pub struct Common {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Mask")]
     pub mask: Option<Mask>,
+    /// The mask list beside the legacy `mask` (schema 12, arch D47, #314): folded after it, in
+    /// order (`model::mask`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masks: Vec<MaskEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "AudioParams")]
     pub audio: Option<AudioParams>,
@@ -146,6 +151,7 @@ impl Default for Common {
             frame_blend: FrameBlend::None,
             effects: Vec::new(),
             mask: None,
+            masks: Vec::new(),
             audio: None,
             keyframes: BTreeMap::new(),
             link: None,
@@ -164,6 +170,7 @@ impl Common {
             && self.frame_blend.is_none()
             && self.effects.is_empty()
             && self.mask.is_none()
+            && self.masks.is_empty()
             && self.audio.is_none()
             && self.keyframes.is_empty()
             && self.link.is_none()
@@ -388,7 +395,8 @@ impl Item {
     /// names (an asset, a nested timeline, a caption style, the assets its slots name), its
     /// effects' (with the assets their params name), its mask's matte (schema 7: an asset id,
     /// so `asset.remove` sees a matte in use and a `$`-bound one resolves; plan 6D Decision
-    /// 23), its link group, and its keyframes' ids and the assets their values name. The effect
+    /// 23), its mask list's entries (their ids, matte assets and matte tracks), its link
+    /// group, and its keyframes' ids and the assets their values name. The effect
     /// ids in its keyframe paths are reached through [`crate::Op::try_for_each_ref`].
     pub fn refs_mut(&mut self) -> Vec<&mut String> {
         let mut out = vec![&mut self.id];
@@ -397,6 +405,9 @@ impl Item {
             out.extend(e.refs_mut());
         }
         out.extend(self.common.mask.as_mut().map(|m| &mut m.matte));
+        for m in &mut self.common.masks {
+            out.extend(m.refs_mut());
+        }
         out.extend(self.common.link.as_mut());
         for k in self.common.keyframes.values_mut().flatten() {
             out.push(&mut k.id);
@@ -413,6 +424,9 @@ impl Item {
             out.extend(e.ids());
         }
         out.extend(self.common.mask.as_ref().map(|m| m.matte.as_str()));
+        for m in &self.common.masks {
+            out.extend(m.ids());
+        }
         out.extend(self.common.link.as_deref());
         for k in self.common.keyframes.values().flatten() {
             out.push(k.id.as_str());

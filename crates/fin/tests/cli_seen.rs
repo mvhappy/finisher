@@ -30,6 +30,7 @@ const READS: &[(&str, &[&str])] = &[
     ("asset.ls", &["asset", "ls"]),
     ("bin.ls", &["bin", "ls"]),
     ("effect.ls", &["effect", "ls"]),
+    ("mask.ls", &["mask", "ls"]),
     ("style.ls", &["style", "ls"]),
     ("eval.frame", &["eval", "frame", "--at", "0"]),
     ("eval.audio", &["eval", "audio", "--range", "0..1"]),

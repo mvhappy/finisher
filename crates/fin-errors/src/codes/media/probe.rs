@@ -227,10 +227,29 @@ impl Details for MediaCorrupt {
 /// `fingerprint` and `size`); a worker probe or export check that ran out of memory names its
 /// `job` and that end's code as `cause`; the table-memory preflight the bytes `needed` and
 /// `allowed`. Relayed as the module docs say (a compositor skip of a quad names its `quad`).
+/// The mask list's (arch D47): `masks` (a layer's list past 16 entries, its `count`) and
+/// `matteTracks` (a frame past 4 track matte composites; the preflight's peak `count`), the
+/// preflight's grouped as a layer verdict (the first's `item`, every entry as `items`, the
+/// report as an export's first refusal); a matte track's layer reported on the layer it masks
+/// names that layer's `mask`, the `track`, the `source` layer and `via`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MediaLimit {
     pub limit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_drawn: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_mask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Vec<super::MatteVia>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -290,7 +309,15 @@ pub struct MediaLimit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub items: Option<Vec<SkipOfFrame>>,
+    pub items: Option<Vec<super::ExportSkipRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusals: Option<Vec<super::ReportError>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<super::ReportError>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<ExportTemplatePick>,
 }
 
 impl Details for MediaLimit {

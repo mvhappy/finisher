@@ -216,6 +216,7 @@ mod tests {
             input_level: 0,
             rotation: fin_media::Rotation::R0,
             part: None,
+            frame: None,
         };
         let [x, y] = axis_kernels(3000.0, &c).unwrap();
         assert_eq!((x.level, y.level), (2, 2));

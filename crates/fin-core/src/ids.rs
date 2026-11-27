@@ -49,6 +49,9 @@ pub enum IdKind {
     Keyframe,
     /// Generator items (schema 9, arch D47).
     Generator,
+    /// An item's mask list entries (schema 12, arch D47), from one project-wide counter,
+    /// addressed as `(item, mask)`: a split copies entries with their ids.
+    Mask,
 }
 
 impl IdKind {
@@ -72,6 +75,7 @@ impl IdKind {
             IdKind::Style => "st",
             IdKind::Keyframe => "kf",
             IdKind::Generator => "gen",
+            IdKind::Mask => "mk",
         }
     }
 
@@ -112,7 +116,7 @@ pub trait IdAlloc {
 }
 
 /// Every kind, in declaration order.
-pub const ID_KINDS: [IdKind; 18] = [
+pub const ID_KINDS: [IdKind; 19] = [
     IdKind::Asset,
     IdKind::Track,
     IdKind::Clip,
@@ -131,6 +135,7 @@ pub const ID_KINDS: [IdKind; 18] = [
     IdKind::Style,
     IdKind::Keyframe,
     IdKind::Generator,
+    IdKind::Mask,
 ];
 
 /// In-memory counters, one per kind; the next id is one past the last allocated.

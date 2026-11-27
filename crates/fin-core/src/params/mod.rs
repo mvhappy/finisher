@@ -14,7 +14,9 @@
 //!
 //! Item paths: `transform.position|scale|rotation|anchor`, `crop.left|right|top|bottom`,
 //! `opacity`, `blend`, `audio.gain|pan|fadeIn|fadeOut|fadeInOffset|fadeOutOffset`,
-//! `mask.feather|choke|invert` (only on an item with a mask), `speed` (clips), `slots.<id>`
+//! `mask.feather|choke|invert` (only on an item with a mask), `masks.<mk>.<param>` (an entry of
+//! its mask list: `feather|choke|invert|enabled|mode`, and a shape's
+//! `center|size|rotation|radius`), `speed` (clips), `slots.<id>`
 //! (graphics, typed by the template's slot kind) and `effects.<fx>.<param>` (an effect's
 //! `enabled`, or a param of its kind).
 //!
@@ -33,6 +35,7 @@ mod audio_effects;
 mod check;
 mod effects;
 mod item;
+mod masks;
 mod scopes;
 mod style;
 
@@ -44,6 +47,7 @@ pub(crate) use effects::of as effect_specs;
 pub use effects::{EffectDomain, effect_domain, effect_kinds};
 pub use item::slot_spec;
 pub(crate) use item::{MASK_CHOKE, generator_not_yet};
+pub(crate) use masks::mask_spec;
 pub use scopes::{get_marker, get_timeline, get_track, set_marker, set_timeline, set_track};
 pub use style::{get_style, set_style};
 
@@ -150,6 +154,7 @@ static ALL: LazyLock<Vec<ParamSpec>> = LazyLock::new(|| {
     [
         item::SPECS,
         item::SLOTS,
+        masks::MASKS,
         effects::SPECS,
         audio_effects::EQ,
         audio_effects::DYNAMICS,
@@ -161,7 +166,7 @@ static ALL: LazyLock<Vec<ParamSpec>> = LazyLock::new(|| {
     .concat()
 });
 
-/// Every spec, in a fixed order: item paths, slot kinds, visual effects, audio effects, tracks,
+/// Every spec, in a fixed order: item paths, slot kinds, mask list entries, visual effects, audio effects, tracks,
 /// timelines, markers, styles.
 pub fn specs() -> &'static [ParamSpec] {
     &ALL

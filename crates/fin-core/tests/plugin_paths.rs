@@ -500,6 +500,10 @@ fn asset_path_is_the_only_path_in_the_model() {
         ("FontPin", "source"),
         ("Item", "source"),
         ("Mask", "matte"),
+        // A mask list entry's source (arch D47): a `matte` names an existing asset by id
+        // (every mode checks it), a shape names nothing, a track matte a track id.
+        ("MaskEntry", "source"),
+        ("MaskSource", "matte"),
     ];
     assert_eq!(path_props(&defs), pairs(&model));
     // The walk finds what it looks for.
@@ -547,6 +551,11 @@ fn asset_add_and_update_are_the_only_ops_writing_a_file_path() {
         ("Item", "source"),
         ("ItemInsert", "source"),
         ("Mask", "matte"),
+        // A mask list entry's source (arch D47): an asset id, a shape or a track id.
+        ("MaskEntry", "source"),
+        ("MaskSource", "matte"),
+        ("MaskSpec", "source"),
+        ("MaskUpdate", "source"),
         // `style.add`'s provenance of a copied style (#316): a preset or a pack style's name.
         ("StyleAdd", "origin"),
     ];

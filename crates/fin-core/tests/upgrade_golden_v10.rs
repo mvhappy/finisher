@@ -14,7 +14,7 @@
 
 use fin_core::upgrade::{MIN_READER_SCHEMA, StepClass, step_class};
 use fin_core::{SCHEMA_VERSION, encode_record, upcast_record, upcast_snapshot};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn golden(name: &str) -> Value {
     let path = format!("{}/tests/upgrade_golden/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -24,18 +24,31 @@ fn golden(name: &str) -> Value {
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_step_to_11_is_breaking_and_the_floor_is_the_version() {
-    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(SCHEMA_VERSION, 12);
     assert_eq!(step_class(10), Some(StepClass::Breaking));
-    assert_eq!(MIN_READER_SCHEMA, SCHEMA_VERSION);
+    // The floor it set (11) holds through the additive 11 → 12 (#314).
+    assert_eq!(step_class(11), Some(StepClass::Additive));
+    assert_eq!(MIN_READER_SCHEMA, 11);
+}
+
+/// The frozen v11 golden `name`, then the additive 11 → 12 (#314), an identity that only
+/// stamps the version (the record's intent's too).
+fn current(name: &str) -> Value {
+    let mut v = golden(name);
+    v["schemaVersion"] = json!(SCHEMA_VERSION);
+    if v.get("intent").is_some() {
+        v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+    }
+    v
 }
 
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn a_v10_record_upcasts_to_the_v11_golden() {
     let got = upcast_record(golden("record_v10.json")).unwrap();
-    assert_eq!(got.schema_version, 11);
+    assert_eq!(got.schema_version, 12);
     let bytes: Value = serde_json::from_slice(&encode_record(&got)).unwrap();
-    assert_eq!(bytes, golden("record_v11.json"));
+    assert_eq!(bytes, current("record_v11.json"));
 }
 
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
@@ -44,6 +57,6 @@ fn a_v10_snapshot_upcasts_to_the_v11_golden() {
     let got = upcast_snapshot(golden("snapshot_v10.json")).unwrap();
     assert_eq!(
         serde_json::to_value(&got).unwrap(),
-        golden("snapshot_v11.json")
+        current("snapshot_v11.json")
     );
 }
