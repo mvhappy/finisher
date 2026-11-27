@@ -354,7 +354,13 @@ export async function run() {
     }
     log(`T5 of the export: ${t5.frames.length} frames, worst PSNR ${Math.min(...t5.frames.map((x) => x.psnr ?? Infinity)).toFixed(2)} dB, worst SSIM ${Math.min(...t5.frames.map((x) => x.ssim)).toFixed(4)}`);
 
-    const perfRuns = Number(process.env.E2E_LAYERS_PERF ?? 0);    log(`PASS layers in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    const perfRuns = Number(process.env.E2E_LAYERS_PERF ?? 0);
+    if (perfRuns > 0) {
+      step(14, `E2E_LAYERS_PERF=${perfRuns}: warm fin look at the timeline's full size`);
+      await lookPerf(sd, project, perfRuns);
+    }
+
+    log(`PASS layers in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
     try {
       ws?.close();
