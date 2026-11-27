@@ -35,7 +35,7 @@
 //   whatever its call attribution: `exact` with a `FIN_CALL`; without one (a CLI agent's own
 //   shell) what `cli/attribution.ts` infers from the `fin-args-hash` header (7D Task 12).
 import { join } from "node:path";
-import type { FinError, FinRpcTag, Principal, Session } from "@finisher/contracts";
+import { actsForAgent, type FinError, type FinRpcTag, type Principal, type Session } from "@finisher/contracts";
 import { isAgentSession, ruleOf } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
@@ -378,6 +378,15 @@ function resumeCheck(principal: Principal, payload: unknown, deps: AgentHookDeps
 }
 
 /** `SCOPE_DENIED` for a session calling one of `SESSION_REFUSED_RPCS`. */
+/**
+ * `SCOPE_DENIED` for an RPC only a person may call (6E Task 28's `media.refresh`): an agent
+ * session or an MCP client (`reason: agentSession`), or any other principal that is no person
+ * (`notAPerson`, a plugin's).
+ */
+export function personOnly(tag: string, p: Principal, fix: string): FinError {
+  return finError("SCOPE_DENIED", `${tag} is only for a person`, { tag, scopes: [], principal: p.kind, reason: actsForAgent(p) ? "agentSession" : "notAPerson" }, fix);
+}
+
 export function refusedToSessions(tag: string): FinError {
   const fix =
     tag === "project.open" || tag === "project.create"

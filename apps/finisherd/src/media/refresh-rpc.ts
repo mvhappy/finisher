@@ -16,7 +16,8 @@
 //   is not refreshed to on its own nor offered again; `relink` is not built yet (OD2d: `item.relink` follows).
 // - An agent session's or an MCP principal's call is refused (`SCOPE_DENIED {reason:
 //   agentSession}`; sessions also by `SESSION_REFUSED_RPCS`).
-import { actsForAgent, type FinError, type Principal, type Probe } from "@finisher/contracts";
+import type { FinError, Principal, Probe } from "@finisher/contracts";
+import { personOnly } from "../agent/reach.ts";
 import { Effect } from "effect";
 import { canonicalPath } from "../chain/resolve.ts";
 import type { CallMeta } from "../diagnostics.ts";
@@ -117,8 +118,7 @@ function refusedOf(e: FinError): NonNullable<MediaRefreshAssetAnswer["refused"]>
 }
 
 /** Only a person confirms a file (review S2): an agent session, an MCP client or a plugin is refused. */
-const refusedToAgents = (p: Principal): FinError =>
-  finError("SCOPE_DENIED", "media.refresh is only for a person", { tag: "media.refresh", scopes: [], principal: p.kind, reason: actsForAgent(p) ? "agentSession" : "notAPerson" }, "ask a person to run `fin asset refresh <asset>` (or `--all`)");
+const refusedToAgents = (p: Principal): FinError => personOnly("media.refresh", p, "ask a person to run `fin asset refresh <asset>` (or `--all`)");
 
 export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | undefined, meta: CallMeta | undefined, req: MediaRefreshRequest): Effect.Effect<MediaRefreshAnswer, FinError> {
   return Effect.gen(function* () {

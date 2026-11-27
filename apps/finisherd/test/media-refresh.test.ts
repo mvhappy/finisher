@@ -11,6 +11,7 @@ import { describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { toFinError } from "../src/errors.ts";
 import { exportPreflightOf } from "../src/media/preflight.ts";
+import { refusedErrors } from "../src/strict-errors.ts";
 import { changedOfJob, type Considered, REFRESH_AUTHOR } from "../src/media/refresh.ts";
 import { fileIdOf } from "../src/media/vetted.ts";
 import { agentWritePlaces, cliWritePlaces, refreshPolicy } from "../src/media/refresh-wiring.ts";
@@ -263,6 +264,8 @@ describe("automatic refresh (6E Task 27)", () => {
     expect(r.facts.render.rev).toBe(before.rev);
     const changed = r.report.refusals.find((x) => x.code === "ASSET_CHANGED");
     expect(changed?.details).toMatchObject({ assets: [{ asset: s.asset, refreshable: "auto" }] });
+    // Every refusal is what its catalogue row declares (lane a: strict errors made it INTERNAL).
+    expect(refusedErrors(r.report.refusals)).toEqual([]);
     // The refresh ran in the background: the next render sees the new rev.
     await s.auto.consider(s.pid, "main", []);
     const after = await s.snapshot();
