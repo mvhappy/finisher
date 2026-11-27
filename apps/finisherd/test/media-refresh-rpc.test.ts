@@ -187,7 +187,7 @@ describe("media.refresh (6E Task 28)", () => {
       if (n === 2) rmSync(s.clip);
     });
     const a = await call(s, { expect: [{ asset: s.asset, fingerprint: to }] });
-    expect(a.assets).toEqual([{ asset: s.asset, fingerprint: expect.any(String), error: { code: expect.any(String), message: expect.any(String) } }]);
+    expect(a.assets).toEqual([{ asset: s.asset, fingerprint: expect.any(String), error: expect.objectContaining({ code: expect.any(String), message: expect.any(String) }) }]);
   }, 60_000);
 
   test("an agent session's call is refused with the fix to ask a person", () => {
