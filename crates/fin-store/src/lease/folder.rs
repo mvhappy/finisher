@@ -278,10 +278,16 @@ impl Drop for Stream {
 /// cannot be set, an end may read as a failure (a release then retries: never a wrong yes).
 #[cfg(unix)]
 fn clear_errno() {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "linux")]
     // SAFETY: the thread's own `errno`.
     unsafe {
         *libc::__errno_location() = 0;
+    }
+    // Bionic names it `__errno` (it has no `__errno_location`).
+    #[cfg(target_os = "android")]
+    // SAFETY: the thread's own `errno`.
+    unsafe {
+        *libc::__errno() = 0;
     }
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
     // SAFETY: the thread's own `errno`.
