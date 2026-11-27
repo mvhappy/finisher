@@ -196,10 +196,20 @@ impl Store {
 
 /// One import pass through `access`; `Some(None)` when it was not applied.
 fn pass<A: StoreAccess>(access: &mut A) -> Result<Option<Option<ImportReport>>, StoreError> {
+    pass_with(access, || {})
+}
+
+/// [`pass`], running `between` without the store after the plan, before the read (a write's
+/// D2 pass, `crate::write::phase`, where its test hook holds it).
+pub(crate) fn pass_with<A: StoreAccess>(
+    access: &mut A,
+    between: impl FnOnce(),
+) -> Result<Option<Option<ImportReport>>, StoreError> {
     let Some(p) = access.with(Store::pass_plan) else {
         return Ok(None);
     };
     let p = p?;
+    between();
     let read = p.plan.read();
     access.with(|s| s.pass_apply(p.started, read)).transpose()
 }

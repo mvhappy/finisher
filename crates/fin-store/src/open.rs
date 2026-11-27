@@ -369,6 +369,7 @@ impl Store {
             fail_after_apply: false,
             #[cfg(any(test, feature = "test-hooks"))]
             hooks: Default::default(),
+            writes: Default::default(),
             namespace: None,
         }
     }

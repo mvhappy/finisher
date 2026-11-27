@@ -336,7 +336,7 @@ mod relay;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use acquire::in_id_order;
+pub(crate) use acquire::{Attempt, Begin, in_id_order};
 pub(crate) use leases::{Gate, LeaseCtl};
 pub use phased::StoreAccess;
-pub(crate) use phased::{Direct, Phase};
+pub(crate) use phased::{Direct, Phase, pass_with};

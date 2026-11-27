@@ -119,8 +119,35 @@ impl Store {
         taken: &mut Vec<String>,
     ) -> Result<SetAnswer, StoreError> {
         let all = want.len() > 1;
-        let want: Vec<String> = want.iter().cloned().collect();
-        let attempts = self.acquire_lifting(&want, all)?;
+        // What the write's folder phase met (`super::phase`), first round only: answered
+        // again without another attempt under the store, while still not held.
+        let mut met = std::mem::take(&mut self.writes.refused);
+        // A branch the phase fenced and that is not held now was lost after the write's fence:
+        // `LEASE_LOST`, as a loss at the commit's check is (never acquired again).
+        for b in std::mem::take(&mut self.writes.fenced) {
+            if want.contains(&b) && !self.holds(&b) {
+                let state = match self.lease_state_of(&b) {
+                    s @ LeaseState::Lost { .. } => s,
+                    _ => LeaseState::lost(
+                        crate::lease::LostKind::Evidence,
+                        "the lease was lost after this write's fence",
+                    ),
+                };
+                met.insert(b, state);
+            }
+        }
+        let (asked, want): (Vec<String>, Vec<String>) = want
+            .iter()
+            .cloned()
+            .partition(|b| met.contains_key(b) && !self.holds(b));
+        let mut attempts = self.acquire_lifting_after(&want, all, !asked.is_empty())?;
+        attempts.extend(asked.into_iter().map(|b| {
+            let state = met[&b].clone();
+            (b, Err(state))
+        }));
+        attempts.sort_by(|a, b| {
+            fin_core::branch::order_key(&a.0).cmp(&fin_core::branch::order_key(&b.0))
+        });
         taken.extend(
             attempts
                 .iter()
