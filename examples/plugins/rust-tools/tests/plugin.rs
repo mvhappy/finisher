@@ -85,7 +85,13 @@ fn trim_silence_returns_ops_from_the_snapshot() {
         (h.family.as_str(), h.warm, h.envelope.clone()),
         ("plugin", false, None)
     );
-    assert_eq!(h.kinds, [KindVersion::new("plugin.command", 1)]);
+    assert_eq!(
+        h.kinds,
+        [
+            KindVersion::new("plugin.command", 1),
+            KindVersion::new("plugin.analyze", 1)
+        ]
+    );
     host.send(&command("j1", "trim-silence", json!({}), 3));
     let (m, calls) = host.serve(serve_snapshot(&bytes));
     let WorkerMsg::Result { value, .. } = m else {
@@ -282,4 +288,62 @@ fn manifest_passes_validate() {
         .map(|c| (c.name.as_str(), c.writes))
         .collect();
     assert_eq!(names, [("trim-silence", true), ("fetch-title", false)]);
+}
+
+#[test]
+fn echo_analyzer_writes_a_one_word_transcript() {
+    use fin_plugin_api::protocol::handles::{Handle, root_env_name};
+    let root = tempfile::tempdir().unwrap();
+    let (input, output) = (root.path().join("in"), root.path().join("out"));
+    std::fs::create_dir(&input).unwrap();
+    std::fs::create_dir(&output).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rust-tools"))
+        .env(root_env_name(&Handle::In), &input)
+        .env(root_env_name(&Handle::Out), &output)
+        .env(root_env_name(&Handle::Tmp), root.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut host = FakeHost::new(
+        Box::new(child.stdin.take().unwrap()),
+        Box::new(child.stdout.take().unwrap()),
+    );
+    host.hello();
+    host.send_start(&analyze_start(
+        "j1",
+        analyze_run("echo", "fp", 1_500),
+        json!({}),
+        json!({}),
+    ));
+    let dir = input.clone();
+    let (end, calls, progress) = host.serve_all(move |call| {
+        assert_eq!(call.method, "media.pcm");
+        assert_eq!(call.params["range"], json!({ "fromMs": 0, "toMs": 1500 }));
+        std::fs::write(dir.join("pcm-1.f32"), sine(0, 24_000)).unwrap();
+        Ok(json!({ "file": "pcm-1.f32", "rate": 16000, "channels": 1, "frames": 24000, "startSample": 0 }))
+    });
+    assert_eq!(calls.len(), 1);
+    assert_eq!(progress.len(), 2);
+    let value = match end {
+        WorkerMsg::Result { value, .. } => value,
+        m => panic!("a result, got {m:?}"),
+    };
+    assert!(child.wait().unwrap().success());
+    let r: fin_plugin_api::protocol::AnalyzeResult = serde_json::from_value(value).unwrap();
+    let a = &r.artifacts[0];
+    let bytes = std::fs::read(output.join(&a.file)).unwrap();
+    assert_eq!(
+        (a.bytes, a.content_blake3.as_str()),
+        (bytes.len() as u64, blake3::hash(&bytes).to_hex().as_str())
+    );
+    let t: fin_core::analysis::Transcript = serde_json::from_slice(&bytes).unwrap();
+    t.validate(1_500).unwrap();
+    let words: Vec<_> = t
+        .words
+        .iter()
+        .map(|w| (w.text.as_str(), w.start_ms, w.end_ms))
+        .collect();
+    assert_eq!(words, [("echo", 0, 1_500)]);
 }

@@ -36,6 +36,7 @@ import { removeSessionDir } from "./blobs.ts";
 import type { Ids } from "./clock.ts";
 import { CRITIC_ROLE } from "./outcomes.ts";
 import { sessionAuthor } from "./reach.ts";
+import type { BranchBinder, SessionBindings } from "./session-bindings.ts";
 import type { AgentStore, NewSession, OutboxItem } from "./store.ts";
 
 /**
@@ -309,7 +310,7 @@ export class SessionCredentials {
         .sort();
       if (joiner.parent === undefined ? writers.length === 0 : writers.includes(joiner.parent)) return Effect.void;
       if (writers.length > 0) return Effect.fail(branchInUse(root, writers[0]!));
-      return Effect.fail(finError("SESSION_ENDED", "the parent ended while its co-writer was opened", { sessionId: joiner.parent }, "start a new session"));
+      return Effect.fail(finError("SESSION_ENDED", "the parent ended while its co-writer was opened", joiner.parent === undefined ? {} : { sessionId: joiner.parent }, "start a new session"));
     });
   }
 }
@@ -338,6 +339,8 @@ export interface BranchRegistry {
   branches(projectId: string, all: boolean): Effect.Effect<{ readonly branches: ReadonlyArray<BranchView> }, FinError>;
   resolveBranch(projectId: string, ref: string): Effect.Effect<string, FinError>;
   history(projectId: string, op: "branchCreate" | "branchSet", payload: HistoryPayload, meta: CallMeta): Effect.Effect<unknown, FinError>;
+  /** A session's binding of a branch (U2 stage 3 Task 11, `session-bindings.ts`); none: sessions bind nothing. */
+  bind?: BranchBinder["bind"];
 }
 
 /**
@@ -444,10 +447,11 @@ export function nextBranchName(branches: ReadonlyArray<{ readonly name: string }
  * Decision 15, steps 2–5: the root branch (unless `plan`), the session record, its credential
  * and file, then `idle`. A failure after the record ends the session (its branch stays, as on
  * any end) and revokes what was minted; a joiner's end then runs its root's end check
- * (`SessionCredentials.ended`, #367), as the runtime's end does.
+ * (`SessionCredentials.ended`, #367), as the runtime's end does. A writer session, once `idle`,
+ * binds its root (`deps.bindings`; a failure to bind is logged, never the open's).
  */
 export function openSession(
-  deps: { readonly creds: SessionCredentials; readonly store: AgentStore; readonly ops: SessionBranchOps; readonly ids: Ids },
+  deps: { readonly creds: SessionCredentials; readonly store: AgentStore; readonly ops: SessionBranchOps; readonly ids: Ids; readonly bindings?: SessionBindings },
   req: OpenSession,
   by: Principal,
 ): Effect.Effect<{ session: Session; credentialPath: string }, FinError> {
@@ -511,6 +515,8 @@ export function openSession(
     );
     const { session: ready } = deps.store.apply(id, { kind: "ready" });
     deps.creds.drain(id);
+    // A writer session binds its root, keeping its lease from idle release (U2 stage 3 Task 11).
+    if (deps.bindings !== undefined) yield* Effect.promise(() => deps.bindings!.bind(ready));
     return { session: ready, credentialPath: minted.path };
   });
 }

@@ -12,12 +12,13 @@ use fin_jobs::plugin_wire::{
     PLUGIN_PROTOCOL, PLUGIN_PROTOCOL_MAJOR, PLUGIN_WIRE_V, PluginStart, parse_protocol,
 };
 use fin_jobs::{
-    Dirs, Hello, HostMsg, JobError, KindVersion, Limits, Role, Start, StartJob, WorkerMsg,
+    Dirs, FileMode, Hello, HostMsg, JobError, KindVersion, Limits, PluginFile, Progress, Role,
+    Start, StartJob, WorkerMsg,
 };
 use fin_plugin_api::protocol::{
-    COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun, HOOK_KIND, HOOK_KIND_VERSION,
-    HandleAccess, HandleInfo, HandleKind, HookRun, MAX_MESSAGE_BYTES, PluginContext,
-    PluginHookRequest, PluginRefFull,
+    ANALYZE_KIND, ANALYZE_KIND_VERSION, COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun,
+    HOOK_KIND, HOOK_KIND_VERSION, HandleAccess, HandleInfo, HandleKind, HookRun, MAX_MESSAGE_BYTES,
+    PluginContext, PluginHookRequest, PluginRefFull,
 };
 use fin_plugin_api::schema_subset::CompiledArgs;
 use serde_json::{Value, json};
@@ -58,6 +59,8 @@ pub struct JobRun {
     pub after_cancel_ms: Option<u64>,
     /// A cancel run whose job did not end within [`CANCEL_LIMIT`] of the cancel.
     pub cancel_ignored: bool,
+    /// Every `progress` message, with the milliseconds from the start it arrived at.
+    pub progress: Vec<(u64, Progress)>,
 }
 
 /// What a job runs.
@@ -70,6 +73,9 @@ pub enum JobBody<'a> {
     },
     /// A `plugin.hook` v1 job calling the handler [`Job::command`] names.
     Hook { request: PluginHookRequest },
+    /// A cold `plugin.analyze` v1 job of the analyzer [`Job::command`] names: an `AnalyzeRun`,
+    /// with `in/` (read) and `out/` (write) as the handles `in` and `out` ([`RunDirs::job`]).
+    Analyze { run: Value },
 }
 
 /// One command or hook job to run.
@@ -130,8 +136,8 @@ impl<'a> FakeHost<'a> {
                 version: m.version.clone(),
             },
             grants: m.permissions.clone(),
-            // Handles, not paths (arch D46); cold `in`/`out` come with the `analyzer` profile
-            // (8C Task 26). The roots reach the process in its environment (plan Task 7 part B).
+            // Handles, not paths (arch D46); a cold job's `in`/`out` with [`RunDirs::job`]. The
+            // roots reach the process in its environment (plan Task 7 part B).
             handles: self.handles(),
             locale: "en".into(),
             limits: CallLimits {
@@ -162,7 +168,16 @@ impl<'a> FakeHost<'a> {
             };
             h.insert("data".to_owned(), dir(access));
         }
+        if self.dirs.job.is_some() {
+            h.insert("in".to_owned(), dir(HandleAccess::Read));
+            h.insert("out".to_owned(), dir(HandleAccess::ReadWrite));
+        }
         h
+    }
+
+    /// The next processes' cold job directories (`None`: warm jobs only).
+    pub fn set_job_dirs(&mut self, job: Option<crate::process::JobDirs>) {
+        self.dirs.job = job;
     }
 
     pub fn spawn(&self, warm: bool) -> Result<PluginProcess, HarnessError> {
@@ -267,6 +282,7 @@ impl<'a> FakeHost<'a> {
                 let params = serde_json::to_value(run).expect("a hook run serialises");
                 (HOOK_KIND, HOOK_KIND_VERSION, params)
             }
+            JobBody::Analyze { run } => (ANALYZE_KIND, ANALYZE_KIND_VERSION, run.clone()),
         };
         let timeout_s = u16::try_from(job.timeout.as_secs()).unwrap_or(u16::MAX);
         let start = Start {
@@ -290,7 +306,19 @@ impl<'a> FakeHost<'a> {
             },
             diagnostics: false,
         };
-        PluginStart::project(&start).expect("a command or hook start has no files")
+        let mut msg = PluginStart::project(&start).expect("a start without files projects");
+        if matches!(job.body, JobBody::Analyze { .. }) {
+            // As `cold.ts` grants them: the whole `in/` to read, the whole `out/` to write.
+            let dir = |handle: &str, mode| PluginFile {
+                name: format!("{handle}/"),
+                handle: handle.into(),
+                path: String::new(),
+                mode,
+                bytes: None,
+            };
+            msg.files = vec![dir("in", FileMode::Read), dir("out", FileMode::Write)];
+        }
+        msg
     }
 
     fn cancel(p: &mut PluginProcess, id: &str) {
@@ -366,8 +394,10 @@ impl<'a> FakeHost<'a> {
                 ms: ms(now - start),
                 after_cancel_ms: cancelled.map(|c| ms(now - c)),
                 cancel_ignored: false,
+                progress: Vec::new(),
             }
         };
+        let mut progress = Vec::new();
         // Arguments outside the schema never reach the plugin.
         if let JobBody::Command { schema, args } = &job.body
             && let Err(e) = Self::check_args(schema, args)
@@ -412,6 +442,7 @@ impl<'a> FakeHost<'a> {
                         if now >= c + CANCEL_LIMIT {
                             let mut run = done(Ended::Timeout, None);
                             run.cancel_ignored = !timed_out;
+                            run.progress = progress;
                             return run;
                         }
                     } else if cancel_due.is_some_and(|c| now >= c) || now >= deadline {
@@ -443,9 +474,8 @@ impl<'a> FakeHost<'a> {
                 Some(Event::Msg(WorkerMsg::Error { job: j, error, .. })) if j == id => {
                     break Ended::Error(error);
                 }
-                Some(Event::Msg(
-                    WorkerMsg::Progress(_) | WorkerMsg::Diag { .. } | WorkerMsg::Alive {},
-                ))
+                Some(Event::Msg(WorkerMsg::Progress(p))) => progress.push((ms(now - start), p)),
+                Some(Event::Msg(WorkerMsg::Diag { .. } | WorkerMsg::Alive {}))
                 | Some(Event::Unknown(_)) => {}
                 Some(Event::Msg(m)) => {
                     break Ended::Protocol(format!("a {} message during job {id}", m.type_name()));
@@ -458,10 +488,13 @@ impl<'a> FakeHost<'a> {
             }
         };
         self.calls.end_job();
-        if timed_out {
-            return done(Ended::Timeout, None);
-        }
-        done(result, cancelled)
+        let mut run = if timed_out {
+            done(Ended::Timeout, None)
+        } else {
+            done(result, cancelled)
+        };
+        run.progress = progress;
+        run
     }
 
     /// After a job's end: a warm process sends `ready`, a cold one exits 0.

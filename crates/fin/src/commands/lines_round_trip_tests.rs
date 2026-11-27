@@ -166,8 +166,9 @@ fn recording(words: &Path, transitions: bool) -> Recording {
 }
 
 /// The examples that cannot plan without a server (the font catalog; a matte asset is
-/// probed by the server only): both paths must still refuse alike.
-/// The snapshot's captions cite no transcript, so `caption.resync` is refused alike too.
+/// probed by the server only): both paths must still refuse alike. The snapshot's captions
+/// cite no transcript, so `caption.resync` skips each (`reason: noSource`, #728) and both paths
+/// answer the same noop.
 const REFUSED_ALIKE: &[&str] = &[
     "fonts.pin",
     "fonts.repin",
@@ -212,7 +213,13 @@ fn sent(
     backend: &Recording,
     r: Result<Value, CoreError>,
 ) -> Result<(Value, Option<String>), Value> {
-    let err = r.expect_err("never committed");
+    // A noop sends nothing and commits nothing: its `resolved` stands for it.
+    let err = match r {
+        Ok(v) if v["kind"] == "noop" && backend.sent.borrow().is_empty() => {
+            return Err(json!({ "noop": v["resolved"] }));
+        }
+        r => r.expect_err("never committed"),
+    };
     match backend.sent.borrow().first() {
         Some(tx) => Ok((json!(tx.ops), tx.args_hash.clone())),
         None => Err(json!({ "code": err.code, "details": err.details })),
@@ -349,10 +356,11 @@ fn batch_bindings_for_every_create() {
             let resolved = plan(&mut b, &line, Some(3))?;
             b.finish(&globals, resolved)
         });
-        // An example this snapshot refuses (a matte that is media, the font catalog) plans
-        // nothing to bind.
+        // An example this snapshot refuses (a matte that is media, the font catalog) or that
+        // is a noop (a resync of captions citing no transcript) plans nothing to bind.
         let Some(tx) = backend.sent.borrow().first().cloned() else {
-            assert!(r.is_err(), "{cmd} {args}: nothing sent");
+            let noop = r.as_ref().is_ok_and(|v| v["kind"] == "noop");
+            assert!(r.is_err() || noop, "{cmd} {args}: nothing sent");
             continue;
         };
         for op in &tx.ops {

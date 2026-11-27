@@ -63,6 +63,24 @@ export async function mount(o: PlayerOptions): Promise<Player> {
     await s.close();
     throw e;
   }
+  return mountEngine(o, s, () => assets);
+}
+
+/**
+ * The engine on a session the caller made and keeps (the harness's client-path run, #317: the
+ * player on the run's own `PreviewSession`); `project` gives the snapshot whose assets' audio the
+ * feeder routes. Closing the player leaves the session open. Refuses as `mount` does.
+ */
+export async function mountOnSession(o: PlayerOptions, s: SessionLike, project: () => Project): Promise<Player> {
+  const missing = missingApis();
+  if (missing.length > 0) throw unsupported(missing);
+  await s.ready;
+  const kept: SessionLike = { ready: s.ready, current: () => s.current(), on: (f) => s.on(f), close: async () => undefined };
+  return mountEngine(o, kept, () => audioAssets(project()));
+}
+
+/** The render worker, its providers and the worklet audio on `o.canvas`, over the ready session `s`. */
+async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => AudioTarget["assets"]): Promise<Player> {
   const worker = new Worker(new URL("./render-worker.js", import.meta.url), { type: "module" });
   const client = new RenderWorkerClient(worker as never, o.rpc);
   let audio: WorkletAudio | undefined;
@@ -73,7 +91,7 @@ export async function mount(o: PlayerOptions): Promise<Player> {
     const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
     const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end };
     const engine = PROVIDER_ORDER.filter((n) => names.includes(n)).map((n) => () => client.provider(n, ctx));
-    audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets }) });
+    audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets: assets() }) });
     const el = (video = videoBeside(o.canvas));
     const caps = new CapUrls({ rpc: o.rpc, baseUrl: location.origin });
     let add: ((n: FinErrorLike) => void) | undefined;

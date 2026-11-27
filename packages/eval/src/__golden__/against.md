@@ -44,8 +44,8 @@ Catches: Applying one op to every match, not just the first.
 - mute-range · codex: stopped by modelCallCap
 
 Repeat once more, per CLI:
-- `pnpm eval run --repeat run-b --cli codex --only title-card mute-range`
-- `pnpm eval run --repeat run-b --cli claude --only crossfade-all mute-range`
+- `pnpm eval run --cli codex --only title-card mute-range`
+- `pnpm eval run --cli claude --only crossfade-all mute-range`
 
 ## Skipped
 

@@ -64,7 +64,7 @@ Each task is its own branch from `sp4c-edit-breadth`, landed before the next of 
 
 ---
 
-## Task 1 (#319, arch D50): `ClientContext` reaches the provider and the node
+### Task 1: `ClientContext` reaches the provider and the node (#319, arch D50)
 
 **Problem.** The contract accepts and validates `context` on four payloads
 (`packages/contracts/src/agent.ts:244`, `:269`, `:274`, `:287`) and drops it at the handler:
@@ -144,7 +144,7 @@ runtime-live.ts, runtime-nodes.ts, live-limits.ts, rpc.ts}`; tests
   `rtk pnpm test`, `rtk pnpm gates`, `rtk pnpm e2e -- agent`. **Commit**
   `feat(finisherd): ClientContext is delivered to the provider and stored on the node (#319, arch D50)`.
 
-## Task 2 (#319, arch D50, D41): `branch?` and `rev?`
+### Task 2: `branch?` and `rev?` (#319, arch D50, D41)
 
 **Problem.** A session writes its own `agent.<role>-<n>` branch while the person may look at
 `main`, so a selected id can be missing or stale where the agent reads it.
@@ -217,7 +217,7 @@ points here.
 
 ---
 
-## Task 3 (#321, arch D50): pending transactions in the WASM core
+### Task 3: pending transactions in the WASM core (#321, arch D50)
 
 **Problem.** The client's copy only replays what the server committed:
 `crates/fin-wasm/src/lib.rs:9-10` ("It replays and evaluates, and never commits"),
@@ -301,7 +301,7 @@ Modify `crates/fin-wasm/src/core/{mod.rs, session.rs}`, `src/bindings/session.rs
   the Node run under `rtk pnpm test` (`tests/node/t0.mjs`), `rtk pnpm gates`. **Commit**
   `feat(fin-wasm): pending transactions applied speculatively over the committed state (#321, arch D50)`.
 
-## Task 4 (#321, arch D50): rebase over foreign commits, refusals and bounds
+### Task 4: rebase over foreign commits, refusals and bounds (#321, arch D50)
 
 **Problem.** After Task 3 a record by another author invalidates every prediction: the queue
 was applied to a state that is no longer the head. The server rebases a stale commit itself
@@ -421,7 +421,7 @@ that just re-applies its ops draws something the server will not commit.
   `rtk node scripts/build-wasm.mjs`, `rtk pnpm gates`. **Commit**
   `feat(fin-wasm): pending transactions are rebased over foreign commits; refusals drop them (#321)`.
 
-## Task 5 (#321, arch D50): the queue in the client
+### Task 5: the queue in the client (#321, arch D50)
 
 **Problem.** `PreviewSession` (`packages/preview/src/session/snapshot.ts:122`) only reads:
 `PreviewRpc` has no `tx.commit` (`session/rpc.ts:40-49`), and a re-snapshot replaces the handle
@@ -507,7 +507,7 @@ through `packages/core-types`' generator, never hand-written (#599 item 3).
 
 ---
 
-## Task 6 (#321, arch D50): the transient slot
+### Task 6: the transient slot (#321, arch D50)
 
 **Problem.** A drag produces a new candidate edit on every pointer move. Proposing each would
 flood the queue and the server; drawing none leaves the picture still until the drop.
@@ -528,15 +528,18 @@ would pass 500 lines), `src/bindings/session.rs`, `crates/fin-wasm/tests/pending
   everyone watching. Rejected: a separate "ghost geometry" message (a second, lossy description
   of the same edit).
 
-- [ ] **6.1 Failing tests:** `transient_draws_and_leaves_no_trace` (frames change; `pending()`,
+- [x] **6.1 Failing tests:** `transient_draws_and_leaves_no_trace` (frames change; `pending()`,
   `takeEvents()`, both hashes of state unchanged after `clear_transient`),
   `transient_replaced_not_stacked`, `invalid_transient_is_not_drawn`,
   `transient_bounds_refused` → FAIL. **6.2** implement. **6.3 Spec:** media §12: "Design
   (2026-11-23, #321): a drag is a transient overlay of ops in the core, drawn and never sent."
   **6.4 Verify:** `rtk cargo test -p fin-wasm`, `rtk pnpm --filter @finisher/preview test`,
   `rtk pnpm gates`. **Commit** `feat(fin-wasm): transient overlays for drags (#321)`.
+  Done for the Rust half (`crates/fin-wasm/src/core/transient.rs`, `tests/transient.rs`; the
+  bindings `setTransient`, `clearTransient`). Deferred to Task 5: the TypeScript half in
+  `packages/preview/src/session/pending.ts`, which does not exist before it.
 
-## Task 7 (#321, arch D50): the presence contract, hub and RPCs
+### Task 7: the presence contract, hub and RPCs (#321, arch D50)
 
 **Problem.** Nothing carries state that is not history. Every stream RPC is a view of stored
 things (`packages/contracts/src/rpc.ts:440-446`, `:478`, `:493`, `:551`), and the hubs keep a
@@ -660,7 +663,7 @@ fixture `crates/fin/tests/fixtures/rpc/hello.response.ndjson` (parked: re-captur
   `rtk pnpm gates`. **Commit**
   `feat(contracts,finisherd): an ephemeral presence channel, never stored (#321, arch D50)`.
 
-## Task 8 (#321, arch D50): which agent is working where
+### Task 8: which agent is working where (#321, arch D50)
 
 **Problem.** An agent has no editor to report from. What it does is visible only as committed
 records (`apps/finisherd/src/engine-events.ts:25` publishes each to the hubs) and as run
@@ -713,7 +716,7 @@ Modify `apps/finisherd/src/agent/wiring.ts` (binds it), `apps/finisherd/src/engi
   `rtk pnpm e2e -- agent`, `rtk pnpm gates`. **Commit**
   `feat(finisherd): agent sessions show where they work on the presence channel (#321)`.
 
-## Task 9 (#321, arch D50): presence in the client; gate rows
+### Task 9: presence in the client; gate rows (#321, arch D50)
 
 **Depends on:** Tasks 5–8; gates-plan Task 2 (`gate-steps.json`) and Task 3 (stage 2) for the
 drawn half of the `presence` step.

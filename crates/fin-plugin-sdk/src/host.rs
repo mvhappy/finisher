@@ -24,8 +24,8 @@ pub const MAX_BODY_BYTES: u64 = 64 << 20;
 
 /// The host, as one command or hook job sees it.
 pub struct Host {
-    reporter: Reporter,
-    token: CancelToken,
+    pub(crate) reporter: Reporter,
+    pub(crate) token: CancelToken,
     context: PluginContext,
     /// A command's pinned rev; none for a hook job (whose snapshot pages need only agree).
     rev: Option<u64>,
@@ -109,7 +109,7 @@ impl Host {
     }
 
     /// One host call; blocks until its reply or the job's cancel.
-    fn call<T: DeserializeOwned>(
+    pub(crate) fn call<T: DeserializeOwned>(
         &self,
         method: HostMethod,
         params: impl Serialize,

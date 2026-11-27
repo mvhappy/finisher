@@ -18,7 +18,7 @@
 //! per host facility (`media.pcm`, a file under a handle, the declared-size output, cancel,
 //! progress); [`Engines`] is the models (`crate::engines` runs them on ONNX Runtime; the
 //! tests give synthetic posteriors). The SDK's analyzer entry (Task 26) adapts its `Host` to
-//! [`JobIo`]; until then `main.rs` serves no `plugin.analyze` job.
+//! [`JobIo`] (`crate::host_io`), which `main.rs` serves.
 //!
 //! **The start corrector** is [`START_CORRECTOR`]: [`StartCorrector::Identity`] (raw CTC
 //! starts, `models.corrector: "none"`) until Task 24 ships `data/boundary-start-v1.bin` and
@@ -244,11 +244,7 @@ pub fn run(
     opts: Options,
 ) -> Result<AnalyzeResult, PluginError> {
     if job.analyzer != ANALYZER {
-        return Err(PluginError::new(
-            "ANALYZER_NOT_FOUND",
-            format!("this plugin has no analyzer {:?}", job.analyzer),
-        )
-        .with("analyzer", job.analyzer.as_str()));
+        return Err(fin_plugin_sdk::analyzer::unknown_analyzer(&job.analyzer));
     }
     let params: Params = match &job.params {
         serde_json::Value::Null => Params::default(),

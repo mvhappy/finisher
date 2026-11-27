@@ -20,6 +20,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
+# The adapter and real-binary rows play the host over the envelope with the SDK's test fake
+# host (`crates/fin-plugin-sdk/tests/support`, included by path; already locked).
+base64 = "0.23"
+fin-jobs = { path = "../fin-jobs" }
+tempfile = "3"
 # The A1 fixtures are LibriSpeech FLAC clips (testdata/speech-fixtures.json); decoded in the
 # tests only.
 symphonia = { workspace = true, features = ["flac"] }

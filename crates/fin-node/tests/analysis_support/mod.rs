@@ -104,6 +104,7 @@ pub fn recipe(fingerprint: &str, n: u64) -> Recipe {
         input: RecipeInput {
             fingerprint: fingerprint.into(),
             stream: 0,
+            language: None,
             feed: FeedRef {
                 recipe: "pcm16m".into(),
                 recipe_version: 1,

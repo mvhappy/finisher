@@ -49,11 +49,13 @@ mod acl_broker;
 mod analysis;
 mod asset_place;
 mod auto;
+mod binding;
 mod bundled;
 mod cert;
 mod client_tx;
 mod commit_log;
 mod create_beneath;
+mod door;
 mod engine;
 mod eval;
 mod fonts;
@@ -102,7 +104,8 @@ mod worker;
 mod workspace_tree;
 
 pub use analysis::{
-    AnalysisCache, analysis_artifact_ref, analysis_cache_open, analyze_result_check,
+    AnalysisCache, analysis_artifact_ref, analysis_cache_open, analysis_language,
+    analyze_result_check,
 };
 #[cfg(feature = "test-hooks")]
 pub use asset_place::asset_stage_rewrite_for_test;

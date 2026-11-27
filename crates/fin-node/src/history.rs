@@ -26,7 +26,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::commit_log::{self, Req};
-use crate::engine::{Engine, Shared, with_store};
+use crate::engine::{Engine, Shared};
 use crate::tasks::{Call, Reply, StoreTask};
 use crate::{encode, reject};
 
@@ -41,6 +41,30 @@ fn parse<T: DeserializeOwned>(what: &str, json: &str) -> Result<T> {
                 )),
         )
     })
+}
+
+/// The branch reference a history write changes, for its folder phase
+/// (`crate::engine::with_writer`): `into` of a merge, pick or drop, else `branch`. None for a
+/// read, a plan (`dryRun`), a branch create (its id is new: its lease is taken inside the
+/// write) or a request that does not decode (the call's own parse refuses it).
+fn write_target(call: &Call) -> Option<String> {
+    let (req, field) = match call {
+        Call::Merge { req_json, .. }
+        | Call::CherryPick { req_json, .. }
+        | Call::Drop { req_json, .. }
+        | Call::DropMany { req_json, .. } => (req_json, "into"),
+        Call::BranchSet { req_json, .. }
+        | Call::Undo { req_json, .. }
+        | Call::Redo { req_json, .. }
+        | Call::Checkpoint { req_json, .. }
+        | Call::Revert { req_json, .. } => (req_json, "branch"),
+        _ => return None,
+    };
+    let v: serde_json::Value = serde_json::from_str(req).ok()?;
+    if v.get("dryRun").and_then(serde_json::Value::as_bool) == Some(true) {
+        return None;
+    }
+    v.get(field)?.as_str().map(str::to_owned)
 }
 
 /// The request side of a `log.commit` entry, taken only while the journal is on.
@@ -66,7 +90,9 @@ struct ReviewPlanReq {
 /// The short history calls (called from [`crate::tasks`]). Every one that writes is logged
 /// as `log.commit` ([`commit_log::history`]); the listings are not.
 pub(crate) fn run(store: &Shared, call: Call) -> Result<Reply> {
-    with_store(store, |s| {
+    let target = write_target(&call);
+    let targets: Vec<&str> = target.iter().map(String::as_str).collect();
+    crate::engine::with_writer(store, &targets, |s| {
         let j = &store.diag;
         let meta = call.meta_json().map(str::to_owned);
         let json = match call {

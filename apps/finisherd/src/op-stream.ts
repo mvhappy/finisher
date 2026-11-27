@@ -6,7 +6,7 @@
 // (one `Chunk` message and one client `Ack`), and the log is read a page of `PAGE_RECORDS` at a
 // time, for the backlog and for gap fills alike: never the whole log at once.
 import type { CommittedTx } from "@finisher/core-types";
-import type { FinError, Generation } from "@finisher/contracts";
+import type { ErrorDetails, FinError, Generation } from "@finisher/contracts";
 import { Effect, PubSub, Stream } from "effect";
 import type { Engine } from "@finisher/fin-node";
 import { retryBusy } from "./busy-retry.ts";
@@ -30,7 +30,7 @@ const RECOVER_ROUNDS = 4;
 export const PAGE_RECORDS = BATCH_RECORDS;
 
 /** A rewound history, as the op stream reports it to a subscriber that saw it. */
-export function historyRewound(details: Record<string, unknown>): FinError {
+export function historyRewound(details: ErrorDetails["HISTORY_REWOUND"]): FinError {
   const branch = String(details.branch);
   const message =
     details.reason === undefined
@@ -39,6 +39,20 @@ export function historyRewound(details: Record<string, unknown>): FinError {
         ? `the history of ${branch} was rewound or rebuilt since the caller read it`
         : `the project database was rebuilt (${String(details.reason)}); revs read before may hold something else`;
   return finError("HISTORY_REWOUND", message, details, `read ${branch} again (snapshot.get) and subscribe from that rev`);
+}
+
+/**
+ * A generation as `HISTORY_REWOUND` names it, the shape fin-store's own refusal has: the rewind
+ * count `generation` (left out while unpinned after a rebuild) and the database's `incarnation`;
+ * with `expected`, the subscriber's as `expected` and `expectedIncarnation`.
+ */
+export function rewoundAt(now: Known, expected?: Known): ErrorDetails["HISTORY_REWOUND"] {
+  return {
+    ...(now.n === undefined ? {} : { generation: now.n }),
+    incarnation: now.incarnation,
+    ...(expected?.n === undefined ? {} : { expected: expected.n }),
+    ...(expected === undefined ? {} : { expectedIncarnation: expected.incarnation }),
+  };
 }
 
 /**
@@ -164,7 +178,7 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
       const first = yield* page(fromRev, generation, undefined);
       if (generation !== undefined && !sameAs(first.generation, generation)) {
         return yield* Effect.fail(
-          historyRewound({ branch, rev: 0, reason: "GENERATION", generation: first.generation, expected: generation }),
+          historyRewound({ branch, rev: 0, reason: "GENERATION", ...rewoundAt(first.generation, generation) }),
         );
       }
       if (fromRev > head) {
@@ -196,7 +210,7 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
           // A log rewound or rebuilt since this subscriber's view holds other history: the
           // stream ends before any of it (its own ending may not have reached the hub yet).
           fillTo = undefined;
-          return historyRewound({ branch, rev: 0, reason: "GENERATION", generation: read.generation, expected: known });
+          return historyRewound({ branch, rev: 0, reason: "GENERATION", ...rewoundAt(read.generation, known) });
         }
         const to = fillTo ?? last;
         let got = 0;
@@ -227,7 +241,7 @@ export function opStream<T extends { readonly rev: number } = CommittedTx>(
           // NODE-6: a record written at a generation this subscriber has not seen the ending
           // for (a write's answer can reach the loop before the rewind event that preceded it).
           if (!covered(item.generation, known)) {
-            return historyRewound({ branch, rev: 0, reason: "GENERATION", generation: item.generation, expected: known });
+            return historyRewound({ branch, rev: 0, reason: "GENERATION", ...rewoundAt(item.generation, known) });
           }
           // A record of the history before a rewind this subscriber passed (written before it,
           // delivered after): its rev holds something else now, so the log supplies it.

@@ -157,6 +157,8 @@ fn details_of(code: &str) -> Value {
         "APPROVAL_REQUIRED" => {
             json!({ "tag": "fonts.status", "approvalId": "a1", "reason": "ask" })
         }
+        // A confirmation names its `reason`.
+        "CONFIRMATION_REQUIRED" => json!({ "reason": "missing" }),
         _ => json!({}),
     }
 }

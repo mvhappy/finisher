@@ -27,6 +27,13 @@ export type { AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcR
 export declare function analysisArtifactRef(recipe: Recipe, kind: ArtifactKind): string;
 
 /**
+ * `tag` in the one spelling a recipe's `input.language` holds (fin-core's `canonical_language`,
+ * 8C Task 17-run): RFC 5646's case convention, so `de` and `DE`, `pt-br` and `pt-BR` are one
+ * recipe. Throws `INVALID_REQUEST {field: language, reason: language}` for a malformed tag.
+ */
+export declare function analysisLanguage(tag: string): string;
+
+/**
  * An `analyze` job's answer as the host takes it (8C Task 15): fin-plugin-api's `AnalyzeResult`
  * (unknown fields refused) whose every artifact has a plain output name and a well-formed
  * `contentBlake3`. Throws `PLUGIN_OUTPUT_INVALID {reason: schema, rule: decode | output}`, whose

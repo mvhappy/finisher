@@ -13,6 +13,7 @@ mod pending_send;
 mod pending_tests;
 pub mod session;
 mod tolerant;
+pub mod transient;
 
 /// The crate's name as the wasm module's hosts report it.
 pub const NAME: &str = "fin-wasm";
