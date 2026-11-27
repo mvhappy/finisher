@@ -13,4 +13,4 @@
 - Open (in the As-built note): a `default: false` stage runs in libraries with no `stages` list once its models are ready (5D `forLibrary`).
 
 ## Last verification
-- tsc pass; vitest analysis-*, library/, plugins-calls(-analysis), plugins-lifecycle, plugins-bundled*, plugins-registries 480/480; clippy pass; gates: see the last commit.
+- tsc pass; vitest analysis-*, library/, plugins-calls(-analysis), plugins-lifecycle, plugins-bundled*, plugins-registries 480/480; clippy pass; `node scripts/gates.mjs`: all 58 passed.
