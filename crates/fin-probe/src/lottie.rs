@@ -146,19 +146,9 @@ fn tree(raw: Option<&RawValue>, key: &str) -> Result<Option<Value>, String> {
 
 /// An exact rate for `fr`: whole numbers as they are, NTSC rates as `n×1000/1001`
 /// ([`fin_core::ntsc_rate`]), others to a thousandth; `None` outside (0, 1000]. The probe's
-/// rate, and the worker's when it draws the template (6D Decision 16).
-pub fn rate(fr: f64) -> Option<Rational> {
-    if !(fr > 0.0 && fr <= 1000.0) {
-        return None;
-    }
-    if (fr - fr.round()).abs() < 1e-6 {
-        return Rational::new(fr.round() as i64, 1).ok();
-    }
-    if let Some(ntsc) = fin_core::ntsc_rate(fr) {
-        return Some(ntsc);
-    }
-    Rational::new((fr * 1000.0).round() as i64, 1000).ok()
-}
+/// rate, and the worker's when it draws the template (6D Decision 16): one definition,
+/// `fin_media::graphic_time::template_rate`, which the browser's Lottie worker uses too (6F).
+pub use fin_media::graphic_time::template_rate as rate;
 
 /// A frame count to a thousandth (whole counts exactly).
 fn frames(n: f64) -> Option<Rational> {

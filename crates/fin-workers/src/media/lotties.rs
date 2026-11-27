@@ -12,6 +12,10 @@
 //! slots out of thorvg's hands; [`State`] keeps [`TEMPLATES_KEPT`] loaded templates by the checked
 //! BLAKE3, so two files sharing a sampled fingerprint never share an entry.
 //!
+//! The frame rule, the rate, the slot and text selection and the raster size are
+//! `fin-graphics`' pure `lottie::plan` (and `fin_media::graphic_time`), which the browser's
+//! Lottie worker runs too (6F Task 17).
+//!
 //! **Each frame:** every font family the template names must be pinned by the project
 //! (`FONT_UNPINNED {families}`, the layer not drawn); text slots (the plan's text, else the
 //! template's) are laid out by `fin-text` with the pinned faces and drawn by `fin-captions` at
@@ -57,7 +61,7 @@ use fin_core::layout::{Measured, TextMeasurer};
 use fin_core::{AssetKind, CoreError, Rational};
 use fin_graphics::lottie::budget::{self, Budget};
 use fin_graphics::lottie::{
-    self, PlanSlot, Prepared, SlotImage, SlotValue, Template, TemplateInfo, TextImage, TextSlot,
+    self, Prepared, SlotImage, SlotValue, Template, TemplateInfo, TextImage, TextSlot,
 };
 use fin_media::Size;
 use fin_media::jobs::{ManifestAsset, RenderManifest, TemplateChecked};
@@ -72,14 +76,12 @@ use super::pictures::Ctx;
 pub const CACHE_BYTES: usize = 256 << 20;
 /// Loaded templates kept, by the checked bytes' BLAKE3.
 pub const TEMPLATES_KEPT: usize = 4;
-/// The largest raster side drawn.
-pub const MAX_RASTER_SIDE: u32 = 8192;
+/// The largest raster side drawn (`fin_graphics::lottie::plan`, shared with the browser).
+pub use fin_graphics::lottie::plan::MAX_RASTER_SIDE;
 /// The most one frame may hold (its [`Budget`]).
 pub const PLAN_LIMIT: u64 = 768 << 20;
 /// The largest dotLottie file read (as the probe's whole-file limit).
 const READ_LIMIT: u64 = 256 << 20;
-/// A text slot is drawn at this many times the template's raster scale (spec §11.1).
-const TEXT_OVERSAMPLE: f64 = 2.0;
 
 struct Loaded {
     /// The checked bytes' BLAKE3 (`in/template-checks.json`): what this template was read from.
@@ -335,17 +337,6 @@ fn text_image(
     }))
 }
 
-/// Each text slot's text: the plan's, else the template's own.
-fn texts<'p>(p: &'p Prepared, g: &'p GraphicPlan) -> Vec<(&'p TextSlot, &'p str)> {
-    p.texts
-        .iter()
-        .map(|s| match g.slots.get(&s.id) {
-            Some(PlanValue::Text(t)) => (s, t.as_str()),
-            _ => (s, s.doc.text.as_str()),
-        })
-        .collect()
-}
-
 /// The template with the layer's texts drawn at `scale` within `b`, loaded again when they
 /// changed.
 fn with_texts(
@@ -355,8 +346,8 @@ fn with_texts(
     b: &mut Budget,
     ctx: &Ctx<'_>,
 ) -> Result<(), LayerIssue> {
-    let k = (scale * TEXT_OVERSAMPLE).clamp(1.0 / 64.0, fin_captions::MAX_SCALE);
-    let list = texts(&t.prepared, g);
+    let k = lottie::plan::text_scale(scale, fin_captions::MAX_SCALE);
+    let list = lottie::plan::plan_texts(&t.prepared, g);
     let key = hash(&json!({
         "texts": list.iter().map(|(s, text)| (&s.id, *text)).collect::<Vec<_>>(),
         "scale": k,
@@ -401,26 +392,11 @@ fn slot_document(
     b: &mut Budget,
     ctx: &Ctx<'_>,
 ) -> Result<(Option<String>, u64), LayerIssue> {
-    let mut values = BTreeMap::new();
-    let mut assets = Vec::new();
-    for (id, v) in &g.slots {
-        if !t.prepared.slots.contains(id) {
-            continue;
-        }
-        // An image goes only to an image slot, and nothing else does: thorvg reads a slot's
-        // value as its property's type.
-        let image = t.prepared.image_slots.contains(id);
-        match lottie::plan_slot(v) {
-            PlanSlot::Value(v) if !image => {
-                values.insert(id.clone(), v);
-            }
-            PlanSlot::Asset(a) if image => assets.push((id.as_str(), a)),
-            _ => {}
-        }
-    }
-    let mut values = lottie::bound_values(values, &t.prepared.bound);
-    assets.retain(|(id, _)| t.prepared.bound.contains(*id));
-    let items: Vec<(&str, &str)> = assets.iter().map(|(id, a)| (*id, a.as_str())).collect();
+    let (mut values, assets) = lottie::plan::plan_values(&t.prepared, g);
+    let items: Vec<(&str, &str)> = assets
+        .iter()
+        .map(|(id, a)| (id.as_str(), a.as_str()))
+        .collect();
     let decoded = budget::decode_images(b, &items, |a, max| image_file(a, max, ctx), issue)?;
     let sizes: Vec<Size> = decoded.iter().map(|(_, i)| i.size).collect();
     for (id, img) in decoded {
@@ -477,17 +453,8 @@ pub(super) fn picture<'a>(
     let t = loaded(&mut s.templates, asset, ctx)?;
     lottie::check_fonts(&t.prepared.fonts, &ctx.project.fonts).map_err(issue)?;
     // The composition's size (thorvg refuses a load outside 0 < side <= 100,000 px).
-    let side = |v: f64| (v.round().clamp(1.0, f64::from(u32::MAX)) as u32).max(1);
-    let [w, h] = t
-        .prepared
-        .size
-        .ok_or_else(|| issue(lottie::invalid_template("it has no size")))?;
-    let intrinsic = Size::new(side(w), side(h));
-    let size = fin_media::raster::ladder_size(
-        intrinsic,
-        effective_scale(intrinsic, l, ctx),
-        MAX_RASTER_SIDE,
-    );
+    let intrinsic = lottie::plan::intrinsic(&t.prepared).map_err(issue)?;
+    let size = lottie::plan::raster_size(intrinsic, effective_scale(intrinsic, l, ctx));
     if let Some(check) = ctx.template_checks.of(&asset.fingerprint) {
         lottie_sizes::size_gate(asset, check, size, ctx.template_sizes)?;
     }

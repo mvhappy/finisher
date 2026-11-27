@@ -30,9 +30,10 @@ fin-compositor = { path = "../fin-compositor", optional = true }
 fin-container = { path = "../fin-container", optional = true }
 fin-text = { path = "../fin-text", optional = true }
 fin-captions = { path = "../fin-captions", optional = true }
-# Image and SVG rasters only: never `lottie` (thorvg is C++ and native only; the browser's
-# Lottie is dotlottie-web, Decision 21).
-fin-graphics = { path = "../fin-graphics", optional = true, default-features = false, features = ["image", "svg"] }
+# Image and SVG rasters, and Lottie's pure plan (`lottie-plan`: the frame rule, slot JSON and
+# text slots the look's worker builds, Task 17); never `lottie` (thorvg is C++ and native only;
+# the browser's Lottie is dotlottie-web, Decision 21).
+fin-graphics = { path = "../fin-graphics", optional = true, default-features = false, features = ["image", "svg", "lottie-plan"] }
 # The session's plan and state hashes: BLAKE3 of the compact JSON, as `fin look` (plan 6A
 # Decision 4) and the 4C corpus hash them.
 blake3 = "1"
@@ -55,7 +56,7 @@ web-sys = { version = "=0.3.106", optional = true }
 
 [dev-dependencies]
 # The image fixture writers (PNG, lossless WebP, the test JPEG) of the raster corpus (Task 10).
-fin-graphics = { path = "../fin-graphics", default-features = false, features = ["image", "svg", "testing"] }
+fin-graphics = { path = "../fin-graphics", default-features = false, features = ["image", "svg", "lottie-plan", "testing"] }
 # The A0 corpus's generated sources and the master stage, for the worklet's corpus runs.
 fin-audio = { path = "../fin-audio", features = ["testing"] }
 
