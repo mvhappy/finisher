@@ -515,6 +515,27 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     expect(b.tx.baseRev).toBe(3);
   });
 
+  test("a name resolved while the registry's own long call runs still keys its branch's lock (review O1)", async () => {
+    const r = await registry();
+    const { projectId, side, e } = await twoBranches(r);
+    e.holdNextWritePhaseForTest("fence");
+    e.delayNextLongCallForTest(400);
+    const long = run(r.locked(projectId, (en) => en.verify()));
+    await settle(50);
+    // By name, while the engine is busy with the registry's long call.
+    const first = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: "side" }));
+    await long;
+    await heldUntil(e, "the write by name");
+    let secondDone = false;
+    // By id: the same branch, so the same lock.
+    const second = run(r.commit(projectId, { ...tx("w2", 2, [addAsset("$w2", "media/w2.mov")]), branch: side })).then((c) => ((secondDone = true), c));
+    await settle();
+    expect(secondDone).toBe(false);
+    e.releaseWritePhaseForTest();
+    const [a, b] = await Promise.all([first, second]);
+    expect([a.rev, b.rev]).toEqual([3, 4]);
+  });
+
   test("a close waits for a branch's write in flight (the project lock)", async () => {
     const r = await registry();
     const { projectId, side, e } = await twoBranches(r);

@@ -14,7 +14,7 @@ import { Hubs } from "./hubs.ts";
 import { routeEngineEvent } from "./engine-events.ts";
 import { engineEvicted, opStream } from "./op-stream.ts";
 import { projectIdIn } from "./chain/resolve.ts";
-import { holdLibraries, type MediaJobPrepared, movedFrom, type OpenExpect, type OpenProject, type ProjectRef, pushRoots, rootsFor } from "./open-project.ts";
+import { holdLibraries, type MediaJobPrepared, movedFrom, type OpenExpect, type OpenProject, pastOwnLong, type ProjectRef, pushRoots, rootsFor } from "./open-project.ts";
 import { projectEvents, type StatusAt } from "./project-events.ts";
 import { OpenShare } from "./open-share.ts";
 import { ProjectIndex } from "./project-index.ts";
@@ -408,22 +408,44 @@ export function makeProjectRegistry(
       branch === MAIN ? Effect.succeed(MAIN) : on<string>(projectId, (e) => e.resolveBranch(branch));
 
     /**
-     * `effect` under `p`'s locks of the branches `refs` name (names or ids; U2 stage 3 Task 10):
-     * each resolved to its id first, so a name and an id of one branch share its lock. An id
-     * needs no engine call (no branch name reads as an id, fin-core `name_rules`). A reference
-     * that does not resolve locks as written (the engine refuses it).
+     * The id `r` (a name or an id) names now, for its lock: an id needs no engine call (no
+     * branch name reads as an id, fin-core `name_rules`); a name is resolved after the
+     * registry's own long call (`pastOwnLong`), never keyed by itself because the engine was
+     * busy. One that names no branch locks as written (the engine refuses the call).
+     */
+    const lockId = (p: OpenProject, r: string): Effect.Effect<string, FinError> =>
+      r === MAIN || BRANCH_ID.test(r)
+        ? Effect.succeed(r.toLowerCase())
+        : Effect.catchIf(
+            attemptJson<string>(() => pastOwnLong(p, () => p.engine.resolveBranch(r))),
+            (e) => e.code === "BRANCH_NOT_FOUND" || e.code === "BRANCH_AMBIGUOUS",
+            () => Effect.succeed(r),
+          );
+
+    /**
+     * `effect` under `p`'s locks of the branches `refs` name (U2 stage 3 Task 10), each by its
+     * id (`lockId`), so a name and an id of one branch share its lock. A name that names
+     * another branch once the locks are held (a rename between) takes the locks again, at most
+     * twice; then the call runs (the engine answers it).
      */
     const underBranches =
       (p: OpenProject, refs: ReadonlyArray<string>) =>
-      <A>(effect: Effect.Effect<A, FinError>): Effect.Effect<A, FinError> =>
-        Effect.flatMap(
-          Effect.forEach(refs, (r) =>
-            r === MAIN || BRANCH_ID.test(r)
-              ? Effect.succeed(r.toLowerCase())
-              : Effect.orElseSucceed(Effect.tryPromise(async () => JSON.parse(await p.engine.resolveBranch(r)) as string), () => r),
-          ),
-          (ids) => p.locks.branches(ids)(effect),
-        );
+      <A>(effect: Effect.Effect<A, FinError>): Effect.Effect<A, FinError> => {
+        const ids = Effect.forEach(refs, (r) => lockId(p, r));
+        const same = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.length === b.length && a.every((x, i) => x === b[i]);
+        const once = (n: number): Effect.Effect<A, FinError> =>
+          Effect.flatMap(ids, (held) =>
+            Effect.flatMap(
+              p.locks.branches(held)(
+                Effect.flatMap(refs.every((r) => r === MAIN || BRANCH_ID.test(r)) ? Effect.succeed(held) : ids, (now) =>
+                  same(held, now) || n >= 2 ? Effect.map(effect, (value) => ({ value })) : Effect.succeed(undefined),
+                ),
+              ),
+              (out) => (out === undefined ? once(n + 1) : Effect.succeed(out.value)),
+            ),
+          );
+        return once(0);
+      };
 
     /** A history call's locks: its branches (`historyBranches`), or the project lock for a call that names none to lock (`recover`). */
     const underHistory =
