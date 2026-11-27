@@ -70,24 +70,33 @@ async function takeover(ctx: CommandContext, target: string): Promise<number> {
 
 type ListedBranch = { readonly id: string; readonly name: string; readonly display?: string; readonly state: string };
 
+/** ASCII case folding only, as the store's `eq_ignore_ascii_case` (`Ä` is not `ä`). */
+const asciiEq = (a: string, b: string) => a.length === b.length && a.replace(/[A-Z]/g, (c) => c.toLowerCase()) === b.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
 /**
- * The branch `ref` names in `listed` (`branch.list` with `all`), as the store resolves one: its
- * id, `<name>#<id>`, or the name a branch not archived holds (case-insensitively); a name several
- * active branches hold is `BRANCH_AMBIGUOUS` (spec 4 §4.9.1), none `BRANCH_NOT_FOUND`.
+ * The branch `ref` names in `listed` (`branch.list` with `all`), as the store resolves one
+ * (fin-core `BranchIndex::resolve` and `ambiguity`): its id; `<name>#<id>` (any state, nothing
+ * else when no branch is it); or the name exactly one branch not archived holds, merged ones
+ * included, ASCII case folded. Several holders are `BRANCH_AMBIGUOUS` (spec 4 §4.9.1), none
+ * `BRANCH_NOT_FOUND`.
  */
-function branchOf(listed: ReadonlyArray<ListedBranch>, ref: string): { id: string; name: string } {
-  const hash = ref.lastIndexOf("#");
-  const named = hash < 0 ? undefined : listed.find((b) => b.id === ref.slice(hash + 1) && b.name.toLowerCase() === ref.slice(0, hash).toLowerCase());
-  const byId = listed.find((b) => b.id === ref) ?? named;
+export function branchOf(listed: ReadonlyArray<ListedBranch>, ref: string): { id: string; name: string } {
+  const notFound = () => consoleError("BRANCH_NOT_FOUND", `no branch ${JSON.stringify(ref)}`, { branch: ref }, "fin branch ls --all lists the branches (an archived one by id or <name>#<id>)");
+  const byId = listed.find((b) => b.id === ref);
   if (byId !== undefined) return { id: byId.id, name: byId.name };
-  const holders = listed.filter((b) => b.state !== "archived" && b.name.toLowerCase() === ref.toLowerCase());
-  const active = holders.filter((b) => b.state === "active");
-  if (active.length > 1) {
-    const candidates = active.map((b) => b.display ?? `${b.name}#${b.id}`);
+  const hash = ref.lastIndexOf("#");
+  if (hash >= 0) {
+    const named = listed.find((b) => b.id === ref.slice(hash + 1) && asciiEq(b.name, ref.slice(0, hash)));
+    if (named === undefined) throw notFound();
+    return { id: named.id, name: named.name };
+  }
+  const holders = listed.filter((b) => b.state !== "archived" && asciiEq(b.name, ref));
+  if (holders.length > 1) {
+    const candidates = holders.map((b) => `${b.name}#${b.id}`);
     throw consoleError("BRANCH_AMBIGUOUS", `several branches are named ${JSON.stringify(ref)}`, { branch: ref, candidates }, `name one as <name>#<id>: ${candidates.join(", ")}`);
   }
-  const found = active[0] ?? holders[0];
-  if (found === undefined) throw consoleError("BRANCH_NOT_FOUND", `no branch ${JSON.stringify(ref)}`, { branch: ref }, "fin branch ls --all lists the branches (an archived one by id or <name>#<id>)");
+  const found = holders[0];
+  if (found === undefined) throw notFound();
   return { id: found.id, name: found.name };
 }
 

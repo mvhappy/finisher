@@ -221,6 +221,16 @@ test("writes_required_on_writing_rules: exactly the RPCs whose handlers write th
   expect(ruleOf("project.recover").author).toBe("author");
 });
 
+test("limits_only_rules_write_nothing (U2 stage 3 Task 12)", () => {
+  // `limitsOnly` skips protection and the policy gate: only a call that writes no records may say so.
+  const flagged = Object.entries(RPC_SCOPES).filter(([, r]) => (r as RpcRule).limitsOnly === true);
+  expect(flagged.map(([t]) => t)).toEqual(["project.takeover"]);
+  for (const [tag, r] of flagged) {
+    expect((r as RpcRule).writes, tag).toBeUndefined();
+    expect(WRITE_RPCS.has(tag as never), tag).toBe(false);
+  }
+});
+
 test("targets_name_the_branch_of_the_calls_that_act_on_one_without_a_record", () => {
   // Arch D40 review N1: the server's own commit of a hash or a relink still acts on the
   // caller's branch, so the policy stage checks it as `project.acknowledgeRewind`'s.
