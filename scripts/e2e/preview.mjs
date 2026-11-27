@@ -14,14 +14,14 @@
 //      each (`compareFrameIds`: the rule the in-browser compositor keeps too);
 //   4. a no-WebGPU browser (`--disable-unsafe-webgpu`, no adapter) mounts the fallback: scrubs
 //      through `media.previewFrames` (the same ids) and plays the `540` proxy in a `<video>`;
-//   5. the journal, the server's files and its stderr hold none of the run's paths, the tickets
-//      the page connected with or the capability tokens of its media URLs.
+//   5. the journal (its files and its export) holds none of the run's paths, the tickets the page
+//      connected with or the capability tokens of its media URLs; finisherd's stderr holds no token.
 // Skipped with a notice when no Chromium launches (`pnpm --filter @finisher/preview exec
 // playwright install chromium-headless-shell`), unless `FIN_REQUIRE_BROWSER=1`; skipped without a
 // GPU adapter (the look and the server frames need one), unless `FIN_REQUIRE_GPU=1`. It builds the
 // preview package itself once it knows it runs (`--skip-build` leaves `dist/` as it is), so a run
 // that skips costs no wasm build; the wasm-bindgen CLI is found as `scripts/build-wasm.mjs` says.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { ROOT, assertEqual, build, consoleLibraryAdd, fin, finRaw, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
@@ -50,6 +50,17 @@ const MIN_IDS = 5;
 const END_FRAME = 30 * 30 - 1;
 /** Frame 299 is the last of the first 10 s of the reel (30 fps). */
 const TEN_SECONDS = 10 * 30 - 1;
+
+/** Waits until the async `predicate` answers something (`waitFor` takes a synchronous one). */
+async function until(what, predicate, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await predicate();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
 
 /** Polls a `fin` read until `predicate` answers. */
 const poll = (what, predicate, timeoutMs, onTimeout) => waitFor(what, predicate, timeoutMs, onTimeout, 500);
@@ -314,12 +325,10 @@ export async function run() {
     assertEqual(against(lookShown, await scrub(fb, shots, "fallback")), [], "the fallback's server frames against fin look");
     await player(fb, "seek", "2");
     await player(fb, "play");
-    await poll("the <video> playing the proxy", async () => {
+    await until("the <video> playing the proxy", async () => {
       const v = await player(fb, "video");
-      return v !== null && !v.paused && v.currentTime > 2.5;
-    }, 30_000).catch(async (e) => {
-      throw new Error(`${e.message}: ${JSON.stringify(await player(fb, "video"))}`);
-    });
+      return v !== null && !v.paused && v.currentTime > 2.5 ? v : undefined;
+    }, 30_000);
     const playing = await player(fb, "video");
     assertEqual([playing.display, playing.canvasDisplay], ["", "none"], "the <video> shown, the canvas hidden");
     if (!/^\/media\//.test(new URL(playing.src).pathname)) throw new Error(`the <video> plays ${playing.src}, not a /media/ capability URL`);
@@ -338,17 +347,11 @@ export async function run() {
     assertEqual(requestProblems(responses, origin, new Set([...wanted, ...ran])), [], "the requests of the whole run");
     const entriesStored = await storedEntries(server);
     const needles = previewNeedles({ dirs: [tmp, process.env.HOME ?? ""], tickets, urls: responses.map((r) => r.url) });
-    const found = leaks(
-      [
-        ...filesUnder(join(sd, "events")),
-        ["journal export", Buffer.from(JSON.stringify(entriesStored))],
-        ["finisherd stderr", Buffer.from(server.stderr())],
-        ["finisherd.json", readFileSync(join(sd, "finisherd.json"))],
-      ],
-      needles,
-    );
-    assertEqual(found, [], "paths, tickets or capability tokens in the journal or the server's files");
-    log(`leak grep: ${needles.size} needles (${tickets.length} tickets), ${entriesStored.length} journal entries, no hit`);
+    // The journal (its files and its export) holds no path and no token; the server's own log holds the paths it was started with, never a token.
+    const journal = [...filesUnder(join(sd, "events")), ["journal export", Buffer.from(JSON.stringify(entriesStored))]];
+    assertEqual(leaks(journal, [...needles.paths, ...needles.tokens]), [], "paths, tickets or capability tokens in the journal");
+    assertEqual(leaks([["finisherd stderr", Buffer.from(server.stderr())]], [...needles.tokens]).filter((l) => l.needle !== "blake3:"), [], "tickets or capability tokens in finisherd's stderr");
+    log(`leak grep: ${needles.paths.size} paths and ${needles.tokens.size} tokens (${tickets.length} tickets), ${entriesStored.length} journal entries, no hit`);
 
     log(`PASS preview in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {

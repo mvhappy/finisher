@@ -301,15 +301,16 @@ export function requestProblems(responses, origin, wanted) {
 }
 
 /**
- * What the journal and the server's files must not hold after the page's run: the run's folders,
- * the tickets the page connected with and the capability tokens in its media URLs
- * (`/media/<token>/…`). Empty strings are left out.
+ * What the run must leave out of the server's records: `paths`, the run's folders (the journal
+ * holds none: its ids are keyed), and `tokens`, the tickets the page connected with and the
+ * capability tokens of its media URLs (`/media/cap/<token>/<file>`), which no file of the server may
+ * hold. Empty strings are left out.
  */
 export function previewNeedles({ dirs, tickets, urls }) {
-  const out = new Set([...dirs, ...tickets].filter((s) => s !== ""));
+  const tokens = new Set(tickets.filter((s) => s !== ""));
   for (const url of urls) {
-    const token = /\/media\/([^/?#]+)\//.exec(url)?.[1];
-    if (token !== undefined) out.add(decodeURIComponent(token));
+    const token = /\/media\/cap\/([^/?#]+)\//.exec(url)?.[1];
+    if (token !== undefined) tokens.add(decodeURIComponent(token));
   }
-  return out;
+  return { paths: new Set(dirs.filter((s) => s !== "")), tokens };
 }

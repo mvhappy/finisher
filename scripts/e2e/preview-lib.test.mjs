@@ -249,14 +249,14 @@ test("the Chromium pin: the browser the run launched is the revision third_party
   assert.match(real.chromiumRevision.revision, /^\d+$/);
 });
 
-test("the journal's needles: paths, tickets and the capability tokens of media URLs", () => {
+test("the journal's needles: paths apart from tickets and the capability tokens of media URLs (/media/cap/<token>/<file>)", () => {
   const origin = "http://127.0.0.1:4000";
   const needles = previewNeedles({
     dirs: ["/tmp/fin-e2e-1", "/home/me", ""],
     tickets: ["t-1", "t-2"],
-    urls: [`${origin}/media/AbCd1234/proxy.mp4`, `${origin}/harness/index.html`, `${origin}/media/Zz99/frame.webp?x=1`],
+    urls: [`${origin}/media/cap/AbCd1234/proxy.mp4`, `${origin}/harness/index.html`, `${origin}/media/cap/Zz99/frame.webp?x=1`, `${origin}/media/cap/AbCd1234/proxy.mp4`],
   });
-  assert.deepEqual([...needles].sort(), ["/home/me", "/tmp/fin-e2e-1", "AbCd1234", "Zz99", "t-1", "t-2"]);
+  assert.deepEqual({ paths: [...needles.paths].sort(), tokens: [...needles.tokens].sort() }, { paths: ["/home/me", "/tmp/fin-e2e-1"], tokens: ["AbCd1234", "Zz99", "t-1", "t-2"] });
 });
 
 test("dist_loads_without_node_modules: the built dist/ holds none (checked when it is built)", { skip: !existsSync(join(ROOT, "packages/preview/dist/harness.js")) && "packages/preview/dist is not built" }, () => {
