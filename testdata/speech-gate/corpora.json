@@ -138,9 +138,10 @@
       "use": "the reference set for uk (and pt-BR where MLS lacks Brazilian speakers); training (train split)",
       "terms": {
         "required": true,
-        "accepted": false,
+        "accepted": true,
+        "acceptedOn": "2026-11-27",
         "owedBy": "owner",
-        "note": "Downloads go through the Mozilla Data Collective with an account, under its terms of use (which forbid trying to identify the speakers). The owner accepts them, downloads Corpus 27.0 for uk and pt and records the date here. Nothing was downloaded in Task 1."
+        "note": "Downloads go through the Mozilla Data Collective with an account, under its terms of use (which forbid trying to identify the speakers). The owner accepted them on 2026-11-27 and downloaded Corpus 27.0 for uk and pt; both archives match the pinned SHA-256 and were imported with speech-fixtures.mjs import. Nothing was downloaded in Task 1."
       },
       "archives": [
         {
