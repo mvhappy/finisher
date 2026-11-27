@@ -69,7 +69,7 @@ export interface AnalyzeKindDeps {
   readonly modelDirs: (models: ReadonlyArray<ModelPath>) => Effect.Effect<ReadonlyArray<{ readonly id: string; readonly dir: string }>, FinError>;
 }
 
-interface ManifestView {
+export interface ManifestView {
   readonly models?: ReadonlyArray<ModelRef>;
   readonly contributes?: { readonly analyzers?: ReadonlyArray<AnalyzerContribution> };
 }
@@ -100,6 +100,11 @@ function manifestOf(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, job: Pick
   }
   manifests.set(file, { mtimeMs, manifest });
   return manifest;
+}
+
+/** The installed manifest of `via` (`<id>@<version>`), as the analyze kind reads it (17-run's analyzer rows). */
+export function installedManifest(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, via: string): ManifestView | undefined {
+  return manifestOf(d, { via: { plugin: via } });
 }
 
 /** The analyzers (id, artifact kind) the installed manifest of `via` (`<id>@<version>`) declares (`job.submit`, Task 16). */
