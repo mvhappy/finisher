@@ -104,7 +104,7 @@ impl Details for NameCollision {
     const CODE: &'static str = "NAME_COLLISION";
 }
 
-/// `LIBRARY_OFFLINE`: the library (`id`, or a file's `library`) and its offline `reason` (`null` when it has none).
+/// `LIBRARY_OFFLINE`: the library (`id`, or a file's `library`) and its offline `reason` (`null` when it has none), or a library job's root `state`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct LibraryOffline {
@@ -114,6 +114,11 @@ pub struct LibraryOffline {
     pub library: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// A library job's root state (`fin-workers` `library/common.rs` `offline`): fin-library's
+    /// `RootState`, tagged by `state` (`unreachable` with its `code`, `volumeChanged` with its
+    /// `key`, `unmounted`, `empty`, `timeout`). Any JSON: fin-errors does not link fin-library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<Value>,
     /// The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,

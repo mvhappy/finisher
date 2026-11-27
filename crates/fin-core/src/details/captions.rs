@@ -14,7 +14,7 @@ details_type! {
         max_lines: u64,
         width: f64,
         missing: Vec<u32>,
-        op_index: u64,
+        op_index: u64, base_rev: u64, tx_id: String,
     } ? { max_width: f64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
 }
 
@@ -24,7 +24,10 @@ details_type! {
         item: String,
         words: u64,
         max: u64,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -32,7 +35,10 @@ details_type! {
     "STYLE_IN_USE" StyleInUse {
         style: String,
         items: Vec<String>,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -41,7 +47,10 @@ details_type! {
         key: String,
         sha256: String,
         wanted: String,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -50,7 +59,10 @@ details_type! {
         key: String,
         styles: Vec<String>,
         items: Vec<String>,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {

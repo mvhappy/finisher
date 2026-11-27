@@ -127,6 +127,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -172,6 +180,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -723,6 +737,15 @@
             "null"
           ]
         },
+        "baseRev": {
+          "description": "The stale-commit relays (fin-core `rebase/engine.rs` `at_base`, fin-store `commit.rs`\n`with_tx_id`): the transaction's `baseRev` and `txId`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "clips": {
           "items": {
             "type": "string"
@@ -781,6 +804,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1050,6 +1079,13 @@
             "null"
           ]
         },
+        "library": {
+          "description": "A media job's library file the opener could not read (`media/job_sources.rs` `open_library`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "line": {
           "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
           "format": "uint64",
@@ -1080,6 +1116,15 @@
       "properties": {
         "asset": {
           "type": "string"
+        },
+        "baseRev": {
+          "description": "The stale-commit relays (fin-core `rebase/engine.rs` `at_base`, fin-store `commit.rs`\n`with_tx_id`): the transaction's `baseRev` and `txId`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "bySlot": true,
         "fields": {
@@ -1173,6 +1218,12 @@
           "description": "`kindChanged`'s kind, or (`layoutChanged`, `frameRateChanged`) the new value of the fact\n`reason` and `what` name, with the old one as `from`: any JSON, of that fact's type (as\n`PLAN_MISMATCH`'s `expected`, Task 4c)."
         },
         "transitions": true,
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "what": {
           "description": "`layoutChanged`: which fact (`ops/util/media_format.rs`).",
           "type": [
@@ -1378,6 +1429,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "bin": {
           "type": "string"
         },
@@ -1431,6 +1490,12 @@
             "integer",
             "null"
           ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1455,6 +1520,14 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "bin": {
           "type": "string"
@@ -1504,6 +1577,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -2115,6 +2194,11 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "fix": {
           "type": [
             "string",
@@ -2182,6 +2266,9 @@
             "null"
           ]
         },
+        "txId": {
+          "type": "string"
+        },
         "width": {
           "format": "double",
           "type": "number"
@@ -2193,7 +2280,9 @@
         "maxLines",
         "width",
         "missing",
-        "opIndex"
+        "opIndex",
+        "baseRev",
+        "txId"
       ],
       "type": "object"
     },
@@ -2204,6 +2293,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -2254,6 +2351,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -2619,6 +2722,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "clip": {
           "type": "string"
         },
@@ -2672,6 +2783,12 @@
         },
         "track": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2689,6 +2806,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -2748,6 +2873,12 @@
         },
         "track": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2766,6 +2897,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -2828,6 +2967,12 @@
         },
         "track": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -3363,6 +3508,14 @@
         "author": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -4517,6 +4670,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -4573,6 +4734,12 @@
             "integer",
             "null"
           ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -4587,6 +4754,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -4632,6 +4807,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -5728,7 +5909,7 @@
     },
     "FileChanged": {
       "additionalProperties": false,
-      "description": "`FILE_CHANGED`: the file is not the content asked for: the fingerprint `expected` and the `actual` one (the probe worker's `path`), or a binding's `reason: changed`; none from the opener.",
+      "description": "`FILE_CHANGED`: the file is not the content asked for: the fingerprint `expected` and the `actual` one (the probe worker's `path`), or a binding's `reason: changed`; a media job's opener names the file's `library`.",
       "properties": {
         "actual": {
           "type": [
@@ -5756,6 +5937,13 @@
         },
         "job": {
           "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "library": {
+          "description": "A media job's library file the opener found changed (`media/job_sources.rs` `open_library`).",
           "type": [
             "string",
             "null"
@@ -5997,6 +6185,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -6053,6 +6249,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -6229,6 +6431,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -6276,6 +6486,12 @@
         },
         "sha256": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "wanted": {
           "type": "string"
@@ -7257,6 +7473,14 @@
         "at": {
           "$ref": "#/$defs/Rational"
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "clip": {
           "type": "string"
         },
@@ -7315,6 +7539,12 @@
           "$ref": "#/$defs/Rational"
         },
         "track": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txId": {
           "type": [
             "string",
             "null"
@@ -7501,6 +7731,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -7562,6 +7800,12 @@
           ]
         },
         "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txId": {
           "type": [
             "string",
             "null"
@@ -7670,6 +7914,14 @@
           ]
         },
         "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "baseRev": {
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -8155,6 +8407,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "canonical": {
           "type": [
             "string",
@@ -8218,6 +8478,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -9071,6 +9337,14 @@
         "at": {
           "$ref": "#/$defs/Rational"
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "existing": {
           "type": "string"
         },
@@ -9122,6 +9396,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -9509,7 +9789,7 @@
     },
     "LibraryOffline": {
       "additionalProperties": false,
-      "description": "`LIBRARY_OFFLINE`: the library (`id`, or a file's `library`) and its offline `reason` (`null` when it has none).",
+      "description": "`LIBRARY_OFFLINE`: the library (`id`, or a file's `library`) and its offline `reason` (`null` when it has none), or a library job's root `state`.",
       "properties": {
         "asset": {
           "type": [
@@ -9547,6 +9827,9 @@
             "string",
             "null"
           ]
+        },
+        "state": {
+          "description": "A library job's root state (`fin-workers` `library/common.rs` `offline`): fin-library's\n`RootState`, tagged by `state` (`unreachable` with its `code`, `volumeChanged` with its\n`key`, `unmounted`, `empty`, `timeout`). Any JSON: fin-errors does not link fin-library."
         }
       },
       "type": "object"
@@ -9646,6 +9929,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -9696,6 +9987,12 @@
         },
         "track": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -10010,6 +10307,15 @@
             "null"
           ]
         },
+        "baseRev": {
+          "description": "The stale-commit relays (fin-core `rebase/engine.rs` `at_base`, fin-store `commit.rs`\n`with_tx_id`): the transaction's `baseRev` and `txId`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -10042,6 +10348,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -10057,6 +10369,15 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "description": "The stale-commit relays (fin-core `rebase/engine.rs` `at_base`, fin-store `commit.rs`\n`with_tx_id`): the transaction's `baseRev` and `txId`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -10093,6 +10414,12 @@
         "track": {
           "description": "The track asked to be removed.",
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -11413,6 +11740,14 @@
         "at": {
           "$ref": "#/$defs/Rational"
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "end": {
           "$ref": "#/$defs/Rational"
         },
@@ -11463,6 +11798,12 @@
         },
         "start": {
           "$ref": "#/$defs/Rational"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -11590,6 +11931,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "depth": {
           "format": "uint64",
           "minimum": 0,
@@ -11659,6 +12008,12 @@
             "array",
             "null"
           ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -11673,6 +12028,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -11728,6 +12091,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -11926,6 +12295,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "between": {
           "items": {
             "type": "string"
@@ -12001,6 +12378,12 @@
             "null"
           ]
         },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "with": {
           "type": [
             "string",
@@ -12043,6 +12426,14 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -12195,6 +12586,12 @@
           ]
         },
         "template": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txId": {
           "type": [
             "string",
             "null"
@@ -12577,6 +12974,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "end": {
           "$ref": "#/$defs/Rational"
         },
@@ -12633,6 +13038,12 @@
         },
         "to": {
           "$ref": "#/$defs/Rational"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -12719,6 +13130,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -12771,6 +13190,12 @@
             "integer",
             "null"
           ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -12787,6 +13212,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -12837,6 +13270,12 @@
             "integer",
             "null"
           ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -12861,6 +13300,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -12947,6 +13394,12 @@
             "boolean",
             "null"
           ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -12961,6 +13414,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -13042,6 +13503,12 @@
         "specOnly": {
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -17349,6 +17816,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "expected": {
           "format": "uint64",
           "minimum": 0,
@@ -18447,6 +18922,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "delta": {
           "$ref": "#/$defs/Rational"
         },
@@ -18497,6 +18980,12 @@
         },
         "track": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -18512,6 +19001,14 @@
       "properties": {
         "asset": {
           "type": "string"
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "fix": {
           "type": [
@@ -18575,6 +19072,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -18806,6 +19309,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -18856,6 +19367,12 @@
         },
         "style": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -19348,6 +19865,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "field": {
           "type": [
             "string",
@@ -19401,6 +19926,12 @@
             "integer",
             "null"
           ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -19412,6 +19943,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -19465,6 +20004,12 @@
         },
         "timeline": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -19483,6 +20028,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -19533,6 +20086,12 @@
         },
         "timeline": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -19667,6 +20226,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -19732,6 +20299,12 @@
         },
         "trackKind": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -19747,6 +20320,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -19800,6 +20381,12 @@
         },
         "track": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -19814,6 +20401,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -19867,6 +20462,12 @@
         },
         "track": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -19921,6 +20522,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "between": {
           "items": {
             "type": "string"
@@ -19971,6 +20580,12 @@
         },
         "transition": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -19986,6 +20601,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -20042,6 +20665,12 @@
         },
         "transition": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -20058,6 +20687,14 @@
         "asset": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -20114,6 +20751,12 @@
         },
         "side": {
           "type": "string"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -20445,6 +21088,14 @@
             "null"
           ]
         },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -20501,6 +21152,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
             "null"
           ]
         }

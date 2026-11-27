@@ -26,6 +26,12 @@ pub struct AssetInUse {
     /// fin-core's `apply.rs` `at_op`: the op of the transaction that failed; `fin`'s batch and apply relays add the `line` or edit `index`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op_index: Option<u64>,
+    /// The stale-commit relays (fin-core `rebase/engine.rs` `at_base`, fin-store `commit.rs`
+    /// `with_tx_id`): the transaction's `baseRev` and `txId`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_rev: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +84,9 @@ pub struct AssetUnreadable {
     pub at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// A media job's library file the opener could not read (`media/job_sources.rs` `open_library`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
     /// The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
@@ -121,7 +130,7 @@ impl Details for FileNotFound {
     const CODE: &'static str = "FILE_NOT_FOUND";
 }
 
-/// `FILE_CHANGED`: the file is not the content asked for: the fingerprint `expected` and the `actual` one (the probe worker's `path`), or a binding's `reason: changed`; none from the opener.
+/// `FILE_CHANGED`: the file is not the content asked for: the fingerprint `expected` and the `actual` one (the probe worker's `path`), or a binding's `reason: changed`; a media job's opener names the file's `library`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct FileChanged {
@@ -133,6 +142,9 @@ pub struct FileChanged {
     pub actual: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// A media job's library file the opener found changed (`media/job_sources.rs` `open_library`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
     /// The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
@@ -211,6 +223,12 @@ pub struct AssetUpdateInvalid {
     /// fin-core's `apply.rs` `at_op`: the op of the transaction that failed; `fin`'s batch and apply relays add the `line` or edit `index`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op_index: Option<u64>,
+    /// The stale-commit relays (fin-core `rebase/engine.rs` `at_base`, fin-store `commit.rs`
+    /// `with_tx_id`): the transaction's `baseRev` and `txId`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_rev: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

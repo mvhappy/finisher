@@ -34,6 +34,7 @@ details_type! {
     "CONFLICT" ConflictDetails {} ? {
         reason: String,
         op_index: u64,
+        base_rev: u64,
         against_tx: String,
         tx_id: String,
         conflicts: Value,
