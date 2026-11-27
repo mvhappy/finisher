@@ -4381,6 +4381,15 @@
             "null"
           ]
         },
+        "failed": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "problem": {
           "type": [
             "string",
@@ -4392,6 +4401,9 @@
             "string",
             "null"
           ]
+        },
+        "stores": {
+          "description": "The diagnostics purge's relay (`diagnostics-purge.ts`): each store's outcome and the\nstores that failed."
         }
       },
       "type": "object"
@@ -5069,17 +5081,48 @@
       ],
       "type": "object"
     },
+    "JournalTimeout": {
+      "additionalProperties": false,
+      "description": "`JOURNAL_TIMEOUT`: the journal writer did not answer; none from the journal itself, but a\npurge's relay adds its `stores` and `failed`.",
+      "properties": {
+        "failed": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "stores": {
+          "description": "The diagnostics purge's relay (`diagnostics-purge.ts`): each store's outcome and the\nstores that failed."
+        }
+      },
+      "type": "object"
+    },
     "JournalUnavailable": {
       "additionalProperties": false,
-      "description": "`JOURNAL_UNAVAILABLE`: `fin diagnostics`' suspended journal (`reason` its code, the status\n`report`); none from the journal itself.",
+      "description": "`JOURNAL_UNAVAILABLE`: `fin diagnostics`' suspended journal (`reason` its code, the status\n`report`); none from the journal itself, but a purge's relay adds its `stores` and `failed`.",
       "properties": {
+        "failed": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "reason": {
           "type": [
             "string",
             "null"
           ]
         },
-        "report": true
+        "report": true,
+        "stores": {
+          "description": "The diagnostics purge's relay (`diagnostics-purge.ts`): each store's outcome and the\nstores that failed."
+        }
       },
       "type": "object"
     },
@@ -13738,8 +13781,7 @@
       "class": "internal",
       "code": "JOURNAL_TIMEOUT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/JournalTimeout"
       },
       "feature": "server"
     },

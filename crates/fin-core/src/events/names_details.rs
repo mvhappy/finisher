@@ -401,6 +401,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "statusReason",
         "stderrTail",
         "step",
+        "stores",
         "streams",
         "style",
         "styles",

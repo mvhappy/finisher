@@ -424,9 +424,7 @@ export interface ErrorDetails {
   JOURNAL_BUSY: {
     [k: string]: unknown;
   };
-  JOURNAL_TIMEOUT: {
-    [k: string]: unknown;
-  };
+  JOURNAL_TIMEOUT: JournalTimeout;
   JOURNAL_UNAVAILABLE: JournalUnavailable;
   KEYFRAME_EXISTS: {
     [k: string]: unknown;
@@ -2669,8 +2667,14 @@ export interface IdentityMismatch {
  */
 export interface InvalidArgs {
   collect?: string | null;
+  failed?: string[] | null;
   problem?: string | null;
   reason?: string | null;
+  /**
+   * The diagnostics purge's relay (`diagnostics-purge.ts`): each store's outcome and the
+   * stores that failed.
+   */
+  stores?: unknown;
 }
 /**
  * `JOBHOST_STATE` (fin-node's job host): a call on a group or host the caller should know is
@@ -2923,15 +2927,36 @@ export interface JobTimeout {
   timeoutS?: number | null;
 }
 /**
+ * `JOURNAL_TIMEOUT`: the journal writer did not answer; none from the journal itself, but a
+ * purge's relay adds its `stores` and `failed`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JournalTimeout".
+ */
+export interface JournalTimeout {
+  failed?: string[] | null;
+  /**
+   * The diagnostics purge's relay (`diagnostics-purge.ts`): each store's outcome and the
+   * stores that failed.
+   */
+  stores?: unknown;
+}
+/**
  * `JOURNAL_UNAVAILABLE`: `fin diagnostics`' suspended journal (`reason` its code, the status
- * `report`); none from the journal itself.
+ * `report`); none from the journal itself, but a purge's relay adds its `stores` and `failed`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "JournalUnavailable".
  */
 export interface JournalUnavailable {
+  failed?: string[] | null;
   reason?: string | null;
   report?: unknown;
+  /**
+   * The diagnostics purge's relay (`diagnostics-purge.ts`): each store's outcome and the
+   * stores that failed.
+   */
+  stores?: unknown;
 }
 /**
  * `KEY_FILE_INVALID`: the key file that does not hold a key.
@@ -6577,8 +6602,10 @@ export const IdentityMismatchSchema = Schema.Struct({
 export const identityMismatchMatches: Same<typeof IdentityMismatchSchema.Type, IdentityMismatch> = true;
 export const InvalidArgsSchema = Schema.Struct({
   collect: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  failed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stores: Schema.optionalKey(Schema.Unknown),
 });
 export const invalidArgsMatches: Same<typeof InvalidArgsSchema.Type, InvalidArgs> = true;
 export const JobCancelledSchema = Schema.Struct({
@@ -6713,9 +6740,16 @@ export const JobhostStateSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const jobhostStateMatches: Same<typeof JobhostStateSchema.Type, JobhostState> = true;
+export const JournalTimeoutSchema = Schema.Struct({
+  failed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  stores: Schema.optionalKey(Schema.Unknown),
+});
+export const journalTimeoutMatches: Same<typeof JournalTimeoutSchema.Type, JournalTimeout> = true;
 export const JournalUnavailableSchema = Schema.Struct({
+  failed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   report: Schema.optionalKey(Schema.Unknown),
+  stores: Schema.optionalKey(Schema.Unknown),
 });
 export const journalUnavailableMatches: Same<typeof JournalUnavailableSchema.Type, JournalUnavailable> = true;
 export const KeyFileInvalidSchema = Schema.Struct({
@@ -8179,6 +8213,7 @@ export const ERROR_DETAILS_SCHEMA = {
   JOB_QUEUE_FULL: JobQueueFullSchema,
   JOB_STALLED: JobStalledSchema,
   JOB_TIMEOUT: JobTimeoutSchema,
+  JOURNAL_TIMEOUT: JournalTimeoutSchema,
   JOURNAL_UNAVAILABLE: JournalUnavailableSchema,
   KEY_FILE_INVALID: KeyFileInvalidSchema,
   LAYER_UNAVAILABLE: LayerUnavailableSchema,

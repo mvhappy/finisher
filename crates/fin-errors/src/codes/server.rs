@@ -87,13 +87,13 @@ pub const CODES: &[Entry] = &[
     // (exit 6); another class is a listed break (D39).
     Entry::typed::<ControlDbTooNew>(F, Internal),
     // `DEFECT` stays `Open` (Task 4e): the console's details are the Effect `cause` it failed
-    // with, any JSON. `ERROR_BROKEN_PIPE`, `JOURNAL_BUSY`, `JOURNAL_TIMEOUT`, `PIPE_BUSY`,
-    // `PIPE_NOT_FOUND` and `INVALID_SID` stay `Open`: every site sends `{}` (as above).
+    // with, any JSON. `ERROR_BROKEN_PIPE`, `JOURNAL_BUSY`, `PIPE_BUSY`, `PIPE_NOT_FOUND` and
+    // `INVALID_SID` stay `Open`: every site sends `{}` (as above).
     Entry::open(F, "DEFECT", Internal),
     Entry::open(F, "ERROR_BROKEN_PIPE", Internal),
     Entry::typed::<InvalidArgs>(F, Internal),
     Entry::open(F, "JOURNAL_BUSY", Internal),
-    Entry::open(F, "JOURNAL_TIMEOUT", Internal),
+    Entry::typed::<JournalTimeout>(F, Internal),
     Entry::typed::<KeyFileInvalid>(F, Internal),
     Entry::open(F, "PIPE_BUSY", Internal),
     Entry::open(F, "PIPE_NOT_FOUND", Internal),

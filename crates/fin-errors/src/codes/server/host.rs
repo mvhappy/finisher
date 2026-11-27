@@ -279,7 +279,7 @@ impl Details for FontsDamaged {
 }
 
 /// `JOURNAL_UNAVAILABLE`: `fin diagnostics`' suspended journal (`reason` its code, the status
-/// `report`); none from the journal itself.
+/// `report`); none from the journal itself, but a purge's relay adds its `stores` and `failed`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct JournalUnavailable {
@@ -287,10 +287,33 @@ pub struct JournalUnavailable {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<Value>,
+    /// The diagnostics purge's relay (`diagnostics-purge.ts`): each store's outcome and the
+    /// stores that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stores: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<Vec<String>>,
 }
 
 impl Details for JournalUnavailable {
     const CODE: &'static str = "JOURNAL_UNAVAILABLE";
+}
+
+/// `JOURNAL_TIMEOUT`: the journal writer did not answer; none from the journal itself, but a
+/// purge's relay adds its `stores` and `failed`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct JournalTimeout {
+    /// The diagnostics purge's relay (`diagnostics-purge.ts`): each store's outcome and the
+    /// stores that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stores: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<Vec<String>>,
+}
+
+impl Details for JournalTimeout {
+    const CODE: &'static str = "JOURNAL_TIMEOUT";
 }
 
 /// `SETTINGS_INVALID`: why, the settings `key` and the `file`.
@@ -333,6 +356,12 @@ pub struct InvalidArgs {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The diagnostics purge's relay (`diagnostics-purge.ts`): each store's outcome and the
+    /// stores that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stores: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<Vec<String>>,
 }
 
 impl Details for InvalidArgs {
