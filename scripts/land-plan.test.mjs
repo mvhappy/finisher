@@ -283,11 +283,11 @@ function shellRepo() {
   git("commit", "-q", "-m", "x");
   return root;
 }
-const runShell = (root, steps, dir) => {
+const runShell = (root, steps, dir, env = {}) => {
   const file = join(fixtureRoot({ "steps.tsv": `${steps.map((s) => s.join("\t")).join("\n")}\n` }), "steps.tsv");
   return spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
-    env: { ...process.env, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: dir },
+    env: { ...process.env, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: dir, ...env },
   });
 };
 
@@ -307,6 +307,20 @@ test("land-check.sh runs a group's steps at the same time, every step after a fa
   const summary = r.stdout.slice(r.stdout.indexOf("land-check summary"));
   assert.match(summary, /first +ok .*\n.*a +ok .*\n.*b +FAILED \(exit 3\).*\n.*after +ok .*\n.*tree clean +ok/);
   assert.match(summary, /land-check: FAILED \(exit 1\)/);
+});
+
+test("LAND_CHECK_SERIAL=1 runs a group's steps one after another", { skip: process.platform === "win32" && "bash runner" }, () => {
+  const dir = fixtureRoot({});
+  const mark = (n) => `date +%s%N > ${join(dir, n)}`;
+  const r = runShell(shellRepo(), [
+    ["a", "tests", `${mark("a.start")}; sleep 1; ${mark("a.end")}`],
+    ["b", "tests", `${mark("b.start")}; exit 3`],
+    ["after", "-", "true"],
+  ], dir, { LAND_CHECK_SERIAL: "1" });
+  assert.equal(r.status, 1);
+  const t = (n) => BigInt(readFileSync(join(dir, n), "utf8").trim());
+  assert.ok(t("b.start") >= t("a.end"), "b started after a ended");
+  assert.match(r.stdout, /b +FAILED \(exit 3\).*\n.*after +ok/);
 });
 
 test("land-check.sh fails when a step changed a tracked file", { skip: process.platform === "win32" && "bash runner" }, () => {

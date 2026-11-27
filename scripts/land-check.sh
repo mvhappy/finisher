@@ -19,7 +19,8 @@
 # LAND_RELEASE_INCREMENTAL=1 (incremental release builds for the check only; off by default: on a
 # fin-core change the default members' test build took 26m06s with it and 26m09s without, and its
 # caches cost disk), LAND_RUST_JOBS (test binaries run at once, default 1),
-# LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
+# LAND_CHECK_SERIAL=1 (run a group's steps one after another, as CI does: the timing-bound tests
+# meet less load), LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
 # check fails at the end).
 # As CI: CI=true, FIN_GATE_BASE/FIN_GATE_HEAD = the range (the commit-message, error-ledger,
 # registry and SDK-surface gates), FIN_SKEW_PIN_MAINLINE=1 under land-runner (LAND_ENTRIES set: the
@@ -181,8 +182,11 @@ pending="" pending_group=""
 flush() {
   [ -n "$pending" ] || return 0
   local rc=0
-  if [ "$(wc -l <<< "$pending")" -gt 1 ]; then group "$pending" || rc=$?
-  else step "$(cut -f1 <<< "$pending")" "$(cut -f2- <<< "$pending")" || rc=$?; fi
+  if [ "$(wc -l <<< "$pending")" -gt 1 ] && [ "${LAND_CHECK_SERIAL:-0}" != 1 ]; then group "$pending" || rc=$?
+  else
+    local name run r
+    while IFS=$'\t' read -r name run; do r=0; step "$name" "$run" || r=$?; [ "$r" = 0 ] || rc=$r; done <<< "$pending"
+  fi
   pending="" pending_group=""
   outcome "$rc"
 }
