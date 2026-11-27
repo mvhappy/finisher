@@ -162,17 +162,20 @@ impl Store {
             .with_activity(&activity)
     }
 
-    /// The highest epoch in a segment name under `.finisher/segments/<branch>/` (0 if none; a
-    /// listing cut short refuses the claim), asked by an acquisition right before its claim:
-    /// with every lease file gone, the segments still carry the epochs used, so none is
-    /// repeated (spec 4 §4.9.3: `base` per branch).
-    pub(super) fn segment_floor(
+    /// An acquisition's floor, asked right before its claim: the highest epoch in a segment
+    /// name under `.finisher/segments/<branch>/` (0 if none; a listing cut short refuses the
+    /// claim) and `branch`'s row in `lease_branches` (`super::floor`), read now under the store
+    /// (a database that cannot say refuses the claim too). With every lease file gone the
+    /// segments still carry the epochs exported, and the row every epoch this server acquired,
+    /// across restarts, so none is repeated (spec 4 §4.9.3: `base` per branch).
+    pub(super) fn acquisition_floor(
         &self,
         branch: &str,
     ) -> impl FnMut() -> Result<u64, LeaseLost> + Send + use<> {
         let folder = self.folder.clone();
         let branch = branch.to_string();
-        move || folder.highest_branch_segment_epoch(&branch)
+        let row = self.db_floor(&branch);
+        move || Ok(row.clone()?.max(folder.highest_branch_segment_epoch(&branch)?))
     }
 
     /// While `main` is not held and nothing else says why: whom its record names as holder, read
@@ -299,7 +302,7 @@ impl Store {
             return Err(state);
         }
         self.release_lost(branch);
-        let floor = Box::new(self.segment_floor(branch));
+        let floor = Box::new(self.acquisition_floor(branch));
         self.ctl.looks.1 += 1;
         let (contender, kept) = match relay {
             None => {
@@ -396,8 +399,11 @@ impl Store {
         self.ctl.retry_at.remove(branch);
         self.ctl.check_error = None;
         self.ctl.set_seen(branch, lease.state());
+        let epoch = lease.epoch();
         self.export.leases.insert(branch, lease);
         self.phase.io_gen += 1;
+        // Its floor across restarts: at once, or in the write's transaction (`super::floor`).
+        self.note_floor(branch, epoch);
     }
 
     /// Whether `branch` is a new branch of this device: an id in its own namespace that the
@@ -426,11 +432,19 @@ impl Store {
         let pending = crate::export::unexported_branches(&self.conn);
         let who = Holder::new(self.server_id.clone()).in_project(&self.project_id);
         let authority = self.ctl.authority.clone();
-        let mut activity = |b: &str| self.ctl.activity(b);
+        let conn = &self.conn;
+        let mut floor = |b: &str| {
+            super::floor::read(conn, b).map_err(|e| {
+                LeaseLost::unsure(format!("cannot read the lease floor of {b}: {e}"))
+            })
+        };
+        let activities = &mut self.ctl;
+        let mut activity = |b: &str| activities.activity(b);
         let kept = authority.restart(
             &who,
             &mut |b| pending.as_ref().is_none_or(|p| p.contains(b)),
             &mut activity,
+            &mut floor,
         );
         for (b, lease) in kept {
             self.acquired(&b, lease);

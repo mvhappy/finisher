@@ -226,6 +226,9 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
             }
         },
     };
+    // Snapshots and manifests carry the lease epoch: each floor is raised before the run
+    // plans under it (a phased write's acquisition waits for its transaction otherwise).
+    store.raise_floors();
     let started = (Planned::new(store), ObservePlan::new(store), now, holds);
     Ok(Ok((started, steps)))
 }

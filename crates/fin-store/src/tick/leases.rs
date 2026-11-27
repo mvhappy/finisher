@@ -111,6 +111,10 @@ pub(crate) struct LeaseCtl {
     activities: BTreeMap<String, Activity>,
     /// Folder looks so far: holder observations, contender attempts (a test hook reads them).
     pub(super) looks: (u64, u64),
+    /// Per branch: an acquisition's epoch not yet raised in `lease_branches` (`super::floor`).
+    pub(crate) unraised: BTreeMap<String, u64>,
+    /// A write's acquisitions run: their raises wait for its transaction (`super::floor`).
+    pub(super) defer_floor: bool,
 }
 
 impl LeaseCtl {
@@ -130,6 +134,8 @@ impl LeaseCtl {
             authority,
             activities: BTreeMap::new(),
             looks: (0, 0),
+            unraised: BTreeMap::new(),
+            defer_floor: false,
         }
     }
 
@@ -345,7 +351,7 @@ impl Store {
                     .into());
             }
             self.clear_test_lease();
-            let mut floor = self.segment_floor(&branch);
+            let mut floor = self.acquisition_floor(&branch);
             let lease = self.contender(&branch).takeover(confirm, &mut floor)?;
             self.acquired(&branch, lease);
             self.import_pass()?;
