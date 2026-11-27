@@ -243,24 +243,22 @@ export async function run() {
     need(t1.words.every((w) => w.timing === "aligned"), "a word of c1 is not aligned");
 
     step(3, "fin caption import --from-transcript c1");
-    const imported = f(["caption", "import", "--from-transcript", c1, "--track", captions, "--style", "preset:bold"]);
-    const caps = Object.entries(imported.bindings ?? {}).filter(([k]) => k.startsWith("$cap")).map(([, v]) => v);
-    need(caps.length > 0 || imported.outcome === "accepted", `caption import: ${JSON.stringify(imported)}`);
+    const imported = f(["caption", "import", "--track", captions, "--from-transcript", c1, "--style", "preset:bold"]);
+    assertEqual([imported.kind, imported.resolved.fromTranscript.artifact], ["committed", shown.artifact], "the captions cite c1's transcript");
+    const caps = imported.resolved.items.map((p) => imported.bindings[p]);
+    need(caps.length > 0 && caps.every((c) => typeof c === "string"), `caption import: ${JSON.stringify(imported).slice(0, 300)}`);
 
     step(4, `fin transcript cut c1 --quote "${QUOTE}"`);
     const dry = f(["transcript", "cut", c1, "--quote", QUOTE, "--dry-run"]);
-    need(JSON.stringify(dry).toLowerCase().includes("turnips"), `the dry run echoes the quote: ${JSON.stringify(dry).slice(0, 300)}`);
+    need(dry.kind === "planned" && JSON.stringify(dry).toLowerCase().includes("turnips"), `the dry run echoes the quote: ${JSON.stringify(dry).slice(0, 300)}`);
     const cut = f(["transcript", "cut", c1, "--quote", QUOTE]);
-    assertEqual(cut.outcome, "accepted", "the cut's commit");
+    assertEqual(cut.kind, "committed", "the cut's commit");
     const after = (await analysed(sd, film, ["transcript", "show", c1], SPEECH)).lines.map((l) => l.text.toLowerCase()).join(" ");
-    need(!after.includes("turnips"), `c1 still shows the cut words: ${after}`);
+    need(!after.includes("turnips") && after.includes("dinner"), `c1 after the cut shows: ${after}`);
 
     step(5, "fin caption resync");
-    const blocks = f(["view"]).lines.filter((l) => / cap\S* /.test(l) || /caption/.test(l));
-    const capIds = [...new Set(blocks.flatMap((l) => l.match(/\bcap[0-9A-Za-z_-]+/g) ?? []))];
-    need(capIds.length > 0, `no caption block in fin view: ${JSON.stringify(blocks)}`);
-    const resynced = f(["caption", "resync", ...capIds]);
-    need(Array.isArray(resynced.resolved?.captions ?? resynced.captions), `caption resync: ${JSON.stringify(resynced).slice(0, 300)}`);
+    const resynced = f(["caption", "resync", ...caps]);
+    need(["noop", "committed"].includes(resynced.kind) && resynced.resolved.captions.length === caps.length, `caption resync: ${JSON.stringify(resynced).slice(0, 300)}`);
 
     step(6, "the library stage transcribes a library file; a project asset of it reads that transcript");
     copyFileSync(clips.get(LIB_CLIP), join(voices, "line.flac"));
