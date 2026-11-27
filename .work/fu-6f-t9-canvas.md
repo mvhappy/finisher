@@ -13,7 +13,7 @@
 
 ## Blockers/questions
 - Wasm main build 15,479,316 B vs 14,680,064 budget (Task 8 head 15,069,585); L4's size profile not landed.
-- external ingest unusable on SwiftShader (texture left invalid); hosts (Tasks 24–25) measure real GPUs.
+- external ingest not within T1 on SwiftShader (Chromium 36.7 dB; Electron leaves the texture invalid): `planes`; hosts (Tasks 24–25) measure real GPUs.
 
 ## Last verification (2026-11-27, review round)
 - fin-compositor texture_picture 6/6, web_api 3/3 (FIN_T1_BYTES before digests), reference 24/24; fin-wasm 179 pass.
