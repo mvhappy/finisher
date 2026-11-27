@@ -126,7 +126,6 @@ interface Layer extends PlanLayerLike {
   readonly fit?: string;
 }
 
-
 /** The key a layer's picture is set under: `item@local`, an image's item (`fin-wasm` `core::compositor::picture_key`). */
 export function pictureKey(l: { readonly item: string; readonly kind: string; readonly local?: string }): string {
   return l.kind === "image" ? l.item : `${l.item}@${l.local ?? "0"}`;
@@ -164,8 +163,7 @@ const CHECKING_REASK_MS = 250;
  * the client cannot tell apart: it asks again after a back-off that doubles from
  * [`CHECKING_REASK_MS`] up to this.
  */
-const SIZE_RETRY_MS = 30_000;
-
+const SIZE_RETRY_MS = 8_000;
 
 type Raster = { width: number; height: number; colour: string; rgba: Uint8Array };
 type Skip = (l: Layer, code: string, d: Record<string, unknown>) => void;
@@ -428,9 +426,10 @@ export class CompositorProvider implements FrameProvider {
         this.#sizeBackoff.set(asset, Math.min(wait * 2, SIZE_RETRY_MS));
       }
     }
-    // Past the size gate: drawn, or answered with the look's own verdict for the layer (a code other
-    // than the gate's TEMPLATE_UNCHECKED or a crash). The side the verdict covers is remembered.
-    if (got.ok || (got.error.code !== "TEMPLATE_UNCHECKED" && got.error.code !== "LAYER_UNAVAILABLE")) {
+    // Past the size gate: drawn, or refused by the frame itself after the gate let it through (the
+    // worker's `pastGate`: the look's own verdict for the layer, such as FONT_UNPINNED). A bytes
+    // fetch, a closed host or the gate's own refusal is not. The side the verdict covers is remembered.
+    if (got.ok || got.error.pastGate === true) {
       this.#lottieDraws.pastSizeGate++;
       this.#drawnSide.set(asset, Math.max(this.#drawnSide.get(asset) ?? 0, (used as { side?: number }).side ?? 0));
     }
@@ -442,6 +441,7 @@ export class CompositorProvider implements FrameProvider {
     }
     for (const [sha] of fonts) this.#fontsSent.add(sha);
     this.#lottieDraws.drawn++;
+    this.#sizeBackoff.delete(asset);
     try {
       return this.#upload(path, key, got.frame);
     } catch (e) {
@@ -564,8 +564,6 @@ export class CompositorProvider implements FrameProvider {
   }
 }
 
-
-
 /** A compositor on `o.canvas`, warmed; `taken` is told once the canvas is its (review B1). A compositor that fails is freed. */
 async function openOn(o: CompositorOptions, taken: (() => void) | undefined): Promise<WasmCompositor> {
   const c = await o.glue.Compositor.open(o.canvasFormat);
@@ -579,7 +577,6 @@ async function openOn(o: CompositorOptions, taken: (() => void) | undefined): Pr
     throw e;
   }
 }
-
 
 /** For tests: forget the measured ingest, or set it. */
 export function resetMeasuredIngest(to?: Ingest): void {

@@ -72,6 +72,8 @@ interface SetupOptions {
   fetchBytes?: (url: string) => Promise<Uint8Array>;
   /** The provider's clock (ms). */
   now?: () => number;
+  /** What a verdict asked after `verdicts` answers (default a pass of side 512). */
+  verdictOf?: () => unknown;
 }
 
 function setup(o: SetupOptions = {}) {
@@ -103,7 +105,7 @@ function setup(o: SetupOptions = {}) {
     rpc: {
       mediaProxy: async () => ({}),
       jobsWatch: () => undefined,
-      mediaTemplateVerdict: async (p: unknown) => (asked.push(p), verdicts.shift() ?? { state: "pass", blake3: "b3", side: 512 }),
+      mediaTemplateVerdict: async (p: unknown) => (asked.push(p), verdicts.shift() ?? o.verdictOf?.() ?? { state: "pass", blake3: "b3", side: 512 }),
       fontsUrl: async (p: { sha256: string }) => (fontsAsked.push(p), { url: `/fonts/${p.sha256}`, expiresAt: 0 }),
     },
     bytes: { readAll: async (t: unknown) => (read.push(t), new Uint8Array([200])) },
@@ -644,8 +646,8 @@ describe("lottie verdict back-off", () => {
 
   // A sized answer that does not cover the side is the base pass while the side's check runs, or
   // after it ended without a pass (hung, failed, no worker): the client cannot tell them apart, so
-  // it asks again on a doubling back-off from 250 ms, at most every 30 s, never on every frame.
-  it("a_sized_check_that_does_not_cover_the_side_backs_off_doubling_to_30_s", async () => {
+  // it asks again on a doubling back-off from 250 ms, at most every 8 s, never on every frame.
+  it("a_sized_check_that_does_not_cover_the_side_backs_off_doubling_to_8_s", async () => {
     let t = 0;
     const uncovered = { state: "pass", blake3: "b3", side: 512 };
     const s = setup({ now: () => t, verdicts: Array.from({ length: 40 }, () => uncovered), lottie: async (job) => ({ layer: job.layer, ok: false, error: refusal }) });
@@ -658,13 +660,13 @@ describe("lottie verdict back-off", () => {
       await p.draw(req(i + 1));
       if (s.asked.length > n) at.push(t);
     }
-    // At t 0 (the base verdict and the side), then 250, 750, 1750, 3750, … each gap twice the last, up to 30 s.
+    // At t 0 (the base verdict and the side), then 250, 750, 1750, 3750, … each gap twice the last, up to 8 s.
     const gaps = at.slice(1).map((x, i) => x - at[i]!);
     expect(gaps.slice(0, 5)).toEqual([250, 500, 1000, 2000, 4000]);
     expect(gaps.every((g, i) => i === 0 || g >= gaps[i - 1]!)).toBe(true);
-    expect(Math.max(...gaps)).toBe(30_000);
+    expect(Math.max(...gaps)).toBe(8_000);
     // 200 s of playback at 20 fps: a handful of asks, not 4000.
-    expect(s.asked.length).toBeLessThan(20);
+    expect(s.asked.length).toBeLessThan(40);
     expect(p.report().lottieDraws).toEqual({ drawn: 0, pastSizeGate: 0, sizeRefusedAfterPass: 0 });
     p.close();
   });
@@ -688,12 +690,63 @@ describe("lottie draws past the size gate", () => {
   // The look's own refusal of the layer (here `FONT_UNPINNED`: the layer not drawn, as the look) once
   // the size is covered counts as past the size gate, not as drawn.
   it("a_refusal_after_the_size_gate_counts_past_the_gate", async () => {
-    const unpinned = { code: "FONT_UNPINNED", message: "x", details: { families: ["Inter"] } };
+    const unpinned = { code: "FONT_UNPINNED", message: "x", details: { families: ["Inter"] }, pastGate: true as const };
     const s = setup({ verdicts: [{ state: "pass", blake3: "b3", side: 1024 }], lottie: async (job) => ({ layer: job.layer, ok: false, error: unpinned }) });
     const p = await s.open();
     await p.draw(req(1));
     await p.draw(req(2));
     expect(p.report().lottieDraws).toEqual({ drawn: 0, pastSizeGate: 2, sizeRefusedAfterPass: 0 });
+    p.close();
+  });
+});
+
+describe("lottie draws past the size gate (re-check)", () => {
+  // A refusal before the gate (a failed bytes fetch, a closed host, the gate's own) is not past it,
+  // and leaves the side drawn at unset: a later size refusal is not counted as after a pass.
+  it("a_refusal_before_the_gate_is_not_past_it", async () => {
+    const refusals = [
+      { code: "ORIGINALS_MISSING", message: "x", details: { asset: "a3", reason: "io" } },
+      { code: "INTERNAL", message: "x", details: { where: "lottieHost", reason: "closed", layer: "g1" } },
+      { code: "TEMPLATE_INVALID", message: "x", details: { reason: "tooLarge", side: 1024 } },
+      { code: "TEMPLATE_UNCHECKED", message: "x", details: { reason: "sizeUnchecked", side: 512 } },
+    ];
+    const s = setup({ verdicts: [{ state: "pass", blake3: "b3", side: 512 }], lottie: async (job) => ({ layer: job.layer, ok: false, error: refusals.shift() ?? { code: "TEMPLATE_UNCHECKED", message: "x", details: { reason: "sizeUnchecked", side: 512 } } }) });
+    const p = await s.open();
+    for (let i = 1; i <= 4; i++) await p.draw(req(i));
+    expect(p.report().lottieDraws).toEqual({ drawn: 0, pastSizeGate: 0, sizeRefusedAfterPass: 0 });
+    p.close();
+  });
+
+  // Optional 1: a draw resets the template's size back-off, so a refusal after it is asked about
+  // again 250 ms later, not after the back-off reached before the draw.
+  it("a_draw_resets_the_size_back_off", async () => {
+    let t = 0;
+    let serve = 512;
+    let refuse = true;
+    const refusal = { code: "TEMPLATE_UNCHECKED", message: "unchecked", details: { reason: "sizeUnchecked", side: 1024 } };
+    const ok = (job: LottieJob): LottieResult => ({ layer: job.layer, ok: true, frame: { width: 2, height: 2, display: { width: 2, height: 2 }, frame: 0, rgba: new Uint8Array(16) } });
+    const asks: number[] = [];
+    // Every verdict asked answers the current `serve` side.
+    const s = setup({ now: () => t, verdicts: [], verdictOf: () => ({ state: "pass", blake3: "b3", side: serve }), lottie: async (job) => (!refuse && ((job.verdict as { side?: number }).side ?? 0) >= 1024 ? ok(job) : { layer: job.layer, ok: false, error: refusal }) });
+    const p = await s.open();
+    const step = async (until: number) => {
+      for (; t < until; t += 50) {
+        const n = s.asked.length;
+        await p.draw(req(t + 1));
+        if (s.asked.length > n) asks.push(t);
+      }
+    };
+    await step(20_000); // refused: the back-off grows to its cap
+    serve = 1024;
+    refuse = false;
+    await step(40_000); // the covering pass comes: drawn
+    refuse = true;
+    const before = asks.length;
+    const from = t;
+    await step(60_000); // refused again at the same side
+    const after = asks.slice(before);
+    expect(p.report().lottieDraws?.drawn).toBeGreaterThan(0);
+    expect(after[0]! - from).toBeLessThanOrEqual(300);
     p.close();
   });
 });
