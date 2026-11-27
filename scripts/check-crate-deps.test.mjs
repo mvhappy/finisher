@@ -297,7 +297,7 @@ test("fin_node_parses_no_svg: neither fin-node nor fin-probe links an XML, CSS o
 
 const WASM_MEMBERS = [...MEMBERS, "fin-wasm", "fin-core", "fin-text", "fin-graphics", "fin-audio", "fin-captions", "fin-thorvg-sys", "fin-store"];
 const WASM_OK = ["fin-core", "fin-text", "fin-media", "fin-container", "fin-compositor", "fin-audio", "fin-captions", "fin-graphics"];
-const whyWasm = "fin-wasm runs in the browser: it links fin-core, fin-text, fin-media, fin-container, fin-compositor, fin-audio, fin-captions and fin-graphics (image, svg) only (6F)";
+const whyWasm = "fin-wasm runs in the browser: it links fin-core, fin-text, fin-media, fin-container, fin-compositor, fin-audio, fin-captions and fin-graphics (image, svg, lottie-plan) only (6F)";
 /** fin-wasm's fin-graphics dependency as the crate declares it: no default features, image and svg. */
 const GRAPHICS = ["fin-graphics", null, { uses_default_features: false, features: ["image", "svg"] }];
 const wasmDeps = (graphics = GRAPHICS) => ({ "fin-wasm": WASM_OK.map((c) => (c === "fin-graphics" ? graphics : [c])) });
@@ -323,6 +323,18 @@ test("fin_wasm_may_not_link_lottie: not fin-thorvg-sys, not fin-graphics' lottie
   assert.deepEqual(check(graph(WASM_MEMBERS, { "fin-wasm": [["fin-graphics", null, { uses_default_features: false, features: ["image", "lottie"] }]] })), [
     "CRATE_DEPENDENCY: fin-wasm takes fin-graphics with its lottie feature (thorvg is C++ and native only: the browser's Lottie is dotlottie-web)",
   ]);
+});
+
+test("fin_wasm_may_take_lottie_plan: Lottie's pure part, never thorvg (6F Task 17)", () => {
+  assert.deepEqual(check(graph(WASM_MEMBERS, { "fin-wasm": [["fin-graphics", null, { uses_default_features: false, features: ["image", "svg", "lottie-plan"] }]] })), []);
+  const both = check(graph(WASM_MEMBERS, { "fin-wasm": [["fin-graphics", null, { uses_default_features: false, features: ["lottie-plan", "lottie"] }]] }));
+  assert.deepEqual(both, ["CRATE_DEPENDENCY: fin-wasm takes fin-graphics with its lottie feature (thorvg is C++ and native only: the browser's Lottie is dotlottie-web)"]);
+  // Resolved: `lottie-plan` is no `lottie`, but thorvg reached through it would still be a breach.
+  const plan = (_, args) => (args.includes("fin-thorvg-sys") ? { status: 0, stdout: "" } : { status: 0, stdout: 'fin-graphics v0.0.0\nfin-graphics feature "lottie-plan"\n' });
+  assert.deepEqual(treeWasm("/w", plan, ["wasm32-unknown-unknown"]), []);
+  const leaked = (_, args) =>
+    args.includes("fin-thorvg-sys") ? { status: 0, stdout: "fin-thorvg-sys v0.0.0\nfin-graphics v0.0.0 (/w)\nfin-wasm v0.0.0 (/w)\n" } : { status: 0, stdout: 'fin-graphics feature "lottie-plan"\n' };
+  assert.equal(treeWasm("/w", leaked, ["wasm32-unknown-unknown"]).length > 0, true);
 });
 
 test("fin_wasm_may_not_enable_lottie_through_its_own_feature_table: `fin-graphics/lottie` and `fin-graphics?/lottie` (review of Task 1)", () => {
