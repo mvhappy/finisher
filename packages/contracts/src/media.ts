@@ -357,6 +357,29 @@ export const MediaSvgVerdictSuccess = Schema.Struct({
 });
 
 /**
+ * 6F Task 17: the look's listing of a Lottie template asset, for a client that draws Lottie itself
+ * (the preview's Lottie worker): the kept pass of the bytes `media.templateCheck` last passed for
+ * the asset's fingerprint (`blake3`, the largest size class it covers, `side`, and its smallest
+ * kept refusal, `sizeRefusal`), as a look lists it in `in/template-checks.json`; `fail` with the base
+ * check's kept refusal (`code`); else `checking`, after starting the look's own background check
+ * of the asset's file (of the class `side` when given and the pass does not cover it). The client
+ * loads only bytes whose BLAKE3 is the pass's, and only rasters of a class it covers.
+ */
+export const MediaTemplateVerdictPayload = Schema.Struct({
+  projectId: Schema.String,
+  asset: Schema.String,
+  branch: Schema.optional(Schema.String),
+  side: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+});
+export const MediaTemplateVerdictSuccess = Schema.Struct({
+  state: Schema.Literals(["pass", "fail", "checking"]),
+  blake3: Schema.optional(Schema.String),
+  side: Schema.optional(Schema.Number),
+  sizeRefusal: Schema.optional(Schema.Struct({ side: Schema.Number, reason: Schema.String })),
+  code: Schema.optional(Schema.String),
+});
+
+/**
  * `media.folder.map` (arch D40, plan arch-schema9 Task 7): maps a linked folder, by the id the
  * records name it with, to a folder on this server, or moves a known one there (every asset
  * under it follows). The id is a ULID in either case, kept lower-case; the root an existing
