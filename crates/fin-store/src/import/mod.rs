@@ -316,6 +316,7 @@ impl Store {
             applied,
             rewound,
             dirs,
+            ..
         } = pass::resolve_branches(
             &txn,
             &mut ctx,

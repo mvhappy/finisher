@@ -245,6 +245,10 @@ pub(crate) fn export_with<A: StoreAccess>(
     // The round's fresh fence pass. A branch it finds lost is skipped below, the others
     // export (each segment fenced again by its own branch's lease); only the temp sweep
     // needs the lease that fenced it.
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(h) = access.with(|s| s.phase.hooks.clone()) {
+        h.at(crate::tick::hooks::TickPoint::ExportFence);
+    }
     let fenced = fence.check().is_ok();
     let sweep = match sweep {
         Some(t) if !fenced => {

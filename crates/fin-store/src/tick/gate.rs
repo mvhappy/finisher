@@ -20,12 +20,16 @@ use super::in_id_order;
 use crate::import::ReadOnlyReason;
 use crate::{Store, StoreError};
 
-/// The `retryAfterMs` of a block whose wait is over while a tick pass that may lift it runs.
+/// The `retryAfterMs` of a block whose wait is over while a tick pass reads the folder: one
+/// that may lift it, or any (the inline pass waits for it: it would read without the
+/// scanner's cache, which that pass holds).
 pub(crate) const RUNNING_PASS_RETRY: Duration = Duration::from_millis(250);
 
 impl Store {
     /// Lifts the blocks of `branches` (held, their wait over) as the module docs say. Each
-    /// asks at most once per call.
+    /// asks at most once per call. Serialised with the tick's pass: while one reads, no inline
+    /// pass runs (the write is refused with [`RUNNING_PASS_RETRY`]). An inline pass that
+    /// fails (a busy or failing database) lifts nothing: a refusal, never a lost lease.
     pub(crate) fn lift(&mut self, branches: &[String]) -> Result<(), StoreError> {
         let now = self.ctl.now();
         let due: Vec<String> = in_id_order(branches)
@@ -33,21 +37,20 @@ impl Store {
             .filter(|b| self.holds(b))
             .filter(|b| self.ctl.gate_of(b).is_some_and(|p| p.waited(now)))
             .collect();
-        if due.is_empty() || due.iter().all(|b| self.running_pass_lifts(b)) {
+        if due.is_empty() || self.phase.tick_reading() {
             return Ok(());
         }
-        for b in self.inline_pass(&due)? {
+        for b in self.inline_pass(&due).unwrap_or_default() {
             self.ctl.open_gate(&b);
         }
         Ok(())
     }
 
-    /// Whether a tick pass that is running now started late enough to lift `branch`'s block.
-    fn running_pass_lifts(&self, branch: &str) -> bool {
-        match (self.phase.reading_pass(), self.ctl.gate_of(branch)) {
-            (Some(started), Some(p)) => p.lifted_by(started),
-            _ => false,
-        }
+    /// Each of `branches` is blocked as in `gate` (a snapshot from before a refused write or
+    /// run that took them), where it is still held; open elsewhere.
+    pub(crate) fn restore_gates(&mut self, branches: &[String], gate: &super::Gate) {
+        let leases = &self.export.leases;
+        self.ctl.restore_gates(branches, gate, |b| leases.holds(b));
     }
 
     /// How long a write blocked on `branch` should wait before it tries again, at `now`: the
@@ -55,7 +58,7 @@ impl Store {
     fn retry_after(&self, branch: &str, now: Instant) -> Duration {
         match self.ctl.gate_of(branch) {
             Some(p) if !p.waited(now) => p.wait_until.unwrap_or(now).saturating_duration_since(now),
-            Some(_) if self.running_pass_lifts(branch) => RUNNING_PASS_RETRY,
+            Some(_) if self.phase.tick_reading() => RUNNING_PASS_RETRY,
             _ => super::poll_every(self.storage_kind()),
         }
     }

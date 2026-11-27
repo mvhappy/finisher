@@ -486,6 +486,11 @@ impl Store {
             if !dry_run {
                 // A real write without leases had its refusal held back: `f` met it and may
                 // have caught it, but the write is refused all the same, never a silent plan.
+                // Unreachable: a real write runs unleased only with its refusal held back.
+                debug_assert!(
+                    held_back.is_some(),
+                    "an unleased real write without a refusal"
+                );
                 let reason = ReadOnlyReason::LeaseLost;
                 let e = held_back
                     .unwrap_or_else(|| crate::import::read_only_core(&self.project_id, reason));

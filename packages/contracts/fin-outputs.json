@@ -59180,10 +59180,10 @@
           "properties": {
             "reason": {
               "$ref": "#/$defs/ReadOnlyReason",
-              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`)."
+              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`, and `CATCHING_UP`\nwhile it rests on a differing seed)."
             },
             "scope": {
-              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason).",
+              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason; for a differing seed, the branch whose\nseed differs: this one or an ancestor).",
               "type": "string"
             }
           },
@@ -59891,10 +59891,10 @@
           "properties": {
             "reason": {
               "$ref": "#/$defs/ReadOnlyReason",
-              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`)."
+              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`, and `CATCHING_UP`\nwhile it rests on a differing seed)."
             },
             "scope": {
-              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason).",
+              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason; for a differing seed, the branch whose\nseed differs: this one or an ancestor).",
               "type": "string"
             }
           },

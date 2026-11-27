@@ -260,10 +260,15 @@ impl LeaseCtl {
     }
 
     /// Each of `branches` is blocked as in `gate` (a snapshot from before a refused write or
-    /// run that took them): open where it was open.
-    pub(crate) fn restore_gates(&mut self, branches: &[String], gate: &Gate) {
+    /// run that took them) where `holds` (only a held branch has a block); open elsewhere.
+    pub(crate) fn restore_gates(
+        &mut self,
+        branches: &[String],
+        gate: &Gate,
+        holds: impl Fn(&str) -> bool,
+    ) {
         for b in branches {
-            match gate.of(b) {
+            match gate.of(b).filter(|_| holds(b)) {
                 Some(p) => self.arm(b, p),
                 None => self.open_gate(b),
             }

@@ -50,6 +50,9 @@
 //! [`SEGMENT_CAP`] is listed without decoding.
 
 mod dirs;
+pub(crate) use dirs::arriving;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use dirs::branch_dirs_listed_for_test;
 pub(crate) mod file;
 
 use std::collections::HashMap;

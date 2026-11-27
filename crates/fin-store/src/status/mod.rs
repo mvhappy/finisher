@@ -306,12 +306,7 @@ impl Follow {
         self.arriving_files = r
             .not_arrived
             .iter()
-            .filter(|(p, why)| {
-                matches!(
-                    why,
-                    NotArrivedWhy::Placeholder | NotArrivedWhy::Incomplete | NotArrivedWhy::Locked
-                ) && p.starts_with(&segments)
-            })
+            .filter(|(p, why)| crate::scan::arriving(*why) && p.starts_with(&segments))
             .map(|(p, _)| p.to_string_lossy().into_owned())
             .collect();
         self.locked = r

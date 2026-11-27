@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 
-use super::{Entry, Place, Scanner, Walk, file, list, valid_branch};
+use super::{Entry, NotArrivedWhy, Place, Scanner, Walk, file, list, valid_branch};
 use crate::folder::{FolderKey, SegmentStore, What};
 use crate::storage_kind::DirCache;
 
@@ -55,6 +55,8 @@ impl Scanner {
                 folder.refresh_listing(&dir);
             }
             let items = list(folder, &dir)?;
+            #[cfg(any(test, feature = "test-hooks"))]
+            LISTED.with(|l| l.borrow_mut().push(b.clone()));
             listed.push(folder.describe(&dir));
             keys.push(dir);
             for f in items {
@@ -67,4 +69,27 @@ impl Scanner {
         // A link swapped in while the files were read: nothing read through it is used.
         folder.validate(&keys)
     }
+}
+
+/// Whether a file not arrived yet (`why`) holds the sync gate of its directory: a placeholder,
+/// an incomplete file or one locked by its writer (spec §3.6; the full pass's status and the
+/// inline pass ask the same).
+pub(crate) fn arriving(why: NotArrivedWhy) -> bool {
+    matches!(
+        why,
+        NotArrivedWhy::Placeholder | NotArrivedWhy::Incomplete | NotArrivedWhy::Locked
+    )
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static LISTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Test hook: the branch directories [`Scanner::scan_branch_dirs`] listed on this thread since
+/// the last call, in order.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn branch_dirs_listed_for_test() -> Vec<String> {
+    LISTED.with(|l| std::mem::take(&mut *l.borrow_mut()))
 }

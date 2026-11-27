@@ -6,13 +6,19 @@
 //! second import path: the plan lists only the chain's `segments/<c>/` directories (one
 //! uncached listing each, nothing hydrated, no project file, `devices/` or lease files read),
 //! and the branch loop resolves only the chain's branches, against the same skip cache and the
-//! same epoch rule. Its bound: it applies nothing. Its transaction is always rolled back, and
-//! the pass counts as clean only when resolving the chain would change nothing in the database
-//! (no record to apply, no row to mark, set aside or rewind, no branch to learn) and every
-//! chain branch resolves with nothing waiting, no fork and no error; on a sync folder also
-//! nothing arriving under `segments/<b>/`. Anything else (a segment of the chain not yet
-//! imported, the sync gate closed) leaves the block for the next poll's full pass, which
-//! imports it. Nothing it found is kept but the scanner's verified files.
+//! same epoch rule. Its bound: it applies nothing (one writing import path, the full pass). Its
+//! transaction (deferred: a check takes no write lock it does not need) is always rolled back.
+//! `b` counts as caught up when (Fable's ruling on Task 7):
+//! 1. resolving `b` itself changes nothing: no record of `b` to apply, `b` not learnt, rewound
+//!    or marked (no database change during `b`'s own iteration);
+//! 2. every branch of the chain resolves with no error, no fork and nothing newer, and nothing
+//!    waiting that could reach `b` (`b`'s own, or an ancestor's below the fork its child in the
+//!    chain takes, [`Link`]), and on a sync folder nothing is arriving under `segments/<b>/`;
+//! 3. nothing is rewound, and nothing changes outside the branches' iterations.
+//!
+//! A strict ancestor's harmless append (records past the fork point not imported yet) does not
+//! hold `b` back: the next poll imports it. Anything else leaves the block for the next poll's
+//! full pass. Nothing it found is kept but the scanner's verified files.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -20,7 +26,6 @@ use rusqlite::TransactionBehavior;
 
 use super::{ctx, pass, read};
 use crate::folder::FolderKey;
-use crate::scan::NotArrivedWhy;
 use crate::{Head, Store, StoreError};
 
 /// How many parent links an ancestor chain follows at most (a corrupt index must not loop).
@@ -29,14 +34,28 @@ const MAX_CHAIN: usize = 256;
 impl Store {
     /// `branch` and its ancestors in the branch index, `branch` first (its fork points are in
     /// them).
-    pub(crate) fn chain_of(&self, branch: &str) -> Vec<String> {
-        let mut chain = vec![branch.to_string()];
+    pub(crate) fn chain_of(&self, branch: &str) -> Vec<Link> {
+        let head = |b: &str| {
+            crate::db::latest_rev(&self.conn, b)
+                .ok()
+                .flatten()
+                .unwrap_or(0)
+        };
+        let mut chain = vec![Link {
+            branch: branch.to_string(),
+            fork: None,
+            head: head(branch),
+        }];
         let mut at = branch.to_string();
         for _ in 0..MAX_CHAIN {
             match crate::branch::index::get(&self.conn, &at) {
                 Ok(Some(i)) => match i.parent {
-                    Some(p) if !chain.contains(&p) => {
-                        chain.push(p.clone());
+                    Some(p) if !chain.iter().any(|l| l.branch == p) => {
+                        chain.push(Link {
+                            head: head(&p),
+                            branch: p.clone(),
+                            fork: Some(i.fork_seq),
+                        });
                         at = p;
                     }
                     _ => break,
@@ -47,14 +66,15 @@ impl Store {
         chain
     }
 
-    /// Whether the last import pass resolved every branch of `chain` with nothing waiting and
-    /// no error (a branch it did not resolve had nothing of its own to resolve).
-    pub(crate) fn settled(&self, chain: &[String]) -> bool {
-        chain.iter().all(|b| {
+    /// Whether the last import pass resolved every branch of `chain` with nothing waiting that
+    /// can reach its first branch ([`Link::waits`]) and no error (a branch it did not resolve
+    /// had nothing of its own to resolve).
+    pub(crate) fn settled(&self, chain: &[Link]) -> bool {
+        chain.iter().all(|l| {
             self.import
                 .cache
-                .get(b)
-                .is_none_or(|(_, v)| v.waiting.is_empty() && v.error.is_none())
+                .get(&l.branch)
+                .is_none_or(|(_, v)| !l.waits(v) && v.error.is_none())
         })
     }
 
@@ -64,11 +84,14 @@ impl Store {
         &mut self,
         branches: &[String],
     ) -> Result<BTreeSet<String>, StoreError> {
-        let chains: Vec<(String, Vec<String>)> = branches
+        let chains: Vec<(String, Vec<Link>)> = branches
             .iter()
             .map(|b| (b.clone(), self.chain_of(b)))
             .collect();
-        let all: BTreeSet<String> = chains.iter().flat_map(|(_, c)| c.iter().cloned()).collect();
+        let all: BTreeSet<String> = chains
+            .iter()
+            .flat_map(|(_, c)| c.iter().map(|l| l.branch.clone()))
+            .collect();
         let mut plan = self.import_plan()?;
         plan.only = Some(crate::tick::in_id_order(&all));
         plan.fences.retain(|f| all.contains(f.branch()));
@@ -82,7 +105,7 @@ impl Store {
         &mut self,
         read: read::ImportRead,
         all: &BTreeSet<String>,
-        chains: &[(String, Vec<String>)],
+        chains: &[(String, Vec<Link>)],
     ) -> Result<BTreeSet<String>, StoreError> {
         let read::ImportRead {
             scanner,
@@ -125,14 +148,10 @@ impl Store {
                 };
                 let dir = self.folder.describe(&dir);
                 kind.is_sync()
-                    && report.not_arrived.iter().any(|(p, why)| {
-                        matches!(
-                            why,
-                            NotArrivedWhy::Placeholder
-                                | NotArrivedWhy::Incomplete
-                                | NotArrivedWhy::Locked
-                        ) && p.starts_with(&dir)
-                    })
+                    && report
+                        .not_arrived
+                        .iter()
+                        .any(|(p, why)| crate::scan::arriving(*why) && p.starts_with(&dir))
             })
             .collect();
         let lease_top = self.import.lease_top.clone();
@@ -151,8 +170,7 @@ impl Store {
             .filter(|(b, _)| all.contains(*b))
             .map(|(b, h)| (b.clone(), h.clone()))
             .collect();
-        let txn = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let before = txn.total_changes();
+        let txn = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let mut ctx = ctx::Ctx::new(
             &txn,
             (project_id, server_id),
@@ -174,22 +192,20 @@ impl Store {
             kind,
             Some(all),
         )?;
-        let changed = ctx.changed
-            || txn.total_changes() != before
-            || !out.applied.is_empty()
-            || !out.rewound.is_empty();
         drop(ctx);
         txn.rollback()?;
-        if changed {
+        if !out.rewound.is_empty() || out.changed_outside {
             return Ok(clean);
         }
+        let applied: BTreeSet<&str> = out.applied.iter().map(|c| c.tx.branch.as_str()).collect();
         for (b, chain) in chains {
-            let resolved = chain.iter().all(|c| {
-                out.cache.get(c).is_none_or(|(_, v)| {
-                    v.waiting.is_empty() && v.error.is_none() && v.fork.is_none() && !v.newer
+            let own = !out.changed_in.contains(b) && !applied.contains(b.as_str());
+            let resolved = chain.iter().all(|l| {
+                out.cache.get(&l.branch).is_none_or(|(_, v)| {
+                    !l.waits(v) && v.error.is_none() && v.fork.is_none() && !v.newer
                 })
             });
-            if resolved && !arriving.contains(b) {
+            if own && resolved && !arriving.contains(b) {
                 clean.insert(b.clone());
             }
         }
@@ -201,5 +217,23 @@ impl Store {
     #[doc(hidden)]
     pub fn inline_passes_for_test(&self) -> u64 {
         self.import.inline_passes
+    }
+}
+
+/// One branch of an ancestor chain ([`Store::chain_of`]).
+pub(crate) struct Link {
+    pub(crate) branch: String,
+    /// For an ancestor: the seq its child in the chain forks at.
+    fork: Option<u64>,
+    /// Its highest seq in the database when the chain was read.
+    head: u64,
+}
+
+impl Link {
+    /// Whether `v`'s waiting segments can reach the chain's first branch: its own always; an
+    /// ancestor's only while the database lacks its rows up to the fork its child takes (a
+    /// gap above the fork point is no part of the child's state).
+    fn waits(&self, v: &super::Verdict) -> bool {
+        !v.waiting.is_empty() && self.fork.is_none_or(|f| self.head < f)
     }
 }

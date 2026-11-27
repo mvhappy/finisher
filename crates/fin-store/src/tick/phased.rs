@@ -42,9 +42,8 @@ pub(crate) struct Phase {
     pub(crate) io_gen: u64,
     /// A tick is running: one at a time ([`TickGuard`]).
     ticking: Arc<AtomicBool>,
-    /// A tick's import pass reading the folder without the store: when it started (the lease
-    /// clock) and the `io_gen` it was planned at (`Phase::reading_pass`).
-    reading: Option<(Instant, u64)>,
+    /// A tick's import pass is reading the folder without the store (`Phase::tick_reading`).
+    reading: bool,
     /// Why the last background replay step failed: the next runs at a poll, not every tick,
     /// and status warns `SEED_UNCOMPARED` while diffs stay pending.
     /// The branch it replayed and the error code.
@@ -69,12 +68,10 @@ pub(crate) struct Phase {
 }
 
 impl Phase {
-    /// When the tick's import pass that is reading the folder now started, if one is and it
-    /// will be applied (nothing changed what it reads against since its plan): D2's "a tick
-    /// pass that started after the acquisition and is running" (`super::gate`).
-    pub(crate) fn reading_pass(&self) -> Option<Instant> {
-        let (started, io_gen) = self.reading?;
-        (io_gen == self.io_gen && self.ticking.load(Ordering::SeqCst)).then_some(started)
+    /// Whether a tick's import pass is reading the folder now (it holds the scanner): D2's
+    /// inline pass waits for it (`super::gate`), and one that started after a block lifts it.
+    pub(crate) fn tick_reading(&self) -> bool {
+        self.reading && self.ticking.load(Ordering::SeqCst)
     }
 
     /// A fresh state whose connection's commits are counted into `commits`.
@@ -132,7 +129,7 @@ impl Store {
             let guard = TickGuard::take(&s.phase.ticking);
             if guard.is_some() {
                 // An earlier tick's pass that never reached its apply reads nothing now.
-                s.phase.reading = None;
+                s.phase.reading = false;
             }
             guard
         }) else {
@@ -183,7 +180,7 @@ impl Store {
         started: Instant,
         mut read: ImportRead,
     ) -> Result<Option<ImportReport>, StoreError> {
-        self.phase.reading = None;
+        self.phase.reading = false;
         let file = read.project_file.take();
         let copies = std::mem::take(&mut read.project_file_copies);
         let Some(r) = self.import_apply(read)? else {
@@ -217,9 +214,7 @@ impl Store {
 fn pass<A: StoreAccess>(access: &mut A) -> Result<Option<Option<ImportReport>>, StoreError> {
     let Some(p) = access.with(|s| {
         let p = s.pass_plan();
-        if let Ok(p) = &p {
-            s.phase.reading = Some((p.started, s.phase.io_gen));
-        }
+        s.phase.reading = p.is_ok();
         p
     }) else {
         return Ok(None);

@@ -138,11 +138,11 @@ fn an_export_round_skips_a_branch_lost_in_its_pass_and_writes_the_others() {
     e.poll(&mut a);
     e.advance(3);
     let (mains, sides) = (sorted_files(&e, MAIN).len(), sorted_files(&e, side).len());
-    // Right after the poll's import pass checked the leases, another server takes `main`
-    // over: the export round's own fence pass is the first to see it.
+    // After the poll's import pass checked the leases, right before the export round's fence
+    // pass, another server takes `main` over: that pass is the first to see it.
     a.poll_now_for_test();
     let hooks = a.tick_hooks();
-    hooks.hang(TickPoint::ImportRead);
+    hooks.hang(TickPoint::ExportFence);
     let shared = Shared(Arc::new(Mutex::new(a)));
     let (now, mut access) = (e.clock.now(), shared.clone());
     let tick = thread::spawn(move || Store::tick_phased(&mut access, now, TickOptions::default()));
@@ -227,6 +227,26 @@ fn a_seed_and_the_lease_on_one_branch_are_one_refusal_with_both_causes() {
     let err = try_once(&mut a, "a1", side).unwrap_err();
     assert_eq!(err.details["seedBranch"], side.as_str(), "{err:?}");
     assert!(err.details.get("retryAfterMs").is_none(), "{err:?}");
+}
+
+#[test]
+fn a_seed_reason_is_scoped_to_the_branch_whose_seed_differs() {
+    let e = env();
+    let ids = released_branches(&e, &["side"]);
+    let side = &ids[0];
+    let a = e.open("a");
+    seed_differs(&a, MAIN);
+    let status = a.status();
+    let row = status.branches.iter().find(|r| r.branch == *side).unwrap();
+    let ro = row
+        .read_only
+        .as_ref()
+        .expect("side catches up with main's seed");
+    assert_eq!(
+        (ro.reason, ro.scope.as_str()),
+        (ReadOnlyReason::CatchingUp, MAIN)
+    );
+    assert_eq!(a.read_only_for(side), Some(ReadOnlyReason::CatchingUp));
 }
 
 /// `branch`'s seed is recorded as differing (#578).

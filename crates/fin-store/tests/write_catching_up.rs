@@ -41,7 +41,7 @@ fn a_write_that_just_acquired_its_branch_runs_a_filtered_pass_and_commits() {
     assert_eq!(
         rows_of(&a, other),
         rows,
-        "the pass read another branch's directory"
+        "another branch's segment was imported by the write"
     );
     e.poll(&mut a);
     assert_eq!(rows_of(&a, other), rows + 1);
@@ -225,4 +225,76 @@ fn a_brand_new_branch_needs_no_pass() {
     try_once(&mut a, "f1", &fresh).unwrap();
     assert_eq!(a.inline_passes_for_test(), passes);
     assert_eq!(a.read_only_for(&fresh), None);
+}
+
+#[test]
+fn the_inline_pass_lists_only_the_chains_directories() {
+    let e = env();
+    let ids = released_branches(&e, &["side", "other"]);
+    let side = &ids[0];
+    let mut a = e.open("a");
+    fin_store::scan::branch_dirs_listed_for_test();
+    try_once(&mut a, "a1", side).unwrap();
+    assert_eq!(
+        fin_store::scan::branch_dirs_listed_for_test(),
+        [MAIN.to_string(), side.clone()]
+    );
+}
+
+#[test]
+fn a_child_commits_while_its_parent_has_a_segment_not_imported() {
+    let e = env();
+    let ids = released_branches(&e, &["side"]);
+    let side = &ids[0];
+    let mut a = e.open("a");
+    // Another server appends to `main` (past `side`'s fork) after A's open.
+    written_by(&e, "s", MAIN, "m1");
+    let rows = rows_of(&a, MAIN);
+    let passes = a.inline_passes_for_test();
+    try_once(&mut a, "a1", side).unwrap();
+    assert_eq!(a.inline_passes_for_test(), passes + 1);
+    assert_eq!(
+        rows_of(&a, MAIN),
+        rows,
+        "the inline pass applied the parent's segment"
+    );
+    e.poll(&mut a);
+    assert_eq!(rows_of(&a, MAIN), rows + 1);
+}
+
+#[test]
+fn a_fork_in_the_parent_still_refuses_the_child() {
+    let e = env();
+    let ids = released_branches(&e, &["side"]);
+    let side = &ids[0];
+    let mut a = e.open("a");
+    // Two servers append to `main` at the same seq and epoch (test leases), T in a copy of the
+    // folder it never saw S's append in: a fork once T's segment lands beside S's.
+    let copy = e.root.join("copy");
+    copy_dir(&e.dir, &copy);
+    let mut s = e.open("s");
+    s.set_test_lease(9, true);
+    try_once(&mut s, "x1", MAIN).unwrap();
+    e.flush(&mut s);
+    let mut t = e.try_open_at("t", &copy).unwrap();
+    t.set_test_lease(9, true);
+    try_once(&mut t, "y1", MAIN).unwrap();
+    e.flush(&mut t);
+    let theirs = copy.join(".finisher").join("segments").join(MAIN);
+    let ours = sorted_files(&e, MAIN);
+    for f in std::fs::read_dir(theirs).unwrap() {
+        let f = f.unwrap().path();
+        let to = branch_dir(&e, MAIN).join(f.file_name().unwrap());
+        if !ours.contains(&to) {
+            std::fs::copy(&f, to).unwrap();
+        }
+    }
+    let err = try_once(&mut a, "a1", side).unwrap_err();
+    assert_eq!(err.details["branch"], side.as_str(), "{err:?}");
+    retry_ms(&err);
+    e.poll(&mut a);
+    assert_eq!(
+        a.read_only_for(MAIN),
+        Some(fin_store::ReadOnlyReason::ChainFork)
+    );
 }

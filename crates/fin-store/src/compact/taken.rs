@@ -60,8 +60,9 @@ pub(super) fn let_go(store: &mut Store, gate: &Gate) {
     }
     let go = unused(store, |_| false);
     store.release_taken_by(&go, RUN_OVER, true);
+    // Only those it let go of: a kept one keeps its own block.
     let gone: Vec<String> = go.into_iter().filter(|b| !store.holds(b)).collect();
-    store.ctl.restore_gates(&gone, gate);
+    store.restore_gates(&gone, gate);
 }
 
 /// The end of a run that started (also after an error, with the store): the leases runs took

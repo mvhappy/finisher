@@ -54,13 +54,20 @@ impl Store {
     /// `branch`'s own reason: [`Store::branch_read_only`], else its lease's, else a differing
     /// seed's (#578).
     fn branch_own_read_only(&self, branch: &str) -> Option<crate::BranchReadOnly> {
-        self.branch_read_only(branch).or_else(|| {
-            self.branch_write_reason(branch)
-                .map(|reason| crate::BranchReadOnly {
-                    reason,
-                    scope: branch.to_string(),
+        let own = |reason| crate::BranchReadOnly {
+            reason,
+            scope: branch.to_string(),
+        };
+        self.branch_read_only(branch)
+            .or_else(|| self.lease_read_only_of(branch).map(own))
+            .or_else(|| {
+                // A differing seed's: scoped to the branch whose seed it is (#578).
+                let (seed, _) = self.seed_of(branch)?;
+                Some(crate::BranchReadOnly {
+                    reason: crate::ReadOnlyReason::CatchingUp,
+                    scope: seed,
                 })
-        })
+            })
     }
 
     /// The rows while the database is lost (#762): the branches the head cache knows, `main`

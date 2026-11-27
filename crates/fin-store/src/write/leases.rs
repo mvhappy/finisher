@@ -158,7 +158,7 @@ impl Store {
     /// blocks are their own (a block a clean pass of this write lifted stays lifted).
     pub(super) fn release_taken(&mut self, taken: &[String], gate: Gate) {
         self.release_taken_by(taken, "released: the write that took it was refused", false);
-        self.ctl.restore_gates(taken, &gate);
+        self.restore_gates(taken, &gate);
     }
 
     /// The error of a write that ran out of rounds: the branches its last round still needed
