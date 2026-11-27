@@ -635,6 +635,7 @@ fn styles_and_fonts() -> Vec<Op> {
         fin_core::CaptionMerge {
             item: "cap1".into(),
             with: "cap2".into(),
+            keep_source: false,
         }
         .into(),
         fin_core::CaptionSetStyle {

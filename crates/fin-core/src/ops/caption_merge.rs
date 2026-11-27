@@ -9,8 +9,14 @@
 //! use, [`crate::captions::shown_words`]), so the result stays in order and shows what both
 //! showed: `item`'s words a trim left past its end and `with`'s left before its start
 //! (Decision 13) are dropped, and a word across the seam is cut at it. The hidden words at
-//! the outer edges are kept as they are, hidden still. Both sources of one
-//! transcript join into one word range ([`merge_source`]). The diff records `item`'s end and
+//! the outer edges are kept as they are, hidden still. The result has no `source` (owner
+//! decision 2026-11-27, #728): its words stand for no one word range, so a resync skips it
+//! (`compose::caption_resync`, `reason: "noSource"`). A merge stored before schema 12 kept one
+//! side's source (both of one transcript joined into one word range, [`merge_source`]); the
+//! record step from 11 marks it with the internal `keepSource`, so it replays, redoes and copies
+//! as written. A client may not send `keepSource` (`INVALID_OP`): only internal applies, replay
+//! and the re-run of an edit stored at an older schema ([`crate::ApplyMode::ClientSchema8`])
+//! accept it. The diff records `item`'s end and
 //! `caption.words`, so a concurrent `caption.setText` of it is `SAME_PARAM`. The inverse is
 //! internal: `caption.setWords` with the old words and source, a `strict` trim of the end
 //! back, and `item.restore` of `with` (lift), so an undo meets later edits of that range as a
@@ -40,6 +46,11 @@ use crate::tx::{ChangeKind, Diff};
 pub struct CaptionMerge {
     pub item: String,
     pub with: String,
+    /// Internal, written only by the record step from schema 11 (a client may not send it):
+    /// the merge keeps one side's source, as a merge stored before schema 12 did. Absent when
+    /// false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_source: bool,
 }
 
 impl From<CaptionMerge> for Op {
@@ -58,6 +69,14 @@ pub(crate) fn apply(
     let Op::CaptionMerge(m) = op else {
         return Err(wrong_op(op));
     };
+    if m.keep_source && !(bindings.internal() || bindings.stored_edit()) {
+        return Err(CoreError::new(
+            "INVALID_OP",
+            "only a merge stored before schema 12 carries `keepSource`",
+        )
+        .with_details(json!({ "op": NAME, "field": "keepSource" }))
+        .with_fix("send the merge without `keepSource`: a merged caption has no source"));
+    }
     let id = bindings.resolve(&m.item)?;
     let with = bindings.resolve(&m.with)?;
     let (ti, i) = caption_at(project, &id)?;
@@ -111,7 +130,11 @@ pub(crate) fn apply(
         }
         check_word_count(&id, words.len(), bindings)?;
         block.words = words;
-        block.source = merge_source(old_source.as_ref(), theirs.source.as_ref());
+        block.source = if m.keep_source {
+            merge_source(old_source.as_ref(), theirs.source.as_ref())
+        } else {
+            None
+        };
     }
     first.duration = stop.checked_sub(first.start)?;
     let track_id = track.id.clone();

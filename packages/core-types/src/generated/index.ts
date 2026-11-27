@@ -5364,6 +5364,12 @@ export interface CaptionSplit {
  */
 export interface CaptionMerge {
   item: string;
+  /**
+   * Internal, written only by the record step from schema 11 (a client may not send it):
+   * the merge keeps one side's source, as a merge stored before schema 12 did. Absent when
+   * false.
+   */
+  keepSource?: boolean;
   with: string;
 }
 /**

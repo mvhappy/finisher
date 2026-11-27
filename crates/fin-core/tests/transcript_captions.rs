@@ -373,6 +373,7 @@ fn set_words_inverses_still_apply_after_the_flip() {
         Op::from(CaptionMerge {
             item: "cap1".into(),
             with: "cap2".into(),
+            keep_source: false,
         }),
     ] {
         let mut log = MemLog::new(with_captions());
@@ -663,9 +664,9 @@ fn resync_one_word_retimed_equals_span_timing() {
 
 /// A caption every word of which was retyped keeps no word matching its source, so `foreign`
 /// has no edge to place the source's span by and merged content is not told from a retyping
-/// (#728, judge 2026-11-26), kept: it is timed by its span. The loss is `caption.merge`
-/// keeping one side's source (`ops/util/caption.rs` `merge_source`); dropping it changes what
-/// stored merges replay to, an owner decision for a schema bump.
+/// (#728, judge 2026-11-26), kept: it is timed by its span. Since schema 12 a merge drops the
+/// source (owner decision 2026-11-27), so merged content is skipped instead; a merge stored
+/// before 12 (`keepSource`) still keeps one side's source and is timed by its span.
 #[test]
 fn resync_fully_retyped_caption_is_timed_by_its_span() {
     let p = with_captions(); // "Hello" 0..2/5, "world" 1/2..4/5 from 100..900 ms
@@ -695,9 +696,14 @@ fn resync_without_original_is_artifact_stale() {
                "current": "ar:transcript:bbbbbbbbbbbbbbbb"})
     );
     assert!(e.fix.as_deref().unwrap().contains("--from-transcript"));
-    // A caption without a source cannot be resynced.
+    // A caption without a source is skipped (#728).
     let q = apply(&p, vec![set_words("cap1", vec![w("x", "0", "1/5")], None)]).project;
-    assert_eq!(resync_err(&q, &hello(), 'a', None).code, "INVALID_OP");
+    let c = caption_resync(&q, "cap1", &hello(), &art('a'), None).unwrap();
+    assert!(c.ops.is_empty());
+    assert_eq!(
+        c.echo,
+        json!({"item": "cap1", "outcome": "noop", "reason": "noSource"})
+    );
     // A source that is not an artifact ref (written before 8C) is stale.
     let src = CaptionSource {
         artifact: "whisper-1".into(),
@@ -787,8 +793,10 @@ fn set_words_takes_transcript_words_with_spaces() {
 
 #[test]
 fn resync_refuses_a_caption_whose_words_left_its_source() {
-    // cap1 ("Hello world", words 0..2) merged with a typed caption: three words, the source
-    // still two. Timing them from the source span would drop or stretch a word (review S2).
+    // cap1 ("Hello world", words 0..2) merged with a typed caption by a merge stored before
+    // schema 12 (`keepSource`, replayed internally; one since has no source, #728): three
+    // words, the source still two. Timing them from the source span would drop or stretch a
+    // word (review S2).
     let p = with_captions();
     let typed: Op = fin_core::ItemInsert {
         id: "$t".into(),
@@ -807,16 +815,20 @@ fn resync_refuses_a_caption_whose_words_left_its_source() {
     }
     .into();
     let p = apply(&p, vec![typed]).project;
-    let merged = apply(
+    let merged = apply_tx_mode(
         &p,
-        vec![
+        &tx(vec![
             CaptionMerge {
                 item: "cap1".into(),
                 with: "cap3".into(),
+                keep_source: true,
             }
             .into(),
-        ],
+        ]),
+        &mut MemIds::after(&p),
+        ApplyMode::Internal,
     )
+    .unwrap()
     .project;
     let e = caption_resync(&merged, "cap1", &hello(), &art('a'), None).unwrap_err();
     assert_eq!(

@@ -91,6 +91,7 @@ fn merge(item: &str, with: &str) -> Op {
     CaptionMerge {
         item: item.into(),
         with: with.into(),
+        keep_source: false,
     }
     .into()
 }
@@ -297,7 +298,7 @@ fn e7_repeated_set_text_stays_on_the_grid() {
 }
 
 #[test]
-fn word_range_follows_split_merge_and_set_text() {
+fn word_range_follows_split_and_set_text_and_a_merge_drops_it() {
     let mut p = captioned();
     for (id, range) in [("cap1", [10, 14]), ("cap2", [14, 16])] {
         let ItemBody::Caption { block } = &mut p.timelines[0].tracks[2]
@@ -321,8 +322,9 @@ fn word_range_follows_split_merge_and_set_text() {
         ([10, 11], [11, 14])
     );
     assert_eq!(undo(&s), p);
+    // A merge drops the source since schema 12 (#728); its undo puts both back.
     let m = apply(&p, vec![merge("cap1", "cap2")]);
-    assert_eq!(range(&m.project, "cap1"), [10, 16]);
+    assert_eq!(block(&m.project, "cap1").source, None);
     assert_eq!(undo(&m), p);
     // Edited text keeps the transcript span; a later split shares it out by words.
     let t = apply(&p, vec![set_text("cap1", "a b")]).project;

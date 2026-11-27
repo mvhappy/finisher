@@ -29,12 +29,14 @@ fn inverse_shaped(op: &Op) -> bool {
 /// fields). A copy whose root the log does not hold is `Client` unless one of its ops is
 /// internal or a `caption.setWords` ([`inverse_shaped`]).
 ///
-/// `Client` is `ClientSchema8` (arch D40) when the edit's file is not new input: `r` or its
-/// root (`root_schema8`; a copy of one is stamped 9) was stored at model schema 8 or earlier,
-/// or `r` is a copy whose root the log does not hold (a recovery's `cherryPick` of a
-/// quarantined row, say). Its asset ops may then name the schema-8 file an upcast left
-/// (`legacy`, `fp1:`). A client's own edit is never a copy, and a copy took its ops from a
-/// stored record, which a client's rule refused such a file in when it was written at 9.
+/// `Client` is `ClientSchema8` (arch D40) when the edit is not new input: `r` or its root
+/// (`root_schema8`; a copy of one is stamped with the current version) was stored at an older
+/// model schema, or `r` is a copy whose root the log does not hold (a recovery's `cherryPick`
+/// of a quarantined row, say). Its asset ops may then name the schema-8 file an upcast left
+/// (`legacy`, `fp1:`), and its `caption.merge` the `keepSource` the step from 11 wrote (#728),
+/// so the copy keeps the source as the original does. A client's own edit is never a copy,
+/// and a copy took its ops from a stored record, which a client's rule refused such a file in
+/// when it was written at 9.
 pub(super) fn rerun_mode(r: &Record, root: Option<RecordKind>, root_schema8: bool) -> ApplyMode {
     let copy = matches!(r.kind, RecordKind::CherryPick | RecordKind::Merge);
     let client = match root.unwrap_or(r.kind) {

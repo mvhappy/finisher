@@ -28,10 +28,12 @@ use crate::tx::{Applied, Diff, Tx};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyMode {
     Client,
-    /// [`ApplyMode::Client`] for an edit stored at model schema 8 or earlier that a merge or
-    /// pick re-runs (`history::rerun::rerun_mode`): the client's policy, except that its asset
-    /// ops may name a schema-8 file (a `legacy` location, an `fp1:` fingerprint), as replay
-    /// accepts it. Refusing those is a rule on new input, which such a record is not.
+    /// [`ApplyMode::Client`] for an edit stored at an older model schema (read through an
+    /// upcast) that a merge or pick re-runs (`history::rerun::rerun_mode`): the client's
+    /// policy, except that it accepts the older shapes an upcast leaves, as replay does: asset
+    /// ops naming a schema-8 file (a `legacy` location, an `fp1:` fingerprint) and a
+    /// `caption.merge` stored before schema 12 (`keepSource`, #728). Refusing those is a rule
+    /// on new input, which such a record is not.
     ClientSchema8,
     Internal,
     Replay,
