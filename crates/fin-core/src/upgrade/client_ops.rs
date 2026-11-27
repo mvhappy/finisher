@@ -11,8 +11,10 @@
 //! from below it cannot be read. The steps 2 → 3 through 7 → 8 are identities, and 1 → 2 is
 //! `ops::normalize`'s, for client transactions older than any plugin. 8 → 9 is the table's
 //! first entry ([`super::client_ops_v8`], arch D40): every op passes but `asset.add`,
-//! `asset.update` and `asset.hash`, which it refuses (`actual`: the tx's own stamp). A later non-identity step adds an entry with a golden test
-//! (old ops in, new ops out). Pure `serde_json`: it builds for WASM.
+//! `asset.update` and `asset.hash`, which it refuses (`actual`: the tx's own stamp). 12 → 13
+//! ([`super::client_ops_v12`], #728) passes every op but `caption.merge`, which it refuses (a
+//! merge at 12 kept a source, one at 13 has none). A later non-identity step adds an entry with
+//! a golden test (old ops in, new ops out). Pure `serde_json`: it builds for WASM.
 
 use serde_json::{Value, json};
 
@@ -31,6 +33,10 @@ const CLIENT_OP_STEPS: &[ClientOpStep] = &[
     ClientOpStep {
         from: 8,
         run: super::client_ops_v8::run,
+    },
+    ClientOpStep {
+        from: 12,
+        run: super::client_ops_v12::run,
     },
     #[cfg(feature = "test-skew-breaking")]
     ClientOpStep {
@@ -283,9 +289,10 @@ mod tests {
     }
 
     /// The window: the current schema and every older one from 2 read (through the
-    /// identities and the 8 → 9 step); schema 1 and a newer one do not. `client_tx_upgrades`
-    /// (the identity-only rule `fin` and the WASM client keep until sub-project 9) stops at 8
-    /// and reads 9 (the additive 9 → 10; and on, through the test-only additive skew step).
+    /// identities and the 8 → 9 and 12 → 13 steps); schema 1 and a newer one do not.
+    /// `client_tx_upgrades` (the identity-only rule `fin` and the WASM client keep until
+    /// sub-project 9) reads none below 13 (the step from 12 is no identity, #728), and the real
+    /// schema through the test-only additive skew step.
     // The breaking skew step (#317) closes the window at its own schema.
     #[cfg(not(feature = "test-skew-breaking"))]
     #[test]
@@ -293,7 +300,8 @@ mod tests {
         assert!(client_ops_readable(SCHEMA_VERSION));
         for v in 2..SCHEMA_VERSION {
             assert!(client_ops_readable(v), "{v}");
-            assert_eq!(super::super::client_tx_upgrades(v), v >= 9, "{v}");
+            let real = crate::model::REAL_SCHEMA_VERSION;
+            assert_eq!(super::super::client_tx_upgrades(v), v >= real, "{v}");
         }
         assert!(!client_ops_readable(1) && !client_ops_readable(SCHEMA_VERSION + 1));
         let ops = json!([{ "op": "marker.add", "id": "m" }]);
@@ -389,6 +397,42 @@ mod tests {
         // At 9 it is an ordinary op.
         let ops = json!([hash]);
         assert_eq!(upcast_client_ops(9, ops.clone()).unwrap(), ops);
+    }
+
+    /// #728: a client's `caption.merge` at 12 (or below, through the identities and the step
+    /// from 8) is refused by the step from 12, naming the op and the tx's own stamp; every other
+    /// op passes, and a tx at 13 holds an ordinary merge.
+    // Upcasts to the current schema, which the breaking skew step (#317) refuses.
+    #[cfg(not(feature = "test-skew-breaking"))]
+    #[test]
+    fn a_schema_12_caption_merge_is_refused() {
+        let merge = json!({ "op": "caption.merge", "item": "cap1", "with": "cap2" });
+        let marker = json!({ "op": "marker.add", "timeline": "t1", "id": "$m", "at": "1" });
+        for from in [2, 9, 11, 12] {
+            let ops = json!([marker.clone(), merge.clone()]);
+            let e = upcast_client_ops(from, ops.clone()).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details),
+                (
+                    "SCHEMA_VERSION",
+                    &json!({ "expected": 13, "actual": from, "opIndex": 1, "op": "caption.merge",
+                             "reason": "mergeSource" })
+                ),
+                "from {from}"
+            );
+            assert_eq!(
+                e.fix.as_deref(),
+                Some("send the transaction at schema 13: the merged caption will have no source")
+            );
+            let mut tx = json!({ "schemaVersion": from, "ops": ops });
+            assert!(upcast_client_tx(&mut tx).is_err());
+            assert_eq!(tx["schemaVersion"], json!(from), "left as it was");
+            // Without a merge the ops pass unchanged.
+            let ops = json!([marker.clone()]);
+            assert_eq!(upcast_client_ops(from, ops.clone()).unwrap(), ops, "{from}");
+        }
+        let ops = json!([merge]);
+        assert_eq!(upcast_client_ops(13, ops.clone()).unwrap(), ops);
     }
 
     /// `test-skew-additive` (#317): the synthetic step from the real schema is an identity for

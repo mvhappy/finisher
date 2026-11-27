@@ -157,8 +157,9 @@ pub(crate) struct Bindings {
     internal: bool,
     /// Policy checks run (everything but replay).
     policy: bool,
-    /// A client edit stored at schema 8 or earlier, re-run ([`ApplyMode::ClientSchema8`]).
-    schema8_files: bool,
+    /// A client edit stored at an older schema, re-run ([`ApplyMode::ClientSchema8`], named for
+    /// its first use, the schema-8 files of arch D40; it covers any older schema).
+    stored_edit: bool,
     /// Every placeholder the transaction names: a generated one avoids them (`util::keys`).
     pub(crate) reserved: std::collections::BTreeSet<String>,
 }
@@ -169,7 +170,7 @@ impl Bindings {
             map: BTreeMap::new(),
             internal: !mode.is_client(),
             policy: mode != ApplyMode::Replay,
-            schema8_files: mode == ApplyMode::ClientSchema8,
+            stored_edit: mode == ApplyMode::ClientSchema8,
             reserved: Default::default(),
         }
     }
@@ -184,7 +185,14 @@ impl Bindings {
     /// fingerprint) although the apply is a client's: a re-run of an edit stored at schema 8
     /// or earlier ([`ApplyMode::ClientSchema8`]).
     pub(crate) fn schema8_files(&self) -> bool {
-        self.schema8_files
+        self.stored_edit
+    }
+
+    /// Whether the apply re-runs a client edit stored at an older schema
+    /// ([`ApplyMode::ClientSchema8`]): what it holds is not new input, so an older shape a client
+    /// may no longer send is accepted (a `caption.merge`'s `keepSource`, stored before 13).
+    pub(crate) fn stored_edit(&self) -> bool {
+        self.stored_edit
     }
 
     /// Whether policy checks run. Replay ([`ApplyMode::Replay`]) checks structure only: what

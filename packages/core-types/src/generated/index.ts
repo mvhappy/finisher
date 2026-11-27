@@ -5514,6 +5514,12 @@ export interface CaptionSplit {
  */
 export interface CaptionMerge {
   item: string;
+  /**
+   * Internal, written only by the record step from schema 12 (a client may not send it):
+   * the merge keeps one side's source, as a merge stored before schema 13 did. Absent when
+   * false.
+   */
+  keepSource?: boolean;
   with: string;
 }
 /**
@@ -15511,4 +15517,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
