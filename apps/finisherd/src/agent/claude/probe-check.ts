@@ -28,7 +28,7 @@
 //   init dropping from `auto` to `default` is the circuit breaker (offset 296216175): AM-11 too;
 // - with the probe's settings canary, `output_style` shows it (a settings file that fails the
 //   CLI's validation is dropped whole and silently, Task 0).
-import type { FinError, ProviderEvent } from "@finisher/contracts";
+import type { ErrorDetails, FinError, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import { type GateStep as CliGateStep, eventGate } from "../cli/gate.ts";
 import { type CliModel, parseClaudeInitialize } from "../catalogue/cli-models.ts";
@@ -42,7 +42,7 @@ export { isMcpToolCall, mcpReply } from "./mcp-host.ts";
 export { CANARY_STYLE } from "./probe-types.ts";
 
 /** `PROVIDER_VERSION {missing, item?}`: what the installed CLI lacks or added. */
-export function versionError(missing: string, message: string, extra: Record<string, unknown> = {}, fix?: string): FinError {
+export function versionError(missing: string, message: string, extra: ErrorDetails["PROVIDER_VERSION"] = {}, fix?: string): FinError {
   return finError("PROVIDER_VERSION", message, { harness: "claudeCode", missing, ...extra }, fix);
 }
 

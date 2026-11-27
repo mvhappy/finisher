@@ -1,5 +1,81 @@
 {
   "$defs": {
+    "AccountConfirmStale": {
+      "additionalProperties": false,
+      "description": "`ACCOUNT_CONFIRM_STALE`: the person confirmed the account `shown`, but another\n(`accountHash`), or none, waits for the CLI `harness`.",
+      "properties": {
+        "accountHash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "shown": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "harness",
+        "shown"
+      ],
+      "type": "object"
+    },
+    "AgentArgs": {
+      "additionalProperties": false,
+      "description": "`AGENT_ARGS`: the saved `prompt`'s parameter `field` refused (`reason`), with its `min`,\n`max` or `values`; an unknown parameter names the prompt's `params`.",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "max": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "params": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "prompt",
+        "field",
+        "reason"
+      ],
+      "type": "object"
+    },
     "AnalysisFailed": {
       "additionalProperties": false,
       "description": "`ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,\n`assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its\n`reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the\ntranscript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its\nbytes are not its recorded hash (`rule: contentBlake3`). Analyze again.",
@@ -104,6 +180,138 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ApplyInvalid": {
+      "additionalProperties": false,
+      "description": "`APPLY_INVALID`: `fin apply`'s edit `index` is refused with `error`, the edit's own error\ndocument (`{code, message, details, fix?}`, any code).",
+      "properties": {
+        "error": true,
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index",
+        "error"
+      ],
+      "type": "object"
+    },
+    "ApprovalDenied": {
+      "additionalProperties": false,
+      "description": "`APPROVAL_DENIED`: a person denied the card `approval`, or it expired (`decision`); `by`, the\nperson who answered, when the card names one.",
+      "properties": {
+        "approval": {
+          "type": "string"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval",
+        "decision"
+      ],
+      "type": "object"
+    },
+    "ApprovalExpired": {
+      "additionalProperties": false,
+      "description": "`APPROVAL_EXPIRED`: the approval `id` was answered after its `expiresAt`.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ApprovalLimit": {
+      "additionalProperties": false,
+      "description": "`APPROVAL_LIMIT`: `open` approvals wait in the `scope` (`session` or `server`), its `limit`;\nor the session runs `waits` approval waits already.",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "open": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": "string"
+        },
+        "waits": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "limit",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "ApprovalNotFound": {
+      "additionalProperties": false,
+      "description": "`APPROVAL_NOT_FOUND`: no approval `id` the caller may see.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ApprovalPending": {
+      "additionalProperties": false,
+      "description": "`APPROVAL_PENDING`: a person was asked on the durable card `approval` (`reused`: an identical\nopen card answered), for `command` through the RPC `tag`, until `expiresAt` (ms).",
+      "properties": {
+        "approval": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reused": {
+          "type": "boolean"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "approval",
+        "command",
+        "expiresAt",
+        "reused"
+      ],
       "type": "object"
     },
     "ArtifactNotFound": {
@@ -410,6 +618,121 @@
       ],
       "type": "object"
     },
+    "AssetTooLarge": {
+      "additionalProperties": false,
+      "description": "`ASSET_TOO_LARGE`: the file (`path`, `size`; a library's catalogued size, `reason:\ncatalogued`) is past the `max` of its `kind`; the browser's copy of `asset`. A plugin caller\ngets no path (`plugins/scrub.ts`); the job relays add `job`, `asset` and `fix`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "max"
+      ],
+      "type": "object"
+    },
+    "AssetTypeUnsupported": {
+      "additionalProperties": false,
+      "description": "`ASSET_TYPE_UNSUPPORTED`: a file not of a type Finisher adds (`path`, the `detected` type); an\n`asset` of the wrong `kind` (null when unknown) for the call, or whose file lacks what it needs\n(`reason`: `noVideo`; `negativeStart`, with its `firstPts`); a source without audio sends `{}`.\nThe job relays add `job`, `asset` and `fix`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "firstPts": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "AudioEffectUnavailable": {
       "additionalProperties": false,
       "description": "`AUDIO_EFFECT_UNAVAILABLE` (an export's mix, `render_audio_skips.rs`): the effects of kinds\nthis build does not know, as `items`.",
@@ -508,6 +831,164 @@
         "item",
         "speed"
       ],
+      "type": "object"
+    },
+    "BranchInUse": {
+      "additionalProperties": false,
+      "description": "`BRANCH_IN_USE`: `branch` has the live writer session `sessionId`.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "BudgetExceeded": {
+      "additionalProperties": false,
+      "description": "`BUDGET_EXCEEDED`: the `kind` of budget used up (`used` of `limit`); a budget card's\n`approval`, what it `needed` and when the daily cap `clearsAt`; a child's carve over its\nparent's (`session`, `scope`, `asked`, `remaining`); the money left to launch Claude Code with\n(`sessionId`, `remaining`); a provider's own stop, with its turn facts.",
+      "properties": {
+        "approval": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asked": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "clearsAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codexErrorInfo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "limit": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "needed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetNeeded"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remaining": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subtype": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terminalReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "BudgetNeeded": {
+      "additionalProperties": false,
+      "description": "What a budget card needs added, per budget (`budget-card.ts`).",
+      "properties": {
+        "moneyMicros": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tokens": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "wallMs": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "CacheIo": {
@@ -730,6 +1211,19 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CatalogueInvalid": {
+      "additionalProperties": false,
+      "description": "`CATALOGUE_INVALID`: the model catalogue or `agents.models` is broken (the message says\nwhere); `id`, the model entry, when one.",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -1595,6 +2089,61 @@
       ],
       "type": "object"
     },
+    "DepthExceeded": {
+      "additionalProperties": false,
+      "description": "`DEPTH_EXCEEDED`: a spawn past a limit (`kind`: `depth`, `live`, `children`), its `max`, and\nthe count that reached it.",
+      "properties": {
+        "children": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "depth": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "live": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rootSession": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "max"
+      ],
+      "type": "object"
+    },
     "EditTooNew": {
       "additionalProperties": false,
       "description": "`EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step\nahead that the server's strict read cannot read (an op or key of the newer step). Per edit, not\nfinal: the client stays writable, and its edits that use nothing new are committed at the\nserver's version. The fix is to update the server.",
@@ -1688,6 +2237,37 @@
       },
       "required": [
         "backend"
+      ],
+      "type": "object"
+    },
+    "ExecPolicyFile": {
+      "additionalProperties": false,
+      "description": "One Codex exec-policy rules file with allow rules (`codex/exec-rules.ts` `AllowRulesFile`).",
+      "properties": {
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failed": {
+          "description": "Why the file counts as one allow without being read through.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "in": {
+          "description": "Where `path` is relative to: `system`, `codexHome`, `workspace`.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "in",
+        "count"
       ],
       "type": "object"
     },
@@ -2486,6 +3066,51 @@
       },
       "type": "object"
     },
+    "FileTooLarge": {
+      "additionalProperties": false,
+      "description": "`FILE_TOO_LARGE`: the file at `path` passes its `limit` (bytes); `size`, its size when known.\n`fin-probe`'s read is linked by the workers, so the job relays' `job`, `asset` and `fix` too.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "limit"
+      ],
+      "type": "object"
+    },
     "FontMissing": {
       "additionalProperties": false,
       "description": "`FONT_MISSING`: a pinned font file that is not on this server, so captions using it are\nunmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).",
@@ -2879,6 +3504,19 @@
       ],
       "type": "object"
     },
+    "HarnessUnknown": {
+      "additionalProperties": false,
+      "description": "`HARNESS_UNKNOWN`: no adapter for `harness` on this server.",
+      "properties": {
+        "harness": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "harness"
+      ],
+      "type": "object"
+    },
     "HelperFailed": {
       "additionalProperties": false,
       "description": "`HELPER_FAILED` (`jobs/helpers.ts`): the job's `helper` (its id) failed, with the `code` it\nfailed with (its own error's, its exit's, `WORKER_UNAVAILABLE` for one not registered,\n`WORKER_PROTOCOL_MISMATCH` for a wrong `hello`).",
@@ -2911,6 +3549,88 @@
       "required": [
         "helper",
         "code"
+      ],
+      "type": "object"
+    },
+    "HookBlocked": {
+      "additionalProperties": false,
+      "description": "`HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`\n(`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed\nnames its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or\nthe plugin's `pluginState` when the plugin cannot run.",
+      "properties": {
+        "event": {
+          "type": "string"
+        },
+        "failure": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "handler": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hook": {
+          "type": "string"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pluginState": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "timeoutS": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "hook",
+        "reason",
+        "event",
+        "layer"
+      ],
+      "type": "object"
+    },
+    "HookTimeout": {
+      "additionalProperties": false,
+      "description": "`HOOK_TIMEOUT`: a session's notice (`hooks/engine.ts` `HookNotice`), never an error: the\n`event` hook `hook` (its `layer`) ran past its `timeoutS`.",
+      "properties": {
+        "event": {
+          "type": "string"
+        },
+        "hook": {
+          "type": "string"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "timeoutS": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "hook",
+        "event",
+        "layer",
+        "timeoutS"
       ],
       "type": "object"
     },
@@ -3810,6 +4530,19 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "LocalEndpointUnencrypted": {
+      "additionalProperties": false,
+      "description": "`LOCAL_ENDPOINT_UNENCRYPTED`: a warning; the local model server (`preset`) is reached over\nplain `http` on the network.",
+      "properties": {
+        "preset": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "preset"
       ],
       "type": "object"
     },
@@ -5136,6 +5869,98 @@
       ],
       "type": "object"
     },
+    "ModeForbids": {
+      "additionalProperties": false,
+      "description": "`MODE_FORBIDS`: the session's `mode` forbids the `command` (a job of `kind`), or spawning.",
+      "properties": {
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "ModeInvalid": {
+      "additionalProperties": false,
+      "description": "`MODE_INVALID`: `mode` is above the `role`'s `ceiling`, or the parent's `parentMode`.",
+      "properties": {
+        "ceiling": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "type": "string"
+        },
+        "parentMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "role"
+      ],
+      "type": "object"
+    },
+    "ModelContextExceeded": {
+      "additionalProperties": false,
+      "description": "`MODEL_CONTEXT_EXCEEDED`: the conversation's `tokens` fill the model's `window` (a skipped\n`compaction`'s reason), or the model server refused the request as too long.",
+      "properties": {
+        "compaction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerCode": true,
+        "status": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "window": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ModelDownloadFailed": {
       "additionalProperties": false,
       "description": "`MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is\n`fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,\n`tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).",
@@ -5307,6 +6132,48 @@
       "required": [
         "models"
       ],
+      "type": "object"
+    },
+    "ModelUnknown": {
+      "additionalProperties": false,
+      "description": "`MODEL_UNKNOWN`: a `model` the session cannot use (`reason`: `noDefault`, `notOffered`,\n`noTools`, …, with the CLI `harness`); an analysis model no plugin names; a model the provider\ndoes not know, with its turn facts or the model server's.",
+      "properties": {
+        "codexErrorInfo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerCode": {
+          "description": "The model server's own error code (a string or a number)."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "MountCacheUnsafe": {
@@ -6943,6 +7810,35 @@
       },
       "type": "object"
     },
+    "PluginsUnconfined": {
+      "additionalProperties": false,
+      "description": "`PLUGINS_UNCONFINED`: a warning; the `plugin` profile runs unconfined on this `os` (`reason`,\nas `SANDBOX_DISABLED`'s), with the count of `enabled` code plugins in `server.status`.",
+      "properties": {
+        "enabled": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "os": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "os",
+        "reason"
+      ],
+      "type": "object"
+    },
     "PoisonItem": {
       "additionalProperties": false,
       "description": "`POISON_ITEM` (an item error, `jobs/retry.ts`): the `item` crashed the worker alone; `cause`\nis the crash's code.",
@@ -7048,6 +7944,741 @@
       "required": [
         "missing"
       ],
+      "type": "object"
+    },
+    "PricingUnknown": {
+      "additionalProperties": false,
+      "description": "`PRICING_UNKNOWN`: no price for the `provider`'s `model`.",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "type": "object"
+    },
+    "ProjectHooksUntrusted": {
+      "additionalProperties": false,
+      "description": "`PROJECT_HOOKS_UNTRUSTED`: a warning; the project's hooks file does not apply (`status`:\n`untrusted`, `changed`, or `trusted` with a `reason` such as `late`).",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ProviderAccountChanged": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_ACCOUNT_CHANGED`: the CLI (`harness`) is signed in to another account\n(`accountHash`, when known); one that cannot be told apart (`reason: noAccountLabel`); a\nrecorded account that cannot be read (`reason: stateUnreadable`, its `cause`); a change that\nalready waits (`reason: changeWaiting`).",
+      "properties": {
+        "accountHash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderAuth": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_AUTH`: a CLI (`harness`) not signed in or refused (`reason`: `signedOut`,\n`notLoggedIn`, `noAccount`, `unsupportedAccount` with its `authMethod`, `unsupportedProvider`\nwith the `provider`), a failed turn's facts; no OpenRouter key (`provider`), or one refused\n(`status`, `providerCode`, `reason: credits`); a session not running gets no key (`sessionId`).",
+      "properties": {
+        "authMethod": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codexErrorInfo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerCode": true,
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subtype": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terminalReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderExited": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_EXITED`: the provider process exited (`code`, `signal`, null when not known) or never\nstarted; its input closed before a `method` was sent or answered (`reason`: `eof`, `closed`);\nno transcript to resume (`reason: transcriptLost`, Codex's `threadId`, Claude Code's `detail`).",
+      "properties": {
+        "code": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "instance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "threadId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderOverloaded": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_OVERLOADED`: a failed turn's facts; a model stream that failed (`status`,\n`providerCode`), was cut short (`cause`, the error's name), or stalled for `idleMs`; a stream\nthat ended with an error sends `{}`.",
+      "properties": {
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codexErrorInfo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "idleMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "providerCode": true,
+        "status": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subtype": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terminalReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderProtocol": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_PROTOCOL`: a CLI's or model server's message Finisher cannot map. A line that does\nnot fit (`what`, `issue`, `got`, `length`, `maxBytes`, `error`, `keys`), a JSON-RPC message\n(`method`, `id`, `requestId`, `reason`, `rpcError`: Codex's error object), a tool run without\napproval (`tool`, `why`), a step that did not answer (`step`, `timeoutMs`, `exitCode`), a turn\nthat ended in an unknown `turnStatus`, an event `type` the contract refuses; the model server's\nrefusal (`status`, `providerCode`) or a list too large (`max`).",
+      "properties": {
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exitCode": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "got": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "A request's id (a string or an integer)."
+        },
+        "issue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "length": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxBytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerCode": true,
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requestId": {
+          "description": "The id of the server request that could not be decoded (a string or an integer)."
+        },
+        "rpcError": {
+          "description": "Codex's JSON-RPC error object, as it sent it."
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tool": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turnStatus": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "what": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderRateLimited": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_RATE_LIMITED`: a failed turn's facts; the model server's (`retryAfterMs`, null when\nit named no wait).",
+      "properties": {
+        "codexErrorInfo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerCode": true,
+        "retryAfterMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subtype": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terminalReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderUnavailable": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_UNAVAILABLE`: a provider that cannot be used now (`reason`: `disabled`,\n`notBundled`, `previousProcessAlive`, `rollbackNotBuilt`, `turnError`, …), named by `harness`\n(a CLI) or `provider` (`local`, `openrouter`); a model server's base URL (`preset`,\n`protocol`) or answer (`status`); a process that would not run (`cause`, `syscall`, `name`,\n`exitCode`); a CLI home that reaches a session's folders (`folder`, `at`, a home variable's\n`name`); Codex's exec-policy allows (`count`, `files`); Claude Code's auto mode (`reported`,\n`version`) or Git Bash (`gitBash`); a failed turn's facts.",
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codexErrorInfo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "exitCode": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ExecPolicyFile"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gitBash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "instance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "protocol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reported": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subtype": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syscall": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terminalReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderVersion": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_VERSION`: the CLI (`harness`) below its `floor`, not the `pinned` one, or lacking\nwhat Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a\nlayer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,\n`approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a\nprobe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`.",
+      "properties": {
+        "approvalPolicy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approvalsReviewer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code": {
+          "description": "The probe's exit (`code`, `signal`) before its answer, init or result; the probe turn's\n`cost` (USD).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "floor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "got": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pinned": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rpcError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sandbox": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "userAgent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "ProxyUnavailable": {
@@ -7470,6 +9101,53 @@
       ],
       "type": "object"
     },
+    "RoleInvalid": {
+      "additionalProperties": false,
+      "description": "`ROLE_INVALID`: the role `file`'s `field` (`\"\"` for the file) is wrong (`reason`).",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "field",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "RoleUnknown": {
+      "additionalProperties": false,
+      "description": "`ROLE_UNKNOWN`: no `role` of that name, or one the `parentRole` may not spawn; `roles`, the\nones that may be named.",
+      "properties": {
+        "parentRole": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "role",
+        "roles"
+      ],
+      "type": "object"
+    },
     "RollbackIncomplete": {
       "additionalProperties": false,
       "description": "`ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but\nwhat follows them failed after a retry; a warning in the rollback's answer.",
@@ -7489,6 +9167,88 @@
       "required": [
         "session",
         "failed"
+      ],
+      "type": "object"
+    },
+    "RuleDenied": {
+      "additionalProperties": false,
+      "description": "`RULE_DENIED`: a command rule refuses `command` (`rule`, its `layer` and `source`; `matchedAs`,\nthe old or sibling name it matched through); a workspace tool's call in the provider requests'\nwords (`builtin/workspace-rules.ts`: `reason`, and `rule` and `layer` when a rule decided).",
+      "properties": {
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "matchedAs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SandboxDisabled": {
+      "additionalProperties": false,
+      "description": "`SANDBOX_DISABLED`: a warning; the `profile` runs unconfined on this `os` (`reason`:\n`landlockDisabled`, `profileNotReady`, `spawnerUnconfined`); the worker profile's names the\njob host's spawner (`sandbox`); a CLI session whose home cannot be granted (`reason:\ncliHomeNotGranted`, `cliHome: notGranted`, the owner `question` it waits on;\n`agent/sandbox.ts` `cliHomeWarning`).",
+      "properties": {
+        "cliHome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "os": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "question": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "sandbox": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "profile",
+        "os",
+        "reason"
       ],
       "type": "object"
     },
@@ -7545,6 +9305,175 @@
       ],
       "type": "object"
     },
+    "SandboxUnavailable": {
+      "additionalProperties": false,
+      "description": "`SANDBOX_UNAVAILABLE`: the `profile`'s sandbox cannot be applied on this `os`, which lacks\n`need` (a CLI session's, with its `harness` and `sessionId`; a process that could not start,\nthe `program`; a warm worker's grant, the `step`); the job host's spawner refused a helper\n(fin-node's `host_error`, relayed unchanged by `jobs/helpers.ts`: `reason`, `error`); the Windows no-network filter could not be changed (the console's `exit`, `status` or\n`installed`, and `stderr`); a warning's relays (`enabled`, `sandbox`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exit": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "need": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "os": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "program": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sandbox": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stderr": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SavedPromptUnknown": {
+      "additionalProperties": false,
+      "description": "`SAVED_PROMPT_UNKNOWN`: no saved prompt `name`; `prompts`, the ones there are.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "prompts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "prompts"
+      ],
+      "type": "object"
+    },
+    "SecretStoreUnavailable": {
+      "additionalProperties": false,
+      "description": "`SECRET_STORE_UNAVAILABLE`: the keychain or secrets folder cannot be used (`reason`; the\nfolder's `what` and I/O error `kind`; the server's `platform`).",
+      "properties": {
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "platform": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "what": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ServerTooOld": {
       "additionalProperties": false,
       "description": "`SERVER_TOO_OLD` (#720): a client one model step ahead of its server, whose edits that server\ncannot read (a breaking step ahead, or the server's own `SCHEMA_VERSION` refusal of the\nclient's newer stamp). Final: the copy follows read-only; the fix is to update the server.",
@@ -7566,6 +9495,135 @@
         "serverSchema",
         "clientSchema"
       ],
+      "type": "object"
+    },
+    "SessionBusy": {
+      "additionalProperties": false,
+      "description": "`SESSION_BUSY`: the session's `status` takes no run now; a provider `instance` with a turn\nrunning (`reason: runEnded`, a steer that came too late); a rollback with live `children`.",
+      "properties": {
+        "children": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "instance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SessionEnded": {
+      "additionalProperties": false,
+      "description": "`SESSION_ENDED`: the session (`sessionId`, or the parent's) ended or is ending (`status`).",
+      "properties": {
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SessionInterrupted": {
+      "additionalProperties": false,
+      "description": "`SESSION_INTERRUPTED`: the session (`status`) or its run (`runId`) is interrupted, a provider\n`instance` is closed, a tool or model call was stopped (`{}`, or `reason: noRun`); a Claude Code\nturn that ended while Finisher interrupted it carries the adapter's turn facts, the API's error\nstatus as `httpStatus` (`status` is the session's here).",
+      "properties": {
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "httpStatus": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "instance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subtype": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terminalReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SessionNotFound": {
+      "additionalProperties": false,
+      "description": "`SESSION_NOT_FOUND`: no agent session `sessionId` the caller may see; a credential that is no\nsession's sends `{}`.",
+      "properties": {
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "ShmRefused": {
@@ -8191,6 +10249,41 @@
       },
       "required": [
         "limit"
+      ],
+      "type": "object"
+    },
+    "ToolNameCollision": {
+      "additionalProperties": false,
+      "description": "`TOOL_NAME_COLLISION`: two command `names` map to one `toolName`.",
+      "properties": {
+        "names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "toolName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "toolName",
+        "names"
+      ],
+      "type": "object"
+    },
+    "ToolTimeout": {
+      "additionalProperties": false,
+      "description": "`TOOL_TIMEOUT`: the built-in agent's `fin` call ran past `timeoutMs`.",
+      "properties": {
+        "timeoutMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "timeoutMs"
       ],
       "type": "object"
     },
@@ -9208,6 +11301,27 @@
         }
       },
       "type": "object"
+    },
+    "WorkspaceFull": {
+      "additionalProperties": false,
+      "description": "`WORKSPACE_FULL`: the session's workspace would hold `used` bytes, past its `limit`.",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "used": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "used",
+        "limit"
+      ],
+      "type": "object"
     }
   },
   "codes": [
@@ -9215,8 +11329,7 @@
       "class": "conflict",
       "code": "ACCOUNT_CONFIRM_STALE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AccountConfirmStale"
       },
       "feature": "agent"
     },
@@ -9224,8 +11337,7 @@
       "class": "usage",
       "code": "AGENT_ARGS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AgentArgs"
       },
       "feature": "agent"
     },
@@ -9275,8 +11387,7 @@
       "class": "validation",
       "code": "APPLY_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ApplyInvalid"
       },
       "feature": "agent"
     },
@@ -9284,8 +11395,7 @@
       "class": "denied",
       "code": "APPROVAL_DENIED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ApprovalDenied"
       },
       "feature": "agent"
     },
@@ -9293,8 +11403,7 @@
       "class": "conflict",
       "code": "APPROVAL_EXPIRED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ApprovalExpired"
       },
       "feature": "agent"
     },
@@ -9302,8 +11411,7 @@
       "class": "conflict",
       "code": "APPROVAL_LIMIT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ApprovalLimit"
       },
       "feature": "agent"
     },
@@ -9311,8 +11419,7 @@
       "class": "validation",
       "code": "APPROVAL_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ApprovalNotFound"
       },
       "feature": "agent"
     },
@@ -9320,8 +11427,7 @@
       "class": "pending",
       "code": "APPROVAL_PENDING",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ApprovalPending"
       },
       "feature": "agent"
     },
@@ -9396,8 +11502,7 @@
       "class": "validation",
       "code": "ASSET_TOO_LARGE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AssetTooLarge"
       },
       "feature": "agent"
     },
@@ -9405,8 +11510,7 @@
       "class": "validation",
       "code": "ASSET_TYPE_UNSUPPORTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AssetTypeUnsupported"
       },
       "feature": "agent"
     },
@@ -9519,8 +11623,7 @@
       "class": "conflict",
       "code": "BRANCH_IN_USE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BranchInUse"
       },
       "feature": "agent"
     },
@@ -9564,8 +11667,7 @@
       "class": "denied",
       "code": "BUDGET_EXCEEDED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BudgetExceeded"
       },
       "feature": "agent"
     },
@@ -9632,8 +11734,7 @@
       "class": "validation",
       "code": "CATALOGUE_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogueInvalid"
       },
       "feature": "agent"
     },
@@ -10012,8 +12113,7 @@
       "class": "denied",
       "code": "DEPTH_EXCEEDED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DepthExceeded"
       },
       "feature": "agent"
     },
@@ -10321,8 +12421,7 @@
       "class": "validation",
       "code": "FILE_TOO_LARGE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FileTooLarge"
       },
       "feature": "agent"
     },
@@ -10477,8 +12576,7 @@
       "class": "validation",
       "code": "HARNESS_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/HarnessUnknown"
       },
       "feature": "agent"
     },
@@ -10503,8 +12601,7 @@
       "class": "denied",
       "code": "HOOK_BLOCKED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/HookBlocked"
       },
       "feature": "agent"
     },
@@ -10512,8 +12609,7 @@
       "class": "unavailable",
       "code": "HOOK_TIMEOUT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/HookTimeout"
       },
       "feature": "agent"
     },
@@ -11037,8 +13133,7 @@
       "class": "internal",
       "code": "LOCAL_ENDPOINT_UNENCRYPTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LocalEndpointUnencrypted"
       },
       "feature": "agent"
     },
@@ -11160,8 +13255,7 @@
       "class": "unavailable",
       "code": "MODEL_CONTEXT_EXCEEDED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ModelContextExceeded"
       },
       "feature": "agent"
     },
@@ -11209,8 +13303,7 @@
       "class": "validation",
       "code": "MODEL_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ModelUnknown"
       },
       "feature": "agent"
     },
@@ -11218,8 +13311,7 @@
       "class": "denied",
       "code": "MODE_FORBIDS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ModeForbids"
       },
       "feature": "agent"
     },
@@ -11227,8 +13319,7 @@
       "class": "validation",
       "code": "MODE_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ModeInvalid"
       },
       "feature": "agent"
     },
@@ -11553,8 +13644,7 @@
       "class": "unavailable",
       "code": "PLUGINS_UNCONFINED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginsUnconfined"
       },
       "feature": "agent"
     },
@@ -11825,8 +13915,7 @@
       "class": "unavailable",
       "code": "PRICING_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PricingUnknown"
       },
       "feature": "agent"
     },
@@ -11897,8 +13986,7 @@
       "class": "unavailable",
       "code": "PROJECT_HOOKS_UNTRUSTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectHooksUntrusted"
       },
       "feature": "agent"
     },
@@ -11960,8 +14048,7 @@
       "class": "unavailable",
       "code": "PROVIDER_ACCOUNT_CHANGED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProviderAccountChanged"
       },
       "feature": "agent"
     },
@@ -11969,8 +14056,7 @@
       "class": "unavailable",
       "code": "PROVIDER_AUTH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProviderAuth"
       },
       "feature": "agent"
     },
@@ -11978,8 +14064,7 @@
       "class": "unavailable",
       "code": "PROVIDER_EXITED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProviderExited"
       },
       "feature": "agent"
     },
@@ -11987,8 +14072,7 @@
       "class": "unavailable",
       "code": "PROVIDER_OVERLOADED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProviderOverloaded"
       },
       "feature": "agent"
     },
@@ -11996,8 +14080,7 @@
       "class": "unavailable",
       "code": "PROVIDER_PROTOCOL",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProviderProtocol"
       },
       "feature": "agent"
     },
@@ -12005,8 +14088,7 @@
       "class": "unavailable",
       "code": "PROVIDER_RATE_LIMITED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProviderRateLimited"
       },
       "feature": "agent"
     },
@@ -12014,8 +14096,7 @@
       "class": "unavailable",
       "code": "PROVIDER_UNAVAILABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProviderUnavailable"
       },
       "feature": "agent"
     },
@@ -12023,8 +14104,7 @@
       "class": "unavailable",
       "code": "PROVIDER_VERSION",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProviderVersion"
       },
       "feature": "agent"
     },
@@ -12245,8 +14325,7 @@
       "class": "validation",
       "code": "ROLE_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RoleInvalid"
       },
       "feature": "agent"
     },
@@ -12254,8 +14333,7 @@
       "class": "validation",
       "code": "ROLE_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RoleUnknown"
       },
       "feature": "agent"
     },
@@ -12325,8 +14403,7 @@
       "class": "denied",
       "code": "RULE_DENIED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RuleDenied"
       },
       "feature": "agent"
     },
@@ -12343,8 +14420,7 @@
       "class": "unavailable",
       "code": "SANDBOX_DISABLED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SandboxDisabled"
       },
       "feature": "agent"
     },
@@ -12377,8 +14453,7 @@
       "class": "unavailable",
       "code": "SANDBOX_UNAVAILABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SandboxUnavailable"
       },
       "feature": "agent"
     },
@@ -12386,8 +14461,7 @@
       "class": "validation",
       "code": "SAVED_PROMPT_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SavedPromptUnknown"
       },
       "feature": "agent"
     },
@@ -12494,8 +14568,7 @@
       "class": "unavailable",
       "code": "SECRET_STORE_UNAVAILABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SecretStoreUnavailable"
       },
       "feature": "agent"
     },
@@ -12655,8 +14728,7 @@
       "class": "conflict",
       "code": "SESSION_BUSY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SessionBusy"
       },
       "feature": "agent"
     },
@@ -12664,8 +14736,7 @@
       "class": "conflict",
       "code": "SESSION_ENDED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SessionEnded"
       },
       "feature": "agent"
     },
@@ -12673,8 +14744,7 @@
       "class": "unavailable",
       "code": "SESSION_INTERRUPTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SessionInterrupted"
       },
       "feature": "agent"
     },
@@ -12682,8 +14752,7 @@
       "class": "validation",
       "code": "SESSION_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SessionNotFound"
       },
       "feature": "agent"
     },
@@ -12971,8 +15040,7 @@
       "class": "internal",
       "code": "TOOL_NAME_COLLISION",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ToolNameCollision"
       },
       "feature": "agent"
     },
@@ -12980,8 +15048,7 @@
       "class": "unavailable",
       "code": "TOOL_TIMEOUT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ToolTimeout"
       },
       "feature": "agent"
     },
@@ -13330,8 +15397,7 @@
       "class": "conflict",
       "code": "WORKSPACE_FULL",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/WorkspaceFull"
       },
       "feature": "agent"
     }

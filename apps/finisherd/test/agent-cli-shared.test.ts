@@ -403,7 +403,7 @@ describe("confirming takes the harness", () => {
 });
 
 describe("the event gate", () => {
-  const refusal = finError("PROVIDER_VERSION", "not isolated", { missing: "isolation" });
+  const refusal = finError("PROVIDER_VERSION", "not isolated", { harness: "claudeCode", missing: "isolation" });
 
   test("gate_holds_until_check: nothing passes before the check, all of it after, in order", () => {
     const checked: string[] = [];

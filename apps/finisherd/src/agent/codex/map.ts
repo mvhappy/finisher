@@ -203,7 +203,7 @@ export function turnEnd(turn: TurnT, interrupting: boolean): Event {
     return failed(finError("PROVIDER_UNAVAILABLE", "Codex interrupted the turn itself", { harness: HARNESS, reason: "interruptedByCodex" }));
   }
   if (status === "failed") return failed(turnError(turn.error));
-  return failed(finError("PROVIDER_PROTOCOL", `a Codex turn ended ${clip(status, 64)}`, { harness: HARNESS, status: clip(status, 64) }));
+  return failed(finError("PROVIDER_PROTOCOL", `a Codex turn ended ${clip(status, 64)}`, { harness: HARNESS, turnStatus: clip(status, 64) }));
 }
 
 /** A completed guardian review as the CLI's own decision (module docs). */
