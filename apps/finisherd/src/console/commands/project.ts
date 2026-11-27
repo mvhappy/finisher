@@ -79,5 +79,28 @@ async function open(ctx: CommandContext, target: string): Promise<number> {
     ),
   );
   ctx.output.out(`Project ${ref.projectId} opened at ${dir}.`);
+  // 6E Task 28: the originals that changed on disk, with what differs (best effort: a server
+  // without the refresh, or a read that fails, lists nothing).
+  const changed = await withConnection(ctx, async (c) => valueOf<MediaRefreshListing>(await c.call("media.refresh", { projectId: ref.projectId, branch: "main", all: true, dryRun: true }))).catch(() => undefined);
+  for (const line of changedLines(changed)) ctx.output.out(line);
   return 0;
+}
+
+interface MediaRefreshListing {
+  readonly assets: ReadonlyArray<{ readonly asset: string; readonly differs?: Record<string, { readonly from: unknown; readonly to: unknown }>; readonly auto?: boolean; readonly refused?: { readonly notice: string } }>;
+}
+
+const shown = (v: unknown): string => (v !== null && typeof v === "object" ? JSON.stringify(v) : String(v));
+
+/** One line per changed original: what differs, and what refreshing it takes (`fin asset refresh`). */
+export function changedLines(listing: MediaRefreshListing | undefined): string[] {
+  const assets = listing?.assets ?? [];
+  if (assets.length === 0) return [];
+  const lines = [`${assets.length} original(s) changed on disk:`];
+  for (const a of assets) {
+    const differs = Object.entries(a.differs ?? {}).map(([k, d]) => `${k} ${shown(d.from)} → ${shown(d.to)}`);
+    const what = a.refused !== undefined ? `${a.refused.notice}: fin asset refresh ${a.asset} --keep` : a.auto === true ? "refreshes on its own" : `fin asset refresh ${a.asset}`;
+    lines.push(`  ${safe(a.asset)}: ${differs.length === 0 ? "its content" : differs.join(", ")} (${what})`);
+  }
+  return lines;
 }

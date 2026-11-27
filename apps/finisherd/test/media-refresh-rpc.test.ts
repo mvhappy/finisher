@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import { SESSION_REFUSED_RPCS } from "../src/agent/reach.ts";
 import { type MediaRefreshAnswer, type MediaRefreshRequest, mediaRefresh } from "../src/media/refresh-rpc.ts";
+import { changedLines } from "../src/console/commands/project.ts";
 import { type S, setup, useRefreshHarness } from "./support/refresh-harness.ts";
 
 useRefreshHarness();
@@ -143,4 +144,25 @@ describe("media.refresh (6E Task 28)", () => {
     expect(await fails(s, { asset: "nope", dryRun: true })).toMatchObject({ code: "ASSET_NOT_FOUND" });
     expect(await fails(s, { asset: undefined, dryRun: true })).toMatchObject({ code: "INVALID_REQUEST", details: { field: "asset", reason: "missing" } });
   }, 60_000);
+});
+
+describe("the console's listing at project open", () => {
+  test("each changed original with what differs and what refreshing it takes", () => {
+    expect(changedLines(undefined)).toEqual([]);
+    expect(changedLines({ assets: [] })).toEqual([]);
+    expect(
+      changedLines({
+        assets: [
+          { asset: "a1", differs: { duration: { from: "4", to: "5" } }, auto: true },
+          { asset: "a2", differs: { frameRate: { from: "25", to: "30" } }, auto: false, refused: { notice: "the frame rate changed 25 → 30" } },
+          { asset: "a3", auto: false },
+        ],
+      }),
+    ).toEqual([
+      "3 original(s) changed on disk:",
+      "  a1: duration 4 → 5 (refreshes on its own)",
+      "  a2: frameRate 25 → 30 (the frame rate changed 25 → 30: fin asset refresh a2 --keep)",
+      "  a3: its content (fin asset refresh a3)",
+    ]);
+  });
 });
