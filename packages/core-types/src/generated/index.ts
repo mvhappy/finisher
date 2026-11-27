@@ -3848,6 +3848,13 @@ export interface RecipeInput {
    */
   fingerprint: string;
   /**
+   * The content language the analysis is forced to, in its canonical BCP 47 spelling
+   * ([`canonical_language`]); absent: the analyzer detects it. Left out of the canonical
+   * JSON when absent, so an id made without one is the id made before this field existed
+   * (8C Task 17-run, owner decision 2026-11-27).
+   */
+  language?: string;
+  /**
    * The stream index within the source.
    */
   stream: number;

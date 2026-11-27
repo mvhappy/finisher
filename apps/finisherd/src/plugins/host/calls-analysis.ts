@@ -95,7 +95,7 @@ const inputLimit = (cap: number, used: number): FinError =>
   finError("MEDIA_LIMIT", `a job may copy at most ${cap} bytes into in/`, { limit: "inputBytes", maxBytes: cap, bytes: used }, "read less at once: page the input with ranges");
 
 /** Whether `meta` is the `pcm16m` feed this build makes (its recipe, render and audio versions). */
-function currentPcm16m(meta: EntryMeta): boolean {
+export function currentPcm16m(meta: EntryMeta): boolean {
   const v = mediaVersions();
   const p = meta.params as { audioVersion?: unknown; rate?: unknown; layout?: unknown } | null;
   return meta.recipe === "pcm16m" && meta.recipeVersion === v.recipes["pcm16m"] && meta.renderVersion === v.renderVersion && p?.audioVersion === v.audioVersion && p?.rate === PCM_RATE && p?.layout === "mono" && meta.files.length > 0;
@@ -111,8 +111,9 @@ export function makeAnalysisCalls() {
   /** Artifacts a job read, pinned once each until it ends. */
   const holds = new Map<string, Map<string, AnalysisHold>>();
   /**
-   * The input each job submitted by `job.submit` was checked against, by job id: what a
-   * branch-limited one reaches (never kept across a restart: its reads are then a miss).
+   * The input each job submitted by `job.submit` or `analysis.run` was checked against, by job
+   * id: what a branchless job reaches besides (project-wide) its project's vetted rows; never
+   * kept across a restart (its reads are then a miss), never another job's.
    */
   const inputs = new Map<string, string>();
   /** A number per `media.pcm` copy: each pins its entry under its own holder. */
@@ -176,12 +177,16 @@ export function makeAnalysisCalls() {
       }
       const own = assets.length > 0;
       if (!own && project !== undefined && c.branch === undefined) {
-        // A job with a project and no branch (`plugin.analyze`). Project-wide rights: the
-        // project's vetted row of the fingerprint (#684 evidence 1 is keyed by project and asset,
-        // not by branch). Branch-limited or agent rights: only the input its `job.submit` was
-        // checked against (re-check of 7212696e7): a vetted row of another branch is no reach.
+        // A job with a project and no branch (`plugin.analyze`): the input it was admitted on,
+        // which its submitter checked (`job.submit`, `analysis.run` after its own evidence, the
+        // live check included, which the job cannot repeat; 17-run, owner decision 2026-11-27).
+        // Project-wide rights also reach the project's vetted row of the fingerprint (#684
+        // evidence 1 is keyed by project and asset, not by branch); branch-limited or agent
+        // rights only the admitted input (re-check of 7212696e7): a vetted row of another
+        // branch is no reach.
+        if (inputs.get(c.job.id) === fingerprint) return true;
         const limited = c.rights.branch != null || isAgentSession(c.rights.principal);
-        if (limited ? inputs.get(c.job.id) === fingerprint : deps.vettedHolds?.(project, fingerprint) === true) return true;
+        if (!limited && deps.vettedHolds?.(project, fingerprint) === true) return true;
       }
       // No asset of the project holds it: only a library row can (no vetted probe, no file).
       const ask = { ...askOf(c.rights), projectId: project ?? "", assets: own ? assets : [{ asset: "", record: null, fingerprint }], live: live && own };
@@ -349,7 +354,7 @@ export function makeAnalysisCalls() {
     },
     /** Whether the job reaches `fingerprint` (`job.submit`'s check of a run's input, #684 review B1). */
     reaches: (deps: AnalysisCallDeps | undefined, c: AnalysisCall, fingerprint: string): Effect.Effect<boolean, FinError> => (deps === undefined ? Effect.succeed(false) : reached(deps, c, fingerprint)),
-    /** `job` was submitted on `fingerprint`, which its submitter reached (`job.submit`). */
+    /** `job` was submitted on `fingerprint`, which its submitter reached (`job.submit`, `analysis.run`). */
     admit: (job: string, fingerprint: string): void => void inputs.set(job, fingerprint),
     /** How many artifacts `job` holds pinned (tests). */
     holdsOf: (job: string): number => holds.get(job)?.size ?? 0,

@@ -9,6 +9,7 @@
 import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCOPES } from "@finisher/contracts";
+import { analysisArtifactRef } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { ANALYZE_KIND } from "../src/jobs/kinds/analyze.ts";
@@ -401,8 +402,47 @@ describe("analysis.get and analysis.find", () => {
   });
 });
 
+describe("admitted inputs (8C Task 17-run, owner decision 2026-11-27)", () => {
+  // `analysis.run` admits the input of every job it starts after its own evidence check passed,
+  // the live check included, which a job cannot repeat: a project-wide branchless job reads it.
+  const FP_LIVE = `fp2:${"5".repeat(64)}`;
+
+  test("a project-wide run whose only evidence was the live check reads its pcm", async () => {
+    const r = await world();
+    await r.pcm(FP_LIVE, tone(1600));
+    const job = r.job({ id: "run-live" });
+    r.inDir(job);
+    r.cold.host.calls.analysis.admit(job.id, FP_LIVE);
+    expect(codeOf(await r.call(job, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ok");
+  });
+
+  test("a job not admitted, with no vetted row, still misses", async () => {
+    const r = await world();
+    await r.pcm(FP_LIVE, tone(1600));
+    const job = r.job({ id: "run-unadmitted" });
+    r.inDir(job);
+    expect(codeOf(await r.call(job, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+  });
+
+  test("an input admitted for job A does not reach job B, and goes at release", async () => {
+    const r = await world();
+    await r.pcm(FP_LIVE, tone(1600));
+    const a = r.job({ id: "run-a" });
+    const b = r.job({ id: "run-b" });
+    r.inDir(a);
+    r.inDir(b);
+    r.cold.host.calls.analysis.admit(a.id, FP_LIVE);
+    expect(codeOf(await r.call(b, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    expect(codeOf(await r.call(a, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ok");
+    // Another input is not reached by the admission of this one.
+    expect(codeOf(await r.call(a, "media.pcm", { fingerprint: FP2, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    r.cold.host.calls.release(a.id);
+    expect(codeOf(await r.call(a, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+  });
+});
+
 describe("job.submit", () => {
-  const submit = (r: Awaited<ReturnType<typeof world>>, job: ReturnType<Awaited<ReturnType<typeof world>>["job"]>, params: unknown, kind = ANALYZE_KIND) => r.call(job, "job.submit", { kind, params });
+  const submit =(r: Awaited<ReturnType<typeof world>>, job: ReturnType<Awaited<ReturnType<typeof world>>["job"]>, params: unknown, kind = ANALYZE_KIND) => r.call(job, "job.submit", { kind, params });
 
   test("job_submit_only_own_analyzers", async () => {
     const r = await world();
@@ -511,6 +551,16 @@ describe("job.submit", () => {
     expect(wrongRef.ok || wrongRef.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "artifact" } });
     const wrongInput = await submit(r, job, { ...run, input: { ...run.input, fingerprint: FP1 } });
     expect(wrongInput.ok || wrongInput.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
+    // A recipe of another plugin's analyzer (its qualified id), with the id that recipe makes:
+    // refused before a dedupe could join that plugin's live job (17-run, owner decision 2026-11-27).
+    for (const analyzer of ["@finisher/speech:transcribe", "transcribe"]) {
+      const recipe = { ...run.recipe, spec: { ...run.recipe.spec, analyzer } };
+      const forged = await submit(r, job, { ...run, recipe, artifact: analysisArtifactRef(recipe, "transcript") });
+      expect(forged.ok || forged.error, analyzer).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
+    }
+    // The forced language is the recipe's too.
+    const lang = await submit(r, job, { ...run, input: { ...run.input, language: "de" } });
+    expect(lang.ok || lang.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
     expect(r.cold.host.calls.submits.chains()).toBe(0);
   });
 
