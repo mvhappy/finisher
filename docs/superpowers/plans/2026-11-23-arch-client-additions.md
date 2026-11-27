@@ -515,7 +515,7 @@ through `packages/core-types`' generator, never hand-written (#599 item 3).
      drops it with `HISTORY_REWOUND {reason: "GENERATION"}` (implementer: the store's own refusal
      of a commit on a history that is gone; not `PENDING_DROPPED`, which is for unsent edits).
 
-- [ ] **5.1 Failing tests** (`pending.test.ts`, with `FakeRpc` and a fake handle):
+- [x] **5.1 Failing tests** (`pending.test.ts`, with `FakeRpc` and a fake handle):
   `one_in_flight`, `settles_on_stream_not_on_answer`, `refusal_rejects_and_sends_next`,
   `transport_error_resends_same_tx_id`, `resnapshot_resolves_acknowledged`,
   `resnapshot_reproposes_queued_same_generation`, `rewind_drops_queued`,
@@ -523,14 +523,36 @@ through `packages/core-types`' generator, never hand-written (#599 item 3).
   (an edit shows in `frameHash` before its record arrives, with the server's answer delayed by
   the harness; a foreign `fin` edit lands in between; after both the state equals a fresh
   snapshot) → FAIL.
-- [ ] **5.2 Implement.** **5.3 Spec:** media §12: "Design (2026-11-23, #321): the client
+- [x] **5.2 Implement.** **5.3 Spec:** media §12: "Design (2026-11-23, #321): the client
   settles a pending transaction when its record arrives; resends are idempotent by `txId`;
   queued ones survive a re-snapshot of the same generation." `harness/README.md`; the
   `pending` step is added to `packages/preview/harness/gate-steps.json`.
-- [ ] **5.4 Verify.** `rtk pnpm --filter @finisher/preview test`,
+- [x] **5.4 Verify.** `rtk pnpm --filter @finisher/preview test`,
   `rtk pnpm --filter @finisher/preview harness client-path`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit**
   `feat(preview): a pending queue that sends, resends and survives a re-snapshot (#321, arch D50)`.
+
+**As built** (Task 5):
+- `PendingQueue` and `PendingHandle` live in `session/pending.ts`: the handle's pending surface
+  is its own interface, not optional `SessionHandle` members. `PreviewSession` keeps the handle
+  on a lost stream while anything is pending, re-snapshots only on a refused resubscribe, and
+  emits a `speculative` event that redraws the player; edits and drags redraw without sending.
+- The 5.1 list was replaced by review fix 5 and the Fable rulings: `pending.test.ts` has 25
+  tests (the review-fix names, plus `forced_resnapshot_drops_queued`, `rewind_drops_queued`,
+  `transport_codes_resend_others_refuse`, `reopen_resends_at_once`,
+  `carried_holds_new_edits_behind_it`, `unknown_event_type_is_skipped`,
+  `refused_propose_queues_nothing`, `edits_and_drags_redraw_not_send`, the catalogue codes);
+  `snapshot.test.ts` adds `rev_unavailable_resnapshots`, `rev_unavailable_from_snapshot_is_final`
+  and `base_rev_ahead_resnapshots_only_a_kept_handle`.
+- `PENDING_DROPPED {reason: resync | historyChanged | withdrawn, cause?}` (class conflict) is in
+  `fin-errors`' core codes. The wire shapes come from `schemars` derives behind `fin-wasm`'s
+  `schema` feature, exported by `fin-store`'s `export_schema` example (a dev-dependency).
+- The harness `pending` step is `harness/client-pending.ts`. It runs after `frame` on the edit
+  step's player mount: the session's `ops.subscribe` goes through `holdable`, and the queue's
+  `txCommit` holds the reply. The step passes in Chromium and both Electron shells (2026-11-27,
+  SwiftShader/lavapipe, about 0.5 s each).
+- Media §12 follows review fix 1, not 5.3's quoted text: a lost stream keeps the handle and
+  resubscribes, and only a refused resubscribe re-snapshots, which drops the queued edits.
 
 ---
 
