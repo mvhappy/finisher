@@ -1,17 +1,18 @@
-# sp6e-t28: 6E Task 28, one-click refresh confirmed by a person
+# sp6e-t28: 6E Task 28, one-click refresh confirmed by a person (#824, lane l3)
 
 ## Goal
-RPC media.refresh (dry run, expect binding, keep, relink refused until OD2d's item.relink), fin asset refresh, console listing.
+media.refresh (dry run, expect, keep for any asset via declined_files, relink refused until item.relink), fin asset refresh, console listing; then item.relink (OD2d) and wire relink.
 
 ## Status
-- Server (media.refresh), console listing, fin asset refresh (ac737bf72) built; server review fixed (f32549267).
-- OD2d recorded in the 6E plan.
+- Built and reviewed (server, CLI); review fixes in. Owner (a): declined_files (media 0004) done.
+- Gates 57/57 and tests green on the merge with integration at 553a48039's base; integration moved, merged again at 23bb16f86 (clean), not re-verified.
 
 ## Next step
-Review of the fin CLI half; merge integration; tests + gates on the merge; land (Task: #824, not done until item.relink). Then item.relink branch (schema after #728's 12->13), wire relink.
+On 23bb16f86: regen, rebuild fin-node addons, cargo test -p fin --test cli_asset_refresh --test cli_output_schema, vitest media-refresh*, media-vetted, media-roots, media-render-preflight, gates; then merge into sp4c-edit-breadth with trailer Task: #824 (keep #824 open).
+- Then item.relink in its own branch: schema 13->14 (bump in its own last commit), inverse, policy checks, goldens incl. fin-wasm fonts.json, skew pin, generated types, WASM budget; review on claudeAgent_claude_oleh; wire action relink.
 
 ## Blockers/questions
-Owner: keep for an asset with no vetted row (lane mail 10612): (a) new control table, (b) as built.
+Maintenance shutdown of olhapi-t3code (orch mail 10908): idle until it ends.
 
 ## Last verification
-tsc clean; vitest media-refresh-rpc 19/19; child: cargo test -p fin all but catalogue_details (codes not in this branch), clippy clean.
+553a48039 merged with integration: gates 57/57; fin cli_asset_refresh+cli_output_schema 12/12 (pre-fmt run 18/18 refresh); vitest media-refresh-rpc 19/19, media-refresh suites 47/47.
