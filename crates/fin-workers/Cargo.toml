@@ -110,6 +110,8 @@ fin-media = { path = "../fin-media", features = ["testing"] }
 fin-testfonts = { path = "../fin-testfonts" }
 fin-jobhost = { path = "../fin-jobhost", features = ["test-hooks"] }
 fin-workers = { path = ".", features = ["test-hooks"] }
+# The error catalogue: a worker's refusal passes its code's details row (arch D51, #323).
+fin-errors = { path = "../fin-errors" }
 # PNG fixtures for the library probe tests.
 fin-probe = { path = "../fin-probe", features = ["fixtures"] }
 tempfile = "3"

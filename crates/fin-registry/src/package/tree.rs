@@ -123,3 +123,47 @@ pub fn tree_hash(root: &Path) -> Result<String, PackageError> {
     }
     Ok(hash_records(&records))
 }
+
+const REST_DOMAIN: &[u8] = b"finisher-tree-rest-v1\n";
+
+/// The manifest keys that name a native package's platform part (8C Decision 18): an assembled
+/// package narrows them to the platform it was built for.
+pub const PLATFORM_KEYS: [&str; 2] = ["platforms", "runtime"];
+
+/// The hash of a native package's **platform-free part** (8C Decision 18, two-hash scheme):
+/// every file except those under `bin/`, with the manifest hashed as the canonical JSON of its
+/// object without [`PLATFORM_KEYS`]. The repository's tree (four platforms, no executables) and
+/// a tree assembled for one platform (its narrowed manifest and `bin/<platform>/…`) share it;
+/// [`tree_hash`] tells them apart. Every file is class `f`: the executables are not in it.
+pub fn rest_hash(root: &Path) -> Result<String, PackageError> {
+    use fin_plugin_api::MANIFEST_FILE;
+    let mut records = BTreeMap::new();
+    for rel in walk(root)?.into_keys() {
+        if rel == "bin" || rel.starts_with("bin/") {
+            continue;
+        }
+        let sha = if rel == MANIFEST_FILE {
+            let path = root.join(&rel);
+            let bytes = fs::read(&path).map_err(|e| PackageError::io("read", &path, e))?;
+            let mut v: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|e| PackageError::manifest("json", format!("{MANIFEST_FILE}: {e}")))?;
+            let Some(obj) = v.as_object_mut() else {
+                return Err(PackageError::manifest(
+                    "json",
+                    format!("{MANIFEST_FILE} is not an object"),
+                ));
+            };
+            for k in PLATFORM_KEYS {
+                obj.remove(k);
+            }
+            hex(&Sha256::digest(crate::plan::canonical_json(&v).as_bytes()))
+        } else {
+            sha256_file(&root.join(&rel))?.1
+        };
+        records.insert(rel, ('f', sha));
+    }
+    let mut h = blake3::Hasher::new();
+    h.update(REST_DOMAIN);
+    h.update(hash_records(&records).as_bytes());
+    Ok(h.finalize().to_hex().to_string())
+}

@@ -216,6 +216,12 @@ pub struct MaskCycle {
     /// The op of the transaction that closed the loop (every op error carries it).
     #[serde(rename = "opIndex", default, skip_serializing_if = "Option::is_none")]
     pub op_index: Option<u64>,
+    /// The stale-commit relays (fin-core `rebase/engine.rs` `at_base`, fin-store `commit.rs`
+    /// `with_tx_id`): the transaction's `baseRev` and `txId`.
+    #[serde(rename = "baseRev", default, skip_serializing_if = "Option::is_none")]
+    pub base_rev: Option<u64>,
+    #[serde(rename = "txId", default, skip_serializing_if = "Option::is_none")]
+    pub tx_id: Option<String>,
     /// A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code
     /// counts as one a job can end with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,6 +250,12 @@ pub struct MaskSourceInUse {
     /// The `track.remove` op of the transaction (every op error carries it).
     #[serde(rename = "opIndex", default, skip_serializing_if = "Option::is_none")]
     pub op_index: Option<u64>,
+    /// The stale-commit relays (fin-core `rebase/engine.rs` `at_base`, fin-store `commit.rs`
+    /// `with_tx_id`): the transaction's `baseRev` and `txId`.
+    #[serde(rename = "baseRev", default, skip_serializing_if = "Option::is_none")]
+    pub base_rev: Option<u64>,
+    #[serde(rename = "txId", default, skip_serializing_if = "Option::is_none")]
+    pub tx_id: Option<String>,
     /// A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code
     /// counts as one a job can end with.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -73,7 +73,8 @@ each text by BLAKE3:
   this software are based in part on the work of the FreeType Team** (copyright © 1996-2002,
   2006 The FreeType Project, `https://www.freetype.org`);
 - the cubic-Bézier easing in `src/loaders/lottie/tvgLottieInterpolator.cpp`: MPL-2.0, unmodified
-  (its source is listed under "MPL-2.0 §3.2" below).
+  (its source, as MPL-2.0 §3.2 asks: Finisher's copy is listed under "MPL-2.0 §3.2" in
+  `THIRD_PARTY_NOTICES.md`; the copy inside dotlottie-web is linked in the dotlottie-web section).
 
 ### thorvg: MIT (`LICENSE`)
 ```text
@@ -730,6 +731,284 @@ Linked only by the workers (`media.svgCheck` and looks): fin-node and fin-probe 
   under MIT; offered under Unlicense OR MIT) and `quick-error` 2.0.1 (MIT OR Apache-2.0), `gif`
   0.14.2 and `weezl` 0.1.12 (MIT OR Apache-2.0), `color_quant` 1.1.0 and `rgb` 0.8.53 (MIT).
 
+## dotlottie-web (MIT) — the preview's Lottie worker (`@finisher/preview`, sub-project 6F)
+status: used (6F Task 17), the npm package `@lottiefiles/dotlottie-web` 0.82.1, unmodified: its
+`dist/index.js`, `dist/dotlottie-player.wasm` (the software renderer) and `LICENSE` are copied as
+installed into `packages/preview/dist/vendor/dotlottie-web/` (`scripts/build-preview.mjs`), with
+this section, thorvg's and the Apache License 2.0 text as `NOTICES.md` beside them; no code is copied into Finisher's sources. The client
+draws with it only once 6F Task 18 measures its parity with native thorvg
+(`packages/preview/src/lottie/client.json`), but `dist/` ships it either way. What its wasm
+bundles (6F Task 2, `third_party/preview-tools.json` `dotlottieWeb.bundledComponents`, which
+`scripts/check-vendored-notices.mjs` holds to this section; versions as dotlottie-rs `e09b1967`'s
+`Cargo.toml` resolves them at the release, its licence files read from each crate's published
+source at that version):
+- `dotlottie-web` 0.82.1 (MIT, © 2023 LottieFiles.com) and `dotlottie-rs` e09b1967 (MIT, © 2024
+  LottieFiles.com): their texts below;
+- `thorvg` ce12cdd0 (v1.1.3 plus one audio-only commit): the same files as Finisher's native
+  thorvg above, so the same texts: MIT, RapidJSON's MIT, LodePNG's Zlib, jpgd's public-domain
+  terms, the FreeType License of `tvgSwRle.cpp` and MPL-2.0 for `tvgLottieInterpolator.cpp` (its
+  source, as MPL-2.0 §3.2 asks: <https://github.com/thorvg/thorvg/blob/ce12cdd0e2d1329cb1482f2893cff8df75de6b04/src/loaders/lottie/tvgLottieInterpolator.cpp>);
+  and libwebp's BSD-3-Clause (compiled into this build, unlike Finisher's native thorvg), below;
+- `tinyrlibc` 0.5.1 (BlueOak-1.0.0 AND BSD-3-Clause): its `LICENCES.md`, below;
+- `oorandom` 11.1.5 (MIT, © 2019 Simon Heath): below;
+- `nostd-printf` 0.1.4 (MIT OR Apache-2.0, taken under Apache-2.0: its text is vo-aacenc's, in
+  this file and in the vendored `NOTICES.md`), which compiles Marco Paland's `printf.c` (MIT, © 2014-2019 PALANDesign): below;
+- `miniz_oxide` 0.8.9 (MIT OR Zlib OR Apache-2.0), taken under Zlib: below;
+- `once_cell` 1.21.4, `console_error_panic_hook` 0.1.7, `wasm-bindgen`, `js-sys`, `web-sys`,
+  `rustc-hash`, `thiserror` and Rust's std (with `dlmalloc` and `hashbrown`), all MIT OR
+  Apache-2.0, taken under Apache-2.0 (its text is vo-aacenc's, in this file and in the vendored `NOTICES.md`).
+
+### dotlottie-web: MIT (`LICENSE`)
+```text
+MIT License
+
+Copyright (c) 2023 LottieFiles.com
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### dotlottie-web: dotlottie-rs's MIT (`LICENSE` at `e09b1967`)
+```text
+MIT License
+
+Copyright (c) 2024 LottieFiles.com
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### dotlottie-web: libwebp's BSD-3-Clause (thorvg's `src/loaders/webp/LICENSE`, the same file at v1.1.3 and `ce12cdd0`)
+```text
+# WebP (libwebp)
+# Included with the ThorVG build options -Dloaders="webp" -Dstatic=true.
+# This component is enabled when THORVG_WEBP_LOADER_SUPPORT and is set to 1.
+
+Copyright 2012 Google Inc. All Rights Reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google nor the names of its contributors may
+    be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Additional IP Rights Grant (Patents)
+-------------------------------------
+"This implementation" means the copyrightable works distributed by
+Google as part of the WebP project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive,
+no-charge, royalty-free, irrevocable (except as stated in this section)
+patent license to make, have made, use, offer to sell, sell, import,
+transfer, and otherwise run, modify and propagate the contents of this
+implementation of WebP, where such license applies only to those patent
+claims, both currently owned by Google and acquired in the future,
+licensable by Google that are necessarily infringed by this implementation
+of WebP. This grant does not include claims that would be infringed only
+as a consequence of further modification of this implementation. If you or
+your agent or exclusive licensee institute or order or agree to the
+institution of patent litigation against any entity (including a cross-claim
+or counterclaim in a lawsuit) alleging that this implementation of WebP or
+any code incorporated within this implementation of WebP constitutes direct
+or contributory patent infringement, or inducement of patent infringement,
+then any patent rights granted to you under this License for this
+implementation of WebP shall terminate as of the date such litigation is
+filed.
+```
+
+### dotlottie-web: tinyrlibc's `LICENCES.md` (0.5.1: Blue Oak Model License 1.0.0, and the Regents of the University of California's BSD licence)
+```text
+# Blue Oak Model License
+
+Version 1.0.0
+
+## Purpose
+
+This license gives everyone as much permission to work with
+this software as possible, while protecting contributors
+from liability.
+
+## Acceptance
+
+In order to receive this license, you must agree to its
+rules.  The rules of this license are both obligations
+under that agreement and conditions to your license.
+You must not do anything with this software that triggers
+a rule that you cannot or will not follow.
+
+## Copyright
+
+Each contributor licenses you to do everything with this
+software that would otherwise infringe that contributor's
+copyright in it.
+
+## Notices
+
+You must ensure that everyone who gets a copy of
+any part of this software from you, with or without
+changes, also gets the text of this license or a link to
+<https://blueoakcouncil.org/license/1.0.0>.
+
+## Excuse
+
+If anyone notifies you in writing that you have not
+complied with [Notices](#notices), you can keep your
+license by taking all practical steps to comply within 30
+days after the notice.  If you do not do so, your license
+ends immediately.
+
+## Patent
+
+Each contributor licenses you to do everything with this
+software that would otherwise infringe any patent claims
+they can license or become able to license.
+
+## Reliability
+
+No contributor can revoke this license.
+
+## No Liability
+
+***As far as the law allows, this software comes as is,
+without any warranty or condition, and no contributor
+will be liable to anyone for any damages related to this
+software or this license, under any kind of legal claim.***
+
+# Copyright (c) 1990 Regents of the University of California
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. [rescinded 22 July 1999]
+4. Neither the name of the University nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+```
+
+### dotlottie-web: oorandom's MIT (`LICENSE-MIT`, 11.1.5)
+```text
+The MIT License (MIT)
+
+Copyright (c) 2019 Simon Heath
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### dotlottie-web: nostd-printf's `printf.c` (0.1.4): Marco Paland's MIT
+```text
+\author (c) Marco Paland (info@paland.com)
+            2014-2019, PALANDesign Hannover, Germany
+
+\license The MIT License (MIT)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### dotlottie-web: miniz_oxide's Zlib (`LICENSE-ZLIB.md`, 0.8.9)
+```text
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Copyright (c) 2020 Frommi
+Copyright (c) 2017-2024 oyvindln
+
+This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held liable for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose, including commercial applications, and to alter it and redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software. If you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
+```
+
 ## whisper.cpp (MIT)
 status: planned
 
@@ -761,10 +1040,9 @@ each archive). Finisher sets `ORT_DISABLE_TELEMETRY=1` for every analyzer job an
 telemetry through the C API before any session is made (sub-project 8C Tasks 11 and 15).
 
 ## Speech models (sub-project 8C) — fetched at run time, never in the repository
-status: pinned (8C Task 1), not shipped yet. `@finisher/speech` fetches these weights on demand
-into the model store, each pinned by commit and SHA-256 in its package's `models.lock.json`
-(staged in `resources/plugins/staged/speech/` until the package lands), with a data card per
-model in `cards/`. Each licence was read at the pinned upstream commit.
+status: pinned (8C Task 1); the bundled `@finisher/speech` (8C Task 21) names them and fetches
+these weights on demand into the model store, each pinned by commit and SHA-256 in its package's
+`models.lock.json` (`resources/plugins/bundled/speech/`), with a data card per model in `cards/`. Each licence was read at the pinned upstream commit.
 
 - **Silero VAD** (`snakers4/silero-vad` v6.2.3, `silero_vad.onnx`): MIT, "Copyright (c)
   2020-present Silero Team". Used as published.

@@ -187,7 +187,11 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
     "plugin.list": () =>
       guard(
         "plugin.list",
-        Effect.map(plugins.installed(), (list) => ({ plugins: list, bundled: plugins.bundled(), ...(plugins.problems().length === 0 ? {} : { problems: plugins.problems() }) })),
+        // `executables` (8C Decision 18) is in-process until the contract carries it.
+        Effect.map(plugins.installed(), (list) => {
+          const { executables: _executables, ...bundled } = plugins.bundled();
+          return { plugins: list, bundled, ...(plugins.problems().length === 0 ? {} : { problems: plugins.problems() }) };
+        }),
       ),
     "plugin.search": (q: PluginSearchRequest) => guard("plugin.search", plugins.search(q)),
     "plugin.info": ({ id }: { readonly id: string }): Effect.Effect<PluginInfoResult, FinError> => guard("plugin.info", plugins.info(id)),
