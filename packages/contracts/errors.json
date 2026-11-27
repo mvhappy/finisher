@@ -198,7 +198,7 @@
     },
     "AnalysisFailed": {
       "additionalProperties": false,
-      "description": "`ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,\n`assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its\n`reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the\ntranscript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its\nbytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`: the\nlibrary's `pcm16m` stage failed or skipped the file (`analysis.runLibrary`, 8C Task 17-run),\nthat row's code as `reason`; or its row is done but the media cache holds no current `pcm16m`\nentry of the file (a library stage's job, 8C Task 18), `reason: feedMissing`.",
+      "description": "`ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,\n`assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its\n`reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the\ntranscript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its\nbytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`: the\nlibrary's `pcm16m` stage failed or skipped the file (`analysis.runLibrary`, 8C Task 17-run),\nthat row's code as `reason`. `reason: feedMissing` is never a job's end: it is why a library\nstage's job was not submitted (logged; 8C Task 18), the file's `pcm16m` row done but the media\ncache holding no current entry of it, and its feed is made again.",
       "properties": {
         "artifact": {
           "type": [
