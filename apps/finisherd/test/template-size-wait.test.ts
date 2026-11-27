@@ -13,7 +13,7 @@ import { Effect, Fiber } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { CallCtx } from "../src/jobs/kinds.ts";
 import { writeLookTemplateChecks } from "../src/media/template-check.ts";
-import { makeLookTemplateJobs, TEMPLATE_SIZE_CALL, templateSizeOnCall, templateSizeWaitMs } from "../src/media/template-size-wait.ts";
+import { makeLookTemplateJobs, TEMPLATE_SIZE_CALL, templateJobEnded, templateSizeOnCall, templateSizeWaitMs } from "../src/media/template-size-wait.ts";
 import { writeBoundManifest } from "./support/bound-manifest.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
 
@@ -200,6 +200,24 @@ describe("the media family's media.templateSizeCheck call", () => {
     // The staged copy is the original's bytes; the looks' queue is never asked.
     expect(state.sized).toEqual([[fp, true, 2048]]);
     expect(state.ensured).toEqual([]);
+  });
+
+  test("a job's end drops its listing (an export's too, 6E Task 19), and an export refused for an unchecked class asks for that check, unwaited", () => {
+    const jobs = makeLookTemplateJobs();
+    const ensured: unknown[] = [];
+    const checks = { ensure: async (...a: unknown[]) => void ensured.push(a) };
+    const listing = { checks: [{ fingerprint: "fp1", blake3: B3 }], originals: new Map([["fp1", "/lib/title.lottie"]]) };
+    const skip = { code: "TEMPLATE_UNCHECKED", details: { reason: "sizeUnchecked", side: 2048, fingerprint: "fp1", asset: "g1" } };
+    const job = (id: string, kind: string, error?: object) => ({ id, kind, state: error === undefined ? "succeeded" : "failed", ...(error === undefined ? {} : { error }) }) as never;
+    for (const [id, kind] of [["j1", "media.look"], ["j2", "media.previewFrames"], ["j3", "media.render"], ["j4", "media.other"]] as const) jobs.listed(id, listing);
+    templateJobEnded(jobs, checks, job("j1", "media.look"));
+    templateJobEnded(jobs, checks, job("j2", "media.previewFrames"));
+    templateJobEnded(jobs, checks, job("j4", "media.other"));
+    expect([jobs.of("j1"), jobs.of("j2"), jobs.of("j4")]).toEqual([undefined, undefined, listing]);
+    // The export's refusal: the first skip's details on top, every refusing skip in `items`.
+    templateJobEnded(jobs, checks, job("j3", "media.render", { code: "TEMPLATE_UNCHECKED", message: "m", details: { ...skip.details, items: [{ item: "gr1", kind: "graphic", ...skip }, { item: "gr2", kind: "graphic", ...skip }] } }));
+    expect(jobs.of("j3")).toBeUndefined();
+    expect(ensured).toEqual([["fp1", "/lib/title.lottie", 2048]]);
   });
 
   test("the wait is half the job's limit less what it used, and at most half its stall limit (#238 review F2)", () => {

@@ -32,7 +32,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, realpath, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { FinError } from "@finisher/contracts";
+import { FinError, type JobView } from "@finisher/contracts";
 import type { TemplateChecked, TemplateChecks as TemplateChecksFile } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { CallCtx, OnCall } from "../jobs/kinds.ts";
@@ -58,6 +58,36 @@ export interface LookTemplateJobs {
   listed(job: string, listing: LookTemplateListing): void;
   of(job: string): LookTemplateListing | undefined;
   ended(job: string): void;
+}
+
+/** The kinds whose `prepare` records a listing (`LookTemplateJobs.listed`): looks, preview frames and exports. */
+const LISTING_KINDS: ReadonlySet<string> = new Set(["media.look", "media.previewFrames", "media.render"]);
+
+/**
+ * A job's end (`engine.onDone`): its listing is dropped (looks, preview frames and, since 6E Task
+ * 19, exports, so no ended export's listing can evict a running look's), and an export refused for
+ * a size class no verdict covered (`TEMPLATE_UNCHECKED {reason: sizeUnchecked}`, its refusal's top
+ * details and every `items` entry) has that class checked from the listed original, unwaited, as a
+ * look's end does (`noteTemplateSizeSkips`): a check that ran late is asked again, joining it.
+ */
+export function templateJobEnded(jobs: LookTemplateJobs, checks: Pick<TemplateChecks, "ensure"> | undefined, job: Pick<JobView, "id" | "kind" | "error">): void {
+  if (!LISTING_KINDS.has(job.kind)) return;
+  const listing = jobs.of(job.id);
+  jobs.ended(job.id);
+  if (job.kind !== "media.render" || listing === undefined || checks === undefined) return;
+  const top = job.error;
+  const d = (top?.details ?? {}) as { items?: ReadonlyArray<{ code?: unknown; details?: unknown }> };
+  const skips = [{ code: top?.code, details: top?.details }, ...(Array.isArray(d.items) ? d.items : [])];
+  const wanted = new Map<string, { fingerprint: string; side: number }>();
+  for (const sk of skips) {
+    const x = (sk.details ?? {}) as { reason?: unknown; side?: unknown; fingerprint?: unknown };
+    if (sk.code !== "TEMPLATE_UNCHECKED" || x.reason !== "sizeUnchecked" || !isSizeClass(x.side) || typeof x.fingerprint !== "string") continue;
+    wanted.set(`${x.fingerprint}\0${x.side}`, { fingerprint: x.fingerprint, side: x.side });
+  }
+  for (const { fingerprint, side } of wanted.values()) {
+    const path = listing.originals.get(fingerprint);
+    if (path !== undefined) void checks.ensure(fingerprint, path, side).catch(() => undefined);
+  }
 }
 
 /** At most this many jobs' listings are kept (a job whose end was missed goes first). */
