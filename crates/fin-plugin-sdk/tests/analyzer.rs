@@ -2,7 +2,9 @@
 //! (`support`): `hello` names `plugin.analyze` v1, a cold job's `media.pcm` call and the read of
 //! its `in/` file, progress from the job's thread and another, the artifact written to `out/`
 //! with its declared size and BLAKE3, and the error contract (an unknown analyzer, the
-//! analyzer's own error, a host refusal passed through, a bad output name).
+//! analyzer's own error, a host refusal passed through, a bad output name). The expectations
+//! are `tests/fixtures/analyzer-contract.json`'s, which the TypeScript SDK's
+//! `test/analyzer.test.ts` answers too: both SDKs, one contract.
 
 mod support;
 
@@ -19,6 +21,11 @@ use fin_plugin_sdk::runtime;
 use support::*;
 
 const FP: &str = "fp-echo";
+
+/// The contract both SDKs answer.
+fn contract() -> Value {
+    serde_json::from_str(include_str!("fixtures/analyzer-contract.json")).unwrap()
+}
 
 #[derive(Default)]
 struct Analyzers;
@@ -48,7 +55,7 @@ impl Plugin for Analyzers {
                 })
                 .join()
                 .unwrap();
-                let text = json!({ "frames": reply.frames, "bytes": bytes.len() }).to_string();
+                let text = json!({ "bytes": bytes.len(), "frames": reply.frames }).to_string();
                 let a = call.artifact(host, "artifact.json", text.as_bytes())?;
                 Ok(AnalyzeResult { artifacts: vec![a] })
             }
@@ -183,6 +190,19 @@ fn run_one(
     Vec<Call>,
     Vec<(std::time::Instant, fin_jobs::Progress)>,
 ) {
+    run_patched(d, analyzer, &json!({}))
+}
+
+/// [`run_one`] with `patch`'s fields set on the run.
+fn run_patched(
+    d: &Dirs,
+    analyzer: &str,
+    patch: &Value,
+) -> (
+    WorkerMsg,
+    Vec<Call>,
+    Vec<(std::time::Instant, fin_jobs::Progress)>,
+) {
     let (mut host, run) = start::<Analyzers>(d);
     let h = host.hello();
     assert_eq!(
@@ -192,12 +212,11 @@ fn run_one(
             KindVersion::new("plugin.analyze", 1)
         ]
     );
-    host.send_start(&analyze_start(
-        "j1",
-        analyze_run(analyzer, FP, 500),
-        json!({}),
-        json!({}),
-    ));
+    let mut job = analyze_run(analyzer, FP, 500);
+    if let (Value::Object(r), Value::Object(p)) = (&mut job, patch) {
+        r.extend(p.clone());
+    }
+    host.send_start(&analyze_start("j1", job, json!({}), json!({})));
     let out = host.serve_all(serve_pcm(&d.input));
     assert_eq!(run.join().unwrap(), 0, "a cold analyzer exits 0");
     out
@@ -212,100 +231,94 @@ fn error(m: WorkerMsg) -> JobError {
 
 #[test]
 fn sdk_analyzer_round_trip() {
+    let c = contract();
+    let rt = &c["roundTrip"];
+    assert_eq!(
+        (c["fingerprint"].as_str(), c["durationMs"].as_u64()),
+        (Some(FP), Some(500))
+    );
     let d = dirs();
-    let (end, calls, progress) = run_one(&d, "echo");
+    let (end, calls, progress) = run_one(&d, rt["analyzer"].as_str().unwrap());
     let value = match end {
         WorkerMsg::Result { value, .. } => value,
         m => panic!("a result, got {m:?}"),
     };
     let result: AnalyzeResult = serde_json::from_value(value).unwrap();
     result.check().unwrap();
-    let text = json!({ "frames": 8000, "bytes": 32000 }).to_string();
-    let a = &result.artifacts[0];
-    assert_eq!(result.artifacts.len(), 1);
-    assert_eq!(a.kind.as_str(), "transcript", "the run's artifact kind");
+    let want = &rt["artifact"];
+    let text = want["text"].as_str().unwrap();
+    let [a] = result.artifacts.as_slice() else {
+        panic!("one artifact: {result:?}")
+    };
+    assert_eq!(
+        a.kind.as_str(),
+        want["kind"].as_str().unwrap(),
+        "the run's artifact kind"
+    );
     assert_eq!(
         (a.file.as_str(), a.bytes),
-        ("artifact.json", text.len() as u64)
+        (want["file"].as_str().unwrap(), text.len() as u64)
     );
-    let written = std::fs::read(d.output.join("artifact.json")).unwrap();
+    let written = std::fs::read(d.output.join(&a.file)).unwrap();
     assert_eq!(written, text.as_bytes(), "written whole, the declared size");
     assert_eq!(a.content_blake3, blake3::hash(&written).to_hex().as_str());
-    assert_eq!(calls.len(), 1);
-    assert_eq!(
-        calls[0].params,
-        json!({ "fingerprint": FP, "range": { "fromMs": 0, "toMs": 500 }, "rate": 16000, "channels": 1 })
-    );
+    let calls: Vec<_> = calls
+        .iter()
+        .map(|c| json!({ "method": c.method, "params": c.params }))
+        .collect();
+    assert_eq!(Value::Array(calls), rt["calls"]);
+    // Numbers as `f64`, as the wire's `progress` holds them.
     let phases: Vec<_> = progress
         .iter()
         .map(|(_, p)| {
+            assert_eq!(p.job, "j1");
+            let unit = serde_json::to_value(p.unit).unwrap();
+            (p.phase.clone().unwrap(), p.done, p.total, unit)
+        })
+        .collect();
+    let want: Vec<_> = rt["progress"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let phase = p["phase"].as_str().unwrap().to_owned();
             (
-                p.job.as_str(),
-                p.phase.clone().unwrap(),
-                p.done,
-                p.total,
-                p.unit,
+                phase,
+                p["done"].as_f64().unwrap(),
+                p["total"].as_f64(),
+                p["unit"].clone(),
             )
         })
         .collect();
-    assert_eq!(
-        phases,
-        [
-            ("j1", "read".into(), 1.0, Some(2.0), ProgressUnit::Items),
-            ("j1", "other".into(), 2.0, Some(2.0), ProgressUnit::Items)
-        ]
-    );
+    assert_eq!(phases, want);
 }
 
 #[test]
 fn analyzer_errors_keep_one_contract() {
-    // An analyzer the code lacks: the unknown command's and hook's shape.
     let d = dirs();
-    let e = error(run_one(&d, "missing").0);
-    assert_eq!(e.code, "PLUGIN_PROTOCOL");
-    assert_eq!(
-        e.details,
-        json!({ "reason": "unknownAnalyzer", "analyzer": "missing" })
-    );
+    for case in contract()["errors"].as_array().unwrap() {
+        let analyzer = case["analyzer"].as_str().unwrap();
+        let (end, calls, _) = run_patched(&d, analyzer, &case["run"]);
+        let e = error(end);
+        let want = &case["error"];
+        let at = format!("{analyzer} {}", case["run"]);
+        assert_eq!(calls.len() as u64, case["calls"].as_u64().unwrap(), "{at}");
+        assert_eq!(e.code, want["code"], "{at}");
+        assert_eq!(e.details, want["details"], "{at}");
+        if let Some(m) = want["message"].as_str() {
+            assert_eq!(e.message, m, "{at}");
+        }
+    }
+    // The unknown analyzer's answer is the SDK's `unknown_analyzer`, the unknown command's and
+    // hook's shape.
     assert_eq!(
         fin_plugin_sdk::analyzer::unknown_analyzer("missing"),
-        PluginError::new("PLUGIN_PROTOCOL", e.message.clone())
-            .with("reason", "unknownAnalyzer")
-            .with("analyzer", "missing")
-    );
-    // The analyzer's own error: code, message, details and fix as `details.fix`.
-    let e = error(run_one(&d, "fails").0);
-    assert_eq!(
-        (e.code.as_str(), e.message.as_str()),
-        ("ANALYSIS_FAILED", "the model broke")
-    );
-    assert_eq!(e.details, json!({ "stage": "asr", "fix": "try again" }));
-    // A host refusal of `media.pcm` arrives as the host sent it.
-    let e = error(run_one(&d, "pcm").0);
-    assert_eq!(e.code, "ARTIFACT_NOT_FOUND");
-    assert_eq!(e.details, json!({ "fingerprint": "other" }));
-    // A malformed request is refused before anything is sent.
-    let (end, calls, _) = run_one(&d, "bad-pcm");
-    let e = error(end);
-    assert!(calls.is_empty());
-    assert_eq!(e.code, "PLUGIN_PROTOCOL");
-    assert_eq!(
-        e.details,
-        json!({ "reason": "params", "method": "media.pcm" })
-    );
-    // A file over the read's cap.
-    let e = error(run_one(&d, "over-cap").0);
-    assert_eq!(e.code, "PLUGIN_PROTOCOL");
-    assert_eq!(
-        e.details,
-        json!({ "reason": "size", "handle": "in", "path": "pcm-1.f32", "cap": 31_999 })
-    );
-    // An output that is not a plain name.
-    let e = error(run_one(&d, "bad-name").0);
-    assert_eq!(e.code, "PLUGIN_OUTPUT_INVALID");
-    assert_eq!(
-        e.details,
-        json!({ "reason": "name", "file": "../artifact.json" })
+        PluginError::new(
+            "PLUGIN_PROTOCOL",
+            "the plugin does not implement the analyzer \"missing\""
+        )
+        .with("reason", "unknownAnalyzer")
+        .with("analyzer", "missing")
     );
 }
 
@@ -319,10 +332,10 @@ fn an_earlier_output_or_a_link_is_replaced_never_followed() {
     .unwrap();
     let (end, _, _) = run_one(&d, "echo");
     assert!(matches!(end, WorkerMsg::Result { .. }), "{end:?}");
-    let text = json!({ "frames": 8000, "bytes": 32000 }).to_string();
+    let text = contract()["roundTrip"]["artifact"]["text"].clone();
     assert_eq!(
         std::fs::read(d.output.join("artifact.json")).unwrap(),
-        text.as_bytes()
+        text.as_str().unwrap().as_bytes()
     );
     #[cfg(unix)]
     {

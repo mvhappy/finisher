@@ -21,7 +21,7 @@
 // and `tmp` the path's lexical containment is the rule and links are followed. Every open is
 // non-blocking: a directory, FIFO, socket or device is `notRegular` (`PLUGIN_PROTOCOL` under `in`/`out`,
 // else `PLUGIN_COMMAND_FAILED`), never waited on.
-import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import type { FileMode, HandleInfo, PluginFile } from "@finisher/core-types";
 import { codes, PluginError, protocolError, toPluginError } from "./errors.ts";
@@ -202,6 +202,15 @@ export class HandleFile {
     let done = 0;
     try {
       while (done < bytes.length) done += writeSync(fd, bytes, done, bytes.length - done, offset + done);
+    } catch (e) {
+      throw fsError(e, this, "written");
+    }
+  }
+
+  /** Flushes what was written to the disk. */
+  sync(): void {
+    try {
+      fsyncSync(this.#open());
     } catch (e) {
       throw fsError(e, this, "written");
     }

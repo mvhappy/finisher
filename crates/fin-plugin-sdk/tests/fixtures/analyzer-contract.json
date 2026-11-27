@@ -1,0 +1,23 @@
+{
+  "about": "The analyzer contract both SDKs answer (plan 8C Task 26): tests/analyzer.rs and packages/plugin-sdk/test/analyzer.test.ts each run a test plugin with the analyzers named here against a fake host that serves media.pcm for `fingerprint` only (a sine at 16 kHz, mono, f32, written to in/pcm-<n>.f32; any other fingerprint ARTIFACT_NOT_FOUND {fingerprint}), on a run of `durationMs` whose artifact is ar:transcript:0123456789abcdef. `roundTrip` is the echo analyzer's job: its calls, progress and artifact. Each `errors` case is one job: the analyzer, an optional patch of the run's top-level fields, how many calls reach the host, and the job's error (`message` compared when given).",
+  "fingerprint": "fp-echo",
+  "durationMs": 500,
+  "roundTrip": {
+    "analyzer": "echo",
+    "calls": [{ "method": "media.pcm", "params": { "fingerprint": "fp-echo", "range": { "fromMs": 0, "toMs": 500 }, "rate": 16000, "channels": 1 } }],
+    "progress": [
+      { "phase": "read", "done": 1, "total": 2, "unit": "items" },
+      { "phase": "other", "done": 2, "total": 2, "unit": "items" }
+    ],
+    "artifact": { "kind": "transcript", "file": "artifact.json", "text": "{\"bytes\":32000,\"frames\":8000}" }
+  },
+  "errors": [
+    { "analyzer": "missing", "calls": 0, "error": { "code": "PLUGIN_PROTOCOL", "message": "the plugin does not implement the analyzer \"missing\"", "details": { "reason": "unknownAnalyzer", "analyzer": "missing" } } },
+    { "analyzer": "fails", "calls": 0, "error": { "code": "ANALYSIS_FAILED", "message": "the model broke", "details": { "stage": "asr", "fix": "try again" } } },
+    { "analyzer": "pcm", "calls": 1, "error": { "code": "ARTIFACT_NOT_FOUND", "details": { "fingerprint": "other" } } },
+    { "analyzer": "bad-pcm", "calls": 0, "error": { "code": "PLUGIN_PROTOCOL", "details": { "reason": "params", "method": "media.pcm" } } },
+    { "analyzer": "over-cap", "calls": 1, "error": { "code": "PLUGIN_PROTOCOL", "details": { "reason": "size", "handle": "in", "path": "pcm-1.f32", "cap": 31999 } } },
+    { "analyzer": "bad-name", "calls": 0, "error": { "code": "PLUGIN_OUTPUT_INVALID", "details": { "reason": "name", "file": "../artifact.json" } } },
+    { "analyzer": "echo", "run": { "artifact": "not-a-ref" }, "calls": 0, "error": { "code": "PLUGIN_PROTOCOL", "details": { "reason": "params" } } }
+  ]
+}
