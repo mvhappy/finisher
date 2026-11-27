@@ -193,8 +193,8 @@ fn an_old_merge_replays_unchanged() {
 }
 
 /// A merge or pick copy of a merge stored at 12 keeps the source as its original does (the
-/// re-run of a stored older edit accepts `keepSource`), and a fresh merge on the target drops
-/// it.
+/// re-run of a stored older edit accepts `keepSource`), and so does a copy of that copy (judged
+/// by its root); a fresh merge on the target drops it.
 #[test]
 fn a_copy_of_an_old_merge_keeps_its_source() {
     let mut log = log_with_v12_merge();
@@ -204,4 +204,12 @@ fn a_copy_of_an_old_merge_keeps_its_source() {
     let mut log = log_with_v12_merge();
     log.pick("tx-m", "main", "ann", "k1").unwrap().unwrap();
     assert_eq!(block(&log.state("main"), "cap1").source, source(0, 3));
+    // A copy of the copy: main's pick, picked again onto a third branch forked before it.
+    log.fork("third", "main", 0);
+    log.pick("k1", "third", "ann", "k2").unwrap().unwrap();
+    assert_eq!(block(&log.state("third"), "cap1").source, source(0, 3));
+    // A fresh merge, written now, drops the source.
+    let mut log = MemLog::new(with_captions());
+    log.commit("main", "m2", "ann", vec![merge(false)]);
+    assert_eq!(block(&log.state("main"), "cap1").source, None);
 }

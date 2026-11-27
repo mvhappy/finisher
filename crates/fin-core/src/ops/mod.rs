@@ -157,7 +157,8 @@ pub(crate) struct Bindings {
     internal: bool,
     /// Policy checks run (everything but replay).
     policy: bool,
-    /// A client edit stored at an older schema, re-run ([`ApplyMode::ClientSchema8`]).
+    /// A client edit stored at an older schema, re-run ([`ApplyMode::ClientSchema8`], named for
+    /// its first use, the schema-8 files of arch D40; it covers any older schema).
     stored_edit: bool,
     /// Every placeholder the transaction names: a generated one avoids them (`util::keys`).
     pub(crate) reserved: std::collections::BTreeSet<String>,

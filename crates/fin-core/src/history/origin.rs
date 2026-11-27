@@ -96,8 +96,9 @@ pub(super) fn holds(l: &Lineage, branch: &str, seq: u64) -> bool {
 ///   re-running it would undo the target's own edits (`UNDOES_TARGET_RECORDS`);
 /// - `root_kind[j]`: the kind of `j`'s root record when the log holds it (`j`'s own kind
 ///   when it copies nothing): the replay mode of its copy (`rerun::rerun_mode`);
-/// - `root_schema8[j]`: whether that root record was stored at model schema 8 or earlier
-///   ([`crate::Record::upcast_from`]): a copy of it may name a schema-8 file.
+/// - `root_schema8[j]`: whether that root record was stored at an older model schema (read
+///   through an upcast, [`crate::Record::upcast_from`]): a copy of it may name a schema-8 file
+///   and keep a `caption.merge`'s `keepSource` (#728).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Roots {
     pub source: Vec<String>,
