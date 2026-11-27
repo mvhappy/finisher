@@ -30,8 +30,7 @@ pub fn canonical_language(tag: &str) -> Result<String, CoreError> {
     let t = tag.trim();
     let mut out = String::with_capacity(t.len());
     for (i, part) in t.split('-').enumerate() {
-        if part.is_empty() || part.len() > 8 || !part.bytes().all(|b| b.is_ascii_alphanumeric())
-        {
+        if part.is_empty() || part.len() > 8 || !part.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err(bad(tag, "each subtag is 1 to 8 ASCII letters or digits"));
         }
         if i == 0 {

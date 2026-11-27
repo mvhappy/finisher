@@ -95,7 +95,16 @@ fn canonical_language_cases_each_subtag() {
     ] {
         assert_eq!(canonical_language(given).unwrap(), want, "{given}");
     }
-    for bad in ["", "e", "1a", "de_DE", "de-", "de--x", "abcdefghi", "de-toolongsubtag"] {
+    for bad in [
+        "",
+        "e",
+        "1a",
+        "de_DE",
+        "de-",
+        "de--x",
+        "abcdefghi",
+        "de-toolongsubtag",
+    ] {
         let e = canonical_language(bad).unwrap_err();
         assert_eq!(e.code, "INVALID_REQUEST", "{bad:?}");
         assert_eq!(e.details["reason"], "language", "{bad:?}");
