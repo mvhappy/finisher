@@ -7,8 +7,9 @@
 //! at a fresh epoch through a claim; then it is kept when the branch has unexported rows and
 //! released otherwise (a release needs a lease, so "released at open" is the re-take's record
 //! marked released). Each claim is above the caller's floor too (the store's `lease_branches`
-//! row: an epoch this server used before the restart, U2 stage 3 Task 13b). Without the shortcut the attempt is an ordinary one: the record is judged
-//! by its beat like anyone's, and nothing is taken until it is stale.
+//! row: an epoch this server used before the restart, U2 stage 3 Task 13b). Without the
+//! shortcut the attempt is an ordinary one: the record is judged by its beat like anyone's, and
+//! nothing is taken until it is stale.
 
 use std::path::Path;
 
