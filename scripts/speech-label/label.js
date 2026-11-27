@@ -7,8 +7,12 @@
   const NUDGE = 5;
   const GRAB = 6; // px around an edge that picks it up
   const $ = (id) => document.getElementById(id);
+  // The language this page labels: `?lang=` in the link, else the last one chosen here, else the
+  // server's first. Every call names it; the server refuses a clip of another language.
+  let lang = new URLSearchParams(location.search).get("lang") || (() => { try { return localStorage.getItem("speech-label:lang"); } catch { return null; } })() || "";
+  const withLang = (path) => (lang ? `${path}${path.includes("?") ? "&" : "?"}lang=${encodeURIComponent(lang)}` : path);
   const api = async (path, opts = {}) => {
-    const r = await fetch(path, { ...opts, headers: { "x-label-token": TOKEN, ...(opts.headers || {}) } });
+    const r = await fetch(withLang(path), { ...opts, headers: { "x-label-token": TOKEN, ...(opts.headers || {}) } });
     const type = r.headers.get("content-type") || "";
     const body = type.startsWith("application/json") ? await r.json() : await r.arrayBuffer();
     return { ok: r.ok, status: r.status, body };
@@ -30,14 +34,27 @@
 
   const msg = (text, err = false) => { $("msg").textContent = text; $("msg").className = err ? "err" : ""; };
   const durMs = () => (clip ? Math.floor((clip.buffer.length / clip.buffer.sampleRate) * 1000) : 0);
-  const draftKey = () => `speech-label:${list.lang}:${clip.id}`;
+  // A draft is kept per language and clip, never by token or port, so it outlives a restart.
+  const draftKey = (id) => `speech-label:${lang}:${id}`;
   const snapshot = () => { undo.push(JSON.stringify(clip.marks)); if (undo.length > 200) undo.shift(); };
-  const changed = () => { store.set(draftKey(), clip.marks); draw(); words(); };
+  const changed = () => { store.set(draftKey(clip.id), clip.marks); draw(); words(); };
 
   async function loadList(pick) {
-    const r = await api("/api/clips");
+    let r = await api("/api/clips");
+    if (r.status === 404 && lang) { lang = ""; r = await api("/api/clips"); } // a language no longer served
+    if (!r.ok) throw new Error(`could not list the clips (${r.status})`);
     list = r.body;
+    lang = list.lang;
+    try { localStorage.setItem("speech-label:lang", lang); } catch {}
     $("lang").textContent = `Speech labels: ${list.lang}`;
+    const sel = $("langsel");
+    sel.textContent = "";
+    for (const l of list.langs || [list.lang]) {
+      const o = document.createElement("option");
+      o.value = l; o.textContent = l; o.selected = l === lang;
+      sel.appendChild(o);
+    }
+    sel.hidden = (list.langs || []).length < 2;
     const p = list.progress;
     $("progress").textContent = `${p.labelled} of ${p.total} words labelled` + (list.measurable ? "" : " — not measurable (see LABELLING.md)");
     const box = $("clips");
@@ -58,11 +75,14 @@
 
   async function open(id) {
     msg("loading …");
+    const at = lang;
     const [c, a] = await Promise.all([api(`/api/clip/${id}`), api(`/api/audio/${id}`)]);
+    if (lang !== at) return; // the language was switched meanwhile
     if (!c.ok || !a.ok) return msg(`could not load ${id}`, true);
     ctx = ctx || new AudioContext();
     const buffer = await ctx.decodeAudioData(a.body);
-    const draft = store.get(`speech-label:${list.lang}:${id}`);
+    if (lang !== at) return;
+    const draft = store.get(draftKey(id));
     const fromSaved = (c.body.saved || []).map((w) => (w.skip ? { skip: true, reason: w.reason } : { startMs: w.startMs, endMs: w.endMs }));
     const marks = Array.isArray(draft) && draft.length === c.body.words.length ? draft : fromSaved.length ? fromSaved : c.body.words.map(() => ({}));
     clip = { id, words: c.body.words, marks, buffer };
@@ -306,12 +326,12 @@
     const body = { words: clip.marks.map((m, i) => (m.skip ? { text: clip.words[i], skip: true, reason: m.reason } : { text: clip.words[i], startMs: m.startMs, endMs: m.endMs })) };
     const r = await api(`/api/label/${clip.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) return msg(`not saved: ${(r.body.errors || [r.body.error]).join("; ")}`, true);
-    store.drop(draftKey());
+    store.drop(draftKey(clip.id));
     msg(r.body.next.length ? `saved; label ${r.body.next[0]} next (a clip was excluded)` : "saved");
     await loadList(false);
   }
 
-  const on = (id, f) => { $(id).onclick = f; };
+  const on = (id, f) => { $(id).onclick = () => { if (clip) f(); }; };
   on("prev", () => { cur = Math.max(0, cur - 1); focusWord(); });
   on("next", () => { cur = Math.min(clip.words.length - 1, cur + 1); focusWord(); });
   on("playword", playWord); on("playgap", playGap); on("playview", () => play(view.a, view.b)); on("stop", stop);
@@ -321,6 +341,16 @@
   on("clear", () => { snapshot(); clip.marks[cur] = {}; changed(); });
   on("undo", () => { if (undo.length) { clip.marks = JSON.parse(undo.pop()); changed(); } });
   on("save", save);
+  $("langsel").onchange = async (e) => {
+    stop();
+    lang = e.target.value;
+    clip = undefined;
+    $("clipname").textContent = "";
+    $("words").textContent = "";
+    for (const c of [$("wave"), $("spec")]) c.getContext("2d").clearRect(0, 0, c.width, c.height);
+    msg("");
+    await loadList(true).catch((err) => msg(String(err), true));
+  };
   for (const c of [$("wave"), $("spec")]) {
     c.addEventListener("pointerdown", (e) => { c.setPointerCapture(e.pointerId); down(e); });
     c.addEventListener("pointermove", move);

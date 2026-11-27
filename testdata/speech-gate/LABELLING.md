@@ -13,12 +13,22 @@ You need a checkout of this branch and a browser on the same machine as the tool
 
 ```sh
 export FIN_SPEECH_FIXTURES=<a cache directory outside the checkout>   # e.g. ~/models-cache/speech-fixtures
-node scripts/speech-label/serve.mjs --lang en      # then de, es, fr, uk, pt
+node scripts/speech-label/serve.mjs --langs en,de,es,fr     # or one language: --lang en
 ```
 
-The tool checks every clip of the language by SHA-256 and fetches any that is missing. The first run of a language downloads its corpus archive: LibriSpeech is 0.7 GB; MLS is 2.6–31 GB per language. Then the tool prints a link like `http://127.0.0.1:<port>/?token=…`. Open that link exactly: the token changes every run, and nothing answers without it.
+The tool checks every clip of the languages by SHA-256 and fetches any that is missing. The first run of a language downloads its corpus archive: LibriSpeech is 0.7 GB; MLS is 2.6–31 GB per language. Then the tool prints a link like `http://127.0.0.1:<port>/?token=…`. Open that link exactly: nothing answers without the token. With several languages, the page has a language switch at the top left; each language's labels and drafts are kept apart. A language with no clips yet (uk and pt until their draw) cannot be listed; add it to `--langs` once it is drawn, and restart.
 
-If the clips are cached on another machine, run the tool there with a fixed port (`--port 8737`) and forward it: `ssh -L 8737:127.0.0.1:8737 <that machine>`. The tool listens on 127.0.0.1 only.
+Without more flags the token changes every run. **To keep one link across restarts**, give a token file and a fixed port:
+
+```sh
+node scripts/speech-label/serve.mjs --langs en,de,es,fr --port 8737 --token-file <a private directory>/token
+```
+
+The first run creates the token file (readable only by you, in a directory only you can open); every later run reuses it. A token file that others can read is refused. Keep the link private: anyone with it can save labels.
+
+**From another machine.** The tool always listens on 127.0.0.1 only. Either forward the port (`ssh -L 8737:127.0.0.1:8737 <that machine>`) and open the `127.0.0.1` link, or put an HTTPS proxy on the same machine in front of it, reachable only from your own private network (never from the public internet), and tell the tool its address with `--public-origin https://<proxy host>[:<port>]`. The tool then also answers requests for exactly that host and origin, still with the token, and refuses any other host or origin. It prints the proxy's link.
+
+Your unsaved work is kept as a draft in the browser, per language and clip, for the address you opened. A restart of the tool keeps both the saves and the drafts, as long as you open the same address (the same proxy origin, or the same `--port`).
 
 **uk and pt** also need Common Voice 27.0, which needs your account. Do this once per locale:
 
