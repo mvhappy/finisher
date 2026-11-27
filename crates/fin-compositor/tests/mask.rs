@@ -790,6 +790,7 @@ fn memory_cases() -> Vec<(&'static str, FramePlan, Masks, u64)> {
     let res = Resources {
         luts: BTreeMap::new(),
         matte: Some(Ok(big)),
+        ..Resources::default()
     };
     let frame = pair_bytes(out) + px(out) * OUT_TEXEL;
     let layer = masked(image("w"), m.clone());
@@ -800,6 +801,7 @@ fn memory_cases() -> Vec<(&'static str, FramePlan, Masks, u64)> {
         input_level: 0,
         rotation: Rotation::R0,
         part: None,
+        frame: None,
     };
     let (chain, issues) = StageChain::build(&layer, context, &res);
     assert!(issues.is_empty() && chain.stages[0].passes.len() > 4);
@@ -1134,6 +1136,7 @@ fn choke_1000_at_4k_fits_the_frame_cap() {
             luma: vec![255; px(out) as usize],
             range: Range::Full,
         }))),
+        ..Resources::default()
     };
     let l = masked(image("w"), mask_of("m1", 1000.0, 0.0, false));
     let context = StageContext {
@@ -1143,6 +1146,7 @@ fn choke_1000_at_4k_fits_the_frame_cap() {
         input_level: 0,
         rotation: Rotation::R0,
         part: None,
+        frame: None,
     };
     let (chain, issues) = StageChain::build(&l, context, &res);
     assert!(issues.is_empty());

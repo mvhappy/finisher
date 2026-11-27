@@ -238,6 +238,7 @@ fn tx_json(tx_id: &str, status: TxStatus) -> Result<Reply> {
 /// event up to `seq` is then older than this status, and no later one is older (one may
 /// repeat a change already in it, e.g. a commit's events emitted by the next tick).
 fn status(store: &Shared, at: bool) -> Result<Reply> {
+    let _in = store.door.enter();
     let mut guard = lock(&store.state);
     let (value, busy) = match &mut *guard {
         State::Open(s) => {
@@ -321,7 +322,10 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                 .as_deref()
                 .map(parse_generation)
                 .transpose()?;
-            with_store(store, |s| {
+            // A plan has no folder phase: no lease, no fence (`Store::write`).
+            let branch = tx.tx.branch.clone();
+            let targets: &[&str] = if plan { &[] } else { &[branch.as_str()] };
+            crate::engine::with_writer(store, targets, |s| {
                 // Logged as `log.commit` from the typed result (`commit_log`).
                 let json = crate::commit_log::commit(
                     s,

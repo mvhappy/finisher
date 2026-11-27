@@ -192,6 +192,14 @@ impl Compositor {
                 Bound::Lut3d(l) => self.inputs.lut(device, queue, &mut self.pool, l)?,
                 Bound::Matte(m) => self.inputs.matte(device, queue, &mut self.pool, m)?,
                 Bound::Picture(t) => (*t).clone(),
+                Bound::Track(k) => f
+                    .mattes
+                    .iter()
+                    .find(|(key, _)| key == *k)
+                    .map(|(_, t)| t.clone())
+                    .ok_or_else(|| {
+                        CoreError::new("INTERNAL", "a track matte read before it was made")
+                    })?,
             });
         }
         let views: Vec<_> = textures.iter().map(view).collect();

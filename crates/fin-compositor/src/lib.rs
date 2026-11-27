@@ -36,6 +36,7 @@ pub mod letterbox;
 #[allow(unsafe_code)]
 mod luid;
 pub mod lut_cube;
+pub mod matte_track;
 pub mod memory;
 #[cfg(not(target_os = "wasi"))]
 mod mipgen;
@@ -85,6 +86,7 @@ pub use pool::PoolStats;
 pub use accum::Start;
 pub use coverage::coverage;
 pub use geometry::{RectF64, base_box, crop_quad, invert, layer_matrix, transform_point};
+pub use matte_track::MatteKey;
 pub use mips::mip_level;
 pub use nv12::Nv12Frame;
 pub use output::{RenderOutput, Skipped};

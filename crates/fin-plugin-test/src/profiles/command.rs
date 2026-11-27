@@ -31,7 +31,7 @@ use crate::fake_host::{Ended, FakeHost, Job, JobBody};
 use crate::fake_https::FakeApi;
 use crate::fixtures::{Snapshot, outside_args, sample_args};
 use crate::plugin::{Plugin, absolute};
-use crate::process::{PluginProcess, RunDirs};
+use crate::process::{JobDirs, PluginProcess, RunDirs};
 use crate::report::{CommandReport, Finding, Report};
 use crate::{HarnessError, scan};
 
@@ -53,7 +53,7 @@ struct Cmd {
 /// The run's processes and what they leave behind (shared with the `hook` profile).
 pub(super) struct Runner<'a> {
     pub(super) host: FakeHost<'a>,
-    judge: Judge<'a>,
+    pub(super) judge: Judge<'a>,
     pub(super) findings: Vec<Finding>,
     stderr: Vec<String>,
     pub(super) warm: Option<PluginProcess>,
@@ -64,6 +64,18 @@ pub(super) struct Runner<'a> {
 }
 
 impl Runner<'_> {
+    /// A cold job's fresh `in/` and `out/` under the run's directory, named `name`.
+    pub(super) fn job_dirs(&self, name: &str) -> Result<JobDirs, HarnessError> {
+        let base = self._root.path().join("jobs").join(name);
+        let (input, output) = (base.join("in"), base.join("out"));
+        std::fs::create_dir_all(&input).map_err(|e| io("create", e))?;
+        std::fs::create_dir_all(&output).map_err(|e| io("create", e))?;
+        Ok(JobDirs {
+            input: absolute(&input)?,
+            output: absolute(&output)?,
+        })
+    }
+
     /// Keeps a process's stderr and kills it.
     pub(super) fn retire(&mut self, mut p: PluginProcess) {
         p.kill();
@@ -252,7 +264,11 @@ impl<'a> Runner<'a> {
             }
             None => None,
         };
-        let dirs = RunDirs { tmp, data };
+        let dirs = RunDirs {
+            tmp,
+            data,
+            job: None,
+        };
         let secret = canary();
         let hosts: Vec<String> = m
             .permissions
@@ -394,6 +410,7 @@ pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError>
         fixture: json!({ "source": snapshot.source, "rev": snapshot.rev }),
         commands: cmds.into_iter().map(|c| c.report).collect(),
         hooks: Vec::new(),
+        analyzers: Vec::new(),
         calls: std::mem::take(&mut runner.host.records),
         findings,
     })

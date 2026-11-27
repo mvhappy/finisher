@@ -18,6 +18,7 @@ mod common_parts;
 mod fonts;
 mod item;
 mod kind_name;
+mod mask;
 mod timeline;
 mod transition_kind;
 
@@ -41,6 +42,10 @@ pub use kind_name::{
     KindName, KindNameParts, MAX_KIND_NAME_BYTES, kind_name_ok, kind_name_pattern,
     kind_name_strict, parse_kind_name,
 };
+pub use mask::{
+    MASK_ENTRY_PARAMS, MASK_SHAPE_PARAMS, MASK_SOURCE_KINDS, MaskEntry, MaskMode, MaskSource,
+    MaskSpec, MatteChannel, ShapeKind, ShapeMask, mask_path, mask_prefix,
+};
 pub use timeline::{
     Bin, Curve, Marker, Resolution, Timeline, Track, TrackKind, Transition, TransitionKind,
 };
@@ -61,7 +66,11 @@ pub use transition_kind::{
 /// `origin`, `style.add`'s `safeArea` and `origin`, and the `style.setSafeArea` op (arch D48,
 /// #316; an additive step, arch D39). 11: the `track.closeRange` op and its internal inverse
 /// `track.openRange` (#724; a breaking step, arch D39: the op moves and trims items older
-/// readers know).
+/// readers know). 12: an item's mask list `masks` (matte, shape and track-matte sources) and
+/// the ops `mask.add`, `mask.update`, `mask.move` and `mask.drop` (arch D47, #314; an additive
+/// step: the ops write only the list and its keyframes). 13: a merged caption has no source,
+/// and `caption.merge`'s internal `keepSource` for merges stored before (#728; a breaking step:
+/// an existing op changes meaning).
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION;
 /// Version of the serialized model and op format: under the test-only skew features (#317),
@@ -71,7 +80,7 @@ pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION + 1;
 
 /// The schema of the real model steps: [`SCHEMA_VERSION`] in every build but the test-only
 /// skew ones (#317), whose synthetic step goes from here. A real bump changes this one.
-pub const REAL_SCHEMA_VERSION: u32 = 11;
+pub const REAL_SCHEMA_VERSION: u32 = 13;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the
 /// last breaking step of the upgrade tables.
@@ -137,6 +146,7 @@ impl Project {
                 for item in &track.items {
                     out.push(item.id.as_str());
                     out.extend(item.common.effects.iter().map(|e| e.id.as_str()));
+                    out.extend(item.common.masks.iter().map(|m| m.id.as_str()));
                     out.extend(item.common.link.as_deref());
                     out.extend(
                         item.common

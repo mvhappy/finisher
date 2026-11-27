@@ -20,6 +20,7 @@ mod limits;
 pub(crate) mod lists;
 mod lock;
 mod lookup;
+pub(crate) mod masks;
 pub(crate) mod media_format;
 mod nesting;
 pub(crate) mod param_check;

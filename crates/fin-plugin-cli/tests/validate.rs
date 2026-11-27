@@ -287,16 +287,17 @@ fn validate_names_the_feature_to_require() {
 
 #[test]
 fn validate_refuses_an_unserved_method() {
-    // A typed but unserved host method (8C's `job.submit`, until 8C Task 16) is not in the
-    // host's features, so requiring it is `PLUGIN_HOST_API {missing}` offline too.
+    // A typed but unserved host method (`media.frames`, 8D's; `job.submit` is served since 8C
+    // Task 16) is not in the host's features, so requiring it is `PLUGIN_HOST_API {missing}`
+    // offline too.
     let tmp = tempfile::tempdir().unwrap();
     let dir = scaffold(tmp.path(), "pack");
     let mut m = manifest(&dir);
-    m["requires"] = json!(["kind:captionStyles", "call:job.submit"]);
+    m["requires"] = json!(["kind:captionStyles", "call:media.frames"]);
     write_json(&dir, "finisher-plugin.json", &m);
     let (code, doc) = validate(&dir);
     assert_ne!(code, 0, "{doc}");
     let p = &doc["details"]["problems"][0];
     assert_eq!(p["code"], "PLUGIN_HOST_API", "{doc}");
-    assert_eq!(p["details"]["missing"], json!(["call:job.submit"]));
+    assert_eq!(p["details"]["missing"], json!(["call:media.frames"]));
 }

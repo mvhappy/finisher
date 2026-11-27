@@ -9,6 +9,7 @@ use fin_media::Size;
 
 use super::layer::{self, Source};
 use super::mipchain::Image;
+use super::stages::Composites;
 use crate::group::Group;
 use crate::stages::StageChain;
 use crate::transition::Onto;
@@ -46,6 +47,36 @@ pub(crate) fn push(cur: &mut Level, parents: &mut Vec<Level>, g: &Group) {
     parents.push(std::mem::replace(cur, level));
 }
 
+/// Opens a track matte's composite (arch D47): a transparent accumulation of the current one's
+/// size and frame is current, `cur` kept on `parents`.
+pub(crate) fn push_matte(cur: &mut Level, parents: &mut Vec<Level>) {
+    let level = Level {
+        acc: vec![[0.0; 4]; cur.acc.len()],
+        upper: None,
+        frame: cur.frame,
+        out: cur.out,
+    };
+    parents.push(std::mem::replace(cur, level));
+}
+
+/// Closes the current track matte's composite: kept in `mattes` under `key`, the parent
+/// current again.
+pub(crate) fn pop_matte(
+    cur: &mut Level,
+    parents: &mut Vec<Level>,
+    key: &crate::MatteKey,
+    mattes: &mut Composites,
+) {
+    let parent = parents.pop().expect("a composite closes after it opens");
+    let done = std::mem::replace(cur, parent);
+    let image = Image {
+        width: done.out.width as usize,
+        height: done.out.height as usize,
+        px: done.acc,
+    };
+    mattes.insert(key.clone(), image);
+}
+
 /// Closes the current group, drawn as layer `l` with `chain` onto its parent's accumulations
 /// `onto` names (`None`: dropped undrawn, its draw refused); the parent is current again.
 pub(crate) fn pop(
@@ -55,6 +86,7 @@ pub(crate) fn pop(
     g: &Group,
     chain: &StageChain,
     onto: Option<Onto>,
+    mattes: &Composites,
 ) {
     let parent = parents.pop().expect("a group closes after it opens");
     let done = std::mem::replace(cur, parent);
@@ -72,6 +104,7 @@ pub(crate) fn pop(
     };
     let (out, frame) = (cur.out, cur.frame);
     for acc in cur.targets(onto) {
-        layer::draw(acc, out, frame, l, &Source::Group(&image, g.display), chain);
+        let src = Source::Group(&image, g.display);
+        layer::draw(acc, out, frame, l, &src, chain, mattes);
     }
 }

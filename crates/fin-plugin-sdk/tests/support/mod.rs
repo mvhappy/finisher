@@ -7,12 +7,14 @@
 use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use fin_jobs::codec::{self, Decoded, Line, MAX_LINE};
-use fin_jobs::{Dirs, HostMsg, JobError, Limits, Start, StartJob, WorkerMsg};
+use fin_jobs::{
+    Dirs, HostMsg, JobError, Limits, PluginStart, Progress, Start, StartJob, WorkerMsg,
+};
 use fin_plugin_api::protocol::PluginContext;
 use serde_json::{Value, json};
 
@@ -112,13 +114,31 @@ impl FakeHost {
         }
     }
 
+    /// Sends the plugin-facing `start` (a cold kind's files by handle).
+    pub fn send_start(&mut self, start: &PluginStart) {
+        self.seq += 1;
+        let line = fin_jobs::plugin_wire::encode_start(self.seq, start).unwrap();
+        self.write(&line);
+    }
+
     /// Answers every `call` with `answer` until the job's `result` or `error`, which it
-    /// returns with the calls made.
+    /// returns with the calls made. A `progress` message is a test failure.
     pub fn serve(
         &mut self,
-        mut answer: impl FnMut(&Call) -> Result<Value, JobError>,
+        answer: impl FnMut(&Call) -> Result<Value, JobError>,
     ) -> (WorkerMsg, Vec<Call>) {
+        let (end, calls, progress) = self.serve_all(answer);
+        assert!(progress.is_empty(), "unexpected progress {progress:?}");
+        (end, calls)
+    }
+
+    /// [`FakeHost::serve`], also returning every `progress` message with when it arrived.
+    pub fn serve_all(
+        &mut self,
+        mut answer: impl FnMut(&Call) -> Result<Value, JobError>,
+    ) -> (WorkerMsg, Vec<Call>, Vec<(Instant, Progress)>) {
         let mut calls = Vec::new();
+        let mut progress = Vec::new();
         loop {
             match self.recv() {
                 WorkerMsg::Call { id, method, params } => {
@@ -130,8 +150,24 @@ impl FakeHost {
                     calls.push(call);
                     self.send(&HostMsg::Reply { id, value, error });
                 }
-                m @ (WorkerMsg::Result { .. } | WorkerMsg::Error { .. }) => return (m, calls),
+                WorkerMsg::Progress(p) => progress.push((Instant::now(), p)),
+                m @ (WorkerMsg::Result { .. } | WorkerMsg::Error { .. }) => {
+                    return (m, calls, progress);
+                }
                 m => panic!("unexpected {m:?}"),
+            }
+        }
+    }
+
+    /// The next message other than `alive`, or `None` after `wait`.
+    pub fn recv_within(&mut self, wait: Duration) -> Option<WorkerMsg> {
+        let until = Instant::now() + wait;
+        loop {
+            let left = until.checked_duration_since(Instant::now())?;
+            match self.from.recv_timeout(left) {
+                Ok(WorkerMsg::Alive {}) => continue,
+                Ok(m) => return Some(m),
+                Err(_) => return None,
             }
         }
     }
@@ -232,4 +268,78 @@ pub fn fetch_head(status: u16, length: usize) -> Value {
 
 pub fn unanswered(call: &Call) -> Result<Value, JobError> {
     panic!("no call expected, got {call:?}")
+}
+
+/// A `plugin.analyze` v1 run of `analyzer` over `duration_ms` of the input `fingerprint` (an
+/// `AnalyzeRun` as the host builds it; no models).
+pub fn analyze_run(analyzer: &str, fingerprint: &str, duration_ms: u64) -> Value {
+    json!({
+        "analyzer": analyzer,
+        "artifact": "ar:transcript:0123456789abcdef",
+        "recipe": {
+            "spec": { "analyzer": analyzer, "analyzerVersion": "0.1.0", "models": [], "params": {} },
+            "input": {
+                "fingerprint": fingerprint,
+                "stream": 0,
+                "feed": { "recipe": "pcm16m", "recipeVersion": 1, "renderVersion": 3, "audioVersion": 2, "decoderClass": "fin-codecs" }
+            },
+            "runtime": { "ort": "1.31.0", "provider": "cpu" }
+        },
+        "input": { "fingerprint": fingerprint, "durationMs": duration_ms },
+        "params": {},
+        "models": []
+    })
+}
+
+/// The plugin-facing `start` of a cold `plugin.analyze` v1 job running `run`: `in/` read and
+/// `out/` write (as `cold.ts` grants them), the context's handles `in`, `out`, `tmp` and
+/// `extra_handles` (an object of handle → info), `extra_context` merged into the context.
+pub fn analyze_start(
+    id: &str,
+    run: Value,
+    extra_handles: Value,
+    extra_context: Value,
+) -> PluginStart {
+    let mut handles = json!({
+        "in": { "kind": "dir", "access": "read" },
+        "out": { "kind": "dir", "access": "readWrite" },
+        "tmp": { "kind": "dir", "access": "readWrite" },
+    });
+    if let (Value::Object(h), Value::Object(x)) = (&mut handles, extra_handles) {
+        h.extend(x);
+    }
+    let mut ctx = json!({
+        "hostApi": "1.6.0",
+        "plugin": { "id": "@example/rust-tools", "version": "0.1.0" },
+        "grants": [{ "perm": "media:read" }],
+        "handles": handles,
+        "locale": "en",
+        "limits": { "timeoutS": 600, "messageBytes": 1_048_576, "pageBytes": 768_000 },
+        "features": ["call:media.pcm", "kind:analyzers"]
+    });
+    if let (Value::Object(c), Value::Object(x)) = (&mut ctx, extra_context) {
+        c.extend(x);
+    }
+    serde_json::from_value(json!({
+        "job": {
+            "id": id, "kind": "plugin.analyze", "kindVersion": 1, "params": run,
+            "attempt": 1, "extra": ctx
+        },
+        "limits": serde_json::to_value(Limits::default()).unwrap(),
+        "files": [
+            { "name": "in/", "handle": "in", "path": "", "mode": "read" },
+            { "name": "out/", "handle": "out", "path": "", "mode": "write" }
+        ]
+    }))
+    .unwrap()
+}
+
+/// `n` frames of a 440 Hz sine at 16 kHz from frame `start`, as `f32` little-endian.
+pub fn sine(start: u64, n: u64) -> Vec<u8> {
+    (start..start + n)
+        .flat_map(|i| {
+            let t = i as f64 / 16_000.0;
+            ((0.5 * (t * 440.0 * std::f64::consts::TAU).sin()) as f32).to_le_bytes()
+        })
+        .collect()
 }

@@ -61,6 +61,8 @@ pub(crate) struct Inner {
     pub(crate) project: String,
     /// The read-only reason last seen (its code), for `storage.state` on a change.
     pub(crate) read_only: Mutex<Option<&'static str>>,
+    /// The state mutex is entered through it, in arrival order (`crate::door`).
+    pub(crate) door: crate::door::Door,
     #[cfg(feature = "test-hooks")]
     pub(crate) hooks: crate::test_hooks::Hooks,
 }
@@ -91,11 +93,40 @@ pub(crate) fn observe_read_only(shared: &Shared, now: Option<&'static str>) {
 /// `takeover`, `verify`, `rebuild`, `compact`, `recover` and the like make a call busy.
 pub(crate) fn with_store<T>(shared: &Shared, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     shared.auto.touch();
+    // In arrival order (`crate::door`).
+    let _in = shared.door.enter();
     let mut guard = lock(&shared.state);
     match &mut *guard {
         State::Open(store) => f(store),
         other => Err(reject(other.unavailable())),
     }
+}
+
+/// A short call that writes (U2 stage 3 Task 10, (a′); spec 4 §4.9.7 check 1): its folder
+/// phase first (lease acquisition, D2's pass, the fence of each branch of `targets`), through
+/// the store's handle and without holding the state mutex between its steps
+/// (`Store::write_phase`), then `f` under the mutex for its one transaction
+/// (`Store::write_in_phase`); each step enters through the engine's door, in arrival order
+/// (`crate::door`). So a write waits for other writes only while they are in their
+/// transactions, never for their folder I/O, and reads never wait for folder I/O. No targets (a
+/// branch create, a plan): `f` alone, as [`with_store`].
+pub(crate) fn with_writer<T>(
+    shared: &Shared,
+    targets: &[&str],
+    f: impl FnOnce(&mut Store) -> Result<T>,
+) -> Result<T> {
+    if targets.is_empty() {
+        return with_store(shared, f);
+    }
+    shared.auto.touch();
+    let mut access = crate::maintenance::Access::new(shared);
+    let phase = Store::write_phase(&mut access, targets).map_err(reject)?;
+    with_store(shared, |s| match phase {
+        Some(p) => s.write_in_phase(p, f),
+        // The store went between the phase's steps: `with_store` answered why, or it is
+        // back (a long call ended) and the write runs its own checks.
+        None => f(s),
+    })
 }
 
 pub(crate) fn closed(reason: &str) -> CoreError {
@@ -151,6 +182,7 @@ impl Engine {
             diag,
             project: project_id.clone(),
             read_only: Mutex::new(read_only),
+            door: Default::default(),
             #[cfg(feature = "test-hooks")]
             hooks: Default::default(),
         });

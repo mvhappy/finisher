@@ -12,6 +12,9 @@ pub enum TickPoint {
     ImportRead,
     /// In an export step, with the segment encoded, before the fence right before its write.
     ExportWrite,
+    /// In an export round, before its fence pass (after the poll's import pass checked the
+    /// leases).
+    ExportFence,
     /// In compaction, with `compaction/` listed and its new manifests read, before they are
     /// noted (a run, and the light tick's due check).
     CompactList,

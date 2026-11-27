@@ -1,7 +1,10 @@
 //! The `command` profile on real processes: both example plugins pass it; a deliberately
 //! broken one (`tests/fixtures/broken`: an undeclared permission, a slow command, a crash, a
 //! leaky log) fails with the expected findings. The `hook` profile runs each declared hook
-//! handler of `tests/fixtures/hooked`, which the `command` profile ignores.
+//! handler of `tests/fixtures/hooked`, which the `command` profile ignores. The `analyzer`
+//! profile passes the Rust example's `echo` analyzer and the TypeScript SDK's
+//! (`tests/fixtures/ts-echo`) and fails `tests/fixtures/unwritten`, whose
+//! result declares an output it never wrote.
 //!
 //! The Node plugins run on `node` from `PATH` (or `FIN_PLUGIN_TEST_NODE`); the Rust example's
 //! binary is the workspace's build of `example-rust-tools` (built here when this test runs
@@ -35,6 +38,21 @@ fn ts_tools() -> PathBuf {
             .status()
             .unwrap();
         assert!(status.success(), "build the ts-tools bundle");
+    });
+    dir
+}
+
+/// The TypeScript SDK's echo analyzer (`tests/fixtures/ts-echo`) with its bundle built.
+fn ts_echo() -> PathBuf {
+    static BUILT: std::sync::Once = std::sync::Once::new();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ts-echo");
+    BUILT.call_once(|| {
+        let node = node().unwrap_or_else(|| PathBuf::from("node"));
+        let status = Command::new(node)
+            .arg(dir.join("build.mjs"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "build the ts-echo bundle");
     });
     dir
 }
@@ -259,7 +277,11 @@ fn broken_plugin_fails_with_its_findings() {
     assert_eq!(
         odd,
         [
-            ("protocol", "INVALID_REQUEST", Some(json!("call:media.pcm"))),
+            (
+                "protocol",
+                "INVALID_REQUEST",
+                Some(json!("call:analysis.get"))
+            ),
             ("protocol", "INVALID_REQUEST", Some(json!("unknownMethod"))),
             ("protocol", "PLUGIN_PROTOCOL", None),
         ],
@@ -319,11 +341,12 @@ fn fixture_file_and_refusals() {
     assert!(e.fix.is_some());
 
     // Later batches' profiles.
-    let e = Profile::parse("analyzer").unwrap_err();
+    let e = Profile::parse("provider").unwrap_err();
     assert_eq!(
         (e.code.as_str(), &e.details["availableFrom"]),
-        ("USAGE", &json!("8C"))
+        ("USAGE", &json!("8G"))
     );
+    assert_eq!(Profile::parse("analyzer"), Ok(Profile::Analyzer));
     assert_eq!(Profile::parse("command"), Ok(Profile::Command));
     assert_eq!(Profile::parse("hook"), Ok(Profile::Hook));
     assert!(PAGE_TITLE.contains("Finisher"));
@@ -495,7 +518,8 @@ fn hook_profile_runs_each_declared_handler() {
 
 #[test]
 fn the_fake_host_announces_what_it_serves() {
-    // Arch D39 (#300): the host table less the 8C methods this harness does not serve yet, as
+    // Arch D39 (#300): the host table less the 8C methods this harness does not serve (it serves
+    // `media.pcm` since the analyzer profile, 8C Task 26), as
     // the real host's `contextOf` does.
     let f: Vec<String> = fin_plugin_test::calls::announced_features()
         .iter()
@@ -509,11 +533,124 @@ fn the_fake_host_announces_what_it_serves() {
         "kind:hooks",
         "call:log",
         "call:project.snapshot",
+        "call:media.pcm",
         "model:asset.update",
     ] {
         assert!(f.iter().any(|x| x == id), "{id}: {f:?}");
     }
-    for id in ["call:media.pcm", "call:job.submit", "call:media.frames"] {
+    for id in ["call:analysis.get", "call:job.submit", "call:media.frames"] {
         assert!(!f.iter().any(|x| x == id), "{id}: {f:?}");
     }
+}
+
+fn analyzer_profile(dir: PathBuf, exec: Option<PathBuf>) -> Report {
+    let opts = Options {
+        profile: Profile::Analyzer,
+        exec,
+        node: node(),
+        ..Options::new(dir)
+    };
+    fin_plugin_test::run(&opts).unwrap_or_else(|e| panic!("{e}: {}", json!(e.details)))
+}
+
+#[test]
+fn analyzer_profile_passes_echo_analyzer() {
+    let r = analyzer_profile(examples("rust-tools"), Some(rust_tools()));
+    assert!(
+        r.ok,
+        "{}",
+        serde_json::to_string_pretty(&r.findings).unwrap()
+    );
+    assert_eq!(r.profile, "analyzer");
+    assert!(
+        r.commands.is_empty(),
+        "the analyzer profile runs no command"
+    );
+    let [a] = r.analyzers.as_slice() else {
+        panic!("one analyzer: {:?}", r.analyzers)
+    };
+    assert_eq!((a.id.as_str(), a.artifact.as_str()), ("echo", "transcript"));
+    assert_eq!(a.cold.as_ref().unwrap().outcome, "artifact");
+    assert_eq!(a.progress, 2);
+    assert!(a.longest_gap_ms.unwrap() <= 10_000);
+    // Cancelled at its `media.pcm` call, which is still answered: the job ends cancelled.
+    let cancel = a.cancel.as_ref().unwrap();
+    assert_eq!(cancel.code.as_deref(), Some("JOB_CANCELLED"), "{cancel:?}");
+    assert!(cancel.after_cancel_ms.unwrap() < 2_000);
+    let pcm: Vec<_> = r.calls.iter().filter(|c| c.method == "media.pcm").collect();
+    assert_eq!(pcm.len(), 2, "{:?}", r.calls);
+    assert!(pcm.iter().all(|c| c.code.is_none()), "{pcm:?}");
+}
+
+#[test]
+fn analyzer_profile_passes_ts_echo_analyzer() {
+    // The TypeScript SDK's `defineAnalyzer`, held to the same profile as the Rust example.
+    let r = analyzer_profile(ts_echo(), None);
+    assert!(
+        r.ok,
+        "{}",
+        serde_json::to_string_pretty(&r.findings).unwrap()
+    );
+    assert_eq!(r.runtime, "node");
+    let [a] = r.analyzers.as_slice() else {
+        panic!("one analyzer: {:?}", r.analyzers)
+    };
+    assert_eq!((a.id.as_str(), a.artifact.as_str()), ("echo", "transcript"));
+    assert_eq!(a.cold.as_ref().unwrap().outcome, "artifact");
+    assert_eq!(a.progress, 2);
+    assert!(a.longest_gap_ms.unwrap() <= 10_000);
+    let cancel = a.cancel.as_ref().unwrap();
+    assert_eq!(cancel.code.as_deref(), Some("JOB_CANCELLED"), "{cancel:?}");
+    assert!(cancel.after_cancel_ms.unwrap() < 2_000);
+    let pcm: Vec<_> = r.calls.iter().filter(|c| c.method == "media.pcm").collect();
+    assert_eq!(pcm.len(), 2, "{:?}", r.calls);
+    assert!(pcm.iter().all(|c| c.code.is_none()), "{pcm:?}");
+}
+
+#[test]
+fn analyzer_profile_fails_undeclared_output() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unwritten");
+    let r = analyzer_profile(dir, None);
+    assert!(!r.ok);
+    let codes: Vec<_> = r
+        .findings
+        .iter()
+        .map(|f| (f.check, f.code.as_str(), f.phase))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            ("output", "PLUGIN_OUTPUT_INVALID", Some("cold")),
+            ("args", "ANALYZER_NOT_RUN", None)
+        ],
+        "{}",
+        serde_json::to_string_pretty(&r.findings).unwrap()
+    );
+    let f = &r.findings[0];
+    assert_eq!(f.command.as_deref(), Some("unwritten"));
+    assert_eq!(
+        f.details,
+        json!({ "reason": "missing", "file": "artifact.json" })
+    );
+    let a = &r.analyzers[0];
+    assert_eq!(a.cold.as_ref().unwrap().outcome, "invalid");
+    assert_eq!(a.progress, 1);
+    // The analyzer that reads artifacts is not run, and says why.
+    let skipped = &r.analyzers[1];
+    assert_eq!(skipped.id, "rereads");
+    assert!(skipped.cold.is_none() && skipped.skipped.is_some());
+    assert_eq!(r.findings[1].command.as_deref(), Some("rereads"));
+}
+
+#[test]
+fn analyzer_profile_refuses_a_plugin_without_analyzers() {
+    // Nothing to test is not a pass.
+    let opts = Options {
+        profile: Profile::Analyzer,
+        node: node(),
+        ..Options::new(ts_tools())
+    };
+    let e = fin_plugin_test::run(&opts).unwrap_err();
+    assert_eq!(e.code, "USAGE");
+    assert_eq!(e.details["profile"], "analyzer");
 }

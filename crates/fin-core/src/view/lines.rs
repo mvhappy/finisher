@@ -233,6 +233,18 @@ fn common(item: &Item, keys: bool, out: &mut Vec<String>) {
     if let Some(m) = &c.mask {
         out.push(format!("mask {}", m.matte));
     }
+    if !c.masks.is_empty() {
+        // The mask list (arch D47): each entry's id and source kind, `-` when disabled.
+        let list: Vec<String> = c
+            .masks
+            .iter()
+            .map(|m| {
+                let off = if m.enabled { "" } else { "-" };
+                format!("{off}{}:{}", m.id, m.source.kind())
+            })
+            .collect();
+        out.push(format!("masks {}", list.join(",")));
+    }
     if let Some(a) = &c.audio {
         if a.gain != 0.0 {
             out.push(format!("gain {}dB", num(a.gain)));

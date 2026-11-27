@@ -127,7 +127,7 @@ function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: F
       },
       wait: (ids: ReadonlyArray<string>) => {
         const views = ids.map((id) => opts.wait?.(id) ?? {});
-        if (views.includes("timeout")) return Effect.fail(finError("WAIT_TIMEOUT", "still running", { ids }));
+        if (views.includes("timeout")) return Effect.fail(finError("WAIT_TIMEOUT", "still running", { jobs: [...ids] }));
         return Effect.succeed(ids.map((id, i) => ({ id, kind: MEDIA_FRAMES, state: "succeeded", ...(views[i] as Partial<JobView>) })) as never);
       },
       get: () => Effect.die("unused"),

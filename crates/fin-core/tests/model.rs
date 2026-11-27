@@ -56,7 +56,7 @@ fn new_project_has_default_timeline_and_tracks() {
     assert!(tl.markers.is_empty());
     assert_eq!(p.rate, rate());
     assert_eq!(p.schema_version, SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(SCHEMA_VERSION, 13);
     assert!(p.bins.is_empty() && p.assets.is_empty() && p.styles.is_empty());
     assert!(p.fonts.is_empty());
 }
@@ -68,7 +68,7 @@ fn new_project_has_default_timeline_and_tracks() {
 fn defaults_are_omitted() {
     let p = new_project("p1".into(), "Demo".into(), rate()).unwrap();
     let golden = concat!(
-        r#"{"id":"p1","name":"Demo","schemaVersion":11,"rate":"30000/1001","timelines":["#,
+        r#"{"id":"p1","name":"Demo","schemaVersion":13,"rate":"30000/1001","timelines":["#,
         r#"{"id":"tl1","name":"Timeline 1","rate":"30000/1001","#,
         r#""resolution":{"width":1080,"height":1920},"tracks":["#,
         r#"{"id":"t1","kind":"video","name":"V1","items":[]},"#,
@@ -97,7 +97,7 @@ fn project_json_round_trips_byte_identically() {
     let back: Project = serde_json::from_str(&json).unwrap();
     assert_eq!(back, p);
     assert_eq!(serde_json::to_string(&back).unwrap(), json);
-    assert!(json.contains("\"schemaVersion\":11") && json.contains("\"sourceIn\":\"1/2\""));
+    assert!(json.contains("\"schemaVersion\":13") && json.contains("\"sourceIn\":\"1/2\""));
 }
 
 /// Common fields away from every default, so each one is written.
@@ -131,6 +131,7 @@ fn busy_common() -> Common {
             choke: 0.0,
             invert: true,
         }),
+        masks: Vec::new(),
         audio: Some(AudioParams {
             gain: -6.0,
             pan: 0.25,
@@ -434,6 +435,12 @@ fn ids_after_counts_every_kind() {
     }
     items[0].common.effects[0].id = "fx11".into();
     items[0].common.link = Some("lk12".into());
+    items[0].common.masks = vec![
+        serde_json::from_value(
+            serde_json::json!({ "id": "mk16", "source": { "kind": "matte", "matte": "a1" } }),
+        )
+        .unwrap(),
+    ];
     tl2.tracks[0].items = items;
     tl2.tracks[0].transitions.push(Transition {
         id: "tr13".into(),
@@ -459,7 +466,7 @@ fn ids_after_counts_every_kind() {
         next,
         [
             "a1", "t10", "c4", "tl5", "br1", "cap7", "g3", "img9", "adj5", "nst8", "m6", "tr14",
-            "b15", "fx12", "lk13", "st16", "kf4", "gen10"
+            "b15", "fx12", "lk13", "st16", "kf4", "gen10", "mk17"
         ]
     );
 }
@@ -472,7 +479,7 @@ fn new_id_prefixes_are_unambiguous() {
         prefixes,
         [
             "a", "t", "c", "tl", "br", "cap", "g", "img", "adj", "nst", "m", "tr", "b", "fx", "lk",
-            "st", "kf", "gen"
+            "st", "kf", "gen", "mk"
         ]
     );
     for (i, a) in prefixes.iter().enumerate() {

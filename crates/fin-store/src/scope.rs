@@ -41,10 +41,12 @@ use crate::{ReadOnlyReason, StoreError};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchReadOnly {
     /// `CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the
-    /// branch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`).
+    /// branch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`, and `CATCHING_UP`
+    /// while it rests on a differing seed).
     pub reason: ReadOnlyReason,
     /// The branch whose fork or conflict copy caused it: this one or an ancestor (the branch
-    /// itself for `REMOTE_OWNER` and a lease reason).
+    /// itself for `REMOTE_OWNER` and a lease reason; for a differing seed, the branch whose
+    /// seed differs: this one or an ancestor).
     pub scope: String,
 }
 

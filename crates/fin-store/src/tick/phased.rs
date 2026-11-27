@@ -349,7 +349,10 @@ impl Store {
         // Acquiring stays under the lock: a takeover (a long call) must not race it. Each
         // attempt reads the folder, so a refused branch is tried again only after a beat.
         let acquired = self.acquire_unexported();
-        acquired && self.ctl.gate_needs_no_wait()
+        let now = self.ctl.now();
+        acquired
+            .iter()
+            .any(|b| self.ctl.gate_of(b).is_some_and(|p| p.waited(now)))
     }
 
     /// Step 5 of a poll: the daily backup, or noting it due.

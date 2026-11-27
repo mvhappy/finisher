@@ -23,9 +23,18 @@ use crate::{guarded, reject};
 pub(crate) struct Hooks {
     tick_panic: AtomicBool,
     long_delay_ms: AtomicU64,
+    /// Maintenance ticks run so far.
+    ticks: AtomicU64,
+    /// A write's folder phase held by `holdNextWritePhaseForTest`: (reached, released).
+    phase: std::sync::Arc<(std::sync::Mutex<(bool, bool)>, std::sync::Condvar)>,
 }
 
 impl Hooks {
+    /// A maintenance tick ran.
+    pub(crate) fn ticked(&self) {
+        self.ticks.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Whether the next tick should panic (once).
     pub(crate) fn take_tick_panic(&self) -> bool {
         self.tick_panic.swap(false, Ordering::SeqCst)
@@ -46,6 +55,72 @@ impl Engine {
     #[napi(catch_unwind)]
     pub fn panic_for_test(&self) -> AsyncTask<StoreTask> {
         self.task(Call::Panic)
+    }
+
+    /// The next write's folder phase stops at `step` (`acquire`, `pass` or `fence`; U2 stage 3
+    /// Task 10), without the store, until `releaseWritePhaseForTest`.
+    #[napi(catch_unwind)]
+    pub fn hold_next_write_phase_for_test(&self, step: String) -> Result<()> {
+        let step = match step.as_str() {
+            "acquire" => fin_store::PhaseStep::Acquire,
+            "pass" => fin_store::PhaseStep::Pass,
+            "fence" => fin_store::PhaseStep::Fence,
+            other => {
+                return Err(reject(CoreError::new(
+                    "INVALID_OP",
+                    format!("no write phase step {other:?}"),
+                )));
+            }
+        };
+        let gate = self.inner.hooks.phase.clone();
+        *lock(&gate.0) = (false, false);
+        crate::engine::with_store(&self.inner, |s| {
+            s.on_next_write_phase_for_test(step, move || {
+                let (m, cv) = &*gate;
+                let mut g = lock(m);
+                g.0 = true;
+                cv.notify_all();
+                while !g.1 {
+                    g = cv.wait(g).unwrap_or_else(|p| p.into_inner());
+                }
+            });
+            Ok(())
+        })
+    }
+
+    /// Whether the write phase `holdNextWritePhaseForTest` set up has reached its step.
+    #[napi(catch_unwind)]
+    pub fn write_phase_held_for_test(&self) -> bool {
+        lock(&self.inner.hooks.phase.0).0
+    }
+
+    /// Lets the held write phase go on.
+    #[napi(catch_unwind)]
+    pub fn release_write_phase_for_test(&self) {
+        let (m, cv) = &*self.inner.hooks.phase;
+        lock(m).1 = true;
+        cv.notify_all();
+    }
+
+    /// Maintenance ticks run so far.
+    #[napi(catch_unwind)]
+    pub fn ticks_for_test(&self) -> f64 {
+        self.inner.hooks.ticks.load(Ordering::SeqCst) as f64
+    }
+
+    /// Lets go of `branch`'s lease now (`Store::release_for_test`).
+    #[napi(catch_unwind)]
+    pub fn release_lease_for_test(&self, branch: String) -> Result<()> {
+        crate::engine::with_store(&self.inner, |s| {
+            s.release_for_test(&branch);
+            Ok(())
+        })
+    }
+
+    /// The bindings alive on `branch` now (`Store::bindings_for_test`).
+    #[napi(catch_unwind)]
+    pub fn bindings_for_test(&self, branch: String) -> Result<f64> {
+        crate::engine::with_store(&self.inner, |s| Ok(s.bindings_for_test(&branch) as f64))
     }
 
     /// The next maintenance tick panics while holding the store.

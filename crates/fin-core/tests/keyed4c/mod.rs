@@ -615,6 +615,7 @@ impl Realiser {
                 CaptionMerge {
                     item: reference(cap),
                     with: reference(with),
+                    keep_source: false,
                 }
                 .into()
             }

@@ -463,6 +463,95 @@ describe("ProjectRegistry", () => {
   });
 });
 
+describe("commit locks per branch (U2 stage 3 Task 10)", () => {
+  const settle = (ms = 200) => new Promise((res) => setTimeout(res, ms));
+  async function heldUntil(e: Engine, what: string): Promise<void> {
+    const end = Date.now() + 10_000;
+    while (!e.writePhaseHeldForTest()) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await settle(5);
+    }
+  }
+
+  /** A project with `main` written and a branch `side` whose lease the engine let go. */
+  async function twoBranches(r: ProjectRegistryShape): Promise<{ projectId: string; side: string; e: Engine }> {
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    await run(r.commit(projectId, tx("t0", 0, [addAsset("$a0")])));
+    const made = await run(r.history(projectId, "branchCreate", { projectId, txId: "b1", author: "test", name: "side", from: "main" }));
+    const side = made.branchInfo.id;
+    const e = r.engineOf(projectId)!;
+    e.releaseLeaseForTest(side);
+    return { projectId, side, e };
+  }
+
+  test("two clients on two branches both get their lock at once", async () => {
+    const r = await registry();
+    const { projectId, side, e } = await twoBranches(r);
+    e.holdNextWritePhaseForTest("acquire");
+    // By name: it resolves to `side`'s id, whose lock it holds while its phase is held.
+    const held = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: "side" }));
+    await heldUntil(e, "the write on side");
+    const other = await run(r.commit(projectId, tx("m1", 1, [addAsset("$m1", "media/m1.mov")])));
+    expect(other.rev).toBe(2);
+    e.releaseWritePhaseForTest();
+    expect((await held).rev).toBe(3);
+    expect(side).toMatch(/^br1_/);
+  });
+
+  test("two clients on one branch are serial, and the second's baseRev rebase sees the first", async () => {
+    const r = await registry();
+    const { projectId, side, e } = await twoBranches(r);
+    e.holdNextWritePhaseForTest("acquire");
+    const first = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: side }));
+    await heldUntil(e, "the first write");
+    let secondDone = false;
+    // The same branch by name: the same lock.
+    const second = run(r.commit(projectId, { ...tx("w2", 2, [addAsset("$w2", "media/w2.mov")]), branch: "side" })).then((c) => ((secondDone = true), c));
+    await settle();
+    expect(secondDone).toBe(false);
+    e.releaseWritePhaseForTest();
+    const [a, b] = await Promise.all([first, second]);
+    expect([a.rev, b.rev]).toEqual([3, 4]);
+    expect(b.tx.baseRev).toBe(3);
+  });
+
+  test("a name resolved while the registry's own long call runs still keys its branch's lock (review O1)", async () => {
+    const r = await registry();
+    const { projectId, side, e } = await twoBranches(r);
+    e.holdNextWritePhaseForTest("fence");
+    e.delayNextLongCallForTest(400);
+    const long = run(r.locked(projectId, (en) => en.verify()));
+    await settle(50);
+    // By name, while the engine is busy with the registry's long call.
+    const first = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: "side" }));
+    await long;
+    await heldUntil(e, "the write by name");
+    let secondDone = false;
+    // By id: the same branch, so the same lock.
+    const second = run(r.commit(projectId, { ...tx("w2", 2, [addAsset("$w2", "media/w2.mov")]), branch: side })).then((c) => ((secondDone = true), c));
+    await settle();
+    expect(secondDone).toBe(false);
+    e.releaseWritePhaseForTest();
+    const [a, b] = await Promise.all([first, second]);
+    expect([a.rev, b.rev]).toEqual([3, 4]);
+  });
+
+  test("a close waits for a branch's write in flight (the project lock)", async () => {
+    const r = await registry();
+    const { projectId, side, e } = await twoBranches(r);
+    e.holdNextWritePhaseForTest("fence");
+    const held = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: side }));
+    await heldUntil(e, "the write");
+    let closed = false;
+    const closing = run(r.close(projectId)).then((c) => ((closed = c.closed), c));
+    await settle();
+    expect(closed).toBe(false);
+    e.releaseWritePhaseForTest();
+    expect((await held).rev).toBe(3);
+    expect((await closing).closed).toBe(true);
+  });
+});
+
 describe("toFinError", () => {
   test("passes through fin-node codes only", () => {
     const fin = Object.assign(new Error("conflict"), { code: "CONFLICT", details: { a: 1 }, fix: "retry", finNode: true });
@@ -475,3 +564,95 @@ describe("toFinError", () => {
     expect(toFinError("boom")).toMatchObject({ code: "INTERNAL" });
   });
 });
+
+// U2 stage 3 Task 11 (spec 4 §4.9.3 "Bound sessions"): a session's binding keeps its project
+// open and binds the branch on each engine the project opens on.
+describe("session bindings", () => {
+  const until = async (what: string, ok: () => boolean, ms = 10_000) => {
+    const end = Date.now() + ms;
+    while (!ok()) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+
+  test("a bound project is not idle-closed; once its last binding goes, it is", async () => {
+    const r = await registry({ idleCloseMs: 40 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const first = await run(r.bind(projectId, "main"));
+    const second = await run(r.bind(projectId, "main"));
+    expect(r.engineOf(projectId)!.bindingsForTest("main")).toBe(2);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.engineOf(projectId)).toBeDefined();
+    first.release();
+    first.release();
+    expect(r.engineOf(projectId)!.bindingsForTest("main")).toBe(1);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.engineOf(projectId), "one binding left").toBeDefined();
+    second.release();
+    await until("the idle close", () => r.engineOf(projectId) === undefined);
+  });
+
+  test("a binding binds again on the engine a reopen opens", async () => {
+    const r = await registry({ idleCloseMs: 0 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const bound = await run(r.bind(projectId, "main"));
+    expect((await run(r.close(projectId))).closed).toBe(true);
+    await run(r.status(projectId));
+    const engine = r.engineOf(projectId)!;
+    await until("bound on the new engine", () => engine.bindingsForTest("main") === 1);
+    bound.release();
+    expect(engine.bindingsForTest("main")).toBe(0);
+  });
+
+  /** A client's long call (`verify`, held 1.5 s) running on `projectId`: the engine reports `busy`. */
+  const longCall = async (r: ProjectRegistryShape, projectId: string) => {
+    const e = r.engineOf(projectId)!;
+    e.delayNextLongCallForTest(1_500);
+    const v = run(r.verify(projectId));
+    const end = Date.now() + 10_000;
+    while (JSON.parse(await e.status()).busy === null) {
+      if (Date.now() > end) throw new Error("timed out waiting for the long call");
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    return { e, v };
+  };
+
+  test("engine.bind during a client's long call is ENGINE_BUSY", async () => {
+    const r = await registry({ idleCloseMs: 0 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const { e, v } = await longCall(r, projectId);
+    await expect(e.bind("main")).rejects.toMatchObject({ code: "ENGINE_BUSY" });
+    await v;
+  });
+
+  test("a bind during a client's long call resolves, and binds once the call is over", async () => {
+    const r = await registry({ idleCloseMs: 0 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const { e, v } = await longCall(r, projectId);
+    const bound = await run(r.bind(projectId, "main"));
+    await v;
+    await until("bound after the long call", () => e.bindingsForTest("main") === 1, 5_000);
+    bound.release();
+    expect(e.bindingsForTest("main")).toBe(0);
+  });
+
+  test("a release while the bind waits out a long call leaves nothing bound", async () => {
+    const r = await registry({ idleCloseMs: 0 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const { e, v } = await longCall(r, projectId);
+    const bound = await run(r.bind(projectId, "main"));
+    bound.release();
+    await v;
+    await new Promise((res) => setTimeout(res, 2_500));
+    expect(e.bindingsForTest("main")).toBe(0);
+  });
+
+  test("an unknown branch is refused and leaves no binding", async () => {
+    const r = await registry({ idleCloseMs: 40 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    expect((await failure(r.bind(projectId, "nope"))).code).toBe("BRANCH_NOT_FOUND");
+    await until("the idle close", () => r.engineOf(projectId) === undefined);
+  });
+});
+

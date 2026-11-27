@@ -6,7 +6,7 @@
 //! `transition.remove`, `track.add|remove|move|set|closeRange`, `timeline.add|set|remove`,
 //! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe|update|hash`,
 //! `param.set`, `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove|setSafeArea`,
-//! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove` (and the
+//! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove|add|update|move|drop` (and the
 //! `clip.*` aliases of `item.insert`, `item.trim` and `item.delete`, [`alias`]). Internal ops
 //! exist only as inverses (`item.remove`, `item.restore`, `track.restore`,
 //! `timeline.restore`, `track.openRange`, `effect.restore`, `keyframe.restore`, `caption.setWords`, and `item.trim` in `strict` mode
@@ -68,8 +68,12 @@ mod keyframe_set;
 mod marker_add;
 mod marker_remove;
 mod marker_set;
+mod mask_add;
+mod mask_drop;
+mod mask_move;
 mod mask_remove;
 mod mask_set;
+mod mask_update;
 mod param_set;
 #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
 mod skew_probe;
@@ -119,8 +123,12 @@ pub use font_unpin::FontUnpin;
 pub use keyframe_remove::KeyframeRemove;
 pub use keyframe_restore::KeyframeRestore;
 pub use keyframe_set::KeyframeSet;
+pub use mask_add::MaskAdd;
+pub use mask_drop::MaskDrop;
+pub use mask_move::MaskMove;
 pub use mask_remove::MaskRemove;
 pub use mask_set::MaskSet;
+pub use mask_update::MaskUpdate;
 pub use param_set::ParamSet;
 #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
 pub use skew_probe::SkewProbeOp;
@@ -149,8 +157,9 @@ pub(crate) struct Bindings {
     internal: bool,
     /// Policy checks run (everything but replay).
     policy: bool,
-    /// A client edit stored at schema 8 or earlier, re-run ([`ApplyMode::ClientSchema8`]).
-    schema8_files: bool,
+    /// A client edit stored at an older schema, re-run ([`ApplyMode::ClientSchema8`], named for
+    /// its first use, the schema-8 files of arch D40; it covers any older schema).
+    stored_edit: bool,
     /// Every placeholder the transaction names: a generated one avoids them (`util::keys`).
     pub(crate) reserved: std::collections::BTreeSet<String>,
 }
@@ -161,7 +170,7 @@ impl Bindings {
             map: BTreeMap::new(),
             internal: !mode.is_client(),
             policy: mode != ApplyMode::Replay,
-            schema8_files: mode == ApplyMode::ClientSchema8,
+            stored_edit: mode == ApplyMode::ClientSchema8,
             reserved: Default::default(),
         }
     }
@@ -176,7 +185,14 @@ impl Bindings {
     /// fingerprint) although the apply is a client's: a re-run of an edit stored at schema 8
     /// or earlier ([`ApplyMode::ClientSchema8`]).
     pub(crate) fn schema8_files(&self) -> bool {
-        self.schema8_files
+        self.stored_edit
+    }
+
+    /// Whether the apply re-runs a client edit stored at an older schema
+    /// ([`ApplyMode::ClientSchema8`]): what it holds is not new input, so an older shape a client
+    /// may no longer send is accepted (a `caption.merge`'s `keepSource`, stored before 13).
+    pub(crate) fn stored_edit(&self) -> bool {
+        self.stored_edit
     }
 
     /// Whether policy checks run. Replay ([`ApplyMode::Replay`]) checks structure only: what

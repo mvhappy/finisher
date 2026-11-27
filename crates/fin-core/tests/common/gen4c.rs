@@ -335,6 +335,7 @@ pub fn base4c(s: &Shape) -> Project {
             ops.push(key_op("$c0_0", "effects.$fx.radius", frames(at), v));
             ops.push(key_op("$c0_0", "opacity", frames(at + 3), 1.0 - v / 20.0));
         }
+        ops.extend(masks::base_masks("$c0_0"));
     }
     if s.pinned {
         ops.push(pin(INTER, inter(&sha('a')), Some(0)));
@@ -545,6 +546,8 @@ pub enum G {
         len: i64,
         open: bool,
     },
+    /// `(t, k, what, x)`: a mask list op on an item (`gen4c_masks`, schema 12).
+    Mask(usize, usize, u8, usize),
     /// `what` 0 a media asset, 1 a LUT, 2 a font, 3 remove, 4 move to a bin.
     Asset {
         what: u8,
@@ -589,6 +592,7 @@ pub fn g_edit() -> impl Strategy<Value = G> {
             .prop_map(|(which, fallback)| G::FontPin { which, fallback }),
         2 => (tk(), prop::option::of(0usize..6), -6i64..30, 1i64..60)
             .prop_map(|((t, _), k, off, len)| G::Range { t, k, off, len, open: false }),
+        3 => (tk(), 0u8..4, 0usize..16).prop_map(|((t, k), what, x)| G::Mask(t, k, what, x)),
     ]
 }
 
@@ -1195,6 +1199,7 @@ impl World {
                 len,
                 open,
             } => self.range_op(t, k, off, len, open)?,
+            G::Mask(t, k, what, x) => self.mask_op(t, k, what, x)?,
         })
     }
 
@@ -1282,6 +1287,7 @@ impl World {
             2 => CaptionMerge {
                 item,
                 with: self.key(&next?.id),
+                keep_source: false,
             }
             .into(),
             _ => {
@@ -1482,6 +1488,8 @@ fn mode_of(lift: bool) -> DeleteMode {
     }
 }
 
+#[path = "gen4c_masks.rs"]
+mod masks;
 #[path = "gen4c_names.rs"]
 mod names;
 #[path = "gen4c_range.rs"]

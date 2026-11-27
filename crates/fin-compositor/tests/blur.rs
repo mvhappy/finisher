@@ -52,6 +52,7 @@ fn ctx(processed: Size, axis_scale: [f64; 2], input_level: u32) -> StageContext 
         input_level,
         rotation: fin_media::Rotation::R0,
         part: None,
+        frame: None,
     }
 }
 
@@ -66,6 +67,7 @@ fn chain_for(l: &Layer, pic: Size, frame: Resolution, out: Size) -> StageChain {
         input_level: 0,
         rotation: fin_media::Rotation::R0,
         part: None,
+        frame: None,
     };
     let (chain, issues) = StageChain::build(l, c, &Resources::default());
     assert!(issues.is_empty(), "{issues:?}");

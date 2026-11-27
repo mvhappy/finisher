@@ -9,6 +9,7 @@ pub mod apply;
 pub mod branch;
 pub mod captions;
 pub mod compose;
+pub mod details;
 pub mod error;
 pub mod eval;
 pub mod events;
@@ -52,7 +53,8 @@ pub use ops::{
 };
 pub use ops::{
     EffectAdd, EffectMove, EffectRemove, EffectRestore, KeyframeRemove, KeyframeRestore,
-    KeyframeSet, MaskRemove, MaskSet, TrackCloseRange, TrackOpenRange,
+    KeyframeSet, MaskAdd, MaskDrop, MaskMove, MaskRemove, MaskSet, MaskUpdate, TrackCloseRange,
+    TrackOpenRange,
 };
 pub use rebase::{Conflict, Conflicts, rebase_tx, rebase_tx_env};
 pub use record::{

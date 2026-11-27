@@ -142,7 +142,7 @@ fn check_accepts_and_refuses() {
     assert!(err.contains("extra"), "{err}");
     assert!((SAMPLE.check)(&json!({"reason": "tooShort"})).is_err());
 
-    let open = fin_errors::find("CONFLICT").unwrap();
+    let open = fin_errors::find("INTERNAL").unwrap();
     assert!(open.open);
     assert_eq!((open.check)(&json!({"anything": [1, 2]})), Ok(()));
     assert!((open.check)(&json!([1])).is_err());
@@ -167,14 +167,19 @@ fn export_is_sorted_and_complete() {
     let mut sorted = names.clone();
     sorted.sort_unstable();
     assert_eq!(names, sorted);
-    let conflict = codes.iter().find(|c| c["code"] == "CONFLICT").unwrap();
-    assert_eq!(conflict["class"], "conflict");
-    assert_eq!(conflict["feature"], "core");
+    let internal = codes.iter().find(|c| c["code"] == "INTERNAL").unwrap();
+    assert_eq!(internal["class"], "internal");
+    assert_eq!(internal["feature"], "core");
     assert_eq!(
-        conflict["details"],
+        internal["details"],
         json!({"type": "object", "additionalProperties": true})
     );
-    assert!(conflict.get("retired").is_none());
+    assert!(internal.get("retired").is_none());
+    let conflict = codes.iter().find(|c| c["code"] == "CONFLICT").unwrap();
+    assert_eq!(
+        conflict["details"],
+        json!({"$ref": "#/$defs/ConflictDetails"})
+    );
 
     let typed = fin_errors::catalogue_of(&[SAMPLE]);
     assert_eq!(
@@ -360,4 +365,20 @@ fn root_suspects_and_the_watch_limit_are_unavailable() {
         let e = fin_errors::find(code).unwrap_or_else(|| panic!("{code} has no row"));
         assert_eq!((e.class, e.class.exit()), (Class::Unavailable, 5), "{code}");
     }
+}
+
+/// `MASK_CYCLE` and `MASK_SOURCE_IN_USE` (arch D47, #314) come from ops, so they carry the
+/// `opIndex` that `fin_core::apply` adds to every op error (the payloads as raised).
+#[test]
+fn mask_codes_take_the_op_index() {
+    let cycle = fin_errors::find("MASK_CYCLE").expect("a row");
+    assert!(!cycle.open);
+    assert_eq!(cycle.class, Class::Validation);
+    let raised = json!({ "opIndex": 0, "timeline": "tl1", "tracks": ["t1", "t3", "t1"] });
+    assert_eq!((cycle.check)(&raised), Ok(()));
+    assert!((cycle.check)(&json!({ "timeline": "tl1", "tracks": [], "extra": 1 })).is_err());
+    let in_use = fin_errors::find("MASK_SOURCE_IN_USE").expect("a row");
+    let raised = json!({ "opIndex": 2, "item": "c1", "mask": "mk1", "track": "t3" });
+    assert_eq!((in_use.check)(&raised), Ok(()));
+    assert!((in_use.check)(&json!({ "item": "c1", "mask": "mk1" })).is_err());
 }

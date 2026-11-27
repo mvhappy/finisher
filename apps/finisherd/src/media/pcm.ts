@@ -100,8 +100,8 @@ export interface PcmService {
    * asked for yet this run.
    */
   readonly used: (projectId: string, items?: ReadonlyArray<string>, branch?: string) => Promise<void>;
-  /** The `pcm48` plan of an asset (6C Task 19: the waveform's key and decoder class follow it). */
-  readonly planFeed: (projectId: string, branch: string, asset: string) => Effect.Effect<PcmParams, FinError>;
+  /** The `pcm48` plan of an asset (6C Task 19: the waveform's key and decoder class follow it), or its `recipe`'s (8C 17-run: `pcm16m`). */
+  readonly planFeed: (projectId: string, branch: string, asset: string, recipe?: PcmRecipe) => Effect.Effect<PcmParams, FinError>;
   /** An asset's sample counts from its probe facts (#224: a waveform decoded from the original). */
   readonly tablesOf?: (projectId: string, branch: string, asset: string) => Effect.Effect<SourceTables | undefined, FinError>;
 }
@@ -293,10 +293,10 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       }),
     ).catch(() => undefined);
 
-  const planFeed = (projectId: string, branch: string, asset: string): Effect.Effect<PcmParams, FinError> =>
+  const planFeed = (projectId: string, branch: string, asset: string, recipe: PcmRecipe = "pcm48"): Effect.Effect<PcmParams, FinError> =>
     Effect.gen(function* () {
       const assets = (yield* assetsOf(projectId, branch)).assets ?? {};
-      return yield* plan(projectId, branch, asset, Object.hasOwn(assets, asset) ? assets[asset] : undefined, "pcm48");
+      return yield* plan(projectId, branch, asset, Object.hasOwn(assets, asset) ? assets[asset] : undefined, recipe);
     });
 
   const tablesOf = (projectId: string, branch: string, asset: string): Effect.Effect<SourceTables | undefined, FinError> =>
