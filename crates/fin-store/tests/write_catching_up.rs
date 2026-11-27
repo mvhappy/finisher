@@ -110,7 +110,7 @@ impl StoreAccess for Shared {
 }
 
 #[test]
-fn a_running_tick_pass_that_started_after_the_acquisition_is_used() {
+fn a_write_during_a_tick_read_runs_its_inline_pass_beside_it_on_the_cache() {
     let e = env();
     let ids = released_branches(&e, &["side"]);
     let side = ids[0].clone();
@@ -126,14 +126,103 @@ fn a_running_tick_pass_that_started_after_the_acquisition_is_used() {
     let (now, mut access) = (e.clock.now(), shared.clone());
     let tick = thread::spawn(move || Store::tick_phased(&mut access, now, TickOptions::default()));
     hooks.wait_hung();
+    // The tick's pass holds its snapshot of the cache; the write's pass reads beside it,
+    // decoding no file the cache has verified (every chain file was, at the open).
     let passes = shared.0.lock().unwrap().inline_passes_for_test();
-    let err = call(&|s| try_once(s, "a1", &side).map(|_| ())).unwrap_err();
-    assert_eq!(retry_ms(&err), 250, "{err:?}");
-    assert_eq!(shared.0.lock().unwrap().inline_passes_for_test(), passes);
+    let reads = fin_store::scan::reads();
+    call(&|s| try_once(s, "a1", &side).map(|_| ())).unwrap();
+    assert_eq!(
+        shared.0.lock().unwrap().inline_passes_for_test(),
+        passes + 1
+    );
+    assert_eq!(
+        fin_store::scan::reads(),
+        reads,
+        "a cached file was decoded again"
+    );
     hooks.release();
     tick.join().unwrap().unwrap().expect("the tick ran");
-    call(&|s| try_once(s, "a1", &side).map(|_| ())).unwrap();
-    assert_eq!(shared.0.lock().unwrap().inline_passes_for_test(), passes);
+}
+
+#[test]
+fn an_unimported_branch_of_another_device_is_not_lifted_before_its_pass() {
+    let e = env();
+    released_branches(&e, &[]);
+    // S appends to `main`, forks `phone` past it and writes it in three segments.
+    let mut s = e.open("s");
+    let main_before = sorted_files(&e, MAIN);
+    on(&e, &mut s, "m1", MAIN);
+    e.flush(&mut s);
+    let m1: Vec<_> = sorted_files(&e, MAIN)
+        .into_iter()
+        .filter(|f| !main_before.contains(f))
+        .collect();
+    let phone = branch_from(&mut s, "mk", "phone", MAIN);
+    let mut segs = Vec::new();
+    for id in ["p1", "p2", "p3"] {
+        let before = sorted_files(&e, &phone);
+        on(&e, &mut s, id, &phone);
+        e.flush(&mut s);
+        segs.push(
+            sorted_files(&e, &phone)
+                .into_iter()
+                .filter(|f| !before.contains(f))
+                .collect::<Vec<_>>(),
+        );
+    }
+    s.close().unwrap();
+    // A sees neither S's `main` segment (so `phone` waits for its parent) nor `phone`'s second.
+    for f in m1.iter().chain(&segs[1]) {
+        fin_store::scan::hide_for_test(f);
+    }
+    let mut a = e.open("a");
+    assert_eq!(rows_of(&a, &phone), 0, "phone is not imported");
+    assert!(a.acquire_for_test(&phone));
+    e.advance(11);
+    a.acquire_for_test(&phone);
+    assert_eq!(
+        a.read_only_for(&phone),
+        Some(fin_store::ReadOnlyReason::CatchingUp),
+        "lifted before any pass resolved it"
+    );
+    // `main`'s segment arrives: the poll learns `phone`, its third segment waiting.
+    for f in &m1 {
+        fin_store::scan::unhide_for_test(f);
+    }
+    e.poll(&mut a);
+    assert!(rows_of(&a, &phone) > 0, "phone is learnt");
+    let err = try_once(&mut a, "a1", &phone).unwrap_err();
+    retry_ms(&err);
+    for f in &segs[1] {
+        fin_store::scan::unhide_for_test(f);
+    }
+}
+
+#[test]
+fn a_child_commits_while_its_parent_waits_for_a_segment_above_the_fork() {
+    let e = env();
+    let ids = released_branches(&e, &["side"]);
+    let side = &ids[0];
+    // S appends twice to `main` past `side`'s fork; A never sees the first segment.
+    let mut s = e.open("s");
+    let before = sorted_files(&e, MAIN);
+    on(&e, &mut s, "m1", MAIN);
+    e.flush(&mut s);
+    let first: Vec<_> = sorted_files(&e, MAIN)
+        .into_iter()
+        .filter(|f| !before.contains(f))
+        .collect();
+    on(&e, &mut s, "m2", MAIN);
+    e.flush(&mut s);
+    s.close().unwrap();
+    for f in &first {
+        fin_store::scan::hide_for_test(f);
+    }
+    let mut a = e.open("a");
+    try_once(&mut a, "a1", side).unwrap();
+    for f in &first {
+        fin_store::scan::unhide_for_test(f);
+    }
 }
 
 #[test]
@@ -297,4 +386,50 @@ fn a_fork_in_the_parent_still_refuses_the_child() {
         a.read_only_for(MAIN),
         Some(fin_store::ReadOnlyReason::ChainFork)
     );
+}
+
+#[test]
+fn a_parent_rewound_below_the_fork_refuses_the_child_until_the_poll_settles_it() {
+    use integration_support::diverge::{freeze, poll_until_held};
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+    e.flush(&mut a);
+    let mut f = e.open("f");
+    let mut b = e.open("b");
+    // A pauses; B takes `main` over (epoch 2).
+    freeze(&a);
+    poll_until_held(&e, &mut b, 80);
+    e.advance(10);
+    e.poll(&mut b);
+    // A's late write (still epoch 1) reaches F, not B.
+    a.set_test_lease(1, true);
+    let before = segments(&e.dir).len();
+    commit(&mut a, "t1", vec![asset("/m/1.mov")]);
+    e.flush(&mut a);
+    let late: Vec<_> = segments(&e.dir)[before..]
+        .iter()
+        .map(|s| s.0.clone())
+        .collect();
+    e.poll(&mut f);
+    assert_eq!(f.head(MAIN), 2, "F applied the late line");
+    // F forks `side` inside the line that loses, and lets its lease go.
+    let side = branch_from(&mut f, "mk", "side", MAIN);
+    f.release_for_test(&side);
+    for p in &late {
+        fin_store::scan::hide_for_test(p);
+    }
+    on(&e, &mut b, "u1", MAIN);
+    e.flush(&mut b);
+    for p in &late {
+        fin_store::scan::unhide_for_test(p);
+    }
+    // `main` rewinds below `side`'s fork: the inline pass refuses `side`.
+    let err = try_once(&mut f, "s1", &side).unwrap_err();
+    retry_ms(&err);
+    // The poll rewinds `main` and orphans `side`: what the full pass leaves.
+    e.poll(&mut f);
+    assert_eq!(f.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());
+    let err = try_once(&mut f, "s1", &side).unwrap_err();
+    assert_eq!(err.code, "BRANCH_NOT_FOUND", "{err:?}");
 }

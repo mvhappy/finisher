@@ -164,6 +164,7 @@ pub enum Entry {
     },
 }
 
+#[derive(Clone)]
 struct Cached {
     len: u64,
     modified: SystemTime,
@@ -175,7 +176,9 @@ struct Cached {
 
 /// A scan in progress.
 struct Walk {
-    old: HashMap<PathBuf, Cached>,
+    /// The cache the scan started from (a shared snapshot: entries are verified write-once
+    /// files, valid whoever reads them).
+    old: Arc<HashMap<PathBuf, Cached>>,
     new: HashMap<PathBuf, Cached>,
     out: Vec<Entry>,
 }
@@ -198,9 +201,9 @@ enum Place<'a> {
 }
 
 /// A scanner that remembers verified files between polls.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Scanner {
-    cache: HashMap<PathBuf, Cached>,
+    cache: Arc<HashMap<PathBuf, Cached>>,
     /// Raised: the scan stops before its next segment or snapshot file (`Interrupted`; an
     /// in-session seed rebuild's cancel, `crate::rebuild::live`).
     pub(crate) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -245,7 +248,7 @@ impl Scanner {
     /// The scan, refreshing the segment listings first when `refresh`.
     fn walk(&mut self, folder: &dyn SegmentStore, refresh: bool) -> io::Result<Vec<Entry>> {
         let mut w = Walk {
-            old: std::mem::take(&mut self.cache),
+            old: self.cache.clone(),
             new: HashMap::new(),
             out: Vec::new(),
         };
@@ -330,7 +333,7 @@ impl Scanner {
         file::lease_files(&mut w, folder)?;
         // A link swapped in while the files were read: nothing read through it is used.
         folder.validate(&listed)?;
-        self.cache = w.new;
+        self.cache = Arc::new(w.new);
         Ok(w.out)
     }
 }

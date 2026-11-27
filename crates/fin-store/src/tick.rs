@@ -103,9 +103,10 @@
 //!
 //! The tick's full pass lifts every block it may (`Store::after_pass`). A write (D2 (a)),
 //! and every other acquisition outside the tick, lifts the blocks of the branches it named
-//! whose wait is over itself (`tick::gate`): a tick pass that started after them and is still
-//! running is used instead, else one inline pass, the ordinary pass filtered to those branches
-//! and their ancestor chains (`crate::import::filtered`). Its bound: one uncached listing per
+//! whose wait is over itself (`tick::gate`): a tick pass that has lifted a block is used, a
+//! running one is not waited for, and one inline pass, the ordinary pass filtered to those
+//! branches and their ancestor chains, runs beside it on a snapshot of the scanner's cache
+//! (`crate::import::filtered`). Its bound: one uncached listing per
 //! chain directory, applying nothing; if the chain has anything to import (a segment of `b`
 //! not imported yet) or the sync gate of `segments/<b>/` is closed, the write is refused
 //! `CATCHING_UP` with the next poll as `retryAfterMs` and the poll finishes the work. While

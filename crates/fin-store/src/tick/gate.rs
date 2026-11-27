@@ -6,10 +6,11 @@
 //! when the directory-cache wait applies, at or after that wait (`super` module docs). The
 //! tick's full pass lifts every block it may (`Store::after_pass`). Outside the tick, an
 //! acquisition (a write's set, a sweep, a project-file write, a compaction run's start, the
-//! test hook) lifts the blocks of the branches it named whose wait is over: a tick pass that
-//! started after them and is still running is used instead (no second pass), else one inline
-//! pass for all of them (`crate::import::filtered`). A brand-new branch of this device has no
-//! block (nothing can exist under a fresh id).
+//! test hook) lifts the blocks of the branches it named whose wait is over. A tick pass that
+//! has already lifted a block is used (no second pass); a running one is not waited for: one
+//! inline pass for all of them runs beside it (`crate::import::filtered`), on a snapshot of the
+//! scanner's cache, so it decodes only files neither pass has verified. A brand-new branch of
+//! this device has no block (nothing can exist under a fresh id).
 
 use std::time::{Duration, Instant};
 
@@ -20,16 +21,11 @@ use super::in_id_order;
 use crate::import::ReadOnlyReason;
 use crate::{Store, StoreError};
 
-/// The `retryAfterMs` of a block whose wait is over while a tick pass reads the folder: one
-/// that may lift it, or any (the inline pass waits for it: it would read without the
-/// scanner's cache, which that pass holds).
-pub(crate) const RUNNING_PASS_RETRY: Duration = Duration::from_millis(250);
-
 impl Store {
-    /// Lifts the blocks of `branches` (held, their wait over) as the module docs say. Each
-    /// asks at most once per call. Serialised with the tick's pass: while one reads, no inline
-    /// pass runs (the write is refused with [`RUNNING_PASS_RETRY`]). An inline pass that
-    /// fails (a busy or failing database) lifts nothing: a refusal, never a lost lease.
+    /// Lifts the blocks of `branches` (held, their wait over) as the module docs say: one
+    /// inline pass, also beside a tick pass that is reading (on a snapshot of the scanner's
+    /// cache: it decodes only files neither has verified). An inline pass that fails (a busy
+    /// or failing database) lifts nothing: a refusal, never a lost lease.
     pub(crate) fn lift(&mut self, branches: &[String]) -> Result<(), StoreError> {
         let now = self.ctl.now();
         let due: Vec<String> = in_id_order(branches)
@@ -37,7 +33,7 @@ impl Store {
             .filter(|b| self.holds(b))
             .filter(|b| self.ctl.gate_of(b).is_some_and(|p| p.waited(now)))
             .collect();
-        if due.is_empty() || self.phase.tick_reading() {
+        if due.is_empty() {
             return Ok(());
         }
         for b in self.inline_pass(&due).unwrap_or_default() {
@@ -58,7 +54,6 @@ impl Store {
     fn retry_after(&self, branch: &str, now: Instant) -> Duration {
         match self.ctl.gate_of(branch) {
             Some(p) if !p.waited(now) => p.wait_until.unwrap_or(now).saturating_duration_since(now),
-            Some(_) if self.phase.tick_reading() => RUNNING_PASS_RETRY,
             _ => super::poll_every(self.storage_kind()),
         }
     }

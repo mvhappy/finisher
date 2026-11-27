@@ -104,7 +104,8 @@ impl Store {
             project_dir: self.project_dir.clone(),
             folder: self.folder.clone(),
             dir_cache: self.dir_cache(),
-            scanner: std::mem::take(&mut self.import.scanner),
+            // A snapshot (shared): the store keeps its cache for a pass beside this one.
+            scanner: self.import.scanner.clone(),
             // Cloned (shared segments): status and compaction read it meanwhile.
             segrefs: self.import.segrefs.clone(),
             hydrate_from: self.import.hydrate_from.clone(),

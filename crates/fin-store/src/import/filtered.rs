@@ -35,16 +35,12 @@ impl Store {
     /// `branch` and its ancestors in the branch index, `branch` first (its fork points are in
     /// them).
     pub(crate) fn chain_of(&self, branch: &str) -> Vec<Link> {
-        let head = |b: &str| {
-            crate::db::latest_rev(&self.conn, b)
-                .ok()
-                .flatten()
-                .unwrap_or(0)
-        };
+        let head = |b: &str| crate::db::latest_rev(&self.conn, b).ok().flatten();
         let mut chain = vec![Link {
             branch: branch.to_string(),
             fork: None,
-            head: head(branch),
+            head: head(branch).unwrap_or(0),
+            known: head(branch).is_some(),
         }];
         let mut at = branch.to_string();
         for _ in 0..MAX_CHAIN {
@@ -52,7 +48,8 @@ impl Store {
                 Ok(Some(i)) => match i.parent {
                     Some(p) if !chain.iter().any(|l| l.branch == p) => {
                         chain.push(Link {
-                            head: head(&p),
+                            head: head(&p).unwrap_or(0),
+                            known: head(&p).is_some(),
                             branch: p.clone(),
                             fork: Some(i.fork_seq),
                         });
@@ -67,15 +64,19 @@ impl Store {
     }
 
     /// Whether the last import pass resolved every branch of `chain` with nothing waiting that
-    /// can reach its first branch ([`Link::waits`]) and no error (a branch it did not resolve
-    /// had nothing of its own to resolve).
+    /// can reach its first branch ([`Link::waits`]) and no error. A branch it gave no verdict
+    /// counts only when the database knows it and its directory showed no segment
+    /// ([`Link::unresolved`]).
     pub(crate) fn settled(&self, chain: &[Link]) -> bool {
-        chain.iter().all(|l| {
-            self.import
-                .cache
-                .get(&l.branch)
-                .is_none_or(|(_, v)| !l.waits(v) && v.error.is_none())
-        })
+        chain
+            .iter()
+            .all(|l| match self.import.cache.get(&l.branch) {
+                Some((_, v)) => !l.waits(v) && v.error.is_none(),
+                None => {
+                    let listed = self.import.segrefs().any(|s| s.header().branch == l.branch);
+                    !l.unresolved(listed)
+                }
+            })
     }
 
     /// D2's inline pass (module docs) for `branches` (one pass for all of them): the
@@ -114,8 +115,13 @@ impl Store {
             folder,
             ..
         } = read;
-        // Its cache holds verified write-once files: valid whatever the verdict.
-        self.import.scanner = scanner;
+        // Its cache holds verified write-once files, valid whatever the verdict: the chain's
+        // entries join the store's cache, never replacing a newer one a tick pass left.
+        let dirs: Vec<std::path::PathBuf> = all
+            .iter()
+            .filter_map(|b| Some(self.folder.describe(&FolderKey::segments(b).ok()?)))
+            .collect();
+        self.import.scanner.adopt_dirs(&scanner, &dirs);
         let mut clean = BTreeSet::new();
         let Ok(folder) = folder else {
             return Ok(clean);
@@ -200,10 +206,9 @@ impl Store {
         let applied: BTreeSet<&str> = out.applied.iter().map(|c| c.tx.branch.as_str()).collect();
         for (b, chain) in chains {
             let own = !out.changed_in.contains(b) && !applied.contains(b.as_str());
-            let resolved = chain.iter().all(|l| {
-                out.cache.get(&l.branch).is_none_or(|(_, v)| {
-                    !l.waits(v) && v.error.is_none() && v.fork.is_none() && !v.newer
-                })
+            let resolved = chain.iter().all(|l| match out.cache.get(&l.branch) {
+                Some((_, v)) => !l.waits(v) && v.error.is_none() && v.fork.is_none() && !v.newer,
+                None => !l.unresolved(out.dirs.get(&l.branch).is_some_and(|d| !d.is_empty())),
             });
             if own && resolved && !arriving.contains(b) {
                 clean.insert(b.clone());
@@ -227,13 +232,54 @@ pub(crate) struct Link {
     fork: Option<u64>,
     /// Its highest seq in the database when the chain was read.
     head: u64,
+    /// Whether the database knew it then.
+    known: bool,
 }
 
 impl Link {
+    /// Whether a branch a pass gave no verdict is still to be resolved: the database does not
+    /// know it (another device's branch not imported yet, its first record waiting), or its
+    /// directory holds segments (`listed`) no verdict covered.
+    fn unresolved(&self, listed: bool) -> bool {
+        !self.known || listed
+    }
+
     /// Whether `v`'s waiting segments can reach the chain's first branch: its own always; an
     /// ancestor's only while the database lacks its rows up to the fork its child takes (a
     /// gap above the fork point is no part of the child's state).
     fn waits(&self, v: &super::Verdict) -> bool {
         !v.waiting.is_empty() && self.fork.is_none_or(|f| self.head < f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::Verdict, Link};
+
+    fn link(fork: Option<u64>, head: u64) -> Link {
+        Link {
+            branch: "x".into(),
+            fork,
+            head,
+            known: true,
+        }
+    }
+
+    #[test]
+    fn an_ancestors_gap_reaches_its_child_only_below_the_fork() {
+        let waiting = Verdict {
+            waiting: vec!["seg".into()],
+            ..Verdict::default()
+        };
+        let none = Verdict::default();
+        // The branch itself: any gap.
+        assert!(link(None, 9).waits(&waiting));
+        assert!(!link(None, 9).waits(&none));
+        // An ancestor whose rows reach the fork: a gap above it is harmless.
+        assert!(!link(Some(3), 3).waits(&waiting));
+        assert!(!link(Some(3), 7).waits(&waiting));
+        // One whose rows stop below the fork (`head < fork`): the gap can reach the child.
+        assert!(link(Some(3), 2).waits(&waiting));
+        assert!(!link(Some(3), 2).waits(&none));
     }
 }

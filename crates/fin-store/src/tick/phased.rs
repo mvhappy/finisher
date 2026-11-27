@@ -42,8 +42,6 @@ pub(crate) struct Phase {
     pub(crate) io_gen: u64,
     /// A tick is running: one at a time ([`TickGuard`]).
     ticking: Arc<AtomicBool>,
-    /// A tick's import pass is reading the folder without the store (`Phase::tick_reading`).
-    reading: bool,
     /// Why the last background replay step failed: the next runs at a poll, not every tick,
     /// and status warns `SEED_UNCOMPARED` while diffs stay pending.
     /// The branch it replayed and the error code.
@@ -68,12 +66,6 @@ pub(crate) struct Phase {
 }
 
 impl Phase {
-    /// Whether a tick's import pass is reading the folder now (it holds the scanner): D2's
-    /// inline pass waits for it (`super::gate`), and one that started after a block lifts it.
-    pub(crate) fn tick_reading(&self) -> bool {
-        self.reading && self.ticking.load(Ordering::SeqCst)
-    }
-
     /// A fresh state whose connection's commits are counted into `commits`.
     pub(crate) fn counting(commits: Arc<crate::rebuild::Commits>) -> Phase {
         Phase {
@@ -125,14 +117,7 @@ impl Store {
         now: Instant,
         opts: TickOptions,
     ) -> Result<Option<TickReport>, StoreError> {
-        let Some(Some(_guard)) = access.with(|s| {
-            let guard = TickGuard::take(&s.phase.ticking);
-            if guard.is_some() {
-                // An earlier tick's pass that never reached its apply reads nothing now.
-                s.phase.reading = false;
-            }
-            guard
-        }) else {
+        let Some(Some(_guard)) = access.with(|s| TickGuard::take(&s.phase.ticking)) else {
             return Ok(None);
         };
         if let Some(Some(e)) = access.with(|s| s.disconnected_error()) {
@@ -180,7 +165,6 @@ impl Store {
         started: Instant,
         mut read: ImportRead,
     ) -> Result<Option<ImportReport>, StoreError> {
-        self.phase.reading = false;
         let file = read.project_file.take();
         let copies = std::mem::take(&mut read.project_file_copies);
         let Some(r) = self.import_apply(read)? else {
@@ -212,11 +196,7 @@ impl Store {
 
 /// One import pass through `access`; `Some(None)` when it was not applied.
 fn pass<A: StoreAccess>(access: &mut A) -> Result<Option<Option<ImportReport>>, StoreError> {
-    let Some(p) = access.with(|s| {
-        let p = s.pass_plan();
-        s.phase.reading = p.is_ok();
-        p
-    }) else {
+    let Some(p) = access.with(Store::pass_plan) else {
         return Ok(None);
     };
     let p = p?;

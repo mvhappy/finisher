@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::{Entry, NotArrivedWhy, Place, Scanner, Walk, file, list, valid_branch};
 use crate::folder::{FolderKey, SegmentStore, What};
@@ -22,18 +23,35 @@ impl Scanner {
         branches: &[String],
     ) -> io::Result<Vec<Entry>> {
         let mut w = Walk {
-            old: std::mem::take(&mut self.cache),
+            old: self.cache.clone(),
             new: HashMap::new(),
             out: Vec::new(),
         };
         let mut listed: Vec<PathBuf> = Vec::new();
         let walked = self.walk_dirs(&mut w, folder, cache, branches, &mut listed);
         // What the listings found replaces what was cached under them; the rest stays.
-        let mut kept = w.old;
+        let mut kept = (*w.old).clone();
         kept.retain(|p, _| !listed.iter().any(|d| p.starts_with(d)));
         kept.extend(w.new);
-        self.cache = kept;
+        self.cache = Arc::new(kept);
         walked.map(|()| w.out)
+    }
+
+    /// Takes `other`'s entries under `dirs` (as [`Scanner::scan_branch_dirs`] of the same
+    /// directories left them), keeping every other entry of this cache: a pass beside another
+    /// hands back what it verified without replacing the other's newer cache.
+    pub(crate) fn adopt_dirs(&mut self, other: &Scanner, dirs: &[PathBuf]) {
+        let under = |p: &PathBuf| dirs.iter().any(|d| p.starts_with(d));
+        let mut kept = (*self.cache).clone();
+        kept.retain(|p, _| !under(p));
+        kept.extend(
+            other
+                .cache
+                .iter()
+                .filter(|(p, _)| under(p))
+                .map(|(p, c)| (p.clone(), c.clone())),
+        );
+        self.cache = Arc::new(kept);
     }
 
     fn walk_dirs(
