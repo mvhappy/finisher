@@ -34,9 +34,9 @@
 //! claimant's device hash, and a branch claim found taken is never adopted, even one naming us
 //! (a create that landed with a lost reply is backed off from and goes stale). The claim format
 //! is not extended with a per-attempt nonce because older readers take the whole file as the
-//! owner's id (`owner`); so `relayFor` (a holder acting for another server) must never claim
-//! under the other server's id, and anything that adopts a claim naming us must add that nonce
-//! first.
+//! owner's id (`owner`); so `relayFor` (a holder acting for another device,
+//! [`Holder::relaying`]) must never claim under the other device's id, and anything that adopts
+//! a claim naming us must add that nonce first.
 
 use std::any::Any;
 use std::fmt::Debug;
@@ -67,8 +67,7 @@ pub enum LeaseScope {
 
 /// Who contends: this server's id (a branch lease's files name it by its device hash).
 ///
-/// Non-exhaustive: stage 3 adds `relayFor` (a holder acting for another server), so build one
-/// with [`Holder::new`].
+/// Non-exhaustive (fields join it without breaking callers): build one with [`Holder::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Holder {
@@ -77,6 +76,8 @@ pub struct Holder {
     pub activity: Option<Activity>,
     /// The project contended for ([`Holder::in_project`]).
     pub project_id: Option<String>,
+    /// The device this server holds the lease for as a relay ([`Holder::relaying`]).
+    pub relay_for: Option<String>,
 }
 
 impl Holder {
@@ -85,7 +86,20 @@ impl Holder {
             server_id: server_id.into(),
             activity: None,
             project_id: None,
+            relay_for: None,
         }
+    }
+
+    /// The same, holding the lease as a relay for `device` (spec 4 §4.9.4 "The receiving
+    /// server"): the branch's effective appender, a device hash not claimed in this folder's
+    /// `devices/`. A branch lease's record names it (`relayFor`); its claims and its record's
+    /// `serverId` and `holder` stay this server's own hash (module docs: a relay never claims
+    /// under the other device's id). The lease fences writers in this folder as any other; it
+    /// gives no authority to append (`REMOTE_OWNER` still refuses local writes). A `device`
+    /// that is not a device hash makes the contender refuse every attempt, writing nothing.
+    pub fn relaying(mut self, device: &str) -> Self {
+        self.relay_for = Some(device.to_string());
+        self
     }
 
     /// The same, in project `project_id`: a branch lease names this server by its device hash
@@ -263,6 +277,13 @@ pub trait HeldLease: Send + Sync + Debug {
         Ok(WriteFence::new(epoch, in_flight))
     }
 
+    /// The device this lease is held for as a relay, as its record names it (`relayFor`, spec 4
+    /// §4.9.4; [`Holder::relaying`]): set at its acquisition, never rewritten while it is held.
+    /// `None` by default.
+    fn relay_for(&self) -> Option<&str> {
+        None
+    }
+
     /// The activity signal the lease's idle release reads (`None`: a lease with no idle
     /// release, the test leases).
     fn activity(&self) -> Option<Activity> {
@@ -406,11 +427,19 @@ impl LeaseAuthority for FolderLeaseAuthority {
 
     fn contender(&self, scope: &LeaseScope, who: &Holder) -> Box<dyn LeaseContender> {
         if let LeaseScope::Branch(b) = scope {
+            if let Some(d) = who
+                .relay_for
+                .as_deref()
+                .filter(|d| !names::is_device_hash(d))
+            {
+                return Box::new(Refusing(format!("relayFor {d:?} is not a device hash")));
+            }
             return match self.project_id.as_ref().or(who.project_id.as_ref()) {
                 Some(p) if names::is_branch_id(b) => {
                     let mut c =
                         BranchContender::new(&self.dot, p, b, &who.server_id, self.params.clone())
                             .with_run(&self.run())
+                            .relaying(who.relay_for.as_deref())
                             .keeping_table(self.table.clone());
                     if let Some(a) = &who.activity {
                         c = c.with_activity(a);

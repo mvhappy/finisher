@@ -103,6 +103,8 @@ pub struct BranchContender {
     /// This attempt found our own newest claim beside a missing record that no lease of this
     /// server holds: its epoch, and whether this process held it (module docs).
     own_lost: Option<(u64, bool)>,
+    /// The device every lease it takes is held for as a relay ([`BranchContender::relaying`]).
+    relay_for: Option<String>,
     #[cfg(any(test, feature = "test-hooks"))]
     after_write: Option<AfterWrite>,
 }
@@ -186,6 +188,7 @@ impl BranchContender {
             keep: None,
             activity: Activity::new(),
             own_lost: None,
+            relay_for: None,
             #[cfg(any(test, feature = "test-hooks"))]
             after_write: None,
         }
@@ -223,6 +226,14 @@ impl BranchContender {
     /// §4.9.3 "Idle release"; without it a fresh one, idle from the acquisition).
     pub fn with_activity(mut self, activity: &Activity) -> BranchContender {
         self.activity = activity.clone();
+        self
+    }
+
+    /// The same, writing `relay_for` as the record's `relayFor` in every lease it takes (spec 4
+    /// §4.9.4; `None`: no relay): a device hash (the authority checks it,
+    /// [`super::authority::Holder::relaying`]).
+    pub fn relaying(mut self, relay_for: Option<&str>) -> BranchContender {
+        self.relay_for = relay_for.map(str::to_string);
         self
     }
 

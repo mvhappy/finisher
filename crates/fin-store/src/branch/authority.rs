@@ -11,8 +11,9 @@
 //!   claims before its first write), or (`main`) the folder is home. A claim set that fails to
 //!   decode fails closed: every device-owned branch is foreign until it reads again.
 //! - Otherwise a write on the branch is `PROJECT_READ_ONLY`, reason `REMOTE_OWNER`, with the
-//!   fork-a-child fix ([`refusal`]). An older folder's branch (a `branch` record without
-//!   `appender`) has no authority to check.
+//!   fork-a-child fix ([`refusal`]), whatever lease this server holds of it: a relay lease
+//!   ([`Authority::relay_for`], U2 stage 3) names that appender and gives no authority. An
+//!   older folder's branch (a `branch` record without `appender`) has no authority to check.
 //!
 //! **Kept beside the index.** Each branch's appender and the foreign archives naming it are
 //! derived once, where the branch index is kept (a write's `branch`/`branchSet` record, an
@@ -91,6 +92,25 @@ impl Authority<'_> {
     ) -> Result<Option<Appender>, StoreError> {
         let a = effective(conn, branch)?;
         Ok((!self.may_append(&a)).then_some(a))
+    }
+
+    /// The device a lease of `branch` is held for as a relay (spec 4 §4.9.4 `relayFor`): its
+    /// effective appender, when that is a device this folder may not append for. `main`
+    /// untransferred in a folder made by a pull has the home folder for appender, no device: a
+    /// push never carries it, so it is never relayed. Read from the row kept beside the index.
+    #[cfg_attr(
+        not(any(test, feature = "test-hooks")),
+        expect(dead_code, reason = "sub-project 12's push acquires relay leases")
+    )]
+    pub(crate) fn relay_for(
+        &self,
+        conn: &Connection,
+        branch: &str,
+    ) -> Result<Option<String>, StoreError> {
+        Ok(match self.foreign(conn, branch)? {
+            Some(Appender::Device(d)) => Some(d),
+            Some(Appender::Home | Appender::Unknown) | None => None,
+        })
     }
 }
 
