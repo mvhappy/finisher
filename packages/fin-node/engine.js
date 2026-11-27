@@ -300,6 +300,31 @@ export class Engine {
     this.#hook("releaseTickForTest")();
   }
 
+  /** @internal Test builds only: the next write's folder phase stops at `step` until `releaseWritePhaseForTest`. */
+  holdNextWritePhaseForTest(step) {
+    this.#hook("holdNextWritePhaseForTest")(step);
+  }
+
+  /** @internal Test builds only: whether the held write phase has reached its step. */
+  writePhaseHeldForTest() {
+    return this.#hook("writePhaseHeldForTest")();
+  }
+
+  /** @internal Test builds only: lets the held write phase go on. */
+  releaseWritePhaseForTest() {
+    this.#hook("releaseWritePhaseForTest")();
+  }
+
+  /** @internal Test builds only: maintenance ticks run so far. */
+  ticksForTest() {
+    return this.#hook("ticksForTest")();
+  }
+
+  /** @internal Test builds only: lets go of branch `branch`'s lease now. */
+  releaseLeaseForTest(branch) {
+    this.#hook("releaseLeaseForTest")(branch);
+  }
+
   /** @internal Test builds only: forces two font status refreshes to interleave around a commit of `txJson`. */
   fontPublishRaceForTest(txJson) {
     try {
