@@ -11,11 +11,11 @@ harness's `presence` step (`gate-steps.json`, `specs/client-path.spec.ts`).
   `fu-6f-t9-canvas`) lands; until then it asserts the server-frames canvas is unchanged.
 
 ## Next step
-- Final verification (`pnpm regen`, `node scripts/gates.mjs`), then hand back for review/merge.
+- Review and merge (coordinator); the canvas half goes live when `fu-6f-t9-canvas` lands.
 
 ## Blockers/questions
 - none
 
 ## Last verification
 - preview vitest 287 passed / 5 skipped; tsc x3 clean; harness client-path 3/3 shells (x2);
-  check-client-gates ok; fin-wasm test + clippy ok.
+  check-client-gates ok; fin-wasm test + clippy ok; `pnpm regen` fixpoint; gates.mjs 59/59.
