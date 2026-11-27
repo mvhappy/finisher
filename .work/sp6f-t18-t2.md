@@ -10,10 +10,11 @@ corpus; on a pass write `third_party/lottie-pair.json` and enable client Lottie.
 - Decision recorded: plan Decision 20 (2), Owner question 1, Task 18 as built; spec §11.1 and §13.2 T2.
 
 ## Next step
-- Merge home/sp4c-edit-breadth, re-verify, push; the controller lands it.
+- The controller lands it into sp4c-edit-breadth (merged and re-verified at the head).
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- 2026-11-27: fin-media quality tests, preview package tests, harness t2 (pair_lock_matches_pins, t2_parity) pass.
+- 2026-11-27, after merging home/sp4c-edit-breadth: quality, t2_corpus, harness t2 (504/504 identical),
+  clippy -D warnings (fin-graphics, fin-media), pnpm -r typecheck, check-* scripts pass.
