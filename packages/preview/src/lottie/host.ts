@@ -53,8 +53,8 @@ export interface LottieHostOptions {
   readonly spawn: () => RasterWorkerLike;
   /** The switch (default `provider.ts` `LOTTIE_CLIENT`, `lottie/client.json`): off, no worker starts. */
   readonly enabled?: boolean;
-  /** The main build, compiled once by the host. */
-  readonly module?: WebAssembly.Module;
+  /** The main build, compiled once by the host (`raster-host.ts` `compileMain`) and posted to every worker it starts: a Lottie worker never fetches or compiles its own (the wasm budget's plan note). */
+  readonly module: WebAssembly.Module;
   readonly deadlineMs?: number;
   readonly loadDeadlineMs?: number;
 }
@@ -134,7 +134,7 @@ export class LottieHost {
     const w = this.#o.spawn();
     this.#worker = w;
     this.#held = new Set();
-    const init = { init: true, ...(this.#o.module === undefined ? {} : { module: this.#o.module }) };
+    const init = { init: true, module: this.#o.module };
     this.#ready = this.#exchange(w, init, this.#o.loadDeadlineMs ?? RASTER_LOAD_DEADLINE_MS, (d) => (isObj(d) && d.ready === true ? true : undefined)).then((r) => {
       if (r === true) return true;
       this.close();

@@ -5,14 +5,18 @@
 JSON and text-slot images shared with native (one definition); off until Task 18 (`enabled`).
 
 ## Status
-- Branch created from sp4c-edit-breadth; design question (dotLottie reader, pure lottie
-  feature, client verdict) sent to a Fable judge.
+- Implemented and pushed: graphic_time, lottie-plan split, fin-container::dotlottie, fin-wasm
+  lottie_frame + bindings, Lottie worker/slots/host, media.templateVerdict, harness row.
+- Judge rulings recorded in the plan's Task 17 "As built".
 
 ## Next step
-- Apply the ruling; write the failing tests; implement.
+- Main wasm is 13,713,624 B, over the 12 MiB budget: apply the judge's ruling on it.
+- Finish the verification sweep (clippy, crate tests, gates) and record it here.
 
 ## Blockers/questions
-- None yet.
+- Wasm size budget: ruling pending (raise with a plan note vs third build vs tooling).
 
 ## Last verification
-- None yet.
+- cargo test -p fin-wasm --test lottie_frame: 6 pass. vitest lottie-slots + lottie-host: 7 pass.
+- vitest template-verdict, contracts scopes/output-conventions: pass.
+- harness lottie: 3 pass (chromium, electron, electron-open-codecs).

@@ -42,7 +42,7 @@ test("main_build_instantiates", async (t) => {
   const LOADERS = ["default", "initSync"];
   assert.deepEqual(
     Object.keys(wasm).filter((k) => !LOADERS.includes(k)).sort(),
-    ["FetchedFonts", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "version"],
+    ["FetchedFonts", "LottieTemplate", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "schemaVersion", "version"],
   );
   for (const k of LOADERS) assert.equal(typeof wasm[k], "function", k);
 });
@@ -86,15 +86,16 @@ test("moduleImports_sees_an_import", () => {
 test("size_budget_enforced", () => {
   const dir = (main, worklet) =>
     fixtureRoot({ "fin_wasm_bg.wasm": Buffer.alloc(main), "fin_wasm_worklet.wasm": Buffer.alloc(worklet) });
-  assert.deepEqual(BUDGETS, { main: 12 * MiB, worklet: 2 * MiB });
-  assert.deepEqual(checkBudget(dir(12 * MiB, 2 * MiB)), [], "exactly at the budget passes");
-  const main = checkBudget(dir(12 * MiB + 1, 1024));
+  // 14 MiB since 6F Task 17's plan note (Lottie's plan in the main build).
+  assert.deepEqual(BUDGETS, { main: 14 * MiB, worklet: 2 * MiB });
+  assert.deepEqual(checkBudget(dir(14 * MiB, 2 * MiB)), [], "exactly at the budget passes");
+  const main = checkBudget(dir(14 * MiB + 1, 1024));
   assert.equal(main.length, 1);
-  assert.match(main[0], /fin_wasm_bg\.wasm.*12582913.*12582912/s);
+  assert.match(main[0], /fin_wasm_bg\.wasm.*14680065.*14680064/s);
   const worklet = checkBudget(dir(1024, 2 * MiB + 1));
   assert.equal(worklet.length, 1);
   assert.match(worklet[0], /fin_wasm_worklet\.wasm/);
-  assert.equal(checkBudget(dir(13 * MiB, 3 * MiB)).length, 2);
+  assert.equal(checkBudget(dir(15 * MiB, 3 * MiB)).length, 2);
   assert.match(checkBudget(fixtureRoot({}))[0], /missing/);
 });
 

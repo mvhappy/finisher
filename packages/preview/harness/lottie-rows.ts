@@ -4,6 +4,7 @@
 // 18). The template is generated here (a rectangle moving across a 200 × 120 composition, packed
 // as a stored dotLottie 1 archive); nothing is downloaded. Test tooling, never shipped.
 import { LottieHost } from "./lottie/host.ts";
+import { compileMain } from "./raster-host.ts";
 
 /** Not a literal: the glue is `dist/wasm/`'s, which the type check never sees. */
 const WASM_GLUE: string = "./wasm/fin_wasm.js";
@@ -104,7 +105,8 @@ async function workerFrames(scale: number, times: readonly string[]): Promise<Lo
   const raster = t.rasterSize(scale);
   t.free();
   const verdict = { state: "pass" as const, blake3: g.blake3Hex(archive), side: 1024 };
-  const host = new LottieHost({ enabled: true, spawn: () => new Worker(new URL("lottie/worker.js", import.meta.url), { type: "module" }) as never });
+  const module = await compileMain(new URL("wasm/fin_wasm_bg.wasm", import.meta.url));
+  const host = new LottieHost({ enabled: true, module, spawn: () => new Worker(new URL("lottie/worker.js", import.meta.url), { type: "module" }) as never });
   const frames: LottieFrameSeen[] = [];
   try {
     for (const time of times) {

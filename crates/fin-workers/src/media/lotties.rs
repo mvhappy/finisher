@@ -29,7 +29,7 @@
 //! `round_half_even(time × fr)` clamped to the template's frames; the raster size is the
 //! ladder size (`fin_media::raster::ladder_size`) of the composition's size at the layer's
 //! effective scale (`fit` base box × transform scale × `out / timeline`), at most
-//! [`MAX_RASTER_SIDE`] a side.
+//! [`MAX_RASTER_SIDE`](fin_graphics::lottie::plan::MAX_RASTER_SIDE) a side.
 //!
 //! **One budget per drawn frame** ([`fin_graphics::lottie::budget`], [`PLAN_LIMIT`]): the raster
 //! and thorvg's canvas and the template's JSON are reserved before anything is drawn; each text
@@ -77,7 +77,8 @@ pub const CACHE_BYTES: usize = 256 << 20;
 /// Loaded templates kept, by the checked bytes' BLAKE3.
 pub const TEMPLATES_KEPT: usize = 4;
 /// The largest raster side drawn (`fin_graphics::lottie::plan`, shared with the browser).
-pub use fin_graphics::lottie::plan::MAX_RASTER_SIDE;
+#[cfg(test)]
+use fin_graphics::lottie::plan::MAX_RASTER_SIDE;
 /// The most one frame may hold (its [`Budget`]; shared with the browser).
 pub use fin_graphics::lottie::plan::PLAN_LIMIT;
 /// The largest dotLottie file read (as the probe's whole-file limit; shared with the browser).

@@ -36,6 +36,8 @@ const job = (verdict: LottieJob["verdict"], fetched: { n: number }): LottieJob =
   },
   draw: { graphic: "{}", scale: 1, pins: "{}" },
 });
+/** A stand-in for the compiled main build (the fake worker never instantiates it). */
+const MODULE = {} as WebAssembly.Module;
 const pass = { state: "pass" as const, blake3: "b".repeat(64), side: 1024 };
 
 describe("the Lottie host", () => {
@@ -44,7 +46,7 @@ describe("the Lottie host", () => {
     expect(LOTTIE_CLIENT).toBe(false);
     expect([lottieSource(), lottieSource(true)]).toEqual(["server", "client"]);
     let spawned = 0;
-    const h = new LottieHost({ spawn: () => (spawned++, fakeWorker([], () => "hang")) });
+    const h = new LottieHost({ module: MODULE, spawn: () => (spawned++, fakeWorker([], () => "hang")) });
     const r = await h.draw(job(pass, { n: 0 }));
     expect(r).toMatchObject({ ok: false, error: { code: "LAYER_UNAVAILABLE", details: { reason: "lottieUnmeasured", asset: "lt1" } } });
     expect(spawned).toBe(0);
@@ -52,7 +54,7 @@ describe("the Lottie host", () => {
 
   it("template_unchecked_never_reaches_the_worker", async () => {
     let spawned = 0;
-    const h = new LottieHost({ enabled: true, spawn: () => (spawned++, fakeWorker([], () => "hang")) });
+    const h = new LottieHost({ enabled: true, module: MODULE, spawn: () => (spawned++, fakeWorker([], () => "hang")) });
     const fetched = { n: 0 };
     for (const v of [undefined, { state: "checking" as const, blake3: "c" }, { state: "fail" as const, blake3: "c", code: "TEMPLATE_INVALID" }]) {
       const r = await h.draw(job(v, fetched));
@@ -65,7 +67,7 @@ describe("the Lottie host", () => {
     const log: unknown[] = [];
     let mode: "ok" | "trap" | "hang" = "ok";
     let spawned = 0;
-    const h = new LottieHost({ enabled: true, deadlineMs: 50, spawn: () => (spawned++, fakeWorker(log, (m) => (mode === "ok" ? { id: m.id, ok: true, frame } : mode))) });
+    const h = new LottieHost({ enabled: true, module: MODULE, deadlineMs: 50, spawn: () => (spawned++, fakeWorker(log, (m) => (mode === "ok" ? { id: m.id, ok: true, frame } : mode))) });
     const fetched = { n: 0 };
     expect(await h.draw(job(pass, fetched))).toMatchObject({ ok: true, frame: { width: 2 } });
     expect(await h.draw(job(pass, fetched))).toMatchObject({ ok: true });
@@ -84,5 +86,7 @@ describe("the Lottie host", () => {
     // A fresh worker, given the bytes again.
     expect(await h.draw(job(pass, fetched))).toMatchObject({ ok: true });
     expect([spawned, fetched.n, log.filter((m) => m === "terminate").length]).toEqual([3, 3, 2]);
+    // Every worker got the host's compiled module, never a fetch of its own.
+    expect(log.filter((m) => typeof m === "object" && m !== null && "init" in m).map((m) => (m as unknown as { module: unknown }).module)).toEqual([MODULE, MODULE, MODULE]);
   });
 });

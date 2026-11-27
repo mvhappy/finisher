@@ -730,6 +730,102 @@ Linked only by the workers (`media.svgCheck` and looks): fin-node and fin-probe 
   under MIT; offered under Unlicense OR MIT) and `quick-error` 2.0.1 (MIT OR Apache-2.0), `gif`
   0.14.2 and `weezl` 0.1.12 (MIT OR Apache-2.0), `color_quant` 1.1.0 and `rgb` 0.8.53 (MIT).
 
+## dotlottie-web (MIT) — the preview's Lottie worker (`@finisher/preview`, sub-project 6F)
+status: used (6F Task 17), the npm package `@lottiefiles/dotlottie-web` 0.82.1, unmodified: its
+`dist/index.js`, `dist/dotlottie-player.wasm` (the software renderer) and `LICENSE` are copied as
+installed into `packages/preview/dist/vendor/dotlottie-web/` (`scripts/build-preview.mjs`); no
+code is copied into Finisher's sources. Off until 6F Task 18 measures its parity with native thorvg
+(`packages/preview/src/lottie/client.json`). What its wasm bundles (recorded by 6F Task 2,
+`third_party/preview-tools.json` `dotlottieWeb.bundledLicences`, from each project's licence file at
+the pinned commits):
+- dotlottie-web and dotlottie-rs (`e09b1967`): MIT (LottieFiles.com);
+- thorvg (`ce12cdd0`, v1.1.3 plus one audio-only commit): MIT, with RapidJSON's MIT, LodePNG's
+  Zlib and jpgd's public-domain terms (their texts are thorvg's, above); libwebp's BSD-3-Clause
+  (compiled into this build, unlike Finisher's native thorvg);
+- `tinyrlibc` 0.5.1 (BlueOak-1.0.0 AND BSD-3-Clause), `miniz_oxide` 0.8.9 (MIT OR Zlib OR
+  Apache-2.0), `oorandom` (MIT), and `once_cell`, `console_error_panic_hook`, `wasm-bindgen`,
+  `js-sys`, `web-sys`, `rustc-hash`, `thiserror`, `nostd-printf` and Rust's std (MIT OR Apache-2.0).
+
+### dotlottie-web: MIT (`LICENSE`)
+```text
+MIT License
+
+Copyright (c) 2023 LottieFiles.com
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### dotlottie-web: libwebp's BSD-3-Clause (thorvg's `src/loaders/webp/LICENSE`, the same file at v1.1.3 and `ce12cdd0`)
+```text
+# WebP (libwebp)
+# Included with the ThorVG build options -Dloaders="webp" -Dstatic=true.
+# This component is enabled when THORVG_WEBP_LOADER_SUPPORT and is set to 1.
+
+Copyright 2012 Google Inc. All Rights Reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google nor the names of its contributors may
+    be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Additional IP Rights Grant (Patents)
+-------------------------------------
+"This implementation" means the copyrightable works distributed by
+Google as part of the WebP project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive,
+no-charge, royalty-free, irrevocable (except as stated in this section)
+patent license to make, have made, use, offer to sell, sell, import,
+transfer, and otherwise run, modify and propagate the contents of this
+implementation of WebP, where such license applies only to those patent
+claims, both currently owned by Google and acquired in the future,
+licensable by Google that are necessarily infringed by this implementation
+of WebP. This grant does not include claims that would be infringed only
+as a consequence of further modification of this implementation. If you or
+your agent or exclusive licensee institute or order or agree to the
+institution of patent litigation against any entity (including a cross-claim
+or counterclaim in a lawsuit) alleging that this implementation of WebP or
+any code incorporated within this implementation of WebP constitutes direct
+or contributory patent infringement, or inducement of patent infringement,
+then any patent rights granted to you under this License for this
+implementation of WebP shall terminate as of the date such litigation is
+filed.
+```
+
 ## whisper.cpp (MIT)
 status: planned
 
