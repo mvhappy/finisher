@@ -62,8 +62,13 @@ test("under the tests' switch each is checked against its type", () => {
   }
   expect(() => Schema.encodeUnknownSync(R.EmptySuccess)({ extra: 1 })).toThrow();
   // the stored names are refused where the answer renames them (#771)
-  const look = { stills: [], skipped: [], adapter: { adaptersSeen: 1, backend: "vulkan", deviceId: 2, deviceType: "discreteGpu", name: "G", pick: "preferredType", pinSource: "none", pinned: false, software: false, vendor: 1 }, stats: { deviceReused: false, sourcesOpened: 0, sourcesReused: 0, workerJobs: 1 } };
+  const look = { stills: [], skipped: [], adapter: { adaptersSeen: 1, backend: "vulkan", deviceId: 2, deviceType: "discreteGpu", name: "G", pick: "preferredType", pinSource: "none", pinned: false, software: false, vendor: 1 }, stats: { deviceReused: false, sourcesOpened: 0, sourcesReused: 0, workerJobs: 1 }, rev: 3 };
   expect(JSON.stringify(Schema.encodeUnknownSync(M.MediaLookSuccess)(look))).toBe(JSON.stringify(look));
+  // Each answer names the head it draws or measures (#688).
+  const { rev: _rev, ...noRev } = look;
+  expect(() => Schema.encodeUnknownSync(M.MediaLookSuccess)(noRev)).toThrow();
+  expect(() => Schema.encodeUnknownSync(M.MediaLookSuccess)({ job: "j" })).toThrow();
+  expect(Schema.encodeUnknownSync(M.MediaListenSuccess)({ job: "j", rev: 3 })).toEqual({ job: "j", rev: 3 });
   expect(() => Schema.encodeUnknownSync(M.MediaLookSuccess)({ ...look, adapter: { ...look.adapter, deviceId: undefined, device: 2 } })).toThrow();
   // a software encoder's row has no export quality (it is optional, as the worker writes it)
   const caps = { codecs: [], encoders: [{ backend: "svt-av1", class: "software", codec: "av1", hw: false, intraOnly: false }], workerInfo: { renderVersion: 4, sandbox: "landlock", version: "0.0.0" }, audioCodecs: [] };

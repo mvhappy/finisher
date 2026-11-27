@@ -662,7 +662,7 @@ for the refused call is given back (`chain/chain.ts:334-335`, `restoreGrant`).
 
 ## Task 7: every read returns its rev and moves the cursor (#303, arch D41)
 
-*Status: 7a done (`2a699126f`); 7b (`look`, `listen`, `log`, `fonts ls`) is #688.*
+*Status: 7a done (`2a699126f`); 7b (`look`, `listen`, `log`, `fonts ls`, #688) done (`f88d83316`).*
 
 **Problem.** Most reads print `rev` already (`crates/fin/src/commands/view.rs:117`, `:148`,
 `:287`; `inspect.rs:139-142`), some do not: `look` and `listen` read a snapshot and drop its rev
@@ -719,13 +719,13 @@ backend. `backend.rs` is not edited: `saw` calls `Backend::project_call("branch.
 *Decided (design judge, 2026-11-25, #690):* the file cursor stays keyed by project and branch, not by `$FIN_AUTHOR`. In the open core every person-authored record is the owner's (arch D44, D53: `$FIN_AUTHOR` is only a label), and only a person's `fin` writes this file, so two labels on one server-data folder are one reader: a record under one label is not judged for the other. No third author is skipped: the own-records advance stops at the first record that is not the committing author's. A script that must be judged as its own reader uses an `mcp` credential (the server keeps its cursor per author) or `--seen-rev`. When a second subject can exist, the key follows the subject.
 
 **Steps.**
-- [ ] 7.1 *(7a done; `look_and_listen_answer_rev` is 7b, #688)* Test first, `cli_seen.rs` (the online harness of `cli_edit_online.rs`):
+- [x] 7.1 *(7a; 7b, #688: `look_and_listen_answer_rev` and the 7b cases)* Test first, `cli_seen.rs` (the online harness of `cli_edit_online.rs`):
   `every_read_in_sees_answers_rev` (table-driven over `SEES`), `sees_matches_the_registry`
   (every name exists, no `write` command is listed), `look_and_listen_answer_rev`,
   `a_read_marks_the_cursor` (the fake server records `branch.seen`), `since_lists_another_
   authors_record`, `dry_run_does_not_mark`, `person_cursor_is_written_to_fin_config`,
   `agent_credential_writes_no_file`, `mark_failure_keeps_the_read`. Run: fail.
-- [ ] 7.2 *(7a done; the `look` and `listen` rev is 7b, #688)* `seen.rs`, the config section, the call sites; `media.look` and `media.listen`
+- [x] 7.2 *(7a; 7b, #688: `media.look` answers `rev`, the rev its job drew (queued, the head read at submit), `media.listen` with `wait: false` too; their jobs keyed by the branch's generation; `history.log` its generation)* `seen.rs`, the config section, the call sites; `media.look` and `media.listen`
   already read the head in the handler (`apps/finisherd/src/media/look.ts:4`): return that rev
   in their success types if they do not (check; a contract addition, additive).
 - [x] 7.3 `fin schema` output schemas and the view goldens (`crates/fin/tests/view_golden/`)
@@ -922,7 +922,7 @@ never move the session's read cursor.
 4. Arch §2 row D41 and sub-project 4 §4.3: "the rev its author last read" does not say per
    what. Proposed addition: "per branch". *Decided (owner, 2026-11-25, #703):* a watermark per
    author and branch, "the rev through which its author has seen every other author's record";
-   #688 decides which reads move it. Applied.
+   #688 decides which reads move it (sub-project 7 §11.2, part 7b). Applied.
 5. Sub-project 7 §11.2 lists `fin context` among the reads that return a rev. Under Task 7
    point 1 it answers the head's rev but is not a read that moves the cursor. Proposed: "every
    read returns its rev; the reads that show project state move the cursor".
