@@ -275,6 +275,23 @@ describe("remount and fallback", () => {
     expect({ videos: videos.map((v) => ({ closed: v.closed, starts: v.started })), serverMade: server.made.length, state: p.report().state }).toEqual({ videos: [], serverMade: 0, state: "paused" });
   });
 
+  it("a_device_loss_settling_after_close_starts_nothing", async () => {
+    let lose!: () => void;
+    let made = 0;
+    const held = new FakeProvider("compositor");
+    held.draw = (r) => new Promise((_, no) => (lose = () => no(finErr("GPU_DEVICE_LOST", { reason: "test" })), void r));
+    const make: ProviderMake = async () => (++made === 1 ? held : new FakeProvider("compositor"));
+    const server = factory("serverFrames");
+    const { p } = await core({ engine: [make], serverFrames: server.make, audio: fakeAudio() });
+    const seeking = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    await p.close();
+    lose();
+    await seeking;
+    await new Promise((r) => setTimeout(r, 0));
+    expect({ made, serverMade: server.made.length, lost: p.report().notices.filter((n) => n.code === "GPU_DEVICE_LOST").length }).toEqual({ made: 1, serverMade: 0, lost: 0 });
+  });
+
   it("close_during_the_fallback_switch_stays_closed", async () => {
     const compositor = factory("compositor");
     let arrive!: () => void;

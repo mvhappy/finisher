@@ -370,6 +370,7 @@ class Core implements Player {
 
   /** `GPU_DEVICE_LOST` from `p`: a new one once, then the fallback. Concurrent losses share one. */
   #lost(p: FrameProvider, e: FinErrorLike): Promise<void> {
+    if (this.#closed) return Promise.resolve();
     if (this.#provider !== p) return this.#losing ?? Promise.resolve();
     this.#losing = (async () => {
       p.close();
