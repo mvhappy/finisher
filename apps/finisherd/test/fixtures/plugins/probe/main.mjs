@@ -87,7 +87,8 @@ async function hook(job) {
  * handle's root, read back by the test) with the argv, the handles the context lists, every
  * `FIN_PLUGIN_ROOT_*` variable's name and value, the raw `start` line and, for each of `read` and
  * `write` (`{handle, path}` or an absolute host path), what one attempt did. `sleepMs`: waits.
- * `crash`: exits 3. Otherwise writes
+ * `crash`: exits 3. `calls` (`[{method, params}]`, 8C Task 17-run): each host call is made in
+ * turn; a refused one is the job's error (its code, message and details). Otherwise writes
  * `text` to `out/<writeAs ?? file>`, answers `AnalyzeResult {artifacts}` declaring `file`,
  * `bytes` and `blake3` (and `extra` artifacts as given), then writes `rewrite` there before it exits.
  */
@@ -107,6 +108,10 @@ async function cold(job, v) {
     fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
   }
   if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
+  for (const c of v.calls ?? []) {
+    const r = await call(c.method, c.params ?? {});
+    if (r.error !== undefined) return { [FAIL]: r.error };
+  }
   if (v.crash) {
     process.exitCode = 3;
     process.exit(3);

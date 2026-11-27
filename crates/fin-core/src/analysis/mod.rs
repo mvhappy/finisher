@@ -33,7 +33,7 @@ pub use kind::{
     ArtifactKind, BuiltinArtifactKind, RESERVED_DEVICE_NAMES, decode_pack_kind_dir,
     encode_pack_kind_dir, is_device_name, pack_kind_name_ok, plugin_id_ok,
 };
-pub use language::canonical_language;
+pub use language::{canonical_language, language_tag_ok};
 pub use marks::{Mark, MarkSet, Marks, RESERVED_MARK_SETS, marks};
 pub use recipe::{
     FeedRef, Provider, Recipe, RecipeInput, RecipeSpec, RuntimeClass, canonical_json,

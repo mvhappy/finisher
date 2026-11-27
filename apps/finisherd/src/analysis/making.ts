@@ -4,8 +4,12 @@
 // `plugin.analyze` job it submitted, and goes when that job ends. Every project a run asked for
 // is kept on the row: a request that joins another's run (the same artifact, so the engine's
 // dedupe joins its job, Decision 13) has its project served once the artifact is committed
-// (the kind serves only the job's own project). Nothing survives a restart: the jobs do, and a
-// run asked again finds the cached artifact or joins the job by its dedupe.
+// (the kind serves only the job's own project). Each caller still on its way to the job (a
+// request, or the background work of a `wait: false` one) is counted per project: one that
+// fails takes only its own part away (its project, once none of its calls waits), and the row
+// goes only when no caller waits and no job was submitted (review O3). Nothing survives a
+// restart: the jobs do, and a run asked again finds the cached artifact or joins the job by its
+// dedupe.
 import type { FinError, JobView } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { JobEngine } from "../jobs/api.ts";
@@ -29,6 +33,8 @@ interface Row {
   readonly analyzer: string;
   readonly fingerprint: string;
   readonly projects: Set<string>;
+  /** Callers still on their way to the job, per project (`""`: a library's). */
+  readonly waiting: Map<string, number>;
   job: string | null;
   readonly startedAt: number;
 }
@@ -59,11 +65,30 @@ export function makeMaking(deps: MakingDeps) {
   };
   const unsubscribe = deps.engine.onDone(ended);
 
+  /**
+   * A caller `note` counted for `projectId` is done: `failed`, it takes its project away once
+   * none of its calls waits; the row goes when no caller waits and no job was submitted.
+   */
+  const settled = (artifact: string, projectId: string | undefined, failed: boolean): void => {
+    const row = rows.get(artifact);
+    if (row === undefined) return;
+    const key = projectId ?? "";
+    const left = (row.waiting.get(key) ?? 1) - 1;
+    if (left > 0) row.waiting.set(key, left);
+    else {
+      row.waiting.delete(key);
+      if (failed && projectId !== undefined) row.projects.delete(projectId);
+    }
+    if (row.job === null && row.waiting.size === 0) rows.delete(artifact);
+  };
+
   return {
-    /** A run for `projectId` (none: a library's) began making `artifact`; joins a row already there. */
+    /** A caller for `projectId` (none: a library's) began making `artifact`; joins a row already there. Ends with `settled`. */
     note(r: { readonly artifact: string; readonly kind: string; readonly analyzer: string; readonly fingerprint: string; readonly projectId?: string | undefined }): void {
-      const row = rows.get(r.artifact) ?? { artifact: r.artifact, kind: r.kind, analyzer: r.analyzer, fingerprint: r.fingerprint, projects: new Set<string>(), job: null, startedAt: now() };
+      const row = rows.get(r.artifact) ?? { artifact: r.artifact, kind: r.kind, analyzer: r.analyzer, fingerprint: r.fingerprint, projects: new Set<string>(), waiting: new Map<string, number>(), job: null, startedAt: now() };
       if (r.projectId !== undefined) row.projects.add(r.projectId);
+      const key = r.projectId ?? "";
+      row.waiting.set(key, (row.waiting.get(key) ?? 0) + 1);
       rows.set(r.artifact, row);
     },
     /** The run of `artifact` submitted `job` (or joined it); a job that already ended ends the row. */
@@ -73,10 +98,10 @@ export function makeMaking(deps: MakingDeps) {
       row.job = job.id;
       if (!LIVE.has(job.state)) ended(job);
     },
-    /** The run of `artifact` failed before it had a job. */
-    failed(artifact: string): void {
-      const row = rows.get(artifact);
-      if (row !== undefined && row.job === null) rows.delete(artifact);
+    settled,
+    /** `settled(…, failed)` of a caller whose run failed before it had a job (review O3). */
+    failed(artifact: string, projectId?: string): void {
+      settled(artifact, projectId, true);
     },
     /** The rows of `projectId`, with their jobs' states now (a row whose job ended is left out). */
     list(projectId: string): Effect.Effect<MakingRow[]> {

@@ -160,6 +160,38 @@ describe("analysis.run", () => {
     expect(after.ready).toEqual([expect.objectContaining({ artifact: got.artifact, served: true, assets: ["a1"] })]);
   });
 
+  test("a failed job's error is relayed in its catalogue shape (review B2)", async () => {
+    const r = await runRig();
+    // An answer whose hash is not its bytes': the job fails with PLUGIN_OUTPUT_INVALID, which the
+    // run relays with its own details (the rig refuses any error its catalogue row refuses).
+    const got = await r.run({ params: { probe: { text: '{"not":"a transcript"}', blake3: "0".repeat(64) } } });
+    expect(got._tag === "Failure" && got.failure.code).toBe("PLUGIN_OUTPUT_INVALID");
+  });
+
+  test("repeated wait false calls make one pipeline (review O2)", async () => {
+    const r = await runRig({ feedState: "making", feedDelayMs: 300 });
+    const answers = [];
+    for (let i = 0; i < 5; i++) answers.push(await r.ok({ wait: false, params: slow(50) }));
+    expect(new Set(answers.map((a) => a.artifact)).size).toBe(1);
+    for (let i = 0; i < 150 && !r.calls.includes("submit"); i++) await new Promise((res) => setTimeout(res, 20));
+    await new Promise((res) => setTimeout(res, 200));
+    expect(r.calls.filter((c) => c === "feed:a1:true")).toHaveLength(1);
+    expect(r.calls.filter((c) => c === "submit")).toHaveLength(1);
+  });
+
+  test("a caller's failure leaves another caller's part of a making row (review O3)", async () => {
+    const r = await runRig();
+    const row = { artifact: "ar:transcript:0123456789abcdef", kind: "transcript", analyzer: `${ID}:transcribe`, fingerprint: FP };
+    r.making.note({ ...row, projectId: P1 });
+    r.making.note({ ...row, projectId: P2 });
+    r.making.failed(row.artifact, P1);
+    const list = (p: string) => Effect.runPromise(r.making.list(p));
+    expect(await list(P1)).toEqual([]);
+    expect(await list(P2)).toEqual([expect.objectContaining({ artifact: row.artifact, state: "feed" })]);
+    r.making.failed(row.artifact, P2);
+    expect(r.making.size()).toBe(0);
+  });
+
   test("the RPCs' rules: project.read + jobs.submit; library.read + jobs.submit", () => {
     expect(ruleOf("analysis.run")).toMatchObject({ scopes: ["project.read", "jobs.submit"], resolve: ["project", "branch"], branchDefault: "main" });
     expect(ruleOf("analysis.runLibrary")).toMatchObject({ scopes: ["library.read", "jobs.submit"] });

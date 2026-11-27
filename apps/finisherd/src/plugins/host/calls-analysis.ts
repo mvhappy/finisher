@@ -3,7 +3,8 @@
 // its rights and checked permission and branch reach:
 // - `media.pcm {asset | fingerprint, range?, rate, channels}` copies a range of the input's
 //   cached `pcm16m` feed into this cold job's `in/` (fin-node's `copyPcmRange`: fin-media's one
-//   checked reader, `fin_shm::write_input_from`), as `pcm-<n>.f32`. Only 16 kHz mono is served
+//   checked reader, `fin_shm::write_input_from`), as `pcm-<n>.f32`: for an analyze job the newest
+//   current entry of its recipe's decoder class (`pcm16mEntryFor`). Only 16 kHz mono is served
 //   (`INVALID_REQUEST {reason: feed}`); at most 30 minutes a call, and a request without `range`
 //   on a longer input is `MEDIA_LIMIT {limit: rangeMs}`, never a silent cut. A feed not cached is
 //   `ARTIFACT_NOT_FOUND {reason: feedMissing, retryable}` (Decision 16).
@@ -99,6 +100,24 @@ export function currentPcm16m(meta: EntryMeta): boolean {
   const v = mediaVersions();
   const p = meta.params as { audioVersion?: unknown; rate?: unknown; layout?: unknown } | null;
   return meta.recipe === "pcm16m" && meta.recipeVersion === v.recipes["pcm16m"] && meta.renderVersion === v.renderVersion && p?.audioVersion === v.audioVersion && p?.rate === PCM_RATE && p?.layout === "mono" && meta.files.length > 0;
+}
+
+/**
+ * The `pcm16m` entry a read takes (8C 17-run, review O4): the newest current one (`createdAt`,
+ * then key), of `decoderClass` when one is named; `analysis.runLibrary` names the class of the
+ * one it takes in its recipe, so the job reads exactly that entry.
+ */
+export function pcm16mEntryFor(entries: ReadonlyArray<EntryMeta>, decoderClass?: string): EntryMeta | undefined {
+  return entries
+    .filter((m) => currentPcm16m(m) && (decoderClass === undefined || m.decoderClass === decoderClass))
+    .sort((a, b) => b.createdAt - a.createdAt || (a.key < b.key ? -1 : 1))[0];
+}
+
+/** The decoder class an analyze job's recipe names for its feed (none for any other job). */
+function recipeDecoderClass(job: JobView): string | undefined {
+  if (job.kind !== "plugin.analyze") return undefined;
+  const d = (job.params as { recipe?: { input?: { feed?: { decoderClass?: unknown } } } } | null)?.recipe?.input?.feed?.decoderClass;
+  return typeof d === "string" ? d : undefined;
 }
 
 export function makeAnalysisCalls() {
@@ -228,7 +247,8 @@ export function makeAnalysisCalls() {
       const media = deps.media();
       if (media === undefined) return yield* Effect.fail(feedMissing(named));
       const entries = yield* Effect.mapError(attempt(() => media.entriesFor({ fingerprint })), c.hide);
-      const [meta] = entries.filter(currentPcm16m).sort((a, b) => b.createdAt - a.createdAt || (a.key < b.key ? -1 : 1));
+      // An analysis reads the entry of its recipe's decoder class (review O4); another job the newest.
+      const meta = pcm16mEntryFor(entries, recipeDecoderClass(c.job));
       const extent = meta === undefined ? undefined : pcmExtent(meta);
       const dir = meta === undefined ? null : media.entryDir(meta.key);
       if (meta === undefined || extent === undefined || dir === null) return yield* Effect.fail(feedMissing(named));

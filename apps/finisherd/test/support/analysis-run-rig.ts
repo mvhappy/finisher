@@ -4,6 +4,7 @@
 import type { JobView, Principal } from "@finisher/contracts";
 import type { EntryMeta } from "@finisher/core-types";
 import { Effect } from "effect";
+import { expect } from "vitest";
 import { analysesOver } from "../../src/analysis/api.ts";
 import { type AnalyzerRow, setAnalyzerSource } from "../../src/analysis/choose.ts";
 import { makeMaking } from "../../src/analysis/making.ts";
@@ -14,6 +15,7 @@ import { makeAnalysisRun, type AnalysisRunRequest, type RunDeps } from "../../sr
 import { type AnalysisRunLibraryRequest, makeAnalysisRunLibrary, type RunLibraryDeps } from "../../src/analysis/run-library.ts";
 import type { Located, StageState } from "../../src/library/api.ts";
 import { LOCAL } from "../../src/principal.ts";
+import { refusedErrors } from "../../src/strict-errors.ts";
 import { ANALYZER, closeColdRigs, coldRig, GRANTS, ID, MODEL, TRANSCRIPT, VERSION, writes } from "./plugin-cold-rig.ts";
 
 export const P1 = "01p1aaaaaaaaaaaaaaaaaaaaaa";
@@ -23,7 +25,7 @@ export const FP = `fp2:${"1".repeat(64)}`;
 /** The probe's analyzer, with params that drive the probe and defaults that write the transcript. */
 export const RUN_ANALYZER = {
   ...ANALYZER,
-  params: { type: "object", additionalProperties: false, properties: { n: { type: "integer" }, probe: { type: "object", additionalProperties: false, properties: { text: { type: "string" }, blake3: { type: "string" }, sleepMs: { type: "integer" } } } } },
+  params: { type: "object", additionalProperties: false, properties: { n: { type: "integer" }, probe: { type: "object", additionalProperties: false, properties: { text: { type: "string" }, blake3: { type: "string" }, sleepMs: { type: "integer" }, calls: { type: "array", items: { type: "object", additionalProperties: false, properties: { method: { type: "string" }, params: { type: "object", additionalProperties: false, properties: { fingerprint: { type: "string" }, rate: { type: "integer" }, channels: { type: "integer" } } } } } } } } } },
   defaults: { n: 1, probe: writes() },
 };
 
@@ -43,6 +45,8 @@ export interface Opts {
   readonly evidence?: (ask: ReachAsk) => boolean;
   readonly contentLanguage?: string;
   readonly feedState?: "ready" | "making";
+  /** How long a waiting feed takes to be made (default: at once). */
+  readonly feedDelayMs?: number;
   readonly waitMs?: number;
   /** The library run's sources (default: no file located, no feed, no stage rows). */
   readonly library?: Partial<Pick<RunLibraryDeps, "libraries" | "entriesFor">>;
@@ -78,7 +82,10 @@ export async function runRig(o: Opts = {}) {
     },
     feed: {
       plan: (_p, _b, asset) => Effect.sync(() => (calls.push(`plan:${asset}`), { decoderClass: "ffmpeg-7" })),
-      make: (_principal, r) => Effect.sync(() => (calls.push(`feed:${r.asset}:${r.wait}`), { state: r.wait ? ("ready" as const) : (o.feedState ?? "ready") })),
+      make: (_principal, r) =>
+        Effect.flatMap(Effect.sync(() => calls.push(`feed:${r.asset}:${r.wait}`)), () =>
+          r.wait ? Effect.as(Effect.sleep(o.feedDelayMs ?? 0), { state: "ready" as const }) : Effect.succeed({ state: o.feedState ?? ("ready" as const) }),
+        ),
     },
     engine: {
       submit: (owner, spec) => Effect.flatMap(Effect.sync(() => calls.push("submit")), () => rig.engine.submit(owner, spec)),
@@ -93,7 +100,7 @@ export async function runRig(o: Opts = {}) {
     ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }),
   };
   const runs = makeAnalysisRun(deps);
-  const run = (req: Partial<AnalysisRunRequest>, principal: Principal = LOCAL) => Effect.runPromise(Effect.result(runs.run(principal, { projectId: P1, asset: "a1", kind: "transcript", ...req })));
+  const run = (req: Partial<AnalysisRunRequest>, principal: Principal = LOCAL) => Effect.runPromise(Effect.result(runs.run(principal, { projectId: P1, asset: "a1", kind: "transcript", ...req }))).then(strict);
   const ok = async (req: Partial<AnalysisRunRequest>, principal?: Principal) => {
     const r = await run(req, principal);
     if (r._tag === "Failure") throw new Error(JSON.stringify(r.failure));
@@ -118,8 +125,20 @@ export async function runRig(o: Opts = {}) {
     runs: () => ({ run: runs.run, runLibrary: runLibrary.run, making }),
   });
   const library = (req: Partial<AnalysisRunLibraryRequest>, principal: Principal = LOCAL) =>
-    Effect.runPromise(Effect.result(runLibrary.run(principal, { library: "lib1", fingerprint: FP, kind: "transcript", ...req })));
+    Effect.runPromise(Effect.result(runLibrary.run(principal, { library: "lib1", fingerprint: FP, kind: "transcript", ...req }))).then(strict);
   return { rig, analyses, calls, admitted, asked, run, ok, job, handlers, making, row, library };
+}
+
+/**
+ * Every error a run raises is in its catalogue row's shape (review B2, arch D51): what
+ * `FIN_STRICT_ERRORS=1` would turn into `INTERNAL` fails the test here.
+ */
+function strict<R extends { readonly _tag: string }>(r: R): R {
+  if (r._tag === "Failure") {
+    const e = (r as unknown as { failure: { code: string; message: string; details?: unknown } }).failure;
+    expect(refusedErrors({ code: e.code, message: e.message, details: e.details ?? {} }), JSON.stringify(e)).toEqual([]);
+  }
+  return r;
 }
 
 export const slow = (ms: number) => ({ probe: writes(TRANSCRIPT, { sleepMs: ms }) });

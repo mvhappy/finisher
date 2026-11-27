@@ -7,8 +7,9 @@
 //   {fingerprint}`, whatever the cache holds).
 // - **The feed first** (Decision 16): the file's current `pcm16m` entry, made by the library's
 //   own `pcm16m` stage (`prioritize`, then waited for: the stage's row failing or being skipped
-//   is its code); the recipe names the entry's decoder class and the input's duration is the
-//   entry's length. No language comes from a project: the request's, else detected.
+//   is `ANALYSIS_FAILED {stage: feed, reason: <its code>}`); the entry is the one the job's
+//   `media.pcm` reads (the newest current one, of the recipe's decoder class), whose decoder
+//   class the recipe names, and the input's duration is its length. No language comes from a project: the request's, else detected.
 // - **A cache hit** (any project's artifact of that recipe) answers `ready` at once; nothing is
 //   served (no project).
 // - **The job**: `plugin.analyze` owned by the invoker, its rights the invoker ∩ the plugin's
@@ -16,19 +17,19 @@
 //   so its `media.pcm` reaches the file by its catalogue row alone; deduped by the artifact id.
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import type { EntryMeta } from "@finisher/core-types";
-import { Effect } from "effect";
-import { finError, finErrorRaw } from "../errors.ts";
+import { Effect, Exit } from "effect";
+import { finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import type { Libraries } from "../library/api.ts";
 import { libraryOnlyRights } from "../plugins/host/rights.ts";
-import { currentPcm16m } from "../plugins/host/calls-analysis.ts";
+import { pcm16mEntryFor } from "../plugins/host/calls-analysis.ts";
 import type { AnalysesService } from "./api.ts";
 import { chooseAnalyzer } from "./choose.ts";
 import type { Making } from "./making.ts";
 import { resolveAnalyzerParams } from "./params.ts";
 import type { ReachAsk } from "./reach.ts";
 import { ANALYSIS_FEED, analyzeRunOf, canonicalLanguage, feedOf, recipeOf, runtimeClassOf } from "./recipe.ts";
-import { type AnalysisRun, type AnalysisRunReply, type RunDeps, RUN_WAIT_MS } from "./run.ts";
+import { type AnalysisRun, type AnalysisRunReply, jobError, type RunDeps, RUN_WAIT_MS } from "./run.ts";
 
 /** How often a run polls for the library's `pcm16m` entry while its stage makes it. */
 export const FEED_POLL_MS = 250;
@@ -64,7 +65,10 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
   const waitMs = deps.waitMs ?? RUN_WAIT_MS;
   const pollMs = deps.pollMs ?? FEED_POLL_MS;
 
-  const entry = (fingerprint: string): Effect.Effect<EntryMeta | undefined, FinError> => Effect.map(deps.entriesFor(fingerprint), (all) => all.find(currentPcm16m));
+  /** The entry the job's `media.pcm` will read too: the newest current one (`pcm16mEntryFor`, review O4). */
+  const entry = (fingerprint: string): Effect.Effect<EntryMeta | undefined, FinError> => Effect.map(deps.entriesFor(fingerprint), (all) => pcm16mEntryFor(all));
+  /** Library runs whose `wait: false` work goes on in the background now, by library, file and request (review O2). */
+  const background = new Set<string>();
 
   /** The file's `pcm16m` entry, made by its library's stage first (`wait`: until it is, else `undefined` while it is made). */
   const feed = (library: string, fingerprint: string, wait: boolean): Effect.Effect<EntryMeta | undefined, FinError> =>
@@ -79,7 +83,8 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
         if (got !== undefined) return got;
         const row = (yield* deps.libraries.stageStates(fingerprint)).find((s) => s.library === library && s.stage === ANALYSIS_FEED);
         if (row !== undefined && (row.state === "failed" || row.state === "skipped")) {
-          return yield* Effect.fail(finErrorRaw(row.code ?? "JOB_FAILED", `the library could not make the file's ${ANALYSIS_FEED} feed (${row.state})`, { fingerprint, stage: ANALYSIS_FEED, state: row.state }, "check the file with fin library lookup"));
+          // The stage row's code is the reason (its own details stay the stage's: review B2).
+          return yield* Effect.fail(finError("ANALYSIS_FAILED", `the library could not make the file's ${ANALYSIS_FEED} feed (${row.state})`, { stage: "feed", reason: row.code ?? row.state }, "check the file with fin library lookup"));
         }
         if (Date.now() >= until) return yield* Effect.fail(finError("WAIT_TIMEOUT", "the file's analysis feed is still being made", { fingerprint, stage: ANALYSIS_FEED }, "ask again in a while"));
         yield* Effect.sleep(pollMs);
@@ -101,8 +106,15 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
       const meta = yield* feed(lib.id, fingerprint, req.wait !== false);
       const base = { kind: req.kind, analyzer: row.id, analyzerVersion: row.contribution.version, fingerprint, library: lib.id, ...(language === undefined ? {} : { language }) };
       if (meta === undefined) {
-        // `wait: false`: the stage makes the feed, and the run goes on in the background once it is there.
-        Effect.runPromise(run(principal, { ...req, wait: true })).catch((e: unknown) => deps.log?.(`finisherd: analysis: a library run did not start (${(e as { code?: string }).code ?? "error"})`));
+        // `wait: false`: the stage makes the feed, and the run goes on in the background once it
+        // is there: once per library, file and request, which repeated calls join (review O2).
+        const key = JSON.stringify([lib.id, fingerprint, req.kind, language ?? null, row.id, params]);
+        if (!background.has(key)) {
+          background.add(key);
+          Effect.runPromise(run(principal, { ...req, wait: true }))
+            .catch((e: unknown) => deps.log?.(`finisherd: analysis: a library run did not start (${(e as { code?: string }).code ?? "error"})`))
+            .finally(() => background.delete(key));
+        }
         return { ...base, state: "making", cached: false, job: null } satisfies AnalysisRunLibraryReply;
       }
       const made = yield* recipeOf({ row, params, fingerprint, language, feed: feedOf(meta.decoderClass), runtime });
@@ -117,7 +129,7 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
       const durationMs = Math.ceil((frames * 1000) / 16_000);
       deps.making.note({ artifact: made.artifact, kind: req.kind, analyzer: row.id, fingerprint });
       const rights = libraryOnlyRights(deps.rightsOf(principal, row.grants), [lib.id]);
-      const job: JobView = yield* runs.submit(principal, row, analyzeRunOf(row, made, durationMs), undefined, rights).pipe(Effect.tapError(() => Effect.sync(() => deps.making.failed(made.artifact))));
+      const job: JobView = yield* runs.submit(principal, row, analyzeRunOf(row, made, durationMs), undefined, rights).pipe(Effect.onExit((exit) => Effect.sync(() => deps.making.settled(made.artifact, undefined, Exit.isFailure(exit)))));
       if (req.wait === false) return { ...base, artifact: made.artifact, state: "making", cached: false, job: job.id } satisfies AnalysisRunLibraryReply;
       const waited = yield* Effect.result(deps.engine.wait([job.id], { timeoutMs: waitMs }));
       if (waited._tag === "Failure") {
@@ -125,10 +137,7 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
         return yield* Effect.fail(waited.failure);
       }
       const done = waited.success[0] as JobView;
-      if (done.state !== "succeeded") {
-        const e = done.error;
-        return yield* Effect.fail(e == null ? finError("JOB_FAILED", `the analysis ended ${done.state}`, { job: done.id, state: done.state }) : finErrorRaw(e.code, e.message, { ...(e.details as object), job: done.id }, e.fix));
-      }
+      if (done.state !== "succeeded") return yield* Effect.fail(jobError(done));
       return { ...base, artifact: made.artifact, state: "ready", cached: false, job: job.id } satisfies AnalysisRunLibraryReply;
     });
 

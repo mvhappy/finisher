@@ -15,8 +15,8 @@ afterEach(closeRunRigs);
 
 const LOCATED = { library: "lib1", fileId: 1, root: "/lib", rel: { components: ["a.wav"] }, display: "a.wav", expect: { size: 1, mtimeNs: "1" }, hydrate: false, state: "live", match: "fingerprint", offline: false } as unknown as Located;
 
-/** A current `pcm16m` entry of `FP`: 10 s of 16 kHz mono. */
-function entry(): EntryMeta {
+/** A current `pcm16m` entry of `FP`: 10 s of 16 kHz mono (`decoderClass`, `createdAt` as given). */
+function entry(decoderClass = "symphonia-1", createdAt = 1): EntryMeta {
   const v = mediaVersions();
   return {
     key: "k",
@@ -25,14 +25,14 @@ function entry(): EntryMeta {
     recipeVersion: v.recipes["pcm16m"],
     renderVersion: v.renderVersion,
     params: { audioVersion: v.audioVersion, rate: 16_000, layout: "mono" },
-    decoderClass: "symphonia-1",
+    decoderClass,
     files: [{ name: "chunk-000000.f32", bytes: 160_000 * 4, blake3: "0".repeat(64) }],
-    createdAt: 1,
+    createdAt,
   } as unknown as EntryMeta;
 }
 
 /** A library whose file's feed appears once its stage was prioritized. */
-function library(o: { located?: boolean; feed?: "present" | "afterPrioritize" | "never"; stage?: "failed" } = {}) {
+function library(o: { located?: boolean; feed?: "present" | "afterPrioritize" | "never"; stage?: "failed"; delayMs?: number; entries?: () => EntryMeta[] } = {}) {
   const log: string[] = [];
   let made = o.feed === "present";
   return {
@@ -42,11 +42,13 @@ function library(o: { located?: boolean; feed?: "present" | "afterPrioritize" | 
         locate: () => Effect.succeed(o.located === false ? undefined : LOCATED),
         prioritize: (fp: string, stage: string) => Effect.sync(() => {
           log.push(`prioritize:${stage}`);
-          if (o.feed !== "never") made = true;
+          if (o.feed === "never") return;
+          if (o.delayMs === undefined) made = true;
+          else setTimeout(() => (made = true), o.delayMs);
         }),
         stageStates: () => Effect.succeed(o.stage === undefined ? [] : [{ library: "lib1", stage: "pcm16m", version: "1", state: o.stage, code: "CODEC_UNAVAILABLE" }]),
       },
-      entriesFor: () => Effect.succeed(made ? [entry()] : []),
+      entriesFor: () => Effect.succeed(made ? (o.entries?.() ?? [entry()]) : []),
     },
   };
 }
@@ -96,7 +98,9 @@ describe("analysis.runLibrary", () => {
   test("a feed the stage cannot make is its refusal", async () => {
     const r = await runRig({ library: library({ feed: "never", stage: "failed" }).sources });
     const got = await r.library({});
-    expect(got._tag === "Failure" && got.failure).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { stage: "pcm16m", state: "failed" } });
+    // The stage row's code is the reason of the analysis's failure at its feed (review B2: a
+    // relayed code keeps its catalogue row's details; the rig checks every error's shape).
+    expect(got._tag === "Failure" && got.failure).toMatchObject({ code: "ANALYSIS_FAILED", details: { stage: "feed", reason: "CODEC_UNAVAILABLE" } });
     expect(r.calls).not.toContain("submit");
   });
 
@@ -124,6 +128,28 @@ describe("analysis.runLibrary", () => {
     for (let i = 0; i < 100 && !r.calls.includes("submit"); i++) await new Promise((res) => setTimeout(res, 20));
     expect(r.calls).toEqual(["submit"]);
     expect((await r.rig.wait([...r.admitted.keys()][0]!)).state).toBe("succeeded");
+  });
+
+  test("a failed job's error is relayed in its catalogue shape (review B2)", async () => {
+    const r = await runRig({ library: library({ feed: "present" }).sources });
+    const got = await r.library({ params: { probe: { text: '{"not":"a transcript"}', blake3: "0".repeat(64) } } });
+    expect(got._tag).toBe("Failure");
+  });
+
+  test("repeated wait false calls make one pipeline (review O2)", async () => {
+    const r = await runRig({ library: library({ feed: "afterPrioritize", delayMs: 300 }).sources });
+    for (let i = 0; i < 5; i++) expect((await r.library({ wait: false, params: slow(50) }))._tag).toBe("Success");
+    for (let i = 0; i < 150 && !r.calls.includes("submit"); i++) await new Promise((res) => setTimeout(res, 20));
+    await new Promise((res) => setTimeout(res, 200));
+    expect(r.calls.filter((c) => c === "submit")).toEqual(["submit"]);
+  });
+
+  test("the recipe names the entry media.pcm will read: the newest current one (review O4)", async () => {
+    const r = await runRig({ library: library({ feed: "present", entries: () => [entry("symphonia-1", 1), entry("ffmpeg-7", 2)] }).sources });
+    const got = await r.library({});
+    if (got._tag === "Failure") throw new Error(JSON.stringify(got.failure));
+    const params = (await r.job(got.success.job!)).params as { recipe: { input: { feed: { decoderClass: string } } } };
+    expect(params.recipe.input.feed.decoderClass).toBe("ffmpeg-7");
   });
 
   test("libraryOnlyRights keeps no project, no branch, the libraries named", () => {
