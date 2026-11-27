@@ -1110,7 +1110,7 @@ export interface AccountConfirmStale {
 }
 /**
  * `AGENT_ARGS`: the saved `prompt`'s parameter `field` refused (`reason`), with its `min`,
- * `max` or `values`.
+ * `max` or `values`; an unknown parameter names the prompt's `params`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "AgentArgs".
@@ -1119,6 +1119,7 @@ export interface AgentArgs {
   field: string;
   max?: number | null;
   min?: number | null;
+  params?: string[] | null;
   prompt: string;
   reason: string;
   values?: string[] | null;
@@ -3949,7 +3950,7 @@ export interface ProjectHooksUntrusted {
 export interface ProviderAccountChanged {
   accountHash?: string | null;
   cause?: string | null;
-  harness: string;
+  harness?: string | null;
   reason?: string | null;
 }
 /**
@@ -4138,9 +4139,15 @@ export interface ExecPolicyFile {
 export interface ProviderVersion {
   approvalPolicy?: string | null;
   approvalsReviewer?: string | null;
+  /**
+   * The probe's exit (`code`, `signal`) before its answer, init or result; the probe turn's
+   * `cost` (USD).
+   */
+  code?: number | null;
+  cost?: number | null;
   floor?: string | null;
   got?: string | null;
-  harness: string;
+  harness?: string | null;
   item?: string | null;
   kind?: string | null;
   missing?: string | null;
@@ -4151,6 +4158,7 @@ export interface ProviderVersion {
   reason?: string | null;
   rpcError?: string | null;
   sandbox?: string | null;
+  signal?: string | null;
   status?: string | null;
   timeoutMs?: number | null;
   userAgent?: string | null;
@@ -4383,14 +4391,18 @@ export interface RuleDenied {
 /**
  * `SANDBOX_DISABLED`: a warning; the `profile` runs unconfined on this `os` (`reason`:
  * `landlockDisabled`, `profileNotReady`, `spawnerUnconfined`); the worker profile's names the
- * job host's spawner (`sandbox`).
+ * job host's spawner (`sandbox`); a CLI session whose home cannot be granted (`reason:
+ * cliHomeNotGranted`, `cliHome: notGranted`, the owner `question` it waits on;
+ * `agent/sandbox.ts` `cliHomeWarning`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "SandboxDisabled".
  */
 export interface SandboxDisabled {
+  cliHome?: string | null;
   os: string;
   profile: string;
+  question?: string | null;
   reason: string;
   sandbox?: string | null;
 }
@@ -5109,6 +5121,7 @@ export const AgentArgsSchema = Schema.Struct({
   field: Schema.String,
   max: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   min: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  params: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   prompt: Schema.String,
   reason: Schema.String,
   values: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
@@ -6595,7 +6608,7 @@ export const projectHooksUntrustedMatches: Same<typeof ProjectHooksUntrustedSche
 export const ProviderAccountChangedSchema = Schema.Struct({
   accountHash: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  harness: Schema.String,
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const providerAccountChangedMatches: Same<typeof ProviderAccountChangedSchema.Type, ProviderAccountChanged> = true;
@@ -6699,9 +6712,11 @@ export const providerUnavailableMatches: Same<typeof ProviderUnavailableSchema.T
 export const ProviderVersionSchema = Schema.Struct({
   approvalPolicy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   approvalsReviewer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  code: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  cost: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   floor: Schema.optionalKey(Schema.NullOr(Schema.String)),
   got: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  harness: Schema.String,
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
   item: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   missing: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6712,6 +6727,7 @@ export const ProviderVersionSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rpcError: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sandbox: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
   status: Schema.optionalKey(Schema.NullOr(Schema.String)),
   timeoutMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   userAgent: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6826,8 +6842,10 @@ export const RuleDeniedSchema = Schema.Struct({
 });
 export const ruleDeniedMatches: Same<typeof RuleDeniedSchema.Type, RuleDenied> = true;
 export const SandboxDisabledSchema = Schema.Struct({
+  cliHome: Schema.optionalKey(Schema.NullOr(Schema.String)),
   os: Schema.String,
   profile: Schema.String,
+  question: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
   sandbox: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });

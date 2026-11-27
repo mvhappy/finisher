@@ -51,7 +51,7 @@
 //   plan's (AM-8 per mode; a reviewer that is not the requested one is AM-11's refusal, with the
 //   fix naming `agents.codex.guardian`), and `modelProvider` is `openai` (Decision 11 as amended:
 //   the user's `model_provider` applies, and Codex reports tokens only).
-import type { FinError } from "@finisher/contracts";
+import type { ErrorDetails, FinError } from "@finisher/contracts";
 import { posix, win32 } from "node:path";
 import { Effect } from "effect";
 import { finError } from "../../errors.ts";
@@ -89,7 +89,7 @@ export function codexHomeSpellings(home: { readonly dir: string; readonly real: 
 }
 
 /** `PROVIDER_VERSION {harness: codex, missing, …}`. */
-export function versionError(missing: string, message: string, extra: Record<string, unknown> = {}): FinError {
+export function versionError(missing: string, message: string, extra: ErrorDetails["PROVIDER_VERSION"] = {}): FinError {
   return finError("PROVIDER_VERSION", message, { harness: "codex", missing, ...extra }, "reinstall Finisher, or remove the configuration that reaches Codex");
 }
 

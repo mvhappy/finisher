@@ -25,7 +25,7 @@
     },
     "AgentArgs": {
       "additionalProperties": false,
-      "description": "`AGENT_ARGS`: the saved `prompt`'s parameter `field` refused (`reason`), with its `min`,\n`max` or `values`.",
+      "description": "`AGENT_ARGS`: the saved `prompt`'s parameter `field` refused (`reason`), with its `min`,\n`max` or `values`; an unknown parameter names the prompt's `params`.",
       "properties": {
         "field": {
           "type": "string"
@@ -41,6 +41,15 @@
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "params": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
@@ -7687,7 +7696,10 @@
           ]
         },
         "harness": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "reason": {
           "type": [
@@ -7696,9 +7708,6 @@
           ]
         }
       },
-      "required": [
-        "harness"
-      ],
       "type": "object"
     },
     "ProviderAuth": {
@@ -8237,6 +8246,21 @@
             "null"
           ]
         },
+        "code": {
+          "description": "The probe's exit (`code`, `signal`) before its answer, init or result; the probe turn's\n`cost` (USD).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "floor": {
           "type": [
             "string",
@@ -8250,7 +8274,10 @@
           ]
         },
         "harness": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "item": {
           "type": [
@@ -8312,6 +8339,12 @@
             "null"
           ]
         },
+        "signal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "status": {
           "type": [
             "string",
@@ -8339,9 +8372,6 @@
           ]
         }
       },
-      "required": [
-        "harness"
-      ],
       "type": "object"
     },
     "ProxyUnavailable": {
@@ -8878,13 +8908,25 @@
     },
     "SandboxDisabled": {
       "additionalProperties": false,
-      "description": "`SANDBOX_DISABLED`: a warning; the `profile` runs unconfined on this `os` (`reason`:\n`landlockDisabled`, `profileNotReady`, `spawnerUnconfined`); the worker profile's names the\njob host's spawner (`sandbox`).",
+      "description": "`SANDBOX_DISABLED`: a warning; the `profile` runs unconfined on this `os` (`reason`:\n`landlockDisabled`, `profileNotReady`, `spawnerUnconfined`); the worker profile's names the\njob host's spawner (`sandbox`); a CLI session whose home cannot be granted (`reason:\ncliHomeNotGranted`, `cliHome: notGranted`, the owner `question` it waits on;\n`agent/sandbox.ts` `cliHomeWarning`).",
       "properties": {
+        "cliHome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "os": {
           "type": "string"
         },
         "profile": {
           "type": "string"
+        },
+        "question": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "reason": {
           "type": "string"

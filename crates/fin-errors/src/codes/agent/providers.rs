@@ -4,7 +4,8 @@
 //! A failed turn carries the adapter's turn facts (`sessions.rs`): Claude Code's `harness`,
 //! `subtype`, `status`, `terminalReason`; Codex's `harness`, `codexErrorInfo`, `status`; the
 //! built-in agent's model server `status` (null for a connection) and `providerCode`. A
-//! detector's `problem` (`claude/detect.ts`, `codex/detect.ts`) carries no details.
+//! detector's `problem` (`claude/detect.ts`, `codex/detect.ts` `problemOf`) drops the details of
+//! whatever it holds, so every field of a code a detector can report is optional.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -92,7 +93,8 @@ impl Details for ProviderUnavailable {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProviderVersion {
-    pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,6 +131,14 @@ pub struct ProviderVersion {
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub got: Option<String>,
+    /// The probe's exit (`code`, `signal`) before its answer, init or result; the probe turn's
+    /// `cost` (USD).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
 }
 
 impl Details for ProviderVersion {
@@ -175,7 +185,8 @@ impl Details for ProviderAuth {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProviderAccountChanged {
-    pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

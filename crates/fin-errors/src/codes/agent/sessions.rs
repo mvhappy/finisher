@@ -234,7 +234,7 @@ impl Details for SavedPromptUnknown {
 }
 
 /// `AGENT_ARGS`: the saved `prompt`'s parameter `field` refused (`reason`), with its `min`,
-/// `max` or `values`.
+/// `max` or `values`; an unknown parameter names the prompt's `params`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AgentArgs {
@@ -247,6 +247,8 @@ pub struct AgentArgs {
     pub max: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Vec<String>>,
 }
 
 impl Details for AgentArgs {

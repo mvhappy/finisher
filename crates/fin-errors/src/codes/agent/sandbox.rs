@@ -60,7 +60,9 @@ impl Details for SandboxUnavailable {
 
 /// `SANDBOX_DISABLED`: a warning; the `profile` runs unconfined on this `os` (`reason`:
 /// `landlockDisabled`, `profileNotReady`, `spawnerUnconfined`); the worker profile's names the
-/// job host's spawner (`sandbox`).
+/// job host's spawner (`sandbox`); a CLI session whose home cannot be granted (`reason:
+/// cliHomeNotGranted`, `cliHome: notGranted`, the owner `question` it waits on;
+/// `agent/sandbox.ts` `cliHomeWarning`).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SandboxDisabled {
@@ -69,6 +71,10 @@ pub struct SandboxDisabled {
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_home: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
 }
 
 impl Details for SandboxDisabled {
