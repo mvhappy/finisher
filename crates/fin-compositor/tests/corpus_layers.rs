@@ -116,7 +116,8 @@ fn corpus_skips_exactly_the_expected_layers() {
     assert_eq!(got, want, "the corpus's skips are not the expected ones");
 }
 
-/// The list above is the whole corpus directory: a new project cannot be left out.
+/// `PROJECTS` (`common/corpus.rs`, which the `corpus_json` exporter shares) is the whole corpus
+/// directory: a new project cannot be left out of this test or of the export.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn corpus_list_is_the_directory() {

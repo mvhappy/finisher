@@ -217,6 +217,8 @@ test("sampling_skip_fails_where_required", () => {
   expect(missingApis(none, { FIN_REQUIRE_BROWSER_GPU: "1" }).skipped).toEqual([]);
   expect(missingApis({ gpu: true, av1: false }, { FIN_REQUIRE_HW_DECODE: "1" })).toEqual({ required: ["no AV1 decode (VideoDecoder.isConfigSupported)"], skipped: [] });
   expect(missingApis({ gpu: false, av1: true }, { FIN_REQUIRE_HW_DECODE: "1" })).toEqual({ required: [], skipped: ["no WebGPU"] });
+  // FIN_REQUIRE_BROWSER_GPU=1 also requires the decode: only AV1 missing still fails.
+  expect(missingApis({ gpu: true, av1: false }, { FIN_REQUIRE_BROWSER_GPU: "1" }).required).toEqual(["no AV1 decode (VideoDecoder.isConfigSupported)"]);
   expect(missingApis({ gpu: true, av1: true }, { FIN_REQUIRE_BROWSER_GPU: "1" })).toEqual({ required: [], skipped: [] });
 });
 
