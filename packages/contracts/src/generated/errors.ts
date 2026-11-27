@@ -6061,14 +6061,18 @@ export interface PreviewUnsupported {
   missing: string[];
 }
 /**
- * `PRICING_UNKNOWN`: no price for the `provider`'s `model`.
+ * `PRICING_UNKNOWN`: no price for the `provider`'s `model`; for Codex on an API key, `reason:
+ * "serviceTier"` and the unpriced `tier` (plan 7E Task 13, Decision 11).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PricingUnknown".
  */
 export interface PricingUnknown {
+  harness?: string | null;
   model: string;
   provider: string;
+  reason?: string | null;
+  tier?: string | null;
 }
 /**
  * `PRIVATE_FILE_UNSAFE`: the file and what lets another account read it.
@@ -11462,8 +11466,11 @@ export const PreviewUnsupportedSchema = Schema.Struct({
 });
 export const previewUnsupportedMatches: Same<typeof PreviewUnsupportedSchema.Type, PreviewUnsupported> = true;
 export const PricingUnknownSchema = Schema.Struct({
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model: Schema.String,
   provider: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tier: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pricingUnknownMatches: Same<typeof PricingUnknownSchema.Type, PricingUnknown> = true;
 export const PrivateFileUnsafeSchema = Schema.Struct({

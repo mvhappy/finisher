@@ -176,12 +176,36 @@ export function comparePictures(times, looks, players, tolerance, provider) {
 
 /**
  * The most a covered time's pictures may differ (`pictureDistance`) for the provider that drew the
- * player's canvas. Measured only for `serverFrames`, where both sides are the server's own render
- * (same frame 0.3, a frame off 1.6): see `preview.mjs`. The browser compositor renders on another
- * GPU path, so its distance from `fin look` is not that bound; 6F Task 9 measures it at the dissolve
- * and adds it here. Until then a compositor run fails here, naming the provider.
+ * player's canvas, measured at the dissolve (9.8 s) against `fin look`'s still:
+ * - `serverFrames`: both sides are the server's own render. The same frame is 0.3, a frame off
+ *   1.6 (see `preview.mjs`).
+ * - `compositor` (6F Task 9; `FIN_PREVIEW_PROVIDER=compositor`, SwiftShader on Linux, planes
+ *   ingest): the same frame 0.32, 1 frame off 1.72, 2 frames off 2.74. The bound is 1, the same
+ *   as for server frames: it catches a frame off at the 50/50 blend with 3× to spare on the same
+ *   frame and 1.7× on a frame off.
+ * Any other provider fails here, naming itself.
  */
-const PICTURE_TOLERANCE = { serverFrames: 1 };
+const PICTURE_TOLERANCE = { serverFrames: 1, compositor: 1 };
+
+/**
+ * What the compositor's report must show of its Lottie draws while client Lottie is on (6F Task 9):
+ * the reel's Lottie layer taken past the size gate at least once (`lottieDraws.pastSizeGate`: drawn,
+ * or answered with the look's own verdict for it), and no size refusal at a side already past the
+ * gate (`sizeRefusedAfterPass`). The first draw's `TEMPLATE_UNCHECKED {sizeUnchecked}` is accepted by
+ * design only because of these. The reel's template names a family the project does not pin on an
+ * offline host, so the look and the client both answer `FONT_UNPINNED` (the layer not drawn) past the
+ * gate: `drawn` is reported but not required. Nothing is asked of another provider, or of client
+ * Lottie off.
+ */
+export function lottieDrawProblems(report) {
+  if (report.provider !== "compositor" || report.lottie !== "client") return [];
+  const d = report.lottieDraws;
+  if (d === undefined) return ["the compositor's report has no lottieDraws"];
+  const out = [];
+  if (!(d.pastSizeGate > 0)) out.push("the reel's Lottie layer never got past the size gate in the compositor");
+  if (d.sizeRefusedAfterPass !== 0) out.push(`${d.sizeRefusedAfterPass} size refusals after the Lottie layer was drawn at that side`);
+  return out;
+}
 export function pictureTolerance(provider) {
   const t = PICTURE_TOLERANCE[provider];
   if (t === undefined) throw new Error(`no measured picture tolerance for provider ${provider}: measure the dissolve's distance from fin look for it (6F Task 9) and add it to PICTURE_TOLERANCE in scripts/e2e/preview-lib.mjs`);
@@ -239,7 +263,10 @@ export function browserArgs({ webgpu, platform = process.platform, env = process
   const autoplay = "--autoplay-policy=no-user-gesture-required";
   if (!webgpu) return ["--disable-unsafe-webgpu", autoplay];
   const args = ["--enable-unsafe-webgpu", autoplay];
-  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader");
+  // A WebGPU canvas there also needs Vulkan and ANGLE on SwiftShader (else `getCurrentTexture()`
+  // throws), and Vulkan's compositing on SwiftShader (else the page never shows the canvas: a
+  // screenshot or `drawImage` of it reads nothing). 6F Task 9; the harness's `gpuArgs` too.
+  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
   return args;
 }
 

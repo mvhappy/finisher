@@ -31,8 +31,9 @@ pub struct Script {
     /// Whether `thread/resume` brings back the thread's dynamic tools (Task 0 Step 3 decides it
     /// per pin; default `true`).
     pub resume_restores_dynamic_tools: Option<bool>,
-    /// `thread/revert` answers `threadRollbackFailed` and changes nothing.
-    pub revert_fails: bool,
+    /// `thread/revert` answers `threadRollbackFailed` and changes nothing: `true` always, a
+    /// number `n` only the first `n` reverts of the process (a retry that then succeeds).
+    pub revert_fails: RevertFails,
     /// FAKE-ONLY (no real binary was seen doing either; for detection's failure paths):
     /// `account/read` is never answered, the process exiting 1 (`crash`) or carrying on (`hang`).
     pub account_read: Option<AccountRead>,
@@ -43,6 +44,30 @@ pub struct Script {
     /// (AM-11's refusal is tested against it; the real binary was not seen doing so).
     pub force_reviewer: Option<String>,
     pub turns: Vec<Turn>,
+}
+
+/// The script's `revertFails`: `true`/`false`, or how many reverts fail first.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum RevertFails {
+    Always(bool),
+    First(u32),
+}
+
+impl Default for RevertFails {
+    fn default() -> Self {
+        Self::Always(false)
+    }
+}
+
+impl RevertFails {
+    /// Whether the revert after `failed` failed ones fails too.
+    pub fn fails(self, failed: u32) -> bool {
+        match self {
+            Self::Always(b) => b,
+            Self::First(n) => failed < n,
+        }
+    }
 }
 
 /// The script's `sandbox` (Task 9S, §3.5 item 8).

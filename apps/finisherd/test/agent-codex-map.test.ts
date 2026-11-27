@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { FinError, ProviderEvent } from "@finisher/contracts";
 import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
-import { CodexMapper, COMMAND_OUTPUT_MAX, GUARDIAN_REASON_MAX, SIGNIN_FIX, TotalDeltaUsage, turnEnd, turnError } from "../src/agent/codex/map.ts";
+import { CodexUsage } from "../src/agent/codex/usage.ts";
+import { CodexMapper, COMMAND_OUTPUT_MAX, GUARDIAN_REASON_MAX, SIGNIN_FIX, turnEnd, turnError } from "../src/agent/codex/map.ts";
 import { decodeIncoming, decodeNotification, type ServerNotification } from "../src/agent/codex/rpc.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(ProviderEvent);
@@ -131,9 +132,9 @@ describe("prompt_to_nodes: the turn's content", () => {
   });
 });
 
-describe("usage (the seam Task 13 replaces)", () => {
+describe("usage (Task 13's `usage.ts` through the mapper)", () => {
   test("each update is the delta of total over the instance's last total; cached input is cacheRead", () => {
-    const m = new CodexMapper(new TotalDeltaUsage());
+    const m = new CodexMapper(new CodexUsage({ cost: () => ({}) }));
     const { events } = all(m, [usage({ inputTokens: 1200, cachedInputTokens: 400, outputTokens: 80, reasoningOutputTokens: 16 }), usage({ inputTokens: 1500, cachedInputTokens: 400, outputTokens: 100, reasoningOutputTokens: 16 }), usage({ inputTokens: 1500, cachedInputTokens: 400, outputTokens: 100, reasoningOutputTokens: 16 })]);
     expect(events).toEqual([
       { type: "usage", input: 800, output: 80, cacheRead: 400, cacheWrite: 0, reasoning: 16 },

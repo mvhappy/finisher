@@ -2,7 +2,9 @@
 //! premultiplied RGBA8 raster (`Rgba`: images, SVG and Lottie frames, made once per layer and
 //! handed to both compositors as inputs), or a raster covering part of its base box (`Part`:
 //! a caption's block, placed at its origin in a base box that is the frame, and its word
-//! quads, 6D Task 20). Nested groups are not pictures a provider returns: the compositors make
+//! quads, 6D Task 20), or a picture already on the GPU (`Texture`, 6F Task 9: a `VideoFrame`
+//! copied by `copyExternalImageToTexture`, a Lottie frame written by `writeTexture`; the GPU
+//! compositor only). Nested groups are not pictures a provider returns: the compositors make
 //! them internally.
 //!
 //! Ingest of `Rgba` (both compositors): a texel whose alpha is 0 is transparent black, colour
@@ -55,12 +57,32 @@ pub struct PartPicture<'a> {
     pub rect: RectF64,
 }
 
+/// An RGBA8 picture already on the GPU (6F Decisions 4, 19): an `rgba8unorm` texture of `size`
+/// with `TEXTURE_BINDING`, in display orientation, ingested as an [`RgbaPicture`] is, without the
+/// upload. `premultiplied: false` (a Lottie frame's straight alpha) is premultiplied in the
+/// shader, in float, where native premultiplies to 8 bits (`round(c·a/255)`): the two differ by
+/// at most 0.5/255 a channel, inside T1. The CPU reference reads no GPU memory: give it the
+/// picture's bytes as an `Rgba` picture.
+#[cfg(not(target_os = "wasi"))]
+#[derive(Debug, Clone, Copy)]
+pub struct TexturePicture<'a> {
+    pub texture: &'a wgpu::Texture,
+    pub size: Size,
+    /// The size the base box is fitted from (as [`RgbaPicture::display`]).
+    pub display: Size,
+    pub colour: RgbaColour,
+    /// Whether the colour is premultiplied by alpha (an opaque frame's is either way).
+    pub premultiplied: bool,
+}
+
 /// A layer's picture.
 #[derive(Debug, Clone, Copy)]
 pub enum Picture<'a> {
     Yuv(SourceFrame<'a>),
     Rgba(RgbaPicture<'a>),
     Part(PartPicture<'a>),
+    #[cfg(not(target_os = "wasi"))]
+    Texture(TexturePicture<'a>),
 }
 
 impl Picture<'_> {
@@ -69,6 +91,8 @@ impl Picture<'_> {
         match self {
             Picture::Yuv(f) => f.size,
             Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => r.size,
+            #[cfg(not(target_os = "wasi"))]
+            Picture::Texture(t) => t.size,
         }
     }
 
@@ -90,6 +114,8 @@ impl Picture<'_> {
                 .display
                 .unwrap_or_else(|| display_size(f.size, f.rotation, f.pixel_aspect)),
             Picture::Rgba(r) | Picture::Part(PartPicture { raster: r, .. }) => r.display,
+            #[cfg(not(target_os = "wasi"))]
+            Picture::Texture(t) => t.display,
         }
     }
 
@@ -97,7 +123,7 @@ impl Picture<'_> {
     pub fn rotation(&self) -> Rotation {
         match self {
             Picture::Yuv(f) => f.rotation,
-            Picture::Rgba(_) | Picture::Part(_) => Rotation::R0,
+            _ => Rotation::R0,
         }
     }
 }
@@ -272,7 +298,32 @@ pub(crate) fn picture_readable(pic: &Picture) -> Result<(), Value> {
             }
             Ok(())
         }
+        #[cfg(not(target_os = "wasi"))]
+        Picture::Texture(t) => texture_readable(t),
     }
+}
+
+/// A texture picture is an `rgba8unorm` 2D texture of its `size` that can be sampled, and its
+/// display size is not empty.
+#[cfg(not(target_os = "wasi"))]
+fn texture_readable(t: &TexturePicture) -> Result<(), Value> {
+    let x = t.texture;
+    let reason = if t.size.width == 0 || t.size.height == 0 {
+        Some("the texture is empty")
+    } else if (x.width(), x.height()) != (t.size.width, t.size.height) {
+        Some("the texture is not of the picture's size")
+    } else if x.format() != wgpu::TextureFormat::Rgba8Unorm
+        || x.dimension() != wgpu::TextureDimension::D2
+    {
+        Some("the texture is not a 2D rgba8unorm texture")
+    } else if !x.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING) {
+        Some("the texture cannot be sampled (no TEXTURE_BINDING)")
+    } else if t.display.width == 0 || t.display.height == 0 {
+        Some("the display size is empty")
+    } else {
+        None
+    };
+    reason.map_or(Ok(()), |r| Err(json!({ "format": "texture", "reason": r })))
 }
 
 #[cfg(all(test, target_pointer_width = "64"))]
