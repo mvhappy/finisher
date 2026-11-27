@@ -4,19 +4,17 @@
 `fin transcript show|cut|keep` start an analysis on a miss (`analysis.run`, then read by ref); `show --no-wait` prints the job; `fin analysis run`; `MODELS_FETCHING` (owner decision 2026-11-27, exit 5).
 
 ## Status
-Implemented and committed; plan 20b box ticked, as-built note written. Three fin tests still fail (below).
+Done; merged with home/sp4c-edit-breadth; plan 20b ticked with its as-built note. Awaiting the owner's review and landing.
 
 ## Next step
-- Fix `cli_apply_paper` `paper_without_transcript_sends_reads_only` and `paper_without_transcript_fix_names_fin_transcript`: they likely still expect the old 20a fix text (`NO_ANALYZER_FIX`, now `NOT_ANALYZED_FIX`); read their failure output before changing anything.
-- Fix `cli_output_schema` `every_typed_output_is_exercised`: a new declared output is never printed by a test (probably `analysis.run`'s `RunState::Ready` branch or `analysis status`'s typed `making` rows); exercise it.
-- Then rerun `FIN_REQUIRE_SERVER=1 cargo test -p fin`, clippy, `node scripts/gates.mjs`.
-- Uncommitted-review item: confirm the owner is fine with caption import / resync / apply staying read-only (plan deviation note).
+Owner review. Open design point for review: caption import --from-transcript, caption resync and apply's paper edits only read (plan deviation note).
 
 ## Blockers/questions
 None.
 
-## Last verification (2026-11-27)
-- pass: `cargo test -p fin-errors`; `cargo clippy --workspace --all-targets -- -D warnings`.
-- fail: `FIN_REQUIRE_SERVER=1 cargo test -p fin --no-fail-fast` (3 tests, listed above); every other target passed, including `cli_transcript` and `cli_transcript_run`.
-- not run (shutdown): `node scripts/gates.mjs`. finisherd was not touched, so tsc/vitest don't apply.
-- fail-first seen: all 6 `cli_transcript_run` tests and the 2 changed `cli_transcript` tests failed against the base code.
+## Last verification (2026-11-27, after the merge)
+- pass: `FIN_REQUIRE_SERVER=1 cargo test -p fin --no-fail-fast` (925 tests, 0 failed).
+- pass: `cargo clippy --workspace --all-targets -- -D warnings`.
+- pass: `node scripts/gates.mjs`, all 58, after the module move.
+- After the move (no behaviour change), rerun and passing: fin's bins plus `cli_transcript`, `cli_transcript_run`, `cli_apply_paper` and `cli_output_schema` (436 tests).
+- finisherd not touched: tsc and vitest not applicable.
