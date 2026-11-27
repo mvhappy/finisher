@@ -514,6 +514,17 @@ through `packages/core-types`' generator, never hand-written (#599 item 3).
      them as another author's), its row's state is `carried`. An answer of another generation
      drops it with `HISTORY_REWOUND {reason: "GENERATION"}` (implementer: the store's own refusal
      of a commit on a history that is gone; not `PENDING_DROPPED`, which is for unsent edits).
+  6. *(Fable judge, 2026-11-27, on the review of the branch: point 5's drop was a false
+     "dropped" when the commit survived the rewind.)* Point 5's drop is judged by `tx.get` on
+     the new history, not by the old answer: committed resolves, set aside or unseen drops with
+     `HISTORY_REWOUND {reason: GENERATION, status}` (`setAside {reason, origin}` when set aside;
+     `status: "unknown", cause` when `tx.get` is refused; no `rev`, as a rev of the lost history
+     means nothing). A carried tx of another generation is never resent: the store commits a
+     retry whose `baseRev` is below the fork. Review fix (2)'s fence holds only at or above the
+     fork. A definitive refusal still drops it with the server's error (the dedupe runs first); a
+     lost `tx.get` asks again with the send backoff; a new handle while it is out asks afresh.
+     Accepted residual: a send lost in transport that the server commits after `tx.get` said
+     `unseen` is a false drop.
 
 - [x] **5.1 Failing tests** (`pending.test.ts`, with `FakeRpc` and a fake handle):
   `one_in_flight`, `settles_on_stream_not_on_answer`, `refusal_rejects_and_sends_next`,
@@ -533,24 +544,32 @@ through `packages/core-types`' generator, never hand-written (#599 item 3).
   `feat(preview): a pending queue that sends, resends and survives a re-snapshot (#321, arch D50)`.
 
 **As built** (Task 5):
-- `PendingQueue` and `PendingHandle` live in `session/pending.ts`: the handle's pending surface
-  is its own interface, not optional `SessionHandle` members. `PreviewSession` keeps the handle
-  on a lost stream while anything is pending, re-snapshots only on a refused resubscribe, and
-  emits a `speculative` event that redraws the player; edits and drags redraw without sending.
-- The 5.1 list was replaced by review fix 5 and the Fable rulings: `pending.test.ts` has 25
-  tests (the review-fix names, plus `forced_resnapshot_drops_queued`, `rewind_drops_queued`,
-  `transport_codes_resend_others_refuse`, `reopen_resends_at_once`,
-  `carried_holds_new_edits_behind_it`, `unknown_event_type_is_skipped`,
-  `refused_propose_queues_nothing`, `edits_and_drags_redraw_not_send`, the catalogue codes);
-  `snapshot.test.ts` adds `rev_unavailable_resnapshots`, `rev_unavailable_from_snapshot_is_final`
-  and `base_rev_ahead_resnapshots_only_a_kept_handle`.
-- `PENDING_DROPPED {reason: resync | historyChanged | withdrawn, cause?}` (class conflict) is in
-  `fin-errors`' core codes. The wire shapes come from `schemars` derives behind `fin-wasm`'s
-  `schema` feature, exported by `fin-store`'s `export_schema` example (a dev-dependency).
+- `PendingQueue` and `PendingHandle` live in `session/pending.ts` (its errors and generation
+  checks in `session/pending-errors.ts`): the handle's pending surface is its own interface, not
+  optional `SessionHandle` members. `PreviewSession` keeps the handle on a lost stream while
+  anything is pending, asked before each read (an edit made while a snapshot is out holds it,
+  and that snapshot is set aside), re-snapshots only on a refused resubscribe, and emits a
+  `speculative` event that redraws the player; edits and drags redraw without sending. Its
+  `close()` tells the queue (`closed` hook): every `settled` rejects `PREVIEW_SESSION_CLOSED`,
+  the queued txs and drags leave the core, no backoff survives. A final refusal
+  (`SERVER_TOO_OLD`: the core's `reject` returns) drops the queued txs at once and redraws.
+- The 5.1 list was replaced by review fix 5, the Fable rulings and the branch review: tests in
+  `pending.test.ts` (24), `pending-lifecycle.test.ts` (13: re-reads, close, final refusals,
+  withdraw, the carried tx's other answers, a rebase-conflict drop, a `markSent` trap),
+  `pending-crossed.test.ts` (11: ruling 6) and 3 in `snapshot.test.ts`
+  (`rev_unavailable_resnapshots`, `rev_unavailable_from_snapshot_is_final`,
+  `base_rev_ahead_resnapshots_only_a_kept_handle`); fin-store's `integration_rewind.rs` checks
+  that a record below a rewind reads `committed` from `tx_status`.
+- `PENDING_DROPPED {reason, cause?}` (class conflict; `reason` an open string: `resync`,
+  `historyChanged`, `withdrawn`) is in `fin-errors`' core codes; `HISTORY_REWOUND` gains the
+  optional `status`, `setAside` and `cause` of ruling 6. The wire shapes come from `schemars`
+  derives behind `fin-wasm`'s `schema` feature, exported by `fin-store`'s `export_schema` example
+  (a dev-dependency). `ClientRpc` gains `txGet` (`tx.get`, its tagged wire form).
 - The harness `pending` step is `harness/client-pending.ts`. It runs after `frame` on the edit
   step's player mount: the session's `ops.subscribe` goes through `holdable`, and the queue's
-  `txCommit` holds the reply. The step passes in Chromium and both Electron shells (2026-11-27,
-  SwiftShader/lavapipe, about 0.5 s each).
+  `txCommit` holds the reply. A second edit queued behind the first is rebased by the real core
+  over the foreign `fin` commit that lands in between. The step passes in Chromium and both
+  Electron shells (2026-11-27, SwiftShader/lavapipe, about 0.5 s each).
 - Media §12 follows review fix 1, not 5.3's quoted text: a lost stream keeps the handle and
   resubscribes, and only a refused resubscribe re-snapshots, which drops the queued edits.
 
