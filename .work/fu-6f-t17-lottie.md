@@ -5,18 +5,22 @@
 JSON and text-slot images shared with native (one definition); off until Task 18 (`enabled`).
 
 ## Status
-- Implemented and pushed: graphic_time, lottie-plan split, fin-container::dotlottie, fin-wasm
-  lottie_frame + bindings, Lottie worker/slots/host, media.templateVerdict, harness row.
-- Judge rulings recorded in the plan's Task 17 "As built".
+- Done and pushed; judge rulings (Q1–Q3, wasm budget) recorded in the plan's Task 17 "As built".
 
 ## Next step
-- Main wasm is 13,713,624 B, over the 12 MiB budget: apply the judge's ruling on it.
-- Finish the verification sweep (clippy, crate tests, gates) and record it here.
+- Landing: merge integration. Lane C (6F Tasks 8–9) edits `crates/fin-wasm/Cargo.toml`,
+  `crates/fin-wasm/src/bindings/mod.rs` and the export list in `scripts/build-wasm.test.mjs`
+  (integration added `schemaVersion` there in f4894a232): keep both sides' entries, never one list.
+- After the merge: `node scripts/build-wasm.mjs` (budget 14 MiB), then re-run the verification below.
 
 ## Blockers/questions
-- Wasm size budget: ruling pending (raise with a plan note vs third build vs tooling).
+- None.
 
-## Last verification
-- cargo test -p fin-wasm --test lottie_frame: 6 pass. vitest lottie-slots + lottie-host: 7 pass.
-- vitest template-verdict, contracts scopes/output-conventions: pass.
-- harness lottie: 3 pass (chromium, electron, electron-open-codecs).
+## Last verification (2026-11-27)
+- cargo test fin-wasm (153), fin-graphics --features lottie (131), fin-probe/container/media (534),
+  fin-workers --bin lotti (8) and --test media_lottie, media_template_check (27): pass.
+- clippy -D warnings, all targets: fin-graphics (lottie), fin-media, fin-probe, fin-container,
+  fin-wasm (host and wasm32), fin-workers: clean.
+- vitest: lottie-slots + lottie-host 7, template-verdict 3, contracts scopes/output: pass.
+- harness lottie 3/3 (chromium, electron, electron-open-codecs); harness smoke 17 pass, 1 skip.
+- tsc tsconfig/build/harness clean; check:npm-age clean; gates.mjs 57/57.
