@@ -45,9 +45,15 @@ describe("registration", () => {
       // The pump runs it: each file's transcript is made once.
       const fa = await rig.fp("a.wav");
       const fb = await rig.fp("b.wav");
-      await done(rig, fa);
+      const ra = await done(rig, fa);
       await done(rig, fb);
       expect(jobsOf(rig, fa)).toHaveLength(1);
+      // Done by its job, not from the cache: the plugin's answer passed its check, and the
+      // committed result is in 5D's batch shape, which the pump read as this file's done row.
+      expect(ra!.code).toBeUndefined();
+      const [ja] = jobsOf(rig, fa);
+      expect(ja!.state).toBe("succeeded");
+      expect(ja!.result).toEqual({ artifact: expect.stringMatching(/^ar:transcript:/), existed: false, fingerprint: fa, items: { [fa]: { artifact: expect.any(String), existed: false, fingerprint: fa } }, itemErrors: [] });
       // A name the 5D grammar takes: `@scope/name` is `scope.name`, a long one hashed.
       expect(stageNameOf("@finisher/speech", "speech")).toBe("analyze:finisher.speech:speech");
       const long = stageNameOf(`@${"s".repeat(39)}/${"n".repeat(60)}`, "a".repeat(32));

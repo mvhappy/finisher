@@ -25,7 +25,7 @@ import { PluginTables } from "../../src/plugins/tables.ts";
 import { closeLiveRigs, type LiveRig, liveRig, liveRoots } from "../library/support/live.ts";
 import { registerTestStageKind, type Seen, type TestStageKnobs, testStage } from "../library/support/stages.ts";
 import { RUN_ANALYZER } from "./analysis-run-rig.ts";
-import { ANALYZER, GRANTS, ID, installProbe, MODEL, TRANSCRIPT, VERSION, writes } from "./plugin-cold-rig.ts";
+import { ANALYZER, GRANTS, ID, installProbe, MODEL as COLD_MODEL, TRANSCRIPT, VERSION, writes } from "./plugin-cold-rig.ts";
 
 export const ACTOR = { kind: "local", id: "test" } as const;
 export const WAIT = 60_000;
@@ -44,7 +44,9 @@ export const STAGE_ANALYZER = {
 /** The analyzer's defaults that make each job sleep `ms` first (a job to catch while it runs). */
 export const sleeping = (ms: number) => ({ n: 1, probe: writes(TRANSCRIPT, { sleepMs: ms }) });
 
-export const MODEL_B = { ...MODEL, id: "asr", url: "https://models.example.org/asr.onnx", sha256: "b".repeat(64) };
+/** A whole `ModelRef` (fin-node's model store refuses one without `purpose`). */
+export const MODEL = { ...COLD_MODEL, purpose: "model.vad" };
+export const MODEL_B = { ...MODEL, id: "asr", purpose: "model.asr", url: "https://models.example.org/asr.onnx", sha256: "b".repeat(64) };
 
 /** A 16-bit mono PCM WAV of a tone (`seed` changes the bytes, so the fingerprint). */
 export function writeWav(path: string, seed: number, frames = 1600): void {
@@ -308,4 +310,4 @@ export async function stageRig(o: StageRigOptions = {}): Promise<StageRig> {
   return rig;
 }
 
-export { ID, MODEL, TRANSCRIPT, VERSION, writes };
+export { ID, TRANSCRIPT, VERSION, writes };
