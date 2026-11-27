@@ -163,9 +163,11 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &LookArgs) -> Result<Val
         payload["originals"] = json!(true);
     }
     let mut answer = backend.project_call("media.look", payload)?;
-    // The head the server read again and draws (#688); a server before it names none: the
-    // snapshot's, which is never newer, so the cursor marks no more than was shown.
-    let rev = answer["rev"].as_u64().unwrap_or(snap.rev);
+    // The head the job drew (#688; queued, the head the server read as it submitted the job).
+    // A server before #688 names none: the answer says the snapshot's, which the stills are of
+    // or come after, and marks no read, as `--no-wait` marks none.
+    let drawn = answer["rev"].as_u64();
+    let rev = drawn.unwrap_or(snap.rev);
     let queued = answer.get("job").is_some_and(Value::is_string);
     if let Some(m) = answer.as_object_mut() {
         // `--no-wait`: the job drawing them, by its id (#571 item 4); else the frames. `kind`
@@ -179,16 +181,16 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &LookArgs) -> Result<Val
         m.insert("rev".into(), json!(rev));
     }
     // A queued look shows nothing yet: it marks no read (`fin wait` is not one).
-    if queued {
-        return Ok(answer);
+    match drawn {
+        Some(rev) if !queued => Ok(crate::seen::saw_at(
+            backend,
+            &branch,
+            rev,
+            snap.generation.as_ref(),
+            answer,
+        )),
+        _ => Ok(answer),
     }
-    Ok(crate::seen::saw_at(
-        backend,
-        &branch,
-        rev,
-        snap.generation.as_ref(),
-        answer,
-    ))
 }
 
 #[cfg(test)]

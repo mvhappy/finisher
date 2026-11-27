@@ -82,6 +82,10 @@ describe("the kind", () => {
     expect(k.dedupe!({ ...base, to: "2" })).not.toBe(k.dedupe!(base));
     expect(k.dedupe!({ ...base, rev: 4 })).not.toBe(k.dedupe!(base));
     expect(listenDedupe({ ...base, rev: undefined } as never)).toBeUndefined();
+    // #688: the same rev at another generation of the branch (after a rewind) is another listen.
+    const g = (incarnation: string, n: number) => ({ generation: { incarnation, n } });
+    expect(k.dedupe!(base, g("i1", 1))).toBe(listenDedupe(base, { generation: { n: 1, incarnation: "i1" } }));
+    for (const other of [g("i1", 2), g("i2", 1), undefined]) expect(k.dedupe!(base, other), JSON.stringify(other)).not.toBe(k.dedupe!(base, g("i1", 1)));
   });
 
   test("params are fin-media's ListenParams; the plan samples are the host's", () => {
@@ -144,9 +148,15 @@ describe("the RPC and the job", () => {
     const prep = (from: string, to: string) => Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => engines[0]!.prepareListenJob("main", "tl1", from, to, inDir), catch: toFinError })));
     expect((await prep("0", "1000000000")).code).toBe("INVALID_RANGE");
     expect((await prep("0", "4")).code).toBe("INVALID_RANGE");
-    // `wait: false` answers the job's id at once (#571 item 4), and the head it measures (#688).
-    const { job, rev } = (await run(listen(deps, OWNER, { projectId: pid, from: "1", to: "2", wait: false }))) as { job: string; rev: number };
-    expect(rev).toBe(JSON.parse(await engines[0]!.snapshot("main")).rev);
+    // `wait: false` answers the job's id at once (#571 item 4), and the head read when it was
+    // submitted (#688); the job is keyed by that head's generation too (its host state).
+    const specs: Array<{ readonly host?: unknown }> = [];
+    const submit = ((o, spec) => (specs.push(spec), t.engine.submit(o, spec))) as typeof t.engine.submit;
+    const recorded = { registry, engine: { submit, wait: t.engine.wait.bind(t.engine) } };
+    const { job, rev } = (await run(listen(recorded, OWNER, { projectId: pid, from: "1", to: "2", wait: false }))) as { job: string; rev: number };
+    const head = JSON.parse(await engines[0]!.snapshot("main")) as { rev: number; generation: unknown };
+    expect(rev).toBe(head.rev);
+    expect(specs.map((s) => s.host)).toEqual([{ generation: head.generation }]);
     expect((await t.wait(job, 120_000)).state).toBe("succeeded");
   }, 180_000);
 

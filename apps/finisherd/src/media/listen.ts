@@ -3,8 +3,10 @@
 // resolves the timeline (the first when none is named) and the range (the whole timeline when
 // absent), refuses a time that is not a rational (`INVALID_TIME`) and a range that is empty or
 // passes the timeline's end (`INVALID_RANGE`), and submits a `media.listen` job with the head it
-// read, so equal listens of one head coalesce (`listenDedupe`). With `wait` (the default) it
-// answers the job's `ListenResult`; with `wait: false`, `{job}`. Everything else (the plan
+// read (its rev, and its generation in the job's host state: `head-host.ts`), so equal listens
+// of one head coalesce (`listenDedupe`). With `wait` (the default) it answers the job's
+// `ListenResult`, which names the rev measured (the head the job's `prepare` read when it ran,
+// #688); with `wait: false`, `{job, rev}`, `rev` the head read as it was submitted. Everything else (the plan
 // samples, the inputs, the `pcm48` entries, the measuring) is the kind's
 // (`jobs/kinds/media.listen.ts`).
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
@@ -13,6 +15,7 @@ import { Effect } from "effect";
 import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
 import { type MediaRpcDeps, type Rat, type TimelineJson, extent, le, rational, show } from "./look.ts";
+import type { HeadHost } from "./head-host.ts";
 import { listenWire } from "./wire-names.ts";
 
 /** How long `wait` waits for the job (an hour-long timeline decodes in about a minute). */
@@ -78,9 +81,12 @@ export function listen(deps: MediaRpcDeps, owner: JobOwner, req: ListenRequest):
     }
     const params: ListenParams = { projectId: req.projectId, branch, rev: snap.rev, timeline: tl.id, from: range.from, to: range.to, planSamples: [] };
     // Its memory preflight runs after the kind's `prepare`, which knows the pcm48 entries (#224).
-    const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId });
-    // The job by its id (#571 item 4) and the head it measures (#688; a waited answer's
-    // `ListenResult` names it too): `fin listen` marks it as read.
+    // The head read, by its generation too: the job's identity (`listenDedupe`, `head-host.ts`).
+    const host: HeadHost = { generation: snap.generation };
+    const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId, host });
+    // The job by its id (#571 item 4) and, queued, the head read as it was submitted (#688): the
+    // job measures the head its `prepare` reads when it runs, which a waited answer's
+    // `ListenResult` names and `fin listen` marks as read.
     if (req.wait === false) return { job: job.id, rev: snap.rev };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: LISTEN_WAIT_MS }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the listen keeps running: fin wait <job>") : e)),

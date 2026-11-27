@@ -44845,7 +44845,7 @@
               "type": "array"
             },
             "rev": {
-              "description": "The branch rev measured (#688).",
+              "description": "The branch rev measured: the head the job read when it ran (#688).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -45070,7 +45070,7 @@
               "type": "string"
             },
             "rev": {
-              "description": "The branch head the job measures (#688).",
+              "description": "The branch head read as the job was submitted (#688): the job measures the head it reads\nwhen it runs, this one or a later one, which its result names. A server before #688\nnames none: then it is the head `fin` read.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -50201,7 +50201,7 @@
               "type": "string"
             },
             "rev": {
-              "description": "The branch head the stills were drawn at (#688).",
+              "description": "The branch head the stills were drawn at: the one the job read when it ran, which may be\npast the head `fin` resolved `times` against (#688). A server before #688 names none:\nthen it is the head `fin` read, which the stills are of or come after, and no read is\nmarked.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -50319,7 +50319,7 @@
               "type": "string"
             },
             "rev": {
-              "description": "The branch head the job draws (#688).",
+              "description": "The branch head read as the job was submitted (#688): the job draws the head it reads\nwhen it runs, this one or a later one, which its result names. A server before #688\nnames none: then it is the head `fin` read.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"

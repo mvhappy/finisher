@@ -610,8 +610,38 @@ fn look_and_listen_answer_rev() {
     }
 }
 
-/// `--no-wait` shows nothing yet: the answer names the rev the job draws at, and no cursor
-/// moves (the job's result, read later with `fin wait`, is not a read either).
+/// A server before #688 names no rev drawn: the answer's `rev` is the head `fin` read before
+/// asking (the stills are of it or a later head), so, as for `--no-wait`, no cursor moves.
+#[test]
+fn a_look_or_listen_naming_no_rev_drawn_marks_nothing() {
+    for (args, tag, reply) in [
+        (
+            &["look", "--at", "0"][..],
+            "media.look",
+            look_drawn(HEAD + 2),
+        ),
+        (&["listen"][..], "jobs.wait", listen_result(HEAD + 2)),
+    ] {
+        let fake = Fake::person();
+        let mut reply = reply;
+        reply.as_object_mut().unwrap().remove("rev");
+        if tag == "jobs.wait" {
+            reply =
+                json!({ "jobs": [{ "id": "01listen", "state": "succeeded", "result": reply }] });
+        }
+        fake.answer(tag, reply);
+        let doc = fake.read(args);
+        assert_eq!(doc["rev"], HEAD, "{args:?}: {doc}");
+        assert!(doc.get("since").is_none(), "{args:?}: {doc}");
+        assert!(fake.sent("branch.seen").is_empty(), "{args:?}");
+        assert!(fake.config().get("seen").is_none(), "{args:?}");
+    }
+}
+
+/// `--no-wait` shows nothing yet: the answer names the head read as the job was submitted
+/// (the job draws the head its run reads, this one or a later one), and no cursor moves (the
+/// job's result, read later with `fin wait`, is not a read either). A server before #688
+/// names none: then it is the head `fin` read.
 #[test]
 fn a_queued_look_or_listen_answers_rev_and_marks_nothing() {
     for args in [
@@ -624,6 +654,15 @@ fn a_queued_look_or_listen_answers_rev_and_marks_nothing() {
         assert_eq!(doc["rev"], HEAD, "{args:?}: {doc}");
         assert!(fake.sent("branch.seen").is_empty(), "{args:?}");
         assert!(fake.config().get("seen").is_none(), "{args:?}");
+        let old = Fake::person();
+        let tag = if args[0] == "look" {
+            "media.look"
+        } else {
+            "media.listen"
+        };
+        old.answer(tag, json!({ "job": "01old" }));
+        assert_eq!(old.read(args)["rev"], HEAD, "{args:?}");
+        assert!(old.sent("branch.seen").is_empty(), "{args:?}");
     }
 }
 

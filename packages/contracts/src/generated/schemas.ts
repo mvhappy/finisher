@@ -932,6 +932,7 @@ export const lookStatsMatches: Same<typeof LookStatsSchema.Type, T.LookStats> = 
 export const LookResultSchema = Schema.Struct({
   adapter: GpuAdapterSchema,
   frames: Schema.mutable(Schema.Array(LookFrameSchema)),
+  rev: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
   skipped: Schema.mutable(Schema.Array(LookSkippedSchema)),
   stats: LookStatsSchema,
 });

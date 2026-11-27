@@ -4,9 +4,9 @@
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { FinError, WireKeys } from "@finisher/contracts";
+import type { FinError, JobView, WireKeys } from "@finisher/contracts";
 // v1 until the worker answers v2 (6B-1 Task 8).
-import type { LookResult, MediaCapabilities } from "@finisher/core-types";
+import { type LookResult, type MediaCapabilities, SCHEMA_VERSION } from "@finisher/core-types";
 import type { Engine } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -63,7 +63,8 @@ interface Setup {
 const workerSandbox = (s: Setup): string =>
   s.t.engine.workers().caps.profiles.worker !== "enforced" ? "none" : process.platform === "darwin" ? "worker" : "landlock";
 
-async function setup(engineOpts: Partial<JobEngineOptions> = {}): Promise<Setup> {
+/** `beforePrepare`: runs as each job's `prepare` starts, after the handler read the head (#688). */
+async function setup(engineOpts: Partial<JobEngineOptions> = {}, beforePrepare?: (p: LookProject) => Promise<void>): Promise<Setup> {
   const serverData = mkdtempSync(join(work, "sd-"));
   const p = await lookProject(serverData, mkdtempSync(join(work, "proj-")) + "/p", media);
   engines.push(p.engine);
@@ -72,7 +73,7 @@ async function setup(engineOpts: Partial<JobEngineOptions> = {}): Promise<Setup>
       projectId !== p.engine.projectId
         ? Effect.fail(toFinError(new Error("unknown project")))
         : Effect.tryPromise({
-            try: async () => JSON.parse(await p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })),
+            try: async () => (await beforePrepare?.(p), JSON.parse(await p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null }))),
             catch: toFinError,
           }),
     dirOf: (projectId: string) => (projectId === p.engine.projectId ? p.dir : undefined),
@@ -110,6 +111,56 @@ async function rendered(s: Setup, over: Partial<LookRequest> = {}): Promise<Look
   if (e !== undefined && noGpu(e)) return undefined;
   throw new Error(`look failed: ${JSON.stringify(e ?? exit.cause)}`);
 }
+
+/** A clip of `a1` from 4/5 s: another author's commit, the branch's second rev. */
+const commitMore = (p: LookProject): Promise<string> =>
+  p.engine.commit(
+    JSON.stringify({ txId: "t-more", author: "other", branch: "main", baseRev: 1, schemaVersion: SCHEMA_VERSION, ops: [{ op: "clip.insert", id: "$c3", track: "t1", at: "4/5", asset: p.ids.a1, sourceIn: "0", duration: "2/5" }] }),
+  );
+
+describe("the rev a look answers (#688: `fin look` marks it as read)", () => {
+  const view = (result: unknown): JobView => ({ id: "01job", kind: "media.look", state: "succeeded", result }) as never;
+  const drawn = (rev?: number) => ({ frames: [], skipped: [], adapter: {}, stats: {}, ...(rev === undefined ? {} : { rev }) });
+
+  /** The handler over the real project, its job engine a fake that answers `result`, recording what was submitted. */
+  async function fake(result: unknown) {
+    const s = await setup();
+    const specs: Array<{ readonly host?: unknown }> = [];
+    const engine = {
+      submit: ((_o, spec) => (specs.push(spec), Effect.succeed(view(undefined)))) as MediaRpcDeps["engine"]["submit"],
+      wait: (() => Effect.succeed([view(result)])) as MediaRpcDeps["engine"]["wait"],
+    };
+    const run = (over: Partial<LookRequest> = {}) => Effect.runPromise(look({ ...s.deps, engine }, OWNER, { projectId: s.p.engine.projectId, at: ["0"], ...over })) as Promise<Record<string, unknown>>;
+    const head = JSON.parse(await s.p.engine.snapshot("main")) as { rev: number; generation: unknown };
+    return { specs, run, head };
+  }
+
+  test("a waited look names the rev its job drew, not the head the handler read", async () => {
+    const f = await fake(drawn(5));
+    expect(f.head.rev).toBe(1);
+    expect((await f.run()).rev).toBe(5);
+  });
+
+  test("a queued look names the head read when it was submitted; the job is keyed by that head's generation", async () => {
+    const f = await fake(drawn(5));
+    expect(await f.run({ wait: false })).toEqual({ job: "01job", rev: 1 });
+    expect(f.specs.map((s) => s.host)).toEqual([{ generation: f.head.generation }]);
+  });
+
+  // The real job: another author commits after the handler read rev 1 and before the job's
+  // `prepare` reads the head again, so the stills are of rev 2 and the answer says so.
+  test("a commit between the submit and the job's prepare: the answer names the rev drawn", async () => {
+    let once = false;
+    const s = await setup({}, async (p) => {
+      if (once) return;
+      once = true;
+      await commitMore(p);
+    });
+    const r = await rendered(s, { size: { width: 40, height: 24 } });
+    if (r === undefined) return;
+    expect(r.rev).toBe(2);
+  });
+});
 
 describe("media.look", () => {
   test("renders three times of a project to workspace/shared/look", async () => {

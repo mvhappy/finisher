@@ -40,7 +40,7 @@ const lookOver = { frames: list(LookFrameWire), skipped: list(wire(G.LookSkipped
 export const LookResultWire = wire(G.LookResultSchema, lookOver, { frames: "stills" });
 /** The branch head a look or a listen read and draws or measures (#688: `fin` marks it as read). */
 const Rev = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
-/** `media.look`'s waited answer: the `LookResult` and the `rev` drawn (the job's params', #688). */
+/** `media.look`'s waited answer: the `LookResult`, whose `rev` drawn (the snapshot the job's `prepare` read, #688) it always names. */
 const LookAnswerWire = wire(G.LookResultSchema, { ...lookOver, rev: Rev }, { frames: "stills" });
 
 /** One mix's statistics: `loudnessRange`, the first clipped sample's position as `firstPosition`. */
@@ -110,9 +110,9 @@ const TemplatePick = Schema.Struct({
 });
 const picked = { picked: opt(TemplatePick) };
 
-/** `media.look`: the `LookResult` (`wait`), or `{job}` (the job's id) with `wait: false`; each with the `rev` drawn. */
+/** `media.look`: the `LookResult` with the `rev` drawn (`wait`), or `{job, rev}` with `wait: false`, `rev` the head read as the job was submitted (#688). */
 export const MediaLookSuccess = answer(Schema.Union([LookAnswerWire, Schema.Struct({ job: Schema.String, rev: Rev })]));
-/** `media.listen`: the `ListenResult` (`wait`; its own `rev`), or `{job, rev}` with `wait: false`. */
+/** `media.listen`: the `ListenResult` (`wait`; its own `rev`, measured), or `{job, rev}` with `wait: false`, `rev` the head read as the job was submitted (#688). */
 export const MediaListenSuccess = answer(Schema.Union([ListenResultWire, Schema.Struct({ job: Schema.String, rev: Rev })]));
 /** `media.capabilities`: the generated `MediaCapabilities` (v2) as answered. */
 export const MediaCapabilitiesSuccess = answer(MediaCapabilitiesWire);

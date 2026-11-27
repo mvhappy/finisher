@@ -11456,6 +11456,12 @@ export interface LookResult {
    */
   frames: LookFrame[];
   /**
+   * The branch rev of the snapshot drawn: the host's, from the snapshot its `prepare` wrote
+   * when the job ran (`extra.rev`), which may be past the params' `rev` (#688). The worker
+   * leaves it out; the host sets it on the result it keeps.
+   */
+  rev?: number;
+  /**
    * Every frame's, in `at` order, bottom layer first within a frame.
    */
   skipped: LookSkipped[];
