@@ -399,7 +399,19 @@ fn pass1(
     let window = vad::WINDOW_SAMPLES as usize;
     for (from_ms, to_ms) in pcm::pass1_pages(duration_ms, page_ms) {
         check_cancel(io)?;
-        let mut samples = pcm::fetch(io, fp, from_ms, to_ms)?;
+        let mut samples = match pcm::fetch(io, fp, from_ms, to_ms) {
+            // A feed that ends on this page's start, within the tolerance of the stated end:
+            // the host refuses a range past its end (`INVALID_REQUEST {reason: pastEnd}`).
+            Err(e)
+                if e.code == "INVALID_REQUEST"
+                    && e.details.get("reason").and_then(|r| r.as_str()) == Some("pastEnd")
+                    && to_ms == duration_ms
+                    && from_ms + pcm::SHORT_END_MS >= duration_ms =>
+            {
+                Vec::new()
+            }
+            r => r?,
+        };
         let short = (samples.len() as u64) < (to_ms - from_ms) * PER_MS;
         total += samples.len() as u64;
         // Only the input's end may come short of its stated duration, and by at most

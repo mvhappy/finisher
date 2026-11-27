@@ -527,6 +527,24 @@ fn input_shorter_than_its_duration() {
     t.validate(6_000).unwrap();
     assert!(!t.words.is_empty());
     assert!(t.words.iter().all(|w| w.end_ms <= 5_950));
+    // The feed ending on a page's start, 50 ms short: the host refuses that last page as past
+    // its end, which is the input's end, not a fault.
+    let mut io = FakeIo::new(Signal::new(6_000, &[(1_000, 3_000)]));
+    let pages = Options {
+        page_ms: 3_000,
+        ..opts()
+    };
+    run_with(
+        &mut io,
+        &mut Synthetic::default(),
+        6_050,
+        Some("en"),
+        json!({}),
+        pages,
+    )
+    .unwrap();
+    assert_eq!(io.ranges[..3], [(0, 3_000), (3_000, 6_000), (6_000, 6_050)]);
+    transcript(&io).validate(6_050).unwrap();
     // Two seconds short is a host's fault, not an input's end.
     let mut io = FakeIo::new(Signal::new(4_000, &[(1_000, 3_000)]));
     let err = run_with(
