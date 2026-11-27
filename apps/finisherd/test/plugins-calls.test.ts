@@ -343,10 +343,11 @@ describe("host calls", () => {
 
   test("reserved_methods_name_their_feature; unknown methods are refused", async () => {
     // Arch D39 (#300): a method this host does not serve answers the feature id it arrives
-    // under, never a batch label; the 8C methods typed but not served yet answer the same.
+    // under, never a batch label (the 8C analysis methods are served since 8C Task 16).
     const r = await rig();
     const job = r.jobOf();
-    for (const method of ["analysis.get", "analysis.find", "media.pcm", "media.frames", "job.submit", "media.file", "secret.grant"]) {
+    expect(PENDING_METHODS).toEqual([]);
+    for (const method of ["media.frames", "media.file", "secret.grant"]) {
       const e = await direct(r, job, method, {});
       expect(e._tag).toBe("Left");
       if (e._tag === "Left") {
@@ -554,14 +555,15 @@ describe("host calls", () => {
 
   test("plugin_context_announces_features: exactly the Rust host table", async () => {
     // Arch D39 (#300): `features` is fin-plugin-api's host table through fin-node, as is: the
-    // one set validation uses too. The 8C methods typed but not served yet are not in it, and
-    // this host refuses them; no model schema is announced (D45).
+    // one set validation uses too, the 8C analysis methods among it since 8C Task 16; no model
+    // schema is announced (D45).
     const r = await rig();
     const c = r.host.contextOf(r.jobOf(), { timeoutS: 10 });
     expect(c.features).toEqual(pluginHostFeatures());
     expect([...(c.features ?? [])].sort()).toEqual(c.features);
     expect(c.features).toEqual(expect.arrayContaining(["kind:commands", "kind:hooks", "field:hooks[].onTimeout", "call:project.snapshot", "call:log", "model:asset.update"]));
     for (const m of PENDING_METHODS) expect(pluginHostFeatures()).not.toContain(`call:${m}`);
+    expect(c.features).toEqual(expect.arrayContaining(["call:media.pcm", "call:analysis.get", "call:analysis.find", "call:job.submit"]));
     expect(c).not.toHaveProperty("modelSchema");
   });
 });

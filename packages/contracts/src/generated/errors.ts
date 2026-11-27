@@ -1241,7 +1241,10 @@ export interface AnalyzerNotFound {
  * `ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches. By
  * ref, an artifact reaches a project once a commit or `serve` names it (`analysis.status`
  * marks those `served`); by an asset of the project, the newest artifact of the kind made
- * from its fingerprint does, and then serves it. One out of reach answers the same.
+ * from its fingerprint does, and then serves it. One out of reach answers the same. The
+ * plugin host's calls (8C Task 16) name the `fingerprint` asked for; `reason: feedMissing`
+ * (`media.pcm`, Decision 16): the input's `pcm16m` feed is not cached (`retryable`: the
+ * analysis kind's next attempt may find it).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ArtifactNotFound".
@@ -1256,9 +1259,18 @@ export interface ArtifactNotFound {
    */
   asset?: string | null;
   /**
+   * The input's fingerprint asked for (a plugin's `media.pcm`, `analysis.find`).
+   */
+  fingerprint?: string | null;
+  /**
    * The kind asked for with an asset.
    */
   kind?: string | null;
+  /**
+   * `feedMissing`: the input is in reach but its PCM feed is not cached.
+   */
+  reason?: string | null;
+  retryable?: boolean | null;
 }
 /**
  * `ARTIFACT_STALE` (pl §13): an artifact is not the one the caller holds. No `reason`: a
@@ -4440,7 +4452,10 @@ export const analyzerNotFoundMatches: Same<typeof AnalyzerNotFoundSchema.Type, A
 export const ArtifactNotFoundSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  retryable: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });
 export const artifactNotFoundMatches: Same<typeof ArtifactNotFoundSchema.Type, ArtifactNotFound> = true;
 export const ArtifactStaleSchema = Schema.Struct({

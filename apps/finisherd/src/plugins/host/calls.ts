@@ -19,12 +19,14 @@
 //    job's is the head at its first read (fin-node reads a branch at its head only);
 //    `project.view` renders `fin view`'s screenplay of the same snapshot, capped at
 //    `VIEW_BYTES`; `log` goes to the server log (`log.ts`); `net.fetch` and `net.read` go to
-//    the egress broker (`egress.ts`, Task 8) with the job's approved `net` origins.
+//    the egress broker (`egress.ts`, Task 8) with the job's approved `net` origins;
+//    `media.pcm`, `analysis.get|find` go to `calls-analysis.ts` and `job.submit` to
+//    `job-submit.ts` (8C Task 16), with the narrowed rights.
 // Every call of a plugin job, answered or refused, is counted for `plugin.stats` (`stats.ts`,
 // Task 15) while the journal records: its method family, time, error code and bytes.
 import { randomBytes } from "node:crypto";
 import { FinError, type JobView } from "@finisher/contracts";
-import type { NetFetch, NetRead } from "@finisher/core-types";
+import type { JobRights, JobSubmit, NetFetch, NetRead } from "@finisher/core-types";
 import { decodePluginCall, pluginProjectView, pluginRedactProject } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, finErrorRaw, toFinError } from "../../errors.ts";
@@ -36,6 +38,8 @@ import { hostRoots, type PluginLog } from "./log.ts";
 import type { PluginStatsRecorder } from "./stats.ts";
 import { authorizeMethod, type ReachDeps } from "./reach.ts";
 import { type LiveInvoker, narrowRights, PENDING_METHODS, type ServedMethod } from "./rights.ts";
+import { type AnalysisCall, type AnalysisCallDeps, makeAnalysisCalls } from "./calls-analysis.ts";
+import { type JobSubmitDeps, makeJobSubmits } from "./job-submit.ts";
 
 /** A snapshot page's bytes before base64: its base64 and the envelope fit 5C's 1 MiB line. */
 export const PAGE_BYTES = 768_000;
@@ -48,6 +52,10 @@ export interface CallDeps {
   readonly reach: ReachDeps;
   /** The project's branch now: `{rev, project}` (the registry's `snapshot`). */
   readonly snapshot: (projectId: string, branch: string) => Effect.Effect<{ readonly rev: number; readonly project: unknown }, FinError>;
+  /** The analysis calls' sources (8C Task 16); without them those calls are `PLUGIN_RUNTIME_UNAVAILABLE`. */
+  readonly analysis?: AnalysisCallDeps;
+  /** `job.submit`'s engine and manifests (8C Task 16). */
+  readonly jobs?: JobSubmitDeps;
 }
 
 export interface HostCallsDeps {
@@ -174,6 +182,8 @@ export function makeHostCalls(h: HostCallsDeps) {
    * run's (a rewind or rebuild can reach the same rev in a newer history generation).
    */
   const held = new Map<string, { project: string; branch: string; pin: Pinned }>();
+  const analysisCalls = makeAnalysisCalls();
+  const submits = makeJobSubmits();
   /** The known roots of `project`'s text (#697). */
   const textRoots = (project: string): readonly string[] => h.rootsOf?.(project) ?? hostRoots();
 
@@ -197,7 +207,17 @@ export function makeHostCalls(h: HostCallsDeps) {
       return Effect.tryPromise({ try: () => got, catch: (e) => toFinError(e) });
     });
 
-  const act = (deps: CallDeps, ctx: CallCtx, method: ServedMethod, params: Record<string, unknown>, branch: string | undefined): Effect.Effect<unknown, FinError> =>
+  /** One analysis call's view of its job (`calls-analysis.ts`): assets read through the store, refusals opaque. */
+  const analysisCall = (deps: CallDeps, ctx: CallCtx, narrowed: JobRights, branch: string | undefined): AnalysisCall => ({
+    job: ctx.job,
+    jobDir: ctx.jobDir,
+    rights: narrowed,
+    branch,
+    assets: (project, b) => Effect.map(storeRead(() => deps.snapshot(project, b)), (snap) => (snap.project as { assets?: Record<string, Record<string, unknown>> } | null)?.assets ?? {}),
+    hide: opaque,
+  });
+
+  const act = (deps: CallDeps, ctx: CallCtx, narrowed: JobRights, method: ServedMethod, params: Record<string, unknown>, branch: string | undefined): Effect.Effect<unknown, FinError> =>
     Effect.gen(function* () {
       const job = ctx.job;
       const plugin = ctx.via?.plugin ?? "";
@@ -233,6 +253,14 @@ export function makeHostCalls(h: HostCallsDeps) {
         }
         case "net.read":
           return yield* Effect.try({ try: () => h.egress.read(job.id, params as unknown as NetRead), catch: (e) => toFinError(e) });
+        case "media.pcm":
+        case "analysis.get":
+        case "analysis.find":
+          return yield* analysisCalls.act(deps.analysis, analysisCall(deps, ctx, narrowed, branch), method, params);
+        case "job.submit": {
+          const c = analysisCall(deps, ctx, narrowed, branch);
+          return yield* submits.act(deps.jobs, job, ctx.owner, narrowed, params as unknown as JobSubmit, (fp) => analysisCalls.reaches(deps.analysis, c, fp), analysisCalls.admit);
+        }
       }
     });
 
@@ -269,7 +297,7 @@ export function makeHostCalls(h: HostCallsDeps) {
       const m = method as ServedMethod;
       const reach: ReachDeps = { ...deps.reach, subtree: (...a) => storeRead(() => deps.reach.subtree(...a)) };
       const branch = yield* authorizeMethod(narrowed, m, { project: projectOfJob(job), branch: branchOfJob(job) }, reach);
-      return yield* act(deps, ctx, m, decoded.params as Record<string, unknown>, branch ?? branchOfJob(job));
+      return yield* act(deps, ctx, narrowed, m, decoded.params as Record<string, unknown>, branch ?? branchOfJob(job));
     });
 
   /** JSON bytes of `v`; 0 when it does not serialise (a count never fails a call). */
@@ -317,7 +345,13 @@ export function makeHostCalls(h: HostCallsDeps) {
     release(jobId: string): void {
       pins.delete(jobId);
       h.egress.release(jobId);
+      analysisCalls.release(jobId);
+      submits.release(jobId);
     },
+    /** The analysis calls' per-job state (tests). */
+    analysis: analysisCalls,
+    /** `job.submit`'s chains (tests). */
+    submits,
     /** How many jobs hold a pinned snapshot (tests). */
     pinnedJobs: (): number => pins.size,
   };

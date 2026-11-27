@@ -42,7 +42,10 @@ pub const CODES: &[Entry] = &[
 /// `ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches. By
 /// ref, an artifact reaches a project once a commit or `serve` names it (`analysis.status`
 /// marks those `served`); by an asset of the project, the newest artifact of the kind made
-/// from its fingerprint does, and then serves it. One out of reach answers the same.
+/// from its fingerprint does, and then serves it. One out of reach answers the same. The
+/// plugin host's calls (8C Task 16) name the `fingerprint` asked for; `reason: feedMissing`
+/// (`media.pcm`, Decision 16): the input's `pcm16m` feed is not cached (`retryable`: the
+/// analysis kind's next attempt may find it).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ArtifactNotFound {
@@ -55,6 +58,14 @@ pub struct ArtifactNotFound {
     /// The asset asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    /// The input's fingerprint asked for (a plugin's `media.pcm`, `analysis.find`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// `feedMissing`: the input is in reach but its PCM feed is not cached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
 }
 
 impl Details for ArtifactNotFound {

@@ -111,6 +111,10 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     const mine = await gatedCommit(CONSOLE, [add(p, "$b")]);
     expect(folders.list()).toEqual([{ ...row, createdBy: "local:local" }]);
     expect(vetted.get(engine.projectId, mine.bindings.$b!)).toMatchObject({ path: take, by: "person" });
+    // By fingerprint over the project's rows (8C Task 16 re-review): this project's, no other's.
+    expect(vetted.holds(engine.projectId, p.fingerprint)).toBe(true);
+    expect(vetted.holds("01otherproject000000000000", p.fingerprint)).toBe(false);
+    expect(vetted.holds(engine.projectId, `fp2:${"9".repeat(64)}`)).toBe(false);
     // Registered: a later probe below it names it without a pending folder.
     expect((await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, take, p.fingerprint)))?.root).toEqual({ kind: "folder", id: first[0]!.id, path: "take.png" });
     // Inside the project folder: no folder at all.

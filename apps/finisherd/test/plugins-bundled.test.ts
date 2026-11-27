@@ -281,7 +281,7 @@ describe("tampered resources", () => {
     const file = join(f.serverData, "plugins", again.tables.installedFull(ID)!.dir, "finisher-plugin.json");
     const manifest = JSON.parse(readFileSync(file, "utf8")) as { requires?: string[] };
     chmodSync(file, 0o644);
-    writeFileSync(file, JSON.stringify({ ...manifest, requires: [...(manifest.requires ?? []), "call:job.submit"] }));
+    writeFileSync(file, JSON.stringify({ ...manifest, requires: [...(manifest.requires ?? []), "call:media.frames"] }));
     writeFileSync(style, original);
     const fixed = f.service({ bundledRoot: root });
     const status = await run(fixed.plugins.syncBundled());
