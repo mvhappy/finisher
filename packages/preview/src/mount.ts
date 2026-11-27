@@ -71,12 +71,12 @@ export async function mount(o: PlayerOptions): Promise<Player> {
  * player on the run's own `PreviewSession`); `project` gives the snapshot whose assets' audio the
  * feeder routes. Closing the player leaves the session open. Refuses as `mount` does.
  */
-export async function mountOnSession(o: PlayerOptions, s: SessionLike, project: () => unknown): Promise<Player> {
+export async function mountOnSession(o: PlayerOptions, s: SessionLike, project: () => Project): Promise<Player> {
   const missing = missingApis();
   if (missing.length > 0) throw unsupported(missing);
   await s.ready;
   const kept: SessionLike = { ready: s.ready, current: () => s.current(), on: (f) => s.on(f), close: async () => undefined };
-  return mountEngine(o, kept, () => audioAssets((project() ?? {}) as Project));
+  return mountEngine(o, kept, () => audioAssets(project()));
 }
 
 /** The render worker, its providers and the worklet audio on `o.canvas`, over the ready session `s`. */

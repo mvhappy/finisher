@@ -250,6 +250,42 @@ describe("server frames", () => {
     expect(surface.shown.at(-1)?.bytes).toBe("edited-2-640x360-abcdef01.webp");
   });
 
+  it("an_ahead_frame_first_drawn_after_a_new_state_is_asked_again", async () => {
+    // Frames asked ahead hold no plan of their own: the state they were asked in decides.
+    const rpc = new FakeFramesRpc();
+    const surface = new FakeSurface();
+    const p = serverFrames(rpc, surface);
+    await p.draw(req("1", 30, { playing: true, state: 1, planJson: "a@1" }));
+    expect(rpc.calls).toHaveLength(1);
+    // The same state: an ahead frame is shown without a call (also paused).
+    await p.draw(req("17/15", 34, { state: 1, planJson: "a@17/15" }));
+    expect(rpc.calls).toHaveLength(1);
+    // A new state (an edit), a paused seek to another ahead frame: asked again.
+    const d = await p.draw(req("19/15", 38, { state: 2, planJson: "b@19/15" }));
+    expect(d).toMatchObject({ time: "19/15", stale: false });
+    expect(rpc.calls).toHaveLength(2);
+    expect(rpc.calls[1]!.at).toEqual(["19/15"]);
+  });
+
+  it("an_ask_in_flight_across_a_new_state_restores_nothing_stale", async () => {
+    const rpc = new FakeFramesRpc();
+    const p = serverFrames(rpc, new FakeSurface());
+    await p.draw(req("1", 30, { state: 1, planJson: "a@1" }));
+    // Frames ahead of 2 asked in state 1; while that call waits, the state changes (a draw at 1 with a new plan).
+    let open!: () => void;
+    rpc.gate = new Promise((r) => (open = r));
+    const ahead = p.draw(req("2", 60, { playing: true, state: 1, planJson: "a@2" }));
+    const after = p.draw(req("1", 30, { state: 2, planJson: "b@1" }));
+    open();
+    rpc.gate = undefined;
+    await Promise.all([ahead, after]);
+    const calls = rpc.calls.length;
+    // 34/15 was asked ahead in state 1: drawn in state 2 it is asked again.
+    await p.draw(req("34/15", 64, { state: 2, planJson: "b@34/15" }));
+    expect(rpc.calls).toHaveLength(calls + 1);
+    expect(rpc.calls.at(-1)!.at).toEqual(["34/15"]);
+  });
+
   it("skipped_layers_of_the_drawn_time_are_reported", async () => {
     const rpc = new FakeFramesRpc();
     const base = rpc.answer;
