@@ -24,8 +24,9 @@ const NAMED: [(&str, &[&str]); 4] = [
     ("UNBOUND_PLACEHOLDER", &["txId"]),
 ];
 
-/// The keys each typed row's details declare (its `$defs` entry's `properties`).
-fn declared_keys() -> BTreeMap<String, BTreeSet<String>> {
+/// The keys each typed row's details declare (its `$defs` entry's `properties`) and those it
+/// requires.
+fn declared_keys() -> BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> {
     let cat = catalogue();
     let open: BTreeSet<&str> = entries().filter(|e| e.open).map(|e| e.code).collect();
     let mut out = BTreeMap::new();
@@ -43,7 +44,15 @@ fn declared_keys() -> BTreeMap<String, BTreeSet<String>> {
             .as_object()
             .map(|p| p.keys().cloned().collect())
             .unwrap_or_default();
-        out.insert(code.to_string(), keys);
+        let required = schema["required"]
+            .as_array()
+            .map(|r| {
+                r.iter()
+                    .filter_map(|k| k.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.insert(code.to_string(), (keys, required));
     }
     out
 }
@@ -53,7 +62,7 @@ fn every_op_code_declares_the_stale_commit_relays() {
     let rows = declared_keys();
     let ops: Vec<&String> = rows
         .iter()
-        .filter(|(_, keys)| keys.contains("opIndex"))
+        .filter(|(_, (keys, _))| keys.contains("opIndex"))
         .map(|(code, _)| code)
         .collect();
     // The ops' own codes, 4a's and integration's: an empty or tiny set is a broken read.
@@ -65,22 +74,22 @@ fn every_op_code_declares_the_stale_commit_relays() {
     }
     let mut missing = Vec::new();
     for code in ops {
-        let keys = &rows[code];
+        let (keys, required) = &rows[code];
         let lacks: Vec<&str> = ["baseRev", "txId"]
             .into_iter()
-            .filter(|k| !keys.contains(*k))
+            .filter(|k| !keys.contains(*k) || required.contains(*k))
             .collect();
         if !lacks.is_empty() {
-            missing.push(format!("{code} lacks {}", lacks.join(", ")));
+            missing.push(format!("{code} lacks (or requires) {}", lacks.join(", ")));
         }
     }
     for (code, want) in NAMED {
-        let keys = rows
+        let (keys, required) = rows
             .get(code)
             .unwrap_or_else(|| panic!("{code} is not typed"));
         for k in want {
-            if !keys.contains(*k) {
-                missing.push(format!("{code} lacks {k}"));
+            if !keys.contains(*k) || required.contains(*k) {
+                missing.push(format!("{code} lacks (or requires) {k}"));
             }
         }
     }

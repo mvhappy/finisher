@@ -2197,7 +2197,10 @@
         "baseRev": {
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "fix": {
           "type": [
@@ -2267,7 +2270,10 @@
           ]
         },
         "txId": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "width": {
           "format": "double",
@@ -2280,9 +2286,7 @@
         "maxLines",
         "width",
         "missing",
-        "opIndex",
-        "baseRev",
-        "txId"
+        "opIndex"
       ],
       "type": "object"
     },

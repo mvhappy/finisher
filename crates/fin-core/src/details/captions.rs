@@ -14,8 +14,8 @@ details_type! {
         max_lines: u64,
         width: f64,
         missing: Vec<u32>,
-        op_index: u64, base_rev: u64, tx_id: String,
-    } ? { max_width: f64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+        op_index: u64,
+    } ? { base_rev: u64, tx_id: String, max_width: f64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
 }
 
 details_type! {

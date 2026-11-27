@@ -1655,7 +1655,7 @@ export interface MatteVia {
  */
 export interface CaptionOverflow {
   asset?: string | null;
-  baseRev: number;
+  baseRev?: number | null;
   fix?: string | null;
   item: string;
   job?: string | null;
@@ -1667,7 +1667,7 @@ export interface CaptionOverflow {
   opIndex: number;
   segment?: string | null;
   seq?: number | null;
-  txId: string;
+  txId?: string | null;
   width: number;
 }
 /**
@@ -8851,7 +8851,7 @@ export const CancelledSchema = Schema.Struct({
 export const cancelledMatches: Same<typeof CancelledSchema.Type, Cancelled> = true;
 export const CaptionOverflowSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  baseRev: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   item: Schema.String,
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -8863,7 +8863,7 @@ export const CaptionOverflowSchema = Schema.Struct({
   opIndex: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
   seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
-  txId: Schema.String,
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   width: Schema.Number,
 });
 export const captionOverflowMatches: Same<typeof CaptionOverflowSchema.Type, CaptionOverflow> = true;
