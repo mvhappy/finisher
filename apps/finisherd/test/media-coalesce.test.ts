@@ -51,7 +51,7 @@ describe("coalesced first-use runs (NODE-4)", () => {
     const c = coalesced(
       async (_p, _b, ids) => {
         runs.push([...ids]);
-        if (busy-- > 0) throw finError("ENGINE_BUSY", "a long call has the project");
+        if (busy-- > 0) throw finError("ENGINE_BUSY", "a long call has the project", { operation: "rebuild", sinceMs: 0 });
       },
       { requeueMs: 20 },
     );
@@ -79,7 +79,7 @@ describe("coalesced first-use runs (NODE-4)", () => {
     const c = coalesced(
       async (_p, _b, ids) => {
         runs.push([...ids]);
-        if (busy-- > 0) throw finError("ENGINE_BUSY", "a long call has the project");
+        if (busy-- > 0) throw finError("ENGINE_BUSY", "a long call has the project", { operation: "rebuild", sinceMs: 0 });
       },
       { requeueMs: 20 },
     );

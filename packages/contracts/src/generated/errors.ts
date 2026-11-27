@@ -62,9 +62,7 @@ export interface ErrorDetails {
   AGENT_ARGS: {
     [k: string]: unknown;
   };
-  ALREADY_EXISTS: {
-    [k: string]: unknown;
-  };
+  ALREADY_EXISTS: AlreadyExists;
   ALREADY_LINKED: {
     [k: string]: unknown;
   };
@@ -89,9 +87,7 @@ export interface ErrorDetails {
   APPROVAL_PENDING: {
     [k: string]: unknown;
   };
-  APPROVAL_REQUIRED: {
-    [k: string]: unknown;
-  };
+  APPROVAL_REQUIRED: ApprovalRequired;
   ARTIFACT_NOT_FOUND: ArtifactNotFound;
   ARTIFACT_STALE: ArtifactStale;
   ASSET_CHANGED: AssetChanged;
@@ -142,15 +138,11 @@ export interface ErrorDetails {
   BRANCH_IN_USE: {
     [k: string]: unknown;
   };
-  BRANCH_NOT_ALLOWED: {
-    [k: string]: unknown;
-  };
+  BRANCH_NOT_ALLOWED: BranchNotAllowed;
   BRANCH_NOT_FOUND: {
     [k: string]: unknown;
   };
-  BRANCH_PROTECTED: {
-    [k: string]: unknown;
-  };
+  BRANCH_PROTECTED: BranchProtected;
   BRANCH_RECORDS_IGNORED: {
     [k: string]: unknown;
   };
@@ -160,9 +152,7 @@ export interface ErrorDetails {
   CACHE_IO: CacheIo;
   CALL_LIMIT: CallLimit;
   CALL_TOO_LARGE: CallTooLarge;
-  CANCELLED: {
-    [k: string]: unknown;
-  };
+  CANCELLED: Cancelled;
   CAPTIONS_UNMEASURED: CaptionsUnmeasured;
   CAPTION_OVERFLOW: {
     [k: string]: unknown;
@@ -222,9 +212,7 @@ export interface ErrorDetails {
   CLOCK_IGNORES_SLEEP: {
     [k: string]: unknown;
   };
-  CLOCK_SUSPECT: {
-    [k: string]: unknown;
-  };
+  CLOCK_SUSPECT: ClockSuspect;
   CODEC_UNAVAILABLE: CodecUnavailable;
   COLOUR_PROFILE_UNSUPPORTED: ColourProfileUnsupported;
   COMMAND_RETIRED: CommandRetired;
@@ -237,28 +225,16 @@ export interface ErrorDetails {
   CONFLICT: {
     [k: string]: unknown;
   };
-  CONSENT_UI_ONLY: {
-    [k: string]: unknown;
-  };
+  CONSENT_UI_ONLY: ConsentUiOnly;
   CONSOLE_NEEDS_TTY: {
     [k: string]: unknown;
   };
-  CONTROL_DB_BUSY: {
-    [k: string]: unknown;
-  };
-  CONTROL_DB_TOO_NEW: {
-    [k: string]: unknown;
-  };
+  CONTROL_DB_BUSY: ControlDbBusy;
+  CONTROL_DB_TOO_NEW: ControlDbTooNew;
   COPYLEFT_NOT_ACCEPTED: CopyleftNotAccepted;
-  CREDENTIAL_EXPIRED: {
-    [k: string]: unknown;
-  };
-  CREDENTIAL_LIMIT: {
-    [k: string]: unknown;
-  };
-  CREDENTIAL_REVOKED: {
-    [k: string]: unknown;
-  };
+  CREDENTIAL_EXPIRED: CredentialExpired;
+  CREDENTIAL_LIMIT: CredentialLimit;
+  CREDENTIAL_REVOKED: CredentialRevoked;
   CURSOR_EXPIRED: {
     [k: string]: unknown;
   };
@@ -338,12 +314,8 @@ export interface ErrorDetails {
   ENCODE_FAILED: {
     [k: string]: unknown;
   };
-  ENGINE_BUSY: {
-    [k: string]: unknown;
-  };
-  ENGINE_CLOSED: {
-    [k: string]: unknown;
-  };
+  ENGINE_BUSY: EngineBusy;
+  ENGINE_CLOSED: EngineClosed;
   ENUMERATION_FALLBACK: {
     [k: string]: unknown;
   };
@@ -353,15 +325,9 @@ export interface ErrorDetails {
   ERROR_BROKEN_PIPE: {
     [k: string]: unknown;
   };
-  EVENT_INVALID: {
-    [k: string]: unknown;
-  };
-  EVENT_KIND_UNKNOWN: {
-    [k: string]: unknown;
-  };
-  EVENT_TOO_LARGE: {
-    [k: string]: unknown;
-  };
+  EVENT_INVALID: EventInvalid;
+  EVENT_KIND_UNKNOWN: EventKindUnknown;
+  EVENT_TOO_LARGE: EventTooLarge;
   EXPORT_ASPECT_FIT: ExportAspectFit;
   EXPORT_DESTINATION: ExportDestination;
   EXPORT_QUALITY_LOW: ExportQualityLow;
@@ -381,15 +347,11 @@ export interface ErrorDetails {
   FILE_TOO_LARGE: {
     [k: string]: unknown;
   };
-  FONTS_DAMAGED: {
-    [k: string]: unknown;
-  };
+  FONTS_DAMAGED: FontsDamaged;
   FONT_CATALOG_INVALID: {
     [k: string]: unknown;
   };
-  FONT_FETCH_FAILED: {
-    [k: string]: unknown;
-  };
+  FONT_FETCH_FAILED: FontFetchFailed;
   FONT_INVALID: {
     [k: string]: unknown;
   };
@@ -408,9 +370,7 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   FORMAT_TEMPLATE_INVALID: FormatTemplateInvalid;
-  FRAME_TOO_LARGE: {
-    [k: string]: unknown;
-  };
+  FRAME_TOO_LARGE: FrameTooLarge;
   GENESIS_MISMATCH: {
     [k: string]: unknown;
   };
@@ -437,12 +397,8 @@ export interface ErrorDetails {
   HOST_REFUSED: {
     [k: string]: unknown;
   };
-  HUMAN_ONLY: {
-    [k: string]: unknown;
-  };
-  IDEM_KEY_REUSED: {
-    [k: string]: unknown;
-  };
+  HUMAN_ONLY: HumanOnly;
+  IDEM_KEY_REUSED: IdemKeyReused;
   IDENTITY_MISMATCH: {
     [k: string]: unknown;
   };
@@ -455,9 +411,7 @@ export interface ErrorDetails {
   INTERNAL: {
     [k: string]: unknown;
   };
-  INVALID_ARGS: {
-    [k: string]: unknown;
-  };
+  INVALID_ARGS: InvalidArgs;
   INVALID_ARGUMENT: {
     [k: string]: unknown;
   };
@@ -521,15 +475,11 @@ export interface ErrorDetails {
   JOURNAL_TIMEOUT: {
     [k: string]: unknown;
   };
-  JOURNAL_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
+  JOURNAL_UNAVAILABLE: JournalUnavailable;
   KEYFRAME_EXISTS: {
     [k: string]: unknown;
   };
-  KEY_FILE_INVALID: {
-    [k: string]: unknown;
-  };
+  KEY_FILE_INVALID: KeyFileInvalid;
   LAYER_UNAVAILABLE: LayerUnavailable;
   LEASE_CHECK: {
     [k: string]: unknown;
@@ -694,9 +644,7 @@ export interface ErrorDetails {
   PATH_AMBIGUOUS: {
     [k: string]: unknown;
   };
-  PATH_NOT_ALLOWED: {
-    [k: string]: unknown;
-  };
+  PATH_NOT_ALLOWED: PathNotAllowed;
   PENDING_FULL: PendingFull;
   PIPE_BUSY: {
     [k: string]: unknown;
@@ -704,12 +652,8 @@ export interface ErrorDetails {
   PIPE_NOT_FOUND: {
     [k: string]: unknown;
   };
-  PIPE_SQUATTED: {
-    [k: string]: unknown;
-  };
-  PIPE_UNSUPPORTED: {
-    [k: string]: unknown;
-  };
+  PIPE_SQUATTED: PipeSquatted;
+  PIPE_UNSUPPORTED: PipeUnsupported;
   PLAN_EXPIRED: PlanExpired;
   PLAN_MISMATCH: PlanMismatch;
   PLUGINS_UNCONFINED: {
@@ -753,9 +697,7 @@ export interface ErrorDetails {
   PLUGIN_TIMEOUT: PluginTimeout;
   PLUGIN_TX_INVALID: PluginTxInvalid;
   POISON_ITEM: PoisonItem;
-  POLICY_BUSY: {
-    [k: string]: unknown;
-  };
+  POLICY_BUSY: PolicyBusy;
   PREVIEW_SESSION_CLOSED: {
     [k: string]: unknown;
   };
@@ -764,9 +706,7 @@ export interface ErrorDetails {
   PRICING_UNKNOWN: {
     [k: string]: unknown;
   };
-  PRIVATE_FILE_UNSAFE: {
-    [k: string]: unknown;
-  };
+  PRIVATE_FILE_UNSAFE: PrivateFileUnsafe;
   PROJECT_COPY: {
     [k: string]: unknown;
   };
@@ -803,9 +743,7 @@ export interface ErrorDetails {
   PROTOCOL_ERROR: {
     [k: string]: unknown;
   };
-  PROTOCOL_MISMATCH: {
-    [k: string]: unknown;
-  };
+  PROTOCOL_MISMATCH: ProtocolMismatch;
   PROVIDER_ACCOUNT_CHANGED: {
     [k: string]: unknown;
   };
@@ -858,24 +796,12 @@ export interface ErrorDetails {
   };
   RESOURCE_STUCK: ResourceStuck;
   RESULT_TOO_LARGE: ResultTooLarge;
-  REVIEW_CLOSED: {
-    [k: string]: unknown;
-  };
-  REVIEW_HAS_CONFLICTS: {
-    [k: string]: unknown;
-  };
-  REVIEW_LIMIT: {
-    [k: string]: unknown;
-  };
-  REVIEW_NOT_FOUND: {
-    [k: string]: unknown;
-  };
-  REVIEW_STALE: {
-    [k: string]: unknown;
-  };
-  REVIEW_UNDECIDED: {
-    [k: string]: unknown;
-  };
+  REVIEW_CLOSED: ReviewClosed;
+  REVIEW_HAS_CONFLICTS: ReviewHasConflicts;
+  REVIEW_LIMIT: ReviewLimit;
+  REVIEW_NOT_FOUND: ReviewNotFound;
+  REVIEW_STALE: ReviewStale;
+  REVIEW_UNDECIDED: ReviewUndecided;
   REV_GAP: RevGap;
   REV_UNAVAILABLE: RevUnavailable;
   REWOUND: {
@@ -929,42 +855,28 @@ export interface ErrorDetails {
   SCHEMA_VERSION: {
     [k: string]: unknown;
   };
-  SCOPE_DENIED: {
-    [k: string]: unknown;
-  };
+  SCOPE_DENIED: ScopeDenied;
   SEARCH_QUERY_INVALID: {
     [k: string]: unknown;
   };
-  SECRETS_FILE_STORE: {
-    [k: string]: unknown;
-  };
-  SECRETS_KEYCHAIN_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
+  SECRETS_FILE_STORE: SecretsFileStore;
+  SECRETS_KEYCHAIN_UNAVAILABLE: SecretsKeychainUnavailable;
   SECRETS_KEY_INVALID: {
     [k: string]: unknown;
   };
-  SECRET_CORRUPT: {
-    [k: string]: unknown;
-  };
-  SECRET_INVALID: {
-    [k: string]: unknown;
-  };
+  SECRET_CORRUPT: SecretCorrupt;
+  SECRET_INVALID: SecretInvalid;
   SECRET_MISSING: {
     [k: string]: unknown;
   };
-  SECRET_NOT_FOUND: {
-    [k: string]: unknown;
-  };
+  SECRET_NOT_FOUND: SecretNotFound;
   SECRET_STORE_BUSY: {
     [k: string]: unknown;
   };
   SECRET_STORE_UNAVAILABLE: {
     [k: string]: unknown;
   };
-  SECRET_STORE_UNSAFE: {
-    [k: string]: unknown;
-  };
+  SECRET_STORE_UNSAFE: SecretStoreUnsafe;
   SEED_DIFFERS: {
     [k: string]: unknown;
   };
@@ -980,37 +892,21 @@ export interface ErrorDetails {
   SEGMENT_COLLISION: {
     [k: string]: unknown;
   };
-  SERVER_DATA_NOT_LOCAL: {
-    [k: string]: unknown;
-  };
-  SERVER_DATA_UNSAFE: {
-    [k: string]: unknown;
-  };
+  SERVER_DATA_NOT_LOCAL: ServerDataNotLocal;
+  SERVER_DATA_UNSAFE: ServerDataUnsafe;
   SERVER_ID_RENEWED: {
     [k: string]: unknown;
   };
-  SERVER_ID_SHARED: {
-    [k: string]: unknown;
-  };
-  SERVER_RUNNING: {
-    [k: string]: unknown;
-  };
+  SERVER_ID_SHARED: ServerIdShared;
+  SERVER_RUNNING: ServerRunning;
   SERVER_SHUTTING_DOWN: {
     [k: string]: unknown;
   };
-  SERVER_START_FAILED: {
-    [k: string]: unknown;
-  };
-  SERVER_TIMEOUT: {
-    [k: string]: unknown;
-  };
+  SERVER_START_FAILED: ServerStartFailed;
+  SERVER_TIMEOUT: ServerTimeout;
   SERVER_TOO_OLD: ServerTooOld;
-  SERVER_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
-  SERVER_UNTRUSTED: {
-    [k: string]: unknown;
-  };
+  SERVER_UNAVAILABLE: ServerUnavailable;
+  SERVER_UNTRUSTED: ServerUntrusted;
   SESSION_BUSY: {
     [k: string]: unknown;
   };
@@ -1023,12 +919,8 @@ export interface ErrorDetails {
   SESSION_NOT_FOUND: {
     [k: string]: unknown;
   };
-  SETTINGS_INVALID: {
-    [k: string]: unknown;
-  };
-  SETTINGS_WRITE_FAILED: {
-    [k: string]: unknown;
-  };
+  SETTINGS_INVALID: SettingsInvalid;
+  SETTINGS_WRITE_FAILED: SettingsWriteFailed;
   SHM_REFUSED: ShmRefused;
   SLIDE_BLOCKED: {
     [k: string]: unknown;
@@ -1036,9 +928,7 @@ export interface ErrorDetails {
   SLOT_UNKNOWN: {
     [k: string]: unknown;
   };
-  SOCKET_PATH_TOO_LONG: {
-    [k: string]: unknown;
-  };
+  SOCKET_PATH_TOO_LONG: SocketPathTooLong;
   SOURCE_OUT_OF_RANGE: SourceOutOfRange;
   SPLIT_BRAIN_SUSPECTED: {
     [k: string]: unknown;
@@ -1111,9 +1001,7 @@ export interface ErrorDetails {
   };
   TOO_MANY_PLANS: TooManyPlans;
   TOO_MANY_SUGGESTIONS: TooManySuggestions;
-  TOO_MANY_WATCHES: {
-    [k: string]: unknown;
-  };
+  TOO_MANY_WATCHES: TooManyWatches;
   TRACK_KIND_MISMATCH: {
     [k: string]: unknown;
   };
@@ -1144,9 +1032,7 @@ export interface ErrorDetails {
   TX_TOO_LARGE: {
     [k: string]: unknown;
   };
-  UNAUTHENTICATED: {
-    [k: string]: unknown;
-  };
+  UNAUTHENTICATED: Unauthenticated;
   UNBOUND_PLACEHOLDER: {
     [k: string]: unknown;
   };
@@ -1172,9 +1058,7 @@ export interface ErrorDetails {
   WATCH_ERROR: {
     [k: string]: unknown;
   };
-  WATCH_LAGGING: {
-    [k: string]: unknown;
-  };
+  WATCH_LAGGING: WatchLagging;
   WATCH_LIMIT: {
     [k: string]: unknown;
   };
@@ -1193,6 +1077,22 @@ export interface ErrorDetails {
   WORKSPACE_FULL: {
     [k: string]: unknown;
   };
+}
+/**
+ * `ALREADY_EXISTS`: the path a file or link is already at (`problems`: fin-node's private file).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AlreadyExists".
+ */
+export interface AlreadyExists {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  path: string;
+  problems?: string[] | null;
 }
 /**
  * `ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,
@@ -1238,6 +1138,17 @@ export interface AnalyzerNotFound {
   job?: string | null;
   kind?: string | null;
   language?: string | null;
+}
+/**
+ * `APPROVAL_REQUIRED`: the RPC `tag`, the approval a person answers, and why it is asked.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ApprovalRequired".
+ */
+export interface ApprovalRequired {
+  approvalId: string;
+  reason: string;
+  tag: string;
 }
 /**
  * `ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches. By
@@ -1470,6 +1381,41 @@ export interface AudioStretchExtreme {
   speed: string;
 }
 /**
+ * `BRANCH_NOT_ALLOWED`: as `BRANCH_PROTECTED`, for a branch outside the credential's list.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BranchNotAllowed".
+ */
+export interface BranchNotAllowed {
+  asset?: string | null;
+  branch: string;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  name?: string | null;
+  tag?: string | null;
+}
+/**
+ * `BRANCH_PROTECTED`: the branch (its id; the store's guard adds its `name`), and the chain's
+ * RPC `tag`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BranchProtected".
+ */
+export interface BranchProtected {
+  asset?: string | null;
+  branch: string;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  name?: string | null;
+  tag?: string | null;
+}
+/**
  * `CACHE_IO` (6B-1 plan Decision 12): the media or the analysis (`cache: analysis`) cache could
  * not take or keep an entry: its volume is full (`reason: full`, `freeBytes`, `neededBytes`),
  * its directory or index failed (`reason: io | index`), or it did not open. A frame feed's job
@@ -1511,6 +1457,22 @@ export interface CallTooLarge {
   fix?: string | null;
   job?: string | null;
   method: string;
+}
+/**
+ * `CANCELLED`: the server interrupted the request; `fin` adds the `txId` it was sent with.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "Cancelled".
+ */
+export interface Cancelled {
+  asset?: string | null;
+  detail?: unknown;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  txId?: string | null;
 }
 /**
  * `CAPTIONS_UNMEASURED`: captions without a layout. The preflight lists the `items`, their font
@@ -1596,6 +1558,16 @@ export interface CheckpointTooLarge {
   bytes?: number | null;
   fix?: string | null;
   job?: string | null;
+}
+/**
+ * `CLOCK_SUSPECT`: the clock (`now`) and the last refresh, in unix ms.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ClockSuspect".
+ */
+export interface ClockSuspect {
+  lastRefreshAt: number;
+  now: number;
 }
 /**
  * `CODEC_UNAVAILABLE` (spec §17): no decoder or encoder here for a stream, or a policy refuses
@@ -1753,6 +1725,43 @@ export interface CommandRetired {
   use: string;
 }
 /**
+ * `CONSENT_UI_ONLY`: the RPC `tag`, the consent `purpose` and `value` refused, the `principal`
+ * kind and `where` a person answers it (`app`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ConsentUiOnly".
+ */
+export interface ConsentUiOnly {
+  principal: string;
+  purpose: string;
+  tag: string;
+  value: string;
+  where: string;
+}
+/**
+ * `CONTROL_DB_BUSY`: the lock's message (`cause`), or the agent session whose write waited.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ControlDbBusy".
+ */
+export interface ControlDbBusy {
+  cause?: string | null;
+  sessionId?: string | null;
+}
+/**
+ * `CONTROL_DB_TOO_NEW`: the migration chains this build cannot read, or a schema's `cause`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ControlDbTooNew".
+ */
+export interface ControlDbTooNew {
+  cause?: string | null;
+  /**
+   * `[{chain, minReaderVersion, readerVersion}]` (`control/db.ts` `planMigrations`).
+   */
+  chains?: unknown;
+}
+/**
  * `COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft
  * licence (`spdx`).
  *
@@ -1761,6 +1770,42 @@ export interface CommandRetired {
  */
 export interface CopyleftNotAccepted {
   spdx: string;
+}
+/**
+ * `CREDENTIAL_EXPIRED`: the credential's (or agent session's) `id`; none from the handshake.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CredentialExpired".
+ */
+export interface CredentialExpired {
+  id?: string | null;
+}
+/**
+ * `CREDENTIAL_LIMIT`: the most live credentials the server keeps.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CredentialLimit".
+ */
+export interface CredentialLimit {
+  max: number;
+}
+/**
+ * `CREDENTIAL_REVOKED`: the credential's `id`, or a job's caller as `kind:id` (`credential`),
+ * or the `principal` kind a plugin acts for; none from the store's guard or the handshake.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CredentialRevoked".
+ */
+export interface CredentialRevoked {
+  asset?: string | null;
+  credential?: string | null;
+  fix?: string | null;
+  id?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  principal?: string | null;
 }
 /**
  * `DECODER_HUNG` (`fin-codecs` `session_decode.rs`): the hardware `backend` that stopped
@@ -1896,6 +1941,75 @@ export interface EncoderHung {
   backend: string;
   fix?: string | null;
   job?: string | null;
+}
+/**
+ * `ENGINE_BUSY`: the long call that has the store, and since when (unix ms).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "EngineBusy".
+ */
+export interface EngineBusy {
+  operation: string;
+  sinceMs: number;
+}
+/**
+ * `ENGINE_CLOSED`: why (`closed`, `panicked`, …) and the project the stream was on.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "EngineClosed".
+ */
+export interface EngineClosed {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  projectId?: string | null;
+  reason: string;
+}
+/**
+ * `EVENT_INVALID`: the kind (`kv` its version), and the `source` it may not come from.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "EventInvalid".
+ */
+export interface EventInvalid {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  kind?: string | null;
+  kv?: number | null;
+  source?: string | null;
+}
+/**
+ * `EVENT_KIND_UNKNOWN`: the kind and its version (`kv`) asked for.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "EventKindUnknown".
+ */
+export interface EventKindUnknown {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  kind?: string | null;
+  kv?: number | null;
+}
+/**
+ * `EVENT_TOO_LARGE`: the kind, and (the journal's) the payload's `bytes`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "EventTooLarge".
+ */
+export interface EventTooLarge {
+  bytes?: number | null;
+  kind: string;
 }
 /**
  * `EXPORT_ASPECT_FIT` (a warning, `fit::aspect_fit_warning`): the `timeline` (`[w, h]`) is
@@ -2062,6 +2176,37 @@ export interface ExportEncodeGap {
   reason: string;
 }
 /**
+ * `FONTS_DAMAGED`: the error that made the cache or catalog unusable, whole.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FontsDamaged".
+ */
+export interface FontsDamaged {
+  error: unknown;
+}
+/**
+ * `FONT_FETCH_FAILED`: why (`reason`), the font (`key`, catalog `entry` and `style`), the file's
+ * `sha256` (a mismatch's `got`), and when a retry is due (`retryAt`, unix ms).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FontFetchFailed".
+ */
+export interface FontFetchFailed {
+  asset?: string | null;
+  entry?: string | null;
+  fix?: string | null;
+  got?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  key?: string | null;
+  reason: string;
+  retryAt?: number | null;
+  sha256?: string | null;
+  style?: string | null;
+}
+/**
  * `FONT_MISSING`: a pinned font file that is not on this server, so captions using it are
  * unmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).
  *
@@ -2123,6 +2268,16 @@ export interface FormatTemplateInvalid {
   path: string;
   reason: string;
   template?: string | null;
+}
+/**
+ * `FRAME_TOO_LARGE`: the most bytes a frame may hold, and (`fin`'s) the frame's size.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FrameTooLarge".
+ */
+export interface FrameTooLarge {
+  max: number;
+  size?: number | null;
 }
 /**
  * `GPU_DEVICE_LOST`: the compositor's device was lost (wgpu's `reason`), retried once on a
@@ -2241,6 +2396,76 @@ export interface HostGone {
   asset?: string | null;
   fix?: string | null;
   job?: string | null;
+}
+/**
+ * `HUMAN_ONLY`: the RPC `tag`, the human-only `scope` it needed, the `principal` kind, `where`
+ * a person does it, and `reason` (`agentProcess` with the agent `session` or the `cause` it
+ * could not be cleared; a plugin plan's `downgrade`, `approver`, `planMaker`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "HumanOnly".
+ */
+export interface HumanOnly {
+  cause?: string | null;
+  principal: string;
+  reason?: string | null;
+  scope?: string | null;
+  session?: string | null;
+  tag: string;
+  where: string;
+}
+/**
+ * `IDEM_KEY_REUSED`: the key (`txId`, a create's `idemKey`) already did something else: the
+ * record's `rev`, `branch`, `kind`, `stack`, `author`, `committedOps`, a group's `groupId`,
+ * `mergeId`, a partial group's `records` of `expected` (`reason: partialGroup`), a create's
+ * `projectId` and `genesis`, a job's `jobId`; and what was asked (`requested`,
+ * `requestedBranch`, `requestedStack`, `requestedAuthor`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IdemKeyReused".
+ */
+export interface IdemKeyReused {
+  asset?: string | null;
+  author?: string | null;
+  branch?: string | null;
+  committedOps?: unknown;
+  expected?: number | null;
+  fix?: string | null;
+  /**
+   * The project's genesis record as created (`{name, rate, …}`), or `null`.
+   */
+  genesis?: unknown;
+  groupId?: string | null;
+  idemKey?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  jobId?: string | null;
+  kind?: string | null;
+  mergeId?: string | null;
+  projectId?: string | null;
+  reason?: string | null;
+  records?: number | null;
+  requested?: string | null;
+  requestedAuthor?: string | null;
+  requestedBranch?: string | null;
+  requestedStack?: string | null;
+  rev?: number | null;
+  stack?: string | null;
+  txId?: string | null;
+}
+/**
+ * `INVALID_ARGS`: a host call's argument fin-node refuses: `collect`'s value, a decode's
+ * `reason`, the ACL broker's `reason: aclInvalid` with its `problem`; none from the journal.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InvalidArgs".
+ */
+export interface InvalidArgs {
+  collect?: string | null;
+  problem?: string | null;
+  reason?: string | null;
 }
 /**
  * `JOBHOST_STATE` (fin-node's job host): a call on a group or host the caller should know is
@@ -2491,6 +2716,26 @@ export interface JobTimeout {
   job?: string | null;
   signal?: string | null;
   timeoutS?: number | null;
+}
+/**
+ * `JOURNAL_UNAVAILABLE`: `fin diagnostics`' suspended journal (`reason` its code, the status
+ * `report`); none from the journal itself.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JournalUnavailable".
+ */
+export interface JournalUnavailable {
+  reason?: string | null;
+  report?: unknown;
+}
+/**
+ * `KEY_FILE_INVALID`: the key file that does not hold a key.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "KeyFileInvalid".
+ */
+export interface KeyFileInvalid {
+  path: string;
 }
 /**
  * `LAYER_UNAVAILABLE`: a layer this build cannot draw. The preflight lists its verdicts as
@@ -3110,6 +3355,30 @@ export interface PackageUnsafe {
   reason: string;
 }
 /**
+ * `PATH_NOT_ALLOWED`: the `path` as sent (never where a link leads; dropped for a plugin
+ * caller, `plugins/scrub.ts`), the folder it had to be in (`root`, `null` when none), the RPC
+ * `tag`, and `reason` (`linkOutside`, `symlink`, `notAFolder`, `projectReplaced`,
+ * `workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot` …; the ACL
+ * broker's `aclProtected` with `why`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PathNotAllowed".
+ */
+export interface PathNotAllowed {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  path?: string | null;
+  reason?: string | null;
+  root?: string | null;
+  tag?: string | null;
+  tried?: number | null;
+  why?: string | null;
+}
+/**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
  * pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
  * of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
@@ -3132,6 +3401,25 @@ export interface PendingFull {
    * since the frame of a held queue.
    */
   what: "transactions" | "bytes" | "records";
+}
+/**
+ * `PIPE_SQUATTED`: the pipe another process holds, and (fin-node's) the OS error.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PipeSquatted".
+ */
+export interface PipeSquatted {
+  cause?: string | null;
+  pipe: string;
+}
+/**
+ * `PIPE_UNSUPPORTED`: the pipe asked for off Windows.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PipeUnsupported".
+ */
+export interface PipeUnsupported {
+  pipe: string;
 }
 /**
  * `PLAN_EXPIRED` (8A Task 9b): `reason` `missing` (gone, used or never made), `expired` (at
@@ -3730,6 +4018,16 @@ export interface PoisonItem {
   job?: string | null;
 }
 /**
+ * `POLICY_BUSY`: the project whose writes did not finish, and how long the change waited.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PolicyBusy".
+ */
+export interface PolicyBusy {
+  projectId: string;
+  waitedMs: number;
+}
+/**
  * `PREVIEW_STALLED` (6F Global Constraints, Decision 14): the browser preview's video or audio
  * could not keep up (the audio rings ran dry, more read cursors than span slots, a source still
  * being made or unreadable). A notice the engine raises, never thrown: the scheduler holds video
@@ -3782,6 +4080,42 @@ export interface PreviewUnsupported {
    * `audioWorklet`, `offscreenCanvas`.
    */
   missing: string[];
+}
+/**
+ * `PRIVATE_FILE_UNSAFE`: the file and what lets another account read it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PrivateFileUnsafe".
+ */
+export interface PrivateFileUnsafe {
+  path: string;
+  problems: string[];
+}
+/**
+ * `PROTOCOL_MISMATCH`: the versions each side speaks: one each (`server`, `null` when it says
+ * none; `client`), with where `fin` read the server's (`infoFile`, `endpoint`), or the
+ * handshake's ranges.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProtocolMismatch".
+ */
+export interface ProtocolMismatch {
+  client?: number | null;
+  clientRange?: ProtocolRange | null;
+  endpoint?: string | null;
+  infoFile?: string | null;
+  server?: number | null;
+  serverRange?: ProtocolRange | null;
+}
+/**
+ * A range of protocol versions.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProtocolRange".
+ */
+export interface ProtocolRange {
+  max: number;
+  min: number;
 }
 /**
  * `PROXY_UNAVAILABLE` (6B-1 Task 14): the `tier` proxy of `asset` is being made, by `job` when
@@ -3918,6 +4252,86 @@ export interface ResultTooLarge {
   job?: string | null;
 }
 /**
+ * `REVIEW_CLOSED`: the item and the state it is in.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ReviewClosed".
+ */
+export interface ReviewClosed {
+  itemId: string;
+  state: string;
+}
+/**
+ * `REVIEW_HAS_CONFLICTS`: the item and the merge's `CONFLICT` `conflicts`, as the store made them.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ReviewHasConflicts".
+ */
+export interface ReviewHasConflicts {
+  conflicts: unknown;
+  itemId: string;
+}
+/**
+ * `REVIEW_LIMIT`: a project's open items (`projectId`), or an item's comments (`itemId`,
+ * `reason: comments`), and the `max`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ReviewLimit".
+ */
+export interface ReviewLimit {
+  itemId?: string | null;
+  max: number;
+  projectId?: string | null;
+  reason?: string | null;
+}
+/**
+ * `REVIEW_NOT_FOUND`: the item's id as asked (`null` when the request named none that is text).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ReviewNotFound".
+ */
+export interface ReviewNotFound {
+  itemId?: string | null;
+}
+/**
+ * `REVIEW_STALE`: a decision on an old view (`snapshot` the item's, `stale`, the `plan` it
+ * lists now), or `reason`: `replan` (a planner's moving branch names `source` and `target`,
+ * and the item only when it has one), `rewound`, `truncated`, `scopeChanged`,
+ * `acceptedDropped` and `rejectedUndropped` (`txIds`), `dropUnknown` (`txId`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ReviewStale".
+ */
+export interface ReviewStale {
+  itemId?: string | null;
+  /**
+   * The review's plan as it stands (the `reviews` contract's `ReviewPlan`), or `null`.
+   */
+  plan?: unknown;
+  reason?: string | null;
+  /**
+   * The item's snapshot (`{sourceSeq, targetSeq, …}`), `null` before its first.
+   */
+  snapshot?: unknown;
+  source?: string | null;
+  stale?: boolean | null;
+  target?: string | null;
+  txId?: string | null;
+  txIds?: string[] | null;
+}
+/**
+ * `REVIEW_UNDECIDED`: the item, its count of undecided transactions, and `reason:
+ * nothingAccepted` when none is accepted (`fin review merge` reads it for its fix).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ReviewUndecided".
+ */
+export interface ReviewUndecided {
+  itemId: string;
+  pending: number;
+  reason?: string | null;
+}
+/**
  * `REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,
  * so nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from
  * its rev; `packages/preview` does that by itself.
@@ -4010,6 +4424,175 @@ export interface SandboxNetworkUnfiltered {
   reason: NetworkUnfilteredReason;
 }
 /**
+ * `SCOPE_DENIED`: the RPC `tag`, the `scopes` it needed that the credential lacks (empty when
+ * the refusal is not a missing scope), the `principal` kind, and `reason` (`principalKind`
+ * with the kinds `allowed`, `reach`, `evalTag`, `noSession`, `agentSession`, a rollback's or
+ * resume's own reasons, a resume's `statusReason`, `serverDefaultKey`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ScopeDenied".
+ */
+export interface ScopeDenied {
+  allowed?: string[] | null;
+  principal?: string | null;
+  reason?: string | null;
+  scopes?: string[] | null;
+  statusReason?: string | null;
+  tag?: string | null;
+}
+/**
+ * `SECRETS_FILE_STORE` (a `server.status` warning): why the secrets are in files, and whether
+ * a key wraps them.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SecretsFileStore".
+ */
+export interface SecretsFileStore {
+  reason: string;
+  wrapped: boolean;
+}
+/**
+ * `SECRETS_KEYCHAIN_UNAVAILABLE` (a `server.status` warning): the vault's reason.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SecretsKeychainUnavailable".
+ */
+export interface SecretsKeychainUnavailable {
+  reason: string;
+}
+/**
+ * `SECRET_CORRUPT`: the entry that does not open (`id`, `null` when it names none that is
+ * text), a vault file's `name`, or `reason: identityNotAKey`; none for a store that does not
+ * parse.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SecretCorrupt".
+ */
+export interface SecretCorrupt {
+  id?: string | null;
+  name?: string | null;
+  reason?: string | null;
+}
+/**
+ * `SECRET_INVALID`: the field refused (`key`, `label`, `projectId`, `value`). Never the value.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SecretInvalid".
+ */
+export interface SecretInvalid {
+  field: string;
+}
+/**
+ * `SECRET_NOT_FOUND`: the key's id.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SecretNotFound".
+ */
+export interface SecretNotFound {
+  id: string;
+}
+/**
+ * `SECRET_STORE_UNSAFE`: `what` is not private (`dir`, `file`), with the DACL's `problems`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SecretStoreUnsafe".
+ */
+export interface SecretStoreUnsafe {
+  problems?: string[] | null;
+  what: string;
+}
+/**
+ * `SERVER_DATA_NOT_LOCAL`: the folder, where it resolves, its filesystem, and the variable
+ * that allows it anyway.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ServerDataNotLocal".
+ */
+export interface ServerDataNotLocal {
+  asset?: string | null;
+  filesystem: string;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  override: string;
+  path: string;
+  resolved: string;
+}
+/**
+ * `SERVER_DATA_UNSAFE`: the folder (`path`; the start checks name none for a symlink, a file
+ * or another owner), an I/O `cause`, or the DACL's `problems` (Windows).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ServerDataUnsafe".
+ */
+export interface ServerDataUnsafe {
+  cause?: string | null;
+  path?: string | null;
+  problems?: string[] | null;
+}
+/**
+ * `SERVER_ID_SHARED`: the server id's tag another live server uses.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ServerIdShared".
+ */
+export interface ServerIdShared {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  tag: string;
+}
+/**
+ * `SERVER_RUNNING`: the lock file another server holds (none from the transport).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ServerRunning".
+ */
+export interface ServerRunning {
+  path?: string | null;
+}
+/**
+ * `SERVER_START_FAILED`: the lock file or pipe that could not be made, and the `cause` (an I/O
+ * error kind, a Node error's code or name).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ServerStartFailed".
+ */
+export interface ServerStartFailed {
+  cause?: string | null;
+  path?: string | null;
+  pipe?: string | null;
+}
+/**
+ * `SERVER_TIMEOUT`: `fin`'s wait (`endpoint`, `timeoutMs`; the run's `deadline` in seconds),
+ * a server wait (`waitedMs` for a font `key` or an `asset`), the preview client's call (`tag`,
+ * `timeoutMs`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ServerTimeout".
+ */
+export interface ServerTimeout {
+  asset?: string | null;
+  deadline?: number | null;
+  detail?: unknown;
+  endpoint?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  key?: string | null;
+  tag?: string | null;
+  timeoutMs?: number | null;
+  txId?: string | null;
+  waitedMs?: number | null;
+}
+/**
  * `SERVER_TOO_OLD` (#720): a client one model step ahead of its server, whose edits that server
  * cannot read (a breaking step ahead, or the server's own `SCHEMA_VERSION` refusal of the
  * client's newer stamp). Final: the copy follows read-only; the fix is to update the server.
@@ -4026,6 +4609,64 @@ export interface ServerTooOld {
    * The model schema the server runs.
    */
   serverSchema: number;
+}
+/**
+ * `SERVER_UNAVAILABLE`: `fin` found no server (`reason`, the `endpoint`, discovery's
+ * `serverData` and `infoFile`, the variable `env` to set) or runs offline (`mode`,
+ * `operation`); the server lacks a part (`feature`, or `reason`: `agentRuntimeBooting`,
+ * `noRollback`); the console's `reason`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ServerUnavailable".
+ */
+export interface ServerUnavailable {
+  asset?: string | null;
+  detail?: unknown;
+  endpoint?: string | null;
+  env?: string | null;
+  feature?: string | null;
+  fix?: string | null;
+  infoFile?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  mode?: string | null;
+  operation?: string | null;
+  reason?: string | null;
+  serverData?: string | null;
+  txId?: string | null;
+}
+/**
+ * `SERVER_UNTRUSTED`: why the server's proof did not hold, and (from `fin`) the endpoint.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ServerUntrusted".
+ */
+export interface ServerUntrusted {
+  endpoint?: string | null;
+  reason?: string | null;
+}
+/**
+ * `SETTINGS_INVALID`: why, the settings `key` and the `file`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SettingsInvalid".
+ */
+export interface SettingsInvalid {
+  file?: string | null;
+  key?: string | null;
+  reason?: string | null;
+}
+/**
+ * `SETTINGS_WRITE_FAILED`: the file and the write's `cause`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SettingsWriteFailed".
+ */
+export interface SettingsWriteFailed {
+  cause?: string | null;
+  file: string;
 }
 /**
  * `SHM_REFUSED` (sub-project 6 spec §17): a job's mapped or staged `file` failed `fin-shm`'s
@@ -4048,6 +4689,17 @@ export interface ShmRefused {
   producer?: string | null;
   reason: string;
   size?: number | null;
+}
+/**
+ * `SOCKET_PATH_TOO_LONG`: the socket path, its length in bytes and the platform's most.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SocketPathTooLong".
+ */
+export interface SocketPathTooLong {
+  bytes: number;
+  max: number;
+  path: string;
 }
 /**
  * `SOURCE_OUT_OF_RANGE` (an export's warning, spec §10.2): `item`'s source `time` fell outside
@@ -4220,6 +4872,16 @@ export interface TooManySuggestions {
   limit: number;
 }
 /**
+ * `TOO_MANY_WATCHES`: the most at once, and (a session's waits) how many run.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TooManyWatches".
+ */
+export interface TooManyWatches {
+  limit: number;
+  waits?: number | null;
+}
+/**
  * `TUF_DELEGATION`: delegated `role` breaks the registry's delegation rules, or lists `target`
  * outside its path.
  *
@@ -4287,6 +4949,26 @@ export interface TufThreshold {
   role: string;
   threshold: number;
   valid: number;
+}
+/**
+ * `UNAUTHENTICATED`: why (`reason`: the handshake's `noProof`, `badProof` …; the console's
+ * `noCredential`; `fin`'s `noCredential` and `credentialUnusable` with the `endpoint`, or
+ * `credentialUnsafe` with the file's `path`, its `problem` and its `mode` (Unix) or the
+ * DACL's `acl` problems (Windows)).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "Unauthenticated".
+ */
+export interface Unauthenticated {
+  /**
+   * The DACL's problems, as SIDs (Windows).
+   */
+  acl?: unknown;
+  endpoint?: string | null;
+  mode?: string | null;
+  path?: string | null;
+  problem?: string | null;
+  reason?: string | null;
 }
 /**
  * `UNKNOWN_MESSAGE` (fin-jobhost): the host's reply to a message type it does not know from a
@@ -4372,6 +5054,30 @@ export interface UnsupportedTransform {
   message?: string | null;
   path?: string | null;
   projectionType?: number | null;
+}
+/**
+ * `WATCH_LAGGING`, every stream's: the `buffer` it outgrew (an agent watch's `bufferSize`, with
+ * the `lastSeq` to watch again after), and the project or session it watched.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WatchLagging".
+ */
+export interface WatchLagging {
+  asset?: string | null;
+  buffer?: number | null;
+  bufferSize?: number | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  /**
+   * The node at `lastSeq` (`agent.watch`'s relay, `agent/rpc.ts` `lagging`: `fromNode`).
+   */
+  lastNode?: string | null;
+  lastSeq?: number | null;
+  projectId?: string | null;
+  sessionId?: string | null;
 }
 /**
  * `WORD_RANGE_INVALID` (fin-core `analysis::words`, `compose`): `words` is what the caller
@@ -4540,6 +5246,14 @@ export const stored = <A>(name: string): Schema.Codec<A> =>
     .check(Schema.makeFilter(() => true, { toJsonSchema: () => ({ "x-stored": name }) }))
     .pipe(Schema.decodeTo(Schema.Unknown, SchemaTransformation.passthrough({ strict: false }))) as unknown as Schema.Codec<A>;
 
+export const AlreadyExistsSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.String,
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+});
+export const alreadyExistsMatches: Same<typeof AlreadyExistsSchema.Type, AlreadyExists> = true;
 export const AnalysisFailedSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -4563,6 +5277,12 @@ export const AnalyzerNotFoundSchema = Schema.Struct({
   language: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const analyzerNotFoundMatches: Same<typeof AnalyzerNotFoundSchema.Type, AnalyzerNotFound> = true;
+export const ApprovalRequiredSchema = Schema.Struct({
+  approvalId: Schema.String,
+  reason: Schema.String,
+  tag: Schema.String,
+});
+export const approvalRequiredMatches: Same<typeof ApprovalRequiredSchema.Type, ApprovalRequired> = true;
 export const ArtifactNotFoundSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -4664,6 +5384,24 @@ export const AudioStretchExtremeSchema = Schema.Struct({
   speed: Schema.String,
 });
 export const audioStretchExtremeMatches: Same<typeof AudioStretchExtremeSchema.Type, AudioStretchExtreme> = true;
+export const BranchNotAllowedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tag: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const branchNotAllowedMatches: Same<typeof BranchNotAllowedSchema.Type, BranchNotAllowed> = true;
+export const BranchProtectedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tag: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const branchProtectedMatches: Same<typeof BranchProtectedSchema.Type, BranchProtected> = true;
 export const CacheIoSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cache: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -4688,6 +5426,14 @@ export const CallTooLargeSchema = Schema.Struct({
   method: Schema.String,
 });
 export const callTooLargeMatches: Same<typeof CallTooLargeSchema.Type, CallTooLarge> = true;
+export const CancelledSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  detail: Schema.optionalKey(Schema.Unknown),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const cancelledMatches: Same<typeof CancelledSchema.Type, Cancelled> = true;
 export const MatteViaSchema = Schema.Struct({
   mask: Schema.optionalKey(Schema.NullOr(Schema.String)),
   source: Schema.String,
@@ -4740,6 +5486,11 @@ export const CheckpointTooLargeSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const checkpointTooLargeMatches: Same<typeof CheckpointTooLargeSchema.Type, CheckpointTooLarge> = true;
+export const ClockSuspectSchema = Schema.Struct({
+  lastRefreshAt: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  now: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const clockSuspectMatches: Same<typeof ClockSuspectSchema.Type, ClockSuspect> = true;
 export const CodecAdapterSchema = Schema.Struct({
   deviceId: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   driverMajor: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -4830,10 +5581,45 @@ export const CommandRetiredSchema = Schema.Struct({
   use: Schema.String,
 });
 export const commandRetiredMatches: Same<typeof CommandRetiredSchema.Type, CommandRetired> = true;
+export const ConsentUiOnlySchema = Schema.Struct({
+  principal: Schema.String,
+  purpose: Schema.String,
+  tag: Schema.String,
+  value: Schema.String,
+  where: Schema.String,
+});
+export const consentUiOnlyMatches: Same<typeof ConsentUiOnlySchema.Type, ConsentUiOnly> = true;
+export const ControlDbBusySchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const controlDbBusyMatches: Same<typeof ControlDbBusySchema.Type, ControlDbBusy> = true;
+export const ControlDbTooNewSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  chains: Schema.optionalKey(Schema.Unknown),
+});
+export const controlDbTooNewMatches: Same<typeof ControlDbTooNewSchema.Type, ControlDbTooNew> = true;
 export const CopyleftNotAcceptedSchema = Schema.Struct({
   spdx: Schema.String,
 });
 export const copyleftNotAcceptedMatches: Same<typeof CopyleftNotAcceptedSchema.Type, CopyleftNotAccepted> = true;
+export const CredentialExpiredSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const credentialExpiredMatches: Same<typeof CredentialExpiredSchema.Type, CredentialExpired> = true;
+export const CredentialLimitSchema = Schema.Struct({
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const credentialLimitMatches: Same<typeof CredentialLimitSchema.Type, CredentialLimit> = true;
+export const CredentialRevokedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  credential: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  principal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const credentialRevokedMatches: Same<typeof CredentialRevokedSchema.Type, CredentialRevoked> = true;
 export const DecodeFailedSchema = Schema.Struct({
   asked: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -4905,6 +5691,41 @@ export const EncoderHungSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const encoderHungMatches: Same<typeof EncoderHungSchema.Type, EncoderHung> = true;
+export const EngineBusySchema = Schema.Struct({
+  operation: Schema.String,
+  sinceMs: Schema.Number.check(Schema.isInt()),
+});
+export const engineBusyMatches: Same<typeof EngineBusySchema.Type, EngineBusy> = true;
+export const EngineClosedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const engineClosedMatches: Same<typeof EngineClosedSchema.Type, EngineClosed> = true;
+export const EventInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kv: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const eventInvalidMatches: Same<typeof EventInvalidSchema.Type, EventInvalid> = true;
+export const EventKindUnknownSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kv: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const eventKindUnknownMatches: Same<typeof EventKindUnknownSchema.Type, EventKindUnknown> = true;
+export const EventTooLargeSchema = Schema.Struct({
+  bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  kind: Schema.String,
+});
+export const eventTooLargeMatches: Same<typeof EventTooLargeSchema.Type, EventTooLarge> = true;
 export const ExportViewportSchema = Schema.Struct({
   height: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   width: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -5022,6 +5843,19 @@ export const FetchTargetSchema = Schema.Struct({
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fetchTargetMatches: Same<typeof FetchTargetSchema.Type, FetchTarget> = true;
+export const FontFetchFailedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  entry: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  got: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+  retryAt: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  style: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fontFetchFailedMatches: Same<typeof FontFetchFailedSchema.Type, FontFetchFailed> = true;
 export const FontMissingSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5044,6 +5878,10 @@ export const FontUnpinnedSchema = Schema.Struct({
   key: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fontUnpinnedMatches: Same<typeof FontUnpinnedSchema.Type, FontUnpinned> = true;
+export const FontsDamagedSchema = Schema.Struct({
+  error: Schema.Unknown,
+});
+export const fontsDamagedMatches: Same<typeof FontsDamagedSchema.Type, FontsDamaged> = true;
 export const FormatTemplateInvalidSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   column: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -5055,6 +5893,11 @@ export const FormatTemplateInvalidSchema = Schema.Struct({
   template: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const formatTemplateInvalidMatches: Same<typeof FormatTemplateInvalidSchema.Type, FormatTemplateInvalid> = true;
+export const FrameTooLargeSchema = Schema.Struct({
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const frameTooLargeMatches: Same<typeof FrameTooLargeSchema.Type, FrameTooLarge> = true;
 export const GpuDeviceLostSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5107,6 +5950,48 @@ export const HostGoneSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const hostGoneMatches: Same<typeof HostGoneSchema.Type, HostGone> = true;
+export const HumanOnlySchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  principal: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  session: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tag: Schema.String,
+  where: Schema.String,
+});
+export const humanOnlyMatches: Same<typeof HumanOnlySchema.Type, HumanOnly> = true;
+export const IdemKeyReusedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  author: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  committedOps: Schema.optionalKey(Schema.Unknown),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  genesis: Schema.optionalKey(Schema.Unknown),
+  groupId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  idemKey: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  jobId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mergeId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  records: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  requested: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  requestedAuthor: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  requestedBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  requestedStack: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  stack: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const idemKeyReusedMatches: Same<typeof IdemKeyReusedSchema.Type, IdemKeyReused> = true;
+export const InvalidArgsSchema = Schema.Struct({
+  collect: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const invalidArgsMatches: Same<typeof InvalidArgsSchema.Type, InvalidArgs> = true;
 export const JobCancelledSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5239,6 +6124,15 @@ export const JobhostStateSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const jobhostStateMatches: Same<typeof JobhostStateSchema.Type, JobhostState> = true;
+export const JournalUnavailableSchema = Schema.Struct({
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  report: Schema.optionalKey(Schema.Unknown),
+});
+export const journalUnavailableMatches: Same<typeof JournalUnavailableSchema.Type, JournalUnavailable> = true;
+export const KeyFileInvalidSchema = Schema.Struct({
+  path: Schema.String,
+});
+export const keyFileInvalidMatches: Same<typeof KeyFileInvalidSchema.Type, KeyFileInvalid> = true;
 export const LayerUnavailableSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5576,6 +6470,18 @@ export const PackageUnsafeSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const packageUnsafeMatches: Same<typeof PackageUnsafeSchema.Type, PackageUnsafe> = true;
+export const PathNotAllowedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  root: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tag: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tried: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  why: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pathNotAllowedMatches: Same<typeof PathNotAllowedSchema.Type, PathNotAllowed> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
@@ -5584,6 +6490,15 @@ export const PendingFullSchema = Schema.Struct({
   what: PendingFullWhatSchema,
 });
 export const pendingFullMatches: Same<typeof PendingFullSchema.Type, PendingFull> = true;
+export const PipeSquattedSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pipe: Schema.String,
+});
+export const pipeSquattedMatches: Same<typeof PipeSquattedSchema.Type, PipeSquatted> = true;
+export const PipeUnsupportedSchema = Schema.Struct({
+  pipe: Schema.String,
+});
+export const pipeUnsupportedMatches: Same<typeof PipeUnsupportedSchema.Type, PipeUnsupported> = true;
 export const PlanExpiredSchema = Schema.Struct({
   expiresAt: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
   reason: Schema.String,
@@ -5864,6 +6779,11 @@ export const PoisonItemSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const poisonItemMatches: Same<typeof PoisonItemSchema.Type, PoisonItem> = true;
+export const PolicyBusySchema = Schema.Struct({
+  projectId: Schema.String,
+  waitedMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const policyBusyMatches: Same<typeof PolicyBusySchema.Type, PolicyBusy> = true;
 export const PreviewStalledSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5878,6 +6798,25 @@ export const PreviewUnsupportedSchema = Schema.Struct({
   missing: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const previewUnsupportedMatches: Same<typeof PreviewUnsupportedSchema.Type, PreviewUnsupported> = true;
+export const PrivateFileUnsafeSchema = Schema.Struct({
+  path: Schema.String,
+  problems: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const privateFileUnsafeMatches: Same<typeof PrivateFileUnsafeSchema.Type, PrivateFileUnsafe> = true;
+export const ProtocolRangeSchema = Schema.Struct({
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  min: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const protocolRangeMatches: Same<typeof ProtocolRangeSchema.Type, ProtocolRange> = true;
+export const ProtocolMismatchSchema = Schema.Struct({
+  client: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  clientRange: Schema.optionalKey(Schema.NullOr(ProtocolRangeSchema)),
+  endpoint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  infoFile: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  server: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  serverRange: Schema.optionalKey(Schema.NullOr(ProtocolRangeSchema)),
+});
+export const protocolMismatchMatches: Same<typeof ProtocolMismatchSchema.Type, ProtocolMismatch> = true;
 export const ProxyUnavailableSchema = Schema.Struct({
   asset: Schema.String,
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5959,6 +6898,45 @@ export const RevUnavailableSchema = Schema.Struct({
   rev: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const revUnavailableMatches: Same<typeof RevUnavailableSchema.Type, RevUnavailable> = true;
+export const ReviewClosedSchema = Schema.Struct({
+  itemId: Schema.String,
+  state: Schema.String,
+});
+export const reviewClosedMatches: Same<typeof ReviewClosedSchema.Type, ReviewClosed> = true;
+export const ReviewHasConflictsSchema = Schema.Struct({
+  conflicts: Schema.Unknown,
+  itemId: Schema.String,
+});
+export const reviewHasConflictsMatches: Same<typeof ReviewHasConflictsSchema.Type, ReviewHasConflicts> = true;
+export const ReviewLimitSchema = Schema.Struct({
+  itemId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const reviewLimitMatches: Same<typeof ReviewLimitSchema.Type, ReviewLimit> = true;
+export const ReviewNotFoundSchema = Schema.Struct({
+  itemId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const reviewNotFoundMatches: Same<typeof ReviewNotFoundSchema.Type, ReviewNotFound> = true;
+export const ReviewStaleSchema = Schema.Struct({
+  itemId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plan: Schema.optionalKey(Schema.Unknown),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  snapshot: Schema.optionalKey(Schema.Unknown),
+  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stale: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  target: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  txIds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+});
+export const reviewStaleMatches: Same<typeof ReviewStaleSchema.Type, ReviewStale> = true;
+export const ReviewUndecidedSchema = Schema.Struct({
+  itemId: Schema.String,
+  pending: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const reviewUndecidedMatches: Same<typeof ReviewUndecidedSchema.Type, ReviewUndecided> = true;
 export const RollbackIncompleteSchema = Schema.Struct({
   failed: Schema.mutable(Schema.Array(Schema.String)),
   session: Schema.String,
@@ -5976,11 +6954,127 @@ export const SandboxNetworkUnfilteredSchema = Schema.Struct({
   reason: NetworkUnfilteredReasonSchema,
 });
 export const sandboxNetworkUnfilteredMatches: Same<typeof SandboxNetworkUnfilteredSchema.Type, SandboxNetworkUnfiltered> = true;
+export const ScopeDeniedSchema = Schema.Struct({
+  allowed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  principal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  scopes: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  statusReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tag: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const scopeDeniedMatches: Same<typeof ScopeDeniedSchema.Type, ScopeDenied> = true;
+export const SecretCorruptSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const secretCorruptMatches: Same<typeof SecretCorruptSchema.Type, SecretCorrupt> = true;
+export const SecretInvalidSchema = Schema.Struct({
+  field: Schema.String,
+});
+export const secretInvalidMatches: Same<typeof SecretInvalidSchema.Type, SecretInvalid> = true;
+export const SecretNotFoundSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const secretNotFoundMatches: Same<typeof SecretNotFoundSchema.Type, SecretNotFound> = true;
+export const SecretStoreUnsafeSchema = Schema.Struct({
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  what: Schema.String,
+});
+export const secretStoreUnsafeMatches: Same<typeof SecretStoreUnsafeSchema.Type, SecretStoreUnsafe> = true;
+export const SecretsFileStoreSchema = Schema.Struct({
+  reason: Schema.String,
+  wrapped: Schema.Boolean,
+});
+export const secretsFileStoreMatches: Same<typeof SecretsFileStoreSchema.Type, SecretsFileStore> = true;
+export const SecretsKeychainUnavailableSchema = Schema.Struct({
+  reason: Schema.String,
+});
+export const secretsKeychainUnavailableMatches: Same<typeof SecretsKeychainUnavailableSchema.Type, SecretsKeychainUnavailable> = true;
+export const ServerDataNotLocalSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  filesystem: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  override: Schema.String,
+  path: Schema.String,
+  resolved: Schema.String,
+});
+export const serverDataNotLocalMatches: Same<typeof ServerDataNotLocalSchema.Type, ServerDataNotLocal> = true;
+export const ServerDataUnsafeSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+});
+export const serverDataUnsafeMatches: Same<typeof ServerDataUnsafeSchema.Type, ServerDataUnsafe> = true;
+export const ServerIdSharedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tag: Schema.String,
+});
+export const serverIdSharedMatches: Same<typeof ServerIdSharedSchema.Type, ServerIdShared> = true;
+export const ServerRunningSchema = Schema.Struct({
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const serverRunningMatches: Same<typeof ServerRunningSchema.Type, ServerRunning> = true;
+export const ServerStartFailedSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pipe: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const serverStartFailedMatches: Same<typeof ServerStartFailedSchema.Type, ServerStartFailed> = true;
+export const ServerTimeoutSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  deadline: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  detail: Schema.optionalKey(Schema.Unknown),
+  endpoint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tag: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  timeoutMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  waitedMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const serverTimeoutMatches: Same<typeof ServerTimeoutSchema.Type, ServerTimeout> = true;
 export const ServerTooOldSchema = Schema.Struct({
   clientSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   serverSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const serverTooOldMatches: Same<typeof ServerTooOldSchema.Type, ServerTooOld> = true;
+export const ServerUnavailableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  detail: Schema.optionalKey(Schema.Unknown),
+  endpoint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  env: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  feature: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  infoFile: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mode: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  operation: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  serverData: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const serverUnavailableMatches: Same<typeof ServerUnavailableSchema.Type, ServerUnavailable> = true;
+export const ServerUntrustedSchema = Schema.Struct({
+  endpoint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const serverUntrustedMatches: Same<typeof ServerUntrustedSchema.Type, ServerUntrusted> = true;
+export const SettingsInvalidSchema = Schema.Struct({
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const settingsInvalidMatches: Same<typeof SettingsInvalidSchema.Type, SettingsInvalid> = true;
+export const SettingsWriteFailedSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.String,
+});
+export const settingsWriteFailedMatches: Same<typeof SettingsWriteFailedSchema.Type, SettingsWriteFailed> = true;
 export const ShmRefusedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cap: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -5993,6 +7087,12 @@ export const ShmRefusedSchema = Schema.Struct({
   size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const shmRefusedMatches: Same<typeof ShmRefusedSchema.Type, ShmRefused> = true;
+export const SocketPathTooLongSchema = Schema.Struct({
+  bytes: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  path: Schema.String,
+});
+export const socketPathTooLongMatches: Same<typeof SocketPathTooLongSchema.Type, SocketPathTooLong> = true;
 export const SourceOutOfRangeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.String,
@@ -6084,6 +7184,11 @@ export const TooManySuggestionsSchema = Schema.Struct({
   limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const tooManySuggestionsMatches: Same<typeof TooManySuggestionsSchema.Type, TooManySuggestions> = true;
+export const TooManyWatchesSchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  waits: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const tooManyWatchesMatches: Same<typeof TooManyWatchesSchema.Type, TooManyWatches> = true;
 export const TufDelegationSchema = Schema.Struct({
   role: Schema.String,
   target: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6118,6 +7223,15 @@ export const TufThresholdSchema = Schema.Struct({
   valid: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const tufThresholdMatches: Same<typeof TufThresholdSchema.Type, TufThreshold> = true;
+export const UnauthenticatedSchema = Schema.Struct({
+  acl: Schema.optionalKey(Schema.Unknown),
+  endpoint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mode: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const unauthenticatedMatches: Same<typeof UnauthenticatedSchema.Type, Unauthenticated> = true;
 export const UnknownMessageSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6172,6 +7286,18 @@ export const UnsupportedTransformSchema = Schema.Struct({
   projectionType: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const unsupportedTransformMatches: Same<typeof UnsupportedTransformSchema.Type, UnsupportedTransform> = true;
+export const WatchLaggingSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  buffer: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  bufferSize: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lastNode: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lastSeq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const watchLaggingMatches: Same<typeof WatchLaggingSchema.Type, WatchLagging> = true;
 export const WordRangeInvalidSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   candidates: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
@@ -6257,9 +7383,11 @@ export const workerUnavailableMatches: Same<typeof WorkerUnavailableSchema.Type,
 
 /** The Effect schema of each typed code's details, by code; an untyped code has none. */
 export const ERROR_DETAILS_SCHEMA = {
+  ALREADY_EXISTS: AlreadyExistsSchema,
   ANALYSIS_FAILED: AnalysisFailedSchema,
   ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupportedSchema,
   ANALYZER_NOT_FOUND: AnalyzerNotFoundSchema,
+  APPROVAL_REQUIRED: ApprovalRequiredSchema,
   ARTIFACT_NOT_FOUND: ArtifactNotFoundSchema,
   ARTIFACT_STALE: ArtifactStaleSchema,
   ASSET_CHANGED: AssetChangedSchema,
@@ -6268,31 +7396,52 @@ export const ERROR_DETAILS_SCHEMA = {
   AUDIO_EFFECT_UNAVAILABLE: AudioEffectUnavailableSchema,
   AUDIO_NON_FINITE: AudioNonFiniteSchema,
   AUDIO_STRETCH_EXTREME: AudioStretchExtremeSchema,
+  BRANCH_NOT_ALLOWED: BranchNotAllowedSchema,
+  BRANCH_PROTECTED: BranchProtectedSchema,
   CACHE_IO: CacheIoSchema,
   CALL_LIMIT: CallLimitSchema,
   CALL_TOO_LARGE: CallTooLargeSchema,
+  CANCELLED: CancelledSchema,
   CAPTIONS_UNMEASURED: CaptionsUnmeasuredSchema,
   CHECKPOINT_TOO_LARGE: CheckpointTooLargeSchema,
+  CLOCK_SUSPECT: ClockSuspectSchema,
   CODEC_UNAVAILABLE: CodecUnavailableSchema,
   COLOUR_PROFILE_UNSUPPORTED: ColourProfileUnsupportedSchema,
   COMMAND_RETIRED: CommandRetiredSchema,
+  CONSENT_UI_ONLY: ConsentUiOnlySchema,
+  CONTROL_DB_BUSY: ControlDbBusySchema,
+  CONTROL_DB_TOO_NEW: ControlDbTooNewSchema,
   COPYLEFT_NOT_ACCEPTED: CopyleftNotAcceptedSchema,
+  CREDENTIAL_EXPIRED: CredentialExpiredSchema,
+  CREDENTIAL_LIMIT: CredentialLimitSchema,
+  CREDENTIAL_REVOKED: CredentialRevokedSchema,
   DECODER_HUNG: DecoderHungSchema,
   DECODE_FAILED: DecodeFailedSchema,
   EDIT_TOO_NEW: EditTooNewSchema,
   ENCODER_HUNG: EncoderHungSchema,
+  ENGINE_BUSY: EngineBusySchema,
+  ENGINE_CLOSED: EngineClosedSchema,
+  EVENT_INVALID: EventInvalidSchema,
+  EVENT_KIND_UNKNOWN: EventKindUnknownSchema,
+  EVENT_TOO_LARGE: EventTooLargeSchema,
   EXPORT_ASPECT_FIT: ExportAspectFitSchema,
   EXPORT_DESTINATION: ExportDestinationSchema,
   EXPORT_QUALITY_LOW: ExportQualityLowSchema,
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupportedSchema,
+  FONTS_DAMAGED: FontsDamagedSchema,
+  FONT_FETCH_FAILED: FontFetchFailedSchema,
   FONT_MISSING: FontMissingSchema,
   FONT_UNPINNED: FontUnpinnedSchema,
   FORMAT_TEMPLATE_INVALID: FormatTemplateInvalidSchema,
+  FRAME_TOO_LARGE: FrameTooLargeSchema,
   GPU_DEVICE_LOST: GpuDeviceLostSchema,
   GPU_OUT_OF_MEMORY: GpuOutOfMemorySchema,
   GPU_UNAVAILABLE: GpuUnavailableSchema,
   HELPER_FAILED: HelperFailedSchema,
   HOST_GONE: HostGoneSchema,
+  HUMAN_ONLY: HumanOnlySchema,
+  IDEM_KEY_REUSED: IdemKeyReusedSchema,
+  INVALID_ARGS: InvalidArgsSchema,
   JOBHOST_STATE: JobhostStateSchema,
   JOB_CANCELLED: JobCancelledSchema,
   JOB_ENDED: JobEndedSchema,
@@ -6305,6 +7454,8 @@ export const ERROR_DETAILS_SCHEMA = {
   JOB_QUEUE_FULL: JobQueueFullSchema,
   JOB_STALLED: JobStalledSchema,
   JOB_TIMEOUT: JobTimeoutSchema,
+  JOURNAL_UNAVAILABLE: JournalUnavailableSchema,
+  KEY_FILE_INVALID: KeyFileInvalidSchema,
   LAYER_UNAVAILABLE: LayerUnavailableSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LOGIN_PATH_UNREAD: LoginPathUnreadSchema,
@@ -6328,7 +7479,10 @@ export const ERROR_DETAILS_SCHEMA = {
   ORIGINALS_MISSING: OriginalsMissingSchema,
   PACKAGE_TOO_LARGE: PackageTooLargeSchema,
   PACKAGE_UNSAFE: PackageUnsafeSchema,
+  PATH_NOT_ALLOWED: PathNotAllowedSchema,
   PENDING_FULL: PendingFullSchema,
+  PIPE_SQUATTED: PipeSquattedSchema,
+  PIPE_UNSUPPORTED: PipeUnsupportedSchema,
   PLAN_EXPIRED: PlanExpiredSchema,
   PLAN_MISMATCH: PlanMismatchSchema,
   PLUGIN_ALREADY_INSTALLED: PluginAlreadyInstalledSchema,
@@ -6354,8 +7508,11 @@ export const ERROR_DETAILS_SCHEMA = {
   PLUGIN_TIMEOUT: PluginTimeoutSchema,
   PLUGIN_TX_INVALID: PluginTxInvalidSchema,
   POISON_ITEM: PoisonItemSchema,
+  POLICY_BUSY: PolicyBusySchema,
   PREVIEW_STALLED: PreviewStalledSchema,
   PREVIEW_UNSUPPORTED: PreviewUnsupportedSchema,
+  PRIVATE_FILE_UNSAFE: PrivateFileUnsafeSchema,
+  PROTOCOL_MISMATCH: ProtocolMismatchSchema,
   PROXY_UNAVAILABLE: ProxyUnavailableSchema,
   REGISTRY_AMBIGUOUS: RegistryAmbiguousSchema,
   REGISTRY_EXISTS: RegistryExistsSchema,
@@ -6366,13 +7523,37 @@ export const ERROR_DETAILS_SCHEMA = {
   REGISTRY_UNTRUSTED: RegistryUntrustedSchema,
   RESOURCE_STUCK: ResourceStuckSchema,
   RESULT_TOO_LARGE: ResultTooLargeSchema,
+  REVIEW_CLOSED: ReviewClosedSchema,
+  REVIEW_HAS_CONFLICTS: ReviewHasConflictsSchema,
+  REVIEW_LIMIT: ReviewLimitSchema,
+  REVIEW_NOT_FOUND: ReviewNotFoundSchema,
+  REVIEW_STALE: ReviewStaleSchema,
+  REVIEW_UNDECIDED: ReviewUndecidedSchema,
   REV_GAP: RevGapSchema,
   REV_UNAVAILABLE: RevUnavailableSchema,
   ROLLBACK_INCOMPLETE: RollbackIncompleteSchema,
   SANDBOX_ENV: SandboxEnvSchema,
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
+  SCOPE_DENIED: ScopeDeniedSchema,
+  SECRETS_FILE_STORE: SecretsFileStoreSchema,
+  SECRETS_KEYCHAIN_UNAVAILABLE: SecretsKeychainUnavailableSchema,
+  SECRET_CORRUPT: SecretCorruptSchema,
+  SECRET_INVALID: SecretInvalidSchema,
+  SECRET_NOT_FOUND: SecretNotFoundSchema,
+  SECRET_STORE_UNSAFE: SecretStoreUnsafeSchema,
+  SERVER_DATA_NOT_LOCAL: ServerDataNotLocalSchema,
+  SERVER_DATA_UNSAFE: ServerDataUnsafeSchema,
+  SERVER_ID_SHARED: ServerIdSharedSchema,
+  SERVER_RUNNING: ServerRunningSchema,
+  SERVER_START_FAILED: ServerStartFailedSchema,
+  SERVER_TIMEOUT: ServerTimeoutSchema,
   SERVER_TOO_OLD: ServerTooOldSchema,
+  SERVER_UNAVAILABLE: ServerUnavailableSchema,
+  SERVER_UNTRUSTED: ServerUntrustedSchema,
+  SETTINGS_INVALID: SettingsInvalidSchema,
+  SETTINGS_WRITE_FAILED: SettingsWriteFailedSchema,
   SHM_REFUSED: ShmRefusedSchema,
+  SOCKET_PATH_TOO_LONG: SocketPathTooLongSchema,
   SOURCE_OUT_OF_RANGE: SourceOutOfRangeSchema,
   SVG_INVALID: SvgInvalidSchema,
   SVG_UNCHECKED: SvgUncheckedSchema,
@@ -6382,16 +7563,19 @@ export const ERROR_DETAILS_SCHEMA = {
   THIRD_PARTY_CODE_NOT_ACCEPTED: ThirdPartyCodeNotAcceptedSchema,
   TOO_MANY_PLANS: TooManyPlansSchema,
   TOO_MANY_SUGGESTIONS: TooManySuggestionsSchema,
+  TOO_MANY_WATCHES: TooManyWatchesSchema,
   TUF_DELEGATION: TufDelegationSchema,
   TUF_EXPIRED: TufExpiredSchema,
   TUF_ROLLBACK: TufRollbackSchema,
   TUF_SIGNATURE: TufSignatureSchema,
   TUF_TARGET_MISMATCH: TufTargetMismatchSchema,
   TUF_THRESHOLD: TufThresholdSchema,
+  UNAUTHENTICATED: UnauthenticatedSchema,
   UNKNOWN_MESSAGE: UnknownMessageSchema,
   UNSUPPORTED_CONTAINER: UnsupportedContainerSchema,
   UNSUPPORTED_PIXEL_FORMAT: UnsupportedPixelFormatSchema,
   UNSUPPORTED_TRANSFORM: UnsupportedTransformSchema,
+  WATCH_LAGGING: WatchLaggingSchema,
   WORD_RANGE_INVALID: WordRangeInvalidSchema,
   WORKER_CRASHED: WorkerCrashedSchema,
   WORKER_HUNG: WorkerHungSchema,

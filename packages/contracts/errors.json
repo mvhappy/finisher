@@ -1,5 +1,46 @@
 {
   "$defs": {
+    "AlreadyExists": {
+      "additionalProperties": false,
+      "description": "`ALREADY_EXISTS`: the path a file or link is already at (`problems`: fin-node's private file).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
     "AnalysisFailed": {
       "additionalProperties": false,
       "description": "`ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,\n`assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its\n`reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the\ntranscript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its\nbytes are not its recorded hash (`rule: contentBlake3`). Analyze again.",
@@ -104,6 +145,27 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ApprovalRequired": {
+      "additionalProperties": false,
+      "description": "`APPROVAL_REQUIRED`: the RPC `tag`, the approval a person answers, and why it is asked.",
+      "properties": {
+        "approvalId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "approvalId",
+        "reason"
+      ],
       "type": "object"
     },
     "ArtifactNotFound": {
@@ -510,6 +572,94 @@
       ],
       "type": "object"
     },
+    "BranchNotAllowed": {
+      "additionalProperties": false,
+      "description": "`BRANCH_NOT_ALLOWED`: as `BRANCH_PROTECTED`, for a branch outside the credential's list.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branch"
+      ],
+      "type": "object"
+    },
+    "BranchProtected": {
+      "additionalProperties": false,
+      "description": "`BRANCH_PROTECTED`: the branch (its id; the store's guard adds its `name`), and the chain's\nRPC `tag`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branch"
+      ],
+      "type": "object"
+    },
     "CacheIo": {
       "additionalProperties": false,
       "description": "`CACHE_IO` (6B-1 plan Decision 12): the media or the analysis (`cache: analysis`) cache could\nnot take or keep an entry: its volume is full (`reason: full`, `freeBytes`, `neededBytes`),\nits directory or index failed (`reason: io | index`), or it did not open. A frame feed's job\nadds the `job`.",
@@ -625,6 +775,39 @@
       "required": [
         "method"
       ],
+      "type": "object"
+    },
+    "Cancelled": {
+      "additionalProperties": false,
+      "description": "`CANCELLED`: the server interrupted the request; `fin` adds the `txId` it was sent with.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": true,
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "CaptionsUnmeasured": {
@@ -780,6 +963,27 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ClockSuspect": {
+      "additionalProperties": false,
+      "description": "`CLOCK_SUSPECT`: the clock (`now`) and the last refresh, in unix ms.",
+      "properties": {
+        "lastRefreshAt": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "now": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "now",
+        "lastRefreshAt"
+      ],
       "type": "object"
     },
     "CodecAdapter": {
@@ -1234,6 +1438,70 @@
       ],
       "type": "object"
     },
+    "ConsentUiOnly": {
+      "additionalProperties": false,
+      "description": "`CONSENT_UI_ONLY`: the RPC `tag`, the consent `purpose` and `value` refused, the `principal`\nkind and `where` a person answers it (`app`).",
+      "properties": {
+        "principal": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "purpose",
+        "value",
+        "principal",
+        "where"
+      ],
+      "type": "object"
+    },
+    "ControlDbBusy": {
+      "additionalProperties": false,
+      "description": "`CONTROL_DB_BUSY`: the lock's message (`cause`), or the agent session whose write waited.",
+      "properties": {
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ControlDbTooNew": {
+      "additionalProperties": false,
+      "description": "`CONTROL_DB_TOO_NEW`: the migration chains this build cannot read, or a schema's `cause`.",
+      "properties": {
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chains": {
+          "description": "`[{chain, minReaderVersion, readerVersion}]` (`control/db.ts` `planMigrations`)."
+        }
+      },
+      "type": "object"
+    },
     "CopyleftNotAccepted": {
       "additionalProperties": false,
       "description": "`COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft\nlicence (`spdx`).",
@@ -1245,6 +1513,78 @@
       "required": [
         "spdx"
       ],
+      "type": "object"
+    },
+    "CredentialExpired": {
+      "additionalProperties": false,
+      "description": "`CREDENTIAL_EXPIRED`: the credential's (or agent session's) `id`; none from the handshake.",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CredentialLimit": {
+      "additionalProperties": false,
+      "description": "`CREDENTIAL_LIMIT`: the most live credentials the server keeps.",
+      "properties": {
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max"
+      ],
+      "type": "object"
+    },
+    "CredentialRevoked": {
+      "additionalProperties": false,
+      "description": "`CREDENTIAL_REVOKED`: the credential's `id`, or a job's caller as `kind:id` (`credential`),\nor the `principal` kind a plugin acts for; none from the store's guard or the handshake.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credential": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "principal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "DecodeFailed": {
@@ -1688,6 +2028,169 @@
       },
       "required": [
         "backend"
+      ],
+      "type": "object"
+    },
+    "EngineBusy": {
+      "additionalProperties": false,
+      "description": "`ENGINE_BUSY`: the long call that has the store, and since when (unix ms).",
+      "properties": {
+        "operation": {
+          "type": "string"
+        },
+        "sinceMs": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "operation",
+        "sinceMs"
+      ],
+      "type": "object"
+    },
+    "EngineClosed": {
+      "additionalProperties": false,
+      "description": "`ENGINE_CLOSED`: why (`closed`, `panicked`, …) and the project the stream was on.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "EventInvalid": {
+      "additionalProperties": false,
+      "description": "`EVENT_INVALID`: the kind (`kv` its version), and the `source` it may not come from.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kv": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "EventKindUnknown": {
+      "additionalProperties": false,
+      "description": "`EVENT_KIND_UNKNOWN`: the kind and its version (`kv`) asked for.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kv": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "EventTooLarge": {
+      "additionalProperties": false,
+      "description": "`EVENT_TOO_LARGE`: the kind, and (the journal's) the payload's `bytes`.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
       ],
       "type": "object"
     },
@@ -2486,6 +2989,75 @@
       },
       "type": "object"
     },
+    "FontFetchFailed": {
+      "additionalProperties": false,
+      "description": "`FONT_FETCH_FAILED`: why (`reason`), the font (`key`, catalog `entry` and `style`), the file's\n`sha256` (a mismatch's `got`), and when a retry is due (`retryAt`, unix ms).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "got": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "retryAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "style": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "FontMissing": {
       "additionalProperties": false,
       "description": "`FONT_MISSING`: a pinned font file that is not on this server, so captions using it are\nunmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).",
@@ -2602,6 +3174,17 @@
       ],
       "description": "One of `FONT_UNPINNED.items`: a caption id (the status warning) or a refusing skip (an\nexport's render failure)."
     },
+    "FontsDamaged": {
+      "additionalProperties": false,
+      "description": "`FONTS_DAMAGED`: the error that made the cache or catalog unusable, whole.",
+      "properties": {
+        "error": true
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
     "FormatTemplateInvalid": {
       "additionalProperties": false,
       "description": "`FORMAT_TEMPLATE_INVALID` (fin-media `template::parse`): the field at JSON pointer `path`\n(`\"\"`: the document) fails `reason`; `shape` names the parser's `line` and `column`; the\n`template`'s name when it has a usable one.",
@@ -2656,6 +3239,29 @@
       "required": [
         "path",
         "reason"
+      ],
+      "type": "object"
+    },
+    "FrameTooLarge": {
+      "additionalProperties": false,
+      "description": "`FRAME_TOO_LARGE`: the most bytes a frame may hold, and (`fin`'s) the frame's size.",
+      "properties": {
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "max"
       ],
       "type": "object"
     },
@@ -2931,6 +3537,220 @@
           ]
         },
         "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "HumanOnly": {
+      "additionalProperties": false,
+      "description": "`HUMAN_ONLY`: the RPC `tag`, the human-only `scope` it needed, the `principal` kind, `where`\na person does it, and `reason` (`agentProcess` with the agent `session` or the `cause` it\ncould not be cleared; a plugin plan's `downgrade`, `approver`, `planMaker`).",
+      "properties": {
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "principal": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "principal",
+        "where"
+      ],
+      "type": "object"
+    },
+    "IdemKeyReused": {
+      "additionalProperties": false,
+      "description": "`IDEM_KEY_REUSED`: the key (`txId`, a create's `idemKey`) already did something else: the\nrecord's `rev`, `branch`, `kind`, `stack`, `author`, `committedOps`, a group's `groupId`,\n`mergeId`, a partial group's `records` of `expected` (`reason: partialGroup`), a create's\n`projectId` and `genesis`, a job's `jobId`; and what was asked (`requested`,\n`requestedBranch`, `requestedStack`, `requestedAuthor`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "committedOps": true,
+        "expected": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "genesis": {
+          "description": "The project's genesis record as created (`{name, rate, …}`), or `null`."
+        },
+        "groupId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "idemKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "jobId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mergeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "records": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "requested": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requestedAuthor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requestedBranch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requestedStack": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stack": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InvalidArgs": {
+      "additionalProperties": false,
+      "description": "`INVALID_ARGS`: a host call's argument fin-node refuses: `collect`'s value, a decode's\n`reason`, the ACL broker's `reason: aclInvalid` with its `problem`; none from the journal.",
+      "properties": {
+        "collect": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
           "type": [
             "string",
             "null"
@@ -3609,6 +4429,33 @@
       "required": [
         "reason",
         "error"
+      ],
+      "type": "object"
+    },
+    "JournalUnavailable": {
+      "additionalProperties": false,
+      "description": "`JOURNAL_UNAVAILABLE`: `fin diagnostics`' suspended journal (`reason` its code, the status\n`report`); none from the journal itself.",
+      "properties": {
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "report": true
+      },
+      "type": "object"
+    },
+    "KeyFileInvalid": {
+      "additionalProperties": false,
+      "description": "`KEY_FILE_INVALID`: the key file that does not hold a key.",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },
@@ -5545,6 +6392,70 @@
       ],
       "type": "object"
     },
+    "PathNotAllowed": {
+      "additionalProperties": false,
+      "description": "`PATH_NOT_ALLOWED`: the `path` as sent (never where a link leads; dropped for a plugin\ncaller, `plugins/scrub.ts`), the folder it had to be in (`root`, `null` when none), the RPC\n`tag`, and `reason` (`linkOutside`, `symlink`, `notAFolder`, `projectReplaced`,\n`workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot` …; the ACL\nbroker's `aclProtected` with `why`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tried": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "PendingFull": {
       "additionalProperties": false,
       "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then. Also why a queued tx is\ndropped behind a sent one held past 4,096 records (#586).",
@@ -5581,6 +6492,38 @@
         "records"
       ],
       "type": "string"
+    },
+    "PipeSquatted": {
+      "additionalProperties": false,
+      "description": "`PIPE_SQUATTED`: the pipe another process holds, and (fin-node's) the OS error.",
+      "properties": {
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pipe": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pipe"
+      ],
+      "type": "object"
+    },
+    "PipeUnsupported": {
+      "additionalProperties": false,
+      "description": "`PIPE_UNSUPPORTED`: the pipe asked for off Windows.",
+      "properties": {
+        "pipe": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pipe"
+      ],
+      "type": "object"
     },
     "PlanExpired": {
       "additionalProperties": false,
@@ -6977,6 +7920,25 @@
       ],
       "type": "object"
     },
+    "PolicyBusy": {
+      "additionalProperties": false,
+      "description": "`POLICY_BUSY`: the project whose writes did not finish, and how long the change waited.",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "waitedMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "projectId",
+        "waitedMs"
+      ],
+      "type": "object"
+    },
     "PreviewStalled": {
       "additionalProperties": false,
       "description": "`PREVIEW_STALLED` (6F Global Constraints, Decision 14): the browser preview's video or audio\ncould not keep up (the audio rings ran dry, more read cursors than span slots, a source still\nbeing made or unreadable). A notice the engine raises, never thrown: the scheduler holds video\nrather than play silence silently.",
@@ -7046,6 +8008,102 @@
       },
       "required": [
         "missing"
+      ],
+      "type": "object"
+    },
+    "PrivateFileUnsafe": {
+      "additionalProperties": false,
+      "description": "`PRIVATE_FILE_UNSAFE`: the file and what lets another account read it.",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "problems"
+      ],
+      "type": "object"
+    },
+    "ProtocolMismatch": {
+      "additionalProperties": false,
+      "description": "`PROTOCOL_MISMATCH`: the versions each side speaks: one each (`server`, `null` when it says\nnone; `client`), with where `fin` read the server's (`infoFile`, `endpoint`), or the\nhandshake's ranges.",
+      "properties": {
+        "client": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "clientRange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProtocolRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "infoFile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "serverRange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProtocolRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProtocolRange": {
+      "additionalProperties": false,
+      "description": "A range of protocol versions.",
+      "properties": {
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min",
+        "max"
       ],
       "type": "object"
     },
@@ -7469,6 +8527,167 @@
       ],
       "type": "object"
     },
+    "ReviewClosed": {
+      "additionalProperties": false,
+      "description": "`REVIEW_CLOSED`: the item and the state it is in.",
+      "properties": {
+        "itemId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "itemId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ReviewHasConflicts": {
+      "additionalProperties": false,
+      "description": "`REVIEW_HAS_CONFLICTS`: the item and the merge's `CONFLICT` `conflicts`, as the store made them.",
+      "properties": {
+        "conflicts": true,
+        "itemId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "itemId",
+        "conflicts"
+      ],
+      "type": "object"
+    },
+    "ReviewLimit": {
+      "additionalProperties": false,
+      "description": "`REVIEW_LIMIT`: a project's open items (`projectId`), or an item's comments (`itemId`,\n`reason: comments`), and the `max`.",
+      "properties": {
+        "itemId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "max"
+      ],
+      "type": "object"
+    },
+    "ReviewNotFound": {
+      "additionalProperties": false,
+      "description": "`REVIEW_NOT_FOUND`: the item's id as asked (`null` when the request named none that is text).",
+      "properties": {
+        "itemId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ReviewStale": {
+      "additionalProperties": false,
+      "description": "`REVIEW_STALE`: a decision on an old view (`snapshot` the item's, `stale`, the `plan` it\nlists now), or `reason`: `replan` (a planner's moving branch names `source` and `target`,\nand the item only when it has one), `rewound`, `truncated`, `scopeChanged`,\n`acceptedDropped` and `rejectedUndropped` (`txIds`), `dropUnknown` (`txId`).",
+      "properties": {
+        "itemId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plan": {
+          "description": "The review's plan as it stands (the `reviews` contract's `ReviewPlan`), or `null`."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "snapshot": {
+          "description": "The item's snapshot (`{sourceSeq, targetSeq, …}`), `null` before its first."
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stale": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ReviewUndecided": {
+      "additionalProperties": false,
+      "description": "`REVIEW_UNDECIDED`: the item, its count of undecided transactions, and `reason:\nnothingAccepted` when none is accepted (`fin review merge` reads it for its fix).",
+      "properties": {
+        "itemId": {
+          "type": "string"
+        },
+        "pending": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "itemId",
+        "pending"
+      ],
+      "type": "object"
+    },
     "RollbackIncomplete": {
       "additionalProperties": false,
       "description": "`ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but\nwhat follows them failed after a retry; a warning in the rollback's answer.",
@@ -7544,6 +8763,374 @@
       ],
       "type": "object"
     },
+    "ScopeDenied": {
+      "additionalProperties": false,
+      "description": "`SCOPE_DENIED`: the RPC `tag`, the `scopes` it needed that the credential lacks (empty when\nthe refusal is not a missing scope), the `principal` kind, and `reason` (`principalKind`\nwith the kinds `allowed`, `reach`, `evalTag`, `noSession`, `agentSession`, a rollback's or\nresume's own reasons, a resume's `statusReason`, `serverDefaultKey`).",
+      "properties": {
+        "allowed": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "principal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "statusReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SecretCorrupt": {
+      "additionalProperties": false,
+      "description": "`SECRET_CORRUPT`: the entry that does not open (`id`, `null` when it names none that is\ntext), a vault file's `name`, or `reason: identityNotAKey`; none for a store that does not\nparse.",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SecretInvalid": {
+      "additionalProperties": false,
+      "description": "`SECRET_INVALID`: the field refused (`key`, `label`, `projectId`, `value`). Never the value.",
+      "properties": {
+        "field": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "type": "object"
+    },
+    "SecretNotFound": {
+      "additionalProperties": false,
+      "description": "`SECRET_NOT_FOUND`: the key's id.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "SecretStoreUnsafe": {
+      "additionalProperties": false,
+      "description": "`SECRET_STORE_UNSAFE`: `what` is not private (`dir`, `file`), with the DACL's `problems`.",
+      "properties": {
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "what": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what"
+      ],
+      "type": "object"
+    },
+    "SecretsFileStore": {
+      "additionalProperties": false,
+      "description": "`SECRETS_FILE_STORE` (a `server.status` warning): why the secrets are in files, and whether\na key wraps them.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "wrapped": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reason",
+        "wrapped"
+      ],
+      "type": "object"
+    },
+    "SecretsKeychainUnavailable": {
+      "additionalProperties": false,
+      "description": "`SECRETS_KEYCHAIN_UNAVAILABLE` (a `server.status` warning): the vault's reason.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "ServerDataNotLocal": {
+      "additionalProperties": false,
+      "description": "`SERVER_DATA_NOT_LOCAL`: the folder, where it resolves, its filesystem, and the variable\nthat allows it anyway.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filesystem": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "override": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "resolved": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "resolved",
+        "filesystem",
+        "override"
+      ],
+      "type": "object"
+    },
+    "ServerDataUnsafe": {
+      "additionalProperties": false,
+      "description": "`SERVER_DATA_UNSAFE`: the folder (`path`; the start checks name none for a symlink, a file\nor another owner), an I/O `cause`, or the DACL's `problems` (Windows).",
+      "properties": {
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ServerIdShared": {
+      "additionalProperties": false,
+      "description": "`SERVER_ID_SHARED`: the server id's tag another live server uses.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag"
+      ],
+      "type": "object"
+    },
+    "ServerRunning": {
+      "additionalProperties": false,
+      "description": "`SERVER_RUNNING`: the lock file another server holds (none from the transport).",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ServerStartFailed": {
+      "additionalProperties": false,
+      "description": "`SERVER_START_FAILED`: the lock file or pipe that could not be made, and the `cause` (an I/O\nerror kind, a Node error's code or name).",
+      "properties": {
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pipe": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ServerTimeout": {
+      "additionalProperties": false,
+      "description": "`SERVER_TIMEOUT`: `fin`'s wait (`endpoint`, `timeoutMs`; the run's `deadline` in seconds),\na server wait (`waitedMs` for a font `key` or an `asset`), the preview client's call (`tag`,\n`timeoutMs`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deadline": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "detail": true,
+        "endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "waitedMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ServerTooOld": {
       "additionalProperties": false,
       "description": "`SERVER_TOO_OLD` (#720): a client one model step ahead of its server, whose edits that server\ncannot read (a breaking step ahead, or the server's own `SCHEMA_VERSION` refusal of the\nclient's newer stamp). Final: the copy follows read-only; the fix is to update the server.",
@@ -7564,6 +9151,150 @@
       "required": [
         "serverSchema",
         "clientSchema"
+      ],
+      "type": "object"
+    },
+    "ServerUnavailable": {
+      "additionalProperties": false,
+      "description": "`SERVER_UNAVAILABLE`: `fin` found no server (`reason`, the `endpoint`, discovery's\n`serverData` and `infoFile`, the variable `env` to set) or runs offline (`mode`,\n`operation`); the server lacks a part (`feature`, or `reason`: `agentRuntimeBooting`,\n`noRollback`); the console's `reason`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": true,
+        "endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "env": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "infoFile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serverData": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ServerUntrusted": {
+      "additionalProperties": false,
+      "description": "`SERVER_UNTRUSTED`: why the server's proof did not hold, and (from `fin`) the endpoint.",
+      "properties": {
+        "endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SettingsInvalid": {
+      "additionalProperties": false,
+      "description": "`SETTINGS_INVALID`: why, the settings `key` and the `file`.",
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SettingsWriteFailed": {
+      "additionalProperties": false,
+      "description": "`SETTINGS_WRITE_FAILED`: the file and the write's `cause`.",
+      "properties": {
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
       ],
       "type": "object"
     },
@@ -7650,6 +9381,31 @@
         "kind",
         "code",
         "details"
+      ],
+      "type": "object"
+    },
+    "SocketPathTooLong": {
+      "additionalProperties": false,
+      "description": "`SOCKET_PATH_TOO_LONG`: the socket path, its length in bytes and the platform's most.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "bytes",
+        "max"
       ],
       "type": "object"
     },
@@ -8193,6 +9949,29 @@
       ],
       "type": "object"
     },
+    "TooManyWatches": {
+      "additionalProperties": false,
+      "description": "`TOO_MANY_WATCHES`: the most at once, and (a session's waits) how many run.",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "waits": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
+    },
     "TufDelegation": {
       "additionalProperties": false,
       "description": "`TUF_DELEGATION`: delegated `role` breaks the registry's delegation rules, or lists `target`\noutside its path.",
@@ -8368,6 +10147,46 @@
         "code",
         "message"
       ],
+      "type": "object"
+    },
+    "Unauthenticated": {
+      "additionalProperties": false,
+      "description": "`UNAUTHENTICATED`: why (`reason`: the handshake's `noProof`, `badProof` …; the console's\n`noCredential`; `fin`'s `noCredential` and `credentialUnusable` with the `endpoint`, or\n`credentialUnsafe` with the file's `path`, its `problem` and its `mode` (Unix) or the\nDACL's `acl` problems (Windows)).",
+      "properties": {
+        "acl": {
+          "description": "The DACL's problems, as SIDs (Windows)."
+        },
+        "endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "UndecodedSource": {
@@ -8713,6 +10532,74 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WatchLagging": {
+      "additionalProperties": false,
+      "description": "`WATCH_LAGGING`, every stream's: the `buffer` it outgrew (an agent watch's `bufferSize`, with\nthe `lastSeq` to watch again after), and the project or session it watched.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "buffer": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "bufferSize": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastNode": {
+          "description": "The node at `lastSeq` (`agent.watch`'s relay, `agent/rpc.ts` `lagging`: `fromNode`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastSeq": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -9196,8 +11083,7 @@
       "class": "validation",
       "code": "ALREADY_EXISTS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AlreadyExists"
       },
       "feature": "server"
     },
@@ -9292,8 +11178,7 @@
       "class": "denied",
       "code": "APPROVAL_REQUIRED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ApprovalRequired"
       },
       "feature": "auth"
     },
@@ -9491,8 +11376,7 @@
       "class": "denied",
       "code": "BRANCH_NOT_ALLOWED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BranchNotAllowed"
       },
       "feature": "auth"
     },
@@ -9509,8 +11393,7 @@
       "class": "denied",
       "code": "BRANCH_PROTECTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BranchProtected"
       },
       "feature": "auth"
     },
@@ -9560,8 +11443,7 @@
       "class": "unavailable",
       "code": "CANCELLED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/Cancelled"
       },
       "feature": "server"
     },
@@ -9756,8 +11638,7 @@
       "class": "unavailable",
       "code": "CLOCK_SUSPECT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ClockSuspect"
       },
       "feature": "server"
     },
@@ -9816,8 +11697,7 @@
       "class": "usage",
       "code": "CONSENT_UI_ONLY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ConsentUiOnly"
       },
       "feature": "auth"
     },
@@ -9834,8 +11714,7 @@
       "class": "unavailable",
       "code": "CONTROL_DB_BUSY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ControlDbBusy"
       },
       "feature": "server"
     },
@@ -9843,8 +11722,7 @@
       "class": "internal",
       "code": "CONTROL_DB_TOO_NEW",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ControlDbTooNew"
       },
       "feature": "server"
     },
@@ -9860,8 +11738,7 @@
       "class": "denied",
       "code": "CREDENTIAL_EXPIRED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CredentialExpired"
       },
       "feature": "auth"
     },
@@ -9869,8 +11746,7 @@
       "class": "conflict",
       "code": "CREDENTIAL_LIMIT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CredentialLimit"
       },
       "feature": "auth"
     },
@@ -9878,8 +11754,7 @@
       "class": "denied",
       "code": "CREDENTIAL_REVOKED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CredentialRevoked"
       },
       "feature": "auth"
     },
@@ -10144,8 +12019,7 @@
       "class": "unavailable",
       "code": "ENGINE_BUSY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/EngineBusy"
       },
       "feature": "server"
     },
@@ -10153,8 +12027,7 @@
       "class": "unavailable",
       "code": "ENGINE_CLOSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/EngineClosed"
       },
       "feature": "server"
     },
@@ -10189,8 +12062,7 @@
       "class": "validation",
       "code": "EVENT_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/EventInvalid"
       },
       "feature": "server"
     },
@@ -10198,8 +12070,7 @@
       "class": "validation",
       "code": "EVENT_KIND_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/EventKindUnknown"
       },
       "feature": "server"
     },
@@ -10207,8 +12078,7 @@
       "class": "validation",
       "code": "EVENT_TOO_LARGE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/EventTooLarge"
       },
       "feature": "server"
     },
@@ -10293,8 +12163,7 @@
       "class": "unavailable",
       "code": "FONTS_DAMAGED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FontsDamaged"
       },
       "feature": "server"
     },
@@ -10311,8 +12180,7 @@
       "class": "unavailable",
       "code": "FONT_FETCH_FAILED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FontFetchFailed"
       },
       "feature": "server"
     },
@@ -10389,8 +12257,7 @@
       "class": "usage",
       "code": "FRAME_TOO_LARGE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FrameTooLarge"
       },
       "feature": "server"
     },
@@ -10501,8 +12368,7 @@
       "class": "denied",
       "code": "HUMAN_ONLY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/HumanOnly"
       },
       "feature": "auth"
     },
@@ -10510,8 +12376,7 @@
       "class": "validation",
       "code": "IDEM_KEY_REUSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/IdemKeyReused"
       },
       "feature": "server"
     },
@@ -10555,8 +12420,7 @@
       "class": "internal",
       "code": "INVALID_ARGS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InvalidArgs"
       },
       "feature": "server"
     },
@@ -10813,8 +12677,7 @@
       "class": "unavailable",
       "code": "JOURNAL_UNAVAILABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/JournalUnavailable"
       },
       "feature": "server"
     },
@@ -10831,8 +12694,7 @@
       "class": "internal",
       "code": "KEY_FILE_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/KeyFileInvalid"
       },
       "feature": "server"
     },
@@ -11447,8 +13309,7 @@
       "class": "denied",
       "code": "PATH_NOT_ALLOWED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PathNotAllowed"
       },
       "feature": "auth"
     },
@@ -11482,8 +13343,7 @@
       "class": "internal",
       "code": "PIPE_SQUATTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PipeSquatted"
       },
       "feature": "server"
     },
@@ -11491,8 +13351,7 @@
       "class": "internal",
       "code": "PIPE_UNSUPPORTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PipeUnsupported"
       },
       "feature": "server"
     },
@@ -11754,8 +13613,7 @@
       "class": "unavailable",
       "code": "POLICY_BUSY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PolicyBusy"
       },
       "feature": "review"
     },
@@ -11797,8 +13655,7 @@
       "class": "internal",
       "code": "PRIVATE_FILE_UNSAFE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PrivateFileUnsafe"
       },
       "feature": "server"
     },
@@ -11914,8 +13771,7 @@
       "class": "internal",
       "code": "PROTOCOL_MISMATCH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProtocolMismatch"
       },
       "feature": "server"
     },
@@ -12129,8 +13985,7 @@
       "class": "conflict",
       "code": "REVIEW_CLOSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ReviewClosed"
       },
       "feature": "review"
     },
@@ -12138,8 +13993,7 @@
       "class": "conflict",
       "code": "REVIEW_HAS_CONFLICTS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ReviewHasConflicts"
       },
       "feature": "review"
     },
@@ -12147,8 +14001,7 @@
       "class": "conflict",
       "code": "REVIEW_LIMIT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ReviewLimit"
       },
       "feature": "review"
     },
@@ -12156,8 +14009,7 @@
       "class": "validation",
       "code": "REVIEW_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ReviewNotFound"
       },
       "feature": "review"
     },
@@ -12165,8 +14017,7 @@
       "class": "conflict",
       "code": "REVIEW_STALE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ReviewStale"
       },
       "feature": "review"
     },
@@ -12174,8 +14025,7 @@
       "class": "validation",
       "code": "REVIEW_UNDECIDED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ReviewUndecided"
       },
       "feature": "review"
     },
@@ -12367,8 +14217,7 @@
       "class": "denied",
       "code": "SCOPE_DENIED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ScopeDenied"
       },
       "feature": "auth"
     },
@@ -12385,8 +14234,7 @@
       "class": "internal",
       "code": "SECRETS_FILE_STORE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SecretsFileStore"
       },
       "feature": "server"
     },
@@ -12394,8 +14242,7 @@
       "class": "internal",
       "code": "SECRETS_KEYCHAIN_UNAVAILABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SecretsKeychainUnavailable"
       },
       "feature": "server"
     },
@@ -12412,8 +14259,7 @@
       "class": "validation",
       "code": "SECRET_CORRUPT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SecretCorrupt"
       },
       "feature": "server"
     },
@@ -12421,8 +14267,7 @@
       "class": "validation",
       "code": "SECRET_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SecretInvalid"
       },
       "feature": "server"
     },
@@ -12439,8 +14284,7 @@
       "class": "validation",
       "code": "SECRET_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SecretNotFound"
       },
       "feature": "server"
     },
@@ -12466,8 +14310,7 @@
       "class": "validation",
       "code": "SECRET_STORE_UNSAFE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SecretStoreUnsafe"
       },
       "feature": "server"
     },
@@ -12520,8 +14363,7 @@
       "class": "validation",
       "code": "SERVER_DATA_NOT_LOCAL",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ServerDataNotLocal"
       },
       "feature": "server"
     },
@@ -12529,8 +14371,7 @@
       "class": "validation",
       "code": "SERVER_DATA_UNSAFE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ServerDataUnsafe"
       },
       "feature": "server"
     },
@@ -12547,8 +14388,7 @@
       "class": "conflict",
       "code": "SERVER_ID_SHARED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ServerIdShared"
       },
       "feature": "server"
     },
@@ -12556,8 +14396,7 @@
       "class": "unavailable",
       "code": "SERVER_RUNNING",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ServerRunning"
       },
       "feature": "server"
     },
@@ -12574,8 +14413,7 @@
       "class": "unavailable",
       "code": "SERVER_START_FAILED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ServerStartFailed"
       },
       "feature": "server"
     },
@@ -12583,8 +14421,7 @@
       "class": "unavailable",
       "code": "SERVER_TIMEOUT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ServerTimeout"
       },
       "feature": "server"
     },
@@ -12600,8 +14437,7 @@
       "class": "unavailable",
       "code": "SERVER_UNAVAILABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ServerUnavailable"
       },
       "feature": "server"
     },
@@ -12609,8 +14445,7 @@
       "class": "denied",
       "code": "SERVER_UNTRUSTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ServerUntrusted"
       },
       "feature": "auth"
     },
@@ -12654,8 +14489,7 @@
       "class": "unavailable",
       "code": "SETTINGS_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SettingsInvalid"
       },
       "feature": "server"
     },
@@ -12663,8 +14497,7 @@
       "class": "unavailable",
       "code": "SETTINGS_WRITE_FAILED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SettingsWriteFailed"
       },
       "feature": "server"
     },
@@ -12698,8 +14531,7 @@
       "class": "internal",
       "code": "SOCKET_PATH_TOO_LONG",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SocketPathTooLong"
       },
       "feature": "server"
     },
@@ -12968,8 +14800,7 @@
       "class": "unavailable",
       "code": "TOO_MANY_WATCHES",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TooManyWatches"
       },
       "feature": "server"
     },
@@ -13097,8 +14928,7 @@
       "class": "denied",
       "code": "UNAUTHENTICATED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/Unauthenticated"
       },
       "feature": "auth"
     },
@@ -13201,8 +15031,7 @@
       "class": "unavailable",
       "code": "WATCH_LAGGING",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/WatchLagging"
       },
       "feature": "server"
     },
