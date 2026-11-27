@@ -13121,6 +13121,11 @@ export interface RangeMask {
 export interface RangeRaster {
   fit: Fit;
   /**
+   * The item is on a nested timeline (drawn into a group's target, not the output);
+   * omitted when false.
+   */
+  nested?: boolean;
+  /**
    * The resolution of the timeline the item is on (its frame).
    */
   resolution: Resolution;
@@ -13184,6 +13189,10 @@ export interface TemplateBound {
   asset: string;
   height: number;
   item: string;
+  /**
+   * The item is on a nested timeline (its frame is a group target); omitted when false.
+   */
+  nested?: boolean;
   /**
    * The resolution of the timeline the item is on.
    */

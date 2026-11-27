@@ -402,11 +402,12 @@ impl<'a> Walk<'a> {
         if let ItemBody::Graphic { .. } = &item.body {
             let scale = scale_units(scale_bound(item, la, lb));
             let row = &mut self.refs.items[row];
-            let was = row.raster.map_or(0, |r| r.scale);
+            let (was, nested) = row.raster.map_or((0, false), |r| (r.scale, r.nested));
             row.raster = Some(RangeRaster {
                 scale: scale.max(was),
                 fit: item.common.fit,
                 resolution,
+                nested: nested || !self.path.is_empty(),
             });
         }
         match &item.body {

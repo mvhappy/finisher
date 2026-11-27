@@ -953,11 +953,9 @@ fn large_project_facts_time_with_keyframed_graphics() {
         (b.item.as_str(), b.asset.as_str(), b.width, b.height),
         ("g0", "t1", 512, 512)
     );
-    assert!(
-        (b.scale as f64 / 1e6 - want).abs() < 1e-5,
-        "{} for {want}",
-        b.scale
-    );
+    // Rounded up (an upper bound), by at most a few millionths over the two roundings.
+    let got = b.scale as f64 / 1e6;
+    assert!(got >= want && got - want < 3e-6, "{} for {want}", b.scale);
     assert!(took < Duration::from_secs(2), "facts took {took:?}");
 }
 

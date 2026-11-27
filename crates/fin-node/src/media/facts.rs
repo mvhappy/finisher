@@ -156,6 +156,7 @@ fn template_bounds(p: &Project, refs: &RangeRefs) -> Vec<TemplateBound> {
             height: intrinsic.height,
             scale: scale_units(fit * raster.scale()),
             resolution: raster.resolution,
+            nested: raster.nested,
         });
     }
     out

@@ -22748,6 +22748,10 @@
         "fit": {
           "$ref": "#/$defs/Fit"
         },
+        "nested": {
+          "description": "The item is on a nested timeline (drawn into a group's target, not the output);\nomitted when false.",
+          "type": "boolean"
+        },
         "resolution": {
           "allOf": [
             {
@@ -26607,6 +26611,10 @@
         },
         "item": {
           "type": "string"
+        },
+        "nested": {
+          "description": "The item is on a nested timeline (its frame is a group target); omitted when false.",
+          "type": "boolean"
         },
         "resolution": {
           "allOf": [

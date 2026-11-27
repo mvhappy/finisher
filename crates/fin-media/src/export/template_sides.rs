@@ -7,7 +7,7 @@
 //! of its larger `|scale|` over the range, `eval::range_raster`) and `T`'s resolution. Here the
 //! export's output is applied: `out` is the picture the compositor renders (the template's
 //! frame fit around the timeline, `fit::fit_inside`); `T`'s target is `out` for the root
-//! timeline, else the group target a nested timeline is drawn into
+//! timeline, else (the bound's `nested`) the group target a nested timeline is drawn into
 //! (`layer_box::target_size(T, root, out)`: **a nested group's own transform does not scale
 //! it**, as the compositor draws it); `g = max(target.w / T.w, target.h / T.h)`
 //! (`layer_box::out_scale`), the raster `raster::ladder_size(intrinsic, fit × S × g, 8192)`,
@@ -47,6 +47,25 @@ pub struct TemplateBound {
     pub scale: u64,
     /// The resolution of the timeline the item is on.
     pub resolution: Resolution,
+    /// The item is on a nested timeline (its frame is a group target); omitted when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub nested: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// The size an item's frame is drawn at in an export rendered at `out` of a root timeline of
+/// `root` resolution: `out` for the root timeline's items, the group target
+/// (`layer_box::target_size`) for a nested timeline's, whatever its resolution (a nested timeline
+/// of the root's resolution is still drawn at `⌈nested × out.w / root.w⌉`).
+pub fn frame_target(b: &TemplateBound, root: Resolution, out: Size) -> Size {
+    if b.nested {
+        target_size(b.resolution, root, out)
+    } else {
+        out
+    }
 }
 
 /// The class one template is checked at for an export: above the base check's side only.
@@ -73,11 +92,7 @@ pub fn template_sides(render: &RenderFacts, template: &FormatTemplate) -> Vec<Te
     };
     let mut by: BTreeMap<&str, TemplateSide> = BTreeMap::new();
     for b in &render.templates {
-        let target = if b.resolution == root {
-            out
-        } else {
-            target_size(b.resolution, root, out)
-        };
+        let target = frame_target(b, root, out);
         let effective = b.scale as f64 / SCALE_UNIT as f64 * out_scale(b.resolution, target);
         let raster = ladder_size(Size::new(b.width, b.height), effective, MAX_RASTER_SIDE);
         let side = template_size_class(raster);

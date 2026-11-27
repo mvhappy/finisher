@@ -36,6 +36,14 @@ pub struct RangeRaster {
     pub fit: Fit,
     /// The resolution of the timeline the item is on (its frame).
     pub resolution: Resolution,
+    /// The item is on a nested timeline (drawn into a group's target, not the output);
+    /// omitted when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub nested: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl RangeRaster {

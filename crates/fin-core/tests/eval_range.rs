@@ -1218,6 +1218,8 @@ fn references_bound_a_graphics_scale() {
     // `n1` shows only the held 2 (inner 3–4 s); `n2` the overshoot: the larger is kept.
     assert_eq!(g1.scale, (130.0f64 / 49.0 * 1e6).ceil() as u64);
     assert_eq!((g1.resolution.width, g1.resolution.height), (640, 360));
+    // On the nested timeline; `g2` on the root.
+    assert!(g1.nested && !raster("g2").unwrap().nested);
     assert_eq!(raster("g2").unwrap().scale, 3_000_000);
     assert!(raster("c1").is_none() && raster("n1").is_none());
     // Ranges without a graphic keep their bytes: no `raster` key.
