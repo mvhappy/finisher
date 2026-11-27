@@ -9,6 +9,7 @@ Goal: scripts/land-check.sh for the merge queue: gates, golden-schema check, aff
 - 10-min target met only for docs and fin-wasm-only; fin-core exceeds land-runner's 45m timeout.
 
 ## Next step
+- Independent review (claudeAgent_olhapi_oleh) not run yet; then land as before, `land-runner --once`, enable the service (left disabled for the maintenance).
 - Owner decision on cutting time (see PR/report): build all default members once and run only the selected test binaries, release incremental, faster host, vitest sharding, timeout.
 
 ## Blockers/questions
