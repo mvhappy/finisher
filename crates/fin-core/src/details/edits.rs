@@ -15,7 +15,10 @@ details_type! {
         end: Rational,
         /// Where the second starts.
         start: Rational,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -26,7 +29,10 @@ details_type! {
         clip: String,
         item: String,
         duration: Rational,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -37,7 +43,10 @@ details_type! {
         item: String,
         start: Rational,
         source_in: Rational,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -52,7 +61,9 @@ details_type! {
         end: Rational,
         nearest: Rational,
     } ? {
-        track: String, op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+        track: String, op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64,
+        segment: String, job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -66,7 +77,8 @@ details_type! {
         item: String,
         kind: String,
         reason: String,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
     }
 }
 
@@ -75,7 +87,10 @@ details_type! {
     /// names, null for a track-wide op).
     "TRACK_LOCKED" TrackLocked {
         track: String,
-    } ? { item: String, op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        item: String, op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64,
+        segment: String, job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -87,7 +102,10 @@ details_type! {
         end: Rational,
         from: Rational,
         to: Rational,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -101,7 +119,8 @@ details_type! {
         edge: String,
         between: Vec<String>,
         with: String,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
     }
 }
 
@@ -110,7 +129,10 @@ details_type! {
     "ALREADY_LINKED" AlreadyLinked {
         item: String,
         link: String,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -119,7 +141,10 @@ details_type! {
         item: String,
         delta: Rational,
         track: String,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -129,7 +154,10 @@ details_type! {
         at: Rational,
         start: Rational,
         end: Rational,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -137,7 +165,10 @@ details_type! {
     "LINK_LEGS_OVERLAP" LinkLegsOverlap {
         items: Vec<String>,
         track: String,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -148,7 +179,10 @@ details_type! {
         need: Rational,
         have: Rational,
         side: String,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -156,7 +190,10 @@ details_type! {
     "TRANSITION_EXISTS" TransitionExists {
         transition: String,
         between: Vec<String>,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -165,7 +202,10 @@ details_type! {
         transition: String,
         track: String,
         between: Vec<String>,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -173,7 +213,10 @@ details_type! {
     "TRACK_NOT_EMPTY" TrackNotEmpty {
         track: String,
         items: Vec<String>,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -181,7 +224,10 @@ details_type! {
     "TIMELINE_NOT_EMPTY" TimelineNotEmpty {
         timeline: String,
         items: Vec<String>,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -189,7 +235,10 @@ details_type! {
     "TIMELINE_NESTED" TimelineNested {
         timeline: String,
         items: Vec<String>,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -198,7 +247,10 @@ details_type! {
         bin: String,
         assets: Vec<String>,
         bins: Vec<String>,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -208,7 +260,10 @@ details_type! {
         bin: String,
         parent: String,
         path: Vec<String>,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -221,7 +276,8 @@ details_type! {
         timelines: Vec<String>,
         depth: u64,
         timeline: String,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
     }
 }
 
@@ -231,5 +287,8 @@ details_type! {
     "NESTED_TOO_LARGE" NestedTooLarge {
         timelines: Vec<String>,
         max: u64,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }

@@ -1,0 +1,356 @@
+{
+  "manifestVersion": 1,
+  "id": "@finisher/speech",
+  "version": "0.1.0",
+  "kind": "code",
+  "hostApi": "^1.6",
+  "requires": [
+    "kind:analyzers",
+    "call:media.pcm"
+  ],
+  "license": "MIT",
+  "publisher": {
+    "name": "Finisher"
+  },
+  "platforms": [
+    "darwin-arm64",
+    "linux-arm64",
+    "linux-x64",
+    "win32-x64"
+  ],
+  "runtime": {
+    "type": "native",
+    "exec": {
+      "darwin-arm64": "bin/darwin-arm64/fin-analyze",
+      "linux-arm64": "bin/linux-arm64/fin-analyze",
+      "linux-x64": "bin/linux-x64/fin-analyze",
+      "win32-x64": "bin/win32-x64/fin-analyze.exe"
+    }
+  },
+  "permissions": [
+    {
+      "perm": "media:read"
+    }
+  ],
+  "messages": "i18n",
+  "locales": [
+    "en"
+  ],
+  "models": [
+    {
+      "id": "silero-vad",
+      "url": "https://raw.githubusercontent.com/snakers4/silero-vad/5cd7945676eb32225748052e2e6a0580e4686a08/src/silero_vad/data/silero_vad.onnx",
+      "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+      "bytes": 2327524,
+      "license": "MIT",
+      "attribution": "Silero VAD by the Silero Team, Copyright (c) 2020-present Silero Team, MIT (github.com/snakers4/silero-vad)",
+      "provenance": "github:snakers4/silero-vad@5cd7945676eb32225748052e2e6a0580e4686a08, as published",
+      "purpose": "model.vad"
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v2",
+      "files": [
+        {
+          "name": "decoder_joint.onnx",
+          "url": "https://huggingface.co/finisher-editor/finisher-parakeet-tdt-0.6b-v2-onnx/resolve/13bbdb2266ce91b0dc34cdab6ff4fe493af8fb1f/decoder_joint.onnx",
+          "sha256": "cb6b60b38334a705a8aa70cdb8651016746f663a2e1e12973a81d7cc566db31f",
+          "bytes": 35792060
+        },
+        {
+          "name": "encoder.onnx",
+          "url": "https://huggingface.co/finisher-editor/finisher-parakeet-tdt-0.6b-v2-onnx/resolve/13bbdb2266ce91b0dc34cdab6ff4fe493af8fb1f/encoder.onnx",
+          "sha256": "f80ee06dabe4bb6a961b9cf68c4596309794be065023d30065c544aed89c2cbf",
+          "bytes": 41839255
+        },
+        {
+          "name": "encoder.onnx.data",
+          "url": "https://huggingface.co/finisher-editor/finisher-parakeet-tdt-0.6b-v2-onnx/resolve/13bbdb2266ce91b0dc34cdab6ff4fe493af8fb1f/encoder.onnx.data",
+          "sha256": "90cd4bb6c9b60496d49be9bec3a844f4e9bf22c62a45ea93f391cc00f9a47cfe",
+          "bytes": 2435420160
+        },
+        {
+          "name": "model_config.yaml",
+          "url": "https://huggingface.co/finisher-editor/finisher-parakeet-tdt-0.6b-v2-onnx/resolve/13bbdb2266ce91b0dc34cdab6ff4fe493af8fb1f/model_config.yaml",
+          "sha256": "43d879d29bf1c56a029074d08eb245e7cbd83a3c0f7798004eb2de2a38885c11",
+          "bytes": 21015
+        },
+        {
+          "name": "tokenizer.vocab",
+          "url": "https://huggingface.co/finisher-editor/finisher-parakeet-tdt-0.6b-v2-onnx/resolve/13bbdb2266ce91b0dc34cdab6ff4fe493af8fb1f/tokenizer.vocab",
+          "sha256": "dbe7ec6bd066c4526080940e1614e6582b9161515e856c2c39a1d49267c88cbc",
+          "bytes": 10393
+        }
+      ],
+      "sha256": "159b8f846af04ef6f90bf032bcbe7860400bdeb3457dec2ed5c5aa029a2c08d1",
+      "bytes": 2513082883,
+      "license": "CC-BY-4.0",
+      "attribution": "Parakeet-TDT 0.6B v2 by NVIDIA (huggingface.co/nvidia/parakeet-tdt-0.6b-v2), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: converted from the NeMo checkpoint to ONNX (fp32) by the Finisher project; weights unchanged.",
+      "provenance": "converted to ONNX by Finisher (scripts/models/convert) from huggingface:nvidia/parakeet-tdt-0.6b-v2@ae9ad07059c7c739ffaf932226a8fe64ae2620b0, published at huggingface:finisher-editor/finisher-parakeet-tdt-0.6b-v2-onnx@13bbdb2266ce91b0dc34cdab6ff4fe493af8fb1f",
+      "purpose": "model.asrEn"
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "files": [
+        {
+          "name": "added_tokens.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/added_tokens.json",
+          "sha256": "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0",
+          "bytes": 34648
+        },
+        {
+          "name": "config.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/config.json",
+          "sha256": "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a",
+          "bytes": 1256
+        },
+        {
+          "name": "decoder.onnx",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/decoder.onnx",
+          "sha256": "dca587f3e865cff9ef68e453a04d70be751dfa47d82e0f0d86cee7667e5cb9d8",
+          "bytes": 900801114
+        },
+        {
+          "name": "encoder.onnx",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/encoder.onnx",
+          "sha256": "940ad10d1ef90bb7943bcea5e5580085ef01c68173e66d49284fbdad5432cd4b",
+          "bytes": 294264
+        },
+        {
+          "name": "encoder.onnx.data",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/encoder.onnx.data",
+          "sha256": "4eae0ca7e2ec075541b282a4a02ee9fe099510a2379c1d89a757a94ce2c8df96",
+          "bytes": 2600325120
+        },
+        {
+          "name": "generation_config.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/generation_config.json",
+          "sha256": "cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c",
+          "bytes": 3772
+        },
+        {
+          "name": "merges.txt",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/merges.txt",
+          "sha256": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+          "bytes": 493869
+        },
+        {
+          "name": "preprocessor_config.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/preprocessor_config.json",
+          "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+          "bytes": 340
+        },
+        {
+          "name": "special_tokens_map.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/special_tokens_map.json",
+          "sha256": "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74",
+          "bytes": 2186
+        },
+        {
+          "name": "tokenizer_config.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/tokenizer_config.json",
+          "sha256": "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389",
+          "bytes": 282843
+        },
+        {
+          "name": "vocab.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx/resolve/fbf469778a099c7f0345a61b2b61fab48b830923/vocab.json",
+          "sha256": "e2aa043ef015641d363d8288e7c241c85e36a5c761fb303598e0710233344387",
+          "bytes": 1036558
+        }
+      ],
+      "sha256": "bcfe74830f82f9f25a1557a225ed494cf73a8b3b35b5d36e4d83d87c047161e1",
+      "bytes": 3503275970,
+      "license": "MIT",
+      "attribution": "Whisper large-v3-turbo by OpenAI (huggingface.co/openai/whisper-large-v3-turbo), Copyright (c) 2022 OpenAI, MIT. Changes: converted to ONNX (fp32) by the Finisher project; vocabulary files as published.",
+      "provenance": "converted to ONNX by Finisher (scripts/models/convert) from huggingface:openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9, published at huggingface:finisher-editor/finisher-whisper-large-v3-turbo-onnx@fbf469778a099c7f0345a61b2b61fab48b830923",
+      "purpose": "model.asr"
+    },
+    {
+      "id": "wav2vec2-base-960h",
+      "files": [
+        {
+          "name": "config.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-wav2vec2-base-960h-onnx/resolve/3d182528bf69072ab60afd07b651dd00c8d1ef82/config.json",
+          "sha256": "d3ec255c063d9f95057b553b19c20135b259875834a4fe9deb218a6be25b4cf3",
+          "bytes": 1596
+        },
+        {
+          "name": "model.onnx",
+          "url": "https://huggingface.co/finisher-editor/finisher-wav2vec2-base-960h-onnx/resolve/3d182528bf69072ab60afd07b651dd00c8d1ef82/model.onnx",
+          "sha256": "c7a8ed8d523f3f3eba6705dd0076fb937f03e688496181e50061c233af552734",
+          "bytes": 377798071
+        },
+        {
+          "name": "preprocessor_config.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-wav2vec2-base-960h-onnx/resolve/3d182528bf69072ab60afd07b651dd00c8d1ef82/preprocessor_config.json",
+          "sha256": "b225d617c025463b9e157e06afea8b90dc7078fc70b013c533328423e0486b4a",
+          "bytes": 159
+        },
+        {
+          "name": "vocab.json",
+          "url": "https://huggingface.co/finisher-editor/finisher-wav2vec2-base-960h-onnx/resolve/3d182528bf69072ab60afd07b651dd00c8d1ef82/vocab.json",
+          "sha256": "19727f8944fe6459fc3f240ae2c198395b740f6a029bd23e06656266b83bcf64",
+          "bytes": 291
+        }
+      ],
+      "sha256": "290e8b26255163b67516af8d8989fd3e42fc3f9cf9288359945a7121f37283da",
+      "bytes": 377800117,
+      "license": "Apache-2.0",
+      "attribution": "wav2vec2-base-960h by Facebook AI Research (huggingface.co/facebook/wav2vec2-base-960h), Apache-2.0. Changes: converted from safetensors to ONNX (fp32) by the Finisher project; weights unchanged.",
+      "provenance": "converted to ONNX by Finisher (scripts/models/convert) from huggingface:facebook/wav2vec2-base-960h@22aad52d435eb6dbaf354bdad9b0da84ce7d6156, published at huggingface:finisher-editor/finisher-wav2vec2-base-960h-onnx@3d182528bf69072ab60afd07b651dd00c8d1ef82",
+      "purpose": "model.align"
+    }
+  ],
+  "contributes": {
+    "analyzers": [
+      {
+        "id": "speech",
+        "version": "0.1.0+s5",
+        "artifact": "transcript",
+        "kv": 1,
+        "inputs": {
+          "type": "audio",
+          "rate": 16000,
+          "channels": 1
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endRules": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "param.endRules",
+              "properties": {
+                "en": {
+                  "type": "string",
+                  "enum": [
+                    "raw",
+                    "raw-40",
+                    "raw-30",
+                    "raw-20",
+                    "raw-10",
+                    "raw+10",
+                    "raw+20",
+                    "raw+30",
+                    "raw+40"
+                  ],
+                  "description": "param.endRule"
+                },
+                "uk": {
+                  "type": "string",
+                  "enum": [
+                    "raw",
+                    "raw-40",
+                    "raw-30",
+                    "raw-20",
+                    "raw-10",
+                    "raw+10",
+                    "raw+20",
+                    "raw+30",
+                    "raw+40"
+                  ],
+                  "description": "param.endRule"
+                },
+                "de": {
+                  "type": "string",
+                  "enum": [
+                    "raw",
+                    "raw-40",
+                    "raw-30",
+                    "raw-20",
+                    "raw-10",
+                    "raw+10",
+                    "raw+20",
+                    "raw+30",
+                    "raw+40"
+                  ],
+                  "description": "param.endRule"
+                },
+                "es": {
+                  "type": "string",
+                  "enum": [
+                    "raw",
+                    "raw-40",
+                    "raw-30",
+                    "raw-20",
+                    "raw-10",
+                    "raw+10",
+                    "raw+20",
+                    "raw+30",
+                    "raw+40"
+                  ],
+                  "description": "param.endRule"
+                },
+                "fr": {
+                  "type": "string",
+                  "enum": [
+                    "raw",
+                    "raw-40",
+                    "raw-30",
+                    "raw-20",
+                    "raw-10",
+                    "raw+10",
+                    "raw+20",
+                    "raw+30",
+                    "raw+40"
+                  ],
+                  "description": "param.endRule"
+                },
+                "pt": {
+                  "type": "string",
+                  "enum": [
+                    "raw",
+                    "raw-40",
+                    "raw-30",
+                    "raw-20",
+                    "raw-10",
+                    "raw+10",
+                    "raw+20",
+                    "raw+30",
+                    "raw+40"
+                  ],
+                  "description": "param.endRule"
+                }
+              }
+            }
+          }
+        },
+        "defaults": {
+          "endRules": {
+            "en": "raw",
+            "uk": "raw",
+            "de": "raw",
+            "es": "raw",
+            "fr": "raw",
+            "pt": "raw"
+          }
+        },
+        "appliesTo": {
+          "languages": [],
+          "media": [
+            "audio",
+            "video"
+          ]
+        },
+        "resources": {
+          "memoryMiB": 6144,
+          "threads": 4
+        },
+        "models": [
+          "silero-vad",
+          "parakeet-tdt-0.6b-v2",
+          "whisper-large-v3-turbo",
+          "wav2vec2-base-960h"
+        ],
+        "stage": {
+          "library": true,
+          "default": true,
+          "dependsOn": [
+            "pcm16m"
+          ]
+        }
+      }
+    ]
+  }
+}

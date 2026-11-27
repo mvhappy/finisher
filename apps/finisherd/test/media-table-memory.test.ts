@@ -498,7 +498,7 @@ describe("a waveform decoded from the original", () => {
     const cache = { lookup: async () => null, serve: async () => undefined } as never;
     const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b) };
     const counted = sourceTables(asset(2, 60), "a1");
-    for (const tablesOf of [() => Effect.succeed(counted), () => Effect.fail(finError("ENGINE_BUSY", "busy"))]) {
+    for (const tablesOf of [() => Effect.succeed(counted), () => Effect.fail(finError("ENGINE_BUSY", "busy", { operation: "rebuild", sinceMs: 0 }))]) {
       const wave = makeWaveService({ registry: registry as never, pcm: { planFeed: () => Effect.succeed(pcm as never), tablesOf }, engine: engine as never, cache: () => cache });
       await Effect.runPromise(wave.request({ kind: "person", id: "p" }, { projectId: "p1", asset: "a1", wait: false }));
     }

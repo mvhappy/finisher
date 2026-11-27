@@ -379,6 +379,7 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
   expect(declared.sort()).toEqual(
     [
       "analysis.get",
+      "analysis.run",
       "analysis.status",
       "asset.probe",
       "eval.audio",
@@ -394,6 +395,7 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
       "media.proxy.status",
       "media.render",
       "media.svgVerdict",
+      "media.templateVerdict",
       "media.thumbs",
       "media.url",
       "media.waveform",

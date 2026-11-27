@@ -83,17 +83,17 @@ export function ambiguousOf(results: readonly ResultEntry[], against?: readonly 
 }
 
 /**
- * The command that runs the given tasks once more within the same caps; `cli` limits it to one
- * CLI (without it every CLI of the run repeats them, spending a session on each).
+ * A new run of the given tasks with the given CLIs, one session each (`run` has no `--repeat`
+ * yet: the hint starts a fresh run, to compare with `pnpm eval report <new> --against <runId>`). A CLI's model and `--fin` are not carried over: add them as the run had them.
  */
-export const repeatCommand = (runId: string, tasks: readonly string[], cli?: string): string => `pnpm eval run --repeat ${runId}${cli === undefined ? "" : ` --cli ${cli}`} --only ${tasks.join(" ")}`;
+export const repeatCommand = (clis: readonly string[], tasks: readonly string[]): string => `pnpm eval run ${clis.map((c) => `--cli ${c}`).join(" ")} --only ${tasks.join(" ")}`;
 
 /**
  * The commands that repeat exactly the ambiguous results: one command when every CLI of the run
  * has the same ambiguous tasks, else one per CLI with `--cli`, so no session is spent on a CLI
  * whose result was not ambiguous. `clis` are all the CLIs of the run.
  */
-export function repeatCommands(runId: string, amb: readonly Ambiguous[], clis: readonly string[]): string[] {
+export function repeatCommands(amb: readonly Ambiguous[], clis: readonly string[]): string[] {
   const by = new Map<string, string[]>();
   for (const a of amb) {
     const tasks = by.get(a.cli) ?? [];
@@ -104,9 +104,9 @@ export function repeatCommands(runId: string, amb: readonly Ambiguous[], clis: r
   const sets = [...by.values()].map((t) => [...t].sort().join("\0"));
   if (by.size === clis.length && sets.every((s) => s === sets[0])) {
     // Run order of the first CLI's tasks (the others hold the same set).
-    return [repeatCommand(runId, [...by.values()][0]!)];
+    return [repeatCommand(clis, [...by.values()][0]!)];
   }
-  return [...by].map(([cli, tasks]) => repeatCommand(runId, tasks, cli));
+  return [...by].map(([cli, tasks]) => repeatCommand([cli], tasks));
 }
 
 const cell = (s: string): string => s.replace(/\|/g, "\\|");
@@ -195,7 +195,7 @@ export function renderReport(input: ReportInput): string {
   if (amb.length === 0) lines.push("None.");
   else {
     lines.push(...amb.map((a) => `- ${a.task} · ${a.cli}: ${a.reasons.join("; ")}`));
-    const cmds = repeatCommands(runId, amb, clis);
+    const cmds = repeatCommands(amb, clis);
     if (cmds.length === 1) lines.push("", `Repeat once more: \`${cmds[0]}\``);
     else lines.push("", "Repeat once more, per CLI:", ...cmds.map((c) => `- \`${c}\``));
   }

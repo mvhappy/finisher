@@ -36,7 +36,7 @@ export function anotherKind(txId: string, c: Pick<Partial<CommittedTx>, "link" |
   return finError(
     "IDEM_KEY_REUSED",
     `transaction ${txId} already committed a record of kind ${kind} at rev ${c.rev} on ${c.tx?.branch}`,
-    { txId, rev: c.rev, branch: c.tx?.branch, kind },
+    { txId, ...(c.rev === undefined ? {} : { rev: c.rev }), ...(c.tx?.branch === undefined ? {} : { branch: c.tx.branch }), kind },
     "use a new idempotency key (--idem-key) for this command",
   );
 }
@@ -52,7 +52,7 @@ export function anotherArgs(txId: string, c: Pick<Partial<CommittedTx>, "rev" | 
   return finError(
     "IDEM_KEY_REUSED",
     `txId ${txId} already committed a different command at rev ${c.rev}`,
-    { txId, rev: c.rev, committedOps: c.tx?.ops },
+    { txId, ...(c.rev === undefined ? {} : { rev: c.rev }), ...(c.tx?.ops === undefined ? {} : { committedOps: c.tx.ops }) },
     "use a new idempotency key (txId) for a different command",
   );
 }

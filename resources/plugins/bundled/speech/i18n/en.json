@@ -1,0 +1,8 @@
+{
+  "model.vad": "Finds the parts of the audio where someone speaks",
+  "model.asrEn": "Transcribes English speech",
+  "model.asr": "Transcribes Ukrainian, German, Spanish, French and Portuguese speech",
+  "model.align": "Aligns each transcribed word to the audio",
+  "param.endRules": "The rule that places word ends, per language",
+  "param.endRule": "raw is the aligner's own word end; raw-40 to raw+40 move it by that many milliseconds"
+}

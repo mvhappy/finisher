@@ -1,0 +1,129 @@
+// Which analyzer runs an analysis (plan 8C Task 17-run, Decision 19; fc §4.5, §4.6; the frozen
+// interface `chooseAnalyzer`, `analyzersFor`, `pluginOfCall`):
+// - **`analyzersFor(projectId)`** is the one site every analysis RPC, stage and `job.submit`
+//   asks for the enabled analyzers (8I narrows it per project). The server installs its source
+//   at start (`setAnalyzerSource`, `analysis/run-wiring.ts`): every enabled, active code plugin's
+//   installed manifest's `contributes.analyzers`, with the manifest's models each names and the
+//   grants its owner approved. Until a source is installed there are none.
+// - **`chooseAnalyzer(kind, language, projectId?, named?)`**: among the enabled analyzers of
+//   that artifact kind whose `appliesTo.languages` covers the language (absent: any; empty:
+//   none, Decision 24; no language asked: any analyzer that lists one or more, which detects
+//   it), the one the request names, else the bundled one, else `ANALYZER_NOT_FOUND`. A name is
+//   a qualified id `<plugin>:<analyzer>` (fc §4.4), or a bundled analyzer's local id (fc §2.3:
+//   a short name resolves only to what ships with the app). 8C knows only bundled defaults; 8I
+//   inserts `defaults.provider.<capability>` (`transcribe:<language>`) and `PROVIDER_AMBIGUOUS`.
+//   An analyzer of the kind that exists but covers no such language is
+//   `ANALYSIS_LANGUAGE_UNSUPPORTED {language, supported}`.
+// - **`pluginOfCall(rpc, params)`** names the plugin an `analysis.run`/`analysis.runLibrary`
+//   call would run (8J's M5 `pluginHolds`), by the same choice, synchronously; nothing for any
+//   other call or one that would be refused.
+import type { FinError } from "@finisher/contracts";
+import type { AnalyzerContribution, ModelRef, Permission } from "@finisher/core-types";
+import { analysisLanguage } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { finError } from "../errors.ts";
+
+/** An enabled analyzer as the host chooses and runs it. */
+export interface AnalyzerRow {
+  /** Its qualified id, `<plugin id>:<analyzer id>` (fc §4.4): the recipe's `spec.analyzer`. */
+  readonly id: string;
+  readonly plugin: { readonly id: string; readonly version: string; readonly source: string; readonly bundled: boolean };
+  /** The permissions its plugin's owner approved for this version. */
+  readonly grants: ReadonlyArray<Permission>;
+  readonly contribution: AnalyzerContribution;
+  /** The manifest's models this analyzer names, in its order. */
+  readonly models: ReadonlyArray<ModelRef>;
+}
+
+/** The analyzers enabled for a project (`undefined`: a library file's, no project). */
+export type AnalyzerSource = (projectId: string | undefined) => ReadonlyArray<AnalyzerRow>;
+
+let source: AnalyzerSource = () => [];
+
+/** Installs the server's source (`analyzersFor` reads it); the previous one is restored by the answer. */
+export function setAnalyzerSource(next: AnalyzerSource): () => void {
+  const prev = source;
+  source = next;
+  return () => {
+    if (source === next) source = prev;
+  };
+}
+
+/** The one site the enabled analyzers come from (fc §4.6; 8I narrows it per project). */
+export function analyzersFor(projectId: string | undefined): ReadonlyArray<AnalyzerRow> {
+  return source(projectId);
+}
+
+/** The qualified id of a plugin's analyzer (fc §4.4). */
+export const qualifiedAnalyzer = (plugin: string, analyzer: string): string => `${plugin}:${analyzer}`;
+
+/** Whether `row` runs on `language` (module docs: absent any, empty none). */
+export function covers(row: AnalyzerRow, language: string | undefined): boolean {
+  const listed = row.contribution.appliesTo.languages;
+  if (listed === undefined) return true;
+  return language === undefined ? listed.length > 0 : listed.includes(language);
+}
+
+const byId = (a: AnalyzerRow, b: AnalyzerRow): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+const notFound = (kind: string, named: string | undefined, language?: string): FinError =>
+  finError(
+    "ANALYZER_NOT_FOUND",
+    named === undefined ? `no enabled analyzer makes a ${kind}` : `no enabled analyzer ${named} makes a ${kind}`,
+    { kind, ...(named === undefined ? {} : { analyzer: named }), ...(language === undefined ? {} : { language }) },
+    named === undefined ? "install or enable a plugin that analyzes this kind" : "name an enabled analyzer by its qualified id (<plugin>:<analyzer>)",
+  );
+
+const unsupported = (language: string | undefined, rows: ReadonlyArray<AnalyzerRow>): FinError => {
+  const supported = [...new Set(rows.flatMap((r) => r.contribution.appliesTo.languages ?? []))].sort();
+  return finError(
+    "ANALYSIS_LANGUAGE_UNSUPPORTED",
+    language === undefined ? "no enabled analyzer of this kind supports any language yet" : `no enabled analyzer of this kind supports ${language}`,
+    // `und` (BCP 47's undetermined): no language was asked, and none is listed to detect.
+    { language: language ?? "und", supported },
+    supported.length === 0 ? "no language passes this analyzer's quality gate yet" : `analyze in one of: ${supported.join(", ")}`,
+  );
+};
+
+/** The choice of module docs over `rows`, or why there is none. */
+export function pickAnalyzer(rows: ReadonlyArray<AnalyzerRow>, kind: string, language: string | undefined, named?: string): AnalyzerRow | FinError {
+  const ofKind = rows.filter((r) => r.contribution.artifact === kind);
+  if (named !== undefined) {
+    const hit = named.includes(":") ? ofKind.find((r) => r.id === named) : ofKind.filter((r) => r.plugin.bundled && r.contribution.id === named).sort(byId)[0];
+    if (hit === undefined) return notFound(kind, named);
+    return covers(hit, language) ? hit : unsupported(language, [hit]);
+  }
+  if (ofKind.length === 0) return notFound(kind, undefined);
+  const fit = ofKind.filter((r) => covers(r, language));
+  const bundled = fit.filter((r) => r.plugin.bundled).sort(byId)[0];
+  if (bundled !== undefined) return bundled;
+  // Something of the kind is enabled: a language none covers is the language's refusal; a fit
+  // that is not bundled is not chosen unnamed (8I's defaults choose it).
+  return fit.length === 0 ? unsupported(language, ofKind) : notFound(kind, undefined, language);
+}
+
+const isFinError = (v: AnalyzerRow | FinError): v is FinError => typeof (v as { code?: unknown }).code === "string";
+
+/** Decision 19's choice for `projectId`'s analyzers (frozen interface; `named`: the request's `analyzer`). */
+export function chooseAnalyzer(kind: string, language: string | undefined, projectId?: string, named?: string): Effect.Effect<AnalyzerRow, FinError> {
+  return Effect.suspend(() => {
+    const got = pickAnalyzer(analyzersFor(projectId), kind, language, named);
+    return isFinError(got) ? Effect.fail(got) : Effect.succeed(got);
+  });
+}
+
+/** The plugin an `analysis.run`/`analysis.runLibrary` call would run (8J's `pluginHolds`); nothing otherwise. */
+export function pluginOfCall(rpc: string, params: unknown): string | undefined {
+  if ((rpc !== "analysis.run" && rpc !== "analysis.runLibrary") || params === null || typeof params !== "object") return undefined;
+  const p = params as { projectId?: unknown; kind?: unknown; language?: unknown; analyzer?: unknown };
+  if (typeof p.kind !== "string") return undefined;
+  const projectId = rpc === "analysis.run" && typeof p.projectId === "string" ? p.projectId : undefined;
+  let language: string | undefined;
+  try {
+    language = typeof p.language === "string" ? analysisLanguage(p.language) : undefined;
+  } catch {
+    return undefined;
+  }
+  const got = pickAnalyzer(analyzersFor(projectId), p.kind, language, typeof p.analyzer === "string" ? p.analyzer : undefined);
+  return isFinError(got) ? undefined : got.plugin.id;
+}

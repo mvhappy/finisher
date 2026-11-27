@@ -1,0 +1,93 @@
+{
+  "archive": "UEsDBBQAAAAIAAAAIQBrYP/rSgAAAE8AAAANAAAAbWFuaWZlc3QuanNvbgXBMQqAMAwF0KvIn6vomquIQ8QoGZpIWkUovbvvNbBp5qpuBbQ26AFCZjX0LeESk+DqAcKpNt7huwynfvUJKUh4JYq6gbBMM/oPUEsDBBQAAAAIAAAAIQCo4D4tqQEAAGoEAAAUAAAAYW5pbWF0aW9ucy9tYWluLmpzb27NU01vm0AU/C9z7SpeEuw4W+WwSWhE2nyYBqtWxGFj1mtqAojFQZHFf692MZU/OORU9cAKvTcMM/P2bSC0lpUGe9lAgjkES7AxQRKDIc1VDoICDLGoBEvehJKDIlNfX4WWI5ck06vHoKbfb1XOOecPP8OlFyrzag//ms845zfezfnohyl8W6XeZBq42e3Dcvb0e5DV3tPs3s8ef9Uh5/w5nvjBWF1crw2YX90F4dArV3dKqctLEOhdVWswgKAGGzcRwaIEO6NW/gUlSAowSpCKD1m27pIstv62nZUG20BsD1MAe6GEEho1BPle3aG0sTH0Ysu9ukHqfaRDKdk+UWPICzB3SFDKhb9jSJdWn67sh9UH2GlDtrpP/yfdeikK2YZ6wD2mxB1G3aCKXOMz/xlRcmYVGc8o5zC25wdarOqOWcznMqvQZ7iDLEQs0XEuUpg7cpywa8p/faW52YRNR8+O/LUqTBaW/ghgAm9IO9Cu+W+36sv9oD7YqjDmfvCq3uh00rtVu4tkrktuM+idrOmvs7WWcQ/EXCwnagzmHQzDk/MT2vI6I9r8AVBLAQIUAxQAAAAIAAAAIQBrYP/rSgAAAE8AAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQDFAAAAAgAAAAhAKjgPi2pAQAAagQAABQAAAAAAAAAAAAAAKSBdQAAAGFuaW1hdGlvbnMvbWFpbi5qc29uUEsFBgAAAAACAAIAfQAAAFACAAAAAA==",
+  "cases": [
+    {
+      "display": {
+        "height": 90,
+        "width": 160
+      },
+      "frames": [
+        [
+          45.0,
+          1
+        ],
+        [
+          44.5,
+          1
+        ],
+        [
+          10.0,
+          1
+        ]
+      ],
+      "graphic": "{\"asset\":\"lt1\",\"time\":\"1/30\",\"slots\":{\"accent\":[0.0,0.5,1.0,1.0],\"fade\":40.0,\"flag\":true,\"logo\":{\"asset\":\"img1\"},\"pos\":[30.0,70.0],\"unused\":[1.0,1.0,0.0,1.0]}}",
+      "name": "all_slots",
+      "raster": {
+        "height": 132,
+        "width": 235
+      },
+      "scale": 1.37,
+      "slotDoc": "{\"accent\":{\"p\":{\"a\":0,\"k\":[0.0,0.5,1.0]}},\"fade\":{\"p\":{\"a\":0,\"k\":40.0}},\"logo\":{\"p\":{\"e\":1,\"h\":2,\"id\":\"logo\",\"p\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAFElEQVR4nGPhOi7XwIAEmJA5IDYALZgBdim5atEAAAAASUVORK5CYII=\",\"u\":\"\",\"w\":4}},\"pos\":{\"p\":{\"a\":0,\"k\":[30.0,70.0]}}}"
+    },
+    {
+      "display": {
+        "height": 90,
+        "width": 160
+      },
+      "frames": [
+        [
+          45.0,
+          15
+        ],
+        [
+          44.5,
+          15
+        ],
+        [
+          10.0,
+          9
+        ]
+      ],
+      "graphic": "{\"asset\":\"lt1\",\"time\":\"1/2\",\"slots\":{\"accent\":[0.25,0.75,0.125,1.0]}}",
+      "name": "colour_only",
+      "raster": {
+        "height": 47,
+        "width": 83
+      },
+      "scale": 0.5,
+      "slotDoc": "{\"accent\":{\"p\":{\"a\":0,\"k\":[0.25,0.75,0.125]}}}"
+    },
+    {
+      "display": {
+        "height": 90,
+        "width": 160
+      },
+      "frames": [
+        [
+          45.0,
+          44
+        ],
+        [
+          44.5,
+          44
+        ],
+        [
+          10.0,
+          9
+        ]
+      ],
+      "graphic": "{\"asset\":\"lt1\",\"time\":\"7/4\",\"slots\":{\"unused\":[1.0,0.0,0.0,1.0]}}",
+      "name": "none_bound",
+      "raster": {
+        "height": 193,
+        "width": 343
+      },
+      "scale": 2.0,
+      "slotDoc": null
+    }
+  ],
+  "images": {
+    "img1": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAFElEQVR4nGPhOiHXwIAEmJA5IDYALbgBdzJ73zoAAAAASUVORK5CYII="
+  },
+  "note": "6F Task 17: written by `FIN_LOTTIE_BLESS=1 cargo test -p fin-wasm --test lottie_frame`; `archive` and `images` are base64; `slotDoc`, `raster` and `frames` are what the look's worker builds (fin-graphics' lottie-plan)"
+}
