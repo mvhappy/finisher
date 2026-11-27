@@ -37,8 +37,8 @@ const widened = (row: AnalyzerRow, languages: ReadonlyArray<string>): AnalyzerRo
  * `source`, with the bundled speech analyzers' languages replaced by the hook's in a test-hooks
  * build where `FIN_TEST_SPEECH_LANGUAGES` is set; otherwise `source` itself. Read once, at start.
  */
-export function withTestLanguages(source: AnalyzerSource, env: NodeJS.ProcessEnv = process.env, hooks: unknown = testHooks): AnalyzerSource {
-  if (hooks === undefined) return source;
+export function withTestLanguages(source: AnalyzerSource, env: NodeJS.ProcessEnv = process.env, build: { readonly testHooks: boolean } = { testHooks: testHooks !== undefined }): AnalyzerSource {
+  if (!build.testHooks) return source;
   const languages = testSpeechLanguages(env[SPEECH_LANGUAGES_ENV]);
   if (languages === undefined) return source;
   return (projectId) => source(projectId).map((r) => widened(r, languages));

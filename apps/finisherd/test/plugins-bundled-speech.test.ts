@@ -129,7 +129,7 @@ describe("languages (Decision 24)", () => {
     const other = { ...source(undefined)[0]!, id: "@acme/speech:speech", plugin: { ...source(undefined)[0]!.plugin, id: "@acme/speech", bundled: false } };
     expect(withTestLanguages(() => [other], { FIN_TEST_SPEECH_LANGUAGES: "en" })(undefined)[0]!.contribution.appliesTo.languages).toEqual([]);
     // Without a test-hooks build the variable is never read.
-    expect(withTestLanguages(source, { FIN_TEST_SPEECH_LANGUAGES: "en" }, undefined)).toBe(source);
+    expect(withTestLanguages(source, { FIN_TEST_SPEECH_LANGUAGES: "en" }, { testHooks: false })).toBe(source);
     // A bad value refuses start.
     expect(() => testSpeechLanguages("en,pt-BR")).toThrow(/FIN_TEST_SPEECH_LANGUAGES/);
     expect(() => testSpeechLanguages("")).toThrow(/FIN_TEST_SPEECH_LANGUAGES/);
