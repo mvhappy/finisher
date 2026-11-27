@@ -16,6 +16,7 @@ import {
   comparePictures,
   pictureTolerance,
   pictureDistance,
+  lottieDrawProblems,
   distProblems,
   expectedIdProblems,
   moduleGraph,
@@ -300,4 +301,16 @@ test("picture_mismatch_names_the_provider", () => {
   const other = bands(360, 640, () => 200);
   const d = pictureDistance(look, other).toFixed(1);
   assert.deepEqual(comparePictures(["49/5"], [look], [other], 1, "serverFrames"), [`at 49/5: the look's still and the player's canvas (provider serverFrames) differ by ${d} (at most 1 allowed)`]);
+});
+
+test("lottie_draw_evidence_for_the_compositor", () => {
+  // The compositor with client Lottie on must have drawn the reel's Lottie layer, and no size
+  // refusal may follow a draw at that side (the by-design refusal is the first draw's only).
+  assert.deepEqual(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 12, sizeRefusedAfterPass: 0 } }), []);
+  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 0, sizeRefusedAfterPass: 0 } }).join(), /never drawn/);
+  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 3, sizeRefusedAfterPass: 2 } }).join(), /2 size refusals after/);
+  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client" }).join(), /no lottieDraws/);
+  // Nothing is asked of server frames, or of the compositor with client Lottie off.
+  assert.deepEqual(lottieDrawProblems({ provider: "serverFrames", lottie: "server" }), []);
+  assert.deepEqual(lottieDrawProblems({ provider: "compositor", lottie: "server" }), []);
 });

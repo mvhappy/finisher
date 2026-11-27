@@ -112,6 +112,8 @@ export interface CompositorOptions {
   readonly pool?: Pick<DecoderPool, "seek" | "close">;
   /** Reads a capability URL's bytes (default `fetch` against the worker's origin). */
   readonly fetchBytes?: (url: string) => Promise<Uint8Array>;
+  /** The clock the back-offs are measured on (ms; default `Date.now`). */
+  readonly now?: () => number;
 }
 
 interface Layer extends PlanLayerLike {
@@ -171,6 +173,10 @@ const finError = (e: unknown): FinErrorLike | undefined => (typeof e === "object
 
 /** How long a font file that could not be fetched (or was not the pin's bytes) is not asked for again. */
 const FONT_RETRY_MS = 30_000;
+/** How often a template whose sized check is still running (`checking`) is asked about again. */
+const CHECKING_REASK_MS = 250;
+/** How long a sized answer that does not cover the side asked (its check ended without a pass: hung, failed, no worker) is kept before the side is asked about again. */
+const SIZE_RETRY_MS = 30_000;
 
 const hex = (b: ArrayBuffer): string => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -187,7 +193,11 @@ export class CompositorProvider implements FrameProvider {
   readonly #pool: Pick<DecoderPool, "seek" | "close">;
   readonly #images = new Map<string, Raster | FinErrorLike>();
   readonly #lottie: Pick<LottieHost, "draw" | "close"> | undefined;
-  readonly #verdicts = new Map<string, TemplateVerdict>();
+  /** Each template's last verdict, when it was asked, and when a size-refused pass may be asked again. */
+  readonly #verdicts = new Map<string, { v: TemplateVerdict; at: number; retryAt?: number }>();
+  /** The largest side each template was drawn at (a verdict's), and the Lottie draws counted for the report. */
+  readonly #drawnSide = new Map<string, number>();
+  readonly #lottieDraws = { drawn: 0, sizeRefusedAfterPass: 0 };
   /** The largest raster side a template's draws were refused for (`sizeUnchecked`): every verdict asked for it carries it, so its sized check is the one waited for. */
   readonly #sides = new Map<string, number>();
   /** The Lottie upload textures by layer path, reused while the frame size holds. */
@@ -399,21 +409,30 @@ export class CompositorProvider implements FrameProvider {
       bytes: () => this.#ctx.bytes.readAll({ projectId: this.#ctx.projectId, asset, branch: this.#ctx.branch }),
       draw: { graphic: JSON.stringify(l.graphic), scale, pins: this.#o.fontPins ?? "{}", fonts, images },
     });
+    let used = verdict;
     let got = await this.#lottie!.draw(job(verdict));
     if (!got.ok) {
       const side = got.error.details.side;
+      // Refused at a side it was drawn at before: the report says so (a sized check that stopped covering it).
+      if (got.error.code === "TEMPLATE_UNCHECKED" && got.error.details.reason === "sizeUnchecked" && typeof side === "number" && side <= (this.#drawnSide.get(asset) ?? 0)) this.#lottieDraws.sizeRefusedAfterPass++;
       if (got.error.code === "TEMPLATE_UNCHECKED" && got.error.details.reason === "sizeUnchecked" && typeof side === "number" && side > (this.#sides.get(asset) ?? 0)) {
         // A size the pass does not cover: its sized check is asked for (and started) from now on;
         // a pass the server already holds for it is drawn in this same frame.
         this.#sides.set(asset, side);
         this.#verdicts.delete(asset);
         const sized = await this.#verdict(asset);
-        if (sized.state === "pass") got = await this.#lottie!.draw(job(sized));
+        if (sized.state === "pass") {
+          used = sized;
+          got = await this.#lottie!.draw(job(sized));
+        }
       }
     }
-    // A size still refused: the verdict is not kept, so the next frame asks again (with the side)
-    // until the server's sized check has passed.
-    if (!got.ok && got.error.code === "TEMPLATE_UNCHECKED" && got.error.details.reason === "sizeUnchecked") this.#verdicts.delete(asset);
+    // A size still refused by a pass that does not cover it: asked about again (with the side) after
+    // SIZE_RETRY_MS. A check still running is asked about again sooner (#verdict).
+    if (!got.ok && got.error.code === "TEMPLATE_UNCHECKED" && got.error.details.reason === "sizeUnchecked") {
+      const h = this.#verdicts.get(asset);
+      if (h !== undefined && h.v.state !== "checking" && h.retryAt === undefined) h.retryAt = this.#now() + SIZE_RETRY_MS;
+    }
     if (!got.ok) {
       // A worker that crashed held no fonts any more: the next one is sent them again.
       if (got.error.details.reason === "rasterWorkerCrashed") this.#fontsSent.clear();
@@ -421,6 +440,8 @@ export class CompositorProvider implements FrameProvider {
       return undefined;
     }
     for (const [sha] of fonts) this.#fontsSent.add(sha);
+    this.#lottieDraws.drawn++;
+    this.#drawnSide.set(asset, Math.max(this.#drawnSide.get(asset) ?? 0, (used as { side?: number }).side ?? 0));
     try {
       return this.#upload(path, key, got.frame);
     } catch (e) {
@@ -430,14 +451,28 @@ export class CompositorProvider implements FrameProvider {
     }
   }
 
+  /**
+   * Template `asset`'s verdict (with the largest refused side, when there is one). A check still
+   * running is asked about again at most every [`CHECKING_REASK_MS`]; a pass is kept, unless a draw
+   * found it does not cover the side, when it is asked about again after [`SIZE_RETRY_MS`].
+   */
   async #verdict(asset: string): Promise<TemplateVerdict> {
     const side = this.#sides.get(asset);
     const had = this.#verdicts.get(asset);
-    if (had !== undefined && had.state !== "checking") return had;
+    const now = this.#now();
+    if (had !== undefined) {
+      if (had.v.state === "checking") {
+        if (now - had.at < CHECKING_REASK_MS) return had.v;
+      } else if (had.retryAt === undefined || now < had.retryAt) return had.v;
+    }
     const rpc = this.#ctx.rpc as unknown as { mediaTemplateVerdict(p: { projectId: string; asset: string; branch: string; side?: number }): Promise<TemplateVerdict> };
     const v = await rpc.mediaTemplateVerdict({ projectId: this.#ctx.projectId, asset, branch: this.#ctx.branch, ...(side === undefined ? {} : { side }) });
-    this.#verdicts.set(asset, v);
+    this.#verdicts.set(asset, { v, at: now });
     return v;
+  }
+
+  #now(): number {
+    return (this.#o.now ?? Date.now)();
   }
 
   /** The pinned font files of template `asset`'s families the Lottie worker does not hold yet (`fonts.url`, checked against their SHA-256); one that cannot be had is left out (the worker's measurer refuses the text). */
@@ -512,7 +547,7 @@ export class CompositorProvider implements FrameProvider {
   }
 
   report(): ProviderReport {
-    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined) };
+    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }) };
   }
 
   close(): void {

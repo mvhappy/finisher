@@ -56,6 +56,8 @@ export interface PlayerReport {
   codec: ProxyCodec;
   adapter: Adapter;
   lottie: "client" | "server";
+  /** The provider's Lottie draws (the compositor's, client Lottie on): `ProviderReport.lottieDraws`. */
+  lottieDraws?: { drawn: number; sizeRefusedAfterPass: number };
   notices: Notice[];
   mode: "engine" | "fallback";
   provider: ProviderName;

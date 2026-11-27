@@ -70,6 +70,8 @@ interface SetupOptions {
   /** What later opens give (a reopen after a lost device): a fresh fake, or a refusal. */
   reopen?: Array<"fresh" | "fail">;
   fetchBytes?: (url: string) => Promise<Uint8Array>;
+  /** The provider's clock (ms). */
+  now?: () => number;
 }
 
 function setup(o: SetupOptions = {}) {
@@ -121,6 +123,7 @@ function setup(o: SetupOptions = {}) {
     assets: { a2: { kind: "image" }, a5: { kind: "svg" }, a3: { kind: "lottieTemplate", fontFamilies: ["Inter"] }, a7: { kind: "image" }, v1: { kind: "media", display: { width: 1920, height: 1080 } } },
     fontPins: JSON.stringify({ pins: Object.fromEntries(Object.keys(fonts).map((sha, i) => [`k${i}`, { family: i === 0 ? "Inter" : "Other", sha256: sha }])) }),
     fetchBytes: o.fetchBytes ?? (async (url: string) => fonts[url.split("/").pop()!]!),
+    ...(o.now === undefined ? {} : { now: o.now }),
     ...(o.seek === undefined ? {} : { pool: { seek: o.seek as never, close: () => undefined } }),
     ...(o.lottieModule === undefined ? {} : { lottieModule: o.lottieModule, lottieWorker: () => ({}) as Worker }),
     ...(o.lottie === undefined ? { lottie: o.lottieModule !== undefined } : { lottie: true, lottieHost: { draw: o.lottie, close: () => undefined } }),
@@ -192,9 +195,11 @@ describe("compositor provider", () => {
   });
 
   it("a_checking_verdict_is_asked_again", async () => {
-    const s = setup({ lottie: async (job) => ({ layer: job.layer, ok: false, error: { code: "TEMPLATE_UNCHECKED", message: "x", details: { reason: "noVerdict" } } }), verdicts: [{ state: "checking" }, { state: "checking" }] });
+    let t = 0;
+    const s = setup({ now: () => t, lottie: async (job) => ({ layer: job.layer, ok: false, error: { code: "TEMPLATE_UNCHECKED", message: "x", details: { reason: "noVerdict" } } }), verdicts: [{ state: "checking" }, { state: "checking" }] });
     const p = await s.open();
     await p.draw(req(1));
+    t = 250;
     await p.draw(req(2));
     expect(s.asked).toHaveLength(2);
     p.close();
@@ -548,11 +553,13 @@ describe("lottie raster scale", () => {
   it("the_draw_asks_the_effective_scale_and_keeps_a_size_refusals_side", async () => {
     const jobs: LottieJob[] = [];
     const refusal = { code: "TEMPLATE_UNCHECKED", message: "unchecked", details: { reason: "sizeUnchecked", side: 1024 } };
-    const s = setup({ lottie: async (job) => (jobs.push(job), { layer: job.layer, ok: false, error: refusal }), verdicts: [{ state: "pass", blake3: "b3", side: 512 }, { state: "checking" }, { state: "checking" }] });
+    let t = 0;
+    const s = setup({ now: () => t, lottie: async (job) => (jobs.push(job), { layer: job.layer, ok: false, error: refusal }), verdicts: [{ state: "pass", blake3: "b3", side: 512 }, { state: "checking" }, { state: "checking" }] });
     const p = await s.open();
     await p.draw(req(1));
+    t = 300;
     await p.draw(req(2));
-    // The size refusal's side is asked again while its check runs, not dropped.
+    // The size refusal's side is asked again while its check runs (past its 250 ms), not dropped.
     expect(s.asked).toEqual([
       { projectId: "p1", asset: "a3", branch: "main" },
       { projectId: "p1", asset: "a3", branch: "main", side: 1024 },
@@ -583,21 +590,89 @@ describe("lottie size classes", () => {
 });
 
 describe("lottie size classes (waiting)", () => {
-  // A sized pass that does not cover the side yet is not kept: the next frame asks again (with the
-  // side), and draws once the server's sized check has passed.
-  it("an_uncovering_pass_is_asked_again_until_the_sized_check_passes", async () => {
+  // A sized answer that does not cover the side (its check ended without a pass) is kept for 30 s,
+  // then asked again (with the side); the layer draws once the server's sized check has passed.
+  it("an_uncovering_pass_is_asked_again_after_its_back_off_until_the_sized_check_passes", async () => {
+    let t = 0;
     const refusal = { code: "TEMPLATE_UNCHECKED", message: "unchecked", details: { reason: "sizeUnchecked", side: 1024 } };
     const covered = (v: { side?: number } | undefined) => (v?.side ?? 0) >= 1024;
     const s = setup({
+      now: () => t,
       verdicts: [{ state: "pass", blake3: "b3", side: 512 }, { state: "pass", blake3: "b3", side: 512 }, { state: "pass", blake3: "b3", side: 512 }, { state: "pass", blake3: "b3", side: 1024 }],
       lottie: async (job) => (covered(job.verdict as { side?: number }) ? { layer: job.layer, ok: true, frame: { width: 2, height: 2, display: { width: 2, height: 2 }, frame: 0, rgba: new Uint8Array(16) } } : { layer: job.layer, ok: false, error: refusal }),
     });
     const p = await s.open();
     const d1 = await p.draw(req(1));
+    t = 30_001;
     const d2 = await p.draw(req(2));
+    t = 60_002;
     const d3 = await p.draw(req(3));
     expect([d1, d2, d3].map((d) => d.skipped.some((x) => x.item === "g1"))).toEqual([true, true, false]);
+    expect(s.asked).toHaveLength(4);
     expect(s.asked.slice(1).every((a) => (a as { side?: number }).side === 1024)).toBe(true);
+    p.close();
+  });
+});
+
+describe("lottie verdict back-off", () => {
+  const refusal = { code: "TEMPLATE_UNCHECKED", message: "unchecked", details: { reason: "sizeUnchecked", side: 1024 } };
+  const ok = (job: LottieJob): LottieResult => ({ layer: job.layer, ok: true, frame: { width: 2, height: 2, display: { width: 2, height: 2 }, frame: 0, rgba: new Uint8Array(16) } });
+  const covers = (job: LottieJob) => ((job.verdict as { side?: number } | undefined)?.side ?? 0) >= 1024 && (job.verdict as { state?: string }).state === "pass";
+
+  // A sized check still running is asked for again at most every 250 ms, not on every frame; once
+  // it has passed, the next ask draws at once.
+  it("a_running_sized_check_is_asked_again_every_250_ms", async () => {
+    let t = 0;
+    const s = setup({
+      now: () => t,
+      verdicts: [{ state: "pass", blake3: "b3", side: 512 }, { state: "checking" }, { state: "checking" }, { state: "pass", blake3: "b3", side: 1024 }],
+      lottie: async (job) => (covers(job) ? ok(job) : { layer: job.layer, ok: false, error: refusal }),
+    });
+    const p = await s.open();
+    const drawn: boolean[] = [];
+    for (let i = 0; i < 12; i++) {
+      t = i * 50;
+      const d = await p.draw(req(i + 1));
+      drawn.push(!d.skipped.some((x) => x.item === "g1"));
+    }
+    // Asked: the first verdict and the side at once (t 0), then the side at t 250 and t 500.
+    expect(s.asked).toHaveLength(4);
+    expect(drawn.indexOf(true)).toBe(10);
+    expect(p.report().lottieDraws).toEqual({ drawn: 2, sizeRefusedAfterPass: 0 });
+    p.close();
+  });
+
+  // A sized check that ended without covering the side (hung, failed, no worker) is not asked
+  // for again for 30 s.
+  it("a_sized_check_that_did_not_cover_the_side_backs_off_30_s", async () => {
+    let t = 0;
+    const uncovered = { state: "pass", blake3: "b3", side: 512 };
+    const s = setup({ now: () => t, verdicts: Array.from({ length: 10 }, () => uncovered), lottie: async (job) => ({ layer: job.layer, ok: false, error: refusal }) });
+    const p = await s.open();
+    for (let i = 0; i < 100; i++) {
+      t = i * 100;
+      await p.draw(req(i + 1));
+    }
+    // The first verdict and the side at once, nothing more within 10 s.
+    expect(s.asked).toHaveLength(2);
+    t = 31_000;
+    await p.draw(req(200));
+    expect(s.asked).toHaveLength(3);
+    expect(p.report().lottieDraws).toEqual({ drawn: 0, sizeRefusedAfterPass: 0 });
+    p.close();
+  });
+
+  // The drawn signal: a size refusal after the layer drew at that side is counted.
+  it("a_size_refusal_after_a_drawn_frame_is_counted", async () => {
+    let n = 0;
+    const s = setup({ verdicts: [{ state: "pass", blake3: "b3", side: 1024 }], lottie: async (job) => (++n === 2 ? { layer: job.layer, ok: false, error: refusal } : ok(job)) });
+    const p = await s.open();
+    await p.draw(req(1));
+    await p.draw(req(2));
+    await p.draw(req(3));
+    // Drawn on frame 1; refused at the side it drew at on frame 2 (counted), drawn again there after
+    // the side's verdict was asked; drawn on frame 3.
+    expect(p.report().lottieDraws).toEqual({ drawn: 3, sizeRefusedAfterPass: 1 });
     p.close();
   });
 });

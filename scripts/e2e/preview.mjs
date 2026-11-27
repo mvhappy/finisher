@@ -31,7 +31,7 @@ import { writeFixtureOf } from "./fixture.mjs";
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
 import { readPng } from "./look-lib.mjs";
 import { WORDS } from "./reel.mjs";
-import { PREVIEW_TIMES, REEL_CLIPS, browserArgs, browserDecision, chromiumPinProblems, capTokens, compareScrub, distProblems, pictureDistance, pictureTolerance, expectedIdProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
+import { PREVIEW_TIMES, REEL_CLIPS, browserArgs, browserDecision, chromiumPinProblems, capTokens, compareScrub, distProblems, lottieDrawProblems, pictureDistance, pictureTolerance, expectedIdProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
 import { FIXTURE_BUILDS } from "./scenarios.mjs";
@@ -361,6 +361,10 @@ export async function run() {
     }
     log(`dissolve distance from fin look (provider ${mounted.provider}): same frame ${distances[0]}, 1 frame off ${distances[1]}, 2 frames off ${distances[2]}`);
     assertEqual(beyond, [], "playback notices beyond the look's own skips");
+    // The by-design size refusal is accepted only with evidence that the Lottie layer was drawn after it.
+    const drawnReport = await player(page, "seen");
+    log(`lottie draws (provider ${mounted.provider}): ${JSON.stringify(drawnReport.report.lottieDraws ?? null)}`);
+    assertEqual(lottieDrawProblems(drawnReport.report), [], "the compositor's Lottie draws");
     assertEqual(against(lookShown, scrubbed, mounted.provider), [], "the player (WebGPU) against fin look");
     await player(page, "close");
 

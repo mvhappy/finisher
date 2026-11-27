@@ -186,6 +186,23 @@ export function comparePictures(times, looks, players, tolerance, provider) {
  * Any other provider fails here, naming itself.
  */
 const PICTURE_TOLERANCE = { serverFrames: 1, compositor: 1 };
+
+/**
+ * What the compositor's report must show of its Lottie draws while client Lottie is on (6F Task 9):
+ * the reel's Lottie layer drawn at least once (`lottieDraws.drawn`), and no size refusal at a side it
+ * was drawn at before (`sizeRefusedAfterPass`). The first draw's `TEMPLATE_UNCHECKED {sizeUnchecked}`
+ * is accepted by design only because of these. Nothing is asked of another provider, or of client
+ * Lottie off.
+ */
+export function lottieDrawProblems(report) {
+  if (report.provider !== "compositor" || report.lottie !== "client") return [];
+  const d = report.lottieDraws;
+  if (d === undefined) return ["the compositor's report has no lottieDraws"];
+  const out = [];
+  if (!(d.drawn > 0)) out.push("the reel's Lottie layer was never drawn by the compositor");
+  if (d.sizeRefusedAfterPass !== 0) out.push(`${d.sizeRefusedAfterPass} size refusals after the Lottie layer was drawn at that side`);
+  return out;
+}
 export function pictureTolerance(provider) {
   const t = PICTURE_TOLERANCE[provider];
   if (t === undefined) throw new Error(`no measured picture tolerance for provider ${provider}: measure the dissolve's distance from fin look for it (6F Task 9) and add it to PICTURE_TOLERANCE in scripts/e2e/preview-lib.mjs`);

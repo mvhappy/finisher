@@ -79,6 +79,8 @@ export interface ProviderReport {
   readonly ingest: "external" | "planes";
   readonly adapter: Adapter;
   readonly lottie: "client" | "server";
+  /** The compositor provider's Lottie draws while client Lottie is on: frames drawn, and size refusals at a side a template was drawn at before. */
+  readonly lottieDraws?: { readonly drawn: number; readonly sizeRefusedAfterPass: number };
 }
 
 export interface FrameProvider {
