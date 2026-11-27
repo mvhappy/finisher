@@ -60,6 +60,11 @@ use crate::probe::guidance::Gap;
 use crate::registry::{EncoderBackend, OpenToken, entry};
 use crate::traits::VideoEncoder;
 
+mod prime;
+
+#[cfg(feature = "testing")]
+pub(crate) use prime::log_sets;
+
 /// 100 ns units a second (Media Foundation's sample times).
 const HNS: i128 = 10_000_000;
 
@@ -279,6 +284,10 @@ struct MfEncoder {
     shift: Option<i64>,
     /// A packet that could not be taken (its typed error), reported by the call that read it.
     failed: Option<CoreError>,
+    /// The DX12 encoder's primer is being encoded (`prime.rs`): its packet sets the record.
+    priming: bool,
+    /// The next picture is forced to a keyframe (the first after the primer).
+    key_next: bool,
 }
 
 impl MfEncoder {
@@ -314,10 +323,8 @@ impl MfEncoder {
                 m
             }
         };
-        // A hardware MFT gets a D3D11 device on its adapter before any property or type:
-        // AMD's (driver 32.0.32029 on the RX 9070 XT) and Microsoft's AVC DX12 encoder refuse
-        // the H.264 output type without one (`MF_E_UNSUPPORTED_D3D_TYPE`; measured), and one
-        // given later fails (`E_FAIL`). The pictures still go in from system memory.
+        // A D3D11 device on its adapter first: AMD's (driver 32.0.32029) and the DX12 encoder
+        // refuse the type without one (`MF_E_UNSUPPORTED_D3D_TYPE`); pictures stay in memory.
         let d3d = match kind {
             Kind::Ms => None,
             Kind::Hw | Kind::Dx12 => {
@@ -379,9 +386,18 @@ impl MfEncoder {
             pts_of: std::collections::HashMap::new(),
             failed: None,
             shift: None,
+            priming: false,
+            key_next: false,
         };
+        // The record from a primer (`prime.rs`) where the header is not the stream's (the DX12
+        // encoder's) or missing (AMD's on the RX 9070 XT with a device of ours).
         let (sps, pps) = header.map(|h| avc::parameter_sets(&h)).unwrap_or_default();
-        e.adopt(sps, pps)?;
+        let missing = sps.is_empty() || pps.is_empty();
+        if kind == Kind::Dx12 || (kind == Kind::Hw && missing) {
+            e.prime()?;
+        } else {
+            e.adopt(sps, pps)?;
+        }
         Ok(e)
     }
 
@@ -427,6 +443,10 @@ impl MfEncoder {
                 })),
             );
         };
+        if self.priming {
+            return self.primed(&data);
+        }
+        prime::logged(&sets);
         if !sets.is_empty() && sets.iter().any(|s| !self.sets.contains(s)) {
             return Err(failed(self.name(), "configChanged", None));
         }
@@ -527,7 +547,7 @@ impl VideoEncoder for MfEncoder {
             failed(self.name(), "frame", None)
                 .with_details(json!({ "backend": self.name(), "reason": "frame", "format": format!("{:?}", frame.format) }))
         })?;
-        let key = force_key || self.intra_only;
+        let key = force_key || self.intra_only || std::mem::take(&mut self.key_next);
         self.feed(&bytes, pts, key)
             .map_err(|hr| self.error("frame", hr))
     }

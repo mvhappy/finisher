@@ -890,3 +890,64 @@ fn export_signals_its_level_and_keeps_its_peak() {
     }
     assert!(seen > 0, "Microsoft's MFT at least");
 }
+
+/// The SPS and PPS of an `avcC` record (ISO/IEC 14496-15 §5.3.3.1), in its order.
+fn avcc_sets(config: &CodecConfig) -> Vec<Vec<u8>> {
+    let CodecConfig::Avc { avcc } = config else {
+        panic!("not avcC: {config:?}")
+    };
+    let mut out = Vec::new();
+    let mut at = 6;
+    let read = |at: &mut usize, n: usize, out: &mut Vec<Vec<u8>>| {
+        for _ in 0..n {
+            let len = usize::from(u16::from_be_bytes([avcc[*at], avcc[*at + 1]]));
+            out.push(avcc[*at + 2..*at + 2 + len].to_vec());
+            *at += 2 + len;
+        }
+    };
+    read(&mut at, usize::from(avcc[5] & 0x1f), &mut out);
+    let pps = usize::from(avcc[at]);
+    at += 1;
+    read(&mut at, pps, &mut out);
+    out
+}
+
+/// 6E Task 33: Microsoft's AVC DX12 encoder's record is its stream's own (a primer frame's, as
+/// VideoToolbox's): every SPS and PPS the stream carries in band is byte-equal to one of the
+/// `avcC` record's, the first in-band SPS is the record's SPS, and 60 frames of an export encode
+/// with no `configChanged`.
+#[test]
+fn dx12_record_is_the_streams_parameter_sets() {
+    let _h = hooks();
+    let size = Size::new(1920, 1080);
+    let c = cfg(
+        size,
+        gop(15),
+        RateControl::Vbr { bps: 8_000_000 },
+        EncodePurpose::Export,
+    );
+    mf::testing::log_parameter_sets(true);
+    let Some(mut s) = open_only("mf-dx12", &c) else {
+        mf::testing::log_parameter_sets(false);
+        return;
+    };
+    let record = avcc_sets(&s.config().unwrap());
+    let input = nv12_frames(size, 60);
+    let r = encode_all(&mut s, 60, |i| input[i as usize].clone());
+    let seen = mf::testing::log_parameter_sets(false);
+    let packets = r.unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((s.entry().name, packets.len()), ("mf-dx12", 60));
+    assert!(!seen.is_empty(), "the stream carries its sets in band");
+    for set in &seen {
+        assert!(
+            record.contains(set),
+            "in band {set:02x?} not in the record {record:02x?}"
+        );
+    }
+    assert_eq!(seen[0], record[0], "the stream's first SPS is the record's");
+    eprintln!(
+        "mf-dx12: record {} sets, {} in band, all equal",
+        record.len(),
+        seen.len()
+    );
+}

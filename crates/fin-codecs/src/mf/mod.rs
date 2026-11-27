@@ -436,6 +436,12 @@ pub mod testing {
         encode::hide_vendor(hide)
     }
 
+    /// Starts (`true`) or stops logging the in-band SPS and PPS the H.264 encoders' streams
+    /// carry; stopping returns them, in stream order (6E Task 33: a record equals its stream's).
+    pub fn log_parameter_sets(on: bool) -> Vec<Vec<u8>> {
+        encode::log_sets(on)
+    }
+
     /// Starts (`true`) or stops logging [`hardware_decode`]'s queries; stopping returns them
     /// (codec, bit depth, adapter LUID asked for).
     pub fn log_dxva(on: bool) -> Vec<(VideoCodec, u8, Option<u64>)> {
