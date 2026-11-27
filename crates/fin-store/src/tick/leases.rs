@@ -140,7 +140,7 @@ impl LeaseCtl {
     }
 
     /// The branches with a note of why they are not held (an attempt's answer, a loss, a look
-    /// at the holder), in id order of the map.
+    /// at the holder), sorted by id.
     pub(crate) fn noted_branches(&self) -> Vec<String> {
         let mut v: Vec<String> = self
             .seen

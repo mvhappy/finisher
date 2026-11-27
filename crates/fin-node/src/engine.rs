@@ -136,7 +136,7 @@ impl Engine {
         (diag, journal): (fin_journal::Journal, crate::journal::ProjectGuard),
     ) -> Result<Engine> {
         let project_id = store.project_id().to_string();
-        let read_only = store.read_only_for(fin_store::MAIN).map(fin_store::ReadOnlyReason::code);
+        let read_only = store.main_read_only().map(fin_store::ReadOnlyReason::code);
         let inner = Arc::new_cyclic(|weak| Inner {
             fonts: fonts
                 .manager

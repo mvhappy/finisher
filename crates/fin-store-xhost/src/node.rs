@@ -98,7 +98,7 @@ pub fn open<'a>(a: &'a Args, em: &'a mut Emitter, role: &'static str) -> Result<
             "role": role, "projectId": n.store.project_id(), "storage": n.store.storage_kind(),
             "deviceHash": fin_store::devices::device_hash(n.store.project_id(), n.store.server_id()),
             "openMs": t0.elapsed().as_millis() as u64, "head": n.store.head(MAIN),
-            "readOnly": n.store.read_only_for(fin_store::MAIN), "leaseDetail": lease,
+            "readOnly": n.store.main_read_only(), "leaseDetail": lease,
         }),
     );
     if role == "follower" && !a.active {
@@ -154,7 +154,7 @@ impl Node<'_> {
             self.em.emit("alive", Some(&l), json!({ "at": why }));
             self.seen.alive = Some(Instant::now());
         }
-        let ro = self.store.read_only_for(fin_store::MAIN);
+        let ro = self.store.main_read_only();
         if self.seen.read_only != Some(ro) {
             self.em.emit("readOnly", Some(&l), json!({ "reason": ro }));
             self.seen.read_only = Some(ro);
@@ -536,7 +536,7 @@ impl Node<'_> {
             json!({
                 "role": self.role, "attempts": self.commits, "accepted": self.accepted.len(),
                 "txStatus": statuses, "head": self.store.head(MAIN),
-                "generation": self.store.generation(MAIN), "readOnly": self.store.read_only_for(fin_store::MAIN),
+                "generation": self.store.generation(MAIN), "readOnly": self.store.main_read_only(),
                 "quarantine": status.quarantine, "warnings": status.warnings,
                 "branches": status.branches, "hashes": hashes::of(&self.store, &self.db),
             }),

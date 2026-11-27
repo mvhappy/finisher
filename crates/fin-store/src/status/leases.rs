@@ -88,7 +88,7 @@ impl Store {
     /// files are no branch's log): what `status.readOnly` shows until the wire change (Task
     /// 12), and what gates the work this server does for the project under `main`'s lease (a
     /// project-file write, a compaction run, a restore), as `Store::read_only` did before.
-    pub(crate) fn main_read_only(&self) -> Option<ReadOnlyReason> {
+    pub fn main_read_only(&self) -> Option<ReadOnlyReason> {
         self.read_only().or_else(|| self.lease_read_only_of(MAIN))
     }
 

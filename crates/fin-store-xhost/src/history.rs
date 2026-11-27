@@ -61,7 +61,7 @@ impl Pacer {
         let t = Instant::now();
         loop {
             self.step(n)?;
-            if matches!(n.lease(), LeaseState::Held { .. }) && n.store.read_only_for(fin_store::MAIN).is_none() {
+            if matches!(n.lease(), LeaseState::Held { .. }) && n.store.main_read_only().is_none() {
                 let ms = t.elapsed().as_millis() as u64;
                 let l = n.lease();
                 n.em.emit("writable", Some(&l), json!({ "waitMs": ms }));
