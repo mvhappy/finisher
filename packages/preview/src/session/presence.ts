@@ -24,7 +24,8 @@
  *   (`INVALID_REQUEST`). A selection sends its first 64 ids and the total. Before the first
  *   snapshot there is no committed position to name, so nothing goes; each snapshot (a new `at`,
  *   maybe a new generation) publishes the state again. A state the server refuses (a coded
- *   error) is in `refused` and not sent again until it changes.
+ *   error) is in `refused` and not sent on the refresh until it changes (a snapshot still
+ *   republishes it).
  * - **Others' drags** are overlays in the core, drawn only under Task 7's frame rule: on this
  *   branch (`branchId`, the id items carry: `main`, the id of a `name#id`, or given), on the
  *   handle's generation, once its rev reached
@@ -59,10 +60,21 @@
  * repeated in `PRESENCE_LIMITS`, which a test holds equal to the contracts'.
  */
 import type { PresenceItem, PresenceSubscribePayload, PresenceUpdatePayload, PresenceUpdateSuccess } from "@finisher/contracts";
+import { ERROR_CLASS } from "../generated/error-class.ts";
 import { transport } from "./pending-errors.ts";
-import { type Entry, PRESENCE_LIMITS, type PresenceOther, otherOf, readItem, sameGeneration, type SelectedKind, seconds } from "./presence-read.ts";
+import { type Entry, isClientId, PRESENCE_LIMITS, type PresenceOther, otherOf, readItem, sameGeneration, type SelectedKind, seconds } from "./presence-read.ts";
 import { type FinErrorLike, finError } from "./rpc.ts";
 import { BACKOFF_FIRST_MS, BACKOFF_MAX_MS, HEALTHY_STREAM_MS, type PreviewSession, type SessionHandle, sleepFor } from "./snapshot.ts";
+
+/** The contract would refuse the whole update over this id. */
+const notAnId = (what: string, id: string): FinErrorLike => finError("INVALID_REQUEST", `the ${what} ${JSON.stringify(id)} is not an id`, { [what === "timeline" ? "timeline" : "id"]: id }, "pass the id as the model has it (1 to 128 characters, no spaces)");
+
+/** A server-side `unavailable` (busy, shutting down), by the catalogue's class or the answer's own. */
+const unavailable = (e: unknown): boolean => {
+  const err = e as Partial<FinErrorLike> | undefined;
+  const code = err?.code;
+  return (typeof code === "string" && Object.hasOwn(ERROR_CLASS, code) ? ERROR_CLASS[code as keyof typeof ERROR_CLASS] : err?.class) === "unavailable";
+};
 
 export { PRESENCE_LIMITS, type PresenceOther } from "./presence-read.ts";
 
@@ -146,7 +158,7 @@ function branchIdOf(o: { readonly branch: string; readonly branchId?: string }):
 export class Presence<S extends PresenceHandle = PresenceHandle> {
   /** Set when presence stopped for good (a refusal a retry does not cure): nothing is published or shown. */
   error: FinErrorLike | undefined;
-  /** The server's refusal of the last state sent (a coded error); it is not sent again until the state changes. */
+  /** The server's refusal of the last state sent (a coded error); the refresh does not send it again until the state changes. */
   refused: FinErrorLike | undefined;
   readonly #o: PresenceOptions<S>;
   readonly #now: () => number;
@@ -226,6 +238,7 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
       this.#playhead = null;
       return this.#schedule(true);
     }
+    if (!isClientId(p.timeline)) throw notAnId("timeline", p.timeline);
     if (p.time.length > 64 || !TIME.test(p.time)) {
       throw finError("INVALID_REQUEST", `the playhead time ${JSON.stringify(p.time)} is not a time at or after 0`, { time: p.time }, 'pass the model\'s rational, such as "3/2"');
     }
@@ -243,6 +256,7 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
   /** The local selection (`null` or empty: none). */
   setSelection(items: readonly SelectedRef[] | null): void {
     this.#open();
+    for (const i of items ?? []) if (!isClientId(i.id)) throw notAnId("selected id", i.id);
     const next = items === null || items.length === 0 ? null : items.map((i) => ({ kind: i.kind, id: i.id }));
     if (JSON.stringify(next) === JSON.stringify(this.#selection)) return;
     this.#selection = next;
@@ -374,9 +388,11 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
           if (!r.accepted && r.reason === "rate") this.#dirty = true;
         },
         (e: unknown) => {
-          // A lost update: the refresh, or the republish after a resubscribe, sends it again. A
-          // refusal would be refused again: that state is not sent again until it changes.
-          if (transport(e)) return;
+          // A lost update, or a busy or stopping server (class `unavailable`: a presence update is
+          // latest-wins, so unlike a tx it is safe to send again): the refresh, or the republish
+          // after a resubscribe, sends it again. A refusal would be refused again: that state is
+          // not sent on the refresh until it changes (a snapshot still republishes it).
+          if (transport(e) || unavailable(e)) return;
           this.refused = e as FinErrorLike;
           if (this.#refreshTimer !== undefined) this.#timers.clear(this.#refreshTimer);
           this.#refreshTimer = undefined;

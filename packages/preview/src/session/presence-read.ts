@@ -18,6 +18,15 @@ export const PRESENCE_LIMITS = { refreshMs: 4_000, ttlMs: 10_000, dragOpsMax: 16
 /** A selected entity's kind (contracts `ClientSelected`; a type-only import: no Effect is loaded). */
 export type SelectedKind = (typeof ClientSelected.Type)["kind"];
 /** Every `SelectedKind`, once: a test holds it equal to the contract's literals. */
+/**
+ * The contract's `ClientId` (`client-context.ts`): 1 to 128 characters, none a space, `<`, `>`, a
+ * control or a format character. The contract refuses a whole update over one bad id, so the
+ * setters check here first (`presence.test.ts` holds the two together).
+ */
+const CLIENT_ID = /^[^\s<>\p{Cc}\p{Cf}]+$/u;
+/** Lengths as the contract counts them: UTF-16 units (`String#length`), not code points. */
+export const isClientId = (id: string): boolean => id.length >= 1 && id.length <= 128 && CLIENT_ID.test(id);
+
 export const SELECTED_KINDS: ReadonlySet<string> = new Set(["item", "track", "asset", "marker", "transition"] satisfies SelectedKind[]);
 
 export interface PresenceSenderRef {

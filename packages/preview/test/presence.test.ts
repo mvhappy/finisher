@@ -3,10 +3,10 @@
 // the same branch are transient overlays in the core under Task 7's frame rule, in a fixed order;
 // playheads, selections, agents and other branches are listed, never drawn. With a fake clock, a
 // fake session whose handle records its overlays, and a scripted `presence.*` RPC.
-import { ClientSelected, PRESENCE_DRAG_OPS_MAX, PRESENCE_RATE_MAX, PRESENCE_REFRESH_MS, PRESENCE_SELECTION_MAX, PRESENCE_TTL_MS } from "@finisher/contracts";
+import { CLIENT_ID_MAX, ClientSelected, PRESENCE_DRAG_OPS_MAX, PRESENCE_RATE_MAX, PRESENCE_REFRESH_MS, PRESENCE_SELECTION_MAX, PRESENCE_TTL_MS } from "@finisher/contracts";
 import { describe, expect, it } from "vitest";
 import { PRESENCE_LIMITS, Presence, type PresenceHandle, type PresenceItemWire, type PresenceUpdateParams, type PresenceUpdateResult } from "../src/session/presence.ts";
-import { SELECTED_KINDS } from "../src/session/presence-read.ts";
+import { isClientId, SELECTED_KINDS } from "../src/session/presence-read.ts";
 import type { SessionEvent } from "../src/session/snapshot.ts";
 import { deferred } from "./support/pending-kit.ts";
 
@@ -182,6 +182,19 @@ describe("Presence", () => {
     expect(PRESENCE_LIMITS).toEqual({ refreshMs: PRESENCE_REFRESH_MS, ttlMs: PRESENCE_TTL_MS, dragOpsMax: PRESENCE_DRAG_OPS_MAX, selectionMax: PRESENCE_SELECTION_MAX, rateMax: PRESENCE_RATE_MAX, publishPerS: 20, overlaysMax: 8 });
     // The reader's selected kinds are the contract's (`ClientSelected`), not a copy that drifts.
     expect([...SELECTED_KINDS].sort()).toEqual([...ClientSelected.fields.kind.literals].sort());
+  });
+
+  it("client_ids_checked_as_the_contract_does", async () => {
+    // The page's id check is the contract's `ClientId` (1..CLIENT_ID_MAX, no space, `<`, `>`,
+    // control or format character), on samples either side of each rule.
+    const ok = ["t1", "a".repeat(CLIENT_ID_MAX), "é-ok", "id#2"];
+    // 65 emoji are 130 UTF-16 units: over the contract's length, as it counts it.
+    const bad = ["", "a".repeat(CLIENT_ID_MAX + 1), "\u{1F600}".repeat(65), "has space", "tab\tid", "<x>", "a\u200bb", "nul\u0000"];
+    for (const id of ok) expect([id, isClientId(id)]).toEqual([id, true]);
+    for (const id of bad) expect([id, isClientId(id)]).toEqual([id, false]);
+    const { presence } = await start();
+    expect(() => presence.setPlayhead({ timeline: "has space", time: "0" })).toThrow(/INVALID_REQUEST|not an id/);
+    expect(() => presence.setSelection([{ kind: "item", id: "" }])).toThrow(/INVALID_REQUEST|not an id/);
   });
 
   it("publishes_self_transient_throttled", async () => {
@@ -590,6 +603,20 @@ describe("Presence", () => {
     expect(presence.refused).toBeUndefined();
     await clock.advance(PRESENCE_REFRESH_MS);
     expect(rpc.updates).toHaveLength(3);
+  });
+
+  it("unavailable_refusal_keeps_refreshing", async () => {
+    // A busy server is no refusal of the state: a presence update is latest-wins, so the refresh
+    // goes on (a tx would not be resent on these, its queue keeps the narrower set).
+    const { clock, rpc, presence } = await start();
+    rpc.answer = () => Promise.reject({ code: "CONTROL_DB_BUSY", message: "busy", details: {} });
+    presence.setSelection([{ kind: "item", id: "i1" }]);
+    await clock.advance(100);
+    expect(rpc.updates).toHaveLength(1);
+    expect(presence.refused).toBeUndefined();
+    rpc.answer = () => ({ accepted: true });
+    await clock.advance(PRESENCE_REFRESH_MS);
+    expect(rpc.updates).toHaveLength(2);
   });
 
   it("self_drag_lost_on_new_handle_is_cleared_for_others", async () => {
