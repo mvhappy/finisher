@@ -84,6 +84,8 @@ export interface WorkerOptions {
   readonly providers?: Partial<Record<ProviderName, ProviderFactory>>;
   /** The surface providers draw on (default: the transferred canvas's 2D context). */
   readonly surface?: () => Surface;
+  /** Opens the compositor a surface over a canvas WebGPU holds shows its images through (tests; default `fin-wasm`'s). */
+  readonly gpuShow?: () => Promise<ShowCompositor>;
   /** The HTTP origin capability URLs are relative to (default `location.origin`). */
   readonly origin?: string;
 }
@@ -114,22 +116,40 @@ function showPlan(asset: string, width: number, height: number): string {
   return JSON.stringify({ timeline: "shown", t: "0", resolution: { width, height }, layers: [layer] });
 }
 
-interface ShowCompositor {
+/** What a surface uses of a compositor of its own. */
+export interface ShowCompositor {
   attachCanvas(c: OffscreenCanvas): void;
-  importBitmap(asset: string, b: unknown, colour: string, w: number, h: number): void;
+  importBitmap(key: string, b: unknown, colour: string, w: number, h: number): Promise<void>;
   renderToCanvas(planJson: string): Promise<unknown>;
+  free(): void;
 }
 
+/** A surface that can let go of what it holds. */
+type ClosableSurface = Surface & { close(): void };
+
 /**
- * A surface over a canvas WebGPU already holds (the compositor provider took it): each image (an
+ * A surface over a canvas WebGPU already holds (a compositor provider took it): each image (an
  * `ImageBitmap`) copied into a compositor of its own and drawn over the whole canvas. Opened on the
  * first image; one image at a time, the latest kept while one draws; a failure leaves the last
- * good frame up (spec §12).
+ * good frame up (spec §12), and the compositor that failed is freed before another is opened.
+ * `close` frees it.
  */
-export function gpuSurface(canvas: OffscreenCanvas, open: () => Promise<ShowCompositor>): Surface {
+export function gpuSurface(canvas: OffscreenCanvas, open: () => Promise<ShowCompositor>): ClosableSurface {
   let c: Promise<ShowCompositor> | undefined;
   let busy = false;
   let next: unknown;
+  let closed = false;
+  const drop = (): void => {
+    const was = c;
+    c = undefined;
+    void was?.then((x) => {
+      try {
+        x.free();
+      } catch {
+        // Borrowed by the call that failed.
+      }
+    }, () => undefined);
+  };
   const draw = async (img: unknown): Promise<void> => {
     busy = true;
     try {
@@ -138,14 +158,14 @@ export function gpuSurface(canvas: OffscreenCanvas, open: () => Promise<ShowComp
         return x;
       });
       const k = await c;
-      k.importBitmap("shown", img, "srgb", 0, 0);
+      await k.importBitmap("shown", img, "srgb", 0, 0);
       await k.renderToCanvas(showPlan("shown", canvas.width, canvas.height));
     } catch {
-      c = undefined;
+      drop();
     } finally {
       busy = false;
     }
-    if (next !== undefined) {
+    if (next !== undefined && !closed) {
       const n = next;
       next = undefined;
       void draw(n);
@@ -159,10 +179,44 @@ export function gpuSurface(canvas: OffscreenCanvas, open: () => Promise<ShowComp
       return canvas.height;
     },
     show(img) {
+      if (closed) return;
       if (busy) next = img;
       else void draw(img);
     },
+    close() {
+      closed = true;
+      next = undefined;
+      drop();
+    },
   };
+}
+
+/**
+ * The surfaces providers draw on over the transferred canvas (review B1). A canvas has one context
+ * kind: until a compositor provider has taken its WebGPU context (`taken`, said once its compositor
+ * has attached, even if it then fails to open), a provider gets the 2D surface; after, a
+ * [`gpuSurface`] of its own, opened through `open`.
+ */
+export class CanvasSurfaces {
+  readonly #canvas: () => OffscreenCanvas | undefined;
+  readonly #open: () => Promise<ShowCompositor>;
+  #taken = false;
+
+  constructor(canvas: () => OffscreenCanvas | undefined, open: () => Promise<ShowCompositor>) {
+    this.#canvas = canvas;
+    this.#open = open;
+  }
+
+  /** A compositor holds the canvas's WebGPU context now. */
+  taken(): void {
+    this.#taken = true;
+  }
+
+  surface(): Surface & { close?(): void } {
+    const cv = this.#canvas();
+    if (cv === undefined) return { width: 0, height: 0, show: () => undefined };
+    return this.#taken ? gpuSurface(cv, this.#open) : canvasSurface(cv as never);
+  }
 }
 
 const errorOf = (e: unknown): FinErrorLike => (isFinError(e) ? { code: e.code, message: e.message, details: e.details ?? {}, ...(e.fix === undefined ? {} : { fix: e.fix }) } : { code: "INTERNAL", message: String((e as Error)?.message ?? e), details: { where: "renderWorker" } });
@@ -175,20 +229,18 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
   const caps = new CapUrls({ rpc, baseUrl: origin });
   const open = new Map<number, FrameProvider>();
   let canvas: OffscreenCanvas | undefined;
-  /** The canvas's WebGPU context was taken (by a compositor provider). */
-  let gpuCanvas = false;
+  const surfaces = new CanvasSurfaces(
+    () => canvas,
+    o.gpuShow ?? (async () => ((await wasm()) as unknown as { Compositor: { open(f: string): Promise<ShowCompositor> } }).Compositor.open(navigator.gpu.getPreferredCanvasFormat())),
+  );
+  /** Each open provider's surface, closed with it. */
+  const surfaceOf = new Map<number, Surface & { close?(): void }>();
   let audio: WorkerAudio | undefined;
   let pids = 0;
   const reply = (id: number | undefined, value: unknown): void => port.postMessage({ rw: "reply", id, value });
   const fail = (id: number | undefined, e: unknown): void => port.postMessage({ rw: "reply", id, error: errorOf(e) });
   const notice = (n: FinErrorLike): void => port.postMessage({ rw: "notice", notice: errorOf(n) });
-  const surface = (): Surface => {
-    if (o.surface !== undefined) return o.surface();
-    if (canvas === undefined) return { width: 0, height: 0, show: () => undefined };
-    const cv = canvas;
-    if (gpuCanvas) return gpuSurface(cv, async () => ((await wasm()) as unknown as { Compositor: { open(f: string): Promise<ShowCompositor> } }).Compositor.open(navigator.gpu.getPreferredCanvasFormat()));
-    return canvasSurface(cv as never);
-  };
+  const surface = (): Surface & { close?(): void } => o.surface?.() ?? surfaces.surface();
   const onMessage = async (e: MessageEvent): Promise<void> => {
     const m = e.data as Rw;
     if (m === null || typeof m !== "object" || typeof m.rw !== "string") return;
@@ -203,10 +255,17 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
           const make = providers[m.name as ProviderName];
           if (make === undefined) throw { code: "INTERNAL", message: `this render worker has no ${String(m.name)} provider`, details: { where: "renderWorker", provider: m.name } };
           const ctx = m.ctx as OpenContext;
-          const p = await make({ ...ctx, rpc, bytes: caps, surface: surface(), onNotice: notice, ...(canvas === undefined ? {} : { canvas }) } as ProviderContext);
-          if (p.name === "compositor") gpuCanvas = true;
+          const s = surface();
+          let p: FrameProvider;
+          try {
+            p = await make({ ...ctx, rpc, bytes: caps, surface: s, onNotice: notice, onCanvasTaken: () => surfaces.taken(), ...(canvas === undefined ? {} : { canvas }) } as ProviderContext);
+          } catch (err) {
+            s.close?.();
+            throw err;
+          }
           const pid = ++pids;
           open.set(pid, p);
+          surfaceOf.set(pid, s);
           return reply(m.id, { pid, report: p.report() });
         }
         case "draw": {
@@ -218,6 +277,8 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
         case "close":
           open.get(m.pid as number)?.close();
           open.delete(m.pid as number);
+          surfaceOf.get(m.pid as number)?.close?.();
+          surfaceOf.delete(m.pid as number);
           return;
         case "audioPlan":
           audio ??= new WorkerAudio(port, rpc as PreviewRpc, caps, m.target as AudioTarget, notice);
@@ -242,6 +303,8 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
     port.removeEventListener("message", listener);
     for (const p of open.values()) p.close();
     open.clear();
+    for (const s of surfaceOf.values()) s.close?.();
+    surfaceOf.clear();
     audio?.close();
   };
 }

@@ -116,9 +116,11 @@ export interface ProviderContext {
   /** The render worker's transferred canvas (the compositor provider draws on it with WebGPU). */
   readonly canvas?: OffscreenCanvas;
   /** Each asset's kind and a video's display size, from the project at mount (the compositor provider's). */
-  readonly assets?: Readonly<Record<string, { readonly kind: string; readonly display?: { readonly width: number; readonly height: number } }>>;
+  readonly assets?: Readonly<Record<string, { readonly kind: string; readonly display?: { readonly width: number; readonly height: number }; readonly fontFamilies?: readonly string[] }>>;
   /** `project.fonts` as JSON (the Lottie text slots' pins). */
   readonly fontPins?: string;
+  /** Said once a compositor holds the canvas's WebGPU context (a later provider's surface then goes through a compositor). */
+  readonly onCanvasTaken?: () => void;
 }
 
 export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;

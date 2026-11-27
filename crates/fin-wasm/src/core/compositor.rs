@@ -7,7 +7,7 @@
 
 use fin_compositor::{LayerIssue, RgbaColour};
 use fin_core::CoreError;
-use fin_core::eval::FramePlan;
+use fin_core::eval::{FramePlan, ItemKind, Layer};
 use fin_media::{ColourTags, PixelFormat, Size};
 use serde::Deserialize;
 use serde_json::json;
@@ -182,4 +182,62 @@ pub fn no_canvas() -> CoreError {
         "no canvas is attached (attachCanvas first)".into(),
         json!({ "field": "canvas" }),
     )
+}
+
+/// The key a layer's picture is set and looked up under (review B3). Children of a nested
+/// timeline keep their own item ids, so a timeline nested twice gives two layers of one item:
+/// at two local times they are two pictures, `item@local` (the canonical rational, as the plan's
+/// JSON writes it; `src/compositor-provider.ts` `pictureKey` makes the same string); at one time
+/// they are one picture. An image's raster is the same at every time: its key is the item.
+pub fn picture_key(l: &Layer) -> String {
+    if l.kind == ItemKind::Image {
+        l.item.clone()
+    } else {
+        format!("{}@{}", l.item, l.local)
+    }
+}
+
+/// `importTexture`'s texture, as the `GPUTexture` reports itself, against what the call says
+/// (review B4): wgpu takes a wrapped texture's metadata from the descriptor it is given, so a
+/// texture of another size would be sampled out of bounds and one of another format or usage
+/// would fail the frame. `size` and `rgba8unorm` with `TEXTURE_BINDING` (0x04); a size or usage
+/// that differs is `INVALID_ARGUMENT {field: texture, value}`, a format
+/// `UNSUPPORTED_PIXEL_FORMAT {format, reason}`.
+pub fn page_texture(
+    size: Size,
+    width: u32,
+    height: u32,
+    format: &str,
+    usage: u32,
+) -> Result<(), CoreError> {
+    if format != "rgba8unorm" {
+        return Err(CoreError::new(
+            "UNSUPPORTED_PIXEL_FORMAT",
+            format!("a page texture is rgba8unorm, not {format}"),
+        )
+        .with_details(json!({ "format": format, "reason": "a page texture is rgba8unorm" })));
+    }
+    if (width, height) != (size.width, size.height) {
+        return Err(invalid(
+            format!(
+                "the texture is {width}×{height}, not the {}×{} said",
+                size.width, size.height
+            ),
+            json!({ "field": "texture", "value": format!("{width}x{height}") }),
+        ));
+    }
+    if usage & 0x04 == 0 {
+        return Err(invalid(
+            format!("the texture cannot be sampled (usage {usage}, no TEXTURE_BINDING)"),
+            json!({ "field": "texture", "value": format!("usage {usage}") }),
+        ));
+    }
+    Ok(())
+}
+
+/// A `copyExternalImageToTexture` the browser threw on, or whose validation scope caught an
+/// error (the texture left invalid): `INTERNAL {where, error}`, the cause kept.
+pub fn external_copy_failed(error: &str) -> CoreError {
+    CoreError::new("INTERNAL", format!("copyExternalImageToTexture: {error}"))
+        .with_details(json!({ "where": "copyExternalImageToTexture", "error": error }))
 }

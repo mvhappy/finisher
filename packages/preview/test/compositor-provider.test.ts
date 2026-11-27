@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { type CompositorGlue, CompositorProvider, type CompositorOptions, resetMeasuredIngest, type WasmCompositor } from "../src/compositor-provider.ts";
 import type { LottieJob, LottieResult } from "../src/lottie/host.ts";
 import { engineOrder, type DrawRequest, type ProviderContext } from "../src/provider.ts";
+import { CanvasSurfaces } from "../src/render-worker.ts";
 
 const base = { blend: "normal", crop: { top: 0, left: 0, right: 0, bottom: 0 }, opacity: 1, local: "0", transform: { scale: [0.5, 0.5] } };
 const PLAN = {
@@ -25,32 +26,54 @@ interface Calls {
   renders: string[];
   created: unknown[];
   written: unknown[][];
+  removed: string[];
+  freed: number;
+  attached: number;
+  destroyed: number;
 }
 
-function fakeCompositor(calls: Calls, render: (plan: string) => Promise<{ skipped: unknown[] }>): WasmCompositor {
+function fakeCompositor(calls: Calls, render: (plan: string) => Promise<{ skipped: unknown[] }>, o: { warm?: () => Promise<number>; importTexture?: () => void } = {}): WasmCompositor {
   const queue = { writeTexture: (...a: unknown[]) => void calls.written.push(a) };
   return {
-    attachCanvas: () => undefined,
+    attachCanvas: () => void calls.attached++,
     renderToCanvas: (p) => {
       calls.renders.push(p);
       return render(p) as never;
     },
     renderReadback: async () => ({ rgba: new Uint8Array(0), skipped: [] }),
     setPicture: (...a) => void calls.pictures.push(a),
-    setFrame: () => undefined,
-    importVideoFrame: () => undefined,
-    importTexture: (...a) => void calls.textures.push(a),
-    device: () => ({ queue, createTexture: (d: unknown) => (calls.created.push(d), { destroy: () => undefined }) }) as never,
+    setFrame: (...a) => void calls.pictures.push(["frame", ...a]),
+    importVideoFrame: async () => undefined,
+    importTexture: (...a) => {
+      o.importTexture?.();
+      calls.textures.push(a);
+    },
+    removePicture: (k) => void calls.removed.push(k),
+    device: () => ({ queue, createTexture: (d: unknown) => (calls.created.push(d), { destroy: () => void calls.destroyed++ }) }) as never,
     adapterJson: () => JSON.stringify({ vendor: 4318, device: 7, name: "fake" }),
-    warm: async () => 31,
-    free: () => undefined,
+    warm: o.warm ?? (async () => 31),
+    free: () => void calls.freed++,
   };
 }
 
-function setup(o: { render?: (plan: string) => Promise<{ skipped: unknown[] }>; lottie?: (job: LottieJob) => Promise<LottieResult>; verdicts?: unknown[] } = {}) {
-  const calls: Calls = { pictures: [], textures: [], renders: [], created: [], written: [] };
+interface SetupOptions {
+  render?: (plan: string) => Promise<{ skipped: unknown[] }>;
+  lottie?: (job: LottieJob) => Promise<LottieResult>;
+  verdicts?: unknown[];
+  warm?: () => Promise<number>;
+  lottieModule?: () => Promise<WebAssembly.Module>;
+  importTexture?: () => void;
+  seek?: (asset: string, t: { num: number; den: number }, o: { reader?: string }) => Promise<unknown>;
+  fonts?: Record<string, Uint8Array>;
+}
+
+function setup(o: SetupOptions = {}) {
+  const calls: Calls = { pictures: [], textures: [], renders: [], created: [], written: [], removed: [], freed: 0, attached: 0, destroyed: 0 };
   const asked: unknown[] = [];
-  const c = fakeCompositor(calls, o.render ?? (async () => ({ skipped: [] })));
+  const fontsAsked: unknown[] = [];
+  const read: unknown[] = [];
+  let taken = 0;
+  const c = fakeCompositor(calls, o.render ?? (async () => ({ skipped: [] })), { ...(o.warm === undefined ? {} : { warm: o.warm }), ...(o.importTexture === undefined ? {} : { importTexture: o.importTexture }) });
   const glue = {
     Compositor: { open: async () => c },
     ProxyDemux: class {},
@@ -59,31 +82,44 @@ function setup(o: { render?: (plan: string) => Promise<{ skipped: unknown[] }>; 
   } as unknown as CompositorGlue;
   const verdicts = [...(o.verdicts ?? [{ state: "pass", blake3: "b3", side: 512 }])];
   const ctx = {
-    rpc: { mediaProxy: async () => ({}), jobsWatch: () => undefined, mediaTemplateVerdict: async (p: unknown) => (asked.push(p), verdicts.shift() ?? { state: "pass", blake3: "b3", side: 512 }) },
-    bytes: { readAll: async () => new Uint8Array([200]) },
+    rpc: {
+      mediaProxy: async () => ({}),
+      jobsWatch: () => undefined,
+      mediaTemplateVerdict: async (p: unknown) => (asked.push(p), verdicts.shift() ?? { state: "pass", blake3: "b3", side: 512 }),
+      fontsUrl: async (p: { sha256: string }) => (fontsAsked.push(p), { url: `/fonts/${p.sha256}`, expiresAt: 0 }),
+    },
+    bytes: { readAll: async (t: unknown) => (read.push(t), new Uint8Array([200])) },
     projectId: "p1",
     branch: "main",
     timeline: "tl1",
     fps: "30",
     surface: { width: 64, height: 36, show: () => undefined },
     onNotice: () => undefined,
+    onCanvasTaken: () => void taken++,
   } as unknown as ProviderContext;
+  const fonts = o.fonts ?? {};
   const opts: CompositorOptions = {
     glue,
     canvas: {} as OffscreenCanvas,
     canvasFormat: "bgra8unorm",
-    assets: { a2: { kind: "image" }, a5: { kind: "svg" }, a3: { kind: "lottieTemplate" } },
-    fontPins: "{}",
-    ...(o.lottie === undefined ? { lottie: false } : { lottie: true, lottieHost: { draw: o.lottie, close: () => undefined } }),
+    assets: { a2: { kind: "image" }, a5: { kind: "svg" }, a3: { kind: "lottieTemplate", fontFamilies: ["Inter"] }, a7: { kind: "image" }, v1: { kind: "media", display: { width: 1920, height: 1080 } } },
+    fontPins: JSON.stringify({ pins: Object.fromEntries(Object.keys(fonts).map((sha, i) => [`k${i}`, { family: i === 0 ? "Inter" : "Other", sha256: sha }])) }),
+    fetchBytes: async (url: string) => fonts[url.split("/").pop()!]!,
+    ...(o.seek === undefined ? {} : { pool: { seek: o.seek as never, close: () => undefined } }),
+    ...(o.lottieModule === undefined ? {} : { lottieModule: o.lottieModule, lottieWorker: () => ({}) as Worker }),
+    ...(o.lottie === undefined ? { lottie: o.lottieModule !== undefined } : { lottie: true, lottieHost: { draw: o.lottie, close: () => undefined } }),
   };
-  return { calls, asked, open: () => CompositorProvider.open(ctx, opts) };
+  return { calls, asked, fontsAsked, read, taken: () => taken, open: () => CompositorProvider.open(ctx, opts) };
 }
+
+/** A decoded frame as the planes ingest reads it (I420, `copyTo` filling the buffer with `fill`). */
+const frameOf = (fill: number) => ({ format: "I420", codedWidth: 4, codedHeight: 2, visibleRect: { width: 4, height: 2 }, colorSpace: {}, copyTo: async (b: Uint8Array) => void b.fill(fill) });
 
 const req = (seq: number, plan: unknown = PLAN): DrawRequest => ({ seq, tick: seq, time: "2", frame: 60, planJson: JSON.stringify(plan), dragging: false, playing: false });
 
 describe("compositor provider", () => {
   it("draws_image_layers_as_their_items_pictures_and_reports_look_skips", async () => {
-    resetMeasuredIngest();
+    resetMeasuredIngest("planes");
     // The compositor's own skip of the caption (no picture) is the look's code instead.
     const s = setup({ render: async () => ({ skipped: [{ item: "cap1", kind: "caption", code: "LAYER_UNAVAILABLE", details: { reason: "notYet", asset: "" } }] }) });
     const p = await s.open();
@@ -97,9 +133,10 @@ describe("compositor provider", () => {
       ["g1", "LAYER_UNAVAILABLE", "lottieUnmeasured"],
     ]);
     expect(p.report()).toEqual({ ingest: "planes", adapter: { vendor: 4318, device: 7, description: "fake" }, lottie: "server" });
-    // Held per asset: drawn again without reading the file again.
+    // Held per asset, and set once: drawn again without reading the file or setting it again
+    // (optional 5).
     await p.draw(req(2));
-    expect(s.calls.pictures).toHaveLength(2);
+    expect(s.calls.pictures).toHaveLength(1);
     p.close();
   });
 
@@ -111,7 +148,7 @@ describe("compositor provider", () => {
     const d = await p.draw(req(1));
     expect(jobs).toHaveLength(1);
     expect(jobs[0]!.verdict).toEqual({ state: "pass", blake3: "b3", side: 512 });
-    expect(jobs[0]!.draw).toEqual({ graphic: JSON.stringify((PLAN.layers[3] as { graphic: unknown }).graphic), scale: 0.5, pins: "{}" });
+    expect(jobs[0]!.draw).toEqual({ graphic: JSON.stringify((PLAN.layers[3] as { graphic: unknown }).graphic), scale: 0.5, pins: JSON.stringify({ pins: {} }), fonts: [], images: [] });
     expect(s.asked).toEqual([{ projectId: "p1", asset: "a3", branch: "main" }]);
     // One texture as `lottie/upload.ts` makes it, one `writeTexture` of the frame's own bytes, tight rows.
     expect(s.calls.created).toEqual([{ size: { width: 3, height: 2 }, format: "rgba8unorm", usage: 6 }]);
@@ -120,7 +157,7 @@ describe("compositor provider", () => {
     expect(s.calls.written[0]![2]).toEqual({ offset: 0, bytesPerRow: 12, rowsPerImage: 2 });
     // Handed over straight, sRGB, at its size, shown at the composition's display size.
     expect(s.calls.textures).toHaveLength(1);
-    expect(s.calls.textures[0]!.slice(0, 1)).toEqual(["g1"]);
+    expect(s.calls.textures[0]!.slice(0, 1)).toEqual(["g1@0"]);
     expect(s.calls.textures[0]!.slice(2)).toEqual([3, 2, 30, 20, "srgb", false]);
     expect(d.skipped.some((x) => x.item === "g1")).toBe(false);
     expect(p.report().lottie).toBe("client");
@@ -170,5 +207,200 @@ describe("provider order", () => {
     expect(engineOrder(["compositor", "serverFrames"])).toEqual(["serverFrames"]);
     expect(engineOrder(["compositor", "serverFrames"], ["compositor", "serverFrames"])).toEqual(["compositor", "serverFrames"]);
     expect(engineOrder(["serverFrames"], ["compositor"])).toEqual([]);
+  });
+});
+
+const nested = (item: string, local: string, child: Record<string, unknown>) => ({ ...base, item, kind: "nested", track: "V1", local, nested: { timeline: "inner", time: local, resolution: { width: 64, height: 36 } }, children: [child] });
+const clip = (local: string, time: string) => ({ ...base, item: "c1", kind: "clip", track: "V1", local, source: { asset: "v1", time } });
+
+describe("compositor provider (review fixes)", () => {
+  // B1: a compositor that fails to open after taking the canvas frees itself and says it took it.
+  it("b1_a_failed_open_frees_the_compositor_and_marks_the_canvas_taken", async () => {
+    const s = setup({ warm: async () => Promise.reject({ code: "GPU_DEVICE_LOST", message: "lost", details: {} }) });
+    await expect(s.open()).rejects.toMatchObject({ code: "GPU_DEVICE_LOST" });
+    expect(s.calls.attached).toBe(1);
+    expect(s.taken()).toBe(1);
+    expect(s.calls.freed).toBe(1);
+    const t = setup({ lottieModule: async () => Promise.reject(new Error("no module")) });
+    await expect(t.open()).rejects.toThrow("no module");
+    expect(t.taken()).toBe(1);
+    expect(t.calls.freed).toBe(1);
+  });
+
+  // B2: a layer skipped on a later frame draws nothing: its picture is removed.
+  it("b2_a_lottie_refusal_after_a_drawn_frame_removes_the_picture", async () => {
+    let n = 0;
+    const rgba = new Uint8Array(4 * 4);
+    const s = setup({
+      lottie: async (job) => (++n === 1 ? { layer: job.layer, ok: true, frame: { width: 2, height: 2, display: { width: 2, height: 2 }, frame: 0, rgba } } : { layer: job.layer, ok: false, error: { code: "TEMPLATE_INVALID", message: "x", details: { reason: "tooLarge" } } }),
+    });
+    const p = await s.open();
+    await p.draw(req(1));
+    expect(s.calls.removed).not.toContain("g1@0");
+    const d = await p.draw(req(2));
+    expect(d.skipped.find((x) => x.item === "g1")?.code).toBe("TEMPLATE_INVALID");
+    expect(s.calls.removed).toContain("g1@0");
+    p.close();
+  });
+
+  it("b2_a_clip_with_no_frame_removes_its_picture_and_a_pending_decode_holds_the_last", async () => {
+    resetMeasuredIngest("planes");
+    const answers: unknown[] = [
+      { frame: frameOf(1), index: 0, tier: "1080", stale: false, outOfRange: false },
+      // Still decoding: the pool answers the reader's last good frame, stale; it is drawn.
+      { frame: frameOf(1), index: 0, tier: "1080", stale: true, outOfRange: false, reason: "superseded" },
+      { frame: null, index: null, tier: null, stale: true, outOfRange: false, reason: "proxyUnavailable" },
+    ];
+    const s = setup({ seek: async () => answers.shift() });
+    const p = await s.open();
+    const plan = { ...PLAN, layers: [clip("0", "0")] };
+    await p.draw(req(1, plan));
+    await p.draw(req(2, plan));
+    expect(s.calls.removed).not.toContain("c1@0");
+    expect(s.calls.pictures.filter((x) => x[0] === "frame")).toHaveLength(2);
+    const d = await p.draw(req(3, plan));
+    expect(d.skipped.map((x) => [x.item, x.code])).toEqual([["c1", "PROXY_UNAVAILABLE"]]);
+    expect(s.calls.removed).toContain("c1@0");
+    p.close();
+  });
+
+  it("b2_pictures_of_layers_no_longer_in_the_plan_are_removed", async () => {
+    resetMeasuredIngest("planes");
+    const s = setup({ seek: async () => ({ frame: frameOf(1), index: 0, tier: "1080", stale: false, outOfRange: false }) });
+    const p = await s.open();
+    await p.draw(req(1, { ...PLAN, layers: [clip("0", "0")] }));
+    await p.draw(req(2, { ...PLAN, layers: [clip("1/30", "1/30")] }));
+    expect(s.calls.removed).toEqual(["c1@0"]);
+    p.close();
+  });
+
+  // B3: one timeline nested twice, at two times: two pictures, two decoder readers.
+  it("b3_a_timeline_nested_twice_draws_each_instance_under_its_own_key_and_reader", async () => {
+    resetMeasuredIngest("planes");
+    const seeks: unknown[] = [];
+    const s = setup({ seek: async (asset, t, o) => (seeks.push([asset, t, o.reader]), { frame: frameOf(t.num), index: t.num, tier: "1080", stale: false, outOfRange: false }) });
+    const p = await s.open();
+    await p.draw(req(1, { ...PLAN, layers: [nested("n1", "1", clip("1", "1")), nested("n2", "3", clip("3", "3"))] }));
+    expect(seeks).toEqual([
+      ["v1", { num: 1, den: 1 }, "n1/c1"],
+      ["v1", { num: 3, den: 1 }, "n2/c1"],
+    ]);
+    const frames = s.calls.pictures.filter((x) => x[0] === "frame");
+    expect(frames.map((x) => x[1])).toEqual(["c1@1", "c1@3"]);
+    // Each instance's own planes, at the original's display size.
+    expect(frames.map((x) => (x[5] as Uint8Array)[0])).toEqual([1, 3]);
+    expect(frames.map((x) => [x[8], x[9]])).toEqual([[1920, 1080], [1920, 1080]]);
+    p.close();
+  });
+
+  // B4: a texture the compositor refuses is the layer's skip, and nothing is left drawn.
+  it("b4_a_refused_texture_is_the_layers_skip", async () => {
+    const rgba = new Uint8Array(4 * 4);
+    const s = setup({
+      lottie: async (job) => ({ layer: job.layer, ok: true, frame: { width: 2, height: 2, display: { width: 2, height: 2 }, frame: 0, rgba } }),
+      importTexture: () => {
+        throw { code: "INVALID_ARGUMENT", message: "the texture is 3×2", details: { field: "texture", value: "3x2" } };
+      },
+    });
+    const p = await s.open();
+    const d = await p.draw(req(1));
+    expect(d.skipped.filter((x) => x.item === "g1").map((x) => [x.code, x.details])).toEqual([["INVALID_ARGUMENT", { field: "texture", value: "3x2" }]]);
+    expect(s.calls.removed).toContain("g1@0");
+    p.close();
+  });
+
+  // Optional 1: the template's pinned fonts (once) and its image slots' bytes (each draw).
+  it("lottie_draw_sends_pinned_fonts_once_and_slot_images", async () => {
+    const inter = new TextEncoder().encode("inter font");
+    const sha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", inter)), (x) => x.toString(16).padStart(2, "0")).join("");
+    const other = new TextEncoder().encode("other font");
+    const otherSha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", other)), (x) => x.toString(16).padStart(2, "0")).join("");
+    const jobs: LottieJob[] = [];
+    const rgba = new Uint8Array(4 * 4);
+    const s = setup({ fonts: { [sha]: inter, [otherSha]: other }, lottie: async (job) => (jobs.push(job), { layer: job.layer, ok: true, frame: { width: 2, height: 2, display: { width: 2, height: 2 }, frame: 0, rgba } }) });
+    const p = await s.open();
+    const plan = { ...PLAN, layers: [{ ...base, item: "g1", kind: "graphic", track: "t4", graphic: { asset: "a3", time: "0", slots: { logo: { asset: "a7" }, title: "Hi" } } }] };
+    await p.draw(req(1, plan));
+    await p.draw(req(2, plan));
+    expect(s.fontsAsked).toEqual([{ projectId: "p1", sha256: sha, branch: "main" }]);
+    expect(jobs[0]!.draw.fonts).toEqual([[sha, inter]]);
+    expect(jobs[1]!.draw.fonts).toEqual([]);
+    expect(jobs.map((j) => j.draw.images)).toEqual([[["a7", new Uint8Array([200])]], [["a7", new Uint8Array([200])]]]);
+    p.close();
+  });
+
+  // Optional 5: the Lottie upload texture is reused while its size holds, and destroyed on close.
+  it("lottie_upload_texture_reused_while_its_size_holds", async () => {
+    const sizes = [2, 2, 3];
+    const s = setup({ lottie: async (job) => { const w = sizes.shift()!; return { layer: job.layer, ok: true, frame: { width: w, height: 2, display: { width: w, height: 2 }, frame: 0, rgba: new Uint8Array(w * 2 * 4) } }; } });
+    const p = await s.open();
+    await p.draw(req(1));
+    await p.draw(req(2));
+    expect(s.calls.created).toHaveLength(1);
+    expect(s.calls.written).toHaveLength(2);
+    await p.draw(req(3));
+    expect(s.calls.created).toHaveLength(2);
+    expect(s.calls.destroyed).toBe(1);
+    p.close();
+    expect(s.calls.destroyed).toBe(2);
+  });
+});
+
+describe("canvas surfaces", () => {
+  const fakeShow = (log: string[]) => async () => ({
+    attachCanvas: () => void log.push("attach"),
+    importBitmap: async () => void log.push("bitmap"),
+    renderToCanvas: async () => void log.push("render"),
+    free: () => void log.push("free"),
+  });
+  const canvas = (log: string[]) => ({ width: 8, height: 4, getContext: (k: string) => (log.push(`ctx ${k}`), k === "2d" ? { drawImage: () => void log.push("2d draw") } : null) }) as unknown as OffscreenCanvas;
+
+  // B1: once a compositor has taken the canvas (even one that failed to open), the fallback's
+  // frames are shown through a compositor of their own, never the 2D context it cannot have.
+  it("b1_the_fallback_draws_through_a_compositor_once_the_canvas_is_taken", async () => {
+    const log: string[] = [];
+    const cs = new CanvasSurfaces(() => canvas(log), fakeShow(log));
+    cs.taken();
+    const surface = cs.surface();
+    surface.show({});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(log).toEqual(["attach", "bitmap", "render"]);
+    // Optional 3: closing the surface frees its compositor.
+    surface.close?.();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(log.at(-1)).toBe("free");
+  });
+
+  it("a_canvas_never_taken_draws_in_2d", () => {
+    const log: string[] = [];
+    const cs = new CanvasSurfaces(() => canvas(log), fakeShow(log));
+    cs.surface().show({});
+    expect(log).toEqual(["ctx 2d", "2d draw"]);
+  });
+
+  // Optional 3: a compositor that failed is freed before another is opened.
+  it("a_failed_show_frees_its_compositor_before_reopening", async () => {
+    const log: string[] = [];
+    let first = true;
+    const open = async () => ({
+      attachCanvas: () => void log.push("attach"),
+      importBitmap: async () => {
+        if (first) {
+          first = false;
+          throw { code: "GPU_DEVICE_LOST" };
+        }
+        log.push("bitmap");
+      },
+      renderToCanvas: async () => void log.push("render"),
+      free: () => void log.push("free"),
+    });
+    const cs = new CanvasSurfaces(() => canvas(log), open);
+    cs.taken();
+    const surface = cs.surface();
+    surface.show({});
+    await new Promise((r) => setTimeout(r, 0));
+    surface.show({});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(log).toEqual(["attach", "free", "attach", "bitmap", "render"]);
   });
 });

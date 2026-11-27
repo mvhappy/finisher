@@ -50,7 +50,8 @@ export type Ingest = "external" | "planes";
 
 /** What the ingests need of `fin-wasm`'s `Compositor`. */
 export interface IngestCompositor {
-  importVideoFrame(asset: string, frame: VideoFrame, displayWidth: number, displayHeight: number): void;
+  /** Settles once the copy's validation scope answered: a copy refused or left invalid rejects with its cause. */
+  importVideoFrame(key: string, frame: VideoFrame, displayWidth: number, displayHeight: number): Promise<void>;
   setFrame(asset: string, format: string, width: number, height: number, data: Uint8Array, layoutJson: string, colourJson: string, displayWidth: number, displayHeight: number): void;
   renderReadback(planJson: string, width: number, height: number): Promise<{ readonly rgba: Uint8Array; readonly skipped: readonly unknown[] }>;
 }
@@ -84,7 +85,7 @@ export async function setPlanes(c: IngestCompositor, asset: string, frame: Video
 
 /** `frame` into `asset`'s picture by `ingest`. */
 export async function importFrame(c: IngestCompositor, asset: string, frame: VideoFrame, ingest: Ingest, display?: { width: number; height: number }): Promise<void> {
-  if (ingest === "external") c.importVideoFrame(asset, frame, display?.width ?? 0, display?.height ?? 0);
+  if (ingest === "external") await c.importVideoFrame(asset, frame, display?.width ?? 0, display?.height ?? 0);
   else await setPlanes(c, asset, frame, display);
 }
 
@@ -138,7 +139,7 @@ export async function measureIngest(c: IngestCompositor, frame: VideoFrame, asse
   await setPlanes(c, asset, frame);
   const planes = (await c.renderReadback(plan, width, height)).rgba;
   try {
-    c.importVideoFrame(asset, frame, 0, 0);
+    await c.importVideoFrame(asset, frame, 0, 0);
   } catch (e) {
     return { ingest: "planes", t1: null, refused: String((e as { message?: unknown })?.message ?? e), external: null, planes };
   }

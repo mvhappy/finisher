@@ -108,6 +108,29 @@ test.describe("ingest", () => {
     }
   });
 
+  // Task 9 review B2–B4 on the real compositor (see `ingest-rows.ts` `reviewRows`).
+  test("pictures_by_key_removed_and_checked", async ({ opened }, info) => {
+    const r = (await opened.page.evaluate(() => window.__harness.ingest.review())) as {
+      removed: { drawn: number[]; after: number[]; skipped: unknown[] };
+      nested: { left: number[]; right: number[]; skipped: number };
+      texture: { size: unknown; format: unknown; right: unknown; drawn: number[] };
+    };
+    info.annotations.push({ type: "review", description: JSON.stringify(r) });
+    // B2: a removed picture draws nothing (opaque black) and the layer is skipped.
+    expect(r.removed.drawn).toEqual([255, 0, 0, 255]);
+    expect(r.removed.after).toEqual([0, 0, 0, 255]);
+    expect(r.removed.skipped).toEqual([["c1", "LAYER_UNAVAILABLE", "notYet"]]);
+    // B3: one timeline nested twice at two times draws each instance's own picture.
+    expect(r.nested.left).toEqual([255, 0, 0, 255]);
+    expect(r.nested.right).toEqual([0, 255, 0, 255]);
+    expect(r.nested.skipped).toBe(0);
+    // B4: a texture that is not what the call says is refused; one that is draws.
+    expect(r.texture.size).toEqual({ code: "INVALID_ARGUMENT", details: { field: "texture", value: "3x2" } });
+    expect(r.texture.format).toMatchObject({ code: "UNSUPPORTED_PIXEL_FORMAT", details: { format: "bgra8unorm" } });
+    expect(r.texture.right).toBeNull();
+    expect(r.texture.drawn).toEqual([0, 0, 255, 255]);
+  });
+
   test("external_copy_t1", async ({ opened, shell }, info) => {
     const r = await report(opened.page, shell);
     test.skip(!r.supported, `this shell does not decode ${r.codec} (VideoDecoder.isConfigSupported)`);

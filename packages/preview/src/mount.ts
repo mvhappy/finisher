@@ -49,13 +49,14 @@ function audioAssets(project: Project): AudioTarget["assets"] {
 }
 
 /** What the compositor provider reads of the project at mount: each asset's kind, a video's display size, the font pins. */
-function pictureContext(project: Project | undefined): { assets: Record<string, { kind: string; display?: { width: number; height: number } }>; fontPins: string } {
-  const assets: Record<string, { kind: string; display?: { width: number; height: number } }> = {};
+function pictureContext(project: Project | undefined): { assets: Record<string, { kind: string; display?: { width: number; height: number }; fontFamilies?: string[] }>; fontPins: string } {
+  const assets: Record<string, { kind: string; display?: { width: number; height: number }; fontFamilies?: string[] }> = {};
   for (const [id, a] of Object.entries(project?.assets ?? {}) as Array<[string, Asset]>) {
     const v = a.video;
     const turned = v?.rotation === 90 || v?.rotation === 270;
     const display = v === undefined ? undefined : (v.display ?? (turned ? { width: v.height, height: v.width } : { width: v.width, height: v.height }));
-    assets[id] = display === undefined ? { kind: a.kind } : { kind: a.kind, display: { width: display.width, height: display.height } };
+    const families = a.lottie?.fonts;
+    assets[id] = { kind: a.kind, ...(display === undefined ? {} : { display: { width: display.width, height: display.height } }), ...(families === undefined ? {} : { fontFamilies: [...families] }) };
   }
   return { assets, fontPins: JSON.stringify((project as { fonts?: unknown } | undefined)?.fonts ?? {}) };
 }

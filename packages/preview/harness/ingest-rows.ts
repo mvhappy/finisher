@@ -26,10 +26,12 @@ interface DemuxLike {
   free(): void;
 }
 interface CompositorLike extends IngestCompositor {
+  removePicture(key: string): void;
+  renderReadback(planJson: string, width: number, height: number): Promise<{ readonly rgba: Uint8Array; readonly skipped: ReadonlyArray<{ item: string; code: string; details: Record<string, unknown> }> }>;
   setPicture(asset: string, width: number, height: number, colour: string, rgba: Uint8Array): void;
   importTexture(asset: string, texture: unknown, width: number, height: number, displayWidth: number, displayHeight: number, colour: string, premultiplied: boolean): void;
   device(): GPUDevice;
-  importBitmap(asset: string, bitmap: ImageBitmap, colour: string, displayWidth: number, displayHeight: number): void;
+  importBitmap(asset: string, bitmap: ImageBitmap, colour: string, displayWidth: number, displayHeight: number): Promise<void>;
   adapterJson(): string;
   free(): void;
 }
@@ -165,14 +167,14 @@ async function rows(o: { file: string; plans: IngestPlan[] }): Promise<IngestRep
         let bitmapVsPlanes: T1 | string = refused ?? "not tried";
         if (m.lost !== true) {
           try {
-            c.importVideoFrame("clip", f, 0, 0);
+            await c.importVideoFrame("clip", f, 0, 0);
             external = (await c.renderReadback(json, p.width, p.height)).rgba;
           } catch (e) {
             refused = String((e as { message?: unknown })?.message ?? e);
           }
           try {
             const bmp = await createImageBitmap(f);
-            c.importBitmap("clip", bmp, "srgb", 0, 0);
+            await c.importBitmap("clip", bmp, "srgb", 0, 0);
             bitmapVsPlanes = t1((await c.renderReadback(json, p.width, p.height)).rgba, mine);
             bmp.close();
           } catch (e) {
@@ -260,6 +262,74 @@ async function lottieUploadRows(): Promise<Array<{ plan: string; t1: T1 }>> {
   }
 }
 
+/** A layer of the review rows (`kind`, at `local`, placed by `position` and `scale`). */
+const reviewLayer = (item: string, kind: string, local: string, asset: string, position: [number, number], scale: number) => ({ item, kind, track: "V1", local, source: { asset, time: local }, transform: { position, scale: [scale, scale], rotation: 0, anchor: [0.5, 0.5] }, crop: { left: 0, right: 0, top: 0, bottom: 0 }, opacity: 1, blend: "normal" });
+const solid = (w: number, h: number, rgba: readonly number[]): Uint8Array => {
+  const out = new Uint8Array(w * h * 4);
+  for (let i = 0; i < out.length; i += 4) out.set(rgba, i);
+  return out;
+};
+const pixel = (rgba: Uint8Array, w: number, x: number, y: number): number[] => Array.from(rgba.subarray(4 * (y * w + x), 4 * (y * w + x) + 4));
+
+/**
+ * The review rows (Task 9 review B2–B4) on the real compositor:
+ * - `removed`: a picture set under a layer's key draws; once removed (the layer's skip) the layer
+ *   draws nothing and is the compositor's `LAYER_UNAVAILABLE {reason: notYet}`;
+ * - `nested`: one timeline nested twice at two times, its clip child `c1` in both: each instance
+ *   draws its own picture (`c1@1` red on the left, `c1@3` green on the right);
+ * - `texture`: a page texture of another size or format than `importTexture` is told is refused,
+ *   and one that is what it says draws.
+ */
+async function reviewRows(): Promise<{ removed: unknown; nested: unknown; texture: unknown }> {
+  const g = await wasm();
+  const c = await g.Compositor.open(navigator.gpu.getPreferredCanvasFormat());
+  const [W, H] = [64, 32];
+  const frame = (layers: unknown[]) => JSON.stringify({ timeline: "review", t: "0", resolution: { width: W, height: H }, layers });
+  try {
+    c.setPicture("c1@0", 4, 4, "srgb", solid(4, 4, [255, 0, 0, 255]));
+    const one = frame([reviewLayer("c1", "clip", "0", "v1", [0, 0], 1)]);
+    const drawn = await c.renderReadback(one, W, H);
+    c.removePicture("c1@0");
+    const after = await c.renderReadback(one, W, H);
+    const removed = { drawn: pixel(drawn.rgba, W, 32, 16), after: pixel(after.rgba, W, 32, 16), skipped: after.skipped.map((s) => [s.item, s.code, s.details.reason]) };
+
+    c.setPicture("c1@1", 4, 4, "srgb", solid(4, 4, [255, 0, 0, 255]));
+    c.setPicture("c1@3", 4, 4, "srgb", solid(4, 4, [0, 255, 0, 255]));
+    const inner = (item: string, local: string, x: number) => ({ ...reviewLayer(item, "nested", local, "", [x, 0], 0.5), source: undefined, nested: { timeline: "inner", time: local, resolution: { width: W, height: H } }, children: [reviewLayer("c1", "clip", local, "v1", [0, 0], 1)] });
+    const twice = await c.renderReadback(frame([inner("n1", "1", -16), inner("n2", "3", 16)]), W, H);
+    const nested = { left: pixel(twice.rgba, W, 16, 16), right: pixel(twice.rgba, W, 48, 16), skipped: twice.skipped.length };
+
+    const device = c.device();
+    const tex = (w: number, h: number, format: GPUTextureFormat) => device.createTexture({ size: { width: w, height: h }, format, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
+    const refusal = (f: () => void): unknown => {
+      try {
+        f();
+        return null;
+      } catch (e) {
+        return { code: (e as { code?: string }).code, details: (e as { details?: unknown }).details };
+      }
+    };
+    const wrongSize = tex(3, 2, "rgba8unorm");
+    const wrongFormat = tex(4, 2, "bgra8unorm");
+    const right = tex(4, 2, "rgba8unorm");
+    device.queue.writeTexture({ texture: right }, solid(4, 2, [0, 0, 255, 255]), { bytesPerRow: 16, rowsPerImage: 2 }, { width: 4, height: 2 });
+    const texture = {
+      size: refusal(() => c.importTexture("t1", wrongSize, 4, 2, 0, 0, "srgb", true)),
+      format: refusal(() => c.importTexture("t1", wrongFormat, 4, 2, 0, 0, "srgb", true)),
+      right: refusal(() => c.importTexture("t1@0", right, 4, 2, 0, 0, "srgb", true)),
+      drawn: pixel((await c.renderReadback(frame([reviewLayer("t1", "graphic", "0", "lottie", [0, 0], 1)]), W, H)).rgba, W, 32, 16),
+    };
+    for (const t of [wrongSize, wrongFormat, right]) t.destroy();
+    return { removed, nested, texture };
+  } finally {
+    try {
+      c.free();
+    } catch {
+      // A render that failed left it borrowed.
+    }
+  }
+}
+
 /** The plan `measureIngest` draws (exported for the spec's record). */
 /** A refusal (`{code, message, details}`) as an `Error` the runner prints. */
 const readable =
@@ -272,5 +342,5 @@ const readable =
     }
   };
 
-export const ingestRows = { rows: readable(rows), lottieUpload: readable(lottieUploadRows), fullFramePlan };
+export const ingestRows = { rows: readable(rows), lottieUpload: readable(lottieUploadRows), review: readable(reviewRows), fullFramePlan };
 export type IngestRows = typeof ingestRows;

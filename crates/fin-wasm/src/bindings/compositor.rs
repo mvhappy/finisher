@@ -90,7 +90,7 @@ impl Compositor {
         checks::picture_size(width, height, rgba.len()).map_err(|e| throw(&e))?;
         let mut held = self.0.borrow_mut();
         let inner = held.as_mut().ok_or_else(busy)?;
-        inner.pictures.0.insert(
+        inner.pictures.insert(
             asset,
             Held::Raster {
                 size: Size::new(width, height),
@@ -128,7 +128,7 @@ impl Compositor {
         let colour = checks::colour_tags(colour_json).map_err(|e| throw(&e))?;
         let mut held = self.0.borrow_mut();
         let inner = held.as_mut().ok_or_else(busy)?;
-        inner.pictures.0.insert(
+        inner.pictures.insert(
             asset,
             Held::Frame {
                 format,
@@ -142,47 +142,48 @@ impl Compositor {
         Ok(())
     }
 
-    /// Copies `frame` into `asset`'s picture with `copyExternalImageToTexture` (the `external`
+    /// Copies `frame` into `key`'s picture with `copyExternalImageToTexture` (the `external`
     /// ingest, Decision 4: the browser converts YUV to sRGB-encoded RGB; opaque), at its display
-    /// size, shown at `display_width × display_height` (`0 × 0`: its own). The caller closes the
-    /// frame once this returns: the copy is queued by then.
+    /// size, shown at `display_width × display_height` (`0 × 0`: its own). A promise that settles
+    /// once the copy's validation scope has answered: a copy the browser threw on or left invalid
+    /// rejects with `INTERNAL {where: copyExternalImageToTexture, error}` and sets nothing. The
+    /// caller closes the frame once it has settled.
     #[wasm_bindgen(js_name = importVideoFrame)]
     pub fn import_video_frame(
         &self,
-        asset: String,
+        key: String,
         frame: web_sys::VideoFrame,
         display_width: u32,
         display_height: u32,
-    ) -> Result<(), JsValue> {
-        let size = checks::picture_dims("size", frame.display_width(), frame.display_height())
-            .map_err(|e| throw(&e))?;
+    ) -> Promise {
+        let size = checks::picture_dims("size", frame.display_width(), frame.display_height());
         self.import_external(
-            asset,
+            key,
             frame.into(),
             size,
-            RgbaColour::Rec709Encoded,
+            Ok(RgbaColour::Rec709Encoded),
             display_width,
             display_height,
         )
     }
 
-    /// Copies `bitmap` into `asset`'s picture with `copyExternalImageToTexture`, premultiplied
+    /// Copies `bitmap` into `key`'s picture with `copyExternalImageToTexture`, premultiplied
     /// (`premultipliedAlpha: true`) in `colour` (`srgb` or `displayP3`: the destination colour
-    /// space), shown at `display_width × display_height` (`0 × 0`: its own).
+    /// space), shown at `display_width × display_height` (`0 × 0`: its own); settles as
+    /// [`Self::import_video_frame`] does.
     #[wasm_bindgen(js_name = importBitmap)]
     pub fn import_bitmap(
         &self,
-        asset: String,
+        key: String,
         bitmap: web_sys::ImageBitmap,
         colour: &str,
         display_width: u32,
         display_height: u32,
-    ) -> Result<(), JsValue> {
-        let colour = checks::picture_colour(colour).map_err(|e| throw(&e))?;
-        let size =
-            checks::picture_dims("size", bitmap.width(), bitmap.height()).map_err(|e| throw(&e))?;
+    ) -> Promise {
+        let colour = checks::picture_colour(colour);
+        let size = checks::picture_dims("size", bitmap.width(), bitmap.height());
         self.import_external(
-            asset,
+            key,
             bitmap.into(),
             size,
             colour,
@@ -193,49 +194,73 @@ impl Compositor {
 
     fn import_external(
         &self,
-        asset: String,
+        key: String,
         source: JsValue,
-        size: Size,
-        colour: RgbaColour,
+        size: Result<Size, fin_core::CoreError>,
+        colour: Result<RgbaColour, fin_core::CoreError>,
         display_width: u32,
         display_height: u32,
-    ) -> Result<(), JsValue> {
-        let display =
-            checks::display_or(size, display_width, display_height).map_err(|e| throw(&e))?;
-        let mut held = self.0.borrow_mut();
-        let inner = held.as_mut().ok_or_else(busy)?;
-        let texture = inner
-            .pictures
-            .external_target(inner.gpu.device(), &asset, size);
-        let space = match colour {
-            RgbaColour::Rec709Encoded => "srgb",
-            RgbaColour::DisplayP3Encoded => "display-p3",
-        };
-        copy_external(&inner.gpu, &source, &texture, size, space)?;
-        inner.pictures.0.insert(
-            asset,
-            Held::Texture {
-                texture,
-                size,
-                display,
-                colour,
-                premultiplied: true,
-                owned: true,
-            },
-        );
-        Ok(())
+    ) -> Promise {
+        let inner = Rc::clone(&self.0);
+        future_to_promise(async move {
+            let size = size.map_err(|e| throw(&e))?;
+            let colour = colour.map_err(|e| throw(&e))?;
+            let display =
+                checks::display_or(size, display_width, display_height).map_err(|e| throw(&e))?;
+            // Taken out while the scope is awaited, as a render is: no other call pushes a scope
+            // between this one's push and pop.
+            let mut taken = inner.borrow_mut().take().ok_or_else(busy)?;
+            let texture = taken.pictures.external_target(taken.gpu.device(), size);
+            let space = match colour {
+                RgbaColour::Rec709Encoded => "srgb",
+                RgbaColour::DisplayP3Encoded => "display-p3",
+            };
+            let scope = taken
+                .gpu
+                .device()
+                .push_error_scope(wgpu::ErrorFilter::Validation);
+            let thrown = copy_external(&taken.gpu, &source, &texture, size, space);
+            let caught = scope.pop().await;
+            let failed = match (thrown, caught) {
+                (Err(why), _) => Some(why),
+                (Ok(()), Some(e)) => Some(e.to_string()),
+                (Ok(()), None) => None,
+            };
+            if let Some(why) = failed {
+                texture.destroy();
+                taken.pictures.remove(&key);
+                *inner.borrow_mut() = Some(taken);
+                return Err(throw(&checks::external_copy_failed(&why)));
+            }
+            taken.pictures.insert(
+                key,
+                Held::Texture {
+                    texture,
+                    size,
+                    display,
+                    colour,
+                    premultiplied: true,
+                    owned: true,
+                },
+            );
+            *inner.borrow_mut() = Some(taken);
+            Ok(JsValue::UNDEFINED)
+        })
     }
 
-    /// Sets `asset`'s picture to `texture`, a `GPUTexture` the page made on [`Self::device`]
-    /// (`rgba8unorm`, `COPY_DST | TEXTURE_BINDING`, `width × height`) and wrote: a Lottie frame
-    /// (`lottie/upload.ts`), straight (`premultiplied: false`, premultiplied in the shader) and
-    /// `srgb`. Shown at `display_width × display_height` (`0 × 0`: its own). The page keeps the
-    /// texture alive while it is set; it is never destroyed here.
+    /// Sets `key`'s picture to `texture`, a `GPUTexture` the page made on [`Self::device`] and
+    /// wrote: a Lottie frame (`lottie/upload.ts`), straight (`premultiplied: false`,
+    /// premultiplied in the shader) and `srgb`. The texture itself must be `width × height`,
+    /// `rgba8unorm` and sampled (`TEXTURE_BINDING`): read off the `GPUTexture`, since wgpu takes
+    /// a wrapped texture's metadata from the descriptor it is given (`INVALID_ARGUMENT {field:
+    /// texture, value}`, `UNSUPPORTED_PIXEL_FORMAT`; nothing is set). Shown at `display_width ×
+    /// display_height` (`0 × 0`: its own). The page keeps the texture alive while it is set; it
+    /// is never destroyed here.
     #[wasm_bindgen(js_name = importTexture)]
     #[allow(clippy::too_many_arguments)]
     pub fn import_texture(
         &self,
-        asset: String,
+        key: String,
         texture: JsValue,
         width: u32,
         height: u32,
@@ -248,6 +273,23 @@ impl Compositor {
         let size = checks::picture_dims("size", width, height).map_err(|e| throw(&e))?;
         let display =
             checks::display_or(size, display_width, display_height).map_err(|e| throw(&e))?;
+        let number = |k: &str| {
+            Reflect::get(&texture, &JsValue::from_str(k))
+                .ok()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (got_w, got_h, usage) = (
+            number("width") as u32,
+            number("height") as u32,
+            number("usage") as u32,
+        );
+        let format = Reflect::get(&texture, &JsValue::from_str("format"))
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default();
+        checks::page_texture(size, got_w, got_h, &format, usage).map_err(|e| throw(&e))?;
         let mut held = self.0.borrow_mut();
         let inner = held.as_mut().ok_or_else(busy)?;
         let texture = inner.gpu.device().create_texture_from_webgpu_handle(
@@ -263,13 +305,13 @@ impl Compositor {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::from_bits_truncate(usage),
                 view_formats: &[],
             },
             None,
         );
-        inner.pictures.0.insert(
-            asset,
+        inner.pictures.insert(
+            key,
             Held::Texture {
                 texture,
                 size,
@@ -279,6 +321,15 @@ impl Compositor {
                 owned: false,
             },
         );
+        Ok(())
+    }
+
+    /// Forgets `key`'s picture: the layer it was set for draws nothing (its skip, review B2).
+    #[wasm_bindgen(js_name = removePicture)]
+    pub fn remove_picture(&self, key: &str) -> Result<(), JsValue> {
+        let mut held = self.0.borrow_mut();
+        let inner = held.as_mut().ok_or_else(busy)?;
+        inner.pictures.remove(key);
         Ok(())
     }
 
@@ -306,12 +357,12 @@ impl Compositor {
         Ok(())
     }
 
-    /// Forgets every picture set.
+    /// Forgets every picture set (and destroys the textures made for external copies).
     #[wasm_bindgen(js_name = clearPictures)]
     pub fn clear_pictures(&self) -> Result<(), JsValue> {
         let mut held = self.0.borrow_mut();
         let inner = held.as_mut().ok_or_else(busy)?;
-        inner.pictures.0.clear();
+        inner.pictures.clear();
         Ok(())
     }
 
@@ -371,25 +422,29 @@ impl Compositor {
 
 /// `queue.copyExternalImageToTexture(source → texture, size)`, premultiplied, in `space`, called
 /// on the browser's queue directly: wgpu's WebGPU backend unwraps the call's exception (a closed
-/// frame, a source the browser refuses), which would abort the module; here it is an `INTERNAL`
-/// refusal.
+/// frame, a source the browser refuses), which would abort the module; here it is the cause, as
+/// text, for [`checks::external_copy_failed`].
 fn copy_external(
     gpu: &Gpu,
     source: &JsValue,
     texture: &wgpu::Texture,
     size: Size,
     space: &str,
-) -> Result<(), JsValue> {
-    let fail = |why: String| {
-        throw(
-            &fin_core::CoreError::new("INTERNAL", format!("copyExternalImageToTexture: {why}"))
-                .with_details(json!({ "where": "copyExternalImageToTexture" })),
-        )
-    };
+) -> Result<(), String> {
     let (Some(queue), Some(dest)) = (gpu.queue().as_webgpu(), texture.as_webgpu()) else {
-        return Err(fail("not WebGPU's queue".into()));
+        return Err("not WebGPU's queue".into());
     };
-    let set = |o: &js_sys::Object, k: &str, v: &JsValue| Reflect::set(o, &JsValue::from_str(k), v);
+    let why = |e: JsValue| {
+        Reflect::get(&e, &JsValue::from_str("message"))
+            .ok()
+            .and_then(|m| m.as_string())
+            .unwrap_or_else(|| format!("{e:?}"))
+    };
+    let set = |o: &js_sys::Object, k: &str, v: &JsValue| {
+        Reflect::set(o, &JsValue::from_str(k), v)
+            .map(|_| ())
+            .map_err(why)
+    };
     let src = js_sys::Object::new();
     set(&src, "source", source)?;
     let dst = js_sys::Object::new();
@@ -400,16 +455,11 @@ fn copy_external(
     set(&extent, "width", &JsValue::from(size.width))?;
     set(&extent, "height", &JsValue::from(size.height))?;
     let call: js_sys::Function =
-        Reflect::get(queue, &JsValue::from_str("copyExternalImageToTexture"))?
+        Reflect::get(queue, &JsValue::from_str("copyExternalImageToTexture"))
+            .map_err(why)?
             .dyn_into()
-            .map_err(|_| fail("the queue has no copyExternalImageToTexture".into()))?;
-    call.call3(queue, &src, &dst, &extent).map_err(|e| {
-        let why = Reflect::get(&e, &JsValue::from_str("message"))
-            .ok()
-            .and_then(|m| m.as_string())
-            .unwrap_or_else(|| format!("{e:?}"));
-        fail(why)
-    })?;
+            .map_err(|_| "the queue has no copyExternalImageToTexture".to_string())?;
+    call.call3(queue, &src, &dst, &extent).map_err(why)?;
     Ok(())
 }
 

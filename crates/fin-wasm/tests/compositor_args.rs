@@ -8,11 +8,13 @@
 
 use fin_compositor::RgbaColour;
 use fin_core::CoreError;
+use fin_core::eval::Layer;
 use fin_core::events::names::DETAIL_KEYS;
 use fin_media::{ColourTags, PixelFormat, Size};
 use fin_wasm::core::compositor::{
-    CanvasFormat, Plane, busy, canvas_format, colour_tags, display_or, missing_picture, no_canvas,
-    picture_colour, picture_dims, picture_size, pixel_format, plan, planes,
+    CanvasFormat, Plane, busy, canvas_format, colour_tags, display_or, external_copy_failed,
+    missing_picture, no_canvas, page_texture, picture_colour, picture_dims, picture_key,
+    picture_size, pixel_format, plan, planes,
 };
 use serde_json::{Value, json};
 
@@ -165,5 +167,64 @@ fn texture_and_planes_imports() {
     let e = no_canvas();
     assert_eq!(e.code, "INVALID_ARGUMENT");
     assert_eq!(e.details, json!({ "field": "canvas" }));
+    refusal(&e);
+}
+
+fn layer(item: &str, kind: &str, local: &str) -> Layer {
+    serde_json::from_value(json!({
+        "item": item, "kind": kind, "track": "V1", "local": local,
+        "source": { "asset": "a1", "time": "0" },
+        "transform": { "position": [0, 0], "scale": [1, 1], "rotation": 0, "anchor": [0.5, 0.5] },
+        "crop": { "left": 0, "right": 0, "top": 0, "bottom": 0 },
+        "opacity": 1, "blend": "normal",
+    }))
+    .unwrap()
+}
+
+/// Review B3: a picture's key. Children of a nested timeline keep their own item ids, so one
+/// timeline nested twice gives two layers of one item: at two local times they are two pictures
+/// (`item@local`, the plan's canonical rational, as `src/compositor-provider.ts` `pictureKey`
+/// writes it), at one time they are the same picture. An image's raster is the same at every
+/// time: its key is the item.
+#[test]
+fn picture_keys_tell_two_instances_of_one_item_apart() {
+    assert_eq!(picture_key(&layer("c1", "clip", "3/2")), "c1@3/2");
+    assert_eq!(picture_key(&layer("c1", "clip", "6/4")), "c1@3/2");
+    assert_ne!(
+        picture_key(&layer("c1", "clip", "0")),
+        picture_key(&layer("c1", "clip", "1"))
+    );
+    assert_eq!(picture_key(&layer("g1", "graphic", "2")), "g1@2");
+    assert_eq!(picture_key(&layer("img1", "image", "7/3")), "img1");
+}
+
+/// Review B4: a texture the page hands over is checked against the GPUTexture itself (wgpu
+/// takes its metadata from the descriptor the binding passes, so a mismatch would be sampled out
+/// of bounds or fail the whole frame): its size, `rgba8unorm` and `TEXTURE_BINDING` (0x04).
+#[test]
+fn a_page_texture_must_be_what_it_says() {
+    assert!(page_texture(Size::new(3, 2), 3, 2, "rgba8unorm", 0x06).is_ok());
+    let e = page_texture(Size::new(3, 2), 4, 2, "rgba8unorm", 0x06).unwrap_err();
+    assert_eq!(e.code, "INVALID_ARGUMENT");
+    assert_eq!(e.details, json!({ "field": "texture", "value": "4x2" }));
+    refusal(&e);
+    let e = page_texture(Size::new(3, 2), 3, 2, "rgba8unorm", 0x02).unwrap_err();
+    assert_eq!(e.details, json!({ "field": "texture", "value": "usage 2" }));
+    refusal(&e);
+    let e = page_texture(Size::new(3, 2), 3, 2, "bgra8unorm", 0x06).unwrap_err();
+    assert_eq!(e.code, "UNSUPPORTED_PIXEL_FORMAT");
+    assert_eq!(e.details["format"], "bgra8unorm");
+    refusal(&e);
+}
+
+/// Optional 2: a copy the device refused keeps its cause.
+#[test]
+fn an_external_copy_refused_keeps_its_cause() {
+    let e = external_copy_failed("[Invalid Texture] is invalid");
+    assert_eq!(e.code, "INTERNAL");
+    assert_eq!(
+        e.details,
+        json!({ "where": "copyExternalImageToTexture", "error": "[Invalid Texture] is invalid" })
+    );
     refusal(&e);
 }

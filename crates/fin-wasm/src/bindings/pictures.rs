@@ -1,9 +1,16 @@
-//! The compositor binding's pictures by asset id (Tasks 8, 9): premultiplied RGBA8 rasters
+//! The compositor binding's pictures by key (Tasks 8, 9): premultiplied RGBA8 rasters
 //! (`setPicture`), pictures already on the GPU (`importVideoFrame`, `importBitmap`: copied by
 //! `copyExternalImageToTexture`; `importTexture`: a texture the page wrote, a Lottie frame) and
 //! decoded frames as planes (`setFrame`: `VideoFrame.copyTo`'s I420 or NV12, ingested by the YUV
-//! path native uses). A layer's picture is the one set under its item id, else its asset's; a
-//! layer with neither is skipped as `LAYER_UNAVAILABLE {reason: notYet, asset}`.
+//! path native uses).
+//!
+//! A layer's picture is the one set under its key ([`checks::picture_key`]: `item@local`, an
+//! image's item), else under its asset (Task 8's `setPicture` by asset); a layer with neither is
+//! skipped as `LAYER_UNAVAILABLE {reason: notYet, asset}`. `removePicture` forgets one key, so a
+//! layer the provider skips draws nothing (review B2). A texture made here for an external copy
+//! (`owned`) is kept for the next copy of its size when it is replaced or removed (a few spares),
+//! and destroyed otherwise (wgpu's WebGPU texture does not destroy its `GPUTexture` on drop); a
+//! page's texture is the page's.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +24,10 @@ use fin_media::{ColourTags, PixelFormat, Rotation, Size};
 
 use crate::core::compositor::{self as checks, Plane};
 
-/// One asset's picture.
+/// Spare external-copy textures kept for reuse.
+const SPARES: usize = 4;
+
+/// One key's picture.
 pub(super) enum Held {
     Raster {
         size: Size,
@@ -30,7 +40,7 @@ pub(super) enum Held {
         display: Size,
         colour: RgbaColour,
         premultiplied: bool,
-        /// Made here for external copies (reused by the next copy of its size), not the page's.
+        /// Made here for external copies (reused or destroyed here), not the page's.
         owned: bool,
     },
     Frame {
@@ -43,9 +53,12 @@ pub(super) enum Held {
     },
 }
 
-/// The pictures set, by asset id.
+/// The pictures set, by key, and the spare external-copy textures.
 #[derive(Default)]
-pub(super) struct Pictures(pub(super) BTreeMap<String, Held>);
+pub(super) struct Pictures {
+    held: BTreeMap<String, Held>,
+    spare: Vec<wgpu::Texture>,
+}
 
 /// `COPY_DST | RENDER_ATTACHMENT | TEXTURE_BINDING`: what `copyExternalImageToTexture`'s
 /// destination needs, and the ingest samples it.
@@ -54,22 +67,62 @@ const EXTERNAL_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::COPY_DST
     .union(wgpu::TextureUsages::TEXTURE_BINDING);
 
 impl Pictures {
-    /// An `rgba8unorm` texture of `size` for `asset`'s next external copy: the one its last copy
-    /// made when it is of that size, else a new one.
-    pub(super) fn external_target(
-        &mut self,
-        device: &wgpu::Device,
-        asset: &str,
-        size: Size,
-    ) -> wgpu::Texture {
-        if let Some(Held::Texture {
+    /// Sets `key`'s picture; the one it replaces is let go ([`Self::release`]).
+    pub(super) fn insert(&mut self, key: String, held: Held) {
+        if let Some(old) = self.held.insert(key, held) {
+            self.release(old);
+        }
+    }
+
+    /// Forgets `key`'s picture (a layer the provider skips draws nothing).
+    pub(super) fn remove(&mut self, key: &str) {
+        if let Some(old) = self.held.remove(key) {
+            self.release(old);
+        }
+    }
+
+    /// Forgets every picture and destroys every texture made here.
+    pub(super) fn clear(&mut self) {
+        for (_, old) in std::mem::take(&mut self.held) {
+            if let Held::Texture {
+                texture,
+                owned: true,
+                ..
+            } = old
+            {
+                texture.destroy();
+            }
+        }
+        for t in self.spare.drain(..) {
+            t.destroy();
+        }
+    }
+
+    /// An owned texture let go is kept as a spare (up to [`SPARES`]) or destroyed.
+    fn release(&mut self, old: Held) {
+        if let Held::Texture {
             texture,
             owned: true,
             ..
-        }) = self.0.get(asset)
-            && (texture.width(), texture.height()) == (size.width, size.height)
+        } = old
         {
-            return texture.clone();
+            if self.spare.len() < SPARES {
+                self.spare.push(texture);
+            } else {
+                texture.destroy();
+            }
+        }
+    }
+
+    /// An `rgba8unorm` texture of `size` for an external copy: a spare of that size, else a new
+    /// one.
+    pub(super) fn external_target(&mut self, device: &wgpu::Device, size: Size) -> wgpu::Texture {
+        if let Some(i) = self
+            .spare
+            .iter()
+            .position(|t| (t.width(), t.height()) == (size.width, size.height))
+        {
+            return self.spare.swap_remove(i);
         }
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some("external picture"),
@@ -91,9 +144,8 @@ impl Pictures {
 impl PictureProvider for Pictures {
     fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
         let asset = l.source.as_ref().map(|s| s.asset.as_str()).unwrap_or("");
-        // A layer's own picture (set under its item id: two clips of one asset at two times)
-        // before its asset's.
-        let Some(held) = self.0.get(l.item.as_str()).or_else(|| self.0.get(asset)) else {
+        let key = checks::picture_key(l);
+        let Some(held) = self.held.get(&key).or_else(|| self.held.get(asset)) else {
             return Err(checks::missing_picture(asset));
         };
         Ok(match held {
