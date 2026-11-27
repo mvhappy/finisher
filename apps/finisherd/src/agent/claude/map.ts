@@ -156,7 +156,11 @@ export function resultError(r: ResultMsg, interrupting: boolean): FinError {
   if (r.subtype === "error_max_budget_usd" || r.terminal_reason === "budget_exhausted") return finError("BUDGET_EXCEEDED", "the session's money budget is used up", { ...details, kind: "money" });
   // An interrupted turn ends as `interrupted` (`LineMapper`), never here; an error the CLI
   // reported while an interrupt was in flight is still named as the interrupt's.
-  if (interrupting) return finError("SESSION_INTERRUPTED", "the Claude Code turn was interrupted", details);
+  if (interrupting) {
+    // `status` is the session's in `SESSION_INTERRUPTED`: the API's error status is `httpStatus` there.
+    const { status: httpStatus, ...facts } = details;
+    return finError("SESSION_INTERRUPTED", "the Claude Code turn was interrupted", { ...facts, ...(httpStatus === undefined ? {} : { httpStatus }) });
+  }
   return finError("PROVIDER_UNAVAILABLE", `Claude Code failed the turn: ${text200(r.result ?? r.errors?.[0])}`, { ...details, reason: "turnError" });
 }
 

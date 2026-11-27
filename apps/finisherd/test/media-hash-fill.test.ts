@@ -505,7 +505,7 @@ describe("asset.hash through the chain (B2, N1)", () => {
     const { path, id } = await addLarge("big.bin", MiB);
     const mine = (JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b-mine", author: `agent:${AGENT}`, name: "mine", from: "main" }))) as { branchInfo: { id: string } }).branchInfo.id;
     const ids: Record<string, string> = { main: "main", mine, [mine]: mine };
-    const resolveBranch = (_p: string, ref: string) => (ids[ref] === undefined ? Effect.fail(finError("BRANCH_NOT_FOUND", ref, {})) : Effect.succeed(ids[ref]!));
+    const resolveBranch = (_p: string, ref: string) => (ids[ref] === undefined ? Effect.fail(finError("BRANCH_NOT_FOUND", ref, { branch: ref })) : Effect.succeed(ids[ref]!));
     const projects: ChainProjects = {
       isOpen: () => true,
       dirOf: () => "/p",

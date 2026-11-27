@@ -12,6 +12,7 @@
 // caching and, for a local family of vision models only, image input when nothing better is
 // known. The weights class is the provenance §12.7 filters on.
 import { readFileSync } from "node:fs";
+import type { ErrorDetails } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import type { OpenRouterPrices } from "./prices.ts";
 
@@ -97,7 +98,7 @@ export const OPENROUTER_HOST = "openrouter.ai";
 const CACHING = new Set(["explicit", "automatic", "none"]);
 const isCount = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
-function invalid(message: string, details: Record<string, unknown> = {}) {
+function invalid(message: string, details: ErrorDetails["CATALOGUE_INVALID"] = {}) {
   return finError("CATALOGUE_INVALID", message, details, "fix the model catalogue or agents.models");
 }
 

@@ -1,5 +1,6 @@
 //! The store feature's error codes (#323): seeded from the old exit tables, with the comments
-//! they stood under there; details `Open` until typed (errors plan Task 4).
+//! they stood under there. Details typed in errors plan Task 4a: the kernel's in fin-core
+//! (`fin_core::details::store`), the rest in `store/`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -7,60 +8,68 @@ use serde::{Deserialize, Serialize};
 use crate::Class::*;
 use crate::{Details, Entry};
 
+use fin_core::details::store as kernel;
+
+#[path = "store/files.rs"]
+mod files;
+#[path = "store/writes.rs"]
+mod writes;
+
 const F: &str = "store";
 
 pub const CODES: &[Entry] = &[
-    Entry::open(F, "SCHEMA_VERSION", Validation),
-    Entry::open(F, "PROJECT_NOT_FOUND", Validation),
-    Entry::open(F, "PROJECT_EXISTS", Validation),
-    Entry::open(F, "PROJECT_INVALID", Validation),
-    Entry::open(F, "BRANCH_NOT_FOUND", Validation),
+    Entry::typed::<kernel::SchemaVersion>(F, Validation),
+    Entry::typed::<files::ProjectNotFound>(F, Validation),
+    Entry::typed::<files::ProjectExists>(F, Validation),
+    Entry::typed::<files::ProjectInvalid>(F, Validation),
+    Entry::typed::<writes::BranchNotFound>(F, Validation),
     // A branch name two active branches hold, after an import (spec 4 §4.9.1).
-    Entry::open(F, "BRANCH_AMBIGUOUS", Validation),
-    Entry::open(F, "PROJECT_DB_MISSING", Validation),
-    Entry::open(F, "PROJECT_DB_MISMATCH", Validation),
-    Entry::open(F, "PROJECT_DIR_UNWRITABLE", Validation),
+    Entry::typed::<kernel::BranchAmbiguous>(F, Validation),
+    Entry::typed::<files::ProjectDbMissing>(F, Validation),
+    Entry::typed::<files::ProjectDbMismatch>(F, Validation),
+    Entry::typed::<files::ProjectDirUnwritable>(F, Validation),
     // Stored history that this code cannot or will not read (sub-project 4).
-    Entry::open(F, "DB_TOO_NEW", Validation),
-    Entry::open(F, "NOT_A_PROJECT_DB", Validation),
+    Entry::typed::<files::DbTooNew>(F, Validation),
+    Entry::typed::<files::NotAProjectDb>(F, Validation),
     // `fin project verify` found a problem (`details.failed`, `details.report`).
-    Entry::open(F, "VERIFY_FAILED", Validation),
+    Entry::typed::<files::VerifyFailed>(F, Validation),
     // A project file or segment naming a hash algorithm this build does not know.
+    // Open (#323 Task 4a): nothing raises it yet (the scan names it in a comment only).
     Entry::open(F, "UNSUPPORTED_HASH", Validation),
     // A damaged database with no way to rebuild it (no rev 0 anywhere).
-    Entry::open(F, "DB_CORRUPT", Validation),
+    Entry::typed::<files::DbCorrupt>(F, Validation),
     // A manual rebuild that would drop records the folder no longer holds; a project
     // folder written under another genesis than the project file's.
-    Entry::open(F, "REBUILD_WOULD_LOSE", Validation),
-    Entry::open(F, "GENESIS_MISMATCH", Validation),
-    Entry::open(F, "NEWER_FORMAT", Validation),
-    Entry::open(F, "INVALID_FORMAT", Validation),
-    Entry::open(F, "REPLAY_FAILED", Validation),
+    Entry::typed::<files::RebuildWouldLose>(F, Validation),
+    Entry::typed::<files::GenesisMismatch>(F, Validation),
+    Entry::typed::<kernel::NewerFormat>(F, Validation),
+    Entry::typed::<kernel::InvalidFormat>(F, Validation),
+    Entry::typed::<kernel::ReplayFailed>(F, Validation),
     // A stored (migrated) record too large for a segment: export stops at it.
-    Entry::open(F, "RECORD_TOO_LARGE", Validation),
+    Entry::typed::<files::RecordTooLarge>(F, Validation),
     // A copy of a project folder opened by the server that uses the original (plan
     // Decision 6), or one whose original cannot be reached to tell.
-    Entry::open(F, "PROJECT_COPY", Validation),
-    Entry::open(F, "PROJECT_ORIGINAL_UNREACHABLE", Validation),
+    Entry::typed::<files::ProjectCopy>(F, Validation),
+    Entry::typed::<files::ProjectOriginalUnreachable>(F, Validation),
     // Branches (sub-project 4B): a display name an active or merged branch holds; a write to
     // an archived branch (`fix`: restore it).
-    Entry::open(F, "NAME_TAKEN", Validation),
-    Entry::open(F, "BRANCH_ARCHIVED", Validation),
+    Entry::typed::<writes::NameTaken>(F, Validation),
+    Entry::typed::<writes::BranchArchived>(F, Validation),
     // History (sub-project 4B): the author has nothing to undo or redo on the branch.
-    Entry::open(F, "NOTHING_TO_UNDO", Validation),
-    Entry::open(F, "NOTHING_TO_REDO", Validation),
-    Entry::open(F, "BASE_REV_AHEAD", Conflict),
-    Entry::open(F, "SEGMENT_COLLISION", Conflict),
-    Entry::open(F, "PROJECT_READ_ONLY", Conflict),
-    Entry::open(F, "LEASE_TAKEOVER_REFUSED", Conflict),
-    Entry::open(F, "LEASE_LOST", Conflict),
-    Entry::open(F, "HISTORY_REWOUND", Conflict),
-    Entry::open(F, "TX_SET_ASIDE", Conflict),
-    Entry::open(F, "TX_TOO_LARGE", Usage),
-    Entry::open(F, "DB_IN_USE", Unavailable),
+    Entry::typed::<kernel::NothingToUndo>(F, Validation),
+    Entry::typed::<kernel::NothingToRedo>(F, Validation),
+    Entry::typed::<writes::BaseRevAhead>(F, Conflict),
+    Entry::typed::<files::SegmentCollision>(F, Conflict),
+    Entry::typed::<writes::ProjectReadOnly>(F, Conflict),
+    Entry::typed::<writes::LeaseTakeoverRefused>(F, Conflict),
+    Entry::typed::<writes::LeaseLost>(F, Conflict),
+    Entry::typed::<writes::HistoryRewound>(F, Conflict),
+    Entry::typed::<writes::TxSetAside>(F, Conflict),
+    Entry::typed::<writes::TxTooLarge>(F, Usage),
+    Entry::typed::<files::DbInUse>(F, Unavailable),
     // A damaged project database whose automatic rebuild waits for the project folder to read
     // in full (`details.importError`); the next open tries again (SYNC-7).
-    Entry::open(F, "REBUILD_DEFERRED", Unavailable),
+    Entry::typed::<files::RebuildDeferred>(F, Unavailable),
     Entry::typed::<ServerTooOld>(F, Validation),
     Entry::typed::<EditTooNew>(F, Validation),
     // A status warning (#43, #54): the project folder's mount lets its client cache what the
@@ -68,7 +77,11 @@ pub const CODES: &[Entry] = &[
     Entry::typed::<MountCacheUnsafe>(F, Unavailable),
     // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
     // (exit 6), details `Open`; another class is a listed break (D39).
-    Entry::open(F, "DB_ERROR", Internal),
+    Entry::typed::<files::DbError>(F, Internal),
+    // Open (#323 Task 4a), these to the end: every site sends `{}` (the Effect generator has no
+    // form for an empty closed object): the errors here, and the status warnings after them
+    // (`status/warnings.rs` `warn`, `rewind_warnings`; `MISSING_FROM_FOLDER` and `REWOUND` are
+    // also a quarantine reason and a `HISTORY_REWOUND` reason, never an error's code there).
     Entry::open(F, "NAMESPACE_UNCLAIMED", Internal),
     Entry::open(F, "REBUILD_CANCELLED", Internal),
     Entry::open(F, "TEST_FAULT", Internal),
@@ -85,9 +98,9 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "QUARANTINE", Internal),
     Entry::open(F, "REWOUND", Internal),
     Entry::open(F, "SALVAGE_INCOMPLETE", Internal),
-    Entry::open(F, "SEED_DIFFERS", Internal),
-    Entry::open(F, "SEED_PARTIAL", Internal),
-    Entry::open(F, "SEED_UNCOMPARED", Internal),
+    Entry::typed::<files::SeedDiffers>(F, Internal),
+    Entry::typed::<files::SeedPartial>(F, Internal),
+    Entry::typed::<files::SeedUncompared>(F, Internal),
     Entry::open(F, "SEGMENTS_MISSING", Internal),
     Entry::open(F, "SERVER_ID_RENEWED", Internal),
     Entry::open(F, "SPLIT_BRAIN_SUSPECTED", Internal),

@@ -234,6 +234,25 @@ describe("the Analyses service", () => {
     expect((await failure(analyses.gc(-1))).code).toBe("INVALID_REQUEST");
   });
 
+  test("a project's hold pins only the refs that serve that project (#728 O3)", async () => {
+    const cache = await open();
+    const analyses = analysesOver(cache, serverData);
+    const a = job(recipe("fp1", 1));
+    await Effect.runPromise(analyses.commit(a));
+    await Effect.runPromise(analyses.serve("p1", a.artifact));
+    // p2 cites an artifact it never reached: its hold takes nothing.
+    const other = await Effect.runPromise(analyses.pin("project:p2", [a.artifact]));
+    expect(await cache.pinsOf(a.artifact)).toEqual([]);
+    const own = await Effect.runPromise(analyses.pin("project:p1", [a.artifact]));
+    expect(await cache.pinsOf(a.artifact)).toEqual(["project:p1"]);
+    other.release();
+    own.release();
+    // A job's hold is the host's own and is not limited by a project.
+    const j = await Effect.runPromise(analyses.pin("job:j1", [a.artifact]));
+    expect(await cache.pinsOf(a.artifact)).toEqual(["job:j1"]);
+    j.release();
+  });
+
   test("holds of one holder are counted: releasing one keeps what another still holds", async () => {
     const cache = await open();
     const analyses = analysesOver(cache, serverData);
@@ -241,13 +260,13 @@ describe("the Analyses service", () => {
     const y = job(recipe("fp1", 2));
     await Effect.runPromise(analyses.commit(x));
     await Effect.runPromise(analyses.commit(y));
-    const h1 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact]));
-    const h2 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact, y.artifact]));
+    const h1 = await Effect.runPromise(analyses.pin("job:j2", [x.artifact]));
+    const h2 = await Effect.runPromise(analyses.pin("job:j2", [x.artifact, y.artifact]));
     h1.release();
     h1.release();
     // `x` is still held by h2: nothing is evictable.
     expect(await Effect.runPromise(analyses.gc(0))).toMatchObject({ evicted: 0 });
-    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    expect(await cache.pinsOf(x.artifact)).toEqual(["job:j2"]);
     h2.release();
     expect(await Effect.runPromise(analyses.gc(0))).toMatchObject({ evicted: 2 });
     // A ref pinned twice by one hold is counted once.
@@ -264,16 +283,16 @@ describe("the Analyses service", () => {
     const x = job(recipe("fp1", 1));
     // Not cached yet: both pins of the same (holder, ref), in flight together, find nothing.
     const [h1, h2] = await Promise.all([
-      Effect.runPromise(analyses.pin("project:p1", [x.artifact])),
-      Effect.runPromise(analyses.pin("project:p1", [x.artifact])),
+      Effect.runPromise(analyses.pin("job:j2", [x.artifact])),
+      Effect.runPromise(analyses.pin("job:j2", [x.artifact])),
     ]);
     await Effect.runPromise(analyses.commit(x));
-    const h3 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact]));
-    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    const h3 = await Effect.runPromise(analyses.pin("job:j2", [x.artifact]));
+    expect(await cache.pinsOf(x.artifact)).toEqual(["job:j2"]);
     expect(await Effect.runPromise(analyses.gc(0))).toMatchObject({ evicted: 0 });
     h1.release();
     h2.release();
-    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    expect(await cache.pinsOf(x.artifact)).toEqual(["job:j2"]);
     h3.release();
     expect(await cache.pinsOf(x.artifact)).toEqual([]);
   });
@@ -311,16 +330,16 @@ describe("the Analyses service", () => {
     const analyses = analysesOver(cache, serverData);
     const x = job(recipe("fp1", 1));
     await Effect.runPromise(analyses.commit(x));
-    const h1 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact]));
+    const h1 = await Effect.runPromise(analyses.pin("job:j2", [x.artifact]));
     // The artifact's file goes; a read drops the row, and its pins with it.
     rmSync(cache.fileOf(x.artifact)!);
     expect(await cache.get(x.artifact)).toBeNull();
     await Effect.runPromise(analyses.commit(job(recipe("fp1", 1))));
-    const h2 = await Effect.runPromise(analyses.pin("project:p1", [x.artifact]));
-    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    const h2 = await Effect.runPromise(analyses.pin("job:j2", [x.artifact]));
+    expect(await cache.pinsOf(x.artifact)).toEqual(["job:j2"]);
     h1.release();
     // h2 still holds it.
-    expect(await cache.pinsOf(x.artifact)).toEqual(["project:p1"]);
+    expect(await cache.pinsOf(x.artifact)).toEqual(["job:j2"]);
     h2.release();
     expect(await cache.pinsOf(x.artifact)).toEqual([]);
   });

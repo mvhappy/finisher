@@ -2,10 +2,13 @@
 // over the wire `fin` speaks (`ws-client.ts`), opens a project by id, follows it (ops and patches),
 // edits it, and checks what it holds against the server. The steps are `gate-steps.json`'s, in
 // its order, each a `test.step`; the run fails unless every one of them ran. Nothing here skips:
-// a step that cannot run where the spec runs fails. Stage 2 (Task 3) draws the frame.
+// a step that cannot run where the spec runs fails. The frame step's second half (stage 2, Task 3)
+// mounts the shipped player on the run's session and reads its canvas back: the frame drawn at
+// each time is `fin look`'s, by the frame id the clip carries, and the edit step's trim reached it.
 import { readFileSync } from "node:fs";
 import { relative, isAbsolute } from "node:path";
 import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
+import type { DrawnReport, Readback } from "../client-frame.ts";
 import type {} from "../harness.ts";
 import { expect, type Opened, type RunningHarness, test } from "../fixtures.ts";
 import { CLIP, headOf, makeProxies, seedProject, type Seeded } from "../project.ts";
@@ -14,6 +17,46 @@ const STEPS = (JSON.parse(readFileSync(new URL("../gate-steps.json", import.meta
 
 /** Timeline times the frame step compares (all inside the edited clip). */
 const FRAME_TIMES = ["0", "1/10", "1/5"];
+/** The time whose picture is read before and after the edit step's trim (one of `FRAME_TIMES`). */
+const TRIMMED = "1/10";
+/** The trim: the clip's start edge, rippled, two frames (the source moves by as much). */
+const TRIM = { delta: "1/15", frames: 2 };
+/** The player canvas's long side; the short one keeps the timeline's aspect. */
+const CANVAS_LONG = 640;
+
+/** The frame-id reader the e2e look scenarios use (`scripts/e2e/look-lib.mjs`): untyped `.mjs`. */
+interface Picture {
+  width: number;
+  height: number;
+  rgba: Uint8Array;
+}
+interface LookLib {
+  readPng(path: string): Picture;
+  readFrameId(p: Picture, place: (cx: number, cy: number) => [number, number], scale: number): number | undefined;
+}
+const LOOK_LIB: string = "../../../../scripts/e2e/look-lib.mjs";
+const lookLib = (): Promise<LookLib> => import(new URL(LOOK_LIB, import.meta.url).href) as Promise<LookLib>;
+
+const pictureOf = (r: Readback): Picture => ({ width: r.width, height: r.height, rgba: new Uint8Array(Buffer.from(r.rgba, "base64")) });
+
+/** The clip's frame id in `p`: its coded 960×540 grid contained, centred, in the picture (the clip is 16:9). */
+function frameIdOf(lib: LookLib, p: Picture): number | undefined {
+  const scale = Math.min(p.width / 960, p.height / 540);
+  const [x0, y0] = [(p.width - 960 * scale) / 2, (p.height - 540 * scale) / 2];
+  return lib.readFrameId(p, (cx, cy) => [x0 + scale * cx, y0 + scale * cy], scale);
+}
+
+/** The clip's source frame at timeline time `t` after the trim (`t` a multiple of 1/30). */
+function sourceFrame(t: string): number {
+  const [n, d = "1"] = t.split("/");
+  return TRIM.frames + (30 * Number(n)) / Number(d);
+}
+
+/** Whether every pixel of `p` is one colour (a canvas left at its clear colour is). */
+function uniform(p: Picture): boolean {
+  for (let i = 4; i < p.rgba.length; i++) if (p.rgba[i] !== p.rgba[i % 4]) return false;
+  return true;
+}
 
 interface Ctx {
   readonly harness: RunningHarness;
@@ -23,6 +66,9 @@ interface Ctx {
   seeded?: Seeded;
   asset?: string;
   item?: string;
+  /** The canvas before the player drew anything, and the picture at `TRIMMED` before the trim. */
+  clear?: Readback;
+  before?: DrawnReport;
 }
 
 const cp = (ctx: Ctx) => ctx.opened.page;
@@ -87,7 +133,15 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     const item = inserted.bindings["$c"]!;
     expect(inserted.applied).toEqual({ epoch: 1, rev: inserted.rev });
     expect(inserted.patch.upserts).toContainEqual({ kind: "item", id: item });
-    const trimmed = await page.evaluate((item) => window.__harness.clientPath.commit([{ op: "item.trim", item, edge: "end", delta: "-1/15", mode: "ripple" }]), item);
+    // The frame step's drawn half needs the picture before the trim: the player goes on the run's
+    // session now, its media through the proxies (the route 6F names: `fin media proxy`).
+    makeProxies(ctx.harness, ctx.dir!, asset);
+    const canvas = await canvasSize(ctx);
+    const mounted = await page.evaluate((size) => window.__harness.clientPath.mountPlayer(size), canvas);
+    expect(mounted.mode).toBe("engine");
+    ctx.clear = mounted.clear;
+    ctx.before = await page.evaluate((t) => window.__harness.clientPath.drawAt(t), TRIMMED);
+    const trimmed = await page.evaluate(({ item, delta }) => window.__harness.clientPath.commit([{ op: "item.trim", item, edge: "start", delta, mode: "ripple" }]), { item, delta: TRIM.delta });
     expect(trimmed.rev).toBe(inserted.rev + 1);
     expect(trimmed.applied).toEqual({ epoch: 1, rev: trimmed.rev });
     expect(trimmed.patch.upserts).toContainEqual({ kind: "item", id: item });
@@ -111,8 +165,7 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
   },
 
   async frame(ctx) {
-    // The proxies the server's frames read (the route 6F names: `fin media proxy`).
-    makeProxies(ctx.harness, ctx.dir!, ctx.asset!);
+    // The first half: the plans. The proxies the server's frames read were made by the edit step.
     const r = await cp(ctx).evaluate((times) => window.__harness.clientPath.frames(times), FRAME_TIMES);
     expect(r.serverRev).toBe(r.rev);
     expect(r.frames.map((f) => f.at)).toEqual(FRAME_TIMES);
@@ -122,6 +175,7 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     }
     // Three times, three plans: a comparison that ignored the time would not be one.
     expect(new Set(r.frames.map((f) => f.local)).size).toBe(FRAME_TIMES.length);
+    await drawnHalf(ctx);
   },
 
   async resync(ctx) {
@@ -153,6 +207,56 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     expect(r.skipped).toBe(0);
   },
 };
+
+/** The player canvas's size: the timeline's aspect, `CANVAS_LONG` on its long side. */
+async function canvasSize(ctx: Ctx): Promise<{ width: number; height: number }> {
+  const snap = await ctx.harness.call<{ project: { timelines: Array<{ id: string; resolution: { width: number; height: number } }> } }>("snapshot.get", { projectId: ctx.projectId!, branch: "main" });
+  const { width, height } = snap.project.timelines.find((t) => t.id === ctx.seeded!.timeline)!.resolution;
+  const k = CANVAS_LONG / Math.max(width, height);
+  return { width: Math.round(width * k), height: Math.round(height * k) };
+}
+
+/**
+ * The frame step's second half: the player on the run's session presents a frame at each time (its
+ * presented-frame counter advances and the canvas read back is not the clear colour), the frame
+ * id read from it is the one read from `fin look`'s still at that time (and the one the clip puts
+ * there: a mapping both shared would pass otherwise), and the picture at `TRIMMED` is not the one
+ * the edit step read before its trim. Plan hashes and frame ids alone pass when nothing is drawn.
+ */
+async function drawnHalf(ctx: Ctx): Promise<void> {
+  const page = cp(ctx);
+  const lib = await lookLib();
+  const clear = pictureOf(ctx.clear!);
+  expect(uniform(clear), "the canvas before the first draw is one colour").toBe(true);
+  const { width, height } = clear;
+  const look = ctx.harness.fin(["look", "--at", FRAME_TIMES.join(","), "--size", `${width}x${height}`], { cwd: ctx.dir! }) as { stills: Array<{ path: string }> };
+  expect(look.stills).toHaveLength(FRAME_TIMES.length);
+  const lookIds = look.stills.map((s) => frameIdOf(lib, lib.readPng(s.path)));
+  // The clip from its third frame on (the trim), at 30 fps: the source frames it puts there.
+  expect(lookIds, "fin look's frame ids").toEqual(FRAME_TIMES.map(sourceFrame));
+  const drawn: Record<string, Picture> = {};
+  for (const [i, t] of FRAME_TIMES.entries()) {
+    const d = await page.evaluate((at) => window.__harness.clientPath.drawAt(at), t);
+    expect(d.mode).toBe("engine");
+    expect(["compositor", "serverFrames"]).toContain(d.provider);
+    expect(d.drawnAfter, `the presented-frame counter at ${t}`).toBeGreaterThan(d.drawnBefore);
+    expect(d.shown, `the frame shown at ${t}`).toMatchObject({ time: t });
+    expect(d.shown?.stale ?? false).toBe(false);
+    const p = pictureOf(d.picture);
+    expect([p.width, p.height]).toEqual([width, height]);
+    expect(uniform(p), `the canvas at ${t} is not one colour`).toBe(false);
+    expect(Buffer.from(p.rgba).equals(Buffer.from(clear.rgba)), `the canvas at ${t} is not the clear one`).toBe(false);
+    expect(frameIdOf(lib, p), `the frame id drawn at ${t}`).toBe(lookIds[i]);
+    drawn[t] = p;
+  }
+  // The edit reached the picture: before the trim the same time showed two frames earlier.
+  const before = pictureOf(ctx.before!.picture);
+  expect(ctx.before!.drawnAfter).toBeGreaterThan(ctx.before!.drawnBefore);
+  expect(frameIdOf(lib, before), `the frame id drawn at ${TRIMMED} before the trim`).toBe(lookIds[FRAME_TIMES.indexOf(TRIMMED)]! - TRIM.frames);
+  expect(Buffer.from(before.rgba).equals(Buffer.from(drawn[TRIMMED]!.rgba)), `the picture at ${TRIMMED} changed with the trim`).toBe(false);
+  test.info().annotations.push({ type: "drawn frame", description: JSON.stringify({ provider: ctx.before!.provider, canvas: [width, height], ids: lookIds }) });
+  await page.evaluate(() => window.__harness.clientPath.unmountPlayer());
+}
 
 test.describe("client path", () => {
   test("client_path_stage1", async ({ opened, harness }) => {

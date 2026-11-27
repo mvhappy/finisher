@@ -136,11 +136,15 @@ fn base() -> MemLog {
     MemLog::new(p)
 }
 
+/// 11 → 12 is additive; the floor is now 13, raised by the breaking 12 → 13 (`caption.merge`
+/// drops the source, #728), so a real reader at 11 refuses what this code writes. The stand-in
+/// reader of this file still models the additive 11 → 12 read.
 #[test]
-fn the_step_is_additive_and_the_floor_stays() {
+fn the_step_is_additive_and_the_next_raises_the_floor() {
     assert_eq!(step_class(11), Some(StepClass::Additive));
+    assert_eq!(step_class(12), Some(StepClass::Breaking));
     #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
-    assert_eq!(fin_core::MIN_READER_SCHEMA, 11);
+    assert_eq!(fin_core::MIN_READER_SCHEMA, 13);
 }
 
 #[test]

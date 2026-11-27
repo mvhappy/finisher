@@ -3946,6 +3946,13 @@ export interface RecipeInput {
    */
   fingerprint: string;
   /**
+   * The content language the analysis is forced to, in its canonical BCP 47 spelling
+   * ([`canonical_language`]); absent: the analyzer detects it. Left out of the canonical
+   * JSON when absent, so an id made without one is the id made before this field existed
+   * (8C Task 17-run, owner decision 2026-11-27).
+   */
+  language?: string;
+  /**
    * The stream index within the source.
    */
   stream: number;
@@ -5514,6 +5521,12 @@ export interface CaptionSplit {
  */
 export interface CaptionMerge {
   item: string;
+  /**
+   * Internal, written only by the record step from schema 12 (a client may not send it):
+   * the merge keeps one side's source, as a merge stored before schema 13 did. Absent when
+   * false.
+   */
+  keepSource?: boolean;
   with: string;
 }
 /**
@@ -15511,4 +15524,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;

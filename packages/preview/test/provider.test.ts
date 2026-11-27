@@ -226,6 +226,81 @@ describe("server frames", () => {
     expect(images.find((i) => i.file === file4)?.closed).toBe(true);
   });
 
+  it("a_new_plan_at_a_time_asks_again", async () => {
+    // An edit changes the plan at a time already answered: the frame held for it is the old state's.
+    const rpc = new FakeFramesRpc();
+    const surface = new FakeSurface();
+    const p = serverFrames(rpc, surface);
+    const base = rpc.answer;
+    const edited = (at: string[]): Answer => {
+      const a = base(at) as Answer;
+      return { frames: a.frames.map((f) => ({ ...f, file: `edited-${f.file}` })) };
+    };
+    await p.draw(req("1", 30, { planJson: "before@1" }));
+    await p.draw(req("2", 60, { planJson: "before@2" }));
+    expect(await p.draw(req("1", 30, { planJson: "before@1" }))).toMatchObject({ time: "1", stale: false });
+    expect(rpc.calls).toHaveLength(2);
+    rpc.answer = edited;
+    expect(await p.draw(req("1", 30, { planJson: "after@1" }))).toMatchObject({ time: "1", stale: false });
+    expect(rpc.calls).toHaveLength(3);
+    expect(surface.shown.at(-1)?.bytes).toBe("edited-1-640x360-abcdef01.webp");
+    // Every frame held from before the change is the old state's too: asked again on its next draw.
+    await p.draw(req("2", 60, { planJson: "after@2" }));
+    expect(rpc.calls).toHaveLength(4);
+    expect(surface.shown.at(-1)?.bytes).toBe("edited-2-640x360-abcdef01.webp");
+  });
+
+  it("an_ahead_frame_first_drawn_after_a_new_state_is_asked_again", async () => {
+    // Frames asked ahead hold no plan of their own: the state they were asked in decides.
+    const rpc = new FakeFramesRpc();
+    const surface = new FakeSurface();
+    const p = serverFrames(rpc, surface);
+    await p.draw(req("1", 30, { playing: true, state: 1, planJson: "a@1" }));
+    expect(rpc.calls).toHaveLength(1);
+    // The same state: an ahead frame is shown without a call (also paused).
+    await p.draw(req("17/15", 34, { state: 1, planJson: "a@17/15" }));
+    expect(rpc.calls).toHaveLength(1);
+    // A new state (an edit), a paused seek to another ahead frame: asked again.
+    const d = await p.draw(req("19/15", 38, { state: 2, planJson: "b@19/15" }));
+    expect(d).toMatchObject({ time: "19/15", stale: false });
+    expect(rpc.calls).toHaveLength(2);
+    expect(rpc.calls[1]!.at).toEqual(["19/15"]);
+  });
+
+  it("an_ask_in_flight_across_a_new_state_restores_nothing_stale", async () => {
+    const rpc = new FakeFramesRpc();
+    const p = serverFrames(rpc, new FakeSurface());
+    await p.draw(req("1", 30, { state: 1, planJson: "a@1" }));
+    // Frames ahead of 2 asked in state 1; while that call waits, the state changes (a draw at 1 with a new plan).
+    let open!: () => void;
+    rpc.gate = new Promise((r) => (open = r));
+    const ahead = p.draw(req("2", 60, { playing: true, state: 1, planJson: "a@2" }));
+    const after = p.draw(req("1", 30, { state: 2, planJson: "b@1" }));
+    open();
+    rpc.gate = undefined;
+    await Promise.all([ahead, after]);
+    const calls = rpc.calls.length;
+    // 34/15 was asked ahead in state 1: drawn in state 2 it is asked again.
+    await p.draw(req("34/15", 64, { state: 2, planJson: "b@34/15" }));
+    expect(rpc.calls).toHaveLength(calls + 1);
+    expect(rpc.calls.at(-1)!.at).toEqual(["34/15"]);
+  });
+
+  it("a_same_file_re_answer_is_not_decoded_again", async () => {
+    // A new state whose picture at a time is the same file (an edit elsewhere): asked again, not decoded again.
+    const rpc = new FakeFramesRpc();
+    const surface = new FakeSurface();
+    let decodes = 0;
+    const counted = async (b: Uint8Array): Promise<Shown> => (decodes++, decode(b));
+    const p = new ServerFrames({ rpc, bytes: bytesOf(), projectId: "p1", branch: "main", timeline: "tl1", fps: "30", surface, decode: counted });
+    await p.draw(req("1", 30, { state: 1, planJson: "a@1" }));
+    expect(decodes).toBe(1);
+    expect(await p.draw(req("1", 30, { state: 2, planJson: "b@1" }))).toMatchObject({ time: "1", stale: false });
+    expect(rpc.calls).toHaveLength(2);
+    expect(decodes).toBe(1);
+    expect(surface.shown.map((s) => s.bytes)).toEqual(["1-640x360-abcdef01.webp", "1-640x360-abcdef01.webp"]);
+  });
+
   it("skipped_layers_of_the_drawn_time_are_reported", async () => {
     const rpc = new FakeFramesRpc();
     const base = rpc.answer;

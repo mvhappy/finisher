@@ -150,6 +150,7 @@ fn recipe(fingerprint: &str) -> Recipe {
         input: RecipeInput {
             fingerprint: fingerprint.into(),
             stream: 0,
+            language: None,
             feed: FeedRef {
                 recipe: "pcm16m".into(),
                 recipe_version: 1,

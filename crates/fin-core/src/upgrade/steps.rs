@@ -27,16 +27,20 @@
 //! track; its record and snapshot steps are the shared identity. 11 → 12 (an item's mask list
 //! `masks` and `mask.add|update|move|drop`, which write only the list and the `masks.*` keys;
 //! arch D47, #314) is additive: a reader at 11 ignores the unknown key, and skips the ops and a
-//! `param.set`/`keyframe.set` on a `masks.*` path, touching nothing it knows. A writer says the
-//! floor in the data (`minSchemaVersion` on a record, `minModelSchemaVersion` on a snapshot),
+//! `param.set`/`keyframe.set` on a `masks.*` path, touching nothing it knows. 12 → 13
+//! (`caption.merge` drops the source, #728, owner decision 2026-11-27) is breaking by the rule:
+//! an existing op changes meaning (D5). Its record step ([`record_v12`]) writes the internal
+//! `keepSource: true` on every stored merge, so a merge written at 12 or below keeps its source
+//! on replay; its snapshot step is the shared identity (a merged caption's kept source is
+//! state). A writer says the floor in the data (`minSchemaVersion` on a record, `minModelSchemaVersion` on a snapshot),
 //! omitted when it equals the version.
 
 use serde_json::Value;
 
 use super::{
     record_v1, record_v2, record_v3, record_v4, record_v5, record_v6, record_v7, record_v8,
-    snapshot_v1, snapshot_v2, snapshot_v3, snapshot_v4, snapshot_v5, snapshot_v6, snapshot_v7,
-    snapshot_v8,
+    record_v12, snapshot_v1, snapshot_v2, snapshot_v3, snapshot_v4, snapshot_v5, snapshot_v6,
+    snapshot_v7, snapshot_v8,
 };
 use crate::error::CoreError;
 #[cfg(any(test, feature = "test-skew-additive", feature = "test-skew-breaking"))]
@@ -111,6 +115,7 @@ pub(crate) const RECORD_STEPS: &[Step] = &[
     additive(9),
     breaking(10, identity),
     additive(11),
+    breaking(12, record_v12::run),
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     SKEW,
 ];
@@ -127,6 +132,7 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
     additive(9),
     breaking(10, identity),
     additive(11),
+    breaking(12, identity),
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     SKEW,
 ];
@@ -139,8 +145,10 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
 /// schema-8 `asset.add` no longer decodes, and the client-op step from 8
 /// ([`super::client_ops`]) refuses it. 9 → 10 is one (an additive step), and 10 → 11 is one
 /// too: that step is breaking for readers (`track.closeRange` moves items they know), but a
-/// client tx at 10 means the same at 11. 11 → 12 is one (an additive step). A bump adds its `from` here, or leaves it out when the
-/// step changes what a client tx means (then such a tx is `SCHEMA_VERSION` unless a client-op
+/// client tx at 10 means the same at 11. 11 → 12 is one (an additive step). 12 → 13 is not:
+/// a client's `caption.merge` at 12 kept a source, and the client-op step from 12
+/// ([`super::client_ops`]) refuses it (#728). A bump adds its `from` here, or leaves it out
+/// when the step changes what a client tx means (then such a tx is `SCHEMA_VERSION` unless a client-op
 /// step reads it, as is any version above the current one). The test-only additive skew step
 /// from [`crate::model::REAL_SCHEMA_VERSION`] (#317) is one; the breaking one has a client-op
 /// step instead.
@@ -216,9 +224,10 @@ mod tests {
     }
 
     /// 1 → 2 through 7 → 8 shipped breaking, and 8 → 9 is breaking too; 9 → 10 is additive;
-    /// 10 → 11 (`track.closeRange`, #724) is breaking, so a reader needs schema 11; 11 → 12
-    /// (the mask list, #314) is additive, so it still does. (The
-    /// test-only skew row, past the real ones, is decided by its own tests below.)
+    /// 10 → 11 (`track.closeRange`, #724) is breaking; 11 → 12 (the mask list, #314) is
+    /// additive; 12 → 13 (`caption.merge` drops the source, #728) is breaking, so a reader
+    /// needs schema 13. (The test-only skew row, past the real ones, is decided by its own
+    /// tests below.)
     #[test]
     fn min_reader_schema_is_one_above_the_last_breaking_step() {
         assert!(
@@ -228,7 +237,7 @@ mod tests {
                 .all(|s| (s.class == StepClass::Breaking) == !matches!(s.from, 9 | 11))
         );
         #[cfg(not(feature = "test-skew-breaking"))]
-        assert_eq!(MIN_READER_SCHEMA, 11);
+        assert_eq!(MIN_READER_SCHEMA, 13);
         assert_eq!(min_reader(&[]), 1);
         let synthetic = [
             Step {
@@ -246,8 +255,8 @@ mod tests {
     }
 
     /// `test-skew-additive` (#317, arch D49): the build is one synthetic step newer, from the
-    /// real schema (12 → 13 today), additive in both tables and for client txs, so the floor
-    /// stays what the real steps make it (11).
+    /// real schema (13 → 14 today), additive in both tables and for client txs, so the floor
+    /// stays what the real steps make it (13).
     #[cfg(feature = "test-skew-additive")]
     #[test]
     fn skew_row_is_additive_and_floor_stays() {
@@ -261,7 +270,7 @@ mod tests {
         }
         assert_eq!(step_class(real), Some(StepClass::Additive));
         assert!(CLIENT_TX_IDENTITY_FROM.contains(&real));
-        assert_eq!(MIN_READER_SCHEMA, 11);
+        assert_eq!(MIN_READER_SCHEMA, 13);
     }
 
     /// The synthetic op writes the new optional member and nothing else: a project without it
