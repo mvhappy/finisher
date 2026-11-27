@@ -1,11 +1,16 @@
-//! The durable sync of a file this crate wrote: a copy into a destination, a job input, an
-//! output before its rename. Any of them can be on a network volume (`fin render --out` to an
-//! SMB share; server data on one).
+//! The durable sync of a file this crate wrote (a copy into a destination, a job input, an
+//! output before its rename), shared with the crates that write files a network volume can
+//! hold: fin-workers (`out/`), fin-registry (registry folders, the plugin store), fin-fetch and
+//! fin-fonts (server-data caches) and fin-probe (staged copies).
+//! `fin render --out` can name an SMB share, and server data can be on one with
+//! `allow_nonlocal`.
 //!
 //! The same approach as `fin_store::fsio::sync_file`, which project folders on SMB shares use.
-//! It is not shared because neither crate may link the other (`scripts/check-crate-deps.mjs`:
-//! `fin` links fin-store but no media crate, fin-shm among them; the plugin SDK links fin-shm
-//! but nothing of the server).
+//! It is not shared with fin-store because neither crate may link the other
+//! (`scripts/check-crate-deps.mjs`: `fin` links fin-store but no media crate, fin-shm among
+//! them; the plugin SDK links fin-shm but nothing of the server). Two crates keep their own
+//! copy: the plugin SDK (`fin-plugin-sdk/src/durable.rs`: a command-only plugin does not link
+//! fin-shm) and fin-journal (`fin-journal/src/durable.rs`: it links only fin-core).
 
 use std::fs::File;
 use std::io;
@@ -25,7 +30,7 @@ use std::io;
 /// is flushed is up to the server, so a power loss there can still lose the tail of a file
 /// this call reported durable. `F_FULLFSYNC` would give no more; the share cannot take it.
 #[cfg(target_vendor = "apple")]
-pub(crate) fn sync_file(file: &File) -> io::Result<()> {
+pub fn sync_file(file: &File) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     let fd = file.as_raw_fd();
     let full = crate::hooks::full_sync_fault().map_or_else(
@@ -49,7 +54,7 @@ pub(crate) fn sync_file(file: &File) -> io::Result<()> {
 }
 
 #[cfg(not(target_vendor = "apple"))]
-pub(crate) fn sync_file(file: &File) -> io::Result<()> {
+pub fn sync_file(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 

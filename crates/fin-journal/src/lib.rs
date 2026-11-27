@@ -36,6 +36,7 @@ mod consent;
 mod control;
 mod disk;
 mod dispatch;
+mod durable;
 mod encode;
 mod evict;
 mod export;

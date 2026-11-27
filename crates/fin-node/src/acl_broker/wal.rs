@@ -141,7 +141,7 @@ fn open_append(path: &Path) -> io::Result<File> {
 fn sync_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     if let Some(dir) = path.parent() {
-        File::open(dir)?.sync_all()?;
+        fin_store::fsio::sync_file(&File::open(dir)?)?;
     }
     #[cfg(not(unix))]
     let _ = path;
@@ -187,7 +187,7 @@ impl Wal {
         let mut line = serde_json::to_string(r).map_err(io::Error::other)?;
         line.push('\n');
         self.file.write_all(line.as_bytes())?;
-        self.file.sync_data()?;
+        fin_store::fsio::sync_file(&self.file)?;
         self.lines += 1;
         Ok(())
     }
@@ -211,7 +211,7 @@ impl Wal {
             text.push('\n');
         }
         f.write_all(text.as_bytes())?;
-        f.sync_all()?;
+        fin_store::fsio::sync_file(&f)?;
         self.temp = Some(f);
         Ok(())
     }

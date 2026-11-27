@@ -57,6 +57,7 @@ pub use open::{
     create_output_dir, read_checked, write_input, write_input_from,
 };
 pub use ring::{RingReader, RingWriter, SlotState};
+pub use sync::sync_file;
 
 /// The error code of every refusal (sub-project 6 spec §17, exit 5).
 pub const SHM_REFUSED: &str = "SHM_REFUSED";

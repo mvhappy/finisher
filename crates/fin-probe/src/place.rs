@@ -237,7 +237,7 @@ pub fn stage(root: &Path, path: &Path, dest: &Path) -> Result<Staged, CoreError>
             }
             n = read_up_to(&mut file, &mut buf).map_err(|e| io_error(path, &e))?;
         }
-        out.sync_all().map_err(staging_error)?;
+        fin_shm::sync_file(&out).map_err(staging_error)?;
         Ok(Staged {
             kind,
             size,

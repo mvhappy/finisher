@@ -211,7 +211,7 @@ impl OutputFile {
                 "fewer bytes than declared",
             ));
         }
-        self.file.sync_all().map_err(|e| io_error(&self.name, e))
+        crate::durable::sync_file(&self.file).map_err(|e| io_error(&self.name, e))
     }
 }
 

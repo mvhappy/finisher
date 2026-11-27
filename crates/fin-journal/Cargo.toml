@@ -24,6 +24,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ulid = "1"
 
+# `F_FULLFSYNC`, with a plain `fsync` where a volume refuses it (`src/durable.rs`); already
+# locked.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 fin-journal = { path = ".", features = ["test-hooks"] }
 tempfile = "3"
