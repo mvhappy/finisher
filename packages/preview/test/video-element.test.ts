@@ -37,8 +37,7 @@ const plan = (t: string): string => {
   return JSON.stringify({ t, layers: [{ item: `c-${asset}`, kind: "clip", source: { asset, time: t } }] });
 };
 
-function playback(gates: Record<string, Promise<void>>) {
-  const video = new FakeVideo();
+function playback(gates: Record<string, Promise<void>>, notices: unknown[] = [], video = new FakeVideo()) {
   const p = new VideoPlayback({
     video,
     rpc: {
@@ -55,6 +54,7 @@ function playback(gates: Record<string, Promise<void>>) {
     end: "10",
     plan,
     now: () => 0,
+    onNotice: (n) => void notices.push(n),
   });
   return { video, p };
 }
@@ -79,5 +79,36 @@ describe("video element playback", () => {
     p.close();
     expect(video.src).toBe("");
     expect(video.loads).toBe(1);
+  });
+
+  it("start_after_close_does_nothing", async () => {
+    const { video, p } = playback({ a1: Promise.resolve() });
+    p.close();
+    await p.start("1");
+    expect([video.src, video.paused, video.style.display]).toEqual(["", true, "none"]);
+  });
+
+  it("a_superseded_or_paused_play_is_no_notice", async () => {
+    // The element's play() rejects with AbortError when a newer load or a pause interrupts it.
+    class AbortingVideo extends FakeVideo {
+      readonly pending: Array<(e: unknown) => void> = [];
+      override play(): Promise<void> {
+        return new Promise((_, no) => this.pending.push(no));
+      }
+    }
+    const video = new AbortingVideo();
+    const notices: unknown[] = [];
+    const { p } = playback({ a1: Promise.resolve(), a2: Promise.resolve() }, notices, video);
+    const first = p.start("1");
+    await new Promise((r) => setTimeout(r, 0));
+    const second = p.start("5");
+    await new Promise((r) => setTimeout(r, 0));
+    const abort = Object.assign(new Error("The play() request was interrupted by a new load request."), { name: "AbortError" });
+    video.pending[0]!(abort);
+    await first;
+    p.stop();
+    video.pending[1]!(abort);
+    await second;
+    expect(notices).toEqual([]);
   });
 });

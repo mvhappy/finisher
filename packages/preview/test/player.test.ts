@@ -2,7 +2,8 @@
 // and the render worker's seam (`render-worker.ts`) over a real `MessageChannel`.
 import { MessageChannel } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
-import { type AudioOut, type CoreOptions, createPlayer, mount, type PlayerCore, type ProviderMake, type VideoPlaybackLike } from "../src/player.ts";
+import { type AudioOut, type CoreOptions, createPlayer, type PlayerCore, type ProviderMake, type VideoPlaybackLike } from "../src/player.ts";
+import { mount } from "../src/mount.ts";
 import { pageClock } from "../src/clock/page-clock.ts";
 import { missingApis, PREVIEW_APIS } from "../src/notices.ts";
 import type { DrawRequest, Drawn, FrameProvider, ProviderContext } from "../src/provider.ts";
@@ -141,13 +142,20 @@ function fakeVideo() {
   return v satisfies VideoPlaybackLike;
 }
 
-async function core(o: { engine?: ProviderMake[]; serverFrames: ProviderMake; audio?: AudioOut; video?: () => VideoPlaybackLike; probe?: CoreOptions["probe"] }): Promise<{ p: PlayerCore; f: ReturnType<typeof frames> }> {
+/** A fake `<video>` playback that records starts after its close too. */
+function trackedVideo() {
+  const v = { ...fakeVideo(), closed: false };
+  v.close = () => void (v.closed = true);
+  return v;
+}
+
+async function core(o: { engine?: ProviderMake[]; serverFrames: ProviderMake; audio?: AudioOut; video?: () => VideoPlaybackLike; probe?: CoreOptions["probe"]; session?: ReturnType<typeof fakeSession> }): Promise<{ p: PlayerCore; f: ReturnType<typeof frames> }> {
   const f = frames();
   const p = await createPlayer({
     projectId: "p1",
     branch: "main",
     timeline: "tl1",
-    session: fakeSession(),
+    session: o.session ?? fakeSession(),
     engine: o.engine,
     serverFrames: o.serverFrames,
     audio: o.audio,
@@ -246,6 +254,64 @@ describe("remount and fallback", () => {
     await p.seek("2");
     expect(server.made[0]!.draws.map((d) => d.time)).toEqual(["3/2", "2"]);
     await p.close();
+  });
+
+  it("close_during_a_failing_remount_stays_closed", async () => {
+    const compositor = factory("compositor");
+    let refuse!: (e: unknown) => void;
+    let made = 0;
+    const make: ProviderMake = () => (++made === 1 ? compositor.make() : new Promise((_, no) => (refuse = no)));
+    const server = factory("serverFrames");
+    const videos: Array<ReturnType<typeof trackedVideo>> = [];
+    const { p } = await core({ engine: [make], serverFrames: server.make, audio: fakeAudio(), video: () => (videos.push(trackedVideo()), videos.at(-1)!) });
+    p.play();
+    compositor.made[0]!.lose = true;
+    const seeking = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    await p.close();
+    refuse(finErr("GPU_UNAVAILABLE", { reason: "deviceLost" }));
+    await seeking;
+    await new Promise((r) => setTimeout(r, 0));
+    expect({ videos: videos.map((v) => ({ closed: v.closed, starts: v.started })), serverMade: server.made.length, state: p.report().state }).toEqual({ videos: [], serverMade: 0, state: "paused" });
+  });
+
+  it("close_during_the_fallback_switch_stays_closed", async () => {
+    const compositor = factory("compositor");
+    let arrive!: () => void;
+    const server = factory("serverFrames");
+    const slowServer: ProviderMake = () => new Promise((ok) => (arrive = () => ok(server.make())));
+    const videos: Array<ReturnType<typeof trackedVideo>> = [];
+    const { p } = await core({ engine: [compositor.make], serverFrames: slowServer, audio: fakeAudio(), video: () => (videos.push(trackedVideo()), videos.at(-1)!) });
+    await p.seek("1");
+    compositor.made[0]!.lose = true;
+    await p.seek("3/2");
+    p.play();
+    compositor.made[1]!.lose = true;
+    const seeking = p.seek("2");
+    await new Promise((r) => setTimeout(r, 0));
+    await p.close();
+    arrive();
+    await seeking;
+    await new Promise((r) => setTimeout(r, 0));
+    // What arrived after the close is closed; nothing plays.
+    expect(server.made.map((x) => x.closed)).toEqual([true]);
+    expect(server.made[0]!.draws).toEqual([]);
+    expect(videos.map((v) => ({ closed: v.closed, starts: v.started }))).toEqual(videos.length === 0 ? [] : [{ closed: true, starts: [] }]);
+  });
+
+  it("init_failure_detaches_everything_it_attached", async () => {
+    const session = fakeSession();
+    let listening = 0;
+    session.on = () => (listening++, () => void listening--);
+    const audio = fakeAudio();
+    let stalls = 0;
+    audio.onStall = () => (stalls++, () => void stalls--);
+    let probeClosed = false;
+    const failing: ProviderMake = async () => {
+      throw finErr("GPU_UNAVAILABLE", { reason: "noAdapter" });
+    };
+    await expect(core({ engine: [failing], serverFrames: factory("serverFrames").make, audio, session, probe: () => ({ insert: () => undefined, close: () => void (probeClosed = true) }) })).rejects.toMatchObject({ code: "GPU_UNAVAILABLE" });
+    expect({ listening, stalls, probeClosed }).toEqual({ listening: 0, stalls: 0, probeClosed: true });
   });
 
   it("fallback_reports_absent_layers", async () => {

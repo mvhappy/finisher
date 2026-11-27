@@ -25,6 +25,7 @@ export * from "./clock/display-constants.ts";
 export * from "./notices.ts";
 export * from "./provider.ts";
 export * from "./player.ts";
+export * from "./mount.ts";
 export * from "./render-worker.ts";
 export * from "./rpc/port.ts";
 export * from "./audio/output.ts";

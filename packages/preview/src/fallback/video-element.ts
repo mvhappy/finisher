@@ -83,6 +83,7 @@ export class VideoPlayback {
   #entering = false;
   /** Bumped by every `#enter`, `stop` and `close`: an older `#enter` back from its awaits gives up. */
   #gen = 0;
+  #closed = false;
 
   constructor(o: VideoPlaybackOptions) {
     this.#o = o;
@@ -90,6 +91,7 @@ export class VideoPlayback {
   }
 
   async start(t: string): Promise<void> {
+    if (this.#closed) return;
     this.#playing = true;
     await this.#enter(sec(t));
   }
@@ -155,7 +157,8 @@ export class VideoPlayback {
       v.playbackRate = rate;
       v.style.display = "";
       if (this.#o.canvas !== undefined) this.#o.canvas.style.display = "none";
-      await v.play().catch((e: unknown) => this.#o.onNotice?.({ code: "MEDIA_FETCH_FAILED", message: `the <video> did not play: ${String((e as Error)?.message ?? e)}`, details: { what: "videoElement", asset: top.layer.source!.asset } }));
+      // A play a newer load or a pause interrupted rejects with AbortError: no notice for it.
+      await v.play().catch((e: unknown) => gen === this.#gen && this.#o.onNotice?.({ code: "MEDIA_FETCH_FAILED", message: `the <video> did not play: ${String((e as Error)?.message ?? e)}`, details: { what: "videoElement", asset: top.layer.source!.asset } }));
     } finally {
       if (gen === this.#gen) this.#entering = false;
     }
@@ -188,6 +191,7 @@ export class VideoPlayback {
   }
 
   close(): void {
+    this.#closed = true;
     this.#gen++;
     this.#playing = false;
     this.#o.video.pause();

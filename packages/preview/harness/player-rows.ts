@@ -2,7 +2,8 @@
 // `mountFallback`) on a canvas of the page, over the wire client on a ticketed WebSocket. The page
 // keeps what the player told it (frame events, notices) for the spec to read. Test tooling,
 // never shipped.
-import { mount, mountFallback, type Player, type PlayerReport } from "./player.ts";
+import { mount, mountFallback } from "./mount.ts";
+import type { Player, PlayerReport } from "./player.ts";
 import { connect, type WireClient } from "./rpc/ws-client.ts";
 
 export interface MountOptions {
