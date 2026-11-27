@@ -340,11 +340,12 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
             let mut i = 0;
             while !stop.load(Ordering::Relaxed) {
                 let t = Instant::now();
-                let _in = (mode == Mode::A1).then(|| door.lock());
+                let entry = (mode == Mode::A1).then(|| door.lock());
                 let s = engine.lock().unwrap();
                 waits.push(t.elapsed());
                 let _ = s.snapshot(&branches[i % branches.len()]).unwrap();
                 drop(s);
+                drop(entry);
                 i += 1;
                 std::thread::sleep(Duration::from_millis(5));
             }
