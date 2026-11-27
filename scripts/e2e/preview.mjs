@@ -23,7 +23,7 @@
 // GPU adapter (the look and the server frames need one), unless `FIN_REQUIRE_GPU=1`. It builds the
 // preview package itself once it knows it runs (`--skip-build` leaves `dist/` as it is), so a run
 // that skips costs no wasm build; the wasm-bindgen CLI is found as `scripts/build-wasm.mjs` says.
-import { copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { ROOT, assertEqual, build, consoleLibraryAdd, fin, finRaw, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
@@ -31,7 +31,7 @@ import { writeFixtureOf } from "./fixture.mjs";
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
 import { readPng } from "./look-lib.mjs";
 import { WORDS } from "./reel.mjs";
-import { PREVIEW_TIMES, REEL_CLIPS, browserArgs, browserDecision, chromiumPinProblems, capTokens, compareScrub, distProblems, pictureTolerance, expectedIdProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
+import { PREVIEW_TIMES, REEL_CLIPS, browserArgs, browserDecision, chromiumPinProblems, capTokens, compareScrub, distProblems, pictureDistance, pictureTolerance, expectedIdProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
 import { FIXTURE_BUILDS } from "./scenarios.mjs";
@@ -45,6 +45,19 @@ export const SCENARIO = { order: 240, builds: FIXTURE_BUILDS, deadlineFactor: 8 
 const playwright = () => createRequire(join(ROOT, "packages", "preview", "package.json"))("@playwright/test");
 
 const CANVAS = { width: 360, height: 640 };
+/** `FIN_PREVIEW_PROVIDER`: the provider the engine run asks for (`PlayerOptions.providers`), else the player's default. */
+const PROVIDER = process.env.FIN_PREVIEW_PROVIDER;
+if (PROVIDER !== undefined && !["compositor", "serverFrames"].includes(PROVIDER)) throw new Error(`FIN_PREVIEW_PROVIDER is compositor or serverFrames, not ${PROVIDER}`);
+/**
+ * What the compositor provider reports beyond the look's own skips by design, as `[code, reason]`:
+ * while client Lottie is off (`lottie/client.json`), a Lottie layer is `LAYER_UNAVAILABLE {reason:
+ * lottieUnmeasured}` there (the look draws it; server frames do too). Matched by code and reason,
+ * only for that provider.
+ */
+const lottieClient = JSON.parse(readFileSync(join(ROOT, "packages", "preview", "src", "lottie", "client.json"), "utf8")).enabled === true;
+const BY_DESIGN = { compositor: lottieClient ? [] : [["LAYER_UNAVAILABLE", "lottieUnmeasured"]], serverFrames: [] };
+/** The dissolve's time and the times 1 and 2 frames after it (30 fps): its distance from the look's still is logged at each. */
+const DISSOLVE = ["49/5", "59/6", "148/15"];
 /**
  * Where no id reads (the dissolve's 9.8 s) the look's still and the canvas may differ by at most
  * `pictureTolerance(provider)` (mean absolute difference, 0–255, `pictureDistance`): 1 for the
@@ -308,7 +321,8 @@ export async function run() {
 
     step(4, "the engine in headless Chromium with WebGPU: plays 10 s, scrubs to the look times");
     const page = await openPage(gpu, origin, server, responses, tickets);
-    const mounted = await page.evaluate((o) => window.__harness.player.mount(o), { ws, projectId: reel.projectId, timeline: reel.timeline, ...CANVAS, fallback: false });
+    const mounted = await page.evaluate((o) => window.__harness.player.mount(o), { ws, projectId: reel.projectId, timeline: reel.timeline, ...CANVAS, fallback: false, ...(PROVIDER === undefined ? {} : { providers: [PROVIDER] }) });
+    if (PROVIDER !== undefined) assertEqual(mounted.provider, PROVIDER, "the provider FIN_PREVIEW_PROVIDER asks for");
     assertEqual(mounted.mode, "engine", "the player's mode with WebGPU");
     if (!["compositor", "serverFrames"].includes(mounted.provider)) throw new Error(`unexpected provider ${mounted.provider}`);
     log(`mounted: provider ${mounted.provider}, audio ${mounted.audioPath}, adapter ${JSON.stringify(mounted.adapter)}`);
@@ -327,8 +341,22 @@ export async function run() {
     if ((ids.at(-1) ?? 0) < TEN_SECONDS) throw new Error(`the reel did not reach 10 s within 60 s: last frame ${ids.at(-1)} of ${END_FRAME}`);
     if (!ids.every((n, i) => i === 0 || n >= ids[i - 1])) throw new Error(`frame ids went back: ${JSON.stringify(ids)}`);
     if (ids.length < 5) throw new Error(`only ${ids.length} frames in 10 s of reel`);
-    assertEqual(codes(seen.notices).filter((c) => !expected.includes(c)), [], "playback notices beyond the look's own skips");
-    assertEqual(against(lookShown, await scrub(page, shots, "engine"), mounted.provider), [], "the player (WebGPU) against fin look");
+    const allowed = BY_DESIGN[mounted.provider] ?? [];
+    const byDesign = (n) => allowed.some(([code, reason]) => n.code === code && n.details?.reason === reason);
+    if (seen.notices.some(byDesign)) log(`by design for provider ${mounted.provider} (not compared): ${allowed.map((x) => x.join(" ")).join("; ")}`);
+    const beyond = codes(seen.notices.filter((n) => !byDesign(n))).filter((c) => !expected.includes(c));
+    log(`engine notices: ${[...new Set(seen.notices.map((n) => [n.code, n.details?.reason, n.details?.kind].filter(Boolean).join(" ")))].join("; ") || "none"}`);
+    const scrubbed = await scrub(page, shots, "engine");
+    // The dissolve's distance from the look's still, the same frame and 1-2 frames off (each provider's bound is measured so).
+    const still = lookShown.pictures[PREVIEW_TIMES.indexOf(DISSOLVE[0])];
+    const distances = [];
+    for (const [k, t] of DISSOLVE.entries()) {
+      await player(page, "seek", t);
+      distances.push(pictureDistance(still, await canvasPicture(page, join(shots, `dissolve-${k}.png`))).toFixed(2));
+    }
+    log(`dissolve distance from fin look (provider ${mounted.provider}): same frame ${distances[0]}, 1 frame off ${distances[1]}, 2 frames off ${distances[2]}`);
+    assertEqual(beyond, [], "playback notices beyond the look's own skips");
+    assertEqual(against(lookShown, scrubbed, mounted.provider), [], "the player (WebGPU) against fin look");
     await player(page, "close");
 
     step(5, "no WebGPU (--disable-unsafe-webgpu): the fallback scrubs through media.previewFrames and plays <video>");

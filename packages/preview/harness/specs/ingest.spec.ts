@@ -8,12 +8,14 @@
 // - `external_copy_t1`: the two ingests compared on every frame and plan, and the shipped
 //   `measureIngest` (the compositor provider's per-mount check) picks `external` only where the
 //   copy is within T1 of the planes ingest, else `planes`; its choice is the `ingest` the report
-//   records. Measured on the Linux harness (SwiftShader, `gpuArgs`' flags): Chromium and both
-//   Electron builds take `copyExternalImageToTexture(VideoFrame)` but leave the texture invalid (the
-//   frame drawn from it fails validation), so the choice is `planes` (without Vulkan and ANGLE on
-//   SwiftShader, Chromium throws "Failed to copy content from video element" and Electron loses the
-//   device). A shell that copies must be within T1 on every row to be `external`. An `ImageBitmap`
-//   copy of the same frame (not a shipped path) is recorded beside it.
+//   records. Measured on the Linux harness (SwiftShader, `gpuArgs`' flags), the choice is `planes`
+//   in every shell. Chromium does the copy, but outside T1 of the planes ingest: 36.7 dB filling the
+//   frame and 32.6 dB placed, max |Δ| 98–108. Both Electron builds take the copy and leave the
+//   texture invalid (the frame drawn from it fails validation). With older flags (no Vulkan and
+//   ANGLE on SwiftShader), Chromium threw "Failed to copy content from video element" and Electron
+//   lost the device. A shell must be within T1 on every row to be `external`; the parity is
+//   measured, never assumed. An `ImageBitmap` copy of the same frame (not a shipped path) is
+//   recorded beside it.
 // - `planes_ingest_equals_native_ingest`: the planes path within T1 of the CPU reference of the
 //   same planes (rendered natively from dav1d's decode, which the browser's equals byte for byte:
 //   checked here too, T3), every frame and plan, every shell.
@@ -144,8 +146,5 @@ test.describe("ingest", () => {
     // `external` is chosen only where the copy is within T1 on every frame and plan.
     const copies = r.rows!.every((row) => row.externalVsPlanes !== null && within(row.externalVsPlanes));
     if (m.ingest === "external") expect(copies, "external within T1 on every row").toBe(true);
-    if (m.ingest === "planes" && m.refused === undefined && shell === "chromium") {
-      for (const row of r.rows!) expect(row.externalVsPlanes === null || within(row.externalVsPlanes), `frame ${row.frame} ${row.plan}: external vs planes, ${show(row.externalVsPlanes)}`).toBe(true);
-    }
   });
 });

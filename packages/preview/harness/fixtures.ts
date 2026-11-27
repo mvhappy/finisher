@@ -42,11 +42,12 @@ export interface RunningHarness {
  * The flags that give WebGPU on a box with no GPU: the SwiftShader adapter of Task 2's findings.
  * A WebGPU canvas also needs Vulkan and ANGLE on SwiftShader there (6F Task 9, measured on the
  * pinned headless shell): without both, `getCurrentTexture()` on a WebGPU `OffscreenCanvas` throws
- * "A valid external Instance reference no longer exists" (and the device is lost).
+ * "A valid external Instance reference no longer exists" (and the device is lost); without
+ * `--use-vulkan=swiftshader` the page never shows it (a screenshot or `drawImage` reads nothing).
  */
 export function gpuArgs(platform = process.platform, env = process.env): string[] {
   const args = ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"];
-  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader");
+  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
   return args;
 }
 

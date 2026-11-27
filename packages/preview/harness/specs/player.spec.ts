@@ -198,23 +198,25 @@ test.describe("player", () => {
   // `fin-wasm`'s WebGPU compositor onto the canvas: the clips through the measured ingest (on this
   // host's SwiftShader the external copy fails, so `planes`), the image raster; what it cannot draw
   // yet is reported with the look's codes.
-  test("compositor_provider_draws", async ({ opened, harness }, info) => {
+  test("compositor_provider_draws", async ({ opened, harness, shell }, info) => {
     const r = await reel(harness);
     const page = opened.page;
     await page.exposeFunction("__finTicket", () => harness.ticket());
     const mounted = await page.evaluate((o) => window.__harness.player.mount(o), { ws: `${harness.origin.replace(/^http/, "ws")}/rpc`, projectId: r.projectId, timeline: r.timeline, width: 360, height: 640, providers: ["compositor" as const] });
     expect(mounted.mode).toBe("engine");
     expect(mounted.provider).toBe("compositor");
-    const before = await canvasShot(page);
+    // Pixels where the shell's page can be captured (Chromium: Electron's headless window composites nothing).
+    const pixels = shell === "chromium";
+    const before = pixels ? await canvasShot(page) : null;
     for (const t of ["0", "1", "5", "8"]) await page.evaluate((x) => window.__harness.player.seek(x), t);
-    const after = await canvasShot(page);
+    const after = pixels ? await canvasShot(page) : null;
     const { frames, notices, report } = await page.evaluate(() => window.__harness.player.seen());
     await page.evaluate(() => window.__harness.player.close());
     info.annotations.push({ type: "compositor", description: JSON.stringify({ provider: report.provider, ingest: report.ingest, adapter: report.adapter, lottie: report.lottie, frames: report.frames, shown: frames.map((f: FrameSeen) => [f.frame, f.stale ?? false]), notices: notices.map((n) => { const x = n as { code: string; details?: { reason?: string; kind?: string } }; return [x.code, x.details?.reason, x.details?.kind]; }) }) });
     expect(report.provider).toBe("compositor");
     expect(report.ingest).toMatch(/^(external|planes)$/);
     expect(frames.some((f: FrameSeen) => f.stale !== true), "a frame was drawn").toBe(true);
-    expect(after.equals(before), "the canvas changed").toBe(false);
+    if (after !== null && before !== null) expect(after.equals(before), "the canvas changed").toBe(false);
     // No clip or image of the reel is left out: their pictures are the client's.
     const left = notices.filter((n) => ["clip", "image"].includes(String((n as { details?: { kind?: string } }).details?.kind)));
     expect(left, JSON.stringify(left)).toEqual([]);

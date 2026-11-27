@@ -17,6 +17,7 @@ if (process.platform === "linux" || process.env.FIN_HARNESS_SWIFTSHADER === "1")
   // A WebGPU canvas needs Vulkan and ANGLE on SwiftShader there (6F Task 9; fixtures.ts `gpuArgs`).
   app.commandLine.appendSwitch("enable-features", "Vulkan");
   app.commandLine.appendSwitch("use-angle", "swiftshader");
+  app.commandLine.appendSwitch("use-vulkan", "swiftshader");
 }
 app.commandLine.appendSwitch("enable-unsafe-swiftshader");
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");

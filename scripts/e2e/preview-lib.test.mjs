@@ -255,7 +255,8 @@ test("the browser is required or skipped with a notice, by FIN_REQUIRE_BROWSER",
 });
 
 test("the browser's flags: SwiftShader WebGPU on Linux, none (and WebGPU refused) for the no-WebGPU run", () => {
-  assert.deepEqual(browserArgs({ webgpu: true, platform: "linux", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--use-webgpu-adapter=swiftshader"]);
+  // A WebGPU canvas on SwiftShader also needs Vulkan, ANGLE and Vulkan's compositing on SwiftShader (6F Task 9).
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "linux", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader"]);
   assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
   assert.ok(browserArgs({ webgpu: true, platform: "darwin", env: { FIN_HARNESS_SWIFTSHADER: "1" } }).includes("--use-webgpu-adapter=swiftshader"));
   assert.deepEqual(browserArgs({ webgpu: false, platform: "linux", env: {} }), ["--disable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
@@ -289,9 +290,8 @@ test("dist_loads_without_node_modules: the built dist/ holds none (checked when 
 test("picture_tolerance_is_per_provider", () => {
   // Measured for the server's own frames only (both sides are the server's render).
   assert.equal(pictureTolerance("serverFrames"), 1);
-  // No bound is measured for the browser compositor against fin look: it fails, naming the provider,
-  // until 6F Task 9 measures one and records it here.
-  assert.throws(() => pictureTolerance("compositor"), /no measured picture tolerance for provider compositor/);
+  // Measured for the browser compositor by 6F Task 9 (the same frame 0.32, a frame off 1.72).
+  assert.equal(pictureTolerance("compositor"), 1);
   assert.throws(() => pictureTolerance("other"), /provider other/);
 });
 

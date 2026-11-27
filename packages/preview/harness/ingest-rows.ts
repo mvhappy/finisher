@@ -300,7 +300,7 @@ async function reviewRows(): Promise<{ removed: unknown; nested: unknown; textur
     const nested = { left: pixel(twice.rgba, W, 16, 16), right: pixel(twice.rgba, W, 48, 16), skipped: twice.skipped.length };
 
     const device = c.device();
-    const tex = (w: number, h: number, format: GPUTextureFormat) => device.createTexture({ size: { width: w, height: h }, format, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
+    const tex = (w: number, h: number, format: GPUTextureFormat) => device.createTexture({ size: { width: w, height: h }, format, usage: 0x02 | 0x04 /* COPY_DST | TEXTURE_BINDING */ });
     const refusal = (f: () => void): unknown => {
       try {
         f();
