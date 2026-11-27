@@ -9,11 +9,10 @@ fails on a skip, a missing step or row, or a job that does not run them so.
 ## Status
 - Checker, its tests and the gates registration: done.
 - Workflow job, plan "As built" notes, spec notes (7.3): done.
-- Local run of the job's commands: in progress.
+- Local run of the job's commands: done, green.
 
 ## Next step
-- Run `pnpm --filter @finisher/preview harness client-path skew --reporter=list,json` with the
-  REQUIRE variables, then `check-client-gates.mjs --report` on its JSON.
+- Owner steps below; then merge (the merge deletes this file).
 
 ## Blockers/questions
 - Owner: push to GitHub, see `client-gates` green, mark `preview` and `client-gates` required
@@ -22,3 +21,6 @@ fails on a skip, a missing step or row, or a job that does not run them so.
 ## Last verification
 - `node --test scripts/check-client-gates.test.mjs`: 7 pass (failed first: module missing;
   mutation with empty findings: all five named tests fail).
+- Harness client-path + skew, 3 shells, REQUIRE vars: 36 passed; `--report` on its JSON: 0
+  findings (mutated report: 4 findings, exit 1).
+- `pnpm test:gates`: 1004 pass, 0 fail, 1 skip. `node scripts/gates.mjs`: all 59 passed.
