@@ -316,6 +316,8 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         skipped,
         adapter,
         stats,
+        // The host's to say (the snapshot its `prepare` read, #688).
+        rev: None,
     };
     Ok(serde_json::to_value(result).expect("a result serialises"))
 }

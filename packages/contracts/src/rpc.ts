@@ -22,6 +22,7 @@ export type {
 
 export * from "./rpc/project.schemas.ts";
 export * from "./media.ts";
+export * from "./audio.ts";
 
 /** Every RPC: the contract's feature modules' (`rpc/<feature>.ts`, #230). */
 export const FinRpcs = RpcGroup.make(...FEATURE_RPCS);

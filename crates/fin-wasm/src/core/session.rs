@@ -51,6 +51,14 @@ pub struct Generation {
     pub n: u64,
 }
 
+/// A timeline's rate, end and resolution ([`Session::timeline`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TimelineInfo {
+    pub rate: Rational,
+    pub end: Rational,
+    pub resolution: fin_core::Resolution,
+}
+
 /// A branch's project at a revision, with the text measurer captions are laid out with.
 pub struct Session {
     project: Project,
@@ -428,6 +436,26 @@ impl Session {
     /// txs included.
     pub fn frame(&self, timeline: &str, t: Rational) -> Result<FramePlan, CoreError> {
         eval_frame(self.speculative(), timeline, t, self.measurer.as_deref())
+    }
+
+    /// What the player reads of `timeline` (6F Task 16): its rate, its end (the latest item
+    /// end, as `fin view` gives it) and its resolution, pending txs included.
+    pub fn timeline(&self, timeline: &str) -> Result<TimelineInfo, CoreError> {
+        let tl = self
+            .speculative()
+            .timelines
+            .iter()
+            .find(|t| t.id == timeline)
+            .ok_or_else(|| {
+                CoreError::new("NOT_FOUND", format!("timeline {timeline} does not exist"))
+                    .with_details(json!({ "id": timeline, "kind": "timeline" }))
+                    .with_fix("use the id of an existing timeline")
+            })?;
+        Ok(TimelineInfo {
+            rate: tl.rate,
+            end: fin_core::view::timeline_end(tl)?,
+            resolution: tl.resolution,
+        })
     }
 
     /// The audio plan of `timeline` over `[from, to)` (`eval_audio`), pending txs included.

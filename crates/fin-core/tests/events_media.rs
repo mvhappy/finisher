@@ -309,11 +309,13 @@ fn backend_classes() {
     assert_eq!(backend_class("ffmpeg"), BackendClass::Plugin);
     assert_eq!(backend_class("vulkan"), BackendClass::Other);
     assert_eq!(backend_class("anything else"), BackendClass::Other);
-    // Every codec backend in the table has a class; only the GPU APIs and `none` are `other`.
+    // Every codec backend in the table has a class; only the compositor's APIs (`cpu`
+    // included) and `none` are `other`.
+    assert_eq!(backend_class("cpu"), BackendClass::Other);
     for b in MEDIA_BACKENDS.entries() {
         let gpu_api = matches!(
             *b,
-            "vulkan" | "metal" | "dx12" | "gl" | "browserwebgpu" | "none"
+            "vulkan" | "metal" | "dx12" | "gl" | "browserwebgpu" | "cpu" | "none"
         );
         assert_eq!(backend_class(b) == BackendClass::Other, gpu_api, "{b}");
     }

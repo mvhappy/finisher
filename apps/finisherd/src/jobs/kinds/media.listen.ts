@@ -2,7 +2,8 @@
 // peaks, clipping and silences of a range of a timeline, per track and for the mix, measured by
 // `fin-workers media`, cold.
 // - Priority `normal`, pool `cpu`, memory `batch`'s `min(6 GiB, 25 %)`. Identity (`dedupe`): the
-//   project, branch, rev, timeline and range.
+//   project, branch, the branch's generation (the submitter's host state, #688), rev, timeline
+//   and range.
 // - `prepare` makes the job's `in/` and asks the project's engine to write `snapshot.json`,
 //   `manifest.json` and `params.json` there (`Engine.prepareListenJob`: the plan hash of every
 //   10 s window of the range, handed to the worker as `extra.planSamples`), then lists the
@@ -23,6 +24,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import type { MediaKindRegister } from "./media.look.ts";
+import { generationKey, preparedRev } from "../../media/head-host.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 import { memoryCheck } from "../../media/table-memory.ts";
@@ -42,10 +44,14 @@ export interface ListenKindDeps {
   readonly jobsRoot?: string;
 }
 
-/** `(project, branch, rev, timeline, from, to)`: equal listens of one head coalesce. */
-export function listenDedupe(p: ListenParams): string | undefined {
+/**
+ * `(project, branch, generation, rev, timeline, from, to)`: equal listens of one head coalesce.
+ * The generation is the branch's when the handler read `rev` (its host state, `generationKey`):
+ * the same rev after a rewind is another head (#688).
+ */
+export function listenDedupe(p: ListenParams, host?: unknown): string | undefined {
   if (p.projectId == null || p.branch == null || p.rev == null) return undefined;
-  return JSON.stringify([MEDIA_LISTEN, p.projectId, p.branch, p.rev, p.timeline, p.from, p.to]);
+  return JSON.stringify([MEDIA_LISTEN, p.projectId, p.branch, generationKey(host), p.rev, p.timeline, p.from, p.to]);
 }
 
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "submit a media.listen through fin listen");
@@ -101,7 +107,8 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
         const tables = yield* Effect.tryPromise({ try: () => listenTables(inDir, p.timeline, String(p.from), String(p.to)), catch: toFinError });
         return { extra: { planSamples: done.planSamples, rev: done.rev, ...tables } };
       }),
-    onSucceeded: (ctx) => Effect.succeed(ctx.result),
+    // The rev measured: the snapshot `prepare` wrote, never the worker's word (#688).
+    onSucceeded: (ctx) => Effect.try({ try: () => ({ ...ctx.result, rev: preparedRev(ctx.extra) }), catch: toFinError }),
   };
 }
 

@@ -116,7 +116,8 @@ fn ended(view: &Value) -> Result<Followed, CoreError> {
     let id = view["id"].as_str().unwrap_or("?");
     let e = &view["error"];
     let mut details = e["details"].as_object().cloned().unwrap_or_default();
-    details.insert("job".into(), json!(id));
+    // A code whose `job` names another job keeps it; every other code learns the export's job.
+    details.entry("job").or_insert_with(|| json!(id));
     let code = e["code"].as_str().unwrap_or("JOB_FAILED");
     let message = e["message"].as_str().map_or_else(
         || format!("the export ended {}", view["state"]),

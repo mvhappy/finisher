@@ -43,6 +43,22 @@ pub struct RenderBook {
     cells: BTreeMap<(u64, RenderPhase, String), Histogram>,
     /// The system clock when `None`; tests give their own ([`Self::with_clock`]).
     clock: Option<Clock>,
+    /// Every sample as recorded, with `FIN_TEST_STAGE_TIMES=1` only ([`Self::take_samples`]).
+    #[cfg(feature = "test-hooks")]
+    samples: Vec<(RenderPhase, String, u64)>,
+}
+
+/// The file in a job's `out/` that [`RenderBook::take_samples`]' rows go to (the proxy bench,
+/// #113).
+#[cfg(feature = "test-hooks")]
+pub const STAGE_TIMES_FILE: &str = "stage-times.tsv";
+
+/// Test-hooks builds keep every sample when `FIN_TEST_STAGE_TIMES=1`: a histogram's log₂
+/// buckets cannot give a stage's total or p95.
+#[cfg(feature = "test-hooks")]
+fn keep_samples() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("FIN_TEST_STAGE_TIMES").is_ok_and(|v| v == "1"))
 }
 
 impl RenderBook {
@@ -50,8 +66,8 @@ impl RenderBook {
     #[cfg(test)]
     pub fn with_clock(clock: Clock) -> RenderBook {
         RenderBook {
-            cells: BTreeMap::new(),
             clock: Some(clock),
+            ..RenderBook::default()
         }
     }
 
@@ -59,8 +75,8 @@ impl RenderBook {
     /// pass that holds what would otherwise borrow this one) and [`merge`](Self::merge)d back.
     pub fn sibling(&self) -> RenderBook {
         RenderBook {
-            cells: BTreeMap::new(),
             clock: self.clock.clone(),
+            ..RenderBook::default()
         }
     }
 
@@ -78,6 +94,10 @@ impl RenderBook {
 
     /// Adds one sample taken at `now_ms` (ms since the epoch).
     pub fn record_at(&mut self, now_ms: u64, phase: RenderPhase, backend: &str, micros: u64) {
+        #[cfg(feature = "test-hooks")]
+        if keep_samples() {
+            self.samples.push((phase, backend.to_owned(), micros));
+        }
         let start = now_ms - now_ms % WINDOW_MS;
         let h = self
             .cells
@@ -102,6 +122,8 @@ impl RenderBook {
 
     /// Adds what `other` recorded (another thread's book: an export's encode thread).
     pub fn merge(&mut self, other: RenderBook) {
+        #[cfg(feature = "test-hooks")]
+        self.samples.extend(other.samples);
         for (key, h) in other.cells {
             let mine = self.cells.entry(key).or_insert_with(|| Histogram {
                 start: h.start,
@@ -117,6 +139,19 @@ impl RenderBook {
                 *m += n;
             }
         }
+    }
+
+    /// The samples kept since the last call as `phase\tbackend\tmicros` lines (none unless
+    /// `FIN_TEST_STAGE_TIMES=1`), in the order recorded.
+    #[cfg(feature = "test-hooks")]
+    pub fn take_samples(&mut self) -> String {
+        std::mem::take(&mut self.samples)
+            .into_iter()
+            .map(|(phase, backend, micros)| {
+                let phase = serde_json::to_value(phase).expect("a phase serialises");
+                format!("{}\t{backend}\t{micros}\n", phase.as_str().unwrap_or("?"))
+            })
+            .collect()
     }
 
     /// Everything recorded, oldest window first; the book is empty afterwards.

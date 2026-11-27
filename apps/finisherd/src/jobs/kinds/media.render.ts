@@ -182,7 +182,7 @@ function originalsMissing(assets: ReadonlyArray<{ asset: string; reason: string 
   return finError(
     "ORIGINALS_MISSING",
     `${assets.length} original(s) the export needs cannot be read`,
-    { assets },
+    { assets: [...assets] },
     "put the originals back where the project expects them (a proxy never stands in for an original in an export), then run `fin render` again",
   );
 }

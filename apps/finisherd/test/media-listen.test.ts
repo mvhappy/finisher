@@ -82,6 +82,10 @@ describe("the kind", () => {
     expect(k.dedupe!({ ...base, to: "2" })).not.toBe(k.dedupe!(base));
     expect(k.dedupe!({ ...base, rev: 4 })).not.toBe(k.dedupe!(base));
     expect(listenDedupe({ ...base, rev: undefined } as never)).toBeUndefined();
+    // #688: the same rev at another generation of the branch (after a rewind) is another listen.
+    const g = (incarnation: string, n: number) => ({ generation: { incarnation, n } });
+    expect(k.dedupe!(base, g("i1", 1))).toBe(listenDedupe(base, { generation: { n: 1, incarnation: "i1" } }));
+    for (const other of [g("i1", 2), g("i2", 1), undefined]) expect(k.dedupe!(base, other), JSON.stringify(other)).not.toBe(k.dedupe!(base, g("i1", 1)));
   });
 
   test("params are fin-media's ListenParams; the plan samples are the host's", () => {
@@ -90,6 +94,16 @@ describe("the kind", () => {
     // Review S1: a range longer than a day is refused at submit.
     expect(validateJobParams(MEDIA_LISTEN, 1, { ...base, to: "1000000000" })).toMatchObject({ ok: false });
     expect(validateJobParams(MEDIA_LISTEN, 1, { ...base, planSamples: [{ at: "0", blake3: "0".repeat(64) }] })).toMatchObject({ ok: false });
+  });
+
+  // #688 re-check: the rev a listen answers, which `fin listen` marks as read, is the snapshot
+  // its `prepare` wrote (`extra.rev`), never the worker's word.
+  test("the result names the rev prepare read, not the worker's", async () => {
+    const k = mediaListenKind({ serverData: "/sd", projects: { onBranch: () => Effect.die(0) }, cache: () => undefined });
+    const ctx = (extra: object, rev: number) => ({ job: { id: "j1", params: base }, result: { rev, stats: {} }, extra, items: new Map(), rerun: false, attempt: 1 });
+    const ok = (c: object) => Effect.runPromise(k.onSucceeded!(c as never) as Effect.Effect<ListenResult, FinError>);
+    expect((await ok(ctx({ rev: 3 }, 9))).rev).toBe(3);
+    expect(await Effect.runPromise(Effect.flip(k.onSucceeded!(ctx({}, 9) as never) as Effect.Effect<ListenResult, FinError>))).toMatchObject({ code: "JOB_FAILED" });
   });
 
   test("registers with the media kinds when the cache deps are given", () => {
@@ -144,8 +158,15 @@ describe("the RPC and the job", () => {
     const prep = (from: string, to: string) => Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => engines[0]!.prepareListenJob("main", "tl1", from, to, inDir), catch: toFinError })));
     expect((await prep("0", "1000000000")).code).toBe("INVALID_RANGE");
     expect((await prep("0", "4")).code).toBe("INVALID_RANGE");
-    // `wait: false` answers the job's id at once (#571 item 4).
-    const { job } = (await run(listen(deps, OWNER, { projectId: pid, from: "1", to: "2", wait: false }))) as { job: string };
+    // `wait: false` answers the job's id at once (#571 item 4), and the head read when it was
+    // submitted (#688); the job is keyed by that head's generation too (its host state).
+    const specs: Array<{ readonly host?: unknown }> = [];
+    const submit = ((o, spec) => (specs.push(spec), t.engine.submit(o, spec))) as typeof t.engine.submit;
+    const recorded = { registry, engine: { submit, wait: t.engine.wait.bind(t.engine) } };
+    const { job, rev } = (await run(listen(recorded, OWNER, { projectId: pid, from: "1", to: "2", wait: false }))) as { job: string; rev: number };
+    const head = JSON.parse(await engines[0]!.snapshot("main")) as { rev: number; generation: unknown };
+    expect(rev).toBe(head.rev);
+    expect(specs.map((s) => s.host)).toEqual([{ generation: head.generation }]);
     expect((await t.wait(job, 120_000)).state).toBe("succeeded");
   }, 180_000);
 
