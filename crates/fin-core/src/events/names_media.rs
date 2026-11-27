@@ -52,8 +52,9 @@ pub static MEDIA_AUDIO_CODECS: NameTable = NameTable::new(
 );
 
 /// Decode and encode backends (spec §6.1; the vendor class of each is [`backend_class`])
-/// and the GPU APIs of the compositor (`wgpu`'s, lower case). `none` is a job that used no
-/// backend of that kind.
+/// and the GPU APIs of the compositor (`wgpu`'s, lower case); `cpu` is a compositor stage
+/// computed on the CPU instead (the proxy's scale on a software adapter, #113). `none` is a job
+/// that used no backend of that kind.
 pub static MEDIA_BACKENDS: NameTable = NameTable::new(
     "MEDIA_BACKENDS",
     &[
@@ -86,6 +87,8 @@ pub static MEDIA_BACKENDS: NameTable = NameTable::new(
         "dx12",
         "gl",
         "browserwebgpu",
+        // A compositor stage computed on the CPU (`scale::cpu`).
+        "cpu",
         "none",
     ],
 );
@@ -99,7 +102,7 @@ pub enum BackendClass {
     Gpu,
     Software,
     Plugin,
-    /// A GPU API (the compositor's), or a backend not in [`MEDIA_BACKENDS`].
+    /// A GPU API (the compositor's), `cpu`, or a backend not in [`MEDIA_BACKENDS`].
     Other,
 }
 

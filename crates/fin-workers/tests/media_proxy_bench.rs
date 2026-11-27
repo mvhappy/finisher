@@ -4,9 +4,10 @@
 //! encoder the worker puts first; H.264: VideoToolbox, Media Foundation, VA-API or NVENC, skipped
 //! where there is none). The worker keeps each `render.stats` sample exactly
 //! (`FIN_TEST_STAGE_TIMES=1`, test-hooks builds), so the table gives per stage (decode;
-//! composite: upload and scale; readback: the NV12 planes' map and copy out, none on the CPU
-//! scale path; encode: the handoff to the encoder's session on the job thread) the total, the
-//! mean and the p95 per frame, with the wall time and the real-time factor.
+//! composite: upload, scale and the GPU's execution, backend `cpu` when a software adapter's
+//! scale ran on the CPU path; readback: the NV12 planes' map and copy out once the GPU is done,
+//! none on the CPU path; encode: the handoff to the encoder's session on the job thread) the
+//! total, the mean and the p95 per frame, with the wall time and the real-time factor.
 //! Ignored: run it by hand (a GPU adapter is needed, `FIN_GPU` as for the other GPU tests),
 //! `cargo test --release -p fin-workers --test media_proxy_bench -- --ignored --nocapture`.
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
@@ -205,11 +206,7 @@ fn proxy_540_stage_timings() {
             r.backend,
             r.decoder,
         );
-        let samples = samples(&job);
-        stage_rows(&mut out, &samples);
-        if !samples.iter().any(|s| s.0 == "readback" && s.2 > 0) {
-            out.push_str("  (no readback: the scale ran on the CPU path, a software adapter)\n");
-        }
+        stage_rows(&mut out, &samples(&job));
     }
     println!("{out}");
 }

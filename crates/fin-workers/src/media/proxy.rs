@@ -485,13 +485,19 @@ impl Frames for Source<'_, '_> {
         let started = Instant::now();
         let out = scale::scale(&mut g.compositor, &g.gpu, f, self.video, self.size);
         if self.diagnostics {
-            let api = self.gpu_api.get_or_insert_with(|| g.gpu.info().backend);
-            // Upload and scale, then the NV12 planes' readback (0 on the CPU path, #113).
+            let micros = micros_since(started);
+            let on_cpu = g.compositor.last_scale_on_cpu();
             let readback = g.compositor.last_readback_micros();
-            let micros = micros_since(started).saturating_sub(readback);
+            let api = self.gpu_api.get_or_insert_with(|| g.gpu.info().backend);
             let book = &mut self.warm.render_stats;
-            book.record(RenderPhase::Composite, api, micros);
-            book.record(RenderPhase::Readback, api, readback);
+            if on_cpu {
+                // `scale::cpu` ran: the composite is the CPU's, and nothing is read back (#113).
+                book.record(RenderPhase::Composite, "cpu", micros);
+            } else {
+                // Upload, scale and the GPU's execution, then the NV12 planes' readback.
+                book.record(RenderPhase::Composite, api, micros.saturating_sub(readback));
+                book.record(RenderPhase::Readback, api, readback);
+            }
         }
         out
     }

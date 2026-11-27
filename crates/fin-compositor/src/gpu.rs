@@ -94,6 +94,8 @@ pub struct Compositor {
     cpu_scale: bool,
     /// The last render's or GPU `scale_nv12`'s readback (map and copy out), for diagnostics.
     pub(crate) last_readback_micros: u64,
+    /// The last `scale_nv12` took the CPU path (`scale::cpu`), for diagnostics.
+    pub(crate) last_scale_on_cpu: bool,
 }
 
 impl Compositor {
@@ -118,6 +120,7 @@ impl Compositor {
             shader_blends: false,
             cpu_scale: true,
             last_readback_micros: 0,
+            last_scale_on_cpu: false,
         }
     }
 
@@ -127,6 +130,12 @@ impl Compositor {
     /// after a scale on the CPU path, which reads nothing back.
     pub fn last_readback_micros(&self) -> u64 {
         self.last_readback_micros
+    }
+
+    /// Whether the last [`Compositor::scale_nv12`] was computed on the CPU
+    /// ([`Compositor::scales_on_cpu`]): its time is the CPU's, and nothing was read back.
+    pub fn last_scale_on_cpu(&self) -> bool {
+        self.last_scale_on_cpu
     }
 
     /// Sends every blend mode through `blend.wgsl`, never a fixed-function blend (to check the
