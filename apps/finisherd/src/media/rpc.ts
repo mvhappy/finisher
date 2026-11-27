@@ -18,6 +18,13 @@ import { chainOf } from "../chain/chain.ts";
 import { finError } from "../errors.ts";
 import { assetProbe } from "../handlers-asset.ts";
 import { type HandlerCtx, handlersOf } from "../handler-ctx.ts";
+import type { AutoRefresh } from "./refresh.ts";
+
+/** 6E Task 27: the export preflight's automatic refresh, once it is bound. */
+const refreshOf = (m: { readonly refresh?: () => AutoRefresh | undefined } | undefined): { readonly refresh?: AutoRefresh } => {
+  const r = m?.refresh?.();
+  return r === undefined ? {} : { refresh: r };
+};
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
@@ -62,7 +69,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     // 6E Task 14: an export, after its preflight and `PreRender`; server data holds its commit record;
     // at the head the policy measured its minutes at, if it did (#20).
     "media.render": (req, options) =>
-      guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), checking: (codec) => mediaProxy?.capabilities.checking(codec) ?? [], packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req, chainOf(options)?.read)),
+      guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), checking: (codec) => mediaProxy?.capabilities.checking(codec) ?? [], packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), ...refreshOf(mediaProxy), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req, chainOf(options)?.read)),
     // 6E Task 15: `fin render --list-templates`.
     "media.templates": (req) => guard("media.templates", mediaTemplates({ caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templates }, req)),
     // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).

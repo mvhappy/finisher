@@ -107,6 +107,7 @@ fn merge(item: &str, with: &str) -> Op {
     CaptionMerge {
         item: item.into(),
         with: with.into(),
+        keep_source: false,
     }
     .into()
 }
