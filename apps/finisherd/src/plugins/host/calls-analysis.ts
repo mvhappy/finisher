@@ -92,7 +92,7 @@ const feedMissing = (details: { fingerprint?: string; asset?: string }): FinErro
   finError("ARTIFACT_NOT_FOUND", "the input's 16 kHz analysis feed is not cached yet", { ...details, reason: "feedMissing", retryable: true }, "the analysis is retried once; the host makes the feed before an analysis starts");
 
 const inputLimit = (cap: number, used: number): FinError =>
-  finError("MEDIA_LIMIT", `a job may copy at most ${cap} bytes into in/`, { limit: "inputBytes", maxBytes: cap, usedBytes: used }, "read less at once: page the input with ranges");
+  finError("MEDIA_LIMIT", `a job may copy at most ${cap} bytes into in/`, { limit: "inputBytes", maxBytes: cap, bytes: used }, "read less at once: page the input with ranges");
 
 /** Whether `meta` is the `pcm16m` feed this build makes (its recipe, render and audio versions). */
 function currentPcm16m(meta: EntryMeta): boolean {
@@ -200,7 +200,7 @@ export function makeAnalysisCalls() {
       }
       const range = p.range;
       if (range !== undefined && range.toMs - range.fromMs > MAX_PCM_RANGE_MS) {
-        return yield* Effect.fail(finError("MEDIA_LIMIT", `one media.pcm call copies at most ${MAX_PCM_RANGE_MS} ms`, { limit: "rangeMs", maxMs: MAX_PCM_RANGE_MS }, "page the input with ranges of at most 30 minutes"));
+        return yield* Effect.fail(finError("MEDIA_LIMIT", `one media.pcm call copies at most ${MAX_PCM_RANGE_MS} ms`, { limit: "rangeMs", max: MAX_PCM_RANGE_MS }, "page the input with ranges of at most 30 minutes"));
       }
       const inDir = yield* inDirOf(c, "media.pcm");
       let fingerprint: string;
@@ -229,7 +229,7 @@ export function makeAnalysisCalls() {
       if (meta === undefined || extent === undefined || dir === null) return yield* Effect.fail(feedMissing(named));
       const perMs = PCM_RATE / 1000;
       if (range === undefined && extent.frames > MAX_PCM_RANGE_MS * perMs) {
-        return yield* Effect.fail(finError("MEDIA_LIMIT", "the input is longer than one media.pcm call copies: name a range", { limit: "rangeMs", maxMs: MAX_PCM_RANGE_MS, inputMs: Math.floor(extent.frames / perMs) }, "page the input with ranges of at most 30 minutes"));
+        return yield* Effect.fail(finError("MEDIA_LIMIT", "the input is longer than one media.pcm call copies: name a range", { limit: "rangeMs", max: MAX_PCM_RANGE_MS, value: Math.floor(extent.frames / perMs) }, "page the input with ranges of at most 30 minutes"));
       }
       const start = range === undefined ? 0 : range.fromMs * perMs;
       if (start >= extent.frames) {

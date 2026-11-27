@@ -139,7 +139,7 @@ describe("media.pcm", () => {
     const job = r.job({ branch: "main" });
     r.inDir(job);
     const long = await r.call(job, "media.pcm", { asset: "a1", range: { fromMs: 0, toMs: 30 * 60_000 + 1 }, ...PCM });
-    expect(long.ok || long.error).toMatchObject({ code: "MEDIA_LIMIT", details: { limit: "rangeMs", maxMs: 1_800_000 } });
+    expect(long.ok || long.error).toMatchObject({ code: "MEDIA_LIMIT", details: { limit: "rangeMs", max: 1_800_000 } });
     expect(codeOf(await r.call(job, "media.pcm", { asset: "a1", range: { fromMs: 0, toMs: 30 * 60_000 }, ...PCM }))).toBe("ok");
     // An input of 31 minutes without a range (its entry as listed): refused, never cut.
     const meta = (await r.media.entriesFor({ fingerprint: FP1 }))[0]!;
@@ -558,7 +558,7 @@ describe("job.submit", () => {
     const childJob = r.job({ id: child, branch: "main" });
     for (let i = 0; i < 6; i++) expect(codeOf(await submit(r, childJob, run))).toBe("ok");
     const over = await submit(r, childJob, run);
-    expect(over.ok || over.error).toMatchObject({ code: "CALL_LIMIT", details: { method: "job.submit", limit: 16 } });
+    expect(over.ok || over.error).toMatchObject({ code: "CALL_LIMIT", details: { limit: 16 } });
     expect(codeOf(await submit(r, root, run))).toBe("CALL_LIMIT");
     await r.cold.wait(child);
     // Dropped once every job of the chain ended (the engine's end hook releases the child).

@@ -96,7 +96,7 @@ export function makeJobSubmits() {
       const root = rootOf.get(job.id) ?? job.id;
       const chain = chains.get(root) ?? { count: 0, live: new Set([job.id]) };
       if (chain.count >= MAX_JOB_SUBMITS) {
-        return yield* Effect.fail(finError("CALL_LIMIT", `a job and the jobs it started submit at most ${MAX_JOB_SUBMITS} jobs`, { method: "job.submit", limit: MAX_JOB_SUBMITS }, "submit fewer analyses from one run"));
+        return yield* Effect.fail(finError("CALL_LIMIT", `a job and the jobs it started submit at most ${MAX_JOB_SUBMITS} jobs`, { limit: MAX_JOB_SUBMITS, job: root }, "submit fewer analyses from one run"));
       }
       chain.count += 1;
       chains.set(root, chain);
