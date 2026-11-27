@@ -185,11 +185,11 @@ export function solidPng(width: number, height: number, rgb: readonly [number, n
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) raw.set(rgb, y * row + 1 + x * 3);
   // zlib: header, stored blocks of at most 65535 bytes, Adler-32.
   const blocks: number[] = [0x78, 0x01];
-  for (let at = 0; at < raw.length || at === 0; at += 65535) {
+  if (!(width > 0 && height > 0)) throw new RangeError("the PNG needs at least one pixel");
+  for (let at = 0; at < raw.length; at += 65535) {
     const part = raw.subarray(at, Math.min(raw.length, at + 65535));
     const last = at + 65535 >= raw.length ? 1 : 0;
     blocks.push(last, part.length & 0xff, part.length >> 8, ~part.length & 0xff, (~part.length >> 8) & 0xff, ...part);
-    if (raw.length === 0) break;
   }
   let a = 1;
   let b = 0;

@@ -53,7 +53,7 @@ export function judge(rows: readonly Row[], strict: boolean): Verdict {
 /** Records `rows` (and `extra`) as the test's JSON output and judges them; the spec asserts `failures` empty. */
 export function record(info: TestInfo, name: string, rows: readonly Row[], extra: Record<string, unknown> = {}): Verdict {
   const v = judge(rows, strictTiming());
-  const body = JSON.stringify({ test: info.title, project: info.project.name, strict: v.strict, rows: v.rows, ...extra }, null, 2);
+  const body = JSON.stringify({ ...extra, test: info.title, project: info.project.name, strict: v.strict, rows: v.rows }, null, 2);
   const path = info.outputPath(`${name}.json`);
   writeFileSync(path, body);
   info.annotations.push({ type: name, description: JSON.stringify({ strict: v.strict, rows: v.rows }) });

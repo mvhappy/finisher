@@ -65,12 +65,13 @@ test.describe("budgets", () => {
   });
 
   test("scrub_latency_p95_recorded", async ({ opened, harness }, info) => {
-    const p = await project(harness);
+    // A project of its own: no frame of it is in the server's cache yet (a scrub to a new frame).
+    const p = await flashBeepProject(harness);
     const page = opened.page;
     await open(page, harness, p);
-    // 16 times never asked before (between frame starts, so no answer of the playback rows is
-    // reused), spread over the timeline.
-    const times = Array.from({ length: 16 }, (_, j) => `${42 * j + 1}/60`);
+    // 16 frame starts spread over the timeline (a frame start gets a frame event of its own;
+    // a time between two has none), as canonical rationals, which is how the player names them.
+    const times = Array.from({ length: 16 }, (_, j) => frameStart(21 * j + 13, 30));
     const r = await page.evaluate((t) => window.__harness.budgets.scrub(t), times);
     await page.evaluate(() => window.__harness.budgets.close());
     const rows: Row[] = [
@@ -96,7 +97,7 @@ test.describe("budgets", () => {
       { name: "quantumP99Us", unit: "µs", value: round(worst.p99Us, 1), ci: 20_000, strict: 1500, reference: 500 },
       { name: "quantumMaxUs", unit: "µs", value: round(worst.maxUs, 1) },
     ];
-    const v = record(info, "quantum", rows, { where: r.where, rows: r.rows });
+    const v = record(info, "quantum", rows, { where: r.where, quanta: r.rows });
     expect(r.rows.map((x) => x.quanta)).toEqual([3750, 3750]);
     expect(v.failures).toEqual([]);
   });
@@ -128,4 +129,11 @@ test.describe("budgets", () => {
  */
 function compositeGpuRow(provider: string): Row {
   return { name: "compositeGpuP95Ms", unit: "ms", value: null, strict: 12, reference: 4, note: `not available (provider ${provider})` };
+}
+
+/** Frame `k`'s start at `fps`, a reduced Rational. */
+function frameStart(k: number, fps: number): string {
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  const g = gcd(k, fps);
+  return fps / g === 1 ? `${k / g}` : `${k / g}/${fps / g}`;
 }

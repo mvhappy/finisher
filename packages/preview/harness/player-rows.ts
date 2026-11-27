@@ -21,6 +21,8 @@ export interface FrameSeen {
   time: string | null;
   frame: number;
   stale?: boolean;
+  /** Drawn after its due time on the glass (6F Task 22). */
+  late?: boolean;
   provider?: string;
   shown?: string | null;
   /** `performance.now()` when the event came. */

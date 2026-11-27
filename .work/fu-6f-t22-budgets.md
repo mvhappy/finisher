@@ -5,15 +5,14 @@ Harness rows that measure and record (JSON test output) drops at the headless rA
 quantum cost and the in-page A/V offset; §14 bounds gated only under FIN_STRICT_TIMING=1.
 
 ## Status
-- Written: harness/{flash-beep.ts, budgets.ts, budget-rows.ts, av-capture/README.md},
-  specs/{budgets.spec.ts, av-sync.spec.ts}; harness.ts namespace not wired yet (failing-first run).
+- Implemented; `harness budgets av-sync` 15/15 on Chromium and both Electron shells; As-built note written.
+- Awaiting coordinator review; not merged into sp4c-edit-breadth.
 
 ## Next step
-- Failing run, wire `budgets` into harness.ts, run `harness budgets av-sync`, set CI bounds from
-  measured numbers, As-built note under Task 22, commit, push.
+- Review findings, if any; the coordinator lands it.
 
 ## Blockers/questions
-- none
+- Chromium's on-time A/V p95 was 29 ms against the 33.3 ms CI bound on a loaded host: little headroom.
 
 ## Last verification
-- tsc -p packages/preview/tsconfig.harness.json: fails only on the missing `budgets` namespace.
+- 2026-11-27: harness budgets av-sync 15/15 (3 shells, Chromium re-run after the last edit); vitest player.test.ts 13/13; tsc clean; gates 57/57.
