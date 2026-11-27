@@ -220,10 +220,13 @@ impl Engines for OnnxEngines<'_> {
         samples: &[f32],
         offset_ms: u64,
     ) -> Result<Vec<AsrWord>, PluginError> {
-        // The VAD is done once ASR starts.
+        // The VAD is done once ASR starts, and English needs no whisper after its detection.
         self.vad = None;
         match lang {
-            Lang::En => self.parakeet_words(samples, offset_ms),
+            Lang::En => {
+                self.whisper = None;
+                self.parakeet_words(samples, offset_ms)
+            }
             _ => self.whisper_words(lang, samples),
         }
     }
