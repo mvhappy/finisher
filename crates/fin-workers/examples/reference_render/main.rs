@@ -106,7 +106,7 @@ impl SourceProvider for Decoded<'_> {
 pub(crate) fn fail(msg: &str) -> ! {
     eprintln!("reference_render: {msg}");
     eprintln!(
-        "usage: reference_render <jobdir> [--png <file>]… | <jobdir> --export <mp4> [--audio-out <file>] | --pairs <reference.png> <frame.png>… | --t5-pngs <mp4> <frame> <reference.png>…"
+        "usage: reference_render <jobdir> [--png <file>]… | <jobdir> --export <mp4> [--audio-out <file>] | --pairs <reference.png> <frame.png>… | --t5-pngs <mp4> <frame> <reference.png>… | --regions <mp4> <frame>:<x>,<y>,<w>,<h>…"
     );
     std::process::exit(2)
 }
@@ -183,6 +183,9 @@ fn main() {
     }
     if args.first().is_some_and(|a| a == "--t5-pngs") {
         return pngs::run(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "--regions") {
+        return pngs::regions(&args[1..]);
     }
     let mut dir = None;
     let mut pngs: Vec<PathBuf> = Vec::new();

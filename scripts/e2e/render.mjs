@@ -104,6 +104,12 @@ function oracle(jobDir, file, audioOut) {
   return JSON.parse(out.trim().split("\n").pop()).export;
 }
 
+/** `reference_render --regions`: the mean Y, U and V of each `<n>:<x>,<y>,<w>,<h>` of the export at `file`. */
+function regions(file, specs) {
+  const out = cargo(["run", "-q", "--release", "-p", "fin-workers", "--example", "reference_render", "--", "--regions", file, ...specs]);
+  return JSON.parse(out.trim().split("\n").pop()).regions;
+}
+
 /**
  * Runs `fin <args> --json` while copying its job directory aside to `aside` (the oracle's input),
  * up to three times (`--overwrite` from the second); answers the report.
@@ -332,7 +338,7 @@ export async function run() {
 
     if (fonts) {
       await timed("4b", "the reel export (6E Task 19): clips with frame ids, a caption, the Lottie graphic and music exported; ids exact, −14 LUFS ± 0.1 LU", () =>
-        reelExport({ sd, tmp, jobs, fin, finRaw, renderAside, oracle, makeFixture, waitFor, need }),
+        reelExport({ sd, tmp, jobs, fin, finRaw, renderAside, oracle, regions, makeFixture, waitFor, need }),
       );
     } else log("step 4b: the reel export skipped (no warmed font cache: FIN_FONT_CACHE; FIN_REQUIRE_FONTS=1 fails instead)");
 
