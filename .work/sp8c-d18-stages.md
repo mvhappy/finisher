@@ -5,12 +5,14 @@
 
 ## Status
 - Done and ticked: stages, catalog extension, 5D additions, `PluginTables.onChange`, `ModelsTag`, `analyzeOutcome` fix; merged `home/sp4c-edit-breadth`.
+- Review fixes in progress: B1 (`StageSpec.default`, `runsStage`), B2 (`StageSpec.inputsGone`), optional 1-7; tests written, code in place.
 
 ## Next step
-- Owner review and landing.
+- Run the new tests against the old code (fail first), then the full verification set; commit, push.
+- Then owner review and landing (lane p3b).
 
 ## Blockers/questions
-- Open (in the As-built note): a `default: false` stage runs in libraries with no `stages` list once its models are ready (5D `forLibrary`).
+- None.
 
 ## Last verification
-- tsc pass; vitest analysis-*, library/, plugins-calls(-analysis), plugins-lifecycle, plugins-bundled*, plugins-registries 480/480; clippy pass; `node scripts/gates.mjs`: all 58 passed.
+- tsc pass (fixes in place); vitest not yet run on the fixes.
