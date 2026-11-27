@@ -94,9 +94,14 @@ runner script finds, never created without asking) and measure on the Mac (throu
 
 ### Task 7: incremental builds for the edit-test loop
 
-The dotfiles turn incremental off everywhere (disk). Measure `cargo test -p fin --no-run` after a
-one-line edit in `crates/fin` with and without `CARGO_INCREMENTAL=1`, and the disk cost; bring the
-owner the trade-off (e.g. incremental for workspace crates only, or per-lane opt-in).
+The dotfiles turn incremental off everywhere (disk), and sccache refuses incremental builds
+outright ("incremental compilation is prohibited"). Measured (`cargo test -p fin --no-run`, sccache
+off for both, load 12–28): a comment edit in `crates/fin` 23–24 s → 8–9 s; an added function in
+`fin-core` 64–82 s → 22–35 s. Cost: the dir's `debug/incremental` grew 4.5 GB (8.5 → 13 GB). Since
+sccache barely hits Rust across target dirs (above) but does cache C/C++ for the `-sys` crates,
+measure keeping only the C cache (`CC="sccache cc"`, `CXX="sccache c++"`, no `RUSTC_WRAPPER`)
+against today's wrapper on a cold build, then bring the owner: incremental for the dev profile,
+sccache for C only, and Task 5's per-lane dir (which recovers the third-party reuse).
 
 ### Task 8: measurement coverage
 

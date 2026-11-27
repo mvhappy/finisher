@@ -7,9 +7,14 @@ Status:
 - Found: sccache ~0% Rust hits across target dirs (build-script crates key on OUT_DIR); SCCACHE_BASEDIRS no help.
 - Found: every vitest run rebuilds the release test-hooks addon + 4 cargo builds (globalSetup).
 - Found: crates/fin has ~64 integration test binaries (64 links, run serially by cargo test).
-- Cold `cargo test -p fin --no-run --timings` running (target ~/.cache/fin-targets/lanef).
+- nextest -p fin 78-106 s vs cargo test 139-169 s. Gates cold 573 s, warm 74 s.
+- Incremental (no sccache): fin edit 23->9 s, fin-core edit 64-82->22-35 s, +4.5 GB.
 
-Next step: read timings; time gates per step; write plan docs/superpowers/plans/2026-11-27-test-speed.md.
+Tasks (plan docs/superpowers/plans/2026-11-27-test-speed.md): #851-#858. Held: #851 nextest, #854 typecheck,
+  #857 incremental. Lane a holds #856 (macOS RAM disk).
+Next step: C-only sccache cold build vs rustc wrapper (running); then owner proposal (incremental +
+  sccache C-only + per-lane dir); nextest config + per-crate parity; typecheck stall under load.
+- tsc 7 on apps/finisherd stalled 37 min at load 31 (gate was 23 s at low load): profile threads/memory.
 
 Blockers/questions: orch asked for fleet numbers.
 - Split with L4 agreed: L4 owns land-check.sh, land-plan.mjs, check-golden-schema.mjs. Tell L4 before
