@@ -31,6 +31,9 @@ use crate::{Store, StoreError};
 pub(crate) struct Pending {
     pub(crate) since: Instant,
     pub(crate) wait_until: Option<Instant>,
+    /// The database knew the branch at its acquisition: a pass that takes it out (orphans or
+    /// deletes it) lifts the block, which then guards nothing (`Store::after_pass`).
+    pub(crate) known: bool,
 }
 
 impl Pending {

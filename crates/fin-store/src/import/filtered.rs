@@ -117,11 +117,7 @@ impl Store {
         } = read;
         // Its cache holds verified write-once files, valid whatever the verdict: the chain's
         // entries join the store's cache, never replacing a newer one a tick pass left.
-        let dirs: Vec<std::path::PathBuf> = all
-            .iter()
-            .filter_map(|b| Some(self.folder.describe(&FolderKey::segments(b).ok()?)))
-            .collect();
-        self.import.scanner.adopt_dirs(&scanner, &dirs);
+        self.import.scanner.adopt_dirs(scanner);
         let mut clean = BTreeSet::new();
         let Ok(folder) = folder else {
             return Ok(clean);

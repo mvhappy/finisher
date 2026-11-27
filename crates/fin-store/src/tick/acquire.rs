@@ -271,7 +271,16 @@ impl Store {
             self.ctl.open_gate(branch);
         } else {
             let since = now;
-            self.ctl.arm(branch, Pending { since, wait_until });
+            let known = crate::db::latest_rev(&self.conn, branch)
+                .ok()
+                .flatten()
+                .is_some();
+            let pending = Pending {
+                since,
+                wait_until,
+                known,
+            };
+            self.ctl.arm(branch, pending);
         }
         self.ctl.contenders.remove(branch);
         self.ctl.retry_at.remove(branch);
@@ -427,11 +436,12 @@ impl Store {
         let own = crate::devices::own_hashes(&self.conn, &self.project_id, &self.server_id)
             .unwrap_or_default();
         let dirs = [branch.to_string()];
-        match self
-            .import
-            .scanner
-            .scan_branch_dirs(self.folder.as_ref(), self.dir_cache(), &dirs)
-        {
+        let listed =
+            self.import
+                .scanner
+                .scan_branch_dirs(self.folder.as_ref(), self.dir_cache(), &dirs);
+        self.import.scanner.settle_dirs();
+        match listed {
             Ok(entries) => entries.iter().any(|e| {
                 matches!(e, crate::scan::Entry::Segment { seg, .. }
                     if seg.header.branch == branch

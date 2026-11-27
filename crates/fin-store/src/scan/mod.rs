@@ -204,6 +204,9 @@ enum Place<'a> {
 #[derive(Default, Clone)]
 pub struct Scanner {
     cache: Arc<HashMap<PathBuf, Cached>>,
+    /// What the last [`Scanner::scan_branch_dirs`] found: its directories and their entries,
+    /// for the cache that owns them (`dirs::settle_dirs`, `dirs::adopt_dirs`).
+    dirs_found: Option<(Vec<PathBuf>, HashMap<PathBuf, Cached>)>,
     /// Raised: the scan stops before its next segment or snapshot file (`Interrupted`; an
     /// in-session seed rebuild's cancel, `crate::rebuild::live`).
     pub(crate) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,

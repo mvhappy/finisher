@@ -86,6 +86,7 @@ fn a_run_lets_go_of_a_lease_nobody_used_since_it_took_it() {
         let pending = Pending {
             since: now,
             wait_until: None,
+            known: true,
         };
         s.ctl.arm(MAIN, pending);
         s.ctl.open_gate(MAIN);
@@ -139,6 +140,7 @@ fn a_run_that_cannot_run_while_its_wait_runs_leaves_the_gate_pending_on_a_lease_
     let pending = Pending {
         since: now,
         wait_until: Some(now + std::time::Duration::from_secs(10)),
+        known: true,
     };
     s.ctl.arm(MAIN, pending);
     let_go(&mut s, &gate);

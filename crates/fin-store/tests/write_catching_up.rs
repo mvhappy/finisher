@@ -219,6 +219,10 @@ fn a_child_commits_while_its_parent_waits_for_a_segment_above_the_fork() {
         fin_store::scan::hide_for_test(f);
     }
     let mut a = e.open("a");
+    assert!(
+        !a.status().waiting.is_empty(),
+        "main has no waiting segment"
+    );
     try_once(&mut a, "a1", side).unwrap();
     for f in &first {
         fin_store::scan::unhide_for_test(f);
@@ -388,8 +392,16 @@ fn a_fork_in_the_parent_still_refuses_the_child() {
     );
 }
 
-#[test]
-fn a_parent_rewound_below_the_fork_refuses_the_child_until_the_poll_settles_it() {
+/// F holds `side`, forked inside a line of `main` that loses (A's late write after B's
+/// takeover), blocked: its write after the lost line and B's winner arrived was refused.
+struct Rewound {
+    e: Env,
+    b: Store,
+    f: Store,
+    side: String,
+}
+
+fn rewound_below_the_fork() -> Rewound {
     use integration_support::diverge::{freeze, poll_until_held};
     let e = env();
     let mut a = e.create("a");
@@ -427,9 +439,40 @@ fn a_parent_rewound_below_the_fork_refuses_the_child_until_the_poll_settles_it()
     // `main` rewinds below `side`'s fork: the inline pass refuses `side`.
     let err = try_once(&mut f, "s1", &side).unwrap_err();
     retry_ms(&err);
+    Rewound { e, b, f, side }
+}
+
+#[test]
+fn a_parent_rewound_below_the_fork_refuses_the_child_until_the_poll_settles_it() {
+    let Rewound { e, b, mut f, side } = rewound_below_the_fork();
     // The poll rewinds `main` and orphans `side`: what the full pass leaves.
     e.poll(&mut f);
     assert_eq!(f.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());
     let err = try_once(&mut f, "s1", &side).unwrap_err();
     assert_eq!(err.code, "BRANCH_NOT_FOUND", "{err:?}");
+}
+
+#[test]
+fn a_blocked_branch_the_poll_orphans_is_lifted_and_idle_released() {
+    let Rewound {
+        e,
+        b: _b,
+        mut f,
+        side,
+    } = rewound_below_the_fork();
+    e.poll(&mut f);
+    assert!(held(&f, &side).is_some());
+    // Its block guards nothing now: the lease goes idle like any.
+    for _ in 0..20 {
+        e.advance(2);
+        e.poll(&mut f);
+    }
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while held(&f, &side).is_some() && std::time::Instant::now() < until {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        held(&f, &side).is_none(),
+        "kept by a block that guards nothing"
+    );
 }

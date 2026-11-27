@@ -318,6 +318,18 @@ impl Store {
             let Some(p) = self.ctl.gate_of(&b) else {
                 continue;
             };
+            // A branch the pass took out (orphaned, deleted): its block guards nothing (its
+            // writes fail `BRANCH_NOT_FOUND`), and kept it would hold the lease from its idle
+            // release until the store closes.
+            if p.known
+                && crate::db::latest_rev(&self.conn, &b)
+                    .ok()
+                    .flatten()
+                    .is_none()
+            {
+                self.ctl.open_gate(&b);
+                continue;
+            }
             let arriving = kind.is_sync()
                 && crate::folder::FolderKey::segments(&b)
                     .is_ok_and(|d| self.follow.arriving_in(&self.folder.describe(&d)));
