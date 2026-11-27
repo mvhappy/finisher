@@ -13,7 +13,8 @@
 # Settings: LAND_CARGO_TARGET_DIR (default ~/.cache/fin-targets/land-check: kept between landings,
 # so builds are incremental; one per checkout, never shared), LAND_CACHE_DIR (default
 # ~/.cache/fin-land: the warmed font cache, keyed by the font catalog, and the wasm-bindgen CLI of
-# the locked version), LAND_MIN_FREE_GB (default 25: fail early below it).
+# the locked version), LAND_MIN_FREE_GB (default 25: fail early below it), LAND_CHECK_FAIL_FAST=1
+# (stop at the first failing step; by default every step runs and the check fails at the end).
 # Needs Node and pnpm, the Rust toolchain, cmake and nasm, cargo-deny and, for the GPU tests,
 # lavapipe (FIN_GPU=software FIN_REQUIRE_GPU=1, as CI's Linux job). Network on a first run: the
 # submodules, the npm packages, the fonts, the wasm-bindgen CLI, the pinned Codex.
@@ -113,7 +114,14 @@ disk() {
 step "disk" disk
 step "submodules" "git submodule update --init --recommend-shallow --jobs 4"
 step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
+# Every planned step runs even after one failed (unless LAND_CHECK_FAIL_FAST=1), so a rejection
+# names every failure at once; the check fails at the end.
+failed=0
 while IFS=$'\t' read -r name run; do
   [ -n "$name" ] || continue
-  step "$name" "$run"
+  if ! step "$name" "$run"; then
+    failed=1
+    [ "${LAND_CHECK_FAIL_FAST:-0}" != 1 ] || exit 1
+  fi
 done <<< "$plan"
+[ "$failed" = 0 ] || exit 1

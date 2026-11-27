@@ -211,7 +211,9 @@ function closureDown(name, deps) {
   return seen;
 }
 
-/** The commands for a selection: [{name, run}] in order. `land_*` are land-check.sh's functions. */
+/** The commands for a selection: [{name, run}] in order. `land_*` are land-check.sh's functions.
+ * Every cargo test line is CI's plus `--no-fail-fast`: a rejected landing names all its failing
+ * tests at once (land-check.sh also runs every step after a failed one). */
 export function steps(sel, { crates, packages }) {
   const out = [];
   const add = (name, run) => out.push({ name, run });
@@ -250,7 +252,7 @@ export function steps(sel, { crates, packages }) {
     const wasmEnv = sel.wasm ? "FIN_REQUIRE_WASM=1 " : "";
     add("vitest", `${wasmEnv}FIN_REQUIRE_SERVER=1 pnpm exec vitest run --passWithNoTests${dirs}`);
   }
-  return out;
+  return out.map((s) => ({ ...s, run: s.run.replaceAll("cargo test --release", "cargo test --no-fail-fast --release") }));
 }
 
 /** The whole plan for `changed`. */

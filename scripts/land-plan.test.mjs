@@ -63,8 +63,8 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   // fin → finisherd and eval; fin-node and fin-workers → the addon package and eval; fin-wasm → preview.
   assert.deepEqual(p.packages, ["@finisher/eval", "@finisher/fin-node", "@finisher/plugin-sdk", "@finisher/preview", "finisherd"]);
   assert.equal(p.wasm, true);
-  assert.equal(cmd(p, "rust tests"), 'FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 cargo test --release -p fin-core -p fin-media -p fin-workers -p fin-wasm -p fin -p fin-node');
-  assert.equal(cmd(p, "rust fin-node"), SEPARATE_LINES["fin-node"]);
+  assert.equal(cmd(p, "rust tests"), 'FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 cargo test --no-fail-fast --release -p fin-core -p fin-media -p fin-workers -p fin-wasm -p fin -p fin-node');
+  assert.equal(cmd(p, "rust fin-node"), SEPARATE_LINES["fin-node"].replace("cargo test", "cargo test --no-fail-fast"));
   // fin's online tests load the production addon; everything else the test-hooks one.
   assert.deepEqual(names(p).slice(0, 5), ["golden-schema", "gates", "fin-node build", "fin-node build:test", "font cache"]);
   assert.ok(names(p).indexOf("wasm checks") < names(p).indexOf("vitest"));
@@ -78,7 +78,7 @@ test("a fin-wasm-only change: its native tests, the browser builds and the previ
   assert.deepEqual(p.crates, ["fin-wasm"]);
   assert.deepEqual(p.packages, ["@finisher/preview"]);
   assert.deepEqual(names(p), ["golden-schema", "gates", "fin-node build:test", "font cache", "rust tests", "wasm build", "wasm checks", "vitest"]);
-  assert.match(cmd(p, "rust tests"), /cargo test --release -p fin-wasm$/);
+  assert.match(cmd(p, "rust tests"), /cargo test --no-fail-fast --release -p fin-wasm$/);
   assert.match(cmd(p, "wasm build"), /^land_wasm_bindgen && node scripts\/build-wasm\.mjs$/);
   assert.match(cmd(p, "vitest"), /^FIN_REQUIRE_WASM=1 .* packages\/preview$/);
 });
@@ -107,7 +107,7 @@ test("global triggers select everything; the default line then has no -p", () =>
   for (const f of ["Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".cargo/config.toml", "scripts/tmpfs-test-runner.sh"]) {
     const p = run([f]);
     assert.equal(p.crates.length, CRATES.length, f);
-    assert.equal(cmd(p, "rust tests"), 'FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 cargo test --release', f);
+    assert.equal(cmd(p, "rust tests"), 'FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 cargo test --no-fail-fast --release', f);
   }
   for (const f of ["pnpm-lock.yaml", "package.json", "vitest.config.ts", "tsconfig.base.json", "pnpm-workspace.yaml"]) {
     const p = run([f]);
@@ -119,7 +119,7 @@ test("global triggers select everything; the default line then has no -p", () =>
 test("vendored sources: a submodule selects the crate that builds it; a patched crate its dependents; an unnamed one everything", () => {
   assert.deepEqual(run(["third_party/svt-av1"]).crates, ["fin-svt-sys"]);
   assert.deepEqual(run(["third_party/cros-codecs/src/vp9.rs"]).crates, ["fin-codecs"]);
-  assert.equal(cmd(run(["third_party/cros-codecs/src/vp9.rs"]), "rust fin-codecs"), SEPARATE_LINES["fin-codecs"]);
+  assert.equal(cmd(run(["third_party/cros-codecs/src/vp9.rs"]), "rust fin-codecs"), SEPARATE_LINES["fin-codecs"].replace("cargo test", "cargo test --no-fail-fast"));
   const all = run(["third_party/new-lib/src/a.c"]);
   assert.equal(all.crates.length, CRATES.length);
   assert.equal(all.packages.length, PACKAGES.length);
@@ -132,14 +132,14 @@ test("CI's separate lines and the plugin tooling run only when selected", () => 
   for (const f of ["crates/fin-plugin-sdk/src/lib.rs", "examples/plugins/rust-tools/src/main.rs", "examples/plugins/ts-tools/src/plugin.ts", "packages/plugin-sdk/src/index.ts"]) {
     const p = run([f]);
     assert.ok(names(p).includes("plugin conformance"), f);
-    assert.match(cmd(p, "plugin conformance"), /cargo test --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools -p fin-plugin-sdk/);
+    assert.match(cmd(p, "plugin conformance"), /cargo test --no-fail-fast --release -p fin-plugin-test -p fin-plugin-cli -p example-rust-tools -p fin-plugin-sdk/);
   }
 });
 
 test("every cargo test line the plan can emit is one of ci.yml's", () => {
   const ci = cargoTestInvocations(readFileSync(new URL(`../${WORKFLOW}`, import.meta.url), "utf8")).map((a) => a.join(" "));
   const p = run(["Cargo.lock", "examples/plugins/ts-tools/x.ts"]);
-  const lines = p.steps.flatMap((s) => s.run.split(" && ")).map((l) => /cargo test (.*)$/.exec(l)?.[1]).filter(Boolean);
+  const lines = p.steps.flatMap((s) => s.run.split(" && ")).map((l) => /cargo test --no-fail-fast (.*)$/.exec(l)?.[1]).filter(Boolean);
   assert.ok(lines.length >= 6);
   for (const l of lines) assert.ok(ci.includes(l), `not in ci.yml: cargo test ${l}`);
 });
