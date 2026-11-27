@@ -63,7 +63,15 @@ export function makeJobSubmits() {
   /** Submits per root, and the live jobs of its chain. */
   const chains = new Map<string, { count: number; live: Set<string> }>();
 
-  const act = (deps: JobSubmitDeps | undefined, job: JobView, owner: JobOwner, narrowed: JobRights, p: JobSubmit, reached: (fingerprint: string) => Effect.Effect<boolean, FinError>): Effect.Effect<unknown, FinError> =>
+  const act = (
+    deps: JobSubmitDeps | undefined,
+    job: JobView,
+    owner: JobOwner,
+    narrowed: JobRights,
+    p: JobSubmit,
+    reached: (fingerprint: string) => Effect.Effect<boolean, FinError>,
+    admit: (job: string, fingerprint: string) => void = () => {},
+  ): Effect.Effect<unknown, FinError> =>
     Effect.gen(function* () {
       if (deps === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not take plugin submits", { method: "job.submit" }));
       const via = job.via?.plugin ?? "";
@@ -103,6 +111,8 @@ export function makeJobSubmits() {
         ...(job.project === undefined ? {} : { project: job.project }),
       };
       const made = yield* deps.submit(owner, spec);
+      // The input the new job may read when its rights are branch-limited (`calls-analysis.ts`).
+      if (typeof fingerprint === "string") admit(made.id, fingerprint);
       // A deduped submit joins a job another chain may own: it keeps its root.
       if (!rootOf.has(made.id)) {
         rootOf.set(made.id, root);

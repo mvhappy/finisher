@@ -461,6 +461,37 @@ describe("job.submit", () => {
     await r.cold.wait(a.value.job as string);
   });
 
+  test("branch_limited_submitted_job_reads_only_its_input", async () => {
+    // Re-check of 7212696e7 (#684): an agent limited to `main` submits on its input; the
+    // branchless child reads that input alone, never a file vetted only on another branch of P1.
+    const r = await world();
+    const FP9 = `fp2:${"9".repeat(64)}`;
+    r.world.assets[P1]!.other!.b1 = { kind: "media", fingerprint: FP9 };
+    r.world.vetted.set(`${P1}\u0000b1`, FP9);
+    await r.pcm("fp1", tone(1600));
+    await r.pcm(FP9, tone(1600));
+    await r.artifact(FP9);
+    const agentJob = r.job({ owner: AGENT, branch: "main" });
+    // The agent's own job may not read the other branch's file.
+    r.inDir(agentJob);
+    expect(codeOf(await r.call(agentJob, "media.pcm", { fingerprint: FP9, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    const a = await submit(r, agentJob, r.cold.run({ sleepMs: 2000, ...writes() }, { n: 80 }));
+    if (!a.ok) throw new Error(JSON.stringify(a.error));
+    const child = await Effect.runPromise(r.cold.engine.get(a.value.job as string));
+    expect((child.rights as { branch?: unknown }).branch).toEqual({ root: "main", subtree: true });
+    r.inDir(child);
+    expect(codeOf(await r.call(child, "media.pcm", { fingerprint: "fp1", ...PCM }))).toBe("ok");
+    expect(codeOf(await r.call(child, "media.pcm", { fingerprint: FP9, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    expect(await r.call(child, "analysis.find", { fingerprint: FP9, kind: "transcript" })).toEqual({ ok: true, value: {} });
+    // Its own submits re-use only that input.
+    expect(codeOf(await submit(r, child, r.cold.run(writes(), { fingerprint: FP9, n: 81 })))).toBe("ARTIFACT_NOT_FOUND");
+    expect(codeOf(await submit(r, child, r.cold.run(writes(), { n: 82 })))).toBe("ok");
+    // Dropped at release (and so after a restart): a miss, fail closed.
+    r.cold.host.calls.release(child.id);
+    expect(codeOf(await r.call(child, "media.pcm", { fingerprint: "fp1", ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    await r.cold.wait(child.id);
+  });
+
   test("job_submit_mismatched_artifact_refused", async () => {
     // A run whose artifact is not its recipe's id (or whose recipe is of another input) is refused
     // before it is submitted: a dedupe on it could join another project's live job.

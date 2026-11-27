@@ -27,7 +27,7 @@
 // it fails; inline pages do not count. Every per-job state goes at `release`.
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { FinError, JobView } from "@finisher/contracts";
+import { type FinError, isAgentSession, type JobView } from "@finisher/contracts";
 import type { AnalysisGet, AnalysisFind, EntryMeta, JobRights, MediaPcm, RuntimeClass } from "@finisher/core-types";
 import { blake3Hex, copyPcmRange, type MediaCache, mediaVersions } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -110,6 +110,11 @@ export function makeAnalysisCalls() {
   const checked = new Map<string, Set<string>>();
   /** Artifacts a job read, pinned once each until it ends. */
   const holds = new Map<string, Map<string, AnalysisHold>>();
+  /**
+   * The input each job submitted by `job.submit` was checked against, by job id: what a
+   * branch-limited one reaches (never kept across a restart: its reads are then a miss).
+   */
+  const inputs = new Map<string, string>();
   /** A number per `media.pcm` copy: each pins its entry under its own holder. */
   let copies = 0;
 
@@ -170,9 +175,14 @@ export function makeAnalysisCalls() {
         assets = Object.entries(all).flatMap(([asset, record]) => (record.fingerprint === fingerprint ? [{ asset, record, fingerprint }] : []));
       }
       const own = assets.length > 0;
-      // A job with a project and no branch: the project's vetted row of the fingerprint (#684
-      // evidence 1 is keyed by project and asset, never by branch, so this widens nothing).
-      if (!own && project !== undefined && c.branch === undefined && deps.vettedHolds?.(project, fingerprint) === true) return true;
+      if (!own && project !== undefined && c.branch === undefined) {
+        // A job with a project and no branch (`plugin.analyze`). Project-wide rights: the
+        // project's vetted row of the fingerprint (#684 evidence 1 is keyed by project and asset,
+        // not by branch). Branch-limited or agent rights: only the input its `job.submit` was
+        // checked against (re-check of 7212696e7): a vetted row of another branch is no reach.
+        const limited = c.rights.branch != null || isAgentSession(c.rights.principal);
+        if (limited ? inputs.get(c.job.id) === fingerprint : deps.vettedHolds?.(project, fingerprint) === true) return true;
+      }
       // No asset of the project holds it: only a library row can (no vetted probe, no file).
       const ask = { ...askOf(c.rights), projectId: project ?? "", assets: own ? assets : [{ asset: "", record: null, fingerprint }], live: live && own };
       return (yield* fingerprintReach(own ? deps.evidence : { catalogued: deps.evidence.catalogued }, ask)).has(fingerprint);
@@ -333,11 +343,14 @@ export function makeAnalysisCalls() {
       used.delete(job);
       counters.delete(job);
       checked.delete(job);
+      inputs.delete(job);
       for (const h of holds.get(job)?.values() ?? []) h.release();
       holds.delete(job);
     },
     /** Whether the job reaches `fingerprint` (`job.submit`'s check of a run's input, #684 review B1). */
     reaches: (deps: AnalysisCallDeps | undefined, c: AnalysisCall, fingerprint: string): Effect.Effect<boolean, FinError> => (deps === undefined ? Effect.succeed(false) : reached(deps, c, fingerprint)),
+    /** `job` was submitted on `fingerprint`, which its submitter reached (`job.submit`). */
+    admit: (job: string, fingerprint: string): void => void inputs.set(job, fingerprint),
     /** How many artifacts `job` holds pinned (tests). */
     holdsOf: (job: string): number => holds.get(job)?.size ?? 0,
     /** The `in/` bytes `job` holds reserved (tests). */
