@@ -1866,6 +1866,7 @@ dependencies = [
  "fin-compositor",
  "fin-container",
  "fin-core",
+ "fin-errors",
  "fin-fonts",
  "fin-graphics",
  "fin-jobhost",
