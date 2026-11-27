@@ -228,6 +228,19 @@ describe("PreviewSession fixes", () => {
     expect(delays).toEqual([250, 500, 1_000]);
     await session.close();
   });
+
+  it("rev_unavailable_resnapshots", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 3), snap("B", 8)];
+    const { session, events } = open(rpc);
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(1));
+    // The rev subscribed from can no longer be read (folded): read the branch again.
+    rpc.streams[0]?.fail(finErr("REV_UNAVAILABLE", { branch: "main", rev: 3, reason: "folded" }));
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(2));
+    expect(rpc.streams[1]?.params.fromRev).toBe(8);
+    expect(events.filter((e) => e.type === "snapshot").map((e) => (e as { reason: string }).reason)).toEqual(["start", "unavailable"]);
+    await session.close();
+  });
 });
 
 describe("the codes the session acts on (#323)", () => {
