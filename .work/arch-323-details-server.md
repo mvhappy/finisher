@@ -6,11 +6,11 @@ Typed, closed `details` for the `server`, `auth`, `devices`, `library` and `revi
 
 ## Status
 - 105 of 136 typed; 31 Open with reasons beside their rows; plan line 4e written.
-- Ready for the coordinator's merge into integration (expect conflicts in untyped.txt,
-  DETAIL_KEYS and the generated contracts: `pnpm regen --merge`).
+- Integration (`sp4c-edit-breadth`) merged in; review blockers B1–B3 fixed (plan line 4e, "Review").
+- Ready for the coordinator's re-review and merge into integration.
 
 ## Next step
-- Coordinator: merge, regen, rerun strict on the merged tree.
+- Coordinator: re-review, merge, regen, rerun strict on the merged tree.
 
 ## Blockers / questions
 - Two non-strict failures outside this diff, not checked on base: `plugins-rights.test.ts`
@@ -18,7 +18,8 @@ Typed, closed `details` for the `server`, `auth`, `devices`, `library` and `revi
   `incompatible` for `call:media.pcm`).
 
 ## Last verification
-- Whole `fin` crate strict (`FIN_STRICT_ERRORS=1 FIN_REQUIRE_SERVER=1`): green after fixes.
-- finisherd strict, 178 files in 31 batches: no refusals outside strict-errors.test.ts's own.
-- fin-errors, fin-core events, catalogue_details, clippy (fin-errors, fin-core, fin), typecheck,
-  regen no diff, check-{generated-types,file-size,commit-messages,error-ledger,rust-fmt}.
+- After the merge and B1–B3: fin-errors, fin-core events, catalogue_details, strict `fin`
+  targets (cli_edit, cli_edit_online, cli_apply, cli_online, cli_seen_write, cli_idem_echo,
+  cli_mask, cli_library, cli_asset_add, rpc_contract), fin-workers library_* and media_proxy,
+  media_bound, finisherd analysis-run*, clippy (5 crates), typecheck, regen no diff, check-*.
+- Not rerun after the merge: the whole `fin` crate and finisherd strict.
