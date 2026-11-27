@@ -8,9 +8,10 @@
 //!   mono ([`fin_audio::channels::fold_mono`]) and resamples to 16 kHz for the analysis feed.
 //!   Output frame 0 is the first audible source sample and the length is exactly
 //!   [`fin_audio::resampled_len`] of the source's frames.
-//! - [`CachedSource`] reads a `pcm48` (or `pcm16m`) cache entry's chunks: `meta.json` must
+//! - [`CachedSource`] reads a `pcm48` (or `pcm16m`) cache entry's chunks through fin-media's
+//!   one checked reader ([`PcmReader`], shared with fin-node's `copyPcmRange`): `meta.json` must
 //!   recompute its key and describe a PCM entry of this build ([`PcmEntry::of`]), and each chunk
-//!   is opened no-follow (`fin_shm::checked_open`, capped at its listed size), read whole and
+//!   is opened no-follow (`fin_shm::read_checked`, capped at its listed size), read whole and
 //!   checked against its listed size and BLAKE3 before a sample of it is used.
 //!
 //! Both are [`PcmSource`]s. A `DecodedSource` decodes forward only: a read before the frames it
@@ -24,7 +25,6 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use fin_audio::channels::{Canonical, canonical, fold_mono};
@@ -33,15 +33,12 @@ use fin_codecs::audio::{AudioLimits, AudioReader, AudioShare};
 use fin_core::CoreError;
 use fin_media::AudioTrackInfo;
 use fin_media::backend::VendorClass;
-use fin_media::cache::{CacheKey, EntryMeta, META_FILE};
-use fin_media::jobs::{MAX_PCM_SECONDS, PcmEntry, PcmLayout, PcmRecipe};
+use fin_media::cache::EntryMeta;
+use fin_media::jobs::{MAX_PCM_SECONDS, PcmEntry, PcmLayout, PcmReader, PcmRecipe};
 use serde_json::json;
 
 /// Spare capacity a decoded source keeps before giving memory back (frames).
 const SHRINK_SLACK: usize = 16_384;
-
-/// The most `meta.json` a worker reads for a PCM entry (its chunk list is long for long sources).
-const META_CAP: u64 = fin_media::cache::MAX_META_BYTES;
 
 fn internal(message: impl Into<String>) -> CoreError {
     CoreError::new("INTERNAL", message)
@@ -303,102 +300,52 @@ impl DecodedSource {
     }
 }
 
-/// `PLAN_MISMATCH {reason: cacheEntry, file?}` for an entry that is not what it says.
-fn bad_entry(message: impl Into<String>, file: Option<&str>) -> CoreError {
-    let mut details = json!({ "reason": "cacheEntry" });
-    if let Some(f) = file {
-        details["file"] = json!(f);
-    }
-    CoreError::new("PLAN_MISMATCH", message).with_details(details)
-}
+/// An entry's files as the shared reader opens them: each one under `dir` through the checked
+/// open (`fin_shm::read_checked`: no link at any segment, one link, at most its listed size).
+pub type EntryDir = Box<dyn FnMut(&str, u64) -> Result<Vec<u8>, CoreError> + Send>;
 
-/// Reads `path` whole through the checked open, at most `cap` bytes.
-fn read_checked(path: &Path, cap: u64) -> Result<Vec<u8>, CoreError> {
-    let mut f = fin_shm::checked_open(path, cap)?;
-    let mut bytes = Vec::new();
-    f.by_ref()
-        .take(cap.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| CoreError::new("IO_ERROR", e.to_string()))?;
-    Ok(bytes)
-}
-
-/// A PCM cache entry's chunks as a [`PcmSource`] (module docs).
+/// A PCM cache entry's chunks as a [`PcmSource`] (module docs): fin-media's checked
+/// [`PcmReader`] over the entry's directory.
 pub struct CachedSource {
-    dir: PathBuf,
-    meta: EntryMeta,
-    entry: PcmEntry,
-    /// The chunk held decoded, as `(index, samples)`.
-    chunk: Option<(usize, Vec<f32>)>,
+    reader: PcmReader<EntryDir>,
 }
 
 impl CachedSource {
     /// The entry in `dir` whose key is `key`: its `meta.json` checked (module docs).
     pub fn open(dir: &Path, key: &str) -> Result<CachedSource, CoreError> {
-        let bytes = read_checked(&dir.join(META_FILE), META_CAP)?;
-        let meta: EntryMeta = serde_json::from_slice(&bytes)
-            .map_err(|e| bad_entry(format!("meta.json: {e}"), Some(META_FILE)))?;
-        let checked = meta.check()?;
-        if CacheKey::parse(key)? != checked {
-            return Err(bad_entry("the entry is not the one asked for", None));
-        }
-        let entry = PcmEntry::of(&meta)?;
+        let dir: PathBuf = dir.to_path_buf();
+        let files: EntryDir =
+            Box::new(move |name, cap| fin_shm::read_checked(&dir.join(name), cap));
         Ok(CachedSource {
-            dir: dir.to_path_buf(),
-            meta,
-            entry,
-            chunk: None,
+            reader: PcmReader::open(files, key)?,
         })
     }
 
     pub fn entry(&self) -> &PcmEntry {
-        &self.entry
+        self.reader.entry()
     }
 
     /// The entry's `meta.json` as checked by [`CachedSource::open`].
     pub fn meta(&self) -> &EntryMeta {
-        &self.meta
+        self.reader.meta()
     }
 
-    /// Chunk `i`'s samples, read and verified on first use.
+    /// Chunk `i`'s samples, read and verified on first use (the shared reader's).
     fn chunk(&mut self, i: usize) -> Result<&[f32], CoreError> {
-        if self.chunk.as_ref().is_none_or(|(k, _)| *k != i) {
-            let f = &self.meta.files[i];
-            let bytes = read_checked(&self.dir.join(&f.name), f.bytes)?;
-            if bytes.len() as u64 != f.bytes
-                || blake3::hash(&bytes).to_hex().as_str() != f.blake3.as_str()
-            {
-                return Err(bad_entry(
-                    "a chunk is not its listed size and digest",
-                    Some(&f.name),
-                ));
-            }
-            let samples = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .collect();
-            self.chunk = Some((i, samples));
-        }
-        Ok(self
-            .chunk
-            .as_ref()
-            .map(|(_, s)| s.as_slice())
-            .unwrap_or(&[]))
+        self.reader.chunk(i)
     }
 }
 
 impl PcmSource for CachedSource {
     fn layout(&self) -> SourceLayout {
-        source_layout(self.entry.layout)
+        source_layout(self.entry().layout)
     }
 
     fn read(&mut self, at: i64, frames: usize, out: &mut Canonical) -> Result<(), CoreError> {
-        let layout = self.entry.layout;
+        let layout = self.entry().layout;
         let ch = layout.channels();
         let per = layout.chunk_frames() as i64;
-        let total = self.entry.frames as i64;
+        let total = self.entry().frames as i64;
         let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
         let start = at.max(0);
         let end = at.saturating_add(frames as i64).min(total);

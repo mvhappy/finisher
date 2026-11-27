@@ -17,6 +17,7 @@ mod unix;
 mod windows;
 
 mod commit;
+mod input;
 
 #[cfg(unix)]
 use unix as os;
@@ -28,6 +29,7 @@ pub use commit::{
     commit_output_with,
 };
 pub(crate) use commit::{Plan, copy_exact, temp_name};
+pub use input::{read_checked, write_input_from};
 
 /// How a file is opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
