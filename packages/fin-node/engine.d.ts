@@ -24,6 +24,12 @@ export interface PatchesPage {
 /** `Engine`'s media job calls, declared in `media-jobs.d.ts` (merged into the class). */
 export interface Engine extends EngineMediaJobs {}
 
+/** A session's binding of a branch (`Engine.bind`). */
+export interface Binding {
+  /** Ends the binding; a second call does nothing. Harmless after the engine closed. */
+  release(): void;
+}
+
 /**
  * One project's op log. Short calls run on the libuv thread pool; long calls (`create`,
  * `open`, `takeover`, `verify`, `rebuild`, `compact`, `close`) run one at a time, in call
@@ -40,12 +46,6 @@ export interface Engine extends EngineMediaJobs {}
  * the lease; scheduling backups and compaction) until `close`. An engine garbage-collected
  * without `close` is closed (and flushed) on its worker thread.
  */
-/** A session's binding of a branch (`Engine.bind`). */
-export interface Binding {
-  /** Ends the binding; a second call does nothing. Harmless after the engine closed. */
-  release(): void;
-}
-
 export declare class Engine {
   private constructor();
   /**

@@ -605,6 +605,49 @@ describe("session bindings", () => {
     expect(engine.bindingsForTest("main")).toBe(0);
   });
 
+  /** A client's long call (`verify`, held 1.5 s) running on `projectId`: the engine reports `busy`. */
+  const longCall = async (r: ProjectRegistryShape, projectId: string) => {
+    const e = r.engineOf(projectId)!;
+    e.delayNextLongCallForTest(1_500);
+    const v = run(r.verify(projectId));
+    const end = Date.now() + 10_000;
+    while (JSON.parse(await e.status()).busy === null) {
+      if (Date.now() > end) throw new Error("timed out waiting for the long call");
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    return { e, v };
+  };
+
+  test("engine.bind during a client's long call is ENGINE_BUSY", async () => {
+    const r = await registry({ idleCloseMs: 0 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const { e, v } = await longCall(r, projectId);
+    await expect(e.bind("main")).rejects.toMatchObject({ code: "ENGINE_BUSY" });
+    await v;
+  });
+
+  test("a bind during a client's long call resolves, and binds once the call is over", async () => {
+    const r = await registry({ idleCloseMs: 0 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const { e, v } = await longCall(r, projectId);
+    const bound = await run(r.bind(projectId, "main"));
+    await v;
+    await until("bound after the long call", () => e.bindingsForTest("main") === 1, 5_000);
+    bound.release();
+    expect(e.bindingsForTest("main")).toBe(0);
+  });
+
+  test("a release while the bind waits out a long call leaves nothing bound", async () => {
+    const r = await registry({ idleCloseMs: 0 });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    const { e, v } = await longCall(r, projectId);
+    const bound = await run(r.bind(projectId, "main"));
+    bound.release();
+    await v;
+    await new Promise((res) => setTimeout(res, 2_500));
+    expect(e.bindingsForTest("main")).toBe(0);
+  });
+
   test("an unknown branch is refused and leaves no binding", async () => {
     const r = await registry({ idleCloseMs: 40 });
     const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));

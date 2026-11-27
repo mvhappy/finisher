@@ -12,7 +12,8 @@ export interface BranchBinder {
   bind(projectId: string, branch: string): Effect.Effect<{ release(): void }, FinError>;
 }
 
-type Held = { release(): void } | "binding";
+/** A binding held, or the attempt making one (its own token: an older attempt never answers for a newer one). */
+type Held = { release(): void } | { readonly pending: true };
 
 export class SessionBindings {
   readonly #held = new Map<string, Held>();
@@ -28,7 +29,8 @@ export class SessionBindings {
   async bind(s: Session): Promise<void> {
     const root = s.rootBranch;
     if (this.binder === undefined || root === undefined || this.#held.has(s.id)) return;
-    this.#held.set(s.id, "binding");
+    const mine = { pending: true } as const;
+    this.#held.set(s.id, mine);
     const got = await Effect.runPromise(
       Effect.catch(this.binder.bind(s.projectId, root), (e) =>
         Effect.sync(() => {
@@ -37,8 +39,9 @@ export class SessionBindings {
         }),
       ),
     ).catch(() => undefined);
-    // Let go of while it was binding (an interrupt, an end): released at once.
-    if (this.#held.get(s.id) !== "binding") return got?.release();
+    // Let go of while it was binding (an interrupt, an end; maybe bound again since, by
+    // another attempt): released at once, and the newer attempt's entry left alone.
+    if (this.#held.get(s.id) !== mine) return got?.release();
     if (got === undefined) this.#held.delete(s.id);
     else this.#held.set(s.id, got);
   }
@@ -47,7 +50,7 @@ export class SessionBindings {
   release(sessionId: string): void {
     const h = this.#held.get(sessionId);
     this.#held.delete(sessionId);
-    if (h !== undefined && h !== "binding") h.release();
+    if (h !== undefined && !("pending" in h)) h.release();
   }
 
   /** Whether `sessionId` holds a binding (or one is being made). */
