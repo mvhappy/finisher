@@ -23,7 +23,10 @@ pub(super) fn skipped(l: &Layer, code: &str, details: Value) -> Skipped {
 /// frame, without the part): `notYet` as 6A reported it (`{reason: notYet}` and the effect's
 /// id and kind, or the mask's matte), any other issue with its own details and the part named.
 pub(super) fn part_skipped(l: &Layer, c: ChainIssue) -> Skipped {
-    let not_yet = c.issue.code == "LAYER_UNAVAILABLE" && c.issue.details["reason"] == "notYet";
+    // A mask list entry's issue keeps its details (a track matte's names its source).
+    let not_yet = c.issue.code == "LAYER_UNAVAILABLE"
+        && c.issue.details["reason"] == "notYet"
+        && !matches!(c.part, Part::MaskEntry { .. });
     let mut details = if not_yet {
         json!({ "reason": "notYet" })
     } else {

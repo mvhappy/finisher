@@ -52,7 +52,7 @@ fn mul(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
 }
 
 /// `(sin, cos)` of `degrees`, exact at multiples of 90°.
-pub(crate) fn sin_cos(degrees: f64) -> (f64, f64) {
+pub(crate) fn degrees_sin_cos(degrees: f64) -> (f64, f64) {
     let quarter = degrees / 90.0;
     if quarter == quarter.floor() {
         return match (quarter as i64).rem_euclid(4) {
@@ -87,7 +87,7 @@ pub fn layer_matrix(
     rotation: Rotation,
 ) -> [f64; 9] {
     let (bw, bh) = (base.width, base.height);
-    let (s, c) = sin_cos(t.rotation);
+    let (s, c) = degrees_sin_cos(t.rotation);
     let (sx, sy) = (t.scale[0], t.scale[1]);
     // R · S · diag(bw, bh): display-normalised (u, v) to pixels about the anchor.
     let (a, b) = (c * sx * bw, -s * sy * bh);

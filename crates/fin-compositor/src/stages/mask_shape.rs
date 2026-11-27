@@ -30,7 +30,7 @@ use fin_media::Size;
 
 use super::StageShader;
 use super::pass::{PassInput, StageInput, StagePass};
-use crate::geometry::sin_cos;
+use crate::geometry::degrees_sin_cos;
 use crate::matte_track::MatteKey;
 
 const SHADER: StageShader = StageShader {
@@ -83,7 +83,7 @@ pub(crate) fn shape_pass(s: &Shape, choke: f64, feather: f64, b: &BoxMap) -> Sta
     let [a, b0, c, d, e, f] = b.affine;
     let half = [0.5 * (s.size[0] * w).abs(), 0.5 * (s.size[1] * h).abs()];
     let r = s.radius.clamp(0.0, 1.0) * half[0].min(half[1]);
-    let (sin, cos) = sin_cos(s.rotation);
+    let (sin, cos) = degrees_sin_cos(s.rotation);
     let sigma = if feather > 0.0 { feather / 3.0 } else { 0.0 };
     let u = [
         [a, b0, c, f64::from(flag(s.kind == ShapeKind::Ellipse))],

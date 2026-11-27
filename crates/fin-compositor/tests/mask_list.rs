@@ -690,6 +690,25 @@ fn matte_failures_name_the_mask_and_the_source() {
     );
     assert_eq!(r.skipped[0].details["mask"], "mk7");
     assert_eq!(alpha(&r, 2, 2), 255, "drawn without the entry");
+    // A layer of the matte track this build does not draw keeps its details too.
+    let mut generator = on_track("m1", "left", "V9", 1.0);
+    generator.kind = ItemKind::Generator;
+    let (p, s) = track_case("alpha", generator);
+    let r = render(&p, &s);
+    assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
+    let k = &r.skipped[0];
+    assert_eq!(
+        (k.item.as_str(), k.code.as_str()),
+        ("i1", "LAYER_UNAVAILABLE")
+    );
+    assert_eq!(
+        (&k.details["reason"], &k.details["source"]),
+        (&json!("notYet"), &json!("m1"))
+    );
+    assert_eq!(
+        (&k.details["mask"], &k.details["track"]),
+        (&json!("mk1"), &json!("V9"))
+    );
     // A later source kind draws nothing of itself, with an issue.
     let later = json!({ "kind": "unknown", "name": "bezier" });
     let l = masked(image("w"), vec![entry("mk2", "intersect", later)]);
