@@ -75,7 +75,7 @@ function fake(o: Opts) {
 }
 
 const limit = () => {
-  throw finError("REVIEW_LIMIT", "the project already has 200 open review items");
+  throw finError("REVIEW_LIMIT", "the project already has 200 open review items", { projectId: "p1", max: 200 });
 };
 
 describe("re-derivation failures (#360)", () => {

@@ -17,7 +17,8 @@ details_type! {
         path: String,
         field: String,
         value: Value,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
     }
 }
 
@@ -27,6 +28,7 @@ details_type! {
     "TIME_OVERFLOW" TimeOverflow {} ? {
         input: String,
         field: String,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
     }
 }

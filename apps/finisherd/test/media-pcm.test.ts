@@ -544,7 +544,7 @@ describe("a client request while the first use makes the feed", () => {
     const branches: string[] = [];
     // `busy`: that many snapshots answer ENGINE_BUSY first (a long call has the project).
     let busy = over.busy ?? 0;
-    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b), snapshot: (_: string, b: string) => Effect.suspend(() => (busy > 0 ? (busy--, Effect.fail(finError("ENGINE_BUSY", "a long call has the project"))) : Effect.sync(() => (branches.push(b), { rev: 1, project })))), dirOf: () => "/p" };
+    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b), snapshot: (_: string, b: string) => Effect.suspend(() => (busy > 0 ? (busy--, Effect.fail(finError("ENGINE_BUSY", "a long call has the project", { operation: "rebuild", sinceMs: 0 }))) : Effect.sync(() => (branches.push(b), { rev: 1, project })))), dirOf: () => "/p" };
     const pcm = makePcmService({ registry: registry as never, engine: engine as never, cache: () => cache, probe: async () => "{}", afterPcm48: (q, job) => void after.push([q.key, job]) });
     return { pcm, submitted, failedQueued, after, key: p.key, branches };
   }

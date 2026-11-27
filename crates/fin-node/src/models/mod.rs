@@ -5,6 +5,7 @@
 //! `verified` JSON as text and hands it back unparsed.
 
 pub(crate) mod fetch;
+mod fetch_log;
 pub(crate) mod settle;
 pub(crate) mod store;
 #[cfg(windows)]
@@ -34,6 +35,9 @@ struct OpenOptions {
     /// The models still being fetched: their temp directories survive the sweep.
     #[serde(default)]
     keep: Vec<String>,
+    /// The server data folder: its journal gets a `model.fetch` per fetch (none when absent).
+    #[serde(default)]
+    server_data: Option<String>,
     /// `test-hooks` builds only: `[host, address]` pairs answered and admitted, the test
     /// server's CA (PEM), and shorter backoff.
     #[serde(default)]
@@ -220,10 +224,12 @@ impl ModelStore {
                 cb.call(json, ThreadsafeFunctionCallMode::NonBlocking);
             }
         });
-        Ok(ModelStore {
-            fetcher: Arc::new(Fetcher::new(store, cfg, listener)),
-            events,
-        })
+        let fetcher = Arc::new(Fetcher::new(store, cfg, listener));
+        if let Some(dir) = &opts.server_data {
+            let log = fetch_log::FetchLog::new(Path::new(dir));
+            fetcher.set_reporter(Arc::new(move |r| log.record(r)));
+        }
+        Ok(ModelStore { fetcher, events })
     }
 
     /// Every status change (`ModelStatus` JSON). Does not keep the process alive.

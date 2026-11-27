@@ -180,15 +180,19 @@ fn acquire<A: StoreAccess>(
     let mut tried = Some(tried);
     let answered = access.with(|s| {
         let mut taken = Vec::new();
-        for (b, t, r) in tried.take().into_iter().flatten() {
-            match s.acquire_end(&b, t, r) {
-                Ok(true) => taken.push(b),
-                Ok(false) => {}
-                Err(state) => {
-                    refused.insert(b, state);
+        // Each floor (read in step 1, under the store) is raised in the write's transaction,
+        // or by a compaction run that starts before it (`crate::tick::floor`).
+        s.deferring_floor(|s| {
+            for (b, t, r) in tried.take().into_iter().flatten() {
+                match s.acquire_end(&b, t, r) {
+                    Ok(true) => taken.push(b),
+                    Ok(false) => {}
+                    Err(state) => {
+                        refused.insert(b, state);
+                    }
                 }
             }
-        }
+        });
         let after = s.phase_after(want, all && !refused.is_empty());
         Acquired {
             taken,
