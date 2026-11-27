@@ -141,7 +141,9 @@ impl Store {
             .cloned()
             .partition(|b| met.contains_key(b) && !self.holds(b));
         let phased = std::mem::take(&mut self.writes.phased);
-        let mut attempts = self.acquire_lifting_after(&want, all, !asked.is_empty(), phased)?;
+        // Their floors are raised in this write's transaction (`crate::tick::floor`).
+        let mut attempts = self
+            .deferring_floor(|s| s.acquire_lifting_after(&want, all, !asked.is_empty(), phased))?;
         attempts.extend(asked.into_iter().map(|b| {
             let state = met[&b].clone();
             (b, Err(state))

@@ -45,6 +45,31 @@ describe("analysis.run", () => {
     expect(r.asked.at(-1)?.live).toBe(false);
   });
 
+  test("run_cache_hit_records_one_analysis_run: cacheHit, no job, no free text", async () => {
+    const recorded: Array<{ kind: string; kv: number; plugin: string; payload: Record<string, unknown> }> = [];
+    const journal = { enabled: true, recordAnalysis: (kind: string, kv: number, plugin: string, json: string) => void recorded.push({ kind, kv, plugin, payload: JSON.parse(json) as Record<string, unknown> }) };
+    const r = await runRig({ journal });
+    const first = await r.ok({});
+    expect(first.cached).toBe(false);
+    expect(recorded).toEqual([]);
+    const again = await r.ok({});
+    expect(again.cached).toBe(true);
+    expect(recorded).toEqual([
+      {
+        kind: "analysis.run",
+        kv: 1,
+        plugin: r.row.plugin.id,
+        payload: { analyzer: r.row.id, models: [], language: "und", outcome: "succeeded", provider: "cpu", cacheHit: true, attempts: 0, inputSeconds: 10, artifact: again.artifact },
+      },
+    ]);
+    // Only the fields the event knows; fin-node names or hashes the ids (no text reaches it).
+    expect(Object.keys(recorded[0]!.payload).sort()).toEqual(["analyzer", "artifact", "attempts", "cacheHit", "inputSeconds", "language", "models", "outcome", "provider"]);
+    // Off: nothing is sent.
+    const off = await runRig({ journal: { enabled: false, recordAnalysis: () => { throw new Error("recorded while off"); } } });
+    await off.ok({});
+    await off.ok({});
+  });
+
   test("a cross-project hit serves only on the server's evidence", async () => {
     const r = await runRig({ evidence: (ask) => ask.projectId !== P2 || ask.live });
     const made = await r.ok({});

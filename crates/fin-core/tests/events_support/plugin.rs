@@ -2,7 +2,8 @@
 //! `events_plugin.rs`.
 
 use fin_core::events::names::{
-    OP_KINDS, PLUGIN_ACTIONS, PLUGIN_METHOD_FAMILIES, bundled_plugin_name,
+    ANALYZERS, LANGUAGES, MODELS, OP_KINDS, PLUGIN_ACTIONS, PLUGIN_METHOD_FAMILIES,
+    bundled_plugin_name,
 };
 use fin_core::events::names_jobs::SIGNALS;
 use fin_core::events::payloads::*;
@@ -10,7 +11,7 @@ use fin_core::events::{AnyPayload, Code, Content, Hashed, IdRef};
 use serde_json::json;
 
 /// `plugin.lifecycle`, `registry.refresh`, `plugin.stats`, `plugin.exit` and
-/// `plugin.command`, in registry order.
+/// `plugin.command`, `analysis.run` and `model.fetch`, in registry order.
 pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
     vec![
         PluginLifecycle {
@@ -82,7 +83,7 @@ pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
         .into(),
         PluginCommand {
             plugin: PluginRef::Hashed(hashed.clone()),
-            command: hashed,
+            command: hashed.clone(),
             outcome: PluginCommandOutcome::Rebased,
             code: None,
             ops: Counts(
@@ -95,6 +96,32 @@ pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
             micros: 31_000,
             args: Some(Content(Body::Inline(json!({ "gapMs": 40 })))),
             args_omitted: None,
+        }
+        .into(),
+        AnalysisRun {
+            analyzer: AnalyzerRef::Name(ANALYZERS.get("finisher/speech/speech").unwrap()),
+            models: vec![
+                AnalysisModelRef::Name(MODELS.get("silero-vad").unwrap()),
+                AnalysisModelRef::Hashed(hashed.clone()),
+            ],
+            language: LANGUAGES.get("uk").unwrap(),
+            outcome: JobOutcome::Succeeded,
+            code: None,
+            input_seconds_log2: Some(log2_bucket(600)),
+            rtf_milli: Some(80),
+            provider: AnalysisProvider::Cpu,
+            cache_hit: false,
+            attempts: 1,
+            artifact: IdRef::classify("01JC0000000000000000000003").ok(),
+        }
+        .into(),
+        ModelFetch {
+            model: AnalysisModelRef::Hashed(hashed),
+            bytes_log2: log2_bucket(600_000_000),
+            outcome: FetchOutcome::Failed,
+            code: Some(code),
+            resumed: true,
+            micros: 4_000_000,
         }
         .into(),
     ]

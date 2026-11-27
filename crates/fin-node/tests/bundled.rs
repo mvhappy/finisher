@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use bundled::{BUNDLED_PLUGINS, compiled, verify};
 use fin_core::events::names::bundled_plugin_name;
 use fin_plugin_api::{Manifest, SourceClass, StructuralChecks, ValidateCtx, host_api, validate};
-use fin_registry::package::tree_hash;
+use fin_registry::package::{rest_hash, tree_hash};
 use fin_registry::plan::DirFiles;
 
 fn resources() -> PathBuf {
@@ -46,6 +46,12 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+fn captions(out: &[bundled::Verified]) -> &bundled::Verified {
+    out.iter()
+        .find(|v| v.id == "@finisher/captions-basic")
+        .expect("captions-basic is checked")
+}
+
 #[test]
 fn list_is_made_from_the_files() {
     let list = compiled();
@@ -57,9 +63,16 @@ fn list_is_made_from_the_files() {
             .find(|e| e.folder() == name)
             .unwrap_or_else(|| panic!("{name} is not in the compiled-in list"));
         assert_eq!(entry.id, format!("@finisher/{name}"));
-        assert_eq!(entry.tree_hash, tree_hash(&dir).unwrap());
         let manifest: Manifest =
             serde_json::from_slice(&fs::read(dir.join("finisher-plugin.json")).unwrap()).unwrap();
+        // A native package's whole hash exists only when the build assembled its executables
+        // (8C Decision 18; `tests/bundled_native.rs`); its platform-free hash always.
+        if manifest.executables().is_empty() {
+            assert_eq!(entry.tree_hash, Some(tree_hash(&dir).unwrap()));
+            assert_eq!(entry.rest_hash, None);
+        } else {
+            assert_eq!(entry.rest_hash, Some(rest_hash(&dir).unwrap()));
+        }
         assert_eq!(manifest.id.to_string(), entry.id);
         assert_eq!(manifest.version.to_string(), entry.version);
     }
@@ -77,10 +90,16 @@ fn every_bundled_plugin_has_a_journal_name() {
     }
 }
 
+/// The repository's content packs validate as they are; a native package validates once
+/// assembled (`tests/bundled_native.rs`: the repository's tree holds no executable).
 #[test]
 fn bundled_trees_validate_as_bundled_plugins() {
     for dir in folders() {
         let bytes = fs::read(dir.join("finisher-plugin.json")).unwrap();
+        let manifest: Manifest = serde_json::from_slice(&bytes).unwrap();
+        if !manifest.executables().is_empty() {
+            continue;
+        }
         let ctx = ValidateCtx {
             host_api: host_api(),
             features: fin_plugin_api::host_features(),
@@ -118,23 +137,27 @@ fn captions_basic_styles_are_the_presets() {
 fn the_shipped_resources_verify() {
     let out = verify(&resources(), &compiled());
     assert!(!out.is_empty());
-    assert!(out.iter().all(|v| v.ok && v.code.is_none()), "{out:?}");
+    // A native package of the repository's tree has no executable: left out (Decision 18).
+    assert!(
+        out.iter().all(|v| (v.ok || v.omitted) && v.code.is_none()),
+        "{out:?}"
+    );
 }
 
 #[test]
 fn a_changed_byte_is_a_mismatch() {
     let tmp = tempfile::tempdir().unwrap();
     copy_tree(&resources(), tmp.path());
-    assert!(verify(tmp.path(), &compiled()).iter().all(|v| v.ok));
+    assert!(captions(&verify(tmp.path(), &compiled())).ok);
     let style = tmp.path().join("captions-basic/styles/bold.json");
     let mut bytes = fs::read(&style).unwrap();
     bytes.push(b' ');
     fs::write(&style, bytes).unwrap();
     let out = verify(tmp.path(), &compiled());
-    assert_eq!(out.len(), 1);
-    assert!(!out[0].ok);
-    assert_eq!(out[0].code, Some("PLUGIN_BUNDLED_MISMATCH"));
-    assert_eq!(out[0].reason, Some("treeHash"));
+    let out = captions(&out);
+    assert!(!out.ok);
+    assert_eq!(out.code, Some("PLUGIN_BUNDLED_MISMATCH"));
+    assert_eq!(out.reason, Some("treeHash"));
 }
 
 #[test]
@@ -143,18 +166,24 @@ fn an_added_missing_or_renamed_file_is_a_mismatch() {
     copy_tree(&resources(), tmp.path());
     let root = tmp.path().join("captions-basic");
     fs::write(root.join("styles/extra.json"), b"{}").unwrap();
-    assert_eq!(verify(tmp.path(), &compiled())[0].reason, Some("treeHash"));
+    assert_eq!(
+        captions(&verify(tmp.path(), &compiled())).reason,
+        Some("treeHash")
+    );
     fs::remove_file(root.join("styles/extra.json")).unwrap();
     fs::rename(
         root.join("styles/clean.json"),
         root.join("styles/neat.json"),
     )
     .unwrap();
-    assert_eq!(verify(tmp.path(), &compiled())[0].reason, Some("treeHash"));
+    assert_eq!(
+        captions(&verify(tmp.path(), &compiled())).reason,
+        Some("treeHash")
+    );
     fs::remove_dir_all(&root).unwrap();
     let out = verify(tmp.path(), &compiled());
-    assert_eq!(out[0].reason, Some("missing"));
-    assert_eq!(out[0].code, Some("PLUGIN_BUNDLED_MISMATCH"));
+    assert_eq!(captions(&out).reason, Some("missing"));
+    assert_eq!(captions(&out).code, Some("PLUGIN_BUNDLED_MISMATCH"));
 }
 
 #[cfg(unix)]
@@ -168,6 +197,6 @@ fn a_symlink_in_the_tree_is_unreadable_not_ok() {
     )
     .unwrap();
     let out = verify(tmp.path(), &compiled());
-    assert!(!out[0].ok);
-    assert_eq!(out[0].reason, Some("unreadable"));
+    assert!(!captions(&out).ok);
+    assert_eq!(captions(&out).reason, Some("unreadable"));
 }
