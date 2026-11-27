@@ -30,8 +30,7 @@
 //! branch's lease, recovery's set: the write's later rounds, `super::leases`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
 use crate::lease::LeaseState;
 use crate::lease::activity::{Activity, WriteFence};
@@ -39,9 +38,15 @@ use crate::lease::authority::LeaseFence;
 use crate::tick::{Attempt, Begin, Gate, StoreAccess, in_id_order};
 use crate::{Store, StoreError};
 
-/// How long a phase waits for another phase's acquisition of its branches before it goes on
-/// without acquiring them (the write's own checks then answer).
-const FLIGHT_WAIT: Duration = Duration::from_secs(30);
+mod flights;
+mod hooks;
+
+use flights::{Flight, Flights};
+#[cfg(any(test, feature = "test-hooks"))]
+use hooks::PhaseHooks;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use hooks::PhaseStep;
+use hooks::{Hook, PhaseHookAt};
 
 /// How many times a phase runs D2's pass when another pass overtook it (the block still
 /// needing no wait).
@@ -128,76 +133,6 @@ impl Store {
 pub struct WritePhase {
     prepared: Prepared,
     _fences: Vec<WriteFence>,
-}
-
-/// The branches being acquired by a phase, and their waiters.
-#[derive(Default)]
-struct Flights {
-    set: Mutex<BTreeSet<String>>,
-    cv: Condvar,
-}
-
-impl Flights {
-    fn lock(&self) -> MutexGuard<'_, BTreeSet<String>> {
-        self.set.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// Waits (without the store) until none of `branches` is in flight, at most `FLIGHT_WAIT`.
-    fn wait_for(&self, branches: &[String]) {
-        let until = Instant::now() + FLIGHT_WAIT;
-        let mut set = self.lock();
-        while branches.iter().any(|b| set.contains(b)) {
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return;
-            }
-            set = self
-                .cv
-                .wait_timeout(set, left)
-                .unwrap_or_else(|p| p.into_inner())
-                .0;
-        }
-    }
-}
-
-/// A phase's branches in flight; dropping it (also on a panic) ends the flight.
-struct Flight {
-    flights: Arc<Flights>,
-    branches: Vec<String>,
-}
-
-impl Drop for Flight {
-    fn drop(&mut self) {
-        let mut set = self.flights.lock();
-        for b in &self.branches {
-            set.remove(b);
-        }
-        drop(set);
-        self.flights.cv.notify_all();
-    }
-}
-
-/// Where a test hook holds a write's folder phase ([`Store::on_next_write_phase_for_test`]):
-/// each runs without the store.
-#[cfg(any(test, feature = "test-hooks"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PhaseStep {
-    /// Before the attempts' folder I/O (a phase that acquires).
-    Acquire,
-    /// Inside D2's pass: after its plan, before its read (a phase that runs one).
-    Pass,
-    /// Before the full fences (a phase with a held target).
-    Fence,
-}
-
-type Hook = Option<Box<dyn FnOnce() + Send>>;
-
-#[cfg(any(test, feature = "test-hooks"))]
-#[derive(Default)]
-struct PhaseHooks {
-    acquire: Hook,
-    pass: Hook,
-    fence: Hook,
 }
 
 /// Step 1's answer.
@@ -493,45 +428,6 @@ impl Store {
         }
         Begun::Go(Box::new(go))
     }
-
-    #[cfg(any(test, feature = "test-hooks"))]
-    fn phase_hook(&mut self, at: PhaseHookAt) -> Hook {
-        let h = &mut self.writes.hooks;
-        match at {
-            PhaseHookAt::Acquire => h.acquire.take(),
-            PhaseHookAt::Pass => h.pass.take(),
-            PhaseHookAt::Fence => h.fence.take(),
-        }
-    }
-
-    #[cfg(not(any(test, feature = "test-hooks")))]
-    fn phase_hook(&mut self, _at: PhaseHookAt) -> Hook {
-        None
-    }
-
-    /// Test hook: the next write's folder phase runs `f` at `step`, without the store.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub fn on_next_write_phase_for_test(
-        &mut self,
-        step: PhaseStep,
-        f: impl FnOnce() + Send + 'static,
-    ) {
-        let h = &mut self.writes.hooks;
-        let slot = match step {
-            PhaseStep::Acquire => &mut h.acquire,
-            PhaseStep::Pass => &mut h.pass,
-            PhaseStep::Fence => &mut h.fence,
-        };
-        *slot = Some(Box::new(f));
-    }
-}
-
-/// Which hook a step takes (the test hooks' steps, also without them).
-#[derive(Clone, Copy)]
-enum PhaseHookAt {
-    Acquire,
-    Pass,
-    Fence,
 }
 
 /// Step 4: D2's pass while the ordering rule's block needs no wait (an acquisition armed it:
