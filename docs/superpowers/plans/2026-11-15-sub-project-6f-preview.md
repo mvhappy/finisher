@@ -474,6 +474,14 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 - [ ] Tests → FAIL; implement; `rtk pnpm e2e -- preview`, `rtk pnpm test:gates` → PASS. **Commit** `test(e2e): the preview scenario and its CI job`.
 
+**As built (fu-6f-t23-e2e):**
+- *Compositor not landed:* the engine's video path is the server-frames provider; the scenario's frame-id rule is the same one the compositor keeps, so it holds when that provider lands (the report's `provider` is `compositor` or `serverFrames`).
+- *Frame ids:* read from pixels on both sides (`fin look`'s still; the canvas, screenshot at device scale 2). The reel's opaque PNG covers the code at 4.9 s and the dissolve blends it at 9.8 s, so there the pictures are compared instead (mean absolute difference ≤ 4, measured: same frame 0.3, frames 15 apart ≥ 14), and at least five times must compare by id. A code region painted black reads as frame 0 with a valid CRC, so a read id also needs the code's mid-grey quiet zone.
+- *`dist_loads_without_node_modules`:* two halves. The static one (`distProblems`, also a unit test on the built `dist/`): no bare or absolute specifier, nothing leaving `dist/`, every named script and `.wasm` exists. The browser one: the server serves a copy of `dist/` alone; the render worker, the raster worker, the audio worklet module and (only once it exists in `dist/`) the Lottie worker load in the page, and every static import of theirs, and the wasm and glue the players fetch, came from `/harness/` with a 200.
+- *Skips:* no Chromium launching skips with a notice (`FIN_REQUIRE_BROWSER=1` fails); no GPU adapter skips as the look scenario (`FIN_REQUIRE_GPU=1` fails). The preview package is built inside `run()` after both checks, so the main workflow's `pnpm e2e` on macOS and Windows costs no wasm build; the scenario fails if the Chromium it launches is not the version `third_party/preview-tools.json` pins.
+- *CI:* `.github/workflows/preview.yml`, its own file (Linux, lavapipe, Playwright's `chromium-headless-shell`, the wasm-bindgen CLI), running `pnpm e2e -- preview` with `FIN_REQUIRE_BROWSER=1`.
+- *Journal:* it and its export hold none of the run's folders and none of the tickets or `/media/cap/<token>` tokens the page used; finisherd's stderr holds no token (it names its own folders by design).
+
 ## Batch H: hosts, validation, docs
 
 ### Task 24: macOS arm64 host — tier: opus (macOS host)
