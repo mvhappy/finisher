@@ -65,9 +65,11 @@ impl Compositor {
         src: &SourceFrame,
         out: Size,
     ) -> Result<Nv12Frame, CoreError> {
+        // Reset first: a scale that fails leaves no earlier frame's path or readback behind.
+        self.last_readback_micros = 0;
+        self.last_scale_on_cpu = false;
         self.check_scale(gpu, src, out)?;
         // `check_scale` has checked `readable` and the 2 × 2 floor: the rest of the shape is left.
-        self.last_readback_micros = 0;
         self.last_scale_on_cpu = self.cpu_path(gpu, src, out);
         if self.last_scale_on_cpu {
             return Ok(cpu::halve(src, out, cpu::threads()));
