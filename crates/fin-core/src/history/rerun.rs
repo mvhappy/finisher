@@ -33,7 +33,7 @@ fn inverse_shaped(op: &Op) -> bool {
 /// (`root_schema8`; a copy of one is stamped with the current version) was stored at an older
 /// model schema, or `r` is a copy whose root the log does not hold (a recovery's `cherryPick`
 /// of a quarantined row, say). Its asset ops may then name the schema-8 file an upcast left
-/// (`legacy`, `fp1:`), and its `caption.merge` the `keepSource` the step from 11 wrote (#728),
+/// (`legacy`, `fp1:`), and its `caption.merge` the `keepSource` the step from 12 wrote (#728),
 /// so the copy keeps the source as the original does. A client's own edit is never a copy,
 /// and a copy took its ops from a stored record, which a client's rule refused such a file in
 /// when it was written at 9.

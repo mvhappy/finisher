@@ -1,0 +1,90 @@
+{
+  "author": "fixture",
+  "bindings": {},
+  "committedAt": 1700000000000,
+  "intent": {
+    "author": "fixture",
+    "baseRev": 4,
+    "branch": "main",
+    "ops": [
+      {
+        "item": "cap1",
+        "op": "caption.merge",
+        "with": "cap2"
+      }
+    ],
+    "schemaVersion": 12,
+    "txId": "01JC0000000000000000000120"
+  },
+  "inverse": [
+    {
+      "item": "cap1",
+      "op": "caption.setWords",
+      "source": {
+        "artifact": "ar:transcript:aaaaaaaaaaaaaaaa",
+        "wordRange": [
+          0,
+          2
+        ]
+      },
+      "words": [
+        {
+          "end": "2/5",
+          "start": "0",
+          "text": "Hello"
+        },
+        {
+          "end": "4/5",
+          "start": "1/2",
+          "text": "world"
+        }
+      ]
+    },
+    {
+      "delta": "-7/5",
+      "edge": "end",
+      "item": "cap1",
+      "mode": "strict",
+      "op": "item.trim"
+    },
+    {
+      "item": {
+        "duration": "3/10",
+        "id": "cap2",
+        "kind": "caption",
+        "source": {
+          "artifact": "ar:transcript:aaaaaaaaaaaaaaaa",
+          "wordRange": [
+            2,
+            3
+          ]
+        },
+        "start": "2",
+        "style": "st1",
+        "words": [
+          {
+            "end": "3/10",
+            "start": "0",
+            "text": "again"
+          }
+        ]
+      },
+      "mode": "lift",
+      "op": "item.restore",
+      "track": "t3"
+    }
+  ],
+  "kind": "edit",
+  "minSchemaVersion": 11,
+  "parentHash": null,
+  "resolved": [
+    {
+      "item": "cap1",
+      "op": "caption.merge",
+      "with": "cap2"
+    }
+  ],
+  "schemaVersion": 12,
+  "seq": 5,
+  "txId": "01JC0000000000000000000120"
+}

@@ -1,6 +1,6 @@
 //! A merged caption has no source (owner decision 2026-11-27, #728): `caption.merge` drops it,
 //! its undo puts both sources back and its redo drops it again; a resync skips a caption with
-//! no source (`reason: "noSource"`). A merge stored before schema 12 kept one side's source:
+//! no source (`reason: "noSource"`). A merge stored before schema 13 kept one side's source:
 //! the record step marks it with the internal `keepSource`, which a client may not send but
 //! replay, internal applies and the re-run of a stored older edit accept.
 
@@ -88,7 +88,7 @@ fn undo_and_redo_of_a_merge_keep_its_meaning() {
     assert_eq!(r, s);
 }
 
-/// `keepSource` is the shape of a merge stored before schema 12: a client may not send it.
+/// `keepSource` is the shape of a merge stored before schema 13: a client may not send it.
 #[test]
 fn a_client_may_not_send_keep_source() {
     let p = with_captions();
@@ -135,4 +135,73 @@ fn resync_skips_a_merged_caption() {
         c.echo,
         json!({"item": "cap1", "outcome": "noop", "reason": "noSource"})
     );
+}
+
+/// `rec` (a merge edit written now) as a schema-12 writer stored it, read back: its merges lose
+/// `keepSource` and the record is stamped 12, so the read's step writes `keepSource: true`.
+fn stored_at_12(rec: &fin_core::Record) -> fin_core::Record {
+    let mut v = serde_json::to_value(rec).unwrap();
+    for at in ["/intent/ops", "/resolved", "/inverse"] {
+        for op in v.pointer_mut(at).unwrap().as_array_mut().unwrap() {
+            op.as_object_mut().unwrap().remove("keepSource");
+        }
+    }
+    v["schemaVersion"] = json!(12);
+    v["intent"]["schemaVersion"] = json!(12);
+    fin_core::upcast_record(v).unwrap()
+}
+
+/// A log whose `br` (forked from `main` at the captions) holds a merge edit `tx-m` stored at
+/// schema 12.
+fn log_with_v12_merge() -> MemLog {
+    let mut scratch = MemLog::new(with_captions());
+    let rec = scratch.append_link(
+        "main",
+        "tx-m",
+        "ann",
+        fin_core::Link::Edit,
+        vec![merge(false)],
+    );
+    let record = stored_at_12(&rec.record);
+    assert_eq!(
+        serde_json::to_value(&record.intent.ops).unwrap(),
+        json!([{"op": "caption.merge", "item": "cap1", "with": "cap2", "keepSource": true}])
+    );
+    let mut log = MemLog::new(with_captions());
+    log.fork("br", "main", 0);
+    log.import("br", record);
+    log
+}
+
+/// A merge stored at schema 12 replays to what it replayed to before: one source over both.
+#[test]
+fn an_old_merge_replays_unchanged() {
+    let log = log_with_v12_merge();
+    let rec = &log.records("br", 0, 1).unwrap()[0];
+    let c = rec.committed().unwrap();
+    let replayed = fin_core::apply_committed(&with_captions(), &c.tx, &c.bindings)
+        .unwrap()
+        .project;
+    assert_eq!(block(&replayed, "cap1").source, source(0, 3));
+    assert_eq!(replayed, log.state("br"));
+    // Its undo puts both sources back, its redo keeps the one source again.
+    let mut log = log;
+    log.undo("br", "ann", "u1").unwrap();
+    assert_eq!(log.state("br"), with_captions());
+    log.redo("br", "ann", "r1").unwrap();
+    assert_eq!(block(&log.state("br"), "cap1").source, source(0, 3));
+}
+
+/// A merge or pick copy of a merge stored at 12 keeps the source as its original does (the
+/// re-run of a stored older edit accepts `keepSource`), and a fresh merge on the target drops
+/// it.
+#[test]
+fn a_copy_of_an_old_merge_keeps_its_source() {
+    let mut log = log_with_v12_merge();
+    log.merge("br", "main", "ann", "g1", false).unwrap();
+    assert_eq!(block(&log.state("main"), "cap1").source, source(0, 3));
+    assert_eq!(log.state("main"), log.state("br"));
+    let mut log = log_with_v12_merge();
+    log.pick("tx-m", "main", "ann", "k1").unwrap().unwrap();
+    assert_eq!(block(&log.state("main"), "cap1").source, source(0, 3));
 }

@@ -11,9 +11,9 @@
 //! (Decision 13) are dropped, and a word across the seam is cut at it. The hidden words at
 //! the outer edges are kept as they are, hidden still. The result has no `source` (owner
 //! decision 2026-11-27, #728): its words stand for no one word range, so a resync skips it
-//! (`compose::caption_resync`, `reason: "noSource"`). A merge stored before schema 12 kept one
+//! (`compose::caption_resync`, `reason: "noSource"`). A merge stored before schema 13 kept one
 //! side's source (both of one transcript joined into one word range, [`merge_source`]); the
-//! record step from 11 marks it with the internal `keepSource`, so it replays, redoes and copies
+//! record step from 12 marks it with the internal `keepSource`, so it replays, redoes and copies
 //! as written. A client may not send `keepSource` (`INVALID_OP`): only internal applies, replay
 //! and the re-run of an edit stored at an older schema ([`crate::ApplyMode::ClientSchema8`])
 //! accept it. The diff records `item`'s end and
@@ -46,8 +46,8 @@ use crate::tx::{ChangeKind, Diff};
 pub struct CaptionMerge {
     pub item: String,
     pub with: String,
-    /// Internal, written only by the record step from schema 11 (a client may not send it):
-    /// the merge keeps one side's source, as a merge stored before schema 12 did. Absent when
+    /// Internal, written only by the record step from schema 12 (a client may not send it):
+    /// the merge keeps one side's source, as a merge stored before schema 13 did. Absent when
     /// false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_source: bool,
@@ -72,7 +72,7 @@ pub(crate) fn apply(
     if m.keep_source && !(bindings.internal() || bindings.stored_edit()) {
         return Err(CoreError::new(
             "INVALID_OP",
-            "only a merge stored before schema 12 carries `keepSource`",
+            "only a merge stored before schema 13 carries `keepSource`",
         )
         .with_details(json!({ "op": NAME, "field": "keepSource" }))
         .with_fix("send the merge without `keepSource`: a merged caption has no source"));

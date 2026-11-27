@@ -189,7 +189,7 @@ impl Bindings {
 
     /// Whether the apply re-runs a client edit stored at an older schema
     /// ([`ApplyMode::ClientSchema8`]): what it holds is not new input, so an older shape a client
-    /// may no longer send is accepted (a `caption.merge`'s `keepSource`, stored before 12).
+    /// may no longer send is accepted (a `caption.merge`'s `keepSource`, stored before 13).
     pub(crate) fn stored_edit(&self) -> bool {
         self.stored_edit
     }

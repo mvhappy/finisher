@@ -32,7 +32,7 @@ pub enum ApplyMode {
     /// upcast) that a merge or pick re-runs (`history::rerun::rerun_mode`): the client's
     /// policy, except that it accepts the older shapes an upcast leaves, as replay does: asset
     /// ops naming a schema-8 file (a `legacy` location, an `fp1:` fingerprint) and a
-    /// `caption.merge` stored before schema 12 (`keepSource`, #728). Refusing those is a rule
+    /// `caption.merge` stored before schema 13 (`keepSource`, #728). Refusing those is a rule
     /// on new input, which such a record is not.
     ClientSchema8,
     Internal,

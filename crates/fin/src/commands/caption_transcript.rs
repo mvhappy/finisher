@@ -12,7 +12,7 @@
 //! the words; another is remapped by time. A cited artifact the project cannot read is
 //! `ARTIFACT_STALE {artifact, item}`. Each changed caption is one `caption.setWords`; when none
 //! changes the answer is `noop` (owner question 8 (a)). A caption with no source (a merged one:
-//! a merge drops it since model schema 12, owner decision 2026-11-27, #728; or one typed) is
+//! a merge drops it since model schema 13, owner decision 2026-11-27, #728; or one typed) is
 //! skipped as `{item, outcome: "noop", reason: "noSource"}`.
 
 use std::collections::BTreeMap;

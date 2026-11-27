@@ -68,7 +68,9 @@ pub use transition_kind::{
 /// `track.openRange` (#724; a breaking step, arch D39: the op moves and trims items older
 /// readers know). 12: an item's mask list `masks` (matte, shape and track-matte sources) and
 /// the ops `mask.add`, `mask.update`, `mask.move` and `mask.drop` (arch D47, #314; an additive
-/// step: the ops write only the list and its keyframes).
+/// step: the ops write only the list and its keyframes). 13: a merged caption has no source,
+/// and `caption.merge`'s internal `keepSource` for merges stored before (#728; a breaking step:
+/// an existing op changes meaning).
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION;
 /// Version of the serialized model and op format: under the test-only skew features (#317),
@@ -78,7 +80,7 @@ pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION + 1;
 
 /// The schema of the real model steps: [`SCHEMA_VERSION`] in every build but the test-only
 /// skew ones (#317), whose synthetic step goes from here. A real bump changes this one.
-pub const REAL_SCHEMA_VERSION: u32 = 12;
+pub const REAL_SCHEMA_VERSION: u32 = 13;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the
 /// last breaking step of the upgrade tables.

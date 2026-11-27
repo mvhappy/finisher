@@ -664,9 +664,9 @@ fn resync_one_word_retimed_equals_span_timing() {
 
 /// A caption every word of which was retyped keeps no word matching its source, so `foreign`
 /// has no edge to place the source's span by and merged content is not told from a retyping
-/// (#728, judge 2026-11-26), kept: it is timed by its span. Since schema 12 a merge drops the
+/// (#728, judge 2026-11-26), kept: it is timed by its span. Since schema 13 a merge drops the
 /// source (owner decision 2026-11-27), so merged content is skipped instead; a merge stored
-/// before 12 (`keepSource`) still keeps one side's source and is timed by its span.
+/// before 13 (`keepSource`) still keeps one side's source and is timed by its span.
 #[test]
 fn resync_fully_retyped_caption_is_timed_by_its_span() {
     let p = with_captions(); // "Hello" 0..2/5, "world" 1/2..4/5 from 100..900 ms
@@ -794,7 +794,7 @@ fn set_words_takes_transcript_words_with_spaces() {
 #[test]
 fn resync_refuses_a_caption_whose_words_left_its_source() {
     // cap1 ("Hello world", words 0..2) merged with a typed caption by a merge stored before
-    // schema 12 (`keepSource`, replayed internally; one since has no source, #728): three
+    // schema 13 (`keepSource`, replayed internally; one since has no source, #728): three
     // words, the source still two. Timing them from the source span would drop or stretch a
     // word (review S2).
     let p = with_captions();

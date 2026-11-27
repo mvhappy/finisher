@@ -322,7 +322,7 @@ fn word_range_follows_split_and_set_text_and_a_merge_drops_it() {
         ([10, 11], [11, 14])
     );
     assert_eq!(undo(&s), p);
-    // A merge drops the source since schema 12 (#728); its undo puts both back.
+    // A merge drops the source since schema 13 (#728); its undo puts both back.
     let m = apply(&p, vec![merge("cap1", "cap2")]);
     assert_eq!(block(&m.project, "cap1").source, None);
     assert_eq!(undo(&m), p);

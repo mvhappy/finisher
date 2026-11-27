@@ -23959,7 +23959,7 @@
               "type": "string"
             },
             "keepSource": {
-              "description": "Internal, written only by the record step from schema 11 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 12 did. Absent when\nfalse.",
+              "description": "Internal, written only by the record step from schema 12 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 13 did. Absent when\nfalse.",
               "type": "boolean"
             },
             "with": {
@@ -47062,7 +47062,7 @@
               "type": "string"
             },
             "keepSource": {
-              "description": "Internal, written only by the record step from schema 11 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 12 did. Absent when\nfalse.",
+              "description": "Internal, written only by the record step from schema 12 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 13 did. Absent when\nfalse.",
               "type": "boolean"
             },
             "with": {
@@ -68985,7 +68985,7 @@
               "type": "string"
             },
             "keepSource": {
-              "description": "Internal, written only by the record step from schema 11 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 12 did. Absent when\nfalse.",
+              "description": "Internal, written only by the record step from schema 12 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 13 did. Absent when\nfalse.",
               "type": "boolean"
             },
             "with": {
