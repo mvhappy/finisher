@@ -41,7 +41,7 @@ import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { ANALYZE_KIND } from "../jobs/kinds/analyze.ts";
 import type { FileEvent, Libraries, StageFile, StageSpec } from "../library/api.ts";
-import type { IndexerClient } from "../library/catalog/client.ts";
+import type { IndexerClient, ReaderClient } from "../library/catalog/client.ts";
 import { registerCatalogExtension } from "../library/catalog/extensions.ts";
 import { STAGE_NAME } from "../library/registry.ts";
 import { runsStage } from "../library/stages.ts";
@@ -51,7 +51,7 @@ import { pcm16mEntryFor } from "../plugins/host/calls-analysis.ts";
 import { type Invoker, libraryOnlyRights, systemInvoker } from "../plugins/host/rights.ts";
 import type { AnalysesService } from "./api.ts";
 import { TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, transcriptSpans } from "./catalog-ext.ts";
-import { dropTranscripts, writeTranscript } from "./catalog-write.ts";
+import { dropTranscripts, recoverTranscripts, writeTranscript } from "./catalog-write.ts";
 import { type AnalyzerRow, analyzersFor } from "./choose.ts";
 import type { OrtRuntime } from "./ort.ts";
 import { resolveAnalyzerParams } from "./params.ts";
@@ -77,6 +77,8 @@ export interface StageModels {
 export interface AnalysisStageDeps {
   readonly libraries: Pick<Libraries, "list" | "registerStage" | "unregisterStage" | "onFile">;
   readonly indexer: Pick<IndexerClient, "exec">;
+  /** The catalogs' reader (the `transcripts` extension's `incomplete` marks). */
+  readonly reader: Pick<ReaderClient, "query">;
   readonly analyses: Pick<AnalysesService, "get" | "page">;
   /** The plugin host's rights (invoker ∩ grants, at the class's generation now). */
   readonly rightsOf: (invoker: Invoker, grants: ReadonlyArray<Permission>) => JobRights;
@@ -161,6 +163,13 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
   let closed = false;
   const subs: Array<() => void> = [];
 
+  /** Logs why `name` is not registered, once per `key`. */
+  const refuse = (name: string, key: string, e: unknown): void => {
+    if (refused.get(name) === key) return;
+    refused.set(name, key);
+    log(`finisherd: analysis: stage ${name} is not registered: ${(e as Error).message}`);
+  };
+
   const unregister = async (name: string): Promise<void> => {
     if (!live.delete(name)) return;
     await Effect.runPromise(d.libraries.unregisterStage(name));
@@ -235,6 +244,7 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
     const wanted = new Map(rows.map((r) => [stageNameOf(r.plugin.id, r.contribution.id), r] as const));
     // A library attached since the last sync is a fetch trigger.
     const now = new Set(d.libraries.list().map((l) => l.id));
+    for (const id of now) if (!libraries.has(id)) recover(id);
     if ([...now].some((id) => !libraries.has(id))) asked.clear();
     libraries = now;
     for (const name of [...live.keys()]) if (!wanted.has(name)) await unregister(name);
@@ -250,7 +260,14 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
         }
         // The plugin's models, as every analyzer of it names them, staged or not (registering replaces its set).
         const refs = new Map(all.filter((r) => r.plugin.id === row.plugin.id).flatMap((r) => r.models.map((x) => [x.sha256, x] as const)));
-        m.register(row.plugin.id, row.plugin.source, [...refs.values()]);
+        try {
+          m.register(row.plugin.id, row.plugin.source, [...refs.values()]);
+        } catch (e) {
+          // A model ref the store refuses (`ModelStore.specOf`): this stage waits, the others go on.
+          await unregister(name);
+          refuse(name, `models:${row.plugin.version}:${[...refs.keys()].sort().join(",")}`, e);
+          continue;
+        }
         const ready = new Set(m.list().filter((i) => i.state === "ready").map((i) => i.sha256));
         if (!row.models.every((x) => ready.has(x.sha256))) {
           await unregister(name);
@@ -270,8 +287,7 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
       try {
         d.libraries.registerStage(next.spec);
       } catch (e) {
-        refused.set(name, next.key);
-        log(`finisherd: analysis: stage ${name} is not registered: ${(e as Error).message}`);
+        refuse(name, next.key, e);
         continue;
       }
       refused.delete(name);
@@ -298,36 +314,59 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
     return running;
   };
 
+  /** The whole transcript of `artifact`, read page by page (`undefined`: the cache holds it no more). */
+  const readTranscript = (artifact: string) =>
+    Effect.tryPromise({
+      try: async () => {
+        const words: Array<{ text: string }> = [];
+        const segments: Array<{ words: readonly [number, number] }> = [];
+        let language = "und";
+        for (let cursor: number | null = 0; cursor !== null; ) {
+          const page: TranscriptPage = await Effect.runPromise(d.analyses.page(artifact, cursor, PAGE_BYTES));
+          const t = page.transcript as unknown as { language?: string; words?: Array<{ text: string }>; segments?: Array<{ words: [number, number] }> };
+          language = t.language ?? language;
+          words.push(...(t.words ?? []));
+          segments.push(...(t.segments ?? []));
+          cursor = page.nextCursor;
+        }
+        return { language, words, segments };
+      },
+      catch: toFinError,
+    }).pipe(Effect.catchIf((e) => e.code === "ARTIFACT_NOT_FOUND", () => Effect.succeed(undefined)));
+
+  /** One library's transcript writes, one after another (a write, a drop and a recovery of one file never interleave). */
+  const queues = new Map<string, Promise<void>>();
+  const queued = (library: string, f: () => Promise<unknown>): void => {
+    const next = (queues.get(library) ?? Promise.resolve())
+      .then(f)
+      .then(
+        () => {},
+        (err: unknown) => log(`finisherd: analysis: transcripts catalog of library ${library}: ${toFinError(err).code}`),
+      );
+    queues.set(library, next);
+    void next.finally(() => queues.get(library) === next && queues.delete(library));
+  };
+
   /** Writes the file's transcript into the `transcripts` extension (a transcript stage's done row). */
   const index = async (e: FileEvent, s: Live): Promise<void> => {
     if (s.row.contribution.artifact !== "transcript" || e.fp === undefined) return;
     const made = await s.runOf(e.fp);
     if (made === undefined) return;
-    const words: Array<{ text: string }> = [];
-    const segments: Array<{ words: readonly [number, number] }> = [];
-    let language = "und";
-    for (let cursor: number | null = 0; cursor !== null; ) {
-      const page: TranscriptPage = await Effect.runPromise(d.analyses.page(made.artifact, cursor, PAGE_BYTES));
-      const t = page.transcript as unknown as { language?: string; words?: Array<{ text: string }>; segments?: Array<{ words: [number, number] }> };
-      language = t.language ?? language;
-      words.push(...(t.words ?? []));
-      segments.push(...(t.segments ?? []));
-      cursor = page.nextCursor;
-    }
-    await Effect.runPromise(writeTranscript(d.indexer, e.library, { fileId: e.fileId, artifact: made.artifact, language, spans: transcriptSpans({ words, segments }) }));
+    const t = await Effect.runPromise(readTranscript(made.artifact));
+    if (t === undefined) return;
+    await Effect.runPromise(writeTranscript(d.indexer, e.library, { fileId: e.fileId, artifact: made.artifact, language: t.language, spans: transcriptSpans(t) }));
   };
+
+  /** A library first seen (at start, an attach): the writes and drops left incomplete there are finished. */
+  const recover = (library: string): void =>
+    queued(library, () => Effect.runPromise(recoverTranscripts({ indexer: d.indexer, reader: d.reader, read: readTranscript }, library)));
 
   const onFile = (e: FileEvent): void => {
     if (closed) return;
     if (!libraries.has(e.library)) void sync();
     const s = e.type === "stage" && e.stage !== undefined ? live.get(e.stage) : undefined;
-    const work =
-      s !== undefined
-        ? index(e, s)
-        : e.type === "missing" || e.type === "changed"
-          ? Effect.runPromise(dropTranscripts(d.indexer, e.library, [e.fileId]))
-          : undefined;
-    void work?.catch((err: unknown) => log(`finisherd: analysis: transcripts catalog of library ${e.library}: ${toFinError(err).code}`));
+    if (s !== undefined) queued(e.library, () => index(e, s));
+    else if (e.type === "missing" || e.type === "changed") queued(e.library, () => Effect.runPromise(dropTranscripts(d.indexer, e.library, [e.fileId])));
   };
 
   let timer: ReturnType<typeof setInterval> | undefined;

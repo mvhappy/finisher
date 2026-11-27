@@ -385,7 +385,7 @@ export const serve = ({
       );
       analysisStages = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          makeAnalysisStages({ libraries: library, indexer: catalogs.indexer, analyses, rightsOf: (i, g) => plugins.host.rightsOf(i, g), entriesFor: (fp) => mediaCache.cache?.entriesFor({ fingerprint: fp }) ?? Promise.resolve([]), ort: () => locateOrt(), models, plugins: plugins.tables, log: (m) => logSink("warning", m) }),
+          makeAnalysisStages({ libraries: library, indexer: catalogs.indexer, reader: catalogs.reader, analyses, rightsOf: (i, g) => plugins.host.rightsOf(i, g), entriesFor: (fp) => mediaCache.cache?.entriesFor({ fingerprint: fp }) ?? Promise.resolve([]), ort: () => locateOrt(), models, plugins: plugins.tables, log: (m) => logSink("warning", m) }),
         ),
         (s) => Effect.sync(() => s.close()),
       );

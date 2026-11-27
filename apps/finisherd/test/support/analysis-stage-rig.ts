@@ -158,7 +158,7 @@ export interface StageRig {
   readonly host: PluginHost;
   readonly tables: PluginTables;
   readonly models: FakeModels;
-  readonly stages: AnalysisStages;
+  stages: AnalysisStages;
   readonly cache: AnalysisCache;
   readonly serverData: string;
   /** Every spec the stages registered and every name unregistered, in order. */
@@ -176,6 +176,8 @@ export interface StageRig {
   jobs(): JobView[];
   row(fp: string, lib?: string): Promise<{ state: string; version: string; code?: string; attempts?: number } | undefined>;
   setEnabled(on: boolean): void;
+  /** Closes the stages and starts new ones over the same deps (a server restart, as the stages see it). */
+  restart(): Promise<AnalysisStages>;
 }
 
 const roots: string[] = [];
@@ -260,9 +262,10 @@ export async function stageRig(o: StageRigOptions = {}): Promise<StageRig> {
       return live.svc.unregisterStage(name);
     },
   };
-  const stages = makeAnalysisStages({
+  const stageDeps: Parameters<typeof makeAnalysisStages>[0] = {
     libraries,
     indexer: live.catalogs.indexer,
+    reader: live.catalogs.reader,
     analyses,
     rightsOf: (invoker, grants) => host!.rightsOf(invoker, grants),
     entriesFor: (fp) => Promise.resolve(o.entriesFor?.(fp) ?? [pcmEntry(fp)]),
@@ -271,8 +274,9 @@ export async function stageRig(o: StageRigOptions = {}): Promise<StageRig> {
     plugins: { onChange: (f) => tables!.onChange(f) },
     syncEveryMs: 0,
     ...(o.log === undefined ? {} : { log: o.log }),
-  });
-  undo.push(() => stages.close());
+  };
+  const stages = makeAnalysisStages(stageDeps);
+  undo.push(() => rig.stages.close());
   const attach = async (files: ReadonlyArray<string> = ["a.wav", "b.wav"], at?: string): Promise<string> => {
     const root = at ?? join(liveRoots(), "lib");
     mkdirSync(root, { recursive: true });
@@ -307,6 +311,12 @@ export async function stageRig(o: StageRigOptions = {}): Promise<StageRig> {
       return { state: r.state, version: r.version, ...(r.code === undefined ? {} : { code: r.code }), ...(at === undefined ? {} : { attempts: at.attempts }) };
     },
     setEnabled: (on) => void tables!.setState(ID, on, on ? "active" : "disabled", Date.now()),
+    restart: async () => {
+      rig.stages.close();
+      rig.stages = makeAnalysisStages(stageDeps);
+      await rig.stages.start();
+      return rig.stages;
+    },
   };
   if (o.noLibrary !== true) {
     rig.root = join(liveRoots(), "lib");

@@ -14,7 +14,7 @@ import { scanLibrary, setLibrary } from "../src/library/admin.ts";
 import { FREE_CODES, itemFates } from "../src/library/stage-outcome.ts";
 import { type TestStageKnobs, testStage } from "./library/support/stages.ts";
 import {
-  ACTOR, closeStageRigs, eventually, ID, MODEL, MODEL_B, pcmEntry, sleeping, STAGE, STAGE_ANALYZER, type StageRig, stageRig, VERSION, WAIT,
+  ACTOR, closeStageRigs, eventually, ID, MODEL, MODEL_B, pcmEntry, sleeping, writeWav, STAGE, STAGE_ANALYZER, type StageRig, stageRig, VERSION, WAIT,
 } from "./support/analysis-stage-rig.ts";
 
 afterEach(closeStageRigs, 60_000);
@@ -496,6 +496,7 @@ describe("the review's fixes", () => {
       const stages = makeAnalysisStages({
         libraries: { list: () => [], registerStage: () => {}, unregisterStage: () => Effect.void, onFile: () => () => {} },
         indexer: rig.live.catalogs.indexer,
+        reader: rig.live.catalogs.reader,
         analyses: { get: () => Effect.succeed(undefined), page: () => Effect.die("unused") } as never,
         rightsOf: (i, g) => rig.host.rightsOf(i, g),
         entriesFor: () => Promise.resolve([]),
@@ -530,6 +531,138 @@ describe("the review's fixes", () => {
       const before = lines.length;
       await rig.stages.sync();
       expect(lines.length).toBe(before);
+    },
+    T,
+  );
+});
+
+describe("the re-check's fixes", () => {
+  /** The library's file id of `fp`. */
+  const fileIdOf = async (rig: StageRig, fp: string) => {
+    const { matches } = await run(rig.live.catalogs.reader.lookup(rig.lib, { fingerprints: [fp] }));
+    return matches[0]!.file.id;
+  };
+
+  test(
+    "a model set the store refuses keeps no other analyzer from registering (O2)",
+    async () => {
+      const bad = { ...STAGE_ANALYZER, id: "bad", models: [MODEL_B.id] };
+      const lines: string[] = [];
+      const rig = await stageRig({ analyzers: [bad, STAGE_ANALYZER], models: [MODEL_B], files: ["a.wav"], log: (m) => lines.push(m) });
+      // fin-node's `ModelStore.specOf` refuses a bad model ref by throwing.
+      rig.models.register = () => {
+        throw new Error("specOf: a bad model ref");
+      };
+      await rig.stages.start();
+      expect(rig.stages.registered()).toEqual([STAGE]);
+      expect(lines.some((l) => l.includes(stageNameOf(ID, "bad")) && l.includes("bad model ref"))).toBe(true);
+      await done(rig, await rig.fp("a.wav"));
+    },
+    T,
+  );
+
+  test(
+    "files passed over for a gone feed do not fill the window: a later file is submitted (finding 1)",
+    async () => {
+      // `a`–`d`'s feeds are evicted every time they are made (a library larger than the media cache).
+      const gone = new Set(["a.wav", "b.wav", "c.wav", "d.wav"]);
+      const fps = new Map<string, string>();
+      const runs = new Map<string, number>();
+      const rig = await stageRig({
+        files: [...gone],
+        entriesFor: (fp) => ([...gone].some((n) => fps.get(n) === fp) ? [] : [pcmEntry(fp)]),
+        pcm16m: (files) => {
+          const f = files[0]!;
+          fps.set(f.display, f.fp);
+          runs.set(f.display, (runs.get(f.display) ?? 0) + 1);
+          return {};
+        },
+      });
+      await rig.stages.start();
+      // Each was seen gone once (its feed made again), and is now passed over for the hour.
+      await eventually(() => [...gone].every((n) => (runs.get(n) ?? 0) >= 2));
+      await rig.live.svc.stages.idle();
+      // A file added now comes after all four in the pending order.
+      writeWav(join(rig.root, "e.wav"), 99);
+      await scanLibrary(rig.live.svc, rig.lib, { full: true });
+      const fe = await rig.fp("e.wav");
+      await done(rig, fe);
+      expect(rig.jobs().filter((j) => [...gone].some((n) => fps.get(n) === (j.params as { input?: { fingerprint?: string } }).input?.fingerprint))).toEqual([]);
+    },
+    T,
+  );
+
+  test(
+    "library.set refuses stages without their dependencies (finding 4)",
+    async () => {
+      const quiet = { ...STAGE_ANALYZER, stage: { library: true, default: false, dependsOn: ["pcm16m"] } };
+      const rig = await stageRig({ analyzers: [quiet], files: ["a.wav"] });
+      await rig.stages.start();
+      const refused = await setLibrary(rig.live.svc, rig.lib, { stages: [STAGE] }, ACTOR).then(
+        () => undefined,
+        (e: unknown) => e as { code: string; details: unknown; fix?: string },
+      );
+      expect(refused).toMatchObject({ code: "INVALID_REQUEST", details: { field: "stages", missing: [{ stage: STAGE, needs: ["pcm16m"] }] } });
+      expect(refused!.fix).toContain("pcm16m");
+      expect(rig.live.svc.list().find((l) => l.id === rig.lib)!.stages).toEqual([]);
+      // With its dependency named, it runs.
+      await setLibrary(rig.live.svc, rig.lib, { stages: ["pcm16m", STAGE] }, ACTOR);
+      await done(rig, await rig.fp("a.wav"));
+    },
+    T,
+  );
+
+  test(
+    "a prioritized file whose feed was evicted keeps its priority (finding 5)",
+    async () => {
+      // `a.wav`'s analysis holds the library's one background slot; `b.wav`'s feed is evicted once it is made.
+      const evicted = new Set<string>();
+      const runs = new Map<string, number>();
+      const rig = await stageRig({
+        analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(15_000) }],
+        files: ["a.wav", "b.wav"],
+        entriesFor: (fp) => (evicted.has(fp) ? [] : [pcmEntry(fp)]),
+        pcm16m: (files) => {
+          const f = files[0]!;
+          const n = (runs.get(f.display) ?? 0) + 1;
+          runs.set(f.display, n);
+          if (f.display === "b.wav" && n > 1) evicted.delete(f.fp);
+          return {};
+        },
+      });
+      await rig.stages.start();
+      const fa = await rig.fp("a.wav");
+      await eventually(() => jobsOf(rig, fa).find((j) => j.state === "running"));
+      const fb = await rig.fp("b.wav");
+      await eventually(async () => (await run(rig.live.svc.stageStates(fb))).some((r) => r.stage === "pcm16m" && r.state === "done"));
+      evicted.add(fb);
+      await run(rig.live.svc.prioritize(fb, STAGE));
+      // Its feed is made again and it runs at `normal`, while `a.wav`'s job still holds the slot.
+      const jb = await eventually(() => jobsOf(rig, fb)[0]);
+      expect(jb.priority).toBe("normal");
+      expect(runs.get("b.wav")).toBe(2);
+      expect(jobsOf(rig, fa)[0]!.state).toBe("running");
+    },
+    T,
+  );
+
+  test(
+    "an index cut short between its ops is made whole after a restart (finding 3)",
+    async () => {
+      const rig = await stageRig({ files: ["a.wav"] });
+      await rig.stages.start();
+      const fa = await rig.fp("a.wav");
+      await done(rig, fa);
+      await eventually(async () => (await match(rig, rig.lib, "hello")).length === 1);
+      const fileId = await fileIdOf(rig, fa);
+      const artifact = (await match(rig, rig.lib, "hello"))[0]!.artifact;
+      // A write that stopped after its first op: marked, its rows removed, nothing written yet.
+      await run(rig.live.catalogs.indexer.exec(rig.lib, TRANSCRIPTS_EXTENSION, "mark", { fileIds: [fileId], artifact }));
+      await run(rig.live.catalogs.indexer.exec(rig.lib, TRANSCRIPTS_EXTENSION, "remove", { fileIds: [fileId] }));
+      expect(await match(rig, rig.lib, "hello")).toEqual([]);
+      await rig.restart();
+      await eventually(async () => (await match(rig, rig.lib, "hello")).length === 1);
+      expect(await run(rig.live.catalogs.reader.query(rig.lib, TRANSCRIPTS_EXTENSION, "incomplete", { limit: 10 }))).toEqual([]);
     },
     T,
   );

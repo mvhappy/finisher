@@ -12,6 +12,11 @@
 //   to them. A longer transcript is `remove` until none is left, then one `upsert` and appends
 //   (`catalog-write.ts`); a search meanwhile sees part of it.
 // - `remove {fileIds}` drops up to `SPANS_PER_OP` of their spans: `{removed, more}`.
+// - Completeness (`transcript_files`, migration 2): a write of several ops is `mark {fileIds:
+//   [fileId], artifact}` first and `complete {fileIds: [fileId], artifact}` last; a drop is
+//   `mark {fileIds}` (no artifact) and `complete {fileIds}`, which forgets the marks. A file
+//   still marked is incomplete (`incomplete {limit}`: `[{fileId, artifact | null}]`), and is
+//   written again or dropped (`recoverTranscripts`). A file never marked is complete.
 // Query (reader): `match {text | query, limit 1..100}` answers `{fileId, artifact, language,
 // words: [a, b], score}`, best first (`bm25`: lower is better). `text` is a person's words:
 // each is quoted (`matchText`), so every one must occur, in any order, and nothing in it is
@@ -95,9 +100,18 @@ export const migrations = [
         CREATE VIRTUAL TABLE transcript_text USING fts5(text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
       `),
   },
+  {
+    n: 2,
+    // A file being written (`artifact`) or dropped (`NULL`) until its last op (8C Task 18 re-check).
+    up: (db: DatabaseSync) => db.exec("CREATE TABLE transcript_files (fileId INTEGER PRIMARY KEY, artifact TEXT)"),
+  },
 ];
 
-export const versions = { formatVersion: 1, minReaderVersion: 1 };
+/** A reader of format 1 reads every query but `incomplete`, which only the indexer's recovery asks. */
+export const versions = { formatVersion: 2, minReaderVersion: 1 };
+
+/** `incomplete`'s most. */
+export const INCOMPLETE_LIMIT_MAX = 1_000;
 
 const bad = (why: string): Error => new Error(`transcripts: ${why}`);
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -151,14 +165,43 @@ export const ops = {
     }
     return { spans: spans.length };
   },
-  remove: (db: DatabaseSync, args: unknown) => {
-    const fileIds = isObj(args) && Array.isArray(args.fileIds) ? args.fileIds : undefined;
-    if (fileIds === undefined || fileIds.length > REMOVE_FILES_MAX || !fileIds.every(fileIdOk)) throw bad("remove takes {fileIds} (at most 2,000)");
-    return removeFiles(db, fileIds as number[], SPANS_PER_OP);
+  remove: (db: DatabaseSync, args: unknown) => removeFiles(db, fileIdsOf("remove", args), SPANS_PER_OP),
+  mark: (db: DatabaseSync, args: unknown) => {
+    const { fileIds, artifact } = markArgs("mark", args);
+    const put = db.prepare("INSERT INTO transcript_files (fileId, artifact) VALUES (?, ?) ON CONFLICT (fileId) DO UPDATE SET artifact = excluded.artifact");
+    for (const f of fileIds) put.run(f, artifact);
+    return { marked: fileIds.length };
+  },
+  complete: (db: DatabaseSync, args: unknown) => {
+    const { fileIds, artifact } = markArgs("complete", args);
+    // A write's mark goes only if it is still this write's (a later write of the file marked it again).
+    const del = db.prepare("DELETE FROM transcript_files WHERE fileId = ? AND artifact IS ?");
+    let completed = 0;
+    for (const f of fileIds) completed += Number(del.run(f, artifact).changes);
+    return { completed };
   },
 };
 
+function fileIdsOf(op: string, args: unknown): number[] {
+  const fileIds = isObj(args) && Array.isArray(args.fileIds) ? args.fileIds : undefined;
+  if (fileIds === undefined || fileIds.length > REMOVE_FILES_MAX || !fileIds.every(fileIdOk)) throw bad(`${op} takes {fileIds} (at most 2,000)`);
+  return fileIds as number[];
+}
+
+/** `{fileIds, artifact?}`: an artifact (a write) names one file; none is a drop. */
+function markArgs(op: string, args: unknown): { fileIds: number[]; artifact: string | null } {
+  const fileIds = fileIdsOf(op, args);
+  const artifact = isObj(args) ? args.artifact : undefined;
+  if (artifact !== undefined && (typeof artifact !== "string" || fileIds.length !== 1)) throw bad(`${op}: an artifact is a string, for one file`);
+  return { fileIds, artifact: artifact ?? null };
+}
+
 export const queries = {
+  incomplete: (db: DatabaseSync, args: unknown): Array<{ fileId: number; artifact: string | null }> => {
+    const limit = isObj(args) ? args.limit : undefined;
+    if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > INCOMPLETE_LIMIT_MAX) throw bad(`incomplete takes {limit 1..${INCOMPLETE_LIMIT_MAX}}`);
+    return db.prepare("SELECT fileId, artifact FROM transcript_files ORDER BY fileId LIMIT ?").all(limit) as Array<{ fileId: number; artifact: string | null }>;
+  },
   match: (db: DatabaseSync, args: unknown): TranscriptMatch[] => {
     const a = isObj(args) ? args : {};
     const limit = a.limit;

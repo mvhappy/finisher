@@ -4,7 +4,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { SPANS_PER_OP, TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, type TranscriptMatch, transcriptSpans } from "../src/analysis/catalog-ext.ts";
-import { dropTranscripts, writeTranscript } from "../src/analysis/catalog-write.ts";
+import { dropTranscripts, recoverTranscripts, writeTranscript } from "../src/analysis/catalog-write.ts";
+import { Effect } from "effect";
 import { CatalogExtensionRegistry } from "../src/library/catalog/extensions.ts";
 import { catalogPath } from "../src/library/catalog/open.ts";
 import { type Scratch, failCode, newLib, run, scratch, stopAll, threads } from "./library/support/catalog.ts";
@@ -60,9 +61,12 @@ test("catalog_ext_migrates_in_both_threads", async () => {
   expect(await failCode(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(2, "ar:transcript:0000000000000002")))).toBe("CATALOG_OP_UNKNOWN");
   await c.shutdown();
   const path = catalogPath(s.serverData, lib);
-  expect(peek(path, (db) => db.prepare("SELECT chain, n FROM migrations WHERE chain = ?").all(TRANSCRIPTS_EXTENSION))).toEqual([{ chain: TRANSCRIPTS_EXTENSION, n: 1 }]);
+  expect(peek(path, (db) => db.prepare("SELECT chain, n FROM migrations WHERE chain = ? ORDER BY n").all(TRANSCRIPTS_EXTENSION))).toEqual([
+    { chain: TRANSCRIPTS_EXTENSION, n: 1 },
+    { chain: TRANSCRIPTS_EXTENSION, n: 2 },
+  ]);
   const meta = peek(path, (db) => Object.fromEntries((db.prepare("SELECT key, value FROM meta").all() as Array<{ key: string; value: string }>).map((r) => [r.key, r.value])));
-  expect(meta).toMatchObject({ "formatVersion.transcripts": "1", "minReaderVersion.transcripts": "1" });
+  expect(meta).toMatchObject({ "formatVersion.transcripts": "2", "minReaderVersion.transcripts": "1" });
   // Contentless: the text itself is not stored, only its index.
   const tables = peek(path, (db) => (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name));
   expect(tables).toContain("transcript_spans");
@@ -184,4 +188,37 @@ test("match takes a person's text as plain words (optional 6)", async () => {
   expect(await text("'\"")).toEqual([]);
   // Exactly one of `text` and `query`.
   expect(await failCode(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { text: "fox", query: "fox", limit: 5 }))).toBe("CATALOG_OP_FAILED");
+});
+
+test("an index cut short between its ops is recorded incomplete and recovered (finding 3)", async () => {
+  const c = await threads(s, { extensions: withTranscripts() });
+  const lib = newLib();
+  await run(c.indexer.open(lib));
+  const words = Array.from({ length: 5000 }, (_, i) => word(i === 4999 ? "zebra" : `w${i % 7}`, i));
+  const segments = Array.from({ length: 2500 }, (_, i) => ({ startMs: i * 1000, endMs: i * 1000 + 900, words: [2 * i, 2 * i + 2] }));
+  const long = { language: "en", words, segments };
+  const artifact = "ar:transcript:00000000000000e5";
+  // The indexer goes away after the first chunk (a shutdown, a failed op).
+  let appends = 0;
+  const flaky = {
+    exec: (l: string, ext: string, op: string, args: unknown) =>
+      op === "upsert" && (args as { append?: boolean }).append === true && ++appends === 1 ? Effect.fail(new Error("gone") as never) : c.indexer.exec(l, ext, op, args),
+  };
+  await expect(run(writeTranscript(flaky, lib, { fileId: 5, artifact, language: "en", spans: transcriptSpans(long) }))).rejects.toBeDefined();
+  const match = (query: string) => run(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query, limit: 10 })) as Promise<TranscriptMatch[]>;
+  expect(await match("zebra")).toEqual([]);
+  const incomplete = () => run(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "incomplete", { limit: 10 }));
+  expect(await incomplete()).toEqual([{ fileId: 5, artifact }]);
+  // A drop cut short too: a gone file's rows, half removed.
+  await run(writeTranscript(c.indexer, lib, { fileId: 6, artifact: "ar:transcript:00000000000000e6", language: "en", spans: transcriptSpans(long) }));
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "mark", { fileIds: [6] }));
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "remove", { fileIds: [6] }));
+  expect(await incomplete()).toEqual([{ fileId: 5, artifact }, { fileId: 6, artifact: null }]);
+  // Recovery reads the artifact again and writes it whole; the drop is finished.
+  const read = (a: string) => Effect.succeed(a === artifact ? long : undefined);
+  expect(await run(recoverTranscripts({ indexer: c.indexer, reader: c.reader, read }, lib))).toEqual({ reindexed: 1, dropped: 1 });
+  expect(await match("zebra")).toEqual([expect.objectContaining({ fileId: 5, artifact, words: [4998, 5000] })]);
+  expect(await incomplete()).toEqual([]);
+  await c.shutdown();
+  expect(count(lib)).toEqual({ text: 2500, spans: 2500 });
 });
