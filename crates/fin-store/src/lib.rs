@@ -137,7 +137,8 @@ pub use scope::BranchReadOnly;
 pub use served::ServedTx;
 pub use server_id::{ServerIdentity, server_id, server_identity};
 pub use status::{
-    BranchStatus, INCOMPLETE_POLLS, ProjectStatus, QuarantineSummary, ReadOnly, StoreEvent, Warning,
+    BeatState, BranchStatus, INCOMPLETE_POLLS, LeaseStates, ProjectStatus, QuarantineSummary,
+    ReadOnly, StoreEvent, Warning,
 };
 #[cfg(any(test, feature = "test-hooks"))]
 pub use tick::hooks::{TickHooks, TickPoint};

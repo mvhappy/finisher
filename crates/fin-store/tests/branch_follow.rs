@@ -217,7 +217,13 @@ fn follower_learns_branch_from_its_own_first_segment() {
     assert_eq!(b.branches(true).unwrap(), a.branches(true).unwrap());
     assert_eq!(states(&b), states(&a));
     let st = b.status();
-    assert_eq!(st.branches, a.status().branches);
+    // The same rows but the follower's lease reason on `main` (U2 stage 3 Task 8: per branch).
+    let mut rows = st.branches.clone();
+    assert_eq!(
+        rows[0].read_only.take().map(|r| r.reason),
+        Some(fin_store::ReadOnlyReason::LeaseHeld)
+    );
+    assert_eq!(rows, a.status().branches);
     assert!(st.unknown_branches.is_empty());
     let deep = st
         .branches
@@ -880,7 +886,7 @@ fn waiting_child_is_listed_in_status_not_read_only() {
     let st = b.status();
     assert_eq!(st.unknown_branches, [br1.as_str()]);
     assert_eq!(
-        b.read_only(),
+        b.read_only_for(MAIN),
         Some(ReadOnlyReason::LeaseHeld),
         "only the lease"
     );

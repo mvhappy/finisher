@@ -390,6 +390,13 @@ impl Handle {
         lock(&self.shared.state).released
     }
 
+    /// How long ago the last beat that passed every step was (or the acquisition that filled
+    /// an empty table), by the lease's clock; `None` before either.
+    pub fn since_beat(&self) -> Option<Duration> {
+        let last = lock(&self.shared.state).last_ok?;
+        Some(self.shared.now().saturating_duration_since(last))
+    }
+
     /// Leases in the table (those let go but not released yet among them).
     pub fn held(&self) -> usize {
         lock(&self.shared.state).leases.len()

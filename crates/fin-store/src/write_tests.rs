@@ -152,7 +152,7 @@ fn write_dry_run_on_follower_plans_and_rolls_back() {
     let mut b = Store::open(&tmp.path().join("data"), &tmp.path().join("p")).unwrap();
     // Leases are acquired on demand (U2 stage 3 Task 6): an attempt finds `main` held.
     assert!(!b.acquire_for_test(MAIN));
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     let before = rows(&b);
     let (a1, c2) = (tg(&b, "a1"), tg(&b, "c2"));
     let stale = tx("dry", 1, vec![insert(&a1, "$y", 0, 2)]);
@@ -536,7 +536,7 @@ fn a_caught_held_back_refusal_still_refuses() {
     let mut b = Store::open(&tmp.path().join("data"), &tmp.path().join("p")).unwrap();
     // Leases are acquired on demand (U2 stage 3 Task 6): an attempt finds `main` held.
     assert!(!b.acquire_for_test(MAIN));
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     let err = b
         .write("caught", false, &[MAIN], |ctx| {
             assert!(ctx.refuse_lease(MAIN).is_err(), "the lease's refusal");

@@ -423,7 +423,7 @@ fn an_unreadable_record_keeps_mains_held_elsewhere_note() {
             "{:?}",
             a.lease_state()
         );
-        assert_eq!(a.read_only(), Some(ReadOnlyReason::LeaseHeld));
+        assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     }
 }
 
@@ -440,14 +440,14 @@ fn a_lease_whose_gate_is_pending_is_not_idle_released() {
     b.close().unwrap();
     let mut a = e.open("a");
     assert!(a.acquire_for_test(MAIN));
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     // No pass lifts the gate (no poll): past the 30 s window, the lease is kept.
     e.advance(35);
     assert!(!released_within(&a, MAIN, 1), "released while catching up");
     assert!(held(&a, MAIN).is_some());
     // The gate lifts at the next poll; then the window runs.
     poll_with(&e, &mut a, OFF);
-    assert_eq!(a.read_only(), None);
+    assert_eq!(a.read_only_for(MAIN), None);
     e.advance(35);
     assert!(released_within(&a, MAIN, 5), "{:?}", a.lease_state());
 }
@@ -491,7 +491,7 @@ fn a_run_whose_lifting_pass_fails_lets_go_of_what_it_took() {
     assert!(failed, "{:?}", t.compaction_status());
     assert_eq!(held(&t, &side), None, "{:?}", t.lease_state_of(&side));
     assert_eq!(held(&t, MAIN), None, "{:?}", t.lease_state());
-    assert_ne!(t.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_ne!(t.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     // The next run takes them again and finishes.
     let mut finished = false;
     for _ in 0..10 {

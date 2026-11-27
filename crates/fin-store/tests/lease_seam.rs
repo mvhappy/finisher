@@ -113,7 +113,7 @@ fn the_creators_retry_waits_on_the_authority() {
     });
     assert_eq!(retry.project_id(), creator.project_id());
     assert_eq!(creator.read_only(), None);
-    assert_eq!(retry.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(retry.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     assert!(auth.observed() > 1, "the retry polled the authority");
 }
 
@@ -130,7 +130,7 @@ fn the_creators_retry_opens_when_the_wait_times_out() {
     assert!(started.elapsed() >= Duration::from_millis(150));
     assert!(auth.observed() > 1, "polled until the wait ran out");
     assert_eq!(retry.project_id(), creator.project_id());
-    assert_eq!(retry.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(retry.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
 }
 
 /// Given an authority, a folder that is not a directory on this machine is served: the

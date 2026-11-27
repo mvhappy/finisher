@@ -106,7 +106,11 @@ fn create_retry_same_key_returns_project() {
     let retried = Store::create(&e.data, &e.dir, "Demo", secs(30), Some("k1")).unwrap();
     assert_eq!(retried.project_id(), id);
     assert_eq!(retried.head(MAIN), 0);
-    assert!(retried.read_only().is_none(), "{:?}", retried.read_only());
+    assert!(
+        retried.read_only_for(MAIN).is_none(),
+        "{:?}",
+        retried.read_only_for(MAIN)
+    );
     retried.close().unwrap();
     assert_eq!(databases(&e.data).len(), 1, "{:?}", databases(&e.data));
 
@@ -218,7 +222,7 @@ fn a_concurrent_retry_does_not_take_the_creators_lease() {
     // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
     retry.acquire_for_test(fin_store::MAIN);
     assert_eq!(
-        retry.read_only(),
+        retry.read_only_for(MAIN),
         Some(fin_store::ReadOnlyReason::LeaseHeld)
     );
 }
@@ -305,7 +309,11 @@ fn a_hand_edited_noncanonical_rate_still_opens() {
     std::fs::remove_file(db_path(&e.data, &id)).unwrap();
     let s = Store::open(&e.data, &e.dir).unwrap();
     assert_eq!(s.snapshot(MAIN).unwrap().1.rate, secs(30));
-    assert!(s.read_only().is_none(), "{:?}", s.read_only());
+    assert!(
+        s.read_only_for(MAIN).is_none(),
+        "{:?}",
+        s.read_only_for(MAIN)
+    );
 }
 
 /// `OpenOptions::expect_id` (review of 5A Task 6, finding 6): a folder that no longer holds

@@ -587,7 +587,7 @@ fn merge_dry_run_on_follower_plans() {
     let mut f = Store::open(&e.data, &e.dir).unwrap();
     // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
     f.acquire_for_test(MAIN);
-    assert!(f.read_only().is_some());
+    assert!(f.read_only_for(MAIN).is_some());
     let on_f = f.merge(dry(req("m", &br1, MAIN))).unwrap();
     assert_eq!(on_f.committed, planned.committed);
     assert_eq!(rows(&f), before);
@@ -1060,7 +1060,7 @@ fn review_plan_on_follower() {
     let mut f = Store::open(&e.data, &e.dir).unwrap();
     // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
     f.acquire_for_test(MAIN);
-    assert!(f.read_only().is_some());
+    assert!(f.read_only_for(MAIN).is_some());
     assert_eq!(f.review_plan("feature", MAIN).unwrap(), plan);
     assert_eq!(rows(&f), before, "a review plan writes nothing");
     let err = code(f.review_plan("nope", MAIN).unwrap_err());

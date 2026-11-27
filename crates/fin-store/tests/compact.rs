@@ -117,8 +117,8 @@ fn freeze(s: &Store) {
 
 fn poll_until_held(e: &Env, s: &mut Store) {
     let mut waited = 0;
-    while held_epoch(s).is_none() || s.read_only().is_some() {
-        assert!(waited <= 120, "not writable: {:?}", s.read_only());
+    while held_epoch(s).is_none() || s.read_only_for(MAIN).is_some() {
+        assert!(waited <= 120, "not writable: {:?}", s.read_only_for(MAIN));
         e.advance(2);
         waited += 2;
         e.poll(s);
@@ -193,7 +193,7 @@ fn fresh_reader_during_grace_window_sees_no_fork() {
     let mut g = e.open("g");
     assert_eq!(g.head(MAIN), 4);
     assert_eq!(g.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
-    assert_eq!(g.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(g.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     assert!(g.status().waiting.is_empty() && g.status().pending.is_empty());
     assert_verifies(&g.verify());
 
@@ -246,7 +246,7 @@ fn fresh_reader_after_deletion_resolves_through_pack() {
     let g = e.open("g");
     assert_eq!(g.head(MAIN), 6);
     assert_eq!(g.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
-    assert_eq!(g.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(g.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     assert_verifies(&g.verify());
     assert_verifies(&a.verify());
 }
@@ -287,7 +287,11 @@ fn interrupted_at_each_phase_is_safe() {
         drop(a);
         let mut g = e.open("g");
         assert_eq!(g.head(MAIN), 4, "{point:?}");
-        assert_eq!(g.read_only(), Some(ReadOnlyReason::LeaseHeld), "{point:?}");
+        assert_eq!(
+            g.read_only_for(MAIN),
+            Some(ReadOnlyReason::LeaseHeld),
+            "{point:?}"
+        );
         assert_verifies(&g.verify());
         let now = records(&e.dir);
         assert!(
@@ -508,7 +512,7 @@ fn follower_inside_the_packed_range_resumes_through_the_pack() {
     e.poll(&mut f);
     assert_eq!(f.head(MAIN), 10);
     assert_eq!(f.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     assert_verifies(&f.verify());
 }
 
@@ -562,7 +566,7 @@ fn rewind_after_compaction(inside: bool) {
     e.poll(&mut b);
     assert_eq!(f.head(MAIN), 4, "F rewound to B's line");
     assert_eq!(f.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     assert_eq!(b.read_only(), None);
     let mut g = e.open("g");
     assert_eq!(g.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());

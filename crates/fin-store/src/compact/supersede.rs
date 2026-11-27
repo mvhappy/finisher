@@ -4,7 +4,7 @@
 //!
 //! # When
 //!
-//! While this server holds the lease, the project is writable (`read_only()` is `None`, the
+//! While this server holds the lease, the project is writable (`main_read_only()` is `None`, the
 //! run's own guard), its database rests on no seed not yet compared or found to differ
 //! (`crate::diffs::log_built`: its state is the log's), and, per branch, neither the branch
 //! nor an ancestor rests on a seed only a partial replay settled (`seedPartial`,

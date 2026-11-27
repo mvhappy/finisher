@@ -363,7 +363,10 @@ fn two_stores_share_a_project_through_memory() {
     // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
     b.acquire_for_test(fin_store::MAIN);
     assert_eq!(held_epoch(&b), None, "b follows");
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(
+        b.read_only_for(fin_store::MAIN),
+        Some(ReadOnlyReason::LeaseHeld)
+    );
     assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
     commit(&mut a, "t2", vec![asset("/m/t2.mov")]);
     assert_eq!(e.flush(&mut a), 1);
@@ -390,17 +393,23 @@ fn two_stores_share_a_project_through_memory() {
     e.poll_try(&mut b);
     let epoch = held_epoch(&b).expect("b takes the released lease");
     assert!(epoch > 1, "{epoch}");
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(
+        b.read_only_for(fin_store::MAIN),
+        Some(ReadOnlyReason::CatchingUp)
+    );
     e.advance(10);
     e.poll_try(&mut b);
-    assert_eq!(b.read_only(), None);
+    assert_eq!(b.read_only_for(fin_store::MAIN), None);
     commit(&mut b, "u0", vec![asset("/m/u0.mov")]);
     assert_eq!(e.flush(&mut b), 1);
     // A comes back on its own database and follows: it imports B's record.
     let mut a = Store::open_with(&e.data("a"), &e.dir, opts()).unwrap();
     // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
     a.acquire_for_test(fin_store::MAIN);
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(
+        a.read_only_for(fin_store::MAIN),
+        Some(ReadOnlyReason::LeaseHeld)
+    );
     e.poll_try(&mut a);
     assert_eq!(a.head(fin_store::MAIN), b.head(fin_store::MAIN));
     assert_eq!(
@@ -447,7 +456,7 @@ fn a_dropped_store_leaves_the_memory_lease_to_go_stale() {
     assert_eq!(refused.details["reason"], "HELD", "{refused:?}");
     e.poll_try(&mut b);
     assert_eq!(
-        b.read_only(),
+        b.read_only_for(fin_store::MAIN),
         Some(ReadOnlyReason::LeaseHeld),
         "not stale yet"
     );
@@ -456,7 +465,7 @@ fn a_dropped_store_leaves_the_memory_lease_to_go_stale() {
     assert_eq!(held_epoch(&b), Some(2), "{:?}", b.lease_state());
     e.advance(10);
     e.poll_try(&mut b);
-    assert_eq!(b.read_only(), None);
+    assert_eq!(b.read_only_for(fin_store::MAIN), None);
     commit(&mut b, "u0", vec![asset("/m/u0.mov")]);
     assert_eq!(e.flush(&mut b), 1);
     assert!(!e.dir.exists(), "the project folder's path was never made");

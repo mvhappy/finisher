@@ -379,7 +379,7 @@ fn late_same_id_seen_first_converges() {
     assert_eq!(names(&f), names(&b));
     assert_eq!(f.head("y-side"), 2, "nothing of A's on B's br1");
     assert_eq!(aside(&f), aside(&b));
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     // B edits its br1; F follows.
     on(&mut b, "y1", &br1, vec![insert(3, &a1)]);
     e.flush(&mut b);

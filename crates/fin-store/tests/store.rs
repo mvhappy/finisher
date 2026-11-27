@@ -740,7 +740,10 @@ fn two_stores_on_one_project_interleave_commits() {
     assert_eq!(b.head(MAIN), 1);
     // The second store of this process on the folder follows (A holds the lease); give it
     // A's epoch to exercise two writers on one database.
-    assert_eq!(b.read_only(), Some(fin_store::ReadOnlyReason::LeaseHeld));
+    assert_eq!(
+        b.read_only_for(MAIN),
+        Some(fin_store::ReadOnlyReason::LeaseHeld)
+    );
     b.set_test_lease(a.lease().unwrap().epoch(), true);
 
     let x1 = a
@@ -862,7 +865,10 @@ fn commit_through_write_keeps_4a_order() {
     let mut b = Store::open(&e.data, &e.dir).unwrap();
     // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
     b.acquire_for_test(MAIN);
-    assert_eq!(b.read_only(), Some(fin_store::ReadOnlyReason::LeaseHeld));
+    assert_eq!(
+        b.read_only_for(MAIN),
+        Some(fin_store::ReadOnlyReason::LeaseHeld)
+    );
     // A retry of a committed tx is answered on a follower.
     assert_eq!(b.commit(tx("tx-1", 0, vec![asset("$x")])).unwrap(), first);
     // Read-only before a bad base.

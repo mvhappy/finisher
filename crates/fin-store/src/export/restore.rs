@@ -128,7 +128,10 @@ fn plan(
     store: &mut Store,
     now: Instant,
 ) -> Result<Option<(crate::devices::TwinMark, Vec<Job>)>, StoreError> {
-    let writable = matches!(store.read_only(), None | Some(ReadOnlyReason::CatchingUp));
+    let writable = matches!(
+        store.main_read_only(),
+        None | Some(ReadOnlyReason::CatchingUp)
+    );
     if !writable || !store.holding() {
         return Ok(None);
     }

@@ -111,7 +111,9 @@ pub struct ForeignFile {
 /// Scopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own
 /// file, make only that branch's subtree read-only (`BranchStatus::read_only`); any other
 /// conflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the
-/// project's. A write's reason is the project's, else its subtree's, else the lease's
+/// project's (`Store::read_only`). `RemoteOwner` and the lease's reasons (`LeaseHeld`,
+/// `LeaseLost`, `CatchingUp`; U2 stage 3 Task 8) are a branch's own. A write's reason is the
+/// project's, else its subtree's, else `RemoteOwner`, else its lease's
 /// (`Store::read_only_for`).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema,
