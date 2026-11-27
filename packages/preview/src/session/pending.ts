@@ -45,9 +45,11 @@
  * - **Drags** (Task 6): `setTransient` and `clearTransient` pass to the core (drawn, never sent,
  *   in neither hash) and are set again on a new handle.
  * - **Close.** `close()`, or the session's own close, rejects every unsettled `settled` with
- *   `PREVIEW_SESSION_CLOSED`, withdraws the queued txs and the drags from the core (redrawn: the
- *   sent one stays, as the server may still commit it), and stops every send and backoff; a
- *   `propose` or `setTransient` after it throws `PREVIEW_SESSION_CLOSED`.
+ *   `PREVIEW_SESSION_CLOSED`, withdraws the queued txs and the drags from the core (the sent one
+ *   stays, as the server may still commit it), and stops every send and backoff; a `propose` or
+ *   `setTransient` after it throws `PREVIEW_SESSION_CLOSED`. A `close()` of the queue alone
+ *   redraws (a `speculative` event); on the session's close nothing redraws, as the session is
+ *   closed and its handle about to be freed.
  * - **A failed freeze.** A `markSent` that throws something other than a `FinError` (a wasm trap)
  *   drops the head with `INTERNAL` (the trap reported) and the queue goes on.
  *
@@ -137,7 +139,10 @@ interface Entry {
   asking: object | undefined;
   /** A `tx.get` lost in transport: asked again after a backoff, or at once on a reopen. */
   askLost: boolean;
+  /** Lost `tx.get`s in a row: the backoff's exponent (reset by a reopen). */
   asks: number;
+  /** Counts `tx.get`s, only ever up: a backoff that woke after a later ask does nothing. */
+  askSeq: number;
 }
 
 const defaultReport = (e: unknown): void => {
@@ -190,7 +195,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     const settled = new Promise<Settled>((res, rej) => ((resolve = res), (reject = rej)));
     // A caller that only listens to notices must not trip an unhandled rejection.
     settled.catch(() => {});
-    this.#entries.set(out.txId, { txId: out.txId, resolve, reject, done: false, lost: false, attempts: 0, sends: 0, asking: undefined, askLost: false, asks: 0 });
+    this.#entries.set(out.txId, { txId: out.txId, resolve, reject, done: false, lost: false, attempts: 0, sends: 0, asking: undefined, askLost: false, asks: 0, askSeq: 0 });
     this.#drain(handle);
     this.#o.session.changed();
     this.#pump();
@@ -244,7 +249,8 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
   /**
    * Detaches and stops: every unsettled `settled` rejects `PREVIEW_SESSION_CLOSED`, the queued
    * txs and the drags leave the core (the sent one stays: the server may still commit it), and
-   * no send or backoff goes on.
+   * no send or backoff goes on. Called alone it redraws; from the session's close (`closed`) the
+   * redraw is a no-op, as the session is already closed.
    */
   close(): void {
     if (this.#closed) return;
@@ -274,6 +280,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     for (const e of this.#entries.values()) if (!e.done) ((e.done = true), e.reject(closed));
     this.#entries.clear();
     this.#carried = null;
+    // A redraw for the player of an open session; a no-op when the session's own close called this.
     this.#o.session.changed();
   }
 
@@ -406,6 +413,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     const token = {};
     c.asking = token;
     c.askLost = false;
+    c.askSeq++;
     let answer: Promise<TxGetWire>;
     try {
       answer = Promise.resolve(this.#o.rpc.txGet({ projectId: this.#o.projectId, txId: c.txId }));
@@ -437,10 +445,10 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
     if (!transport(e)) return this.#absent(c, this.#o.session.current(), { status: "unknown", cause: (e as FinErrorLike).code });
     c.askLost = true;
     c.asks++;
-    const asks = c.asks;
-    const ms = Math.min(BACKOFF_FIRST_MS * 2 ** (asks - 1), BACKOFF_MAX_MS);
+    const seq = c.askSeq;
+    const ms = Math.min(BACKOFF_FIRST_MS * 2 ** (c.asks - 1), BACKOFF_MAX_MS);
     void (this.#o.sleep ?? sleepFor)(ms, this.#abort.signal).then(() => {
-      if (c.askLost && c.asks === asks && !c.done && !this.#closed && c === this.#carried) this.#ask(c);
+      if (c.askLost && c.askSeq === seq && !c.done && !this.#closed && c === this.#carried) this.#ask(c);
     });
   }
 

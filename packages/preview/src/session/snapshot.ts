@@ -37,7 +37,8 @@
  * `REPLAY_FAILED`) takes a new snapshot. A stream ended by `REV_UNAVAILABLE` (its start can no
  * longer be served) re-snapshots whether or not anything is pending. `changed()` reports a drawn
  * state that changed without a record (an edit proposed, a drag moved) as a `speculative` event.
- * `close()` tells the queue first (`closed`), so its edits settle and its timers stop.
+ * `close()` tells the queue first (`closed`), so its edits settle and its timers stop (no
+ * `speculative` event: the session is closed by then).
  *
  * Listeners never affect the sync loop: one that throws is reported (`reportError`) and the
  * others still hear the event. `close()` settles `ready` (rejecting it with

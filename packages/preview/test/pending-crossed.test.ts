@@ -162,6 +162,45 @@ describe("a sent edit across a rewind", () => {
     await session.close();
   });
 
+  it("stale_tx_get_backoff_asks_nothing", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 3, 0), snap("B", 4, 1)];
+    const lost = deferred<CommittedTx>();
+    rpc.commit = () => lost.promise;
+    // The first two `tx.get`s are lost; the third answers.
+    rpc.get = (_p, n) => {
+      if (n <= 2) throw new Error("socket closed");
+      return { kind: "committed", record: onMain(4, "t1") } as unknown as TxGetWire;
+    };
+    const wakes: Array<() => void> = [];
+    const o = open(rpc, { sleep: () => new Promise<void>((r) => wakes.push(r)) });
+    await o.session.ready;
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(1));
+    const s = watch(o.queue.propose([{ op: "item.trim" }]).settled);
+    await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(1));
+    rpc.streams[0]!.fail(finErr("HISTORY_REWOUND", { branch: "main", rev: 3 }));
+    await vi.waitFor(() => expect(o.f.sessions).toHaveLength(2));
+    lost.reject(new Error("socket closed"));
+    await vi.waitFor(() => expect(rpc.getCalls).toHaveLength(1));
+    await vi.waitFor(() => expect(wakes).toHaveLength(1));
+    // The stream reopens while the first backoff sleeps: it asks at once, and that one is lost too.
+    await vi.waitFor(() => expect(rpc.streams).toHaveLength(2));
+    rpc.streams[1]!.fail(new Error("socket closed"));
+    await vi.waitFor(() => expect(rpc.getCalls).toHaveLength(2));
+    await vi.waitFor(() => expect(wakes).toHaveLength(2));
+    // The older backoff wakes first: it is stale, so it asks nothing (not even the newer one's ask, early).
+    wakes[0]!();
+    await settle();
+    expect(rpc.getCalls).toHaveLength(2);
+    expect(s.times).toBe(0);
+    // The newer one asks, once.
+    wakes[1]!();
+    await vi.waitFor(() => expect(s.value).toMatchObject({ rev: 4 }));
+    await settle();
+    expect(rpc.getCalls).toHaveLength(3);
+    await o.session.close();
+  });
+
   it("tx_get_refused_drops_unknown", async () => {
     const rpc = new FakeRpc();
     const lost = deferred<CommittedTx>();
