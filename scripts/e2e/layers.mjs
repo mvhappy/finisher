@@ -133,7 +133,9 @@ async function lookAside(sd, project, jobs, asideDir, at, size = SIZE.join("x"))
     rmSync(asideDir, { recursive: true, force: true });
     let done = false;
     const pending = finAsync(sd, project, ["look", "--at", at.join(","), "--size", size, "--originals"]).finally(() => (done = true));
-    const jobDir = await copyJobAside(jobs, asideDir, () => done, LOOK_INPUTS);
+    // The template list follows the job: the host writes each size class the look checked mid-job
+    // into it, and the replay must draw with that list (6E Task 19).
+    const jobDir = await copyJobAside(jobs, asideDir, () => done, LOOK_INPUTS, { follow: ["template-checks.json"] });
     const r = await pending;
     if (r.status !== 0) throw new Error(`fin look exited ${r.status}: ${r.text} ${r.stderr}`);
     if (jobDir) return r.json;
