@@ -220,3 +220,24 @@ test("branch-deleted: a loss later than one beat, or a write at the old epoch af
   assert.equal(stale.counts.deletedStaleCommits, 1);
   assert.equal(stale.critical, true);
 });
+
+test("a new-log gain that read the record held is a takeover even within the tolerance of a release", () => {
+  const [c, a, , v] = two();
+  a.events.splice(5, 0, closedAt(9.6, [{ branch: "bx", atMs: 9000 }]));
+  const b = proc("b", "contender", "B", "bx", [held(9.5, 2, { previous: { record: "dev-A", released: false } })], "h2");
+  const r = analyseRound([c, a, b, v], { tolMs: 1000 });
+  assert.equal(r.counts.releaseSuspects, 0);
+  assert.equal(r.counts.unsafeTakeovers, 1);
+});
+
+test("on one host the release instant is judged within half the closer's clock round trip", () => {
+  const [c, a, , v] = two();
+  // A's clock samples took up to 4 ms: 2 ms either side of its release write is unsure.
+  a.events.splice(2, 0, { t: 0.2, ev: "clock", mono: 0.2 * S, wall: 0.2 * S, label: "a", server: "A", offsetNs: 0, rttNs: 4e6 });
+  a.events.splice(6, 0, closedAt(9.6, [{ branch: "bx", atMs: 9000 }]));
+  const b = proc("b", "contender", "B", "bx", [held(9.001, 2, { previous: { record: "dev-A" } })]);
+  const r = analyseRound([c, a, b, v]);
+  assert.equal(r.counts.releaseSuspects, 1, "1 ms after the release: within 2 ms");
+  b.events.find((x) => x.ev === "lease").wall = 9.003 * S;
+  assert.equal(analyseRound([c, a, b, v]).counts.releasedRetakes, 1, "3 ms after it");
+});

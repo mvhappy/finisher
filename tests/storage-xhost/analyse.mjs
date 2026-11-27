@@ -224,14 +224,19 @@ export function analyseRound(procs, { tolMs = 1000, scenario = null } = {}) {
       const tG = shareT(p, e);
       let relT = null, relTol = 0, lastHeld = -Infinity;
       for (const q of procs.filter((q) => q.server === prev)) {
-        const tol = q.host === p.host ? 0 : tolMs;
+        // On one host the release's file-system time meets `wall` plus the median offset: no
+        // closer than half the closer's largest clock-sample round trip.
+        const tol = q.host === p.host ? (clk.offsets[q.id]?.rttMaxMs ?? 0) / 2 : tolMs;
         for (const c of q.events) {
           if (c.ev !== "closed" && c.lease === "held" && leaseBranch(c) === branch && shareT(q, c) <= tG + tol) lastHeld = Math.max(lastHeld, shareT(q, c));
           const r = c.ev === "closed" && !c.error ? (c.released ?? []).find((x) => (x?.branch ?? x) === branch) : undefined;
           if (r !== undefined) [relT, relTol] = [r?.atMs ?? shareT(q, c), tol];
         }
       }
-      const release = e.previous?.released ? "retake" : relT === null || lastHeld > relT ? null : relT + relTol < tG ? "retake" : relT - relTol <= tG ? "suspect" : null;
+      // A gain that logged `previous.released` (a boolean: new logs) is judged by it alone;
+      // the timing path is for older logs without it.
+      const read = e.previous?.released;
+      const release = typeof read === "boolean" ? (read ? "retake" : null) : relT === null || lastHeld > relT ? null : relT + relTol < tG ? "retake" : relT - relTol <= tG ? "suspect" : null;
       if (release) {
         takeovers.push({ branch, by: p.label, epoch: e.epoch, from: prev, released: release, early: false, unsafe: false, ...(relT === null ? {} : { afterReleaseMs: Math.round(tG - relT), tolMs: relTol }) });
         continue;
