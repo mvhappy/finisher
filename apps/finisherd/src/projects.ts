@@ -6,6 +6,7 @@ import type { FinError, TxGetResult } from "@finisher/contracts";
 import { Engine } from "@finisher/fin-node";
 import { Context, Effect, Layer, type Scope } from "effect";
 import { makeBranchLocks } from "./branch-locks.ts";
+import { BRANCH_ID, historyBranches, txBranch } from "./lock-targets.ts";
 import { isBusy } from "./busy-retry.ts";
 import { attempt, attemptJson, closedUnder, finError, isEngineDead } from "./errors.ts";
 import type { CallMeta } from "./diagnostics.ts";
@@ -33,41 +34,6 @@ export const DEFAULT_IDLE_CLOSE_MS = 10 * 60_000;
 
 export const DEFAULT_HUB_CAPACITY = 1024;
 const MAIN = "main";
-
-/** A branch id (fin-core `branch::looks_like_id`: `br<n>`, `br<n>_<tag>`, any case). */
-const BRANCH_ID = /^br\d+(?:_[0-9a-hjkmnp-tv-z]{4})?$/i;
-
-/** The branch reference a commit's tx names (`main` when it names none). */
-const txBranch = (tx: unknown): string => {
-  const b = (tx as { branch?: unknown } | null)?.branch;
-  return typeof b === "string" ? b : MAIN;
-};
-
-/**
- * The branches a history call changes or reads, to lock (U2 stage 3 Task 10): a merge, pick or
- * drop its target (`into`; a merge takes only its target's lease, spec 4 §4.9.3), a review plan
- * its target and source, the others their `branch`; a branch create none (its branch is new: no
- * other call can name it). `undefined` for `recover`, whose set is known only inside it: the
- * project lock.
- */
-export function historyBranches(op: HistoryOp, payload: HistoryPayload): ReadonlyArray<string> | undefined {
-  const s = (f: string): string[] => (typeof payload[f] === "string" ? [payload[f]] : []);
-  switch (op) {
-    case "recover":
-      return undefined;
-    case "branchCreate":
-      return [];
-    case "merge":
-    case "cherryPick":
-    case "drop":
-    case "dropMany":
-      return s("into");
-    case "reviewPlan":
-      return [...s("into"), ...s("from")];
-    default:
-      return s("branch");
-  }
-}
 
 export function makeProjectRegistry(
   serverData: string,
