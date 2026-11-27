@@ -2,7 +2,7 @@
 // (`fallback/server-frames.ts`), against a fake RPC and a fake surface.
 import { describe, expect, it } from "vitest";
 import { chooseProvider, type DrawRequest, type LayerAvailability, PROVIDER_ORDER, skipsFor } from "../src/provider.ts";
-import { ServerFrames, type ServerFramesRpc } from "../src/fallback/server-frames.ts";
+import { frameTime, ServerFrames, type ServerFramesRpc } from "../src/fallback/server-frames.ts";
 import type { CapTarget } from "../src/session/cap-urls.ts";
 import { NoticeLog } from "../src/notices.ts";
 import { finErr } from "./support/fake-rpc.ts";
@@ -188,6 +188,42 @@ describe("server frames", () => {
     // A frame between two asked ones shows the latest one at or before it (stale).
     const between = await p.draw(req("7/6", 35, { playing: true }));
     expect(between).toMatchObject({ frame: 34, stale: true });
+  });
+
+  it("an_evicted_image_is_closed_only_after_its_show", async () => {
+    // Every decode waits until the test lets it go; each image records when it was closed.
+    const gates = new Map<string, () => void>();
+    let gated = false;
+    const images: Array<{ file: string; closed: boolean; close(): void }> = [];
+    const decode = async (b: Uint8Array) => {
+      const file = new TextDecoder().decode(b);
+      if (gated) await new Promise<void>((r) => gates.set(file, r));
+      const img = { file, closed: false, close: () => void (img.closed = true) };
+      images.push(img);
+      return img;
+    };
+    const shown: Array<{ file: string; closedAtShow: boolean }> = [];
+    const surface = { width: 640, height: 360, show: (img: unknown) => void shown.push({ file: (img as { file: string }).file, closedAtShow: (img as { closed: boolean }).closed }) };
+    const p = new ServerFrames({ rpc: new FakeFramesRpc(), bytes: bytesOf(), projectId: "p1", branch: "main", timeline: "tl1", fps: "30", surface, decode });
+    // Sixteen frames answered: 0, 4, …, 60 (two batches of eight).
+    await p.draw(req("0", 0, { playing: true }));
+    await p.draw(req("16/15", 32, { playing: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    gated = true;
+    // Frame 4's show waits on its decode while thirteen more shows push it out of the kept images.
+    const held = p.draw(req("2/15", 4, { playing: true }));
+    const rest = [8, 12, 16, 20, 24, 36, 40, 44, 48, 52, 56, 60].map((k) => p.draw(req(frameTime(k, "30"), k, { playing: true })));
+    await new Promise((r) => setTimeout(r, 0));
+    const file4 = [...gates.keys()].find((f) => f.startsWith("2_15-"))!;
+    gates.get(file4)!();
+    expect(await held).toMatchObject({ frame: 4, stale: false });
+    expect(shown.at(-1)).toEqual({ file: file4, closedAtShow: false });
+    gated = false;
+    for (const [f, go] of gates) if (f !== file4) go();
+    await Promise.all(rest);
+    await new Promise((r) => setTimeout(r, 0));
+    // Evicted, it is closed once its show is done.
+    expect(images.find((i) => i.file === file4)?.closed).toBe(true);
   });
 
   it("skipped_layers_of_the_drawn_time_are_reported", async () => {
