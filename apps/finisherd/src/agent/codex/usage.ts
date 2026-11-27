@@ -8,7 +8,8 @@
 //   runs and stops it mid-turn (the runtime's budget stop). In the ledger's units: input less its
 //   cached part, cached input as `cacheRead` (weighted as 7A does), `reasoningOutputTokens` as
 //   `reasoning` (part of `output`, so never above the output delta). A total below the last one
-//   charges nothing and is counted on from.
+//   (a revert's reload, a restored rollout) is counted on from, its update charged at least its own
+//   `last` (review finding 1: never under).
 // - **Across instances:** `total` is the thread's, so a resumed instance's first one holds every
 //   earlier run's tokens. It counts from `codexOffset`: the last process's own baseline in
 //   `provider.pid` (the last `total` a server saw, noted at each changed total: Codex keeps its
@@ -116,7 +117,9 @@ export class CodexUsage implements UsageSource {
   usage(u: Updated): ProviderEvent[] {
     const now = totalsOf(u.tokenUsage.total);
     const last = this.#last;
-    const floor = this.#first ? totalsOf(u.tokenUsage.last) : ZERO_CODEX;
+    // The response's own `last` is the floor of an instance's first update and of one whose total fell.
+    const fell = KEYS.some((k) => now[k] < last[k]);
+    const floor = this.#first || fell ? totalsOf(u.tokenUsage.last) : ZERO_CODEX;
     if (!this.#first && KEYS.every((k) => now[k] === last[k])) return [];
     this.#first = false;
     if (KEYS.some((k) => now[k] !== last[k])) this.#o.onTotal?.(now);

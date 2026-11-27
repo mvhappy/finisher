@@ -133,8 +133,16 @@ describe("rollback (Decision 18)", () => {
     const map = turnsByRun(s.id);
     expect(map.map((t) => t.runSeq)).toEqual([1, 2, 3]);
     expect(threadTurns(thread)).toEqual(map.map((t) => t.turnId));
+    // The order (mutant: revert before undo): 7B writes the undo, then marks the runs, then asks
+    // Codex; the marks are in place when the revert reads the map.
+    const turns = store().providerTurns;
+    const list = turns.list.bind(turns);
+    let markedAtRevert = -1;
+    turns.list = (id: string) => ((markedAtRevert = store().rollbacks.runs(id).size), list(id));
+    ctx.cleanups.push(async () => void (turns.list = list));
     const rolled = await rollback(r, s.id, 1);
     expect(rolled.undone).toHaveLength(2);
+    expect(markedAtRevert).toBe(2);
     expect(rolled.conversation).toBe("rolledBack");
     expect(reverts(r)).toEqual([map[1]!.turnId]);
     expect(turnsByRun(s.id).map((t) => t.reverted)).toEqual([false, true, true]);
@@ -348,6 +356,26 @@ describe("crash and resume", () => {
     expect(first).toContain("SESSION_INTERRUPTED");
     expect(notices(nodes(c.sessionId), "rerunRefused")).toEqual([{ harness: "codex", itemId: "c1" }]);
     expect((resumed.answers ?? []).filter((a) => a.method === "item/commandExecution/requestApproval").map((a) => (a.result as { decision?: string }).decision)).toEqual(["decline"]);
+  }, 90_000);
+
+  withFake("a SIGKILLed finisherd's last update is the resume's baseline: only the new turn is charged (Q2's ruling)", async () => {
+    // The update before the kill is noted in provider.pid (no end a server saw); the resumed
+    // thread restores it (the script's explicit total, as the rollout does) and adds 100/10.
+    const first = { steps: [{ usage: { last: { inputTokens: 1000, outputTokens: 100 } } }, ...SLOW.steps] };
+    const resumed = { steps: [{ usage: { last: { inputTokens: 100, outputTokens: 10 }, total: { inputTokens: 1100, outputTokens: 110 } } }] };
+    const c = await crashAt({ turns: [first, resumed] }, "toolCall");
+    const [orphan] = commandPids(c);
+    const orphanStart = orphan === undefined ? null : processStart(orphan);
+    ctx.cleanups.push(async () => {
+      if (orphan !== undefined && alive(orphan, orphanStart)) process.kill(orphan, "SIGKILL");
+    });
+    const r = await reboot(c);
+    expect(lastEnd(join(c.serverData, "agents", c.sessionId))).toBe("unseen");
+    ok(await r.local.call("agent.session.resume", { sessionId: c.sessionId }));
+    expect((await prompt(r, c.sessionId, "continue")).status).toBe("idle");
+    const usages = nodes(c.sessionId).filter((n) => n.kind === "usage").map((n) => n.payload as { input: number; output: number });
+    expect(usages.map((u) => [u.input, u.output])).toEqual([[1000, 100], [100, 10]]);
+    expect(store().get(c.sessionId)!.usage).toMatchObject({ input: 1100, output: 110 });
   }, 90_000);
 
   withFake("transcript_lost_is_distinct: a resume whose rollout is gone is PROVIDER_EXITED {transcriptLost}, not a crash", async () => {

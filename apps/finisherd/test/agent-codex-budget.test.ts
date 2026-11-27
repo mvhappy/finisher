@@ -50,6 +50,9 @@ describe("usage memory", () => {
     expect(tok(u.usage(upd({ i: 310, o: 25 }, { i: 10, o: 5 })))).toEqual([{ input: 10, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0 }]);
     // Later updates follow `total` alone: a repeated one is nothing.
     expect(u.usage(upd({ i: 310, o: 25 }, { i: 10, o: 5 }))).toEqual([]);
+    // A total that falls mid-instance (a revert's reload) is still charged its response (review finding 1).
+    expect(tok(u.usage(upd({ i: 200, o: 26 }, { i: 7, o: 1 })))).toEqual([{ input: 7, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0 }]);
+    expect(tok(u.usage(upd({ i: 205, o: 27 }, { i: 9, o: 9 })))).toEqual([{ input: 5, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0 }]);
   });
 
   test("resume_first_total_fail_closed: no baseline charges the restored total in full; a clean one pins it", () => {
