@@ -143,8 +143,19 @@ pub(crate) fn clip_transcript(
     }
 }
 
-/// `cut` or `keep` (module docs).
+/// `cut` or `keep` (module docs): the transcript made first when none is cached.
 pub fn plan(b: &mut Builder<'_>, cmd: &TranscriptCmd, suffix: &str) -> Result<Value, CoreError> {
+    plan_from(b, cmd, suffix, true)
+}
+
+/// [`plan`]; `start`: an analysis is started on a miss, else the transcript is only read
+/// (`fin apply`'s paper edits, D4).
+pub(crate) fn plan_from(
+    b: &mut Builder<'_>,
+    cmd: &TranscriptCmd,
+    suffix: &str,
+    start: bool,
+) -> Result<Value, CoreError> {
     let (a, mode) = match cmd {
         TranscriptCmd::Cut(a) => (a, PaperMode::Cut),
         TranscriptCmd::Keep(a) => (a, PaperMode::Keep),
@@ -159,7 +170,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TranscriptCmd, suffix: &str) -> Result<Va
         ));
     }
     let clip = b.id(&a.clip);
-    let fetched = clip_transcript(b, &clip, true)?;
+    let fetched = clip_transcript(b, &clip, start)?;
     let t = &fetched.transcript;
     let (_, _, item) = addr::item(&b.work, &clip)?;
     let window = clip_span(item)?;

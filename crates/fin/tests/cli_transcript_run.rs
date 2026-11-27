@@ -136,13 +136,28 @@ fn transcript_starts_analysis_and_no_wait_prints_job() {
     let sent = runs(&fake);
     assert_eq!(sent.len(), 1, "{:?}", fake.tags());
     assert_eq!(
-        (&sent[0]["asset"], &sent[0]["kind"], &sent[0]["branch"], &sent[0]["wait"]),
-        (&json!("a1"), &json!("transcript"), &json!("main"), &json!(false))
+        (
+            &sent[0]["asset"],
+            &sent[0]["kind"],
+            &sent[0]["branch"],
+            &sent[0]["wait"]
+        ),
+        (
+            &json!("a1"),
+            &json!("transcript"),
+            &json!("main"),
+            &json!(false)
+        )
     );
     // `fin analysis run --no-wait` prints the same answer.
     fake.clear();
     let r = run(&fake, &["analysis", "run", "--clip", "c1", "--no-wait"]);
-    assert_eq!((r.code, &r.json["job"]), (0, &json!("01job")), "{}", r.stdout);
+    assert_eq!(
+        (r.code, &r.json["job"]),
+        (0, &json!("01job")),
+        "{}",
+        r.stdout
+    );
     assert_eq!(runs(&fake)[0]["clip"], "c1");
 }
 
@@ -320,10 +335,19 @@ fn analysis_run_sends_what_it_is_given() {
         ],
     );
     assert_eq!(r.code, 0, "{}", r.stdout);
-    assert_eq!((&r.json["state"], &r.json["cached"]), (&json!("ready"), &json!(true)));
+    assert_eq!(
+        (&r.json["state"], &r.json["cached"]),
+        (&json!("ready"), &json!(true))
+    );
     let p = &runs(&fake)[0];
     assert_eq!(
-        (&p["asset"], &p["kind"], &p["language"], &p["analyzer"], &p["params"]),
+        (
+            &p["asset"],
+            &p["kind"],
+            &p["language"],
+            &p["analyzer"],
+            &p["params"]
+        ),
         (
             &json!("a1"),
             &json!("transcript"),
@@ -335,9 +359,22 @@ fn analysis_run_sends_what_it_is_given() {
     fake.clear();
     let r = run(
         &fake,
-        &["analysis", "run", "--library", "lib1", "--fingerprint", "fp1", "--no-wait"],
+        &[
+            "analysis",
+            "run",
+            "--library",
+            "lib1",
+            "--fingerprint",
+            "fp1",
+            "--no-wait",
+        ],
     );
-    assert_eq!((r.code, &r.json["library"]), (0, &json!("lib1")), "{}", r.stdout);
+    assert_eq!(
+        (r.code, &r.json["library"]),
+        (0, &json!("lib1")),
+        "{}",
+        r.stdout
+    );
     let lib = fake
         .requests()
         .into_iter()
@@ -347,6 +384,33 @@ fn analysis_run_sends_what_it_is_given() {
         lib["payload"],
         json!({ "library": "lib1", "fingerprint": "fp1", "kind": "transcript", "wait": false })
     );
-    let r = run(&fake, &["analysis", "run", "--asset", "a1", "--params", "[1]"]);
+    let r = run(
+        &fake,
+        &["analysis", "run", "--asset", "a1", "--params", "[1]"],
+    );
     assert_eq!(r.code, 2, "{}", r.stdout);
+}
+
+/// `analysis status` lists what is being made, each row typed (`making`, 17-run's shape).
+#[test]
+fn analysis_status_lists_what_is_being_made() {
+    let fake = Scripted::start(|tag, _| match tag {
+        "analysis.status" => Reply::Ok(json!({
+            "ready": [],
+            "making": [{
+                "artifact": ART, "kind": "transcript", "analyzer": "@finisher/speech:transcribe",
+                "fingerprint": "fp1", "assets": ["a1"], "state": "running", "job": "01job",
+                "startedAt": 1_764_000_000_000_u64,
+            }, {
+                "artifact": "ar:transcript:fedcba9876543210", "kind": "transcript",
+                "analyzer": "@finisher/speech:transcribe", "fingerprint": "fp2", "assets": ["a2"],
+                "state": "feed", "job": null, "startedAt": 1_764_000_000_001_u64,
+            }],
+        })),
+        t => basics(t).unwrap_or_else(|| Reply::fail("NOT_FOUND", json!({ "unexpected": t }))),
+    });
+    let r = run(&fake, &["analysis", "status"]);
+    assert_eq!(r.code, 0, "{}", r.stdout);
+    assert_eq!(r.json["making"][0]["job"], "01job");
+    assert_eq!(r.json["making"][1]["state"], "feed");
 }

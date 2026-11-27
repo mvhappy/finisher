@@ -181,7 +181,10 @@ pub fn transcript(
     let answer = call(backend, "analysis.run", req, false, wait)?;
     if answer["state"] == "ready" {
         let artifact = answer["artifact"].as_str().unwrap_or_default();
-        return Ok(Got::Read(Box::new(fetch(backend, TranscriptOf::Ref(artifact))?)));
+        return Ok(Got::Read(Box::new(fetch(
+            backend,
+            TranscriptOf::Ref(artifact),
+        )?)));
     }
     match wait {
         Wait::No => Ok(Got::Making(answer)),

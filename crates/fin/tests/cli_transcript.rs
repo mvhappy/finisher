@@ -254,10 +254,17 @@ fn a_missing_transcript_with_no_analyzer_starts_nothing() {
         return;
     };
     let (c1, cap) = (f.c1.clone(), f.cap.clone());
-    for args in [&["transcript", "show", &c1][..], &["transcript", "cut", &c1, "w:0"]] {
+    for args in [
+        &["transcript", "show", &c1][..],
+        &["transcript", "cut", &c1, "w:0"],
+    ] {
         let r = f.fin(args);
         assert_error(&r, 3, "ANALYZER_NOT_FOUND");
-        assert_eq!(r.json["error"]["details"]["kind"], "transcript", "{}", r.stdout);
+        assert_eq!(
+            r.json["error"]["details"]["kind"], "transcript",
+            "{}",
+            r.stdout
+        );
     }
     let r = f.fin(&[
         "caption",

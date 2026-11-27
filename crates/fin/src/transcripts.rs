@@ -231,7 +231,9 @@ pub fn fetch(backend: &dyn Backend, of: TranscriptOf<'_>) -> Result<Fetched, Cor
 /// The server's miss by asset, with [`NOT_ANALYZED_FIX`]; anything else as it came.
 fn missing(e: CoreError, of: TranscriptOf<'_>) -> CoreError {
     match of {
-        TranscriptOf::Asset { .. } if e.code == "ARTIFACT_NOT_FOUND" => e.with_fix(NOT_ANALYZED_FIX),
+        TranscriptOf::Asset { .. } if e.code == "ARTIFACT_NOT_FOUND" => {
+            e.with_fix(NOT_ANALYZED_FIX)
+        }
         _ => e,
     }
 }

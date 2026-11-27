@@ -72,6 +72,14 @@ pub const ROWS: &[Row] = &[
     row!(
         "analysis.run",
         rpc!("analysis.run", "analysis.runLibrary"),
-        &["projectId", "branch", "asset", "clip", "library", "fingerprint", "kind"]
+        &[
+            "projectId",
+            "branch",
+            "asset",
+            "clip",
+            "library",
+            "fingerprint",
+            "kind"
+        ]
     ),
 ];

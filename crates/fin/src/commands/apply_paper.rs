@@ -1,6 +1,6 @@
 //! Paper edits in `fin apply` (plan 7G Task 5, Decision 8): `{cmd: "paper", clip, quotes |
 //! words, mode, noFillers?}` is another spelling of `fin transcript cut|keep <clip>` (8C Task
-//! 20a), planned by [`transcript::plan`](crate::commands::transcript::plan) into the spec's one
+//! 20a), planned by [`transcript::plan_from`](crate::commands::transcript::plan_from) into the spec's one
 //! transaction: `quotes` are its `--quote`s, `words` its ranges. The clip's own transcript is
 //! read (`transcripts::fetch`, every page, validated); a quote is matched in the words the clip
 //! shows; `compose::paper_edit` plans the splits and range closes, whose `$cut<g>` gain the
@@ -59,7 +59,7 @@ pub fn plan(b: &mut Builder<'_>, p: &Paper, index: usize) -> Result<Value, CoreE
     crate::diag::note_input(&input);
     b.inputs.push(input);
     let held = b.holds_error();
-    let planned = transcript::plan(b, &as_transcript(p), &index.to_string());
+    let planned = transcript::plan_from(b, &as_transcript(p), &index.to_string(), false);
     let resolved = match planned.map_err(|e| missing(fixes::for_cli(e), &p.clip)) {
         Ok(r) => r,
         Err(e) => {
