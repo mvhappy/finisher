@@ -1,21 +1,24 @@
 # sp8c-e20b-run — 8C Task 20b
 
 ## Goal
-`fin transcript show|cut|keep` start an analysis on a miss (`analysis.run`, then read by ref); `show --no-wait` prints the job; `fin analysis run`; `MODELS_FETCHING` (owner decision 2026-11-27, exit 5).
+`fin transcript show|cut|keep` start an analysis on a miss; `show --no-wait` prints the job; `fin analysis run`; `MODELS_FETCHING` (exit 5). Plan mode may transcribe but never downloads models (owner, 2026-11-27).
 
 ## Status
-Done, with the review of 840ad0350 fixed (B1, B2, O1–O3); merged with home/sp4c-edit-breadth at ca7a9f8e1; plan's 20b note updated. Awaiting review and landing.
+Done: the review of 840ad0350, the re-check of 554a4f03a and the owner's plan-mode decision are all fixed in the branch. Merged with home/sp4c-edit-breadth at 3bd14d153. Awaiting review and landing.
 
 ## Next step
 Owner review.
 
 ## Blockers/questions
-- `catalogue_details` `detail_keys_cover_the_catalogue` fails: `HISTORY_REWOUND.setAside` (base commit 54e30f9a2, another lane) is not in fin-core's DETAIL_KEYS. Not this branch's change; left to its lane.
+- Base failures, not this branch's (no diff in those crates), left to their lanes:
+  - `catalogue_details` `detail_keys_cover_the_catalogue`: `HISTORY_REWOUND.setAside` is not in fin-core's DETAIL_KEYS.
+  - fin-errors `job_codes` `every_code_a_job_can_end_with_declares_the_relayed_keys`: INVALID_ARGUMENT (fin-compositor surface.rs).
+  - `fin-fix-strings`: the base's two known items only.
 
-## Last verification (2026-11-27, head after the merge with ca7a9f8e1)
-- `FIN_REQUIRE_SERVER=1 cargo test -p fin --no-fail-fast`: 948 passed; 1 failed, `detail_keys_cover_the_catalogue` (from the base, see above).
-- finisherd vitest from the repo root (14 files that read registry.json, incl. agent-command-of and fin-fix-strings): 267 passed, 1 failed. The failure is fin-fix-strings, showing only the base's 2 known items (fin analysis analyzers, fin library lookup) and nothing from this branch.
+## Last verification (2026-11-27, at the head after the owner's plan-mode decision)
+- `FIN_REQUIRE_SERVER=1 cargo test -p fin --no-fail-fast`: 951 passed; 1 failed, the base's detail_keys.
+- finisherd vitest from the repo root (23 files): 342 passed; 1 failed, fin-fix-strings (base). The files: those importing registry.json, agent-jobs-modes, analysis-run*, analysis-models*.
 - pass: finisherd `tsc -p tsconfig.json`.
 - pass: `cargo clippy --workspace --all-targets -- -D warnings`.
 - pass: `node scripts/gates.mjs` (all 59).
-- pass: `cargo test -p fin-errors`, `raised.rs` included (it now passes on this merge).
+- `cargo test -p fin-errors`: 13 passed; 1 failed, job_codes INVALID_ARGUMENT (base). raised.rs passes.
