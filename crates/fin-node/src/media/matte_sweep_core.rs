@@ -475,7 +475,7 @@ fn append(path: &Path, line: &Value) -> std::io::Result<()> {
     let mut bytes = serde_json::to_vec(line)?;
     bytes.push(b'\n');
     f.write_all(&bytes)?;
-    f.sync_all()?;
+    fin_store::fsio::sync_file(&f)?;
     if created && let Some(Some(parent)) = path.parent().map(Dir::open).transpose()? {
         parent.sync()?;
     }
