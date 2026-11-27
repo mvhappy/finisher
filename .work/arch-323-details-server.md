@@ -5,11 +5,11 @@ Typed, closed `details` for the `server`, `auth`, `devices`, `library` and `revi
 (plan `docs/superpowers/plans/2026-11-23-arch-errors.md`, Tasks 4a–4e).
 
 ## Status
-- server, auth, review typed (58 of 67; 9 server codes stay Open, reasons beside their rows).
-- devices, library: not started.
+- server, auth, review typed (58 of 67).
+- devices typed (11 of 21), library typed (35 of 48); Open reasons beside their rows.
 
 ## Next step
-- Type devices and library; strict runs (`FIN_STRICT_ERRORS=1`) over the group's server and `fin` tests.
+- Strict runs (`FIN_STRICT_ERRORS=1`) over the group's server and `fin` tests.
 - Plan line `4e` (As built), final commit.
 
 ## Blockers / questions

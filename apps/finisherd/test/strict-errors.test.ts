@@ -265,10 +265,10 @@ describe("strict errors on the HTTP front", () => {
       throw finError("LIBRARY_ID_TAKEN", "taken", { id: "lib" }, "pick another id");
     },
     "POST /open": async () => {
-      throw finError("DPOP_NONCE", "a fresh nonce is needed", { any: ["field"] });
+      throw finError("DEVICE_REVOKED", "this device is no longer paired", { any: ["field"] });
     },
     // An `Open` row's details must still be an object.
-    "POST /answered": async () => ({ status: 429, headers: { "Retry-After": "3" }, body: { error: { code: "PAIRING_RATE_LIMITED", message: "slow down", details: "not an object" } } }),
+    "POST /answered": async () => ({ status: 429, headers: { "Retry-After": "3" }, body: { error: { code: "WATCH_DEGRADED", message: "slow down", details: "not an object" } } }),
   };
 
   async function front(strictErrors: boolean) {
@@ -302,7 +302,7 @@ describe("strict errors on the HTTP front", () => {
     // A route's own answer is checked too.
     const answered = await call("/answered");
     expect([answered.status, answered.body.error.code, answered.retryAfter]).toEqual([500, "INTERNAL", undefined]);
-    expect((answered.body.error.details as { strict: unknown[] }).strict).toMatchObject([{ code: "PAIRING_RATE_LIMITED", path: "$.error.details" }]);
+    expect((answered.body.error.details as { strict: unknown[] }).strict).toMatchObject([{ code: "WATCH_DEGRADED", path: "$.error.details" }]);
   });
 
   test("a typed error with declared details and an Open row's error go out unchanged, with their class", async () => {
@@ -310,13 +310,13 @@ describe("strict errors on the HTTP front", () => {
     expect(await call("/typed")).toMatchObject({ status: 500, body: { error: { code: "LIBRARY_ID_TAKEN", details: { id: "lib" }, fix: "pick another id", class: "validation" } } });
     expect((await call("/undeclared")).body.error).toMatchObject({ code: "INTERNAL", class: "internal" });
     expect((await call("/answered")).body.error).toMatchObject({ code: "INTERNAL", class: "internal" });
-    expect(await call("/open")).toMatchObject({ status: 401, body: { error: { code: "DPOP_NONCE", details: { any: ["field"] } } } });
+    expect(await call("/open")).toMatchObject({ status: 401, body: { error: { code: "DEVICE_REVOKED", details: { any: ["field"] } } } });
   });
 
   test("off (production), the body goes out as raised", async () => {
     const call = await front(false);
     expect(await call("/undeclared")).toMatchObject({ status: 500, body: { error: { code: "LIBRARY_ID_TAKEN", message: "taken", details: UNDECLARED } } });
-    expect(await call("/answered")).toMatchObject({ status: 429, retryAfter: "3", body: { error: { code: "PAIRING_RATE_LIMITED", details: "not an object", class: "unavailable" } } });
+    expect(await call("/answered")).toMatchObject({ status: 429, retryAfter: "3", body: { error: { code: "WATCH_DEGRADED", details: "not an object", class: "unavailable" } } });
   });
 
   test("strictAnswer logs each refusal and leaves a clean answer as it is", () => {

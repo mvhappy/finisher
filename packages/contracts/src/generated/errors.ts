@@ -92,12 +92,8 @@ export interface ErrorDetails {
   ARTIFACT_STALE: ArtifactStale;
   ASSET_CHANGED: AssetChanged;
   ASSET_HASH_MISSING: AssetHashMissing;
-  ASSET_IN_USE: {
-    [k: string]: unknown;
-  };
-  ASSET_NOT_FOUND: {
-    [k: string]: unknown;
-  };
+  ASSET_IN_USE: AssetInUse;
+  ASSET_NOT_FOUND: AssetNotFound;
   ASSET_ROOT_UNMAPPED: AssetRootUnmapped;
   ASSET_TOO_LARGE: {
     [k: string]: unknown;
@@ -105,12 +101,8 @@ export interface ErrorDetails {
   ASSET_TYPE_UNSUPPORTED: {
     [k: string]: unknown;
   };
-  ASSET_UNREADABLE: {
-    [k: string]: unknown;
-  };
-  ASSET_UPDATE_INVALID: {
-    [k: string]: unknown;
-  };
+  ASSET_UNREADABLE: AssetUnreadable;
+  ASSET_UPDATE_INVALID: AssetUpdateInvalid;
   AUDIO_EFFECT_UNAVAILABLE: AudioEffectUnavailable;
   AUDIO_NON_FINITE: AudioNonFinite;
   AUDIO_STRETCH_EXTREME: AudioStretchExtreme;
@@ -163,39 +155,17 @@ export interface ErrorDetails {
   CATALOGUE_INVALID: {
     [k: string]: unknown;
   };
-  CATALOG_ARGS_INVALID: {
-    [k: string]: unknown;
-  };
-  CATALOG_ARG_NOT_CLONEABLE: {
-    [k: string]: unknown;
-  };
-  CATALOG_EXTENSION_UNKNOWN: {
-    [k: string]: unknown;
-  };
-  CATALOG_NOT_OPEN: {
-    [k: string]: unknown;
-  };
-  CATALOG_OP_FAILED: {
-    [k: string]: unknown;
-  };
-  CATALOG_OP_UNKNOWN: {
-    [k: string]: unknown;
-  };
-  CATALOG_RESULT_NOT_CLONEABLE: {
-    [k: string]: unknown;
-  };
-  CATALOG_TEST_FAULT: {
-    [k: string]: unknown;
-  };
-  CATALOG_THREAD_EXITED: {
-    [k: string]: unknown;
-  };
-  CATALOG_THREAD_FAILED: {
-    [k: string]: unknown;
-  };
-  CATALOG_TOO_NEW: {
-    [k: string]: unknown;
-  };
+  CATALOG_ARGS_INVALID: CatalogArgsInvalid;
+  CATALOG_ARG_NOT_CLONEABLE: CatalogArgNotCloneable;
+  CATALOG_EXTENSION_UNKNOWN: CatalogExtensionUnknown;
+  CATALOG_NOT_OPEN: CatalogNotOpen;
+  CATALOG_OP_FAILED: CatalogOpFailed;
+  CATALOG_OP_UNKNOWN: CatalogOpUnknown;
+  CATALOG_RESULT_NOT_CLONEABLE: CatalogResultNotCloneable;
+  CATALOG_TEST_FAULT: CatalogTestFault;
+  CATALOG_THREAD_EXITED: CatalogThreadExited;
+  CATALOG_THREAD_FAILED: CatalogThreadFailed;
+  CATALOG_TOO_NEW: CatalogTooNew;
   CATALOG_UNAVAILABLE: {
     [k: string]: unknown;
   };
@@ -238,9 +208,7 @@ export interface ErrorDetails {
   CURSOR_EXPIRED: {
     [k: string]: unknown;
   };
-  CURSOR_INVALID: {
-    [k: string]: unknown;
-  };
+  CURSOR_INVALID: CursorInvalid;
   DB_CORRUPT: {
     [k: string]: unknown;
   };
@@ -264,24 +232,14 @@ export interface ErrorDetails {
   DEPTH_EXCEEDED: {
     [k: string]: unknown;
   };
-  DEVICE_LIMIT: {
-    [k: string]: unknown;
-  };
+  DEVICE_LIMIT: DeviceLimit;
   DEVICE_REVOKED: {
     [k: string]: unknown;
   };
-  DEVICE_TAG_COLLISION: {
-    [k: string]: unknown;
-  };
-  DIR_EMPTY_SUSPECT: {
-    [k: string]: unknown;
-  };
-  DPOP_INVALID: {
-    [k: string]: unknown;
-  };
-  DPOP_NONCE: {
-    [k: string]: unknown;
-  };
+  DEVICE_TAG_COLLISION: DeviceTagCollision;
+  DIR_EMPTY_SUSPECT: DirEmptySuspect;
+  DPOP_INVALID: DpopInvalid;
+  DPOP_NONCE: DpopNonce;
   DUPLICATE_ID: {
     [k: string]: unknown;
   };
@@ -332,15 +290,11 @@ export interface ErrorDetails {
   EXPORT_DESTINATION: ExportDestination;
   EXPORT_QUALITY_LOW: ExportQualityLow;
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupported;
-  FILE_CHANGED: {
-    [k: string]: unknown;
-  };
+  FILE_CHANGED: FileChanged;
   FILE_CLOUD_ONLY: {
     [k: string]: unknown;
   };
-  FILE_NOT_FOUND: {
-    [k: string]: unknown;
-  };
+  FILE_NOT_FOUND: FileNotFound;
   FILE_NOT_LISTED: {
     [k: string]: unknown;
   };
@@ -399,9 +353,7 @@ export interface ErrorDetails {
   };
   HUMAN_ONLY: HumanOnly;
   IDEM_KEY_REUSED: IdemKeyReused;
-  IDENTITY_MISMATCH: {
-    [k: string]: unknown;
-  };
+  IDENTITY_MISMATCH: IdentityMismatch;
   INCOMPLETE_FILES: {
     [k: string]: unknown;
   };
@@ -490,46 +442,24 @@ export interface ErrorDetails {
   LEASE_TAKEOVER_REFUSED: {
     [k: string]: unknown;
   };
-  LIBRARY_BATCH_INVALID: {
-    [k: string]: unknown;
-  };
+  LIBRARY_BATCH_INVALID: LibraryBatchInvalid;
   LIBRARY_BATCH_REFUSED: {
     [k: string]: unknown;
   };
   LIBRARY_ID_TAKEN: LibraryIdTaken;
-  LIBRARY_METADATA_ONLY: {
-    [k: string]: unknown;
-  };
-  LIBRARY_NAME_TAKEN: {
-    [k: string]: unknown;
-  };
-  LIBRARY_NOT_FOUND: {
-    [k: string]: unknown;
-  };
-  LIBRARY_OFFLINE: {
-    [k: string]: unknown;
-  };
-  LIBRARY_OVERLAP: {
-    [k: string]: unknown;
-  };
-  LIBRARY_PAUSED: {
-    [k: string]: unknown;
-  };
-  LIBRARY_ROOT_INVALID: {
-    [k: string]: unknown;
-  };
-  LIBRARY_ROOT_SUSPECT: {
-    [k: string]: unknown;
-  };
-  LIBRARY_ROOT_UNREADABLE: {
-    [k: string]: unknown;
-  };
+  LIBRARY_METADATA_ONLY: LibraryMetadataOnly;
+  LIBRARY_NAME_TAKEN: LibraryNameTaken;
+  LIBRARY_NOT_FOUND: LibraryNotFound;
+  LIBRARY_OFFLINE: LibraryOffline;
+  LIBRARY_OVERLAP: LibraryOverlap;
+  LIBRARY_PAUSED: LibraryPaused;
+  LIBRARY_ROOT_INVALID: LibraryRootInvalid;
+  LIBRARY_ROOT_SUSPECT: LibraryRootSuspect;
+  LIBRARY_ROOT_UNREADABLE: LibraryRootUnreadable;
   LINK_LEGS_OVERLAP: {
     [k: string]: unknown;
   };
-  LISTEN_NEEDS_TLS: {
-    [k: string]: unknown;
-  };
+  LISTEN_NEEDS_TLS: ListenNeedsTls;
   LOCAL_ENDPOINT_UNENCRYPTED: {
     [k: string]: unknown;
   };
@@ -575,9 +505,7 @@ export interface ErrorDetails {
   NAMESPACE_UNCLAIMED: {
     [k: string]: unknown;
   };
-  NAME_COLLISION: {
-    [k: string]: unknown;
-  };
+  NAME_COLLISION: NameCollision;
   NAME_TAKEN: {
     [k: string]: unknown;
   };
@@ -620,9 +548,7 @@ export interface ErrorDetails {
   PAIRING_EXPIRED: {
     [k: string]: unknown;
   };
-  PAIRING_RATE_LIMITED: {
-    [k: string]: unknown;
-  };
+  PAIRING_RATE_LIMITED: PairingRateLimited;
   PAIRING_REJECTED: {
     [k: string]: unknown;
   };
@@ -641,9 +567,7 @@ export interface ErrorDetails {
   PARAM_UNKNOWN: {
     [k: string]: unknown;
   };
-  PATH_AMBIGUOUS: {
-    [k: string]: unknown;
-  };
+  PATH_AMBIGUOUS: PathAmbiguous;
   PATH_NOT_ALLOWED: PathNotAllowed;
   PENDING_FULL: PendingFull;
   PIPE_BUSY: {
@@ -814,24 +738,18 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   ROLLBACK_INCOMPLETE: RollbackIncomplete;
-  ROOT_DROP_SUSPECT: {
-    [k: string]: unknown;
-  };
+  ROOT_DROP_SUSPECT: RootDropSuspect;
   ROOT_EMPTY_SUSPECT: {
     [k: string]: unknown;
   };
   ROOT_TIMEOUT: {
     [k: string]: unknown;
   };
-  ROOT_UNMOUNTED: {
-    [k: string]: unknown;
-  };
+  ROOT_UNMOUNTED: RootUnmounted;
   ROOT_UNREACHABLE: {
     [k: string]: unknown;
   };
-  ROOT_VOLUME_CHANGED: {
-    [k: string]: unknown;
-  };
+  ROOT_VOLUME_CHANGED: RootVolumeChanged;
   RULE_DENIED: {
     [k: string]: unknown;
   };
@@ -856,14 +774,10 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   SCOPE_DENIED: ScopeDenied;
-  SEARCH_QUERY_INVALID: {
-    [k: string]: unknown;
-  };
+  SEARCH_QUERY_INVALID: SearchQueryInvalid;
   SECRETS_FILE_STORE: SecretsFileStore;
   SECRETS_KEYCHAIN_UNAVAILABLE: SecretsKeychainUnavailable;
-  SECRETS_KEY_INVALID: {
-    [k: string]: unknown;
-  };
+  SECRETS_KEY_INVALID: SecretsKeyInvalid;
   SECRET_CORRUPT: SecretCorrupt;
   SECRET_INVALID: SecretInvalid;
   SECRET_MISSING: {
@@ -969,9 +883,7 @@ export interface ErrorDetails {
   TICKET_INVALID: {
     [k: string]: unknown;
   };
-  TICKET_LIMIT: {
-    [k: string]: unknown;
-  };
+  TICKET_LIMIT: TicketLimit;
   TIMELINE_NESTED: {
     [k: string]: unknown;
   };
@@ -981,18 +893,14 @@ export interface ErrorDetails {
   TIME_OVERFLOW: {
     [k: string]: unknown;
   };
-  TLS_FILES_INVALID: {
-    [k: string]: unknown;
-  };
+  TLS_FILES_INVALID: TlsFilesInvalid;
   TLS_PIN_MISMATCH: {
     [k: string]: unknown;
   };
   TOKEN_EXPIRED: {
     [k: string]: unknown;
   };
-  TOKEN_RATE_LIMITED: {
-    [k: string]: unknown;
-  };
+  TOKEN_RATE_LIMITED: TokenRateLimited;
   TOOL_NAME_COLLISION: {
     [k: string]: unknown;
   };
@@ -1311,6 +1219,41 @@ export interface AssetHashMissing {
   job?: string | null;
 }
 /**
+ * `ASSET_IN_USE`: the asset, the items that use it (`clips` and `items`, the same list) and the font `pins` that name it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AssetInUse".
+ */
+export interface AssetInUse {
+  asset?: string | null;
+  clips: string[];
+  fix?: string | null;
+  id: string;
+  items: string[];
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  pins: string[];
+}
+/**
+ * `ASSET_NOT_FOUND`: the asset (and its branch) a media call or job names; a probe's `path`; a placed workspace file's `path` with `reason: placementGone`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AssetNotFound".
+ */
+export interface AssetNotFound {
+  asset?: string | null;
+  branch?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  path?: string | null;
+  reason?: string | null;
+}
+/**
  * `ASSET_ROOT_UNMAPPED` (arch D40): an asset location whose root (a library or linked folder,
  * by id) has no folder on this server: offline here until it is mapped or relinked.
  *
@@ -1328,6 +1271,52 @@ export interface AssetRootUnmapped {
    * The location's root as the record holds it (`fin_core`'s `AssetRoot`).
    */
   root: unknown;
+}
+/**
+ * `ASSET_UNREADABLE`: the file (`path`, dropped by `scrubPath` for an asset's caller) and why (`reason`, an I/O `cause`), or where an Ogg stream broke (`at`, `format`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AssetUnreadable".
+ */
+export interface AssetUnreadable {
+  asset?: string | null;
+  at?: number | null;
+  cause?: string | null;
+  fix?: string | null;
+  format?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  path?: string | null;
+  reason?: string | null;
+}
+/**
+ * `ASSET_UPDATE_INVALID`: the `asset` and the `reason` (`kindChanged` with `kind` and `to`, `fontPinned` with the pins' `keys` and the faces `missing`, `tooShort` with the length `needed` and `got`, the `items` and `transitions` past it, `slotsMissing` with the `slots` and `bySlot`, `sameContent` with the `fingerprint`, foreign `fields` of a `kind`). Built in `fin-core` (`ops/asset_update.rs` `refused`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AssetUpdateInvalid".
+ */
+export interface AssetUpdateInvalid {
+  asset: string;
+  bySlot?: unknown;
+  fields?: string[] | null;
+  fingerprint?: string | null;
+  fix?: string | null;
+  got?: unknown;
+  items?: unknown;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  keys?: string[] | null;
+  kind?: string | null;
+  missing?: unknown;
+  needed?: unknown;
+  reason: string;
+  slots?: unknown;
+  to?: string | null;
+  transitions?: unknown;
 }
 /**
  * `AUDIO_EFFECT_UNAVAILABLE` (an export's mix, `render_audio_skips.rs`): the effects of kinds
@@ -1545,6 +1534,110 @@ export interface MatteVia {
   mask?: string | null;
   source: string;
   track: string;
+}
+/**
+ * `CATALOG_ARGS_INVALID`: the argument a catalog thread refused.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogArgsInvalid".
+ */
+export interface CatalogArgsInvalid {
+  at: string;
+}
+/**
+ * `CATALOG_ARG_NOT_CLONEABLE`: where in the arguments, and what is not plain data.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogArgNotCloneable".
+ */
+export interface CatalogArgNotCloneable {
+  at: string;
+  type: string;
+}
+/**
+ * `CATALOG_EXTENSION_UNKNOWN`: the extension asked for.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogExtensionUnknown".
+ */
+export interface CatalogExtensionUnknown {
+  ext: string;
+}
+/**
+ * `CATALOG_NOT_OPEN`: the library whose catalog is not open (a search's).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogNotOpen".
+ */
+export interface CatalogNotOpen {
+  library?: string | null;
+}
+/**
+ * `CATALOG_OP_FAILED`: what failed in the thread (`cause`) and SQLite's primary code; none for an asynchronous call.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogOpFailed".
+ */
+export interface CatalogOpFailed {
+  cause?: string | null;
+  sqlite?: number | null;
+}
+/**
+ * `CATALOG_OP_UNKNOWN`: the method, or an extension's (`ext`) `query` or `op`, the thread does not have.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogOpUnknown".
+ */
+export interface CatalogOpUnknown {
+  ext?: string | null;
+  method?: string | null;
+  op?: string | null;
+  query?: string | null;
+}
+/**
+ * `CATALOG_RESULT_NOT_CLONEABLE`: why the result is not plain data.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogResultNotCloneable".
+ */
+export interface CatalogResultNotCloneable {
+  cause: string;
+}
+/**
+ * `CATALOG_TEST_FAULT`: the transaction the test hook failed.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogTestFault".
+ */
+export interface CatalogTestFault {
+  transaction: number;
+}
+/**
+ * `CATALOG_THREAD_EXITED`: the thread's exit code.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogThreadExited".
+ */
+export interface CatalogThreadExited {
+  exitCode: number;
+}
+/**
+ * `CATALOG_THREAD_FAILED`: the thread's error.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogThreadFailed".
+ */
+export interface CatalogThreadFailed {
+  cause: string;
+}
+/**
+ * `CATALOG_TOO_NEW`: the catalog extensions written by a newer build (`[{ext, version, …}]`); none as a `library.status` warning.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogTooNew".
+ */
+export interface CatalogTooNew {
+  extensions?: unknown;
 }
 /**
  * `CHECKPOINT_TOO_LARGE` (fin-jobs): a checkpoint of `bytes` JSON over 256 KiB (`{}` for any
@@ -1808,6 +1901,15 @@ export interface CredentialRevoked {
   principal?: string | null;
 }
 /**
+ * `CURSOR_INVALID`: what in the cursor does not belong to the query (`at`); none for a cursor the server never gave.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CursorInvalid".
+ */
+export interface CursorInvalid {
+  at?: string | null;
+}
+/**
  * `DECODER_HUNG` (`fin-codecs` `session_decode.rs`): the hardware `backend` that stopped
  * answering twice, or with no fallback left, and its `adapter` (`null` when none is known).
  * An export's refusal adds the module's frame keys.
@@ -1895,6 +1997,64 @@ export interface DecodeFailed {
   status?: number | null;
   surface?: number | null;
   width?: number | null;
+}
+/**
+ * `DEVICE_LIMIT`: the most live devices a server pairs.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DeviceLimit".
+ */
+export interface DeviceLimit {
+  limit: number;
+}
+/**
+ * `DEVICE_TAG_COLLISION`: the id `tag` two devices claimed, and their hashes (a `project.status` warning).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DeviceTagCollision".
+ */
+export interface DeviceTagCollision {
+  asset?: string | null;
+  devices: string[];
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  tag: string;
+}
+/**
+ * `DIR_EMPTY_SUSPECT`: (a `library.status` warning) the directory that listed empty.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DirEmptySuspect".
+ */
+export interface DirEmptySuspect {
+  asset?: string | null;
+  dir?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+}
+/**
+ * `DPOP_INVALID`: why the proof did not hold (`missing`, `jkt`, `badSignature` …).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DpopInvalid".
+ */
+export interface DpopInvalid {
+  reason: string;
+}
+/**
+ * `DPOP_NONCE`: why the proof needs the server's current nonce.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DpopNonce".
+ */
+export interface DpopNonce {
+  reason: string;
 }
 /**
  * `EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step
@@ -2176,6 +2336,42 @@ export interface ExportEncodeGap {
   reason: string;
 }
 /**
+ * `FILE_CHANGED`: the file is not the content asked for: the fingerprint `expected` and the `actual` one (the probe worker's `path`), or a binding's `reason: changed`; none from the opener.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileChanged".
+ */
+export interface FileChanged {
+  actual?: string | null;
+  asset?: string | null;
+  expected?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  path?: string | null;
+  reason?: string | null;
+}
+/**
+ * `FILE_NOT_FOUND`: a library file that is gone (`reason`: `gone`, a binding's why, `unmapped` with the worker's `fix`), with its `library`; the catalog's `fp` or `dir` (`null` when the request named none).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileNotFound".
+ */
+export interface FileNotFound {
+  asset?: string | null;
+  dir?: string | null;
+  fix?: string | null;
+  fp?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  library?: string | null;
+  reason?: string | null;
+}
+/**
  * `FONTS_DAMAGED`: the error that made the cache or catalog unusable, whole.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -2454,6 +2650,15 @@ export interface IdemKeyReused {
   rev?: number | null;
   stack?: string | null;
   txId?: string | null;
+}
+/**
+ * `IDENTITY_MISMATCH`: what differs (`spki`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IdentityMismatch".
+ */
+export interface IdentityMismatch {
+  reason: string;
 }
 /**
  * `INVALID_ARGS`: a host call's argument fin-node refuses: `collect`'s value, a decode's
@@ -2779,6 +2984,19 @@ export interface LayerUnavailable {
   why?: string | null;
 }
 /**
+ * `LIBRARY_BATCH_INVALID`: why the scan batch file is refused (`reason`), with the entry's `row`, the file's `line` and the schema problem `at`, or its `bytes`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryBatchInvalid".
+ */
+export interface LibraryBatchInvalid {
+  at?: string | null;
+  bytes?: number | null;
+  line?: number | null;
+  reason: string;
+  row?: number | null;
+}
+/**
  * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -2789,6 +3007,108 @@ export interface LibraryIdTaken {
    * The id asked for.
    */
   id: string;
+}
+/**
+ * `LIBRARY_METADATA_ONLY`: the library catalogued from metadata only.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryMetadataOnly".
+ */
+export interface LibraryMetadataOnly {
+  id: string;
+}
+/**
+ * `LIBRARY_NAME_TAKEN`: the name another library has.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryNameTaken".
+ */
+export interface LibraryNameTaken {
+  name: string;
+}
+/**
+ * `LIBRARY_NOT_FOUND`: the library's id or name, as asked.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryNotFound".
+ */
+export interface LibraryNotFound {
+  id: string;
+}
+/**
+ * `LIBRARY_OFFLINE`: the library (`id`, or a file's `library`) and its offline `reason` (`null` when it has none).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryOffline".
+ */
+export interface LibraryOffline {
+  asset?: string | null;
+  fix?: string | null;
+  id?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  library?: string | null;
+  reason?: string | null;
+}
+/**
+ * `LIBRARY_OVERLAP`: the library the folder overlaps.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryOverlap".
+ */
+export interface LibraryOverlap {
+  libraryId: string;
+}
+/**
+ * `LIBRARY_PAUSED`: the paused library.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryPaused".
+ */
+export interface LibraryPaused {
+  id: string;
+}
+/**
+ * `LIBRARY_ROOT_INVALID`: why the folder cannot be a library (`reason`) and its `path`, or the library (`id`) whose folder now resolves elsewhere.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryRootInvalid".
+ */
+export interface LibraryRootInvalid {
+  id?: string | null;
+  path?: string | null;
+  reason?: string | null;
+}
+/**
+ * `LIBRARY_ROOT_SUSPECT`: the library and the state its root probed as.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryRootSuspect".
+ */
+export interface LibraryRootSuspect {
+  id: string;
+  state: string;
+}
+/**
+ * `LIBRARY_ROOT_UNREADABLE`: the root (`path`) and the I/O `code` (`TIMEOUT` past the probe's limit).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryRootUnreadable".
+ */
+export interface LibraryRootUnreadable {
+  code: string;
+  path: string;
+}
+/**
+ * `LISTEN_NEEDS_TLS`: the listener asked for (`nonLoopback`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ListenNeedsTls".
+ */
+export interface ListenNeedsTls {
+  listen: string;
 }
 /**
  * `LOGIN_PATH_UNREAD` (owner answer O11, #551; spec 7 §8.6.5): the user's login shell did not
@@ -3288,6 +3608,15 @@ export interface MountCacheUnsafe {
   options: string[];
 }
 /**
+ * `NAME_COLLISION`: (a `library.status` warning) how many names fold into another's key.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NameCollision".
+ */
+export interface NameCollision {
+  count: number;
+}
+/**
  * `ORIGINALS_MISSING`: an original cannot be read. A job or RPC names one `asset` and its
  * `reason` (`root`, `null` or the location's root, for `unmapped`; a worker's opener adds its
  * `message`, and `fix` for `changed`); an export lists them in `assets` (preflight, prepare, a
@@ -3353,6 +3682,27 @@ export interface PackageTooLarge {
 export interface PackageUnsafe {
   entry?: string | null;
   reason: string;
+}
+/**
+ * `PAIRING_RATE_LIMITED`: when to try again (`retryAfterS`, also the `Retry-After` header), or `reason: pendingFull`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PairingRateLimited".
+ */
+export interface PairingRateLimited {
+  reason?: string | null;
+  retryAfterS?: number | null;
+}
+/**
+ * `PATH_AMBIGUOUS`: the files (`fileIds`) or folders (`dirIds`) the path names, and their `library`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PathAmbiguous".
+ */
+export interface PathAmbiguous {
+  dirIds?: number[] | null;
+  fileIds?: number[] | null;
+  library?: string | null;
 }
 /**
  * `PATH_NOT_ALLOWED`: the `path` as sent (never where a link leads; dropped for a plugin
@@ -4383,6 +4733,46 @@ export interface RollbackIncomplete {
   session: string;
 }
 /**
+ * `ROOT_DROP_SUSPECT`: the files live before the listing and those it would mark gone; none as a warning.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RootDropSuspect".
+ */
+export interface RootDropSuspect {
+  gone?: number | null;
+  live?: number | null;
+}
+/**
+ * `ROOT_UNMOUNTED`: (a `library.status` warning) the directory that is not mounted; none for the root.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RootUnmounted".
+ */
+export interface RootUnmounted {
+  asset?: string | null;
+  dir?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+}
+/**
+ * `ROOT_VOLUME_CHANGED`: (a `library.status` warning) the directory on another volume; none for the root.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RootVolumeChanged".
+ */
+export interface RootVolumeChanged {
+  asset?: string | null;
+  dir?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+}
+/**
  * `SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong
  * (a variable that never passes, a wrong value, a missing `HOME` or `TMPDIR`): a bug, refused
  * before the process starts.
@@ -4441,6 +4831,16 @@ export interface ScopeDenied {
   tag?: string | null;
 }
 /**
+ * `SEARCH_QUERY_INVALID`: the most terms and characters a query may have.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SearchQueryInvalid".
+ */
+export interface SearchQueryInvalid {
+  maxChars: number;
+  maxTerms: number;
+}
+/**
  * `SECRETS_FILE_STORE` (a `server.status` warning): why the secrets are in files, and whether
  * a key wraps them.
  *
@@ -4458,6 +4858,15 @@ export interface SecretsFileStore {
  * via the `definition` "SecretsKeychainUnavailable".
  */
 export interface SecretsKeychainUnavailable {
+  reason: string;
+}
+/**
+ * `SECRETS_KEY_INVALID`: why the key does not open the secret files.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SecretsKeyInvalid".
+ */
+export interface SecretsKeyInvalid {
   reason: string;
 }
 /**
@@ -4851,6 +5260,33 @@ export interface TemplateUnchecked {
  */
 export interface ThirdPartyCodeNotAccepted {
   confined: boolean;
+}
+/**
+ * `TICKET_LIMIT`: `rateLimited` or `full`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TicketLimit".
+ */
+export interface TicketLimit {
+  reason: string;
+}
+/**
+ * `TLS_FILES_INVALID`: why the certificate files cannot be used (`unreadable`, `expired`, the check's reason).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TlsFilesInvalid".
+ */
+export interface TlsFilesInvalid {
+  reason: string;
+}
+/**
+ * `TOKEN_RATE_LIMITED`: when to try again (`retryAfterS`, also the `Retry-After` header).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TokenRateLimited".
+ */
+export interface TokenRateLimited {
+  retryAfterS: number;
 }
 /**
  * `TOO_MANY_PLANS` (8A Task 9b): the principal's kind may hold `limit` open plans.
@@ -5349,6 +5785,25 @@ export const AssetHashMissingSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const assetHashMissingMatches: Same<typeof AssetHashMissingSchema.Type, AssetHashMissing> = true;
+export const AssetInUseSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  clips: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.String,
+  items: Schema.mutable(Schema.Array(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pins: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const assetInUseMatches: Same<typeof AssetInUseSchema.Type, AssetInUse> = true;
+export const AssetNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const assetNotFoundMatches: Same<typeof AssetNotFoundSchema.Type, AssetNotFound> = true;
 export const AssetRootUnmappedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5356,6 +5811,36 @@ export const AssetRootUnmappedSchema = Schema.Struct({
   root: Schema.Unknown,
 });
 export const assetRootUnmappedMatches: Same<typeof AssetRootUnmappedSchema.Type, AssetRootUnmapped> = true;
+export const AssetUnreadableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  format: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const assetUnreadableMatches: Same<typeof AssetUnreadableSchema.Type, AssetUnreadable> = true;
+export const AssetUpdateInvalidSchema = Schema.Struct({
+  asset: Schema.String,
+  bySlot: Schema.optionalKey(Schema.Unknown),
+  fields: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  got: Schema.optionalKey(Schema.Unknown),
+  items: Schema.optionalKey(Schema.Unknown),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  keys: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  missing: Schema.optionalKey(Schema.Unknown),
+  needed: Schema.optionalKey(Schema.Unknown),
+  reason: Schema.String,
+  slots: Schema.optionalKey(Schema.Unknown),
+  to: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  transitions: Schema.optionalKey(Schema.Unknown),
+});
+export const assetUpdateInvalidMatches: Same<typeof AssetUpdateInvalidSchema.Type, AssetUpdateInvalid> = true;
 export const ExportSkippedEffectSchema = Schema.Struct({
   effect: Schema.String,
   item: Schema.String,
@@ -5479,6 +5964,55 @@ export const CaptionsUnmeasuredSchema = Schema.Struct({
   warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
 });
 export const captionsUnmeasuredMatches: Same<typeof CaptionsUnmeasuredSchema.Type, CaptionsUnmeasured> = true;
+export const CatalogArgNotCloneableSchema = Schema.Struct({
+  at: Schema.String,
+  type: Schema.String,
+});
+export const catalogArgNotCloneableMatches: Same<typeof CatalogArgNotCloneableSchema.Type, CatalogArgNotCloneable> = true;
+export const CatalogArgsInvalidSchema = Schema.Struct({
+  at: Schema.String,
+});
+export const catalogArgsInvalidMatches: Same<typeof CatalogArgsInvalidSchema.Type, CatalogArgsInvalid> = true;
+export const CatalogExtensionUnknownSchema = Schema.Struct({
+  ext: Schema.String,
+});
+export const catalogExtensionUnknownMatches: Same<typeof CatalogExtensionUnknownSchema.Type, CatalogExtensionUnknown> = true;
+export const CatalogNotOpenSchema = Schema.Struct({
+  library: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const catalogNotOpenMatches: Same<typeof CatalogNotOpenSchema.Type, CatalogNotOpen> = true;
+export const CatalogOpFailedSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sqlite: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const catalogOpFailedMatches: Same<typeof CatalogOpFailedSchema.Type, CatalogOpFailed> = true;
+export const CatalogOpUnknownSchema = Schema.Struct({
+  ext: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  method: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  op: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  query: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const catalogOpUnknownMatches: Same<typeof CatalogOpUnknownSchema.Type, CatalogOpUnknown> = true;
+export const CatalogResultNotCloneableSchema = Schema.Struct({
+  cause: Schema.String,
+});
+export const catalogResultNotCloneableMatches: Same<typeof CatalogResultNotCloneableSchema.Type, CatalogResultNotCloneable> = true;
+export const CatalogTestFaultSchema = Schema.Struct({
+  transaction: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const catalogTestFaultMatches: Same<typeof CatalogTestFaultSchema.Type, CatalogTestFault> = true;
+export const CatalogThreadExitedSchema = Schema.Struct({
+  exitCode: Schema.Number.check(Schema.isInt()),
+});
+export const catalogThreadExitedMatches: Same<typeof CatalogThreadExitedSchema.Type, CatalogThreadExited> = true;
+export const CatalogThreadFailedSchema = Schema.Struct({
+  cause: Schema.String,
+});
+export const catalogThreadFailedMatches: Same<typeof CatalogThreadFailedSchema.Type, CatalogThreadFailed> = true;
+export const CatalogTooNewSchema = Schema.Struct({
+  extensions: Schema.optionalKey(Schema.Unknown),
+});
+export const catalogTooNewMatches: Same<typeof CatalogTooNewSchema.Type, CatalogTooNew> = true;
 export const CheckpointTooLargeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -5620,6 +6154,10 @@ export const CredentialRevokedSchema = Schema.Struct({
   principal: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const credentialRevokedMatches: Same<typeof CredentialRevokedSchema.Type, CredentialRevoked> = true;
+export const CursorInvalidSchema = Schema.Struct({
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const cursorInvalidMatches: Same<typeof CursorInvalidSchema.Type, CursorInvalid> = true;
 export const DecodeFailedSchema = Schema.Struct({
   asked: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5673,6 +6211,33 @@ export const DecoderHungSchema = Schema.Struct({
   message: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const decoderHungMatches: Same<typeof DecoderHungSchema.Type, DecoderHung> = true;
+export const DeviceLimitSchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const deviceLimitMatches: Same<typeof DeviceLimitSchema.Type, DeviceLimit> = true;
+export const DeviceTagCollisionSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  devices: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tag: Schema.String,
+});
+export const deviceTagCollisionMatches: Same<typeof DeviceTagCollisionSchema.Type, DeviceTagCollision> = true;
+export const DirEmptySuspectSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const dirEmptySuspectMatches: Same<typeof DirEmptySuspectSchema.Type, DirEmptySuspect> = true;
+export const DpopInvalidSchema = Schema.Struct({
+  reason: Schema.String,
+});
+export const dpopInvalidMatches: Same<typeof DpopInvalidSchema.Type, DpopInvalid> = true;
+export const DpopNonceSchema = Schema.Struct({
+  reason: Schema.String,
+});
+export const dpopNonceMatches: Same<typeof DpopNonceSchema.Type, DpopNonce> = true;
 export const EditTooNewSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   clientSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -5843,6 +6408,26 @@ export const FetchTargetSchema = Schema.Struct({
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fetchTargetMatches: Same<typeof FetchTargetSchema.Type, FetchTarget> = true;
+export const FileChangedSchema = Schema.Struct({
+  actual: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fileChangedMatches: Same<typeof FileChangedSchema.Type, FileChanged> = true;
+export const FileNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fp: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  library: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fileNotFoundMatches: Same<typeof FileNotFoundSchema.Type, FileNotFound> = true;
 export const FontFetchFailedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   entry: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5986,6 +6571,10 @@ export const IdemKeyReusedSchema = Schema.Struct({
   txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const idemKeyReusedMatches: Same<typeof IdemKeyReusedSchema.Type, IdemKeyReused> = true;
+export const IdentityMismatchSchema = Schema.Struct({
+  reason: Schema.String,
+});
+export const identityMismatchMatches: Same<typeof IdentityMismatchSchema.Type, IdentityMismatch> = true;
 export const InvalidArgsSchema = Schema.Struct({
   collect: Schema.optionalKey(Schema.NullOr(Schema.String)),
   problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6162,10 +6751,67 @@ export const LayerUnavailableSchema = Schema.Struct({
   why: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const layerUnavailableMatches: Same<typeof LayerUnavailableSchema.Type, LayerUnavailable> = true;
+export const LibraryBatchInvalidSchema = Schema.Struct({
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.String,
+  row: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const libraryBatchInvalidMatches: Same<typeof LibraryBatchInvalidSchema.Type, LibraryBatchInvalid> = true;
 export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
 export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
+export const LibraryMetadataOnlySchema = Schema.Struct({
+  id: Schema.String,
+});
+export const libraryMetadataOnlyMatches: Same<typeof LibraryMetadataOnlySchema.Type, LibraryMetadataOnly> = true;
+export const LibraryNameTakenSchema = Schema.Struct({
+  name: Schema.String,
+});
+export const libraryNameTakenMatches: Same<typeof LibraryNameTakenSchema.Type, LibraryNameTaken> = true;
+export const LibraryNotFoundSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const libraryNotFoundMatches: Same<typeof LibraryNotFoundSchema.Type, LibraryNotFound> = true;
+export const LibraryOfflineSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  library: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const libraryOfflineMatches: Same<typeof LibraryOfflineSchema.Type, LibraryOffline> = true;
+export const LibraryOverlapSchema = Schema.Struct({
+  libraryId: Schema.String,
+});
+export const libraryOverlapMatches: Same<typeof LibraryOverlapSchema.Type, LibraryOverlap> = true;
+export const LibraryPausedSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const libraryPausedMatches: Same<typeof LibraryPausedSchema.Type, LibraryPaused> = true;
+export const LibraryRootInvalidSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const libraryRootInvalidMatches: Same<typeof LibraryRootInvalidSchema.Type, LibraryRootInvalid> = true;
+export const LibraryRootSuspectSchema = Schema.Struct({
+  id: Schema.String,
+  state: Schema.String,
+});
+export const libraryRootSuspectMatches: Same<typeof LibraryRootSuspectSchema.Type, LibraryRootSuspect> = true;
+export const LibraryRootUnreadableSchema = Schema.Struct({
+  code: Schema.String,
+  path: Schema.String,
+});
+export const libraryRootUnreadableMatches: Same<typeof LibraryRootUnreadableSchema.Type, LibraryRootUnreadable> = true;
+export const ListenNeedsTlsSchema = Schema.Struct({
+  listen: Schema.String,
+});
+export const listenNeedsTlsMatches: Same<typeof ListenNeedsTlsSchema.Type, ListenNeedsTls> = true;
 export const LoginPathUnreadSchema = Schema.Struct({
   attempts: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   retryInMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -6440,6 +7086,10 @@ export const NameChangeSchema = Schema.Struct({
   reason: NameChangeReasonSchema,
 });
 export const nameChangeMatches: Same<typeof NameChangeSchema.Type, NameChange> = true;
+export const NameCollisionSchema = Schema.Struct({
+  count: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const nameCollisionMatches: Same<typeof NameCollisionSchema.Type, NameCollision> = true;
 export const NetworkUnfilteredReasonSchema = Schema.Literals(["filterMissing", "statusUnreadable"]);
 export const networkUnfilteredReasonMatches: Same<typeof NetworkUnfilteredReasonSchema.Type, NetworkUnfilteredReason> = true;
 export const OriginalsMissingSchema = Schema.Struct({
@@ -6470,6 +7120,17 @@ export const PackageUnsafeSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const packageUnsafeMatches: Same<typeof PackageUnsafeSchema.Type, PackageUnsafe> = true;
+export const PairingRateLimitedSchema = Schema.Struct({
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  retryAfterS: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const pairingRateLimitedMatches: Same<typeof PairingRateLimitedSchema.Type, PairingRateLimited> = true;
+export const PathAmbiguousSchema = Schema.Struct({
+  dirIds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))))),
+  fileIds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))))),
+  library: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pathAmbiguousMatches: Same<typeof PathAmbiguousSchema.Type, PathAmbiguous> = true;
 export const PathNotAllowedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6942,6 +7603,25 @@ export const RollbackIncompleteSchema = Schema.Struct({
   session: Schema.String,
 });
 export const rollbackIncompleteMatches: Same<typeof RollbackIncompleteSchema.Type, RollbackIncomplete> = true;
+export const RootDropSuspectSchema = Schema.Struct({
+  gone: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  live: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const rootDropSuspectMatches: Same<typeof RootDropSuspectSchema.Type, RootDropSuspect> = true;
+export const RootUnmountedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const rootUnmountedMatches: Same<typeof RootUnmountedSchema.Type, RootUnmounted> = true;
+export const RootVolumeChangedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const rootVolumeChangedMatches: Same<typeof RootVolumeChangedSchema.Type, RootVolumeChanged> = true;
 export const SandboxEnvSchema = Schema.Struct({
   name: Schema.String,
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6963,6 +7643,11 @@ export const ScopeDeniedSchema = Schema.Struct({
   tag: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const scopeDeniedMatches: Same<typeof ScopeDeniedSchema.Type, ScopeDenied> = true;
+export const SearchQueryInvalidSchema = Schema.Struct({
+  maxChars: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  maxTerms: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const searchQueryInvalidMatches: Same<typeof SearchQueryInvalidSchema.Type, SearchQueryInvalid> = true;
 export const SecretCorruptSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6987,6 +7672,10 @@ export const SecretsFileStoreSchema = Schema.Struct({
   wrapped: Schema.Boolean,
 });
 export const secretsFileStoreMatches: Same<typeof SecretsFileStoreSchema.Type, SecretsFileStore> = true;
+export const SecretsKeyInvalidSchema = Schema.Struct({
+  reason: Schema.String,
+});
+export const secretsKeyInvalidMatches: Same<typeof SecretsKeyInvalidSchema.Type, SecretsKeyInvalid> = true;
 export const SecretsKeychainUnavailableSchema = Schema.Struct({
   reason: Schema.String,
 });
@@ -7176,6 +7865,18 @@ export const ThirdPartyCodeNotAcceptedSchema = Schema.Struct({
   confined: Schema.Boolean,
 });
 export const thirdPartyCodeNotAcceptedMatches: Same<typeof ThirdPartyCodeNotAcceptedSchema.Type, ThirdPartyCodeNotAccepted> = true;
+export const TicketLimitSchema = Schema.Struct({
+  reason: Schema.String,
+});
+export const ticketLimitMatches: Same<typeof TicketLimitSchema.Type, TicketLimit> = true;
+export const TlsFilesInvalidSchema = Schema.Struct({
+  reason: Schema.String,
+});
+export const tlsFilesInvalidMatches: Same<typeof TlsFilesInvalidSchema.Type, TlsFilesInvalid> = true;
+export const TokenRateLimitedSchema = Schema.Struct({
+  retryAfterS: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const tokenRateLimitedMatches: Same<typeof TokenRateLimitedSchema.Type, TokenRateLimited> = true;
 export const TooManyPlansSchema = Schema.Struct({
   limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
@@ -7392,7 +8093,11 @@ export const ERROR_DETAILS_SCHEMA = {
   ARTIFACT_STALE: ArtifactStaleSchema,
   ASSET_CHANGED: AssetChangedSchema,
   ASSET_HASH_MISSING: AssetHashMissingSchema,
+  ASSET_IN_USE: AssetInUseSchema,
+  ASSET_NOT_FOUND: AssetNotFoundSchema,
   ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
+  ASSET_UNREADABLE: AssetUnreadableSchema,
+  ASSET_UPDATE_INVALID: AssetUpdateInvalidSchema,
   AUDIO_EFFECT_UNAVAILABLE: AudioEffectUnavailableSchema,
   AUDIO_NON_FINITE: AudioNonFiniteSchema,
   AUDIO_STRETCH_EXTREME: AudioStretchExtremeSchema,
@@ -7403,6 +8108,17 @@ export const ERROR_DETAILS_SCHEMA = {
   CALL_TOO_LARGE: CallTooLargeSchema,
   CANCELLED: CancelledSchema,
   CAPTIONS_UNMEASURED: CaptionsUnmeasuredSchema,
+  CATALOG_ARGS_INVALID: CatalogArgsInvalidSchema,
+  CATALOG_ARG_NOT_CLONEABLE: CatalogArgNotCloneableSchema,
+  CATALOG_EXTENSION_UNKNOWN: CatalogExtensionUnknownSchema,
+  CATALOG_NOT_OPEN: CatalogNotOpenSchema,
+  CATALOG_OP_FAILED: CatalogOpFailedSchema,
+  CATALOG_OP_UNKNOWN: CatalogOpUnknownSchema,
+  CATALOG_RESULT_NOT_CLONEABLE: CatalogResultNotCloneableSchema,
+  CATALOG_TEST_FAULT: CatalogTestFaultSchema,
+  CATALOG_THREAD_EXITED: CatalogThreadExitedSchema,
+  CATALOG_THREAD_FAILED: CatalogThreadFailedSchema,
+  CATALOG_TOO_NEW: CatalogTooNewSchema,
   CHECKPOINT_TOO_LARGE: CheckpointTooLargeSchema,
   CLOCK_SUSPECT: ClockSuspectSchema,
   CODEC_UNAVAILABLE: CodecUnavailableSchema,
@@ -7415,8 +8131,14 @@ export const ERROR_DETAILS_SCHEMA = {
   CREDENTIAL_EXPIRED: CredentialExpiredSchema,
   CREDENTIAL_LIMIT: CredentialLimitSchema,
   CREDENTIAL_REVOKED: CredentialRevokedSchema,
+  CURSOR_INVALID: CursorInvalidSchema,
   DECODER_HUNG: DecoderHungSchema,
   DECODE_FAILED: DecodeFailedSchema,
+  DEVICE_LIMIT: DeviceLimitSchema,
+  DEVICE_TAG_COLLISION: DeviceTagCollisionSchema,
+  DIR_EMPTY_SUSPECT: DirEmptySuspectSchema,
+  DPOP_INVALID: DpopInvalidSchema,
+  DPOP_NONCE: DpopNonceSchema,
   EDIT_TOO_NEW: EditTooNewSchema,
   ENCODER_HUNG: EncoderHungSchema,
   ENGINE_BUSY: EngineBusySchema,
@@ -7428,6 +8150,8 @@ export const ERROR_DETAILS_SCHEMA = {
   EXPORT_DESTINATION: ExportDestinationSchema,
   EXPORT_QUALITY_LOW: ExportQualityLowSchema,
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupportedSchema,
+  FILE_CHANGED: FileChangedSchema,
+  FILE_NOT_FOUND: FileNotFoundSchema,
   FONTS_DAMAGED: FontsDamagedSchema,
   FONT_FETCH_FAILED: FontFetchFailedSchema,
   FONT_MISSING: FontMissingSchema,
@@ -7441,6 +8165,7 @@ export const ERROR_DETAILS_SCHEMA = {
   HOST_GONE: HostGoneSchema,
   HUMAN_ONLY: HumanOnlySchema,
   IDEM_KEY_REUSED: IdemKeyReusedSchema,
+  IDENTITY_MISMATCH: IdentityMismatchSchema,
   INVALID_ARGS: InvalidArgsSchema,
   JOBHOST_STATE: JobhostStateSchema,
   JOB_CANCELLED: JobCancelledSchema,
@@ -7457,7 +8182,18 @@ export const ERROR_DETAILS_SCHEMA = {
   JOURNAL_UNAVAILABLE: JournalUnavailableSchema,
   KEY_FILE_INVALID: KeyFileInvalidSchema,
   LAYER_UNAVAILABLE: LayerUnavailableSchema,
+  LIBRARY_BATCH_INVALID: LibraryBatchInvalidSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
+  LIBRARY_METADATA_ONLY: LibraryMetadataOnlySchema,
+  LIBRARY_NAME_TAKEN: LibraryNameTakenSchema,
+  LIBRARY_NOT_FOUND: LibraryNotFoundSchema,
+  LIBRARY_OFFLINE: LibraryOfflineSchema,
+  LIBRARY_OVERLAP: LibraryOverlapSchema,
+  LIBRARY_PAUSED: LibraryPausedSchema,
+  LIBRARY_ROOT_INVALID: LibraryRootInvalidSchema,
+  LIBRARY_ROOT_SUSPECT: LibraryRootSuspectSchema,
+  LIBRARY_ROOT_UNREADABLE: LibraryRootUnreadableSchema,
+  LISTEN_NEEDS_TLS: ListenNeedsTlsSchema,
   LOGIN_PATH_UNREAD: LoginPathUnreadSchema,
   LOUDNESS_TARGET_UNREACHABLE: LoudnessTargetUnreachableSchema,
   LUT_INVALID: LutInvalidSchema,
@@ -7476,9 +8212,12 @@ export const ERROR_DETAILS_SCHEMA = {
   MODEL_LICENCE_REFUSED: ModelLicenceRefusedSchema,
   MODEL_MISSING: ModelMissingSchema,
   MOUNT_CACHE_UNSAFE: MountCacheUnsafeSchema,
+  NAME_COLLISION: NameCollisionSchema,
   ORIGINALS_MISSING: OriginalsMissingSchema,
   PACKAGE_TOO_LARGE: PackageTooLargeSchema,
   PACKAGE_UNSAFE: PackageUnsafeSchema,
+  PAIRING_RATE_LIMITED: PairingRateLimitedSchema,
+  PATH_AMBIGUOUS: PathAmbiguousSchema,
   PATH_NOT_ALLOWED: PathNotAllowedSchema,
   PENDING_FULL: PendingFullSchema,
   PIPE_SQUATTED: PipeSquattedSchema,
@@ -7532,11 +8271,16 @@ export const ERROR_DETAILS_SCHEMA = {
   REV_GAP: RevGapSchema,
   REV_UNAVAILABLE: RevUnavailableSchema,
   ROLLBACK_INCOMPLETE: RollbackIncompleteSchema,
+  ROOT_DROP_SUSPECT: RootDropSuspectSchema,
+  ROOT_UNMOUNTED: RootUnmountedSchema,
+  ROOT_VOLUME_CHANGED: RootVolumeChangedSchema,
   SANDBOX_ENV: SandboxEnvSchema,
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
   SCOPE_DENIED: ScopeDeniedSchema,
+  SEARCH_QUERY_INVALID: SearchQueryInvalidSchema,
   SECRETS_FILE_STORE: SecretsFileStoreSchema,
   SECRETS_KEYCHAIN_UNAVAILABLE: SecretsKeychainUnavailableSchema,
+  SECRETS_KEY_INVALID: SecretsKeyInvalidSchema,
   SECRET_CORRUPT: SecretCorruptSchema,
   SECRET_INVALID: SecretInvalidSchema,
   SECRET_NOT_FOUND: SecretNotFoundSchema,
@@ -7561,6 +8305,9 @@ export const ERROR_DETAILS_SCHEMA = {
   TEMPLATE_INVALID: TemplateInvalidSchema,
   TEMPLATE_UNCHECKED: TemplateUncheckedSchema,
   THIRD_PARTY_CODE_NOT_ACCEPTED: ThirdPartyCodeNotAcceptedSchema,
+  TICKET_LIMIT: TicketLimitSchema,
+  TLS_FILES_INVALID: TlsFilesInvalidSchema,
+  TOKEN_RATE_LIMITED: TokenRateLimitedSchema,
   TOO_MANY_PLANS: TooManyPlansSchema,
   TOO_MANY_SUGGESTIONS: TooManySuggestionsSchema,
   TOO_MANY_WATCHES: TooManyWatchesSchema,

@@ -440,6 +440,103 @@
       ],
       "type": "object"
     },
+    "AssetInUse": {
+      "additionalProperties": false,
+      "description": "`ASSET_IN_USE`: the asset, the items that use it (`clips` and `items`, the same list) and the font `pins` that name it.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clips": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pins": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "clips",
+        "items",
+        "pins"
+      ],
+      "type": "object"
+    },
+    "AssetNotFound": {
+      "additionalProperties": false,
+      "description": "`ASSET_NOT_FOUND`: the asset (and its branch) a media call or job names; a probe's `path`; a placed workspace file's `path` with `reason: placementGone`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "AssetRootUnmapped": {
       "additionalProperties": false,
       "description": "`ASSET_ROOT_UNMAPPED` (arch D40): an asset location whose root (a library or linked folder,\nby id) has no folder on this server: offline here until it is mapped or relinked.",
@@ -469,6 +566,137 @@
       },
       "required": [
         "root"
+      ],
+      "type": "object"
+    },
+    "AssetUnreadable": {
+      "additionalProperties": false,
+      "description": "`ASSET_UNREADABLE`: the file (`path`, dropped by `scrubPath` for an asset's caller) and why (`reason`, an I/O `cause`), or where an Ogg stream broke (`at`, `format`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AssetUpdateInvalid": {
+      "additionalProperties": false,
+      "description": "`ASSET_UPDATE_INVALID`: the `asset` and the `reason` (`kindChanged` with `kind` and `to`, `fontPinned` with the pins' `keys` and the faces `missing`, `tooShort` with the length `needed` and `got`, the `items` and `transitions` past it, `slotsMissing` with the `slots` and `bySlot`, `sameContent` with the `fingerprint`, foreign `fields` of a `kind`). Built in `fin-core` (`ops/asset_update.rs` `refused`).",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "bySlot": true,
+        "fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "got": true,
+        "items": true,
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing": true,
+        "needed": true,
+        "reason": {
+          "type": "string"
+        },
+        "slots": true,
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transitions": true
+      },
+      "required": [
+        "asset",
+        "reason"
       ],
       "type": "object"
     },
@@ -916,6 +1144,177 @@
             "null"
           ]
         }
+      },
+      "type": "object"
+    },
+    "CatalogArgNotCloneable": {
+      "additionalProperties": false,
+      "description": "`CATALOG_ARG_NOT_CLONEABLE`: where in the arguments, and what is not plain data.",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "type"
+      ],
+      "type": "object"
+    },
+    "CatalogArgsInvalid": {
+      "additionalProperties": false,
+      "description": "`CATALOG_ARGS_INVALID`: the argument a catalog thread refused.",
+      "properties": {
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "type": "object"
+    },
+    "CatalogExtensionUnknown": {
+      "additionalProperties": false,
+      "description": "`CATALOG_EXTENSION_UNKNOWN`: the extension asked for.",
+      "properties": {
+        "ext": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ext"
+      ],
+      "type": "object"
+    },
+    "CatalogNotOpen": {
+      "additionalProperties": false,
+      "description": "`CATALOG_NOT_OPEN`: the library whose catalog is not open (a search's).",
+      "properties": {
+        "library": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CatalogOpFailed": {
+      "additionalProperties": false,
+      "description": "`CATALOG_OP_FAILED`: what failed in the thread (`cause`) and SQLite's primary code; none for an asynchronous call.",
+      "properties": {
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sqlite": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CatalogOpUnknown": {
+      "additionalProperties": false,
+      "description": "`CATALOG_OP_UNKNOWN`: the method, or an extension's (`ext`) `query` or `op`, the thread does not have.",
+      "properties": {
+        "ext": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "query": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CatalogResultNotCloneable": {
+      "additionalProperties": false,
+      "description": "`CATALOG_RESULT_NOT_CLONEABLE`: why the result is not plain data.",
+      "properties": {
+        "cause": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cause"
+      ],
+      "type": "object"
+    },
+    "CatalogTestFault": {
+      "additionalProperties": false,
+      "description": "`CATALOG_TEST_FAULT`: the transaction the test hook failed.",
+      "properties": {
+        "transaction": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "transaction"
+      ],
+      "type": "object"
+    },
+    "CatalogThreadExited": {
+      "additionalProperties": false,
+      "description": "`CATALOG_THREAD_EXITED`: the thread's exit code.",
+      "properties": {
+        "exitCode": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "exitCode"
+      ],
+      "type": "object"
+    },
+    "CatalogThreadFailed": {
+      "additionalProperties": false,
+      "description": "`CATALOG_THREAD_FAILED`: the thread's error.",
+      "properties": {
+        "cause": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cause"
+      ],
+      "type": "object"
+    },
+    "CatalogTooNew": {
+      "additionalProperties": false,
+      "description": "`CATALOG_TOO_NEW`: the catalog extensions written by a newer build (`[{ext, version, …}]`); none as a `library.status` warning.",
+      "properties": {
+        "extensions": true
       },
       "type": "object"
     },
@@ -1587,6 +1986,19 @@
       },
       "type": "object"
     },
+    "CursorInvalid": {
+      "additionalProperties": false,
+      "description": "`CURSOR_INVALID`: what in the cursor does not belong to the query (`at`); none for a cursor the server never gave.",
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "DecodeFailed": {
       "additionalProperties": false,
       "description": "`DECODE_FAILED`: a video or audio decoder failed (`fin-codecs`), or the encoder quality\ncheck could not read its stream back. Each backend names its own facts: the `backend`; the\npacket (`frame`, `packet`) and the OS's or library's status (`hresult`, Media Foundation's;\n`status`, Apple's and libopus's; `error`, dav1d's and libvpx's with its `name` and `detail`;\n`hr` and the failed `call`, D3D11VA's); `reason` (`pixelFormat` with the buffer's `format`,\n`maxPixels` / `size` with `pixels`, `width`, `height`, `maxPixels`, `bufferBytes`,\n`missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the\n`buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's\n(`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,\n`direction`, `during`, `channels` and `rate`. Some sites send no details. An export's\nrefusal, and an export's audio mix (`asset`), add the module's frame keys.",
@@ -1932,6 +2344,118 @@
       },
       "required": [
         "backend"
+      ],
+      "type": "object"
+    },
+    "DeviceLimit": {
+      "additionalProperties": false,
+      "description": "`DEVICE_LIMIT`: the most live devices a server pairs.",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
+    },
+    "DeviceTagCollision": {
+      "additionalProperties": false,
+      "description": "`DEVICE_TAG_COLLISION`: the id `tag` two devices claimed, and their hashes (a `project.status` warning).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "devices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "devices",
+        "tag"
+      ],
+      "type": "object"
+    },
+    "DirEmptySuspect": {
+      "additionalProperties": false,
+      "description": "`DIR_EMPTY_SUSPECT`: (a `library.status` warning) the directory that listed empty.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DpopInvalid": {
+      "additionalProperties": false,
+      "description": "`DPOP_INVALID`: why the proof did not hold (`missing`, `jkt`, `badSignature` …).",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "DpopNonce": {
+      "additionalProperties": false,
+      "description": "`DPOP_NONCE`: why the proof needs the server's current nonce.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
       ],
       "type": "object"
     },
@@ -2989,6 +3513,106 @@
       },
       "type": "object"
     },
+    "FileChanged": {
+      "additionalProperties": false,
+      "description": "`FILE_CHANGED`: the file is not the content asked for: the fingerprint `expected` and the `actual` one (the probe worker's `path`), or a binding's `reason: changed`; none from the opener.",
+      "properties": {
+        "actual": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FileNotFound": {
+      "additionalProperties": false,
+      "description": "`FILE_NOT_FOUND`: a library file that is gone (`reason`: `gone`, a binding's why, `unmapped` with the worker's `fix`), with its `library`; the catalog's `fp` or `dir` (`null` when the request named none).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fp": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "library": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FontFetchFailed": {
       "additionalProperties": false,
       "description": "`FONT_FETCH_FAILED`: why (`reason`), the font (`key`, catalog `entry` and `style`), the file's\n`sha256` (a mismatch's `got`), and when a retry is due (`retryAt`, unix ms).",
@@ -3732,6 +4356,19 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "IdentityMismatch": {
+      "additionalProperties": false,
+      "description": "`IDENTITY_MISMATCH`: what differs (`spki`).",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
       "type": "object"
     },
     "InvalidArgs": {
@@ -4646,6 +5283,49 @@
       },
       "type": "object"
     },
+    "LibraryBatchInvalid": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_BATCH_INVALID`: why the scan batch file is refused (`reason`), with the entry's `row`, the file's `line` and the schema problem `at`, or its `bytes`.",
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "row": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "LibraryIdTaken": {
       "additionalProperties": false,
       "description": "`LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.",
@@ -4657,6 +5337,187 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "LibraryMetadataOnly": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_METADATA_ONLY`: the library catalogued from metadata only.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "LibraryNameTaken": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_NAME_TAKEN`: the name another library has.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "LibraryNotFound": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_NOT_FOUND`: the library's id or name, as asked.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "LibraryOffline": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_OFFLINE`: the library (`id`, or a file's `library`) and its offline `reason` (`null` when it has none).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "library": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LibraryOverlap": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_OVERLAP`: the library the folder overlaps.",
+      "properties": {
+        "libraryId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "libraryId"
+      ],
+      "type": "object"
+    },
+    "LibraryPaused": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_PAUSED`: the paused library.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "LibraryRootInvalid": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_ROOT_INVALID`: why the folder cannot be a library (`reason`) and its `path`, or the library (`id`) whose folder now resolves elsewhere.",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LibraryRootSuspect": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_ROOT_SUSPECT`: the library and the state its root probed as.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "LibraryRootUnreadable": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_ROOT_UNREADABLE`: the root (`path`) and the I/O `code` (`TIMEOUT` past the probe's limit).",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ListenNeedsTls": {
+      "additionalProperties": false,
+      "description": "`LISTEN_NEEDS_TLS`: the listener asked for (`nonLoopback`).",
+      "properties": {
+        "listen": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "listen"
       ],
       "type": "object"
     },
@@ -6231,6 +7092,21 @@
       ],
       "type": "string"
     },
+    "NameCollision": {
+      "additionalProperties": false,
+      "description": "`NAME_COLLISION`: (a `library.status` warning) how many names fold into another's key.",
+      "properties": {
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "type": "object"
+    },
     "NetworkUnfilteredReason": {
       "description": "Why `SANDBOX_NETWORK_UNFILTERED` was raised.",
       "enum": [
@@ -6390,6 +7266,62 @@
       "required": [
         "reason"
       ],
+      "type": "object"
+    },
+    "PairingRateLimited": {
+      "additionalProperties": false,
+      "description": "`PAIRING_RATE_LIMITED`: when to try again (`retryAfterS`, also the `Retry-After` header), or `reason: pendingFull`.",
+      "properties": {
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retryAfterS": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PathAmbiguous": {
+      "additionalProperties": false,
+      "description": "`PATH_AMBIGUOUS`: the files (`fileIds`) or folders (`dirIds`) the path names, and their `library`.",
+      "properties": {
+        "dirIds": {
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "fileIds": {
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "library": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "PathNotAllowed": {
@@ -8710,6 +9642,93 @@
       ],
       "type": "object"
     },
+    "RootDropSuspect": {
+      "additionalProperties": false,
+      "description": "`ROOT_DROP_SUSPECT`: the files live before the listing and those it would mark gone; none as a warning.",
+      "properties": {
+        "gone": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "live": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RootUnmounted": {
+      "additionalProperties": false,
+      "description": "`ROOT_UNMOUNTED`: (a `library.status` warning) the directory that is not mounted; none for the root.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RootVolumeChanged": {
+      "additionalProperties": false,
+      "description": "`ROOT_VOLUME_CHANGED`: (a `library.status` warning) the directory on another volume; none for the root.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "SandboxEnv": {
       "additionalProperties": false,
       "description": "`SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong\n(a variable that never passes, a wrong value, a missing `HOME` or `TMPDIR`): a bug, refused\nbefore the process starts.",
@@ -8812,6 +9831,27 @@
       },
       "type": "object"
     },
+    "SearchQueryInvalid": {
+      "additionalProperties": false,
+      "description": "`SEARCH_QUERY_INVALID`: the most terms and characters a query may have.",
+      "properties": {
+        "maxChars": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxTerms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "maxTerms",
+        "maxChars"
+      ],
+      "type": "object"
+    },
     "SecretCorrupt": {
       "additionalProperties": false,
       "description": "`SECRET_CORRUPT`: the entry that does not open (`id`, `null` when it names none that is\ntext), a vault file's `name`, or `reason: identityNotAKey`; none for a store that does not\nparse.",
@@ -8899,6 +9939,19 @@
       "required": [
         "reason",
         "wrapped"
+      ],
+      "type": "object"
+    },
+    "SecretsKeyInvalid": {
+      "additionalProperties": false,
+      "description": "`SECRETS_KEY_INVALID`: why the key does not open the secret files.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
       ],
       "type": "object"
     },
@@ -9886,6 +10939,19 @@
       ],
       "type": "object"
     },
+    "TicketLimit": {
+      "additionalProperties": false,
+      "description": "`TICKET_LIMIT`: `rateLimited` or `full`.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "TileSpan": {
       "additionalProperties": false,
       "description": "The tile group an AV1 bitstream check refused (`MEDIA_CORRUPT {check: tileOrder}`): its first\nand last tile, the tile expected next and the picture's tile count.",
@@ -9916,6 +10982,34 @@
         "end",
         "expected",
         "total"
+      ],
+      "type": "object"
+    },
+    "TlsFilesInvalid": {
+      "additionalProperties": false,
+      "description": "`TLS_FILES_INVALID`: why the certificate files cannot be used (`unreadable`, `expired`, the check's reason).",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "TokenRateLimited": {
+      "additionalProperties": false,
+      "description": "`TOKEN_RATE_LIMITED`: when to try again (`retryAfterS`, also the `Retry-After` header).",
+      "properties": {
+        "retryAfterS": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "retryAfterS"
       ],
       "type": "object"
     },
@@ -11218,8 +12312,7 @@
       "class": "validation",
       "code": "ASSET_IN_USE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AssetInUse"
       },
       "feature": "library"
     },
@@ -11227,8 +12320,7 @@
       "class": "validation",
       "code": "ASSET_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AssetNotFound"
       },
       "feature": "library"
     },
@@ -11262,8 +12354,7 @@
       "class": "validation",
       "code": "ASSET_UNREADABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AssetUnreadable"
       },
       "feature": "library"
     },
@@ -11271,8 +12362,7 @@
       "class": "validation",
       "code": "ASSET_UPDATE_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AssetUpdateInvalid"
       },
       "feature": "library"
     },
@@ -11486,8 +12576,7 @@
       "class": "internal",
       "code": "CATALOG_ARGS_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogArgsInvalid"
       },
       "feature": "library"
     },
@@ -11495,8 +12584,7 @@
       "class": "internal",
       "code": "CATALOG_ARG_NOT_CLONEABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogArgNotCloneable"
       },
       "feature": "library"
     },
@@ -11504,8 +12592,7 @@
       "class": "internal",
       "code": "CATALOG_EXTENSION_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogExtensionUnknown"
       },
       "feature": "library"
     },
@@ -11513,8 +12600,7 @@
       "class": "unavailable",
       "code": "CATALOG_NOT_OPEN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogNotOpen"
       },
       "feature": "library"
     },
@@ -11522,8 +12608,7 @@
       "class": "internal",
       "code": "CATALOG_OP_FAILED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogOpFailed"
       },
       "feature": "library"
     },
@@ -11531,8 +12616,7 @@
       "class": "internal",
       "code": "CATALOG_OP_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogOpUnknown"
       },
       "feature": "library"
     },
@@ -11540,8 +12624,7 @@
       "class": "internal",
       "code": "CATALOG_RESULT_NOT_CLONEABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogResultNotCloneable"
       },
       "feature": "library"
     },
@@ -11549,8 +12632,7 @@
       "class": "internal",
       "code": "CATALOG_TEST_FAULT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogTestFault"
       },
       "feature": "library"
     },
@@ -11558,8 +12640,7 @@
       "class": "internal",
       "code": "CATALOG_THREAD_EXITED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogThreadExited"
       },
       "feature": "library"
     },
@@ -11567,8 +12648,7 @@
       "class": "internal",
       "code": "CATALOG_THREAD_FAILED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogThreadFailed"
       },
       "feature": "library"
     },
@@ -11576,8 +12656,7 @@
       "class": "unavailable",
       "code": "CATALOG_TOO_NEW",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CatalogTooNew"
       },
       "feature": "library"
     },
@@ -11771,8 +12850,7 @@
       "class": "validation",
       "code": "CURSOR_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CursorInvalid"
       },
       "feature": "library"
     },
@@ -11859,8 +12937,7 @@
       "class": "conflict",
       "code": "DEVICE_LIMIT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DeviceLimit"
       },
       "feature": "devices"
     },
@@ -11877,8 +12954,7 @@
       "class": "internal",
       "code": "DEVICE_TAG_COLLISION",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DeviceTagCollision"
       },
       "feature": "devices"
     },
@@ -11886,8 +12962,7 @@
       "class": "unavailable",
       "code": "DIR_EMPTY_SUSPECT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DirEmptySuspect"
       },
       "feature": "library"
     },
@@ -11895,8 +12970,7 @@
       "class": "denied",
       "code": "DPOP_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DpopInvalid"
       },
       "feature": "devices"
     },
@@ -11904,8 +12978,7 @@
       "class": "denied",
       "code": "DPOP_NONCE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DpopNonce"
       },
       "feature": "devices"
     },
@@ -12118,8 +13191,7 @@
       "class": "conflict",
       "code": "FILE_CHANGED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FileChanged"
       },
       "feature": "library"
     },
@@ -12136,8 +13208,7 @@
       "class": "validation",
       "code": "FILE_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FileNotFound"
       },
       "feature": "library"
     },
@@ -12384,8 +13455,7 @@
       "class": "validation",
       "code": "IDENTITY_MISMATCH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/IdentityMismatch"
       },
       "feature": "devices"
     },
@@ -12737,8 +13807,7 @@
       "class": "internal",
       "code": "LIBRARY_BATCH_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryBatchInvalid"
       },
       "feature": "library"
     },
@@ -12763,8 +13832,7 @@
       "class": "validation",
       "code": "LIBRARY_METADATA_ONLY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryMetadataOnly"
       },
       "feature": "library"
     },
@@ -12772,8 +13840,7 @@
       "class": "validation",
       "code": "LIBRARY_NAME_TAKEN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryNameTaken"
       },
       "feature": "library"
     },
@@ -12781,8 +13848,7 @@
       "class": "validation",
       "code": "LIBRARY_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryNotFound"
       },
       "feature": "library"
     },
@@ -12790,8 +13856,7 @@
       "class": "unavailable",
       "code": "LIBRARY_OFFLINE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryOffline"
       },
       "feature": "library"
     },
@@ -12799,8 +13864,7 @@
       "class": "validation",
       "code": "LIBRARY_OVERLAP",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryOverlap"
       },
       "feature": "library"
     },
@@ -12808,8 +13872,7 @@
       "class": "unavailable",
       "code": "LIBRARY_PAUSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryPaused"
       },
       "feature": "library"
     },
@@ -12817,8 +13880,7 @@
       "class": "validation",
       "code": "LIBRARY_ROOT_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryRootInvalid"
       },
       "feature": "library"
     },
@@ -12826,8 +13888,7 @@
       "class": "unavailable",
       "code": "LIBRARY_ROOT_SUSPECT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryRootSuspect"
       },
       "feature": "library"
     },
@@ -12835,8 +13896,7 @@
       "class": "unavailable",
       "code": "LIBRARY_ROOT_UNREADABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryRootUnreadable"
       },
       "feature": "library"
     },
@@ -12853,8 +13913,7 @@
       "class": "validation",
       "code": "LISTEN_NEEDS_TLS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ListenNeedsTls"
       },
       "feature": "devices"
     },
@@ -13087,8 +14146,7 @@
       "class": "validation",
       "code": "NAME_COLLISION",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NameCollision"
       },
       "feature": "library"
     },
@@ -13237,8 +14295,7 @@
       "class": "unavailable",
       "code": "PAIRING_RATE_LIMITED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PairingRateLimited"
       },
       "feature": "devices"
     },
@@ -13300,8 +14357,7 @@
       "class": "validation",
       "code": "PATH_AMBIGUOUS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PathAmbiguous"
       },
       "feature": "library"
     },
@@ -14084,8 +15140,7 @@
       "class": "unavailable",
       "code": "ROOT_DROP_SUSPECT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RootDropSuspect"
       },
       "feature": "library"
     },
@@ -14111,8 +15166,7 @@
       "class": "unavailable",
       "code": "ROOT_UNMOUNTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RootUnmounted"
       },
       "feature": "library"
     },
@@ -14129,8 +15183,7 @@
       "class": "unavailable",
       "code": "ROOT_VOLUME_CHANGED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RootVolumeChanged"
       },
       "feature": "library"
     },
@@ -14225,8 +15278,7 @@
       "class": "validation",
       "code": "SEARCH_QUERY_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SearchQueryInvalid"
       },
       "feature": "library"
     },
@@ -14250,8 +15302,7 @@
       "class": "validation",
       "code": "SECRETS_KEY_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SecretsKeyInvalid"
       },
       "feature": "devices"
     },
@@ -14694,8 +15745,7 @@
       "class": "unavailable",
       "code": "TICKET_LIMIT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TicketLimit"
       },
       "feature": "devices"
     },
@@ -14730,8 +15780,7 @@
       "class": "validation",
       "code": "TLS_FILES_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TlsFilesInvalid"
       },
       "feature": "devices"
     },
@@ -14757,8 +15806,7 @@
       "class": "unavailable",
       "code": "TOKEN_RATE_LIMITED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TokenRateLimited"
       },
       "feature": "devices"
     },
