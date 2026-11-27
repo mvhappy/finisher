@@ -446,6 +446,7 @@ export const ERROR_CLASS = {
   TRACK_KIND_MISMATCH: "validation",
   TRACK_LOCKED: "validation",
   TRACK_NOT_EMPTY: "validation",
+  TRANSIENT_TOO_LARGE: "usage",
   TRANSITION_EXISTS: "validation",
   TRANSITION_INVALID: "validation",
   TRANSITION_NO_HANDLES: "validation",

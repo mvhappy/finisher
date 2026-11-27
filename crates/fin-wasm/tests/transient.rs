@@ -24,13 +24,17 @@ fn looks(sess: &Session) -> (String, String) {
     (frame, end)
 }
 
-/// Everything an overlay must leave as it was: the queue, the events and both state hashes.
-fn trace(sess: &mut Session) -> (Value, Value, String, String) {
+/// Everything an overlay must leave as it was: the queue, the events, both state hashes and the
+/// send form of the head of the queue.
+fn trace(sess: &mut Session) -> (Value, Value, String, String, Option<String>) {
+    let head = sess.pending().first().map(|r| r.tx_id.clone());
+    let form = head.map(|t| serde_json::to_string(&sess.send_form(&t).unwrap()).unwrap());
     (
         states(sess),
         events(sess),
         state_hash(sess.project()),
         sess.speculative_hash(),
+        form,
     )
 }
 
@@ -158,7 +162,12 @@ fn transient_bounds_refused() {
     }
     let drawn = drawn_spans(&sess);
     let full = |e: fin_core::CoreError, what: &str, limit: usize| {
-        assert_eq!(e.code, "PENDING_FULL", "{e:?}");
+        let code = if what == "overlays" {
+            "PENDING_FULL"
+        } else {
+            "TRANSIENT_TOO_LARGE"
+        };
+        assert_eq!(e.code, code, "{e:?}");
         assert_eq!(e.details["what"], what, "{e:?}");
         assert_eq!(e.details["limit"], limit, "{e:?}");
     };
@@ -173,16 +182,20 @@ fn transient_bounds_refused() {
     let many = vec![op(trim(&c2, -1)); TRANSIENT_MAX_OPS + 1];
     full(
         sess.set_transient("k0", &ops(&many)).unwrap_err(),
-        "overlayOps",
+        "ops",
         TRANSIENT_MAX_OPS,
     );
-    let mut big = op(trim(&c2, -1));
-    big["item"] = json!("x".repeat(TRANSIENT_MAX_BYTES));
+    // The bytes as passed: whitespace counts, and nothing is parsed past the bound.
+    let padded = format!("{one}{}", " ".repeat(TRANSIENT_MAX_BYTES));
     full(
-        sess.set_transient("k0", &ops(&[big])).unwrap_err(),
-        "overlayBytes",
+        sess.set_transient("k0", &padded).unwrap_err(),
+        "bytes",
         TRANSIENT_MAX_BYTES,
     );
+    let e = sess
+        .set_transient("k0", &"[".repeat(TRANSIENT_MAX_BYTES + 1))
+        .unwrap_err();
+    assert_eq!(e.code, "TRANSIENT_TOO_LARGE", "{e:?}");
     // Malformed: as a malformed proposal is.
     let e = sess.set_transient("k0", "{\"op\": 1").unwrap_err();
     assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
@@ -288,4 +301,152 @@ fn transient_redrawn_over_new_queue() {
         [span(&c1, "0", "4"), span(&c3, "4", "2")]
     );
     assert_eq!(sess.pending().len(), 1);
+}
+
+/// `"self"` is drawn last, over the others' overlays (in key order): "z" sorts after it.
+#[test]
+fn transient_self_drawn_last() {
+    let s = server();
+    let mut sess = session(&s);
+    let (a1, c1, c2, c3) = (s.id("a1"), s.id("c1"), s.id("c2"), s.id("c3"));
+    let insert = op(clip_on(&a1, "$x", "t1", 3, 2, InsertMode::Overwrite));
+    sess.set_transient("self", &ops(&[insert])).unwrap();
+    sess.set_transient("z", &ops(&[op(delete(&c2))])).unwrap();
+    let got = drawn_spans(&sess);
+    // "z" (the ripple delete of c2) then "self" (the overwrite, cutting c3 at 5 s).
+    assert_eq!(got[0], span(&c1, "0", "3"));
+    assert_eq!(got[1].1, "3");
+    assert_eq!(got[2], span(&c3, "5", "3"));
+    assert_eq!(got.len(), 3);
+}
+
+/// What is sent is the same with and without an overlay.
+#[test]
+fn transient_never_in_send_form() {
+    let s = server();
+    let (a1, c2) = (s.id("a1"), s.id("c2"));
+    let p1 = proposal("p1", &[op(clip(&a1, "$n", 12, 4))]);
+    let mut plain = session(&s);
+    let mut drag = session(&s);
+    plain.propose(&p1).unwrap();
+    drag.propose(&p1).unwrap();
+    drag.set_transient("self", &ops(&[op(trim(&c2, -1))]))
+        .unwrap();
+    let json = |f| serde_json::to_string(&f).unwrap();
+    assert_eq!(
+        json(drag.send_form("p1").unwrap()),
+        json(plain.send_form("p1").unwrap())
+    );
+    assert_eq!(
+        json(drag.mark_sent("p1").unwrap()),
+        json(plain.mark_sent("p1").unwrap())
+    );
+}
+
+/// After `mark_sent` the overlay is drawn over the sent prediction; after `reject` the
+/// entity it names is gone and it is not drawn.
+#[test]
+fn transient_redrawn_after_mark_sent_and_reject() {
+    let s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let n = sess
+        .propose(&proposal("p1", &[op(clip(&a1, "$n", 12, 4))]))
+        .unwrap()
+        .bindings["$n"]
+        .clone();
+    let drag = ops(&[naming(op(trim("x", -1)), "item", "p1", "$n")]);
+    sess.set_transient("self", &drag).unwrap();
+    sess.mark_sent("p1").unwrap();
+    let n = sess.pending_bindings("p1").map_or(n, |b| b["$n"].clone());
+    assert_eq!(drawn_spans(&sess).last().unwrap(), &span(&n, "12", "3"));
+    let refusal = fin_core::CoreError::new("POLICY_DENIED", "refused");
+    sess.reject("p1", refusal).unwrap();
+    assert_eq!(sess.pending(), []);
+    assert!(std::ptr::eq(sess.drawn(), sess.speculative()));
+}
+
+/// A queued tx whose own record arrives before it is marked sent (another connection sent it):
+/// the overlay names its real ids from then on.
+#[test]
+fn transient_follows_queued_txs_own_record() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$n", 12, 4))]))
+        .unwrap();
+    let drag = ops(&[naming(op(trim("x", -1)), "item", "p1", "$n")]);
+    sess.set_transient("self", &drag).unwrap();
+    commit_form(&mut s, sess.send_form("p1").unwrap()).unwrap();
+    catch_up(&mut sess, &s);
+    assert_eq!(of_type(&events(&mut sess), "resolved"), ["p1"]);
+    let real = s.id("c4");
+    assert_eq!(drawn_spans(&sess).last().unwrap(), &span(&real, "12", "3"));
+}
+
+/// The path form is rewritten to the effect's real id once its tx resolves.
+#[test]
+fn transient_path_ref_rewritten_after_resolution() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let c2 = s.id("c2");
+    let add = json!({"op": "effect.add", "item": c2, "id": "$f", "kind": "blur"});
+    sess.propose(&proposal("p1", &[add])).unwrap();
+    let path = json!({"pending": "p1", "placeholder": "$f", "param": "radius"});
+    let set = json!({"op": "param.set", "item": c2, "path": path, "value": 5.0});
+    sess.set_transient("self", &ops(&[set])).unwrap();
+    assert!(!std::ptr::eq(sess.drawn(), sess.speculative()));
+    let c = send(&mut sess, &mut s, "p1");
+    catch_up(&mut sess, &s);
+    assert_eq!(sess.pending(), []);
+    // The overlay as it would be written against the head.
+    let mut fresh = session(&s);
+    let real = format!("effects.{}.radius", c.bindings["$f"]);
+    let set = json!({"op": "param.set", "item": c2, "path": real, "value": 5.0});
+    fresh.propose(&proposal("q1", &[set])).unwrap();
+    assert_eq!(sess.drawn(), fresh.speculative());
+}
+
+/// At set time: a reference to a tx that resolved is written as its real ids (events taken or
+/// not); a placeholder a drawn or resolved tx does not bind is refused; a tx unknown now is let
+/// through, every op still checked.
+#[test]
+fn transient_references_checked_when_set() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$n", 12, 4))]))
+        .unwrap();
+    let missing = ops(&[naming(op(trim("x", -1)), "item", "p1", "$nope")]);
+    let e = sess.set_transient("self", &missing).unwrap_err();
+    assert_eq!(e.code, "NOT_FOUND", "{e:?}");
+
+    send(&mut sess, &mut s, "p1");
+    catch_up(&mut sess, &s);
+    let real = s.id("c4");
+    let drag = ops(&[naming(op(trim("x", -1)), "item", "p1", "$n")]);
+    sess.set_transient("self", &drag).unwrap();
+    assert_eq!(drawn_spans(&sess).last().unwrap(), &span(&real, "12", "3"));
+    events(&mut sess);
+    sess.clear_transient("self");
+    sess.set_transient("self", &drag).unwrap();
+    assert_eq!(drawn_spans(&sess).last().unwrap(), &span(&real, "12", "3"));
+    let e = sess.set_transient("k", &missing).unwrap_err();
+    assert_eq!(e.code, "NOT_FOUND", "{e:?}");
+
+    // Unknown now: kept, not drawn; but every other op is still checked.
+    let unknown = naming(op(trim("x", -1)), "item", "p9", "$n");
+    sess.set_transient("k", &ops(std::slice::from_ref(&unknown)))
+        .unwrap();
+    assert_eq!(drawn_spans(&sess).len(), 4);
+    let bad = json!({"op": "item.trim", "item": "x"});
+    let e = sess
+        .set_transient("k", &ops(&[unknown.clone(), bad]))
+        .unwrap_err();
+    assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
+    let misplaced = naming(op(trim("x", -1)), "edge", "p9", "$n");
+    let e = sess
+        .set_transient("k", &ops(&[unknown, misplaced]))
+        .unwrap_err();
+    assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
 }

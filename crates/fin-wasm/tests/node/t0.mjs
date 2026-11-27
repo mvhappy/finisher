@@ -238,15 +238,29 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     try {
       const hashes = () => [s.stateHash(), s.speculativeHash()];
       const before = hashes();
-      assert.equal(s.setTransient("self", JSON.stringify([marker])), undefined);
+      const frame = () => s.frameHash(golden.timeline, "15/2");
+      const shown = frame();
+      // c2 [4, 8) shortened by 1 s: c3 rides in from 7 s.
+      const trim = { op: "item.trim", item: "c2", edge: "end", delta: "-1", mode: "ripple", alone: false };
+      assert.equal(s.setTransient("self", JSON.stringify([trim])), undefined);
+      assert.notEqual(frame(), shown, "the overlay is drawn");
       assert.deepEqual(hashes(), before);
+      s.setTransient("self", JSON.stringify([marker]));
+      assert.equal(frame(), shown, "replaced, not stacked");
       assert.deepEqual(JSON.parse(s.pending()), []);
       assert.deepEqual(JSON.parse(s.takeEvents()), []);
-      const full = thrown(() => s.setTransient("self", JSON.stringify(Array(17).fill(marker))));
+      const large = thrown(() => s.setTransient("self", JSON.stringify(Array(17).fill(marker))));
+      assert.equal(large.code, "TRANSIENT_TOO_LARGE");
+      assert.deepEqual(large.details, { limit: 16, have: 17, what: "ops" });
+      for (let k = 1; k < 8; k++) s.setTransient(`k${k}`, "[]");
+      const full = thrown(() => s.setTransient("k8", "[]"));
       assert.equal(full.code, "PENDING_FULL");
-      assert.deepEqual(full.details, { limit: 16, have: 17, what: "overlayOps" });
+      assert.deepEqual(full.details, { limit: 8, have: 9, what: "overlays" });
       assert.equal(thrown(() => s.setTransient("self", "{")).code, "INVALID_FORMAT");
+      s.setTransient("self", JSON.stringify([trim]));
+      assert.notEqual(frame(), shown);
       assert.equal(s.clearTransient("self"), undefined);
+      assert.equal(frame(), shown, "gone once cleared");
       assert.equal(s.clearTransient("nobody"), undefined);
       assert.deepEqual(hashes(), before);
     } finally {

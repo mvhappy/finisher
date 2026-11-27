@@ -143,7 +143,8 @@ impl Session {
         session::state_hash(self.0.project())
     }
 
-    /// The state hash of what frames show: the committed state with the drawn pending txs.
+    /// The state hash of the queue's state: the committed state with the drawn pending txs.
+    /// Frames show that with the drag overlays (`setTransient`) over it; this hash leaves them out.
     #[wasm_bindgen(js_name = speculativeHash)]
     pub fn speculative_hash(&self) -> String {
         self.0.speculative_hash()
@@ -258,9 +259,10 @@ impl Session {
 
     /// Replaces the overlay `key` (`"self"`: the local drag; a sender's key for another's) with
     /// `opsJson`, a JSON array of ops (`{pending, placeholder}` names a pending entity), drawn
-    /// after the queue and never sent. Throws `INVALID_FORMAT`, `INVALID_REQUEST` (a bare
-    /// speculative id) or `PENDING_FULL` (8 overlays, 16 ops, 16 KiB), changing nothing; ops that
-    /// do not apply now are kept and not drawn.
+    /// after the queue (other senders' in key order, `"self"` last) and never sent. Throws
+    /// `INVALID_FORMAT`, `INVALID_REQUEST` (a bare speculative id), `NOT_FOUND` (a placeholder
+    /// its tx does not bind), `PENDING_FULL` (8 overlays) or `TRANSIENT_TOO_LARGE` (16 ops, 16
+    /// KiB), changing nothing; ops that do not apply now are kept and not drawn.
     #[wasm_bindgen(js_name = setTransient)]
     pub fn set_transient(&mut self, key: &str, ops_json: &str) -> Result<(), JsValue> {
         self.0.set_transient(key, ops_json).map_err(|e| throw(&e))
