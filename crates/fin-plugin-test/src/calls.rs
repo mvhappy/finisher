@@ -5,7 +5,8 @@
 //! (`PLUGIN_PROTOCOL`), the method's permission against the manifest's (`PLUGIN_PERMISSION_DENIED {perm, missing:
 //! grant}`), then the call: snapshot pages and the `fin view` text of the fixture, `log`
 //! recorded, `net.fetch` to a declared `https` origin through the fake API and `net.read` of
-//! the bodies it holds for the job.
+//! the bodies it holds for the job ([`net`]), and `media.pcm` of a cold analyzer job's synthetic
+//! input ([`media`]).
 //!
 //! A call outside the declared permissions, to an undeclared origin, of a method the host API
 //! does not have, or that does not decode is a violation: the profile records each one.
@@ -17,19 +18,25 @@ use base64::engine::general_purpose::STANDARD as B64;
 use fin_jobs::JobError;
 use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{
-    HttpRequest, Log, NetFetch, NetRead, ProjectSnapshot, ProjectView, decode_params,
-    reserved_method,
+    Log, NetFetch, NetRead, ProjectSnapshot, ProjectView, decode_params, reserved_method,
 };
+use fin_plugin_api::protocol::calls_analysis::MediaPcm;
 use fin_plugin_api::{FeatureId, Permission};
 use serde_json::{Value, json};
 
 use crate::fake_https::FakeApi;
-use crate::fixtures::Snapshot;
 
-/// Answered `featureMissing` until this harness's `analyzer` profile (8C Task 26).
+mod media;
+mod net;
+
+use crate::fixtures::Snapshot;
+pub use media::Media;
+
+/// Answered `featureMissing`: this harness serves `media.pcm` (the `analyzer` profile, 8C Task
+/// 26) but no analysis store and no job queue.
 #[rustfmt::skip]
 const HARNESS_PENDING: &[HostMethod] =
-    &[HostMethod::MediaPcm, HostMethod::AnalysisGet, HostMethod::AnalysisFind, HostMethod::JobSubmit];
+    &[HostMethod::AnalysisGet, HostMethod::AnalysisFind, HostMethod::JobSubmit];
 
 /// The feature ids the fake host announces: the host's one availability set (arch D39), less
 /// the methods this harness does not serve yet ([`HARNESS_PENDING`]).
@@ -105,6 +112,8 @@ pub struct Calls {
     job: (String, &'static str),
     /// Every `log` call.
     pub logs: Vec<LogLine>,
+    /// The running analyzer job's input (`media.pcm`); none for a warm job.
+    pub media: Option<Media>,
 }
 
 impl Calls {
@@ -117,6 +126,7 @@ impl Calls {
             next_handle: 0,
             job: (String::new(), ""),
             logs: Vec::new(),
+            media: None,
         }
     }
 
@@ -133,9 +143,11 @@ impl Calls {
         self.job = (command.into(), phase);
     }
 
-    /// The job ended: the bodies it held are released (`net.read` of them fails).
+    /// The job ended: the bodies it held are released (`net.read` of them fails), and its
+    /// input with them.
     pub fn end_job(&mut self) {
         self.bodies.clear();
+        self.media = None;
     }
 
     fn origins(&self) -> Vec<&str> {
@@ -199,10 +211,10 @@ impl Calls {
             HostMethod::ProjectSnapshot | HostMethod::ProjectView => Some("project:read"),
             HostMethod::NetFetch | HostMethod::NetRead => Some("net"),
             HostMethod::Log => None,
-            HostMethod::MediaPcm
-            | HostMethod::AnalysisGet
-            | HostMethod::AnalysisFind
-            | HostMethod::JobSubmit => unreachable!("answered above"),
+            HostMethod::MediaPcm => Some("media:read"),
+            HostMethod::AnalysisGet | HostMethod::AnalysisFind | HostMethod::JobSubmit => {
+                unreachable!("answered above")
+            }
         };
         if let Some(perm) = perm
             && !self.grants.iter().any(|g| g.key() == perm)
@@ -249,10 +261,13 @@ impl Calls {
                 let p: NetRead = serde_json::from_value(params).expect("decoded");
                 self.read(&p)
             }
-            HostMethod::MediaPcm
-            | HostMethod::AnalysisGet
-            | HostMethod::AnalysisFind
-            | HostMethod::JobSubmit => unreachable!("answered above"),
+            HostMethod::MediaPcm => {
+                let p: MediaPcm = serde_json::from_value(params).expect("decoded");
+                self.pcm(&p)
+            }
+            HostMethod::AnalysisGet | HostMethod::AnalysisFind | HostMethod::JobSubmit => {
+                unreachable!("answered above")
+            }
         }
     }
 
@@ -296,122 +311,6 @@ impl Calls {
             }
             Err(e) => Answer::refused(err(&e.code, e.message.clone(), e.details.clone())),
         }
-    }
-
-    fn fetch(&mut self, p: NetFetch) -> Answer {
-        if let Some(name) = p.grant.as_deref().map(clip) {
-            return Answer::refused(err(
-                "SECRET_MISSING",
-                format!(
-                    "no secret named {name} is bound to this plugin (secret injection is not served before 8G)"
-                ),
-                json!({ "name": name }),
-            ));
-        }
-        let HttpRequest {
-            method,
-            url,
-            headers,
-            body_b64,
-        } = p.request;
-        let target = match parse_https(&url) {
-            Ok(t) => t,
-            Err(e) => return Answer::refused(e),
-        };
-        if !self.origins().contains(&target.origin.as_str()) {
-            let origin = clip(&target.origin);
-            let e = err(
-                "EGRESS_DENIED",
-                format!("{origin} is not an origin this plugin was approved to reach"),
-                json!({ "origin": origin }),
-            );
-            let why = format!("fetched {origin}, an origin its net permission does not name");
-            return Answer::violation(e, "permission", why);
-        }
-        let body = match body_b64.map(|b| B64.decode(b)).transpose() {
-            Ok(b) => b.unwrap_or_default(),
-            Err(_) => {
-                return Answer::refused(err(
-                    "PLUGIN_PROTOCOL",
-                    "the request body is not base64",
-                    json!({ "method": "net.fetch", "reason": "bodyB64" }),
-                ));
-            }
-        };
-        if body.len() > PAGE_BYTES {
-            return Answer::refused(err(
-                "EGRESS_TOO_LARGE",
-                format!("the request body is over {PAGE_BYTES} bytes"),
-                json!({ "what": "request", "limit": PAGE_BYTES }),
-            ));
-        }
-        let method = serde_json::to_value(method)
-            .ok()
-            .and_then(|m| m.as_str().map(String::from))
-            .unwrap_or_default();
-        if let Some(refused) = headers
-            .iter()
-            .find_map(|h| header_problem(&h.name, &h.value))
-        {
-            return Answer::refused(refused);
-        }
-        let headers: Vec<(String, String)> =
-            headers.into_iter().map(|h| (h.name, h.value)).collect();
-        let Some(api) = &self.api else {
-            return Answer::refused(err(
-                "EGRESS_UNREACHABLE",
-                "the fake API is not running",
-                json!({ "origin": target.origin, "reason": "noApi" }),
-            ));
-        };
-        match api.fetch(&target.host, &method, &target.path, &headers, &body) {
-            Ok(r) => {
-                self.next_handle += 1;
-                let handle = format!("b{}", self.next_handle);
-                let length = r.body.len();
-                self.bodies.insert(handle.clone(), r.body);
-                let headers: Vec<Value> = r
-                    .headers
-                    .iter()
-                    .map(|(k, v)| json!({ "name": k, "value": v }))
-                    .collect();
-                Answer::ok(
-                    json!({ "status": r.status, "headers": headers, "handle": handle, "length": length }),
-                )
-            }
-            Err(reason) => Answer::refused(err(
-                "EGRESS_UNREACHABLE",
-                format!("{} does not answer: {reason}", target.origin),
-                json!({ "origin": target.origin, "reason": "connect" }),
-            )),
-        }
-    }
-
-    fn read(&self, p: &NetRead) -> Answer {
-        let invalid = |message: String, details: Value| {
-            Answer::refused(err("INVALID_REQUEST", message, details))
-        };
-        if p.length as usize > PAGE_BYTES {
-            return invalid(
-                format!("a net.read page is at most {PAGE_BYTES} bytes"),
-                json!({ "reason": "pageTooLarge", "limit": PAGE_BYTES }),
-            );
-        }
-        let Some(body) = self.bodies.get(&p.handle) else {
-            return invalid(
-                "net.read names no body this job holds".into(),
-                json!({ "reason": "unknownHandle" }),
-            );
-        };
-        let offset = p.offset as usize;
-        if offset > body.len() {
-            return invalid(
-                format!("offset {offset} is past the body's {} bytes", body.len()),
-                json!({ "reason": "offset", "length": body.len() }),
-            );
-        }
-        let end = (offset + p.length as usize).min(body.len());
-        Answer::ok(json!({ "bytesB64": B64.encode(&body[offset..end]), "eof": end == body.len() }))
     }
 }
 

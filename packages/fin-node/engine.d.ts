@@ -303,6 +303,19 @@ export declare class Engine {
   /** @internal Test builds only: lets the stopped tick go on. */
   releaseTickForTest(): void;
   /**
+   * @internal Test builds only: the next write's folder phase (U2 stage 3 Task 10) stops at
+   * `step`, outside the store mutex, until `releaseWritePhaseForTest`.
+   */
+  holdNextWritePhaseForTest(step: "acquire" | "pass" | "fence"): void;
+  /** @internal Test builds only: whether the held write phase has reached its step. */
+  writePhaseHeldForTest(): boolean;
+  /** @internal Test builds only: lets the held write phase go on. */
+  releaseWritePhaseForTest(): void;
+  /** @internal Test builds only: maintenance ticks run so far. */
+  ticksForTest(): number;
+  /** @internal Test builds only: lets go of branch `branch`'s lease now. */
+  releaseLeaseForTest(branch: string): void;
+  /**
    * @internal Test builds only: a status refresh computes the summary of the pins now and
    * pauses before publishing it while `txJson` is committed (rescanning the pins); the newer
    * summary must be the last one published.

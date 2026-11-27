@@ -1,5 +1,6 @@
 //! The process: a `fin_jobs::worker` family named `plugin` serving `plugin.command` v1 (and
-//! `plugin.hook` v1 for a plugin with [`Plugin::HOOKS`], 7F Decision 20), run in the runtime's
+//! `plugin.hook` v1 for a plugin with [`Plugin::HOOKS`], 7F Decision 20; `plugin.analyze` v1
+//! for one with [`Plugin::ANALYZERS`], 8C Task 26), run in the runtime's
 //! plugin mode (plan 8B Decision 21). `fin_jobs` owns the wire: `hello`, the
 //! reader and its cancel routing, `alive`, `call`/`reply`, `result`/`error`, `ready` when warm,
 //! exit 0 after a cold job, exit 70 when the host is gone, a caught panic answered
@@ -14,12 +15,13 @@ use fin_jobs::worker::{Channel, Family, JobCtx};
 use fin_jobs::{JobError, KindVersion, StartJob, WorkerMsg};
 use fin_plugin_api::features::TX_FLOOR;
 use fin_plugin_api::protocol::{
-    COMMAND_KIND, COMMAND_KIND_VERSION, CommandOut, CommandRun, HOOK_KIND, HOOK_KIND_VERSION,
-    HookRun, PluginContext,
+    ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzeRun, COMMAND_KIND, COMMAND_KIND_VERSION, CommandOut,
+    CommandRun, HOOK_KIND, HOOK_KIND_VERSION, HookRun, PluginContext,
 };
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::analyzer::AnalyzerCall;
 use crate::command::{CommandCall, Plugin, cancelled, error_to_job, protocol};
 use crate::hook::HookCall;
 use crate::host::Host;
@@ -31,11 +33,24 @@ pub const FAMILY: &str = "plugin";
 /// The argument that makes a process warm (Decision 21): the last one.
 pub const WARM_ARG: &str = "--warm";
 
-static KINDS: &[KindVersion] = &[KindVersion::new(COMMAND_KIND, COMMAND_KIND_VERSION)];
-static KINDS_WITH_HOOKS: &[KindVersion] = &[
-    KindVersion::new(COMMAND_KIND, COMMAND_KIND_VERSION),
-    KindVersion::new(HOOK_KIND, HOOK_KIND_VERSION),
-];
+const COMMAND: KindVersion = KindVersion::new(COMMAND_KIND, COMMAND_KIND_VERSION);
+const HOOK: KindVersion = KindVersion::new(HOOK_KIND, HOOK_KIND_VERSION);
+const ANALYZE: KindVersion = KindVersion::new(ANALYZE_KIND, ANALYZE_KIND_VERSION);
+
+/// The kinds `hello` announces: `plugin.command` v1, then `plugin.hook` v1 with
+/// [`Plugin::HOOKS`] and `plugin.analyze` v1 with [`Plugin::ANALYZERS`].
+pub fn kinds_of(hooks: bool, analyzers: bool) -> &'static [KindVersion] {
+    static C: [KindVersion; 1] = [COMMAND];
+    static CH: [KindVersion; 2] = [COMMAND, HOOK];
+    static CA: [KindVersion; 2] = [COMMAND, ANALYZE];
+    static CHA: [KindVersion; 3] = [COMMAND, HOOK, ANALYZE];
+    match (hooks, analyzers) {
+        (false, false) => &C,
+        (true, false) => &CH,
+        (false, true) => &CA,
+        (true, true) => &CHA,
+    }
+}
 
 /// Whether the process was started warm: its last argument is [`WARM_ARG`].
 pub fn warm_from_args(args: impl IntoIterator<Item = String>) -> bool {
@@ -87,7 +102,7 @@ impl<P: Plugin + Send> Family for PluginFamily<P> {
     }
 
     fn kinds(&self) -> &'static [KindVersion] {
-        if P::HOOKS { KINDS_WITH_HOOKS } else { KINDS }
+        kinds_of(P::HOOKS, P::ANALYZERS)
     }
 
     fn warm(&self) -> bool {
@@ -108,7 +123,7 @@ impl<P: Plugin> PluginFamily<P> {
         let (call, context) = decode::<P>(job).map_err(error_to_job)?;
         let rev = match &call {
             Call::Command(c) => Some(c.rev),
-            Call::Hook(_) => None,
+            Call::Hook(_) | Call::Analyze(_) => None,
         };
         let host = Host::new(
             ctx.reporter(),
@@ -127,6 +142,7 @@ impl<P: Plugin> PluginFamily<P> {
                 encode(self.plugin.command(&host, c).map(|o| stamp(o, floor)))
             }
             Call::Hook(h) => encode(self.plugin.hook(&host, h)),
+            Call::Analyze(a) => encode(self.plugin.analyzer(&host, *a)),
         }
     }
 }
@@ -243,29 +259,41 @@ fn too_large(bytes: usize) -> JobError {
 enum Call {
     Command(CommandCall),
     Hook(HookCall),
+    Analyze(Box<AnalyzerCall>),
 }
 
 /// The job's call and context; `PLUGIN_PROTOCOL {reason: kind | params | context}`. A
-/// `plugin.hook` job is a `kind` error for a plugin without hooks.
+/// `plugin.hook` job is a `kind` error for a plugin without hooks, a `plugin.analyze` job for
+/// one without analyzers.
 fn decode<P: Plugin>(job: &StartJob) -> Result<(Call, PluginContext), crate::PluginError> {
     let v = job.kind_version;
+    let bad_params = |what: &str, e: serde_json::Error| {
+        protocol("params", format!("the {what} does not decode: {e}"))
+    };
     let call = if job.kind == COMMAND_KIND && v == COMMAND_KIND_VERSION {
-        let run: CommandRun = serde_json::from_value(job.params.clone())
-            .map_err(|e| protocol("params", format!("the command run does not decode: {e}")))?;
+        let run: CommandRun =
+            serde_json::from_value(job.params.clone()).map_err(|e| bad_params("command run", e))?;
         Call::Command(run.into())
     } else if P::HOOKS && job.kind == HOOK_KIND && v == HOOK_KIND_VERSION {
-        let run: HookRun = serde_json::from_value(job.params.clone())
-            .map_err(|e| protocol("params", format!("the hook run does not decode: {e}")))?;
+        let run: HookRun =
+            serde_json::from_value(job.params.clone()).map_err(|e| bad_params("hook run", e))?;
         Call::Hook(run.into())
+    } else if P::ANALYZERS && job.kind == ANALYZE_KIND && v == ANALYZE_KIND_VERSION {
+        let run: AnalyzeRun =
+            serde_json::from_value(job.params.clone()).map_err(|e| bad_params("analyze run", e))?;
+        Call::Analyze(Box::new(run.into()))
     } else {
-        let serves = if P::HOOKS {
-            format!("{COMMAND_KIND} v{COMMAND_KIND_VERSION} and {HOOK_KIND} v{HOOK_KIND_VERSION}")
-        } else {
-            format!("{COMMAND_KIND} v{COMMAND_KIND_VERSION}")
-        };
+        let serves: Vec<String> = kinds_of(P::HOOKS, P::ANALYZERS)
+            .iter()
+            .map(|k| format!("{} v{}", k.kind, k.version))
+            .collect();
         return Err(protocol(
             "kind",
-            format!("a plugin serves {serves}, not {} v{v}", job.kind),
+            format!(
+                "a plugin serves {}, not {} v{v}",
+                serves.join(" and "),
+                job.kind
+            ),
         )
         .with("kind", job.kind.clone()));
     };

@@ -28,6 +28,25 @@ use super::{ctx, pass, read};
 use crate::folder::FolderKey;
 use crate::{Head, Store, StoreError};
 
+/// An inline pass planned ([`Store::inline_plan`]), to read and finish.
+pub(crate) struct InlinePlan {
+    plan: super::ImportPlan,
+    chains: InlineChains,
+}
+
+/// The chains an inline pass resolves ([`Store::inline_finish`]).
+pub(crate) struct InlineChains {
+    all: BTreeSet<String>,
+    chains: Vec<(String, Vec<Link>)>,
+}
+
+impl InlinePlan {
+    /// Its folder I/O (the chain's listings and decodes), without the store.
+    pub(crate) fn read(self) -> (read::ImportRead, InlineChains) {
+        (self.plan.read(), self.chains)
+    }
+}
+
 /// How many parent links an ancestor chain follows at most (a corrupt index must not loop).
 const MAX_CHAIN: usize = 256;
 
@@ -85,6 +104,13 @@ impl Store {
         &mut self,
         branches: &[String],
     ) -> Result<BTreeSet<String>, StoreError> {
+        let (read, chains) = self.inline_plan(branches)?.read();
+        self.inline_finish(chains, read)
+    }
+
+    /// The inline pass's plan, under the store; its read ([`InlinePlan::read`]) needs no store
+    /// (a write's folder phase runs it without, `crate::write::phase`).
+    pub(crate) fn inline_plan(&mut self, branches: &[String]) -> Result<InlinePlan, StoreError> {
         let chains: Vec<(String, Vec<Link>)> = branches
             .iter()
             .map(|b| (b.clone(), self.chain_of(b)))
@@ -97,8 +123,21 @@ impl Store {
         plan.only = Some(crate::tick::in_id_order(&all));
         plan.fences.retain(|f| all.contains(f.branch()));
         self.import.inline_passes += 1;
-        let read = plan.read();
-        self.inline_resolve(read, &all, &chains)
+        Ok(InlinePlan {
+            plan,
+            chains: InlineChains { all, chains },
+        })
+    }
+
+    /// The inline pass's resolution of what its read found, under the store: the branches
+    /// whose chain it found clean (none when something changed what it read against since its
+    /// plan, `Phase::io_gen`).
+    pub(crate) fn inline_finish(
+        &mut self,
+        c: InlineChains,
+        read: read::ImportRead,
+    ) -> Result<BTreeSet<String>, StoreError> {
+        self.inline_resolve(read, &c.all, &c.chains)
     }
 
     /// The inline pass's resolution, rolled back (module docs).

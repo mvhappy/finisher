@@ -150,6 +150,9 @@ pub use wire::{
     RecoverGroup, RecoverReport, ReviewHead, ReviewPlan, SetAside, SkippedFile, TxSetAside,
 };
 pub use write::WriteOutcome;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use write::phase::PhaseStep;
+pub use write::phase::WritePhase;
 
 /// Wall-clock unix ms, for the device warnings' 24 h window.
 pub(crate) fn devices_now() -> i64 {
@@ -324,6 +327,8 @@ pub struct Store {
     /// Test hooks ([`Store::before_next_commit_for_test`] and its siblings).
     #[cfg(any(test, feature = "test-hooks"))]
     hooks: write::WriteHooks,
+    /// Writes' folder phases (`write::phase`): the branches being acquired, the phase handed on.
+    writes: write::phase::Phases,
 }
 
 impl Store {

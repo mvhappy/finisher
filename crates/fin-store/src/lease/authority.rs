@@ -308,6 +308,11 @@ pub trait HeldLease: Send + Sync + Debug {
 pub trait LeaseFence: Send + Sync {
     fn check(&self) -> Result<u64, LeaseLost>;
     fn quick_check(&self) -> Result<u64, LeaseLost>;
+    /// [`LeaseFence::check`], trusting a full check up to `max_age` old ([`HeldLease::check_recent`];
+    /// a write's folder phase, `crate::write::phase`). By default a full check.
+    fn check_recent(&self, _max_age: Duration) -> Result<u64, LeaseLost> {
+        self.check()
+    }
     /// Whether `lease` is the lease this fence was taken from.
     fn is(&self, lease: &dyn HeldLease) -> bool;
 }

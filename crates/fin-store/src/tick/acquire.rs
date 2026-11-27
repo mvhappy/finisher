@@ -22,6 +22,31 @@ use crate::lease::authority::{HeldLease, Holder, LeaseContender, LeaseScope, Rec
 use crate::lease::{LeaseLost, LeaseState, LostKind};
 use crate::{Store, StoreError};
 
+/// One attempt at a branch's lease between [`Store::acquire_begin`] and [`Store::acquire_end`]:
+/// its folder I/O ([`Attempt::run`]) needs no store.
+pub(crate) struct Attempt {
+    contender: Box<dyn LeaseContender>,
+    /// The branch's own contender (put back after a refusal), not a relay's one-off.
+    kept: bool,
+    floor: Box<dyn FnMut() -> Result<u64, LeaseLost> + Send>,
+}
+
+impl Attempt {
+    /// The attempt's folder I/O: the claim, the record (`LeaseContender::try_acquire`).
+    pub(crate) fn run(&mut self) -> Result<Box<dyn HeldLease>, LeaseState> {
+        self.contender.try_acquire(&mut *self.floor)
+    }
+}
+
+/// What [`Store::acquire_begin`] found: held already, acquired in memory (a test lease), or an
+/// attempt to run.
+pub(crate) enum Begin {
+    Held,
+    #[cfg(any(test, feature = "test-hooks"))]
+    Taken,
+    Try(Attempt),
+}
+
 /// Per branch, in id order: acquired now (`true`), held already (`false`), or the refusal.
 pub(crate) type Attempts = Vec<(String, Result<bool, LeaseState>)>;
 
@@ -47,6 +72,20 @@ impl Store {
         self.lifting(branches, all, None)
     }
 
+    /// [`Store::acquire_lifting`] for a write's round after its folder phase
+    /// (`crate::write::phase`): `refused`, the set already met a refusal there (no pass then
+    /// for a set); `phased`, the phase ran the targets' inline pass, so only a branch acquired
+    /// now (one the phase could not take) is lifted here, under the store.
+    pub(crate) fn acquire_lifting_after(
+        &mut self,
+        branches: &[String],
+        all: bool,
+        refused: bool,
+        phased: bool,
+    ) -> Result<Attempts, StoreError> {
+        self.lifting_as(branches, all, None, (refused, phased))
+    }
+
     /// [`Store::acquire_lifting`], each attempt holding its lease as a relay for `relay` when
     /// set (`super::relay`).
     pub(super) fn lifting(
@@ -55,6 +94,16 @@ impl Store {
         all: bool,
         relay: Option<&str>,
     ) -> Result<Attempts, StoreError> {
+        self.lifting_as(branches, all, relay, (false, false))
+    }
+
+    fn lifting_as(
+        &mut self,
+        branches: &[String],
+        all: bool,
+        relay: Option<&str>,
+        (refused_before, phased): (bool, bool),
+    ) -> Result<Attempts, StoreError> {
         let out: Attempts = in_id_order(branches)
             .into_iter()
             .map(|b| {
@@ -62,8 +111,18 @@ impl Store {
                 (b, r)
             })
             .collect();
-        let refused = out.iter().any(|(_, r)| r.is_err());
-        if !(all && refused) {
+        let refused = refused_before || out.iter().any(|(_, r)| r.is_err());
+        if all && refused {
+            return Ok(out);
+        }
+        if phased {
+            let now: Vec<String> = out
+                .iter()
+                .filter(|(_, r)| *r == Ok(true))
+                .map(|(b, _)| b.clone())
+                .collect();
+            self.lift(&now)?;
+        } else {
             self.lift(branches)?;
         }
         Ok(out)
@@ -110,7 +169,7 @@ impl Store {
     pub(super) fn segment_floor(
         &self,
         branch: &str,
-    ) -> impl FnMut() -> Result<u64, LeaseLost> + use<> {
+    ) -> impl FnMut() -> Result<u64, LeaseLost> + Send + use<> {
         let folder = self.folder.clone();
         let branch = branch.to_string();
         move || folder.highest_branch_segment_epoch(&branch)
@@ -171,9 +230,37 @@ impl Store {
     }
 
     /// [`Store::acquire`], holding the lease as a relay for `relay` when set (`super::relay`).
+    /// A branch a write's folder phase is acquiring (`crate::write::phase`) is not attempted
+    /// under the store: it answers the branch's last state, and the phase's acquisition stands.
     fn acquire_as(&mut self, branch: &str, relay: Option<&str>) -> Result<bool, LeaseState> {
+        if self.writes.flying(branch) {
+            return Err(LeaseState::lost(
+                LostKind::Unavailable,
+                "a write is acquiring this branch's lease",
+            ));
+        }
+        match self.acquire_begin(branch, relay)? {
+            Begin::Held => Ok(false),
+            #[cfg(any(test, feature = "test-hooks"))]
+            Begin::Taken => Ok(true),
+            Begin::Try(mut t) => {
+                let tried = t.run();
+                self.acquire_end(branch, t, tried)
+            }
+        }
+    }
+
+    /// The in-memory start of one attempt at `branch`'s lease (U2 stage 3 Task 10: the folder
+    /// I/O, [`Attempt::run`], may then run without the store): held already, refused at once
+    /// (the folder unreachable, a newer project file, a twin), else the attempt, holding the
+    /// branch's contender until [`Store::acquire_end`] puts it back.
+    pub(crate) fn acquire_begin(
+        &mut self,
+        branch: &str,
+        relay: Option<&str>,
+    ) -> Result<Begin, LeaseState> {
         if self.holds(branch) {
-            return Ok(false);
+            return Ok(Begin::Held);
         }
         if self.follow_if_newer() {
             return Err(self.ctl.seen(branch));
@@ -189,7 +276,7 @@ impl Store {
                 self.export.leases.insert(branch, Box::new(lease));
                 self.phase.io_gen += 1;
                 return if held {
-                    Ok(true)
+                    Ok(Begin::Taken)
                 } else {
                     Err(self.lease_state_of(branch))
                 };
@@ -212,27 +299,50 @@ impl Store {
             return Err(state);
         }
         self.release_lost(branch);
-        let mut floor = self.segment_floor(branch);
+        let floor = Box::new(self.segment_floor(branch));
         self.ctl.looks.1 += 1;
-        let tried = match relay {
-            None => self.contender(branch).try_acquire(&mut floor),
+        let (contender, kept) = match relay {
+            None => {
+                self.contender(branch);
+                let c = self.ctl.contenders.remove(branch);
+                (c.expect("the branch's contender was just made"), true)
+            }
             // A contender of its own for this attempt only, never kept: the branch's ordinary
             // one (and its evidence) is untouched, so no later attempt relays.
             Some(device) => {
                 let who = self.holder_of(branch).relaying(device);
                 let scope = LeaseScope::Branch(branch.to_string());
-                self.ctl
-                    .authority
-                    .contender(&scope, &who)
-                    .try_acquire(&mut floor)
+                (self.ctl.authority.contender(&scope, &who), false)
             }
         };
+        Ok(Begin::Try(Attempt {
+            contender,
+            kept,
+            floor,
+        }))
+    }
+
+    /// The in-memory end of attempt `t` ([`Store::acquire_begin`]) with what its folder I/O
+    /// found (`tried`): the lease put in force (acquired now), or the refusal noted and the
+    /// contender, with its evidence, kept for the next attempt.
+    pub(crate) fn acquire_end(
+        &mut self,
+        branch: &str,
+        t: Attempt,
+        tried: Result<Box<dyn HeldLease>, LeaseState>,
+    ) -> Result<bool, LeaseState> {
         match tried {
             Ok(lease) => {
                 self.acquired(branch, lease);
                 Ok(true)
             }
             Err(state) => {
+                if t.kept {
+                    self.ctl
+                        .contenders
+                        .entry(branch.to_string())
+                        .or_insert(t.contender);
+                }
                 self.ctl.set_seen(branch, state.clone());
                 Err(state)
             }
