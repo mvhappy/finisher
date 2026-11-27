@@ -15,7 +15,6 @@
 //! - **Set at the acquisition**, from the appender then in force: a transfer that makes the
 //!   appender local changes the lease held in nothing, and the next acquisition writes none.
 
-use crate::lease::authority::{Holder, LeaseScope};
 use crate::{Store, StoreError};
 
 impl Store {
@@ -30,28 +29,7 @@ impl Store {
     pub(crate) fn acquire_relay(&mut self, branch: &str) -> Result<bool, StoreError> {
         let id = self.branch_or_raw(branch);
         let relay = self.authority().relay_for(&self.conn, &id)?;
-        let Some(device) = relay.filter(|_| !self.holds(&id)) else {
-            self.acquire_lifting(std::slice::from_ref(&id), false)?;
-            return Ok(self.holds(&id));
-        };
-        // This attempt's contender relays; the branch's ordinary one (and its evidence) comes
-        // back after it, so no later attempt relays.
-        let ordinary = self.ctl.contenders.remove(&id);
-        let who = Holder::new(self.server_id.clone())
-            .in_project(&self.project_id)
-            .with_activity(&self.ctl.activity(&id))
-            .relaying(&device);
-        let relaying = self
-            .ctl
-            .authority
-            .contender(&LeaseScope::Branch(id.clone()), &who);
-        self.ctl.contenders.insert(id.clone(), relaying);
-        let r = self.acquire_lifting(std::slice::from_ref(&id), false);
-        self.ctl.contenders.remove(&id);
-        if let Some(c) = ordinary.filter(|_| !self.holds(&id)) {
-            self.ctl.contenders.insert(id.clone(), c);
-        }
-        r?;
+        self.lifting(std::slice::from_ref(&id), false, relay.as_deref())?;
         Ok(self.holds(&id))
     }
 

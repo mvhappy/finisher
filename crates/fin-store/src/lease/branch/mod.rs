@@ -232,7 +232,7 @@ impl BranchContender {
     /// The same, writing `relay_for` as the record's `relayFor` in every lease it takes (spec 4
     /// §4.9.4; `None`: no relay): a device hash (the authority checks it,
     /// [`super::authority::Holder::relaying`]).
-    pub fn relaying(mut self, relay_for: Option<&str>) -> BranchContender {
+    pub(crate) fn relaying(mut self, relay_for: Option<&str>) -> BranchContender {
         self.relay_for = relay_for.map(str::to_string);
         self
     }

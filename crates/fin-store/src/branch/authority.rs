@@ -95,9 +95,12 @@ impl Authority<'_> {
     }
 
     /// The device a lease of `branch` is held for as a relay (spec 4 §4.9.4 `relayFor`): its
-    /// effective appender, when that is a device this folder may not append for. `main`
-    /// untransferred in a folder made by a pull has the home folder for appender, no device: a
-    /// push never carries it, so it is never relayed. Read from the row kept beside the index.
+    /// effective appender, when that is a device this folder's claims, read whole, do not
+    /// list. A claim set that does not decode names no relay: the folder fails closed
+    /// (`REMOTE_OWNER`) without knowing whose branch is another folder's (this device's own
+    /// included). `main` untransferred in a folder made by a pull has the home folder for
+    /// appender, no device: a push never carries it, so it is never relayed. Read from the row
+    /// kept beside the index.
     #[cfg_attr(
         not(any(test, feature = "test-hooks")),
         expect(dead_code, reason = "sub-project 12's push acquires relay leases")
@@ -107,6 +110,9 @@ impl Authority<'_> {
         conn: &Connection,
         branch: &str,
     ) -> Result<Option<String>, StoreError> {
+        if !matches!(self.claims, Claims::Read(_)) {
+            return Ok(None);
+        }
         Ok(match self.foreign(conn, branch)? {
             Some(Appender::Device(d)) => Some(d),
             Some(Appender::Home | Appender::Unknown) | None => None,

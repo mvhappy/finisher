@@ -42,10 +42,21 @@ impl Store {
         branches: &[String],
         all: bool,
     ) -> Result<Attempts, StoreError> {
+        self.lifting(branches, all, None)
+    }
+
+    /// [`Store::acquire_lifting`], each attempt holding its lease as a relay for `relay` when
+    /// set (`super::relay`).
+    pub(super) fn lifting(
+        &mut self,
+        branches: &[String],
+        all: bool,
+        relay: Option<&str>,
+    ) -> Result<Attempts, StoreError> {
         let out: Attempts = in_id_order(branches)
             .into_iter()
             .map(|b| {
-                let r = self.acquire(&b);
+                let r = self.acquire_as(&b, relay);
                 (b, r)
             })
             .collect();
@@ -70,20 +81,25 @@ impl Store {
     }
 
     pub(super) fn contender(&mut self, branch: &str) -> &mut dyn LeaseContender {
-        let activity = self.ctl.activity(branch);
+        let who = self.holder_of(branch);
         let super::leases::LeaseCtl {
             contenders,
             authority,
             ..
         } = &mut self.ctl;
-        let who = Holder::new(self.server_id.clone())
-            .in_project(&self.project_id)
-            .with_activity(&activity);
         let scope = LeaseScope::Branch(branch.to_string());
         contenders
             .entry(branch.to_string())
             .or_insert_with(|| authority.contender(&scope, &who))
             .as_mut()
+    }
+
+    /// This server contending for `branch`, with the branch's activity.
+    fn holder_of(&mut self, branch: &str) -> Holder {
+        let activity = self.ctl.activity(branch);
+        Holder::new(self.server_id.clone())
+            .in_project(&self.project_id)
+            .with_activity(&activity)
     }
 
     /// The highest epoch in a segment name under `.finisher/segments/<branch>/` (0 if none; a
@@ -150,6 +166,11 @@ impl Store {
     /// Never creates `.finisher/`: a project folder that vanished must not come back empty.
     /// Its caller lifts the block it arms (module docs).
     pub(super) fn acquire(&mut self, branch: &str) -> Result<bool, LeaseState> {
+        self.acquire_as(branch, None)
+    }
+
+    /// [`Store::acquire`], holding the lease as a relay for `relay` when set (`super::relay`).
+    fn acquire_as(&mut self, branch: &str, relay: Option<&str>) -> Result<bool, LeaseState> {
         if self.holds(branch) {
             return Ok(false);
         }
@@ -192,7 +213,20 @@ impl Store {
         self.release_lost(branch);
         let mut floor = self.segment_floor(branch);
         self.ctl.looks.1 += 1;
-        match self.contender(branch).try_acquire(&mut floor) {
+        let tried = match relay {
+            None => self.contender(branch).try_acquire(&mut floor),
+            // A contender of its own for this attempt only, never kept: the branch's ordinary
+            // one (and its evidence) is untouched, so no later attempt relays.
+            Some(device) => {
+                let who = self.holder_of(branch).relaying(device);
+                let scope = LeaseScope::Branch(branch.to_string());
+                self.ctl
+                    .authority
+                    .contender(&scope, &who)
+                    .try_acquire(&mut floor)
+            }
+        };
+        match tried {
             Ok(lease) => {
                 self.acquired(branch, lease);
                 Ok(true)

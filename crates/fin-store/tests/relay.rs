@@ -218,6 +218,42 @@ fn a_relay_lease_names_the_appender_not_claimed_here() {
     assert!(b.acquire_relay_for_test(&kid));
     assert_eq!(record_of(&q(&e), &kid).relay_for, None);
     assert_eq!(b.lease_relay_for(&kid), None);
+    // Nor does one whose appender is another device claimed in Q's `devices/` (C's child).
+    let mut c = open_q(&e, "c");
+    caught_up(&e, &mut c, &one);
+    let ckid = branch(&mut c, "ck", "ckid", &one);
+    let hc = c.device_hash_for_test();
+    e.flush(&mut c);
+    c.close().unwrap();
+    b.import().unwrap();
+    assert_eq!(b.read_only_for(&ckid), None, "C is claimed in Q");
+    assert!(b.acquire_relay_for_test(&ckid));
+    assert_eq!(record_of(&q(&e), &ckid).relay_for, None);
+    assert_ne!(hc, hb);
+}
+
+#[test]
+fn no_relay_while_the_claim_set_fails_to_decode() {
+    let e = env();
+    let (_a, one, _) = two_folders(&e);
+    let mut b = open_q(&e, "b");
+    let kid = branch(&mut b, "bk", "kid", &one);
+    b.release_for_test(&kid);
+    // A claim set that does not decode: every device's branch is foreign (fail closed), B's own
+    // and A's alike, but no appender is known to be another folder's: no relay.
+    let set = fin_store::names::ClaimSetName::new().to_string();
+    fs::write(q(&e).join(".finisher/devices").join(set), b"{not json").unwrap();
+    b.import().unwrap();
+    for br in [&kid, &one] {
+        assert_eq!(
+            b.read_only_for(br),
+            Some(ReadOnlyReason::RemoteOwner),
+            "{br}"
+        );
+        assert!(b.acquire_relay_for_test(br), "{br}");
+        assert_eq!(record_of(&q(&e), br).relay_for, None, "{br}");
+        assert_eq!(b.lease_relay_for(br), None, "{br}");
+    }
 }
 
 #[test]
@@ -362,6 +398,8 @@ fn a_lease_takeover_never_writes_a_transfer() {
         waited += 2;
     }
     assert!(held(&c, &one).is_some());
+    // The taker's record is its own ordinary lease: no relay, no transfer.
+    assert_eq!(record_of(&q(&e), &one).relay_for, None);
     e.flush(&mut c);
     // No record on `one`'s log, in the database or the folder: the appender is still A's.
     assert_eq!(rows_of(&c, &one), rows);
