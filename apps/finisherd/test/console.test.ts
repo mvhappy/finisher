@@ -395,11 +395,17 @@ describe("read-only, service and confirmed commands", () => {
     // A y is not the id: nothing is taken over. Without the flag it is a usage error, before anything is asked.
     expect((await run(["project", "takeover", projectId, "--confirm"], person("y", "", ""))).err).toContain("CONFIRMATION_REQUIRED");
     expect((await run(["project", "takeover", projectId])).code).toBe(2);
-    // `--branch` names the lease taken over (U2 stage 3 Task 12; default `main`).
-    const onMain = await run(["project", "takeover", projectId, "--branch", "main", "--confirm"], person());
-    expect(onMain.code, onMain.err).toBe(0);
-    expect(JSON.parse(onMain.out).leases.main.state).toBe("held");
-    expect((await run(["project", "takeover", projectId, "--branch", "nope", "--confirm"], person())).err).toContain("BRANCH_NOT_FOUND");
+    // `--branch` names the lease taken over (U2 stage 3 Task 12; default `main`), resolved to its
+    // id before anything is asked, and named with it in the confirmation.
+    const onMain = person();
+    const taken = await run(["project", "takeover", projectId, "--branch", "MAIN", "--confirm"], onMain);
+    expect(taken.code, taken.err).toBe(0);
+    expect(JSON.parse(taken.out).leases.main.state).toBe("held");
+    expect(onMain.shown.some((l: string) => l.includes("branch main (main)"))).toBe(true);
+    const unknown = person();
+    expect((await run(["project", "takeover", projectId, "--branch", "nope", "--confirm"], unknown)).err).toContain("BRANCH_NOT_FOUND");
+    expect(unknown.asked).toEqual([]);
+    expect((await run(["project", "takeover", projectId, "--branch=", "--confirm"], person())).code).toBe(2);
   });
 
   test("agent and mcp credentials through the console (Task 9)", { timeout: 30_000 }, async () => {

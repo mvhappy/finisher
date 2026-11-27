@@ -5,7 +5,7 @@
 // id's first 8 characters typed back, a relocation the folder's name; trust as `projectTrust` says.
 import { basename, isAbsolute, resolve } from "node:path";
 import type { ProjectListEntry } from "@finisher/contracts";
-import { valueOf } from "../client.ts";
+import { consoleError, valueOf } from "../client.ts";
 import { safe } from "../safe.ts";
 import { confirmed, requireTty, typeName } from "../confirm.ts";
 import { has, one, onlyFlags, usage } from "../format.ts";
@@ -44,17 +44,21 @@ async function list(ctx: CommandContext, extra: boolean): Promise<number> {
 
 async function takeover(ctx: CommandContext, target: string): Promise<number> {
   onlyFlags(ctx.args, "project takeover", ["confirm", "branch"]);
-  // The lease taken over (U2 stage 3 Task 12): an id, an active name or `<name>#<id>`; default `main`.
-  const branch = one(ctx.args, "branch") ?? "main";
+  // The lease taken over (U2 stage 3 Task 12): an id, a name or `<name>#<id>`; default `main`.
+  const ref = one(ctx.args, "branch") ?? "main";
+  if (ref === "") usage("--branch needs a branch: an id, a name or <name>#<id>");
   if (!has(ctx.args, "confirm")) usage("project takeover here confirms the takeover: add --confirm", "Without --confirm, the fin command takes over a project whose holder has stopped.");
   requireTty(ctx.prompt, "project takeover");
   const status = await withConnection(ctx, async (c) => {
     // A folder is opened (or attached to) first, for its project id.
     const projectId = isPath(target) ? valueOf<{ projectId: string }>(await c.call("project.open", { dir: resolve(target) })).projectId : target;
+    // Resolved before anything is asked: an unknown or ambiguous name is refused first.
+    const listed = valueOf<{ branches: ReadonlyArray<ListedBranch> }>(await c.call("branch.list", { projectId, all: true })).branches;
+    const { id: branch, name } = branchOf(listed, ref);
     return confirmed(
       c,
       ctx.prompt,
-      `This makes this server the writer of branch ${safe(branch)} of project ${projectId}, even if another one still holds it. Make sure nothing else is editing it.`,
+      `This makes this server the writer of branch ${safe(name)} (${safe(branch)}) of project ${projectId}, even if another one still holds it. Make sure nothing else is editing it.`,
       typeName("project id's first 8 characters", projectId.slice(0, 8)),
       "project.takeover",
       { projectId, confirm: true, branch },
@@ -62,6 +66,29 @@ async function takeover(ctx: CommandContext, target: string): Promise<number> {
   });
   ctx.output.out(JSON.stringify(status));
   return 0;
+}
+
+type ListedBranch = { readonly id: string; readonly name: string; readonly display?: string; readonly state: string };
+
+/**
+ * The branch `ref` names in `listed` (`branch.list` with `all`), as the store resolves one: its
+ * id, `<name>#<id>`, or the name a branch not archived holds (case-insensitively); a name several
+ * active branches hold is `BRANCH_AMBIGUOUS` (spec 4 §4.9.1), none `BRANCH_NOT_FOUND`.
+ */
+function branchOf(listed: ReadonlyArray<ListedBranch>, ref: string): { id: string; name: string } {
+  const hash = ref.lastIndexOf("#");
+  const named = hash < 0 ? undefined : listed.find((b) => b.id === ref.slice(hash + 1) && b.name.toLowerCase() === ref.slice(0, hash).toLowerCase());
+  const byId = listed.find((b) => b.id === ref) ?? named;
+  if (byId !== undefined) return { id: byId.id, name: byId.name };
+  const holders = listed.filter((b) => b.state !== "archived" && b.name.toLowerCase() === ref.toLowerCase());
+  const active = holders.filter((b) => b.state === "active");
+  if (active.length > 1) {
+    const candidates = active.map((b) => b.display ?? `${b.name}#${b.id}`);
+    throw consoleError("BRANCH_AMBIGUOUS", `several branches are named ${JSON.stringify(ref)}`, { branch: ref, candidates }, `name one as <name>#<id>: ${candidates.join(", ")}`);
+  }
+  const found = active[0] ?? holders[0];
+  if (found === undefined) throw consoleError("BRANCH_NOT_FOUND", `no branch ${JSON.stringify(ref)}`, { branch: ref }, "fin branch ls --all lists the branches (an archived one by id or <name>#<id>)");
+  return { id: found.id, name: found.name };
 }
 
 async function open(ctx: CommandContext, target: string): Promise<number> {

@@ -96,8 +96,9 @@ export const RULES: RulesFor<typeof RPCS> = {
   "project.status": { scopes: ["project.read"], resolve: PROJECT },
   // Ends every client's streams of the project (they reconnect, which reopens it).
   "project.close": { scopes: ["project.admin"], resolve: PROJECT },
-  // U2 stage 3 Task 12: the lease of `branch` (default `main`); the scopes are unchanged.
-  "project.takeover": { branchDefault: "main", scopes: ["project.admin"], resolve: BRANCH, targets: ["branch"], escalate: (p) => (p.confirm ? ["project.confirm"] : []) },
+  // U2 stage 3 Task 12: the lease of `branch` (default `main`); the scopes are unchanged. Branch
+  // limits apply; protection and the policy gate do not (`limitsOnly`: a lease writes no records).
+  "project.takeover": { branchDefault: "main", scopes: ["project.admin"], resolve: BRANCH, targets: ["branch"], limitsOnly: true, escalate: (p) => (p.confirm ? ["project.confirm"] : []) },
   "project.verify": { scopes: ["project.read"], resolve: PROJECT },
   "project.rebuild": { scopes: ["project.admin"], resolve: PROJECT },
   "project.compact": { scopes: ["project.admin"], resolve: PROJECT },

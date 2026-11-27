@@ -301,7 +301,8 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       yield* authorize(tag, principal, payload, resolved, deps.projects, hooks, origin);
       // The policy gate, held until the call is answered (the scope `withChain` closes).
       const gated = (resolved.payload as { projectId?: unknown } | null)?.projectId;
-      if (deps.gate !== undefined && actsOnBranch(rule, resolved.payload) && typeof gated === "string") {
+      // A `limitsOnly` call (a lease takeover) writes no records: no policy change can land inside it.
+      if (deps.gate !== undefined && rule.limitsOnly !== true && actsOnBranch(rule, resolved.payload) && typeof gated === "string") {
         const gate = deps.gate;
         // Interruptible while queued (a client gone, a shutdown): the waiter leaves the queue.
         yield* Effect.acquireRelease(gate.acquireShared(gated), (release) => Effect.sync(release), { interruptible: true });
