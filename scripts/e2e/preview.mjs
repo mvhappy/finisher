@@ -43,8 +43,12 @@ export const SCENARIO = { order: 240, builds: FIXTURE_BUILDS, deadlineFactor: 8 
 const playwright = () => createRequire(join(ROOT, "packages", "preview", "package.json"))("@playwright/test");
 
 const CANVAS = { width: 360, height: 640 };
-/** The most the look's still and the canvas may differ where no id reads (mean absolute difference, 0–255; a WebP at 360 px against a PNG at 844 px). */
-const PICTURE_TOLERANCE = 12;
+/**
+ * The most the look's still and the canvas may differ where no id reads (mean absolute difference,
+ * 0–255, `pictureDistance`). The same frame, a WebP at 360 px against a PNG at 844 px, differs by
+ * about 0.3; frames 15 apart by 14 or more.
+ */
+const PICTURE_TOLERANCE = 4;
 /** The reel shows the clip's code, uncovered, at 0, 0.5, 12, 20 and 29.9 s. */
 const MIN_IDS = 5;
 const END_FRAME = 30 * 30 - 1;
