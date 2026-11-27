@@ -98,6 +98,32 @@ pub(crate) fn with_store<T>(shared: &Shared, f: impl FnOnce(&mut Store) -> Resul
     }
 }
 
+/// A short call that writes (U2 stage 3 Task 10, (a′); spec 4 §4.9.7 check 1): its folder
+/// phase first (lease acquisition, D2's pass, the fence of each branch of `targets`), through
+/// the store's handle and without holding the state mutex between its steps
+/// (`Store::write_phase`), then `f` under the mutex for its one transaction
+/// (`Store::write_in_phase`). So a write waits for other writes only while they are in their
+/// transactions, never for their folder I/O, and reads never wait for folder I/O. No targets
+/// (a branch create, a plan): `f` alone, as [`with_store`].
+pub(crate) fn with_writer<T>(
+    shared: &Shared,
+    targets: &[&str],
+    f: impl FnOnce(&mut Store) -> Result<T>,
+) -> Result<T> {
+    if targets.is_empty() {
+        return with_store(shared, f);
+    }
+    shared.auto.touch();
+    let mut access = crate::maintenance::Access::new(shared);
+    let phase = Store::write_phase(&mut access, targets).map_err(reject)?;
+    with_store(shared, |s| match phase {
+        Some(p) => s.write_in_phase(p, f),
+        // The store went between the phase's steps: `with_store` answered why, or it is
+        // back (a long call ended) and the write runs its own checks.
+        None => f(s),
+    })
+}
+
 pub(crate) fn closed(reason: &str) -> CoreError {
     let message = match reason {
         "panicked" => "the engine stopped after an internal error",

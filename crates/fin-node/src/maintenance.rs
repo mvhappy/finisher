@@ -242,9 +242,12 @@ fn tick(inner: &Shared) -> bool {
         State::Closed | State::Panicked => return false,
     }
     // `None`: a long call took the store between two steps; the next tick starts afresh.
-    phased(inner, true, |access| {
+    let alive = phased(inner, true, |access| {
         fin_store::Store::tick_phased(access, Instant::now(), LIGHT).map(|_| ())
-    })
+    });
+    #[cfg(feature = "test-hooks")]
+    inner.hooks.ticked();
+    alive
 }
 
 /// Runs `f` (a tick, or the automatic compaction step) through the store's [`Access`], step
@@ -298,6 +301,17 @@ pub(crate) struct Access<'a> {
     first: bool,
     /// A step panicked: the store is dropped and the engine dead.
     dead: bool,
+}
+
+impl<'a> Access<'a> {
+    /// The store's handle for a write's folder phase (`crate::engine::with_writer`).
+    pub(crate) fn new(inner: &'a Shared) -> Access<'a> {
+        Access {
+            inner,
+            first: false,
+            dead: false,
+        }
+    }
 }
 
 impl StoreAccess for Access<'_> {

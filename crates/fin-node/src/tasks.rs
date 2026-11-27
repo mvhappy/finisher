@@ -321,7 +321,10 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                 .as_deref()
                 .map(parse_generation)
                 .transpose()?;
-            with_store(store, |s| {
+            // A plan has no folder phase: no lease, no fence (`Store::write`).
+            let branch = tx.tx.branch.clone();
+            let targets: &[&str] = if plan { &[] } else { &[branch.as_str()] };
+            crate::engine::with_writer(store, targets, |s| {
                 // Logged as `log.commit` from the typed result (`commit_log`).
                 let json = crate::commit_log::commit(
                     s,
