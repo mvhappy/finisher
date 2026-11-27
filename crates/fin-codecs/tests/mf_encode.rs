@@ -1,9 +1,11 @@
 //! Media Foundation encode (plan 6B-1 Task 7, spec §13.2 T5, §13.5): H.264 round trips through
-//! Media Foundation decode (Task 6) at the T5 bar on Microsoft's MFT and the adapter's hardware
-//! MFT; a hardware MFT is never opened for a matte and is chosen for a proxy (an export's is the
-//! worker's quality gate, #544); GOPs closed and bounded (read back from `stss`, each decoding
-//! alone); intra-only on request; the record known before the first frame; no Media Foundation
-//! (an N edition) leaves no H.264 encoder; a hardware MFT that stalls falls back to Microsoft's.
+//! Media Foundation decode (Task 6) at the T5 bar on Microsoft's MFT, the adapter's hardware
+//! MFT and Microsoft's AVC DX12 encoder (`mf-dx12`, 6E Task 33); a hardware MFT is never opened
+//! for a matte and is chosen for a proxy, the GPU vendor's before the DX12 one (an export's is
+//! the worker's quality gate, #544); GOPs closed and bounded (read back from `stss`, each
+//! decoding alone); intra-only on request; the record known before the first frame; an export
+//! signals the level it derives and keeps every second within its peak on each MFT; no Media
+//! Foundation (an N edition) leaves no H.264 encoder; a hardware MFT that stalls falls back.
 //! Measurements are printed (`--nocapture`). A machine without an encoder skips with a notice;
 //! `FIN_REQUIRE_PLATFORM_CODECS=1` makes that a failure.
 
@@ -307,11 +309,12 @@ fn hardware_mft_never_matte() {
     let _h = hooks();
     let p = platform();
     let names: Vec<_> = p.encoders().iter().map(|e| e.entry().name).collect();
-    assert_eq!(names, ["mf-hw", "mf-ms", "svt-av1"]);
+    assert_eq!(names, ["mf-hw", "mf-dx12", "mf-ms", "svt-av1"]);
     assert_eq!(
         MfEncoderBackend::hardware(None).entry().class,
         VendorClass::Gpu
     );
+    assert_eq!(MfEncoderBackend::dx12(None).entry().class, VendorClass::Gpu);
     assert_eq!(MfEncoderBackend::microsoft().entry().class, VendorClass::Os);
     let size = Size::new(640, 360);
     let s = open_encoder(
@@ -323,7 +326,7 @@ fn hardware_mft_never_matte() {
     for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
         let s = open_encoder(&cfg(size, gop(15), RateControl::Crf(30), purpose), &p).unwrap();
         assert!(
-            ["mf-hw", "mf-ms"].contains(&s.entry().name),
+            ["mf-hw", "mf-dx12", "mf-ms"].contains(&s.entry().name),
             "{purpose:?}: {}",
             s.entry().name
         );
@@ -638,4 +641,252 @@ fn cqp_bounds_the_quantiser() {
             );
         }
     }
+}
+
+/// `name`'s session for `c` from this machine's Media Foundation encoders alone, or `None`
+/// (skipped) when it is not here; a hardware MFT that is listed but does not open is accepted
+/// with a notice (#493) unless `FIN_REQUIRE_HW_ENCODER=1`.
+fn open_only(name: &str, c: &EncoderConfig) -> Option<EncoderSession> {
+    let p = platform().keeping_encoders(|e| e.entry().name == name);
+    let listed = p
+        .encoders()
+        .iter()
+        .any(|e| e.encodes(VideoCodec::H264, None));
+    if !listed {
+        skip(&format!("no {name} H.264 encoder here"));
+        return None;
+    }
+    match open_encoder(c, &p) {
+        Ok(s) => Some(s),
+        Err(e)
+            if name != "mf-ms"
+                && matches!(e.code.as_str(), "ENCODE_FAILED" | "CODEC_UNAVAILABLE") =>
+        {
+            hw_encoder_did_not_open(&format!("{name} is listed but did not open ({e})"));
+            None
+        }
+        Err(e) => panic!("{name}: {e:?}"),
+    }
+}
+
+/// 6E Task 33 (6B-1 OD2): with the GPU vendor's MFT hidden (as on a GPU whose driver has none),
+/// a proxy opens Microsoft's AVC DX12 encoder (`mf-dx12`, class `gpu`, hardware) before
+/// Microsoft's software MFT, and its stream reads back frame for frame from an IDR.
+#[test]
+fn dx12_proxy_where_no_vendor_mft() {
+    let _h = hooks();
+    let size = Size::new(640, 360);
+    let c = cfg(size, gop(15), RateControl::Crf(30), EncodePurpose::Proxy);
+    mf::testing::hide_vendor_encoders(true);
+    let opened = open_encoder(&c, &platform());
+    let listed = MfEncoderBackend::dx12(None).encodes(VideoCodec::H264, None);
+    let vendor = MfEncoderBackend::hardware(None).encodes(VideoCodec::H264, None);
+    let mut s = match opened {
+        Ok(s) => s,
+        Err(e) => {
+            mf::testing::hide_vendor_encoders(false);
+            panic!("{e:?}");
+        }
+    };
+    let run = (s.entry().name == "mf-dx12").then(|| encode(&mut s, &nv12_frames(size, 30)));
+    mf::testing::hide_vendor_encoders(false);
+    assert!(!vendor, "the hook hides the vendor's MFT");
+    if !listed {
+        skip("no AVC DX12 encoder MFT here");
+        return;
+    }
+    let Some((packets, took)) = run else {
+        hw_encoder_did_not_open(&format!("mf-dx12 did not open: {:?}", s.fell_back()));
+        return;
+    };
+    assert_eq!(
+        (s.entry().name, s.hw()),
+        ("mf-dx12", true),
+        "{:?}",
+        s.fell_back()
+    );
+    assert_eq!(packets.len(), 30);
+    assert!(packets[0].keyframe && nal_types(&packets[0].data).contains(&5));
+    let mut r = reader(mux(s.config().unwrap(), size, &packets));
+    for i in 0..30 {
+        assert_eq!(
+            read_id_y(&r.frame(i).unwrap().planes[0].data, 640, 360),
+            Some(i as u32),
+            "frame {i}"
+        );
+    }
+    eprintln!("mf-dx12 proxy, 30 frames at 640×360 in {took:?}");
+}
+
+/// 6E Task 33: Microsoft's AVC DX12 encoder meets T5 at 1080p 8 Mb/s (the quality check's
+/// settings) and at 960×540 2 Mb/s, frame ids exact.
+#[test]
+fn dx12_round_trip_t5() {
+    let _h = hooks();
+    for (size, bps) in [
+        (Size::new(1920, 1080), 8_000_000),
+        (Size::new(960, 540), 2_000_000),
+    ] {
+        let c = cfg(
+            size,
+            gop(15),
+            RateControl::Vbr { bps },
+            EncodePurpose::Qualify,
+        );
+        let Some(mut s) = open_only("mf-dx12", &c) else {
+            return;
+        };
+        let input = nv12_frames(size, 60);
+        let (packets, took) = encode(&mut s, &input);
+        assert_eq!(s.entry().name, "mf-dx12", "{:?}", s.fell_back());
+        assert_eq!(packets.len(), 60, "one packet a frame");
+        let mut r = reader(mux(s.config().unwrap(), size, &packets));
+        let (mut worst_psnr, mut worst_ssim) = (f64::INFINITY, f64::INFINITY);
+        let (w, h) = (size.width as usize, size.height as usize);
+        for (i, src) in input.iter().enumerate() {
+            let f = r.frame(i).unwrap();
+            assert_eq!(
+                read_id_y(&f.planes[0].data, size.width, size.height),
+                Some(i as u32)
+            );
+            let mut a = f.planes[0].data.clone();
+            a.extend_from_slice(&f.planes[1].data);
+            let mut b = src.planes[0].data.clone();
+            b.extend_from_slice(&src.planes[1].data);
+            worst_psnr = worst_psnr.min(psnr(&a, &b));
+            if i % 10 == 0 {
+                worst_ssim =
+                    worst_ssim.min(ssim(&f.planes[0].data, &src.planes[0].data[..w * h], w));
+            }
+        }
+        let fps = 60.0 / took.as_secs_f64();
+        eprintln!(
+            "mf-dx12 H.264 {}×{} at {} Mb/s: worst PSNR {worst_psnr:.2} dB, worst SSIM {worst_ssim:.4}, encode {fps:.0} fps",
+            size.width,
+            size.height,
+            bps / 1_000_000
+        );
+        assert!(
+            worst_psnr >= 38.0 && worst_ssim >= 0.97,
+            "{worst_psnr:.2} dB, {worst_ssim:.4}"
+        );
+    }
+}
+
+/// Frame `i` of ±`amp` grain around mid grey, from `i` alone (an LCG seeded by the index): content
+/// whose rate the encoder has to hold back.
+fn grain_frame(size: Size, i: u32, amp: u32) -> RawFrame {
+    let mut x = 0x2545_f491_u32 ^ i.wrapping_mul(0x9e37_79b9);
+    let mut byte = move || {
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (128 + (x >> 16) % (2 * amp + 1) - amp) as u8
+    };
+    let (w, h) = (size.width as usize, size.height as usize);
+    let y = (0..w * h).map(|_| byte()).collect();
+    let uv = (0..w * h.div_ceil(2)).map(|_| byte()).collect();
+    RawFrame::nv12(size, y, uv)
+}
+
+/// `(profile_idc, level_idc)` of a session's `avcC` record, which must equal its SPS's.
+fn record_level(s: &mut EncoderSession) -> (u8, u8) {
+    let CodecConfig::Avc { avcc } = s.config().unwrap() else {
+        panic!("not avcC")
+    };
+    assert_eq!(avcc[8] & 0x1f, 7, "the first parameter set is an SPS");
+    assert_eq!(avcc[3], avcc[11], "the record's level is the SPS's");
+    (avcc[1], avcc[3])
+}
+
+/// Whether `bits` (one access unit a frame at 30 fps) fit a VBR hypothetical reference decoder
+/// (ITU-T H.264 Annex C) whose coded picture buffer of `cpb` bits fills at `rate` bit/s from the
+/// start and is first read after it is full: `Err` names the first access unit missing from it.
+/// Returns the buffer's low point.
+fn hrd(bits: &[f64], rate: f64, cpb: f64) -> Result<f64, String> {
+    let (delay, frame) = (cpb / rate, 1.0 / 30.0);
+    let (mut fill, mut at, mut low) = (0.0f64, 0.0f64, f64::MAX);
+    for (i, b) in bits.iter().enumerate() {
+        let remove = delay + i as f64 * frame;
+        fill = (fill + (remove - at) * rate).min(cpb);
+        at = remove;
+        if fill < *b {
+            return Err(format!(
+                "access unit {i} ({b} bits) underflows the CPB holding {fill:.0}"
+            ));
+        }
+        fill -= b;
+        low = low.min(fill);
+    }
+    Ok(low)
+}
+
+/// 6E Task 33 (Task 3's note on MaxBR): on each Media Foundation encoder here (Microsoft's MFT,
+/// the GPU vendor's, the AVC DX12 one), an export's VBR H.264 signals the level the export
+/// derives (`fit::h264_level`, ITU-T H.264 Table A-1) in its `avcC` record and SPS (High 4.0
+/// for 1080 × 1920 at 30 fps and 12 Mb/s, 5.1 for 2160p at 45 Mb/s), and its peak is bounded:
+/// five seconds of ±32 grain fit a reference decoder reading at `fit::h264_peak` (1.5 × the
+/// average, never past the level's MaxBR) through a buffer of one second at that rate (within
+/// the level's MaxCPB too), which is what the session is opened with. The worst one-second
+/// window and a proxy's own level are printed.
+#[test]
+fn export_signals_its_level_and_keeps_its_peak() {
+    let _h = hooks();
+    let social = Size::new(1080, 1920);
+    let uhd = Size::new(3840, 2160);
+    let bps = 12_000_000u32;
+    let level = fin_media::export::fit::h264_level(social, Rational::from_int(30), bps).unwrap();
+    let peak = fin_media::export::fit::h264_peak(level, bps);
+    assert_eq!((level.idc, peak), (40, 18_000_000));
+    let mut seen = 0;
+    for name in ["mf-ms", "mf-hw", "mf-dx12"] {
+        let c = cfg(
+            social,
+            gop(30),
+            RateControl::Vbr { bps },
+            EncodePurpose::Export,
+        );
+        let Some(mut s) = open_only(name, &c) else {
+            continue;
+        };
+        assert_eq!(
+            record_level(&mut s),
+            (100, 40),
+            "{name}: social is High 4.0"
+        );
+        let packets = encode_all(&mut s, 150, |i| grain_frame(social, i, 32)).unwrap();
+        assert_eq!(s.entry().name, name, "{:?}", s.fell_back());
+        assert_eq!(packets.len(), 150);
+        let bits: Vec<f64> = packets.iter().map(|p| 8.0 * p.data.len() as f64).collect();
+        let worst = bits
+            .windows(30)
+            .map(|w| w.iter().sum::<f64>())
+            .fold(0.0, f64::max);
+        let fits = hrd(&bits, peak as f64, peak as f64);
+        let c = cfg(
+            uhd,
+            gop(30),
+            RateControl::Vbr { bps: 45_000_000 },
+            EncodePurpose::Export,
+        );
+        let master = open_only(name, &c).map(|mut s| record_level(&mut s));
+        let c = cfg(
+            social,
+            gop(30),
+            RateControl::Vbr { bps },
+            EncodePurpose::Proxy,
+        );
+        let proxy = open_only(name, &c).map(|mut s| record_level(&mut s).1);
+        eprintln!(
+            "{name}: ±32 grain at 12 Mb/s: worst one-second window {:.2} Mbit (peak {:.0} Mb/s), reference decoder {fits:?}; master {master:?}; a proxy's own level {proxy:?}",
+            worst / 1e6,
+            peak as f64 / 1e6
+        );
+        fits.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(
+            master,
+            Some((100, 51)),
+            "{name}: 2160p at 45 Mb/s is High 5.1"
+        );
+        seen += 1;
+    }
+    assert!(seen > 0, "Microsoft's MFT at least");
 }
