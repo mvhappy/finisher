@@ -10,11 +10,23 @@
 //! - no commit is accepted at an epoch below one another server already committed at on that
 //!   branch (a stale write);
 //! - a write is accepted or refused only for its lease (`LEASE_HELD`, `CATCHING_UP`,
-//!   `LEASE_LOST`);
+//!   `LEASE_LOST`), and `LEASE_HELD` only while the branch's own record (or a claim above it)
+//!   names another holder: after the opening writes every server holds its own branch at once;
+//! - a forced idle release lets every exported, unbound lease go;
+//! - after a foreign takeover, the old holder's next write (past the fence's trust window) is
+//!   refused (`LEASE_LOST`, or `LEASE_HELD` once its beat saw the loss first), and it exports
+//!   nothing more at the old epoch;
+//! - a server whose beats failed past the self-fence (20 s) never writes at the epoch it held,
+//!   before anyone took its branch or after another server did (it may acquire it again);
 //! - once every server has exported what it can, every server and a fresh follower converge
 //!   (heads, quarantine), and every acknowledged write is on the follower's history or set
 //!   aside in its writer's quarantine, never gone;
 //! - every store verifies.
+//!
+//! The steps run one after another on one thread (the servers' beat threads run beside them):
+//! this property covers the orders of whole operations, not interleavings inside one
+//! acquisition or fence pass, which the cross-host harness (`tests/storage-xhost/`, the
+//! `branch-*` rows) runs between real processes.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -141,6 +153,8 @@ fn tx_epoch(s: &Store, tx_id: &str) -> u64 {
 struct Run<'a> {
     e: &'a is::Env,
     stores: Vec<Store>,
+    /// Each server's device hash (the record's and claims' `serverId`).
+    hashes: Vec<String>,
     branches: Vec<String>,
     seen: Seen,
     n: usize,
@@ -159,6 +173,37 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Whether `branch`'s record in the folder, or a claim above it, names a holder other than
+    /// server `i` (a live, unreleased record): what a `LEASE_HELD` refusal must rest on.
+    fn held_by_another(&self, i: usize, branch: &str) -> bool {
+        let dir = self.e.dir.join(".finisher").join(names::LEASES_DIR);
+        let rec = fs::read(dir.join(names::branch_record(branch)))
+            .ok()
+            .and_then(|x| record::decode_branch(&x));
+        let floor = rec.as_ref().map_or(0, |r| r.epoch);
+        let me = &self.hashes[i];
+        if rec
+            .as_ref()
+            .is_some_and(|r| !r.released && &r.server_id != me)
+        {
+            return true;
+        }
+        (fs::read_dir(&dir).into_iter().flatten().flatten()).any(|f| {
+            let name = f.file_name().to_string_lossy().into_owned();
+            matches!(names::parse_leases_entry(&name), Some(LeaseFile::Claim(b, e)) if b == branch && e > floor)
+                && fs::read_to_string(f.path()).is_ok_and(|w| !w.is_empty() && w.trim() != me)
+        })
+    }
+
+    /// The segments of `branch` whose header carries `epoch`.
+    fn segments_at(&self, branch: &str, epoch: u64) -> usize {
+        let dot = self.e.dir.join(".finisher");
+        folder_epochs(&dot)
+            .into_iter()
+            .filter(|((b, e), _, what)| b == branch && *e == epoch && *what == "segment")
+            .count()
+    }
+
     fn poll_all(&mut self) {
         for s in &mut self.stores {
             self.e.poll(s);
@@ -168,6 +213,11 @@ impl Run<'_> {
     /// One write of server `i` to `branch`; a `CATCHING_UP` after its acquisition is retried
     /// once the directory-cache wait is over, as a client retries.
     fn commit(&mut self, i: usize, branch: &str) -> Result<(), TestCaseError> {
+        self.write(i, branch).map(|_| ())
+    }
+
+    /// [`Run::commit`], answering the refusal's `code/reason` (`None`: accepted).
+    fn write(&mut self, i: usize, branch: &str) -> Result<Option<String>, TestCaseError> {
         self.n += 1;
         let id = format!("w{}s{i}", self.n);
         let mut r = try_once(&mut self.stores[i], &id, branch);
@@ -191,16 +241,24 @@ impl Run<'_> {
                 }
                 self.seen.newest.insert(branch.to_string(), (epoch, i));
                 self.seen.accepted.push((id, i, branch.to_string(), epoch));
+                Ok(None)
             }
             Err(err) => {
                 let Some(k) = lease_refusal(&err) else {
                     prop_assert!(false, "{id} on {branch} refused for no lease: {err:?}");
                     unreachable!()
                 };
-                *self.seen.refused.entry(k).or_default() += 1;
+                if err.details["reason"] == "LEASE_HELD" {
+                    prop_assert!(
+                        self.held_by_another(i, branch),
+                        "{id} by server {i} refused LEASE_HELD on {branch}, which no other holder \
+                         has: {err:?}"
+                    );
+                }
+                *self.seen.refused.entry(k.clone()).or_default() += 1;
+                Ok(Some(k))
             }
         }
-        Ok(())
     }
 
     fn step(&mut self, st: &Step) -> Result<(), TestCaseError> {
@@ -231,9 +289,40 @@ impl Run<'_> {
                 let Some(r) = fs::read(&path).ok().and_then(|x| record::decode_branch(&x)) else {
                     return Ok(());
                 };
-                take_over_branch_record_for_test(&dot, branch);
+                let branch = branch.clone();
+                let old = (0..self.n_servers()).find(|&i| {
+                    self.stores[i].lease_state_of(&branch) == LeaseState::Held { epoch: r.epoch }
+                });
+                take_over_branch_record_for_test(&dot, &branch);
                 self.seen
-                    .hold(branch, r.epoch + 1, FOREIGN, "the foreign takeover")?;
+                    .hold(&branch, r.epoch + 1, FOREIGN, "the foreign takeover")?;
+                self.seen
+                    .newest
+                    .insert(branch.clone(), (r.epoch + 1, FOREIGN));
+                if let Some(i) = old {
+                    // Past the 1 s a write trusts its lease's last fence pass (`TRUSTS_CHECK`;
+                    // its phase trusts half that): the next write's fence reads the record and
+                    // finds it taken.
+                    self.e.advance(2);
+                    let before = self.segments_at(&branch, r.epoch);
+                    let refused = self.write(i, &branch)?;
+                    // `LEASE_LOST` from the write's own fence; `LEASE_HELD` (naming the new
+                    // holder, checked in `write`) when the beat found the loss first and the write
+                    // tried to acquire the branch again.
+                    prop_assert!(
+                        refused.as_deref().is_some_and(|k| k.ends_with("LEASE_LOST") || k.ends_with("LEASE_HELD")),
+                        "server {i}'s write on {branch} after the takeover: {refused:?}"
+                    );
+                    self.e.flush(&mut self.stores[i]);
+                    prop_assert_eq!(
+                        self.segments_at(&branch, r.epoch),
+                        before,
+                        "server {} exported at epoch {} of {} after losing it",
+                        i,
+                        r.epoch,
+                        &branch
+                    );
+                }
             }
             Step::Stall { s, secs } => {
                 let s = s % self.n_servers();
@@ -243,12 +332,31 @@ impl Run<'_> {
                 let Some(table) = table else {
                     return Ok(());
                 };
+                let own = self.branches[s % 3].clone();
+                let held = match self.stores[s].lease_state_of(&own) {
+                    LeaseState::Held { epoch } => Some(epoch),
+                    _ => None,
+                };
                 table.fail_beats(u32::MAX);
                 self.e.advance(secs);
                 self.observe()?;
-                // A write while the beats still fail.
-                let own = self.branches[s % 3].clone();
-                self.commit(s, &own)?;
+                // Past the self-fence (20 s): another server tries the stalled server's branch
+                // (refused while its record looks live, taken once stale), then the stalled
+                // server writes while its beats still fail: never at the epoch it held (it may
+                // acquire the branch again, its claim and record writes not being beats).
+                if secs >= 25 && self.n_servers() > 1 {
+                    let other = (s + 1) % self.n_servers();
+                    self.commit(other, &own)?;
+                }
+                let r = self.write(s, &own)?;
+                if let (Some(old), None, true) = (held, &r, secs >= 25) {
+                    let (_, _, _, epoch) = self.seen.accepted.last().unwrap();
+                    prop_assert!(
+                        *epoch > old,
+                        "server {s} wrote {own} at epoch {epoch} {secs} s into a stall, past its \
+                         self-fence"
+                    );
+                }
                 table.fail_beats(0);
             }
         }
@@ -372,12 +480,38 @@ proptest! {
         let names = ["a", "b", "c"];
         let stores: Vec<Store> = names[..servers].iter().map(|n| e.open(n)).collect();
         let hashes: Vec<String> = stores.iter().map(Store::device_hash_for_test).collect();
-        let mut run = Run { e: &e, stores, branches, seen: Seen::default(), n: 0 };
+        let mut run = Run { e: &e, stores, hashes: hashes.clone(), branches, seen: Seen::default(), n: 0 };
         // Each server writes its own branch first: different branches held at once.
         for i in 0..servers {
             let own = run.branches[i % 3].clone();
             run.commit(i, &own)?;
         }
+        run.observe()?;
+        for i in 0..servers {
+            let own = &run.branches[i % 3];
+            prop_assert!(
+                matches!(run.stores[i].lease_state_of(own), LeaseState::Held { .. }),
+                "server {} does not hold its own branch beside the others: {:?}",
+                i,
+                run.stores[i].lease_state_of(own)
+            );
+        }
+        // A forced idle release: everything exported and nothing bound, every lease goes.
+        for s in &mut run.stores {
+            e.flush(s);
+        }
+        run.step(&Step::Idle)?;
+        for (i, s) in run.stores.iter().enumerate() {
+            for b in &run.branches {
+                prop_assert!(
+                    !matches!(s.lease_state_of(b), LeaseState::Held { .. }),
+                    "server {} still holds {} past the idle window", i, b
+                );
+            }
+        }
+        // A forced loss: server 0 takes `main` again, and a foreign holder takes it over.
+        run.commit(0, MAIN)?;
+        run.step(&Step::Lose { b: 0 })?;
         for st in &steps {
             run.step(st)?;
         }

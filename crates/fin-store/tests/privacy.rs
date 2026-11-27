@@ -461,6 +461,19 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
     );
 }
 
+/// Every directory under `dir`, recursively (empty ones included).
+fn dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(dirs(&p));
+            out.push(p);
+        }
+    }
+    out
+}
+
 /// What [`assert_whole_folder_private`] read.
 #[derive(Debug, Default)]
 struct LeaseFiles {
@@ -472,7 +485,8 @@ struct LeaseFiles {
 }
 
 /// No server id of `ids` (whole, or its random part, in either case) in any byte or name of
-/// any file under `dir` (`.finisher/` and the user's own files alike), lease files included;
+/// any file under `dir` (`.finisher/` and the user's own files alike), lease files included,
+/// nor in the name of any directory (an empty one included);
 /// every lease record (its `serverId`, `holder` and `relayFor`), beat, claim and probe names one
 /// of `hashes`.
 fn assert_whole_folder_private(dir: &Path, ids: &[&str], hashes: &[&str]) -> LeaseFiles {
@@ -503,6 +517,21 @@ fn assert_whole_folder_private(dir: &Path, ids: &[&str], hashes: &[&str]) -> Lea
                 assert!(
                     !rel.contains(&part.to_lowercase()),
                     "{rel} names server id {id}"
+                );
+            }
+        }
+    }
+    for d in dirs(dir) {
+        let rel = d
+            .strip_prefix(dir)
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase();
+        for id in ids {
+            for part in [*id, &id[id.len() - 16..]] {
+                assert!(
+                    !rel.contains(&part.to_lowercase()),
+                    "{rel}/ names server id {id}"
                 );
             }
         }
@@ -606,6 +635,22 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_idle_releases_and_branch_le
     e.poll(&mut b);
     assert!(!held(&a, &side) && !held(&b, &own), "idle-released");
     assert!(held(&a, MAIN), "bound");
+    // The idle release left `side`'s record in place, released, naming A by its device hash.
+    let rec = |br: &str| {
+        let p = e
+            .dir
+            .join(".finisher")
+            .join(fin_store::lease::names::LEASES_DIR);
+        let bytes = fs::read(p.join(fin_store::lease::names::branch_record(br))).unwrap();
+        fin_store::lease::record::decode_branch(&bytes).expect("a v4 record")
+    };
+    let side_rec = rec(&side);
+    assert!(side_rec.released, "{side_rec:?}");
+    assert_eq!(
+        (side_rec.server_id.as_str(), side_rec.holder.as_str()),
+        (hash_a.as_str(), hash_a.as_str())
+    );
+    assert!(rec(&own).released);
     drop(bound);
 
     // A stops without a clean close; B takes `main` over once A's lease is stale, writes,
