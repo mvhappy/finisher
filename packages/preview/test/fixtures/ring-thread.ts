@@ -35,6 +35,7 @@ if (role === "writer") {
   const dst = new Float32Array(256);
   let reads = 0;
   let refused = 0;
+  let evicted = 0;
   let wrong = 0;
   while (Atomics.load(done, 0) === 0) {
     const hi = span.hi;
@@ -42,10 +43,15 @@ if (role === "writer") {
     const at = hi - 2 * 48_000;
     const got = fillWindow({ channels: 2, spans: [span] }, at, 128, dst);
     reads++;
-    if (got < 128) refused++;
+    // The writer appends far faster than real time, so a reader descheduled for a millisecond can
+    // find its frames evicted (`lo` moved past them): a correct refusal, not one of a held frame.
+    if (got < 128) {
+      if (span.lo > at + got) evicted++;
+      else refused++;
+    }
     for (let i = 0; i < got; i++) if (dst[i] !== at + i || dst[128 + i] !== -(at + i)) wrong++;
   }
-  parentPort?.postMessage({ reads, refused, wrong });
+  parentPort?.postMessage({ reads, refused, evicted, wrong });
 } else {
   const n = 256;
   const dst = new Float32Array(2 * n);
