@@ -144,6 +144,7 @@ pub(crate) fn build(
                     radius: *radius,
                 };
                 let Some(b) = box_map(space, c, input) else {
+                    issues.push(unplaced(e));
                     continue;
                 };
                 Coverage {
@@ -159,6 +160,7 @@ pub(crate) fn build(
                         issue,
                     }));
                     let Some(affine) = track_map(space, c, input) else {
+                        issues.push(unplaced(e));
                         continue;
                     };
                     let first = mask_shape::track_pass(key, *channel, affine);
@@ -200,6 +202,17 @@ pub(crate) fn build(
         passes,
     };
     (Some(stage), issues)
+}
+
+/// An entry left out because its layer has no placement to draw a shape or read a track matte
+/// through. A layer's mask stage always has one (its context is built from it), so this is a
+/// bug: debug builds stop, release ones draw the layer without the entry and report it.
+fn unplaced(e: &MaskLayerPlan) -> ChainIssue {
+    debug_assert!(false, "mask {} without the layer's placement", e.id);
+    ChainIssue {
+        part: entry_part(e),
+        issue: not_yet(),
+    }
 }
 
 /// The stage's passes so far and the index of the last fold's.

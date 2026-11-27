@@ -11,8 +11,9 @@
 //!   the scaled-circle approximation over its gradient (`k0 = |q / h|`, `k1 = |q / h²|`,
 //!   `d = k0·(k0 − 1) / k1`; `−min(hx, hy)` at the centre). The choke moves it (`d + choke`);
 //!   the coverage is `clamp(½ − d, 0, 1)` (the edge-coverage rule, media §5.1) unfeathered,
-//!   else the Gaussian edge `½·erfc(d / (σ√2))`, `σ = feather / 3`: no blur pass. A shape of
-//!   zero width or height covers nothing.
+//!   else the Gaussian edge `½·erfc(d / (σ√2))`, `σ = feather / 3`: no blur pass (a feather
+//!   below [`MIN_FEATHER`] is none). A shape whose half-width or half-height is below
+//!   [`MIN_HALF`] box px (0 included) covers nothing.
 //! - **Track** (`fs_mask_track`): each texel centre is mapped to its instance's composite
 //!   (output px of the accumulation it is drawn into, through the layer's placement) and the
 //!   composite read bilinearly there at level 0, texels outside it transparent: its alpha, or
@@ -72,6 +73,14 @@ pub(crate) struct Shape {
     pub radius: f64,
 }
 
+/// The smallest half-size a shape covers anything with, in box px: below it a side is no side
+/// (an ellipse's `q / h²` overflows `f32` near 1e-18 px), so the shape covers nothing.
+pub(crate) const MIN_HALF: f32 = 1.0e-4;
+
+/// The smallest feather a shape's edge is feathered by, in px: below it the `erfc` edge would
+/// be steeper than `f32` positions resolve, so the edge is the unfeathered one.
+pub(crate) const MIN_FEATHER: f64 = 1.0e-3;
+
 fn flag(on: bool) -> f32 {
     if on { 1.0 } else { 0.0 }
 }
@@ -81,10 +90,17 @@ fn flag(on: bool) -> f32 {
 pub(crate) fn shape_pass(s: &Shape, choke: f64, feather: f64, b: &BoxMap) -> StagePass {
     let [w, h] = b.size;
     let [a, b0, c, d, e, f] = b.affine;
-    let half = [0.5 * (s.size[0] * w).abs(), 0.5 * (s.size[1] * h).abs()];
+    let mut half = [0.5 * (s.size[0] * w).abs(), 0.5 * (s.size[1] * h).abs()];
+    if half[0].min(half[1]) < f64::from(MIN_HALF) {
+        half = [0.0; 2];
+    }
     let r = s.radius.clamp(0.0, 1.0) * half[0].min(half[1]);
     let (sin, cos) = degrees_sin_cos(s.rotation);
-    let sigma = if feather > 0.0 { feather / 3.0 } else { 0.0 };
+    let sigma = if feather >= MIN_FEATHER {
+        feather / 3.0
+    } else {
+        0.0
+    };
     let u = [
         [a, b0, c, f64::from(flag(s.kind == ShapeKind::Ellipse))],
         [d, e, f, r],
@@ -249,4 +265,16 @@ pub(crate) fn out_affine(matrix: [f64; 6], out: [f64; 2], input: Size) -> [f64; 
         sy * e / h,
         sy * f,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shader's guard is `MIN_HALF`'s value.
+    #[test]
+    fn the_shader_floors_half_sizes_at_min_half() {
+        assert_eq!(MIN_HALF, 1.0e-4);
+        assert!(SHADER.source.contains("h.x >= 1.0e-4 && h.y >= 1.0e-4"));
+    }
 }

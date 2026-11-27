@@ -8,7 +8,9 @@ use fin_media::colour::convert::to_linear;
 use super::matte::{bilinear, read_at};
 use super::mipchain::Image;
 use super::stages::{Composites, Pass};
-use crate::stages::mask_shape::{combine, fold_params, shape_params, track_params};
+use crate::stages::mask_shape::{
+    MIN_HALF, ShapeParams, combine, fold_params, shape_params, track_params,
+};
 use crate::stages::pass::Bound;
 
 pub(crate) fn pass(step: &Pass<'_>, mattes: &Composites) -> Image {
@@ -42,36 +44,38 @@ fn length(x: f32, y: f32) -> f32 {
 
 fn shape(step: &Pass<'_>) -> Image {
     let p = shape_params(&step.pass.uniforms);
+    single(step, |x, y| shape_at(&p, x as f32 + 0.5, y as f32 + 0.5))
+}
+
+/// `fs_mask_shape`'s coverage at texel centre `(cx, cy)`.
+fn shape_at(p: &ShapeParams, cx: f32, cy: f32) -> f32 {
     let [a, b, c, d, e, f] = p.affine;
     let [hx, hy] = p.half;
-    single(step, |x, y| {
-        let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-        let dx = a * cx + b * cy + c - p.center[0];
-        let dy = d * cx + e * cy + f - p.center[1];
-        let (qx, qy) = (p.cos * dx + p.sin * dy, p.cos * dy - p.sin * dx);
-        let mut dist = 3.0e38_f32;
-        if hx > 0.0 && hy > 0.0 {
-            dist = if p.ellipse {
-                let k0 = length(qx / hx, qy / hy);
-                let k1 = length(qx / (hx * hx), qy / (hy * hy));
-                if k1 > 0.0 {
-                    k0 * (k0 - 1.0) / k1
-                } else {
-                    -hx.min(hy)
-                }
+    let dx = a * cx + b * cy + c - p.center[0];
+    let dy = d * cx + e * cy + f - p.center[1];
+    let (qx, qy) = (p.cos * dx + p.sin * dy, p.cos * dy - p.sin * dx);
+    let mut dist = 3.0e38_f32;
+    if hx >= MIN_HALF && hy >= MIN_HALF {
+        dist = if p.ellipse {
+            let k0 = length(qx / hx, qy / hy);
+            let k1 = length(qx / (hx * hx), qy / (hy * hy));
+            if k1 > 0.0 {
+                k0 * (k0 - 1.0) / k1
             } else {
-                let r = p.radius;
-                let (kx, ky) = (qx.abs() - hx + r, qy.abs() - hy + r);
-                length(kx.max(0.0), ky.max(0.0)) + kx.max(ky).min(0.0) - r
-            };
-        }
-        dist += p.choke;
-        if p.sigma > 0.0 {
-            0.5 * libm::erfcf(dist / (p.sigma * std::f32::consts::SQRT_2))
+                -hx.min(hy)
+            }
         } else {
-            (0.5 - dist).clamp(0.0, 1.0)
-        }
-    })
+            let r = p.radius;
+            let (kx, ky) = (qx.abs() - hx + r, qy.abs() - hy + r);
+            length(kx.max(0.0), ky.max(0.0)) + kx.max(ky).min(0.0) - r
+        };
+    }
+    dist += p.choke;
+    if p.sigma > 0.0 {
+        0.5 * libm::erfcf(dist / (p.sigma * std::f32::consts::SQRT_2))
+    } else {
+        (0.5 - dist).clamp(0.0, 1.0)
+    }
 }
 
 fn track(step: &Pass<'_>, mattes: &Composites) -> Image {
@@ -127,4 +131,46 @@ fn fold(step: &Pass<'_>) -> Image {
         let m = acc.map_or(p.start, |a| a.px[y * w + x][0]);
         combine(p.mode, m, c)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(ellipse: bool, half: [f32; 2], radius: f32, sigma: f32) -> ShapeParams {
+        ShapeParams {
+            affine: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            ellipse,
+            radius,
+            center: [10.0, 10.0],
+            half,
+            cos: 1.0,
+            sin: 0.0,
+            choke: 0.0,
+            sigma,
+        }
+    }
+
+    /// Half-sizes below [`MIN_HALF`] cover nothing, finite, even when the uniforms carry them
+    /// (an ellipse's `q / h²` overflowed to `inf / inf` there).
+    #[test]
+    fn a_tiny_half_size_covers_nothing() {
+        for ellipse in [true, false] {
+            for half in [
+                [1e-22_f32, 5.0],
+                [5.0, 1e-22],
+                [1e-30, 1e-30],
+                [0.9e-4, 0.9e-4],
+            ] {
+                for (radius, sigma) in [(0.0, 0.0), (half[0].min(half[1]), 1.0)] {
+                    for (cx, cy) in [(10.0, 10.0), (10.5, 12.5), (0.5, 0.5)] {
+                        let v = shape_at(&params(ellipse, half, radius, sigma), cx, cy);
+                        assert!(v.is_finite() && v.abs() < 1e-6, "{ellipse} {half:?}: {v}");
+                    }
+                }
+            }
+            let v = shape_at(&params(ellipse, [MIN_HALF, 5.0], 0.0, 0.0), 10.0, 10.0);
+            assert!(v.is_finite() && v > 0.0, "{ellipse} at the floor: {v}");
+        }
+    }
 }

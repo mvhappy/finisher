@@ -284,6 +284,75 @@ fn feathered_shape_matches_the_reference() {
     }
 }
 
+fn one_shape(s: Value, feather: f64) -> (FramePlan, Src) {
+    let e = with(entry("mk1", "intersect", s), "feather", json!(feather));
+    let l = masked(image("w"), vec![e]);
+    (plan(W, H, vec![l]), src(vec![("w", white(W, H))], vec![]))
+}
+
+/// Shapes a half-size below 1e-4 box px leaves finite and, like a size of 0, covering nothing
+/// (an ellipse's `q / h²` overflowed to `inf / inf` there), each kind, radius and rotation.
+fn tiny_shapes() -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    for kind in ["ellipse", "rect"] {
+        for size in [[1e-22, 0.5], [0.5, 1e-22], [1e-22, 1e-22], [1e-7, 1e-7]] {
+            for (rotation, radius) in [(0.0, 0.0), (33.0, 1.0)] {
+                let name = format!("{kind} {size:?} rot {rotation} radius {radius}");
+                // Centred on a texel centre, where a sliver would draw.
+                let c = [32.5 / 64.0, 24.5 / 48.0];
+                out.push((name, shape(kind, c, size, rotation, radius)));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_tiny_shape_covers_nothing_and_stays_finite() {
+    for (name, s) in tiny_shapes() {
+        for feather in [0.0, 3.0] {
+            let (p, src) = one_shape(s.clone(), feather);
+            let r = render_clean(&p, &src);
+            for y in 0..H {
+                for x in 0..W {
+                    assert_eq!(alpha(&r, x, y), 0, "{name} feather {feather} at ({x}, {y})");
+                }
+            }
+        }
+    }
+    // Just above the floor (1e-4 box px; 64 px wide here) a thin ellipse is drawn, finite.
+    let (p, src) = one_shape(
+        shape("ellipse", [32.5 / 64.0, 0.5], [4e-6, 0.5], 0.0, 0.0),
+        0.0,
+    );
+    let r = render_clean(&p, &src);
+    assert!(alpha(&r, 32, 24) > 0);
+}
+
+/// A feather below 1e-3 px is no feather (an `erfc` edge steeper than `f32` positions resolve):
+/// the unfeathered edge's bytes; just above it the Gaussian edge, still finite.
+#[test]
+fn a_feather_below_the_floor_is_the_unfeathered_edge() {
+    let s = shape("ellipse", [0.5, 0.5], [0.8, 0.5], -20.0, 0.0);
+    let (p, src) = one_shape(s.clone(), 0.0);
+    let hard = render_clean(&p, &src);
+    for feather in [1e-9, 5e-4, 0.99e-3] {
+        let (p, src) = one_shape(s.clone(), feather);
+        assert_eq!(
+            render_clean(&p, &src).rgba8,
+            hard.rgba8,
+            "feather {feather}"
+        );
+    }
+    let (p, src) = one_shape(s, 1.01e-3);
+    let geom = ([32.0, 24.0], [25.6, 12.0], -20.0, 0.0);
+    assert_model(
+        &render_clean(&p, &src),
+        |x, y| model("ellipse", [x, y], geom, (0.0, 1.01e-3)),
+        "feather just above the floor",
+    );
+}
+
 fn two_mattes(modes: [&str; 2]) -> (FramePlan, Src) {
     let l = masked(
         image("w"),
@@ -718,6 +787,72 @@ fn matte_failures_name_the_mask_and_the_source() {
     assert_eq!(r.skipped[0].details["maskKind"], "bezier");
 }
 
+/// A matte track's layer masked by another matte track whose layer fails: the issue on the
+/// layer drawn names the deepest failing source and track, and the masks between them.
+#[test]
+fn a_nested_matte_failure_names_the_deepest_source() {
+    let reader = masked(
+        on_track("m1", "left", "V9", 1.0),
+        vec![entry("mkA", "intersect", track_src("V8", "alpha"))],
+    );
+    let (p, s) = track_case("alpha", reader);
+    let p = with_mattes(
+        p.clone(),
+        vec![
+            ("V9", p.mattes["V9"].clone()),
+            ("V8", vec![on_track("m8", "gone", "V8", 1.0)]),
+        ],
+    );
+    let r = render(&p, &s);
+    assert_eq!(r.skipped.len(), 1, "{:?}", r.skipped);
+    let k = &r.skipped[0];
+    assert_eq!(
+        (k.item.as_str(), k.code.as_str(), k.drawn),
+        ("i1", "ORIGINALS_MISSING", true)
+    );
+    assert_eq!(k.details["mask"], "mk1");
+    assert_eq!(k.details["track"], "V8");
+    assert_eq!(k.details["source"], "m8");
+    assert_eq!(
+        k.details["via"],
+        json!([{ "track": "V9", "source": "m1", "mask": "mkA" }])
+    );
+}
+
+/// A list over the mask limit draws the legacy mask alone, so the tracks only it reads make
+/// no composite and do not count against the frame's four.
+#[test]
+fn an_over_limit_list_makes_no_composites() {
+    let s = src(
+        vec![("w", white(W, H)), ("left", halves([255; 4], [0; 4], 32))],
+        vec![],
+    );
+    let mut over: Vec<Value> = (0..16)
+        .map(|i| {
+            let rect = shape("rect", [0.5; 2], [1.0; 2], 0.0, 0.0);
+            entry(&format!("mk{i}"), "intersect", rect)
+        })
+        .collect();
+    over.push(entry("mkT", "intersect", track_src("A1", "alpha")));
+    let mut big = masked(image("w"), over);
+    big.item = "i0".into();
+    let tracks: Vec<String> = (0..4).map(|i| format!("V{}", 10 + i)).collect();
+    let masks = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| entry(&format!("mk{i}"), "intersect", track_src(t, "alpha")))
+        .collect();
+    let mut mattes: Vec<(&str, Vec<Layer>)> = tracks
+        .iter()
+        .map(|t| (t.as_str(), vec![on_track("m1", "left", t, 1.0)]))
+        .collect();
+    mattes.push(("A1", vec![on_track("a1", "left", "A1", 1.0)]));
+    let p = with_mattes(plan(W, H, vec![big, masked(image("w"), masks)]), mattes);
+    let r = render(&p, &s);
+    assert_eq!(limit_skips(&r, "masks"), 1, "{:?}", r.skipped);
+    assert_eq!(limit_skips(&r, "matteTracks"), 0, "{:?}", r.skipped);
+}
+
 /// The cases both the T0 goldens and the GPU's T1 check cover.
 fn cases() -> Vec<(&'static str, FramePlan, Src)> {
     let (rect, rs) = rect_case();
@@ -813,9 +948,23 @@ fn mask_list_within_t1() {
     eprintln!("adapter: {:?}", gpu.info());
     let mut c = Compositor::new(&gpu);
     let mut failed = Vec::new();
-    let mut all = cases();
+    let mut all: Vec<(String, FramePlan, Src)> = cases()
+        .into_iter()
+        .map(|(n, p, s)| (n.to_string(), p, s))
+        .collect();
     let (p, s) = track_case("alpha", on_track("m1", "gone", "V9", 1.0));
-    all.push(("transitive-missing", p, s));
+    all.push(("transitive-missing".into(), p, s));
+    for (name, s) in tiny_shapes() {
+        for feather in [0.0, 3.0] {
+            let (p, src) = one_shape(s.clone(), feather);
+            all.push((format!("tiny {name} feather {feather}"), p, src));
+        }
+    }
+    for feather in [0.99e-3, 1.01e-3] {
+        let s = shape("ellipse", [0.5, 0.5], [0.8, 0.5], -20.0, 0.0);
+        let (p, src) = one_shape(s, feather);
+        all.push((format!("feather {feather}"), p, src));
+    }
     for (name, p, s) in all {
         for start in [Start::Transparent, Start::OpaqueBlack] {
             let want = reference::render_with(&p, &mut s.clone(), OUT, start);
@@ -827,7 +976,7 @@ fn mask_list_within_t1() {
                 m.psnr, m.max_abs, m.over_2
             );
             if !passes(&m) {
-                failed.push((name, m));
+                failed.push((name.clone(), m));
             }
         }
     }

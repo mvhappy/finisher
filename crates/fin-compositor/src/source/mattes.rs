@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use fin_core::eval::Layer;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{At, Draw, Level, State};
 use crate::matte_track::{MAX_MATTE_TRACKS, MatteKey, order, reads};
@@ -51,7 +51,7 @@ pub(super) fn schedule<'a>(
     };
     let (instance, frame, out) = (top.instance, top.frame, top.out);
     let mut levels = Vec::new();
-    for track in order(mattes) {
+    for track in order(mattes, top.layers) {
         let key = MatteKey {
             instance,
             track: track.to_string(),
@@ -116,13 +116,28 @@ pub(super) fn close<E>(
 
 /// A composite layer's skip as an issue of the layer it masks: its code and details, the
 /// source layer (`source`, `sourceDrawn`; a mask of its own as `sourceMask`) and the track.
+/// A skip that is itself a note (the source's mask read another matte track that failed)
+/// keeps its deepest `source` and `track`; the link through this track goes first in `via`
+/// (`{track, source, mask}`, outermost first).
 fn note(s: Skipped, track: &str) -> LayerIssue {
     let mut details = if s.details.is_object() {
         s.details
     } else {
         json!({ "value": s.details })
     };
-    if let Some(mask) = details.as_object_mut().and_then(|d| d.remove("mask")) {
+    let mask = details.as_object_mut().and_then(|d| d.remove("mask"));
+    if details.get("track").is_some() && details.get("source").is_some() {
+        let mut via = vec![json!({ "track": track, "source": s.item, "mask": mask })];
+        if let Some(Value::Array(inner)) = details.get_mut("via").map(Value::take) {
+            via.extend(inner);
+        }
+        details["via"] = Value::Array(via);
+        return LayerIssue {
+            code: s.code,
+            details,
+        };
+    }
+    if let Some(mask) = mask {
         details["sourceMask"] = mask;
     }
     details["source"] = json!(s.item);

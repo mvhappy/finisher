@@ -20,7 +20,8 @@ struct Mask {
 // The accumulated value (`fs_mask_fold`).
 @group(0) @binding(3) var acc: texture_2d<f32>;
 
-// erfc(x), Numerical Recipes' Chebyshev fit (fractional error below 1.2e-7).
+// erfc(x), Numerical Recipes' Chebyshev fit (the fit's fractional error is below 1.2e-7;
+// `exp` adds a few ULP).
 fn erfc_approx(x: f32) -> f32 {
     let z = min(abs(x), 10.0);
     let t = 1.0 / (1.0 + 0.5 * z);
@@ -51,7 +52,8 @@ fn fs_mask_shape(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let q = vec2f(u.row3.x * d.x + u.row3.y * d.y, u.row3.x * d.y - u.row3.y * d.x);
     let h = u.row2.zw;
     var dist = 3.0e38;
-    if h.x > 0.0 && h.y > 0.0 {
+    // `MIN_HALF`: a side below 1e-4 box px is no side.
+    if h.x >= 1.0e-4 && h.y >= 1.0e-4 {
         if u.row0.w > 0.5 {
             let k0 = length(q / h);
             let k1 = length(q / (h * h));

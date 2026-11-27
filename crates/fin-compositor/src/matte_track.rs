@@ -22,6 +22,8 @@ use std::collections::BTreeMap;
 
 use fin_core::eval::{Layer, MaskSourcePlan};
 
+use crate::stages::mask_combine::MAX_MASKS;
+
 /// The most track matte composites one frame makes.
 pub const MAX_MATTE_TRACKS: usize = 4;
 
@@ -33,18 +35,28 @@ pub struct MatteKey {
     pub track: String,
 }
 
-/// The tracks a layer's mask list reads.
+/// The tracks a layer's mask list reads: none past [`MAX_MASKS`], where the list is not
+/// folded.
 pub(crate) fn reads(l: &Layer) -> impl Iterator<Item = &str> {
-    l.masks.iter().filter_map(|e| match &e.source {
+    let folded = if l.masks.len() > MAX_MASKS {
+        &[][..]
+    } else {
+        &l.masks[..]
+    };
+    folded.iter().filter_map(|e| match &e.source {
         MaskSourcePlan::Track { track, .. } => Some(track.as_str()),
         _ => None,
     })
 }
 
-/// The tracks of `mattes` in the order their composites are made: each after the tracks its
-/// layers read (depth first, in track order; a track on a cycle, which eval refuses, is made
-/// once, before the track that closes it).
-pub(crate) fn order(mattes: &BTreeMap<String, Vec<Layer>>) -> Vec<&str> {
+/// The tracks of `mattes` that `layers` read, directly or through a matte track's layers, in
+/// the order their composites are made: each after the tracks its layers read (depth first,
+/// in track order; a track on a cycle, which eval refuses, is made once, before the track
+/// that closes it). A track no folded list reads is not made.
+pub(crate) fn order<'a>(
+    mattes: &'a BTreeMap<String, Vec<Layer>>,
+    layers: &[Layer],
+) -> Vec<&'a str> {
     fn visit<'a>(
         t: &'a str,
         mattes: &'a BTreeMap<String, Vec<Layer>>,
@@ -65,8 +77,9 @@ pub(crate) fn order(mattes: &BTreeMap<String, Vec<Layer>>) -> Vec<&str> {
         }
         out.push(key.as_str());
     }
+    let read: std::collections::BTreeSet<&str> = layers.iter().flat_map(reads).collect();
     let (mut seen, mut out) = (Vec::new(), Vec::new());
-    for t in mattes.keys() {
+    for t in mattes.keys().filter(|t| read.contains(t.as_str())) {
         visit(t, mattes, &mut seen, &mut out);
     }
     out
@@ -103,11 +116,15 @@ mod tests {
             ("B".to_string(), vec![layer("B", &[])]),
             ("C".to_string(), vec![layer("C", &["B"])]),
         ]);
-        assert_eq!(order(&mattes), ["B", "C", "A"]);
+        let all = [layer("V1", &["A", "B", "C"])];
+        assert_eq!(order(&mattes, &all), ["B", "C", "A"]);
         let cycle = BTreeMap::from([
             ("A".to_string(), vec![layer("A", &["B"])]),
             ("B".to_string(), vec![layer("B", &["A"])]),
         ]);
-        assert_eq!(order(&cycle), ["B", "A"]);
+        assert_eq!(order(&cycle, &[layer("V1", &["A", "B"])]), ["B", "A"]);
+        // Only what the layers read, and what that reads.
+        assert_eq!(order(&mattes, &[layer("V1", &["C"])]), ["B", "C"]);
+        assert!(order(&mattes, &[]).is_empty());
     }
 }
