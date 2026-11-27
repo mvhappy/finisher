@@ -176,6 +176,53 @@ describe("PendingQueue across the session's life", () => {
     await o.session.close();
   });
 
+  it("old_server_schema_version_is_final", async () => {
+    // A server before #720 answers `SCHEMA_VERSION {expected}`: below the edit's schema, the
+    // server cannot read this copy's edits at all, so it is final, as `SERVER_TOO_OLD` is.
+    const outcome = async (expected: number) => {
+      const rpc = new FakeRpc();
+      rpc.snapshots = [snap("A", 3)];
+      const answer = deferred<CommittedTx>();
+      rpc.commit = (_p, n) => (n === 1 ? answer.promise : new Promise<never>(() => {}));
+      const o = await started(rpc);
+      const a = watch(o.queue.propose([{ op: "item.trim" }]).settled);
+      const b = watch(o.queue.propose([{ op: "item.move" }]).settled);
+      await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(1));
+      answer.reject(finErr("SCHEMA_VERSION", { expected }));
+      await vi.waitFor(() => expect(a.times).toBe(1));
+      await settle();
+      const out = { a: a.error, b: b.error, sent: rpc.commitCalls.length, withdrawn: [...o.handle().withdrawn] };
+      await o.session.close();
+      return out;
+    };
+    const old = await outcome(8);
+    expect(old.a).toMatchObject({ code: "SCHEMA_VERSION" });
+    expect(old.b).toMatchObject({ code: "SERVER_TOO_OLD", details: { serverSchema: 8, clientSchema: 9 } });
+    expect(old).toMatchObject({ sent: 1, withdrawn: ["t2"] });
+    // At or above the edit's schema it is that edit's refusal only: the next one goes.
+    const newer = await outcome(10);
+    expect(newer.b).toBeUndefined();
+    expect(newer).toMatchObject({ sent: 2, withdrawn: [] });
+  });
+
+  it("carried_old_server_schema_version_is_final", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 3), snap("B", 3)];
+    const answer = deferred<CommittedTx>();
+    rpc.commit = (_p, n) => (n === 1 ? answer.promise : new Promise<never>(() => {}));
+    const o = await started(rpc);
+    o.queue.propose([{ op: "item.trim" }]);
+    await vi.waitFor(() => expect(rpc.commitCalls).toHaveLength(1));
+    rpc.streams[0]!.fail(finErr("REPLAY_FAILED"));
+    await vi.waitFor(() => expect(o.f.sessions).toHaveLength(2));
+    const c = watch(o.queue.propose([{ op: "marker.add" }]).settled);
+    answer.reject(finErr("SCHEMA_VERSION", { expected: 8 }));
+    await vi.waitFor(() => expect(c.times).toBe(1));
+    expect(c.error).toMatchObject({ code: "SERVER_TOO_OLD", details: { serverSchema: 8, clientSchema: 9 } });
+    expect(o.handle(1).withdrawn).toEqual(["t2"]);
+    await o.session.close();
+  });
+
   it("withdraw_rejects_withdrawn_and_redraws", async () => {
     const rpc = new FakeRpc();
     rpc.snapshots = [snap("A", 3)];

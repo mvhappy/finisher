@@ -167,7 +167,21 @@ export function fakeFactory(): { sessions: FakeSession[]; fromSnapshot: (p: stri
 interface FakeEntry {
   readonly txId: string;
   readonly ops: unknown;
+  /** The model schema it was written in (`propose`'s `schemaVersion`). */
+  readonly schemaVersion: number;
   state: "queued" | "sent" | "sentUnpredicted";
+}
+
+/**
+ * As `fin-wasm`'s `final_refusal` (`session.rs`): a refusal is final when the server cannot read
+ * an edit at `schema` at all, `SERVER_TOO_OLD {serverSchema}` or the `SCHEMA_VERSION {expected}`
+ * of a server before #720, below the client's schema; then the copy's own `SERVER_TOO_OLD`.
+ */
+function finalRefusal(e: { code: string; details?: Record<string, unknown> }, schema: number): FinErrorLike | undefined {
+  const int = (k: string): number | undefined => (Number.isInteger(e.details?.[k]) ? (e.details![k] as number) : undefined);
+  const pair = e.code === "SERVER_TOO_OLD" ? [int("serverSchema"), int("clientSchema") ?? schema] : e.code === "SCHEMA_VERSION" ? [int("expected"), schema] : undefined;
+  const [server, client] = pair ?? [];
+  return server !== undefined && client !== undefined && server < client ? finErr("SERVER_TOO_OLD", { serverSchema: server, clientSchema: client }) : undefined;
 }
 
 /**
@@ -202,20 +216,20 @@ export class FakePendingSession extends FakeSession {
   sendFloor(): number | undefined {
     return undefined;
   }
-  /** As the core's: a final refusal (`SERVER_TOO_OLD`) makes the copy read-only and is thrown. */
-  serverRefused(errorJson: string): void {
+  /** As the core's: a final refusal (`finalRefusal`) makes the copy read-only and is thrown. */
+  serverRefused(errorJson: string, schemaVersion: number): void {
     this.refused.push(errorJson);
-    const e = JSON.parse(errorJson) as { code: string; details?: Record<string, unknown> };
-    if (e.code !== "SERVER_TOO_OLD") return;
-    this.notWritable = finErr("SERVER_TOO_OLD", e.details ?? {});
-    throw this.notWritable;
+    const final = finalRefusal(JSON.parse(errorJson) as { code: string; details?: Record<string, unknown> }, schemaVersion);
+    if (final === undefined) return;
+    this.notWritable = final;
+    throw final;
   }
   propose(json: string): string {
     this.writable();
-    const p = JSON.parse(json) as { txId: string; ops: Array<{ id?: unknown }> };
+    const p = JSON.parse(json) as { txId: string; schemaVersion: number; ops: Array<{ id?: unknown }> };
     if (p.ops.some((o) => o.id === "$bad")) throw finErr("NOT_FOUND", { what: "item" });
     this.proposed.push(json);
-    this.entries.push({ txId: p.txId, ops: p.ops, state: "queued" });
+    this.entries.push({ txId: p.txId, ops: p.ops, schemaVersion: p.schemaVersion, state: "queued" });
     const bindings = Object.fromEntries(p.ops.flatMap((o) => (typeof o.id === "string" && o.id.startsWith("$") ? [[o.id, `spec-${p.txId}`]] : [])));
     return JSON.stringify({ txId: p.txId, bindings });
   }
@@ -238,17 +252,17 @@ export class FakePendingSession extends FakeSession {
     const e = this.entries[0];
     if (e === undefined || e.txId !== txId || e.state !== "queued") throw finErr("INVALID_REQUEST", { txId });
     e.state = "sent";
-    return JSON.stringify({ tx: { txId, ops: e.ops, baseRev: this.rev }, generation: this.generation === undefined ? undefined : JSON.parse(this.generation) });
+    return JSON.stringify({ tx: { txId, ops: e.ops, baseRev: this.rev, schemaVersion: e.schemaVersion }, generation: this.generation === undefined ? undefined : JSON.parse(this.generation) });
   }
   reject(txId: string, errorJson: string): void {
     const i = this.#at(txId);
     if (i < 0) throw finErr("NOT_FOUND", { txId });
-    this.entries.splice(i, 1);
+    const [gone] = this.entries.splice(i, 1);
     const error = JSON.parse(errorJson) as FinErrorLike;
     this.rejected.push({ txId, error });
     this.#events.push({ type: "dropped", txId, error });
     // As the core's `reject`: a final refusal returns, and from then on the copy may not write.
-    if (error.code === "SERVER_TOO_OLD") this.notWritable = error;
+    this.notWritable ??= finalRefusal(error as { code: string; details?: Record<string, unknown> }, gone!.schemaVersion);
   }
   override apply(json: string): number {
     const rev = super.apply(json);
