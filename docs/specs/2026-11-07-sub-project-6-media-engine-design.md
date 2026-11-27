@@ -840,7 +840,7 @@ Budgets are CI gates where CI hardware can measure them, and validation-task gat
   | Kind | v | Payload (all `meta`) |
   |---|---|---|
   | `media.capabilities` | 1 | once per server run: per codec and profile, decode/encode `hw|sw|none` and the backend's vendor class (§6.1); backend names; GPU backend, adapter type, and (owner decision 7) the PCI vendor id, device id and driver major version as numbers; copy or zero-copy path; the worker sandbox in force (`none`, `landlock`, later `worker`, §3.5.1) |
-  | `render.stats` | 1 | per-minute histograms (like `eval.stats`): decode, composite, readback, encode micros per backend |
+  | `render.stats` | 1 | per-minute histograms (like `eval.stats`): decode, composite, readback, encode micros per backend (what composite and readback cover: §26.7 residual 21) |
   | `preview.stats` | 0 | reserved for sub-project 9: drops, A/V offset histogram, scrub latency |
   | `render.sample` | 0 | reserved, training only: a sampled output frame as a `frame` blob (arch §21.1: frames are always blobs; a later sub-project adds the source) |
 
@@ -1418,7 +1418,8 @@ What in the built tasks waits on them:
    - SVT-AV1's `lp` is clamped to 1..=6 (`av1::svt` `MAX_LP`; SVT-AV1 clamps 7 and above with a warning).
 18. **Merged with 6C (Batches D and E):** proxy recipe v2 (6C Task 20) carries Opus audio and keys on the source audio (`ProxySourceAudio`); 6B-1's tests take its fields. The `proxy540` stage's `isDone` takes the stage file since 6C Task 20; integration's library-file stage test still asked it without one and failed on any host with a GPU adapter (fixed at the 6B-1 landing).
 19. **Stale AAC guidance:** *closed by Task 8 (2026-11-15):* the probe's audio rows come from the build's audio backends, so Linux AAC reports `sw` (symphonia, vo-aacenc) with no guidance; macOS and Windows keep AAC `none` with `laterBatch` 6C until 6C Tasks 15–17.
-20. **Proxy job vs encoder on the Mac (open, #113):** the job runs 6–7.5× real time against VideoToolbox's ~26× alone; encode blocking the job does not explain it. A per-stage timing split (decode, scale, readback, encode handoff) on the Mac is owed.
+20. **Proxy job vs encoder on the Mac (open, #113):** the job runs 6–7.5× real time against VideoToolbox's ~26× alone; encode blocking the job does not explain it. A per-stage timing split (decode, scale, readback, encode handoff) on the Mac is owed: `cargo test --release -p fin-workers --test media_proxy_bench -- --ignored --nocapture` prints it (phases as residual 21 reads them).
+21. **`render.stats` phases (#113):** in every job (look, export, proxy) `composite` is recording, submitting and the GPU's execution (the compositor waits for the GPU first) and `readback` the staging buffers' map and copy out alone; a proxy whose scale ran on the CPU path (`scale::cpu`, a software adapter) has `composite` rows on backend `cpu` and no `readback` rows.
 
 ### 26.8 Cross-platform validation (plan Task 21): checklist for the controller
 

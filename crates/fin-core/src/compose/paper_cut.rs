@@ -8,8 +8,9 @@
 //!   the same places, and what follows stays aligned with the clip's track, whatever the member
 //!   spans (a J/L cut's neighbour, a music bed on a member's track). The followed tracks are the
 //!   clip's and its members' (each once); other tracks (captions from the same transcript, a
-//!   bed on a track no member is on) do not follow (#728). A locked one refuses the edit
-//!   (`TRACK_LOCKED`, from the first op that writes there: the unlink, a split or the close).
+//!   bed on a track no member is on) do not follow; the echo names the caption tracks left
+//!   behind (`super::paper_edit`, #728 O4). A locked one refuses the edit (`TRACK_LOCKED`, from
+//!   the first op that writes there: the unlink, a split or the close).
 //! - **Split first.** An item strictly containing a piece (the clip around a removed word, a bed
 //!   under it) is split at `l` (`item.split`) just before the piece is closed, as the close
 //!   refuses to split (`OVERWRITE_SPLITS_ITEM`): the right part made for piece `g` (1-based, left
