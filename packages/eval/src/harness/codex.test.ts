@@ -14,7 +14,7 @@ import type { EvalTask } from "../generated/eval-types.ts";
 import { capsOf, SubscriptionGuard } from "../guard.ts";
 import { readLedger } from "../ledger.ts";
 import { readResults, type ResultEntry } from "../results.ts";
-import { checkCliSwitches, type EvalServer, evalSettings, runDirOf, ServerError, startServer, stopServer } from "../server.ts";
+import { checkCliSwitches, type EvalServer, evalSettings, runDirOf, ServerError, startServer, stopServer, TEST_HOOKS_BUILD } from "../server.ts";
 import { codexHarness } from "./codex.ts";
 
 const FAKE_CODEX = findBinary("fake-codex", REPO);
@@ -273,8 +273,11 @@ describe("the eval server's Codex switch (#403)", () => {
     expect(refused(() => checkCliSwitches(settings))).toBe("EVAL_CLI_SWITCH");
     expect(refused(() => checkCliSwitches(settings, ["codex"]))).toBe("allowed");
     expect(refused(() => checkCliSwitches(settings, ["claudeCode"]))).toBe("EVAL_CLI_SWITCH");
-    expect(refused(() => checkCliSwitches(settings, [], { FIN_CODEX_BIN: fake.bin }))).toBe("allowed");
-    expect(refused(() => checkCliSwitches(settings, [], { FIN_CODEX_BIN: join(root, "codex-home", "auth.json") }))).toBe("EVAL_CLI_SWITCH");
+    expect(refused(() => checkCliSwitches(settings, [], { FIN_CODEX_BIN: fake.bin, FIN_NODE_BINARY_DIR: TEST_HOOKS_BUILD }))).toBe("allowed");
+    expect(refused(() => checkCliSwitches(settings, [], { FIN_CODEX_BIN: join(root, "codex-home", "auth.json"), FIN_NODE_BINARY_DIR: TEST_HOOKS_BUILD }))).toBe("EVAL_CLI_SWITCH");
+    // Any build but the test-hooks one ignores FIN_CODEX_BIN and runs the bundled Codex: a real CLI.
+    expect(refused(() => checkCliSwitches(settings, [], { FIN_CODEX_BIN: fake.bin }))).toBe("EVAL_CLI_SWITCH");
+    expect(refused(() => checkCliSwitches(settings, [], { FIN_CODEX_BIN: fake.bin, FIN_NODE_BINARY_DIR: join(REPO, "packages", "fin-node") }))).toBe("EVAL_CLI_SWITCH");
     // A server, or a run's driver, without the permit and without a fake refuses before any process starts.
     const dataDir = join(runDirOf(root, "2026-11-27", "sw"), "server");
     await expect(startServer({ dataDir, settings: { finPath: FIN, agents: codexHarness({ model: MODEL }).agents!() }, env: {} })).rejects.toMatchObject({ code: "EVAL_CLI_SWITCH" });
@@ -282,6 +285,8 @@ describe("the eval server's Codex switch (#403)", () => {
     const runDir = runDirOf(root, "2026-11-27", "dr");
     await expect(drive({ root, runId: "dr", runDir, tasks: loaded(tasksDir, [FORMAT]), harnesses: [codexHarness({ model: MODEL })], fin: FIN, finEval: FIN_EVAL, env: { FIN_MEDIA_FIXTURES: cache } })).rejects.toMatchObject({ code: "EVAL_CLI_SWITCH" });
     expect(existsSync(join(runDir, "server", "finisherd.json"))).toBe(false);
+    // A FIN_CODEX_BIN the runner's shell exports is no permit: the server never gets it.
+    await withEnv({ FIN_CODEX_BIN: fake.bin }, () => expect(startServer({ dataDir: join(runDirOf(root, "2026-11-27", "ex"), "server"), settings: { finPath: FIN, agents: codexHarness({ model: MODEL }).agents!() }, env: {} })).rejects.toMatchObject({ code: "EVAL_CLI_SWITCH" }));
     expect(fake.processes()).toEqual([]);
   }, 120_000);
 

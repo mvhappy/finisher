@@ -101,7 +101,7 @@ interface HarnessArgs {
 /** `--cli` specs with `--model` applied: the one bare `claude` or `codex` becomes `<cli>:<model>` (what `run.json` keeps). */
 function withModel(clis: readonly string[], model: string | undefined): string[] {
   if (model === undefined) return [...clis];
-  const bare = clis.filter((c) => c === "claude" || c === "codex");
+  const bare = [...new Set(clis.filter((c) => c === "claude" || c === "codex"))]; // one named twice is `prepare`'s refusal
   if (bare.length !== 1) throw new UsageError("--model names the model of one bare --cli claude or --cli codex (or write --cli <cli>:<model>)");
   return clis.map((c) => (c === bare[0] ? `${c}:${model}` : c));
 }

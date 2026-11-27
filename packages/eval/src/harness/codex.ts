@@ -38,9 +38,8 @@
 //   Tests give `fakeBin`, a `fake-codex` install (its `fake-codex.json` beside it), which the
 //   server runs as `FIN_CODEX_BIN` on fin-node's test-hooks build (the only build that reads it)
 //   and which needs no permit.
-import { fileURLToPath } from "node:url";
 import type { Harness } from "../drive.ts";
-import { isFakeCodex } from "../server.ts";
+import { isFakeCodex, TEST_HOOKS_BUILD } from "../server.ts";
 
 /** The harness name 7E's adapter answers to (`Harness` in contracts `agent-events.ts`). */
 export const CODEX = "codex";
@@ -50,8 +49,6 @@ export const NEEDS_MODEL = "--cli codex needs a model (codex:<model> or --model 
 
 /** What `--model` may name: a model id or entry id of `model/list`; the server checks it is offered. */
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._\-[\]]{0,79}$/;
-
-const TEST_BINARY = fileURLToPath(new URL("../../../fin-node/test/native/", import.meta.url));
 
 export interface CodexOptions {
   /** The model: an id of `model/list` (required; `default` is not one). */
@@ -72,7 +69,7 @@ export function codexHarness(o: CodexOptions): Harness {
     variant: `${CODEX}:${model}`,
     harness: CODEX,
     agents: () => ({ codex: { enabled: true } }),
-    ...(fake === undefined ? {} : { serverEnv: () => ({ FIN_CODEX_BIN: fake, FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: process.env.FIN_NODE_BINARY_DIR ?? TEST_BINARY }) }),
+    ...(fake === undefined ? {} : { serverEnv: () => ({ FIN_CODEX_BIN: fake, FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: TEST_HOOKS_BUILD }) }),
     startFields: () => ({ harness: CODEX, model }),
   };
 }

@@ -27,7 +27,7 @@
 //   must start, so the eval server has its own rule. Each CLI's `enabled` is explicit. An enabled
 //   Claude Code whose `path` is a `fake-claude` install (its `fake-claude.json` beside it) runs
 //   anywhere (tests, CI), as does a Codex whose server environment's `FIN_CODEX_BIN` is a
-//   `fake-codex` install (Task 10). Any other enabled CLI (no `path`, so `claude` on `PATH`; another binary;
+//   `fake-codex` install on fin-node's test-hooks build (Task 10; an exported one never reaches the server). Any other enabled CLI (no `path`, so `claude` on `PATH`; another binary;
 //   Codex, which has no path) runs only when the start names it in `realClis`, the permit
 //   `run.ts` gives the CLIs `--cli` named once the guard's checks passed; a start without it is
 //   refused `EVAL_CLI_SWITCH` before any process starts. So a test, the fake runs or a helper
@@ -190,18 +190,29 @@ const isFakeClaude = (path: unknown): boolean => typeof path === "string" && isA
 /** Whether `path` is a `fake-codex` install: its sidecar `fake-codex.json` beside it (`crates/fin-agent-fakes`). */
 export const isFakeCodex = (path: unknown): boolean => typeof path === "string" && isAbsolute(path) && existsSync(path) && existsSync(join(dirname(path), "fake-codex.json"));
 
+/** fin-node's test-hooks build, the only one that reads `FIN_CODEX_BIN` (`apps/finisherd/src/agent/codex/pin.ts`). */
+export const TEST_HOOKS_BUILD = join(REPO, "packages", "fin-node", "test", "native");
+
+/**
+ * Whether a server with `env` runs a `fake-codex` for Codex: `FIN_CODEX_BIN` is a fake install
+ * and fin-node is the test-hooks build (any other build ignores the variable and runs the bundled
+ * Codex, which is a real CLI).
+ */
+export const runsFakeCodex = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  isFakeCodex(env.FIN_CODEX_BIN) && env.FIN_NODE_BINARY_DIR !== undefined && resolve(env.FIN_NODE_BINARY_DIR) === TEST_HOOKS_BUILD;
+
 /**
  * Throws `EVAL_CLI_SWITCH` unless every agent CLI `settings` turns on may run (the header's rule):
  * `enabled` explicit for both, an enabled one in `realClis` or a fake: a `fake-claude` at Claude
- * Code's `path`, a `fake-codex` as the server environment's `FIN_CODEX_BIN` (`env`; read only by
- * fin-node's test-hooks build, which a fake Codex harness starts the server on, Task 10).
+ * Code's `path`, a `fake-codex` as the server environment's `FIN_CODEX_BIN` on fin-node's
+ * test-hooks build (`env`, `runsFakeCodex`; Task 10).
  */
 export function checkCliSwitches(settings: Record<string, unknown>, realClis: readonly AgentCli[] = [], env: Readonly<Record<string, string | undefined>> = {}): void {
   const agents = (settings.agents ?? {}) as Record<string, { enabled?: unknown; path?: unknown } | undefined>;
   for (const cli of ["claudeCode", "codex"] as const) {
     const on = agents[cli]?.enabled;
     if (on !== true && on !== false) throw new ServerError("EVAL_CLI_SWITCH", `agents.${cli}.enabled must be true or false on an eval server`);
-    const fake = cli === "claudeCode" ? isFakeClaude(agents[cli]?.path) : isFakeCodex(env.FIN_CODEX_BIN);
+    const fake = cli === "claudeCode" ? isFakeClaude(agents[cli]?.path) : runsFakeCodex(env);
     if (!on || realClis.includes(cli) || fake) continue;
     const which = cli === "codex" ? "the bundled Codex" : typeof agents[cli]?.path === "string" ? `the Claude Code at ${shownPath(agents[cli].path as string)}` : "the claude on PATH";
     throw new ServerError("EVAL_CLI_SWITCH", `this eval server would run ${which}, a real CLI, which only a run that names it (--cli ${cli === "codex" ? "codex" : "claude"}) may start, after its preflight`);
@@ -435,6 +446,8 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
   const { lib } = await e2e();
   const settings = evalSettings(o.settings);
   const env = withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV });
+  // Only a fake Codex harness names the Codex binary: one the runner's shell exports never reaches the server.
+  if (o.env?.FIN_CODEX_BIN === undefined) delete env.FIN_CODEX_BIN;
   checkCliSwitches(settings, o.realClis, env);
   const serverData = shortServerData(o.dataDir);
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
