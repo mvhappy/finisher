@@ -35,8 +35,10 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
   `presence` step.
 - The `presence` step (#321, arch D50) is `client-presence.ts` and `presence-agent.ts`: a second
   harness page (another person's client, its own connection, session and core) drags the clip's
-  edge, and this page's frame hash and canvas show the drag and revert on the drop while its
-  committed and queue hashes stay put; that page's playhead and selection are listed here; an
+  edge, and this page's frame hash shows the drag and reverts on the drop while its committed and
+  queue hashes stay put (its canvas does too once the compositor provider draws, 6F Task 9: the
+  server-frames provider draws committed state only, so until then the step asserts the canvas
+  keeps the committed picture and records an annotation); that page's playhead and selection are listed here; an
   agent session of the scripted `fake` harness (its turn trims the clip with `fin` on its own
   branch and waits while `presence-agent.json` is in the project folder) is listed with its
   `focus`, then leaves; and no file of the server's data or the project holds the probe id the

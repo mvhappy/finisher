@@ -19,9 +19,15 @@
  *   drag whose ops name the client's own pending edits (`{pending, placeholder}`) is drawn here
  *   and not sent: no other client can name those entities. A playing playhead is sent on play,
  *   pause, seek and rate change; a call that only follows playback (within 250 ms of where the
- *   last one sent puts it now) sends nothing. A selection sends its first 64 ids and the total.
+ *   last one sent puts it now) sends nothing; a rate of 0 or not finite is a pause, one past ±16
+ *   is held to it, and a time that is not the model's rational at or after 0 is refused
+ *   (`INVALID_REQUEST`). A selection sends its first 64 ids and the total. Before the first
+ *   snapshot there is no committed position to name, so nothing goes; each snapshot (a new `at`,
+ *   maybe a new generation) publishes the state again. A state the server refuses (a coded
+ *   error) is in `refused` and not sent again until it changes.
  * - **Others' drags** are overlays in the core, drawn only under Task 7's frame rule: on this
- *   branch (`branchId`, the id items carry), on the handle's generation, once its rev reached
+ *   branch (`branchId`, the id items carry: `main`, the id of a `name#id`, or given), on the
+ *   handle's generation, once its rev reached
  *   the drag's `at.rev`. They are drawn in the order their drags began (the receiver's clock,
  *   anchored once by the first item carrying it, from its `age`), ties by connection, each over
  *   the one before and the local drag (`"self"`) last (Fable ruling, 2026-11-27). The core draws
@@ -42,7 +48,8 @@
  *   sender is dropped (their overlays removed), it subscribes again (backing off as the session
  *   does, from the second short stream in a row) and the local state is published again. A coded
  *   error that a retry does not cure (no such project, no access, an older server without the
- *   RPC) stops it: `error` says why, and nobody else is shown.
+ *   RPC) stops it: `error` says why, nobody else is shown and nothing more is published (the local
+ *   drag is still drawn here).
  * - **Close.** `close()` removes every overlay, publishes the empty state once and stops.
  * - **One owner of `"self"`.** With a `Presence`, the editor drags through `drag()`, never
  *   `PendingQueue.setTransient("self")`: the two would overwrite each other's overlay.
@@ -53,11 +60,11 @@
  */
 import type { PresenceItem, PresenceSubscribePayload, PresenceUpdatePayload, PresenceUpdateSuccess } from "@finisher/contracts";
 import { transport } from "./pending-errors.ts";
-import { type Entry, type PresenceOther, otherOf, readItem, sameGeneration, seconds } from "./presence-read.ts";
+import { type Entry, PRESENCE_LIMITS, type PresenceOther, otherOf, readItem, sameGeneration, type SelectedKind, seconds } from "./presence-read.ts";
 import { type FinErrorLike, finError } from "./rpc.ts";
 import { BACKOFF_FIRST_MS, BACKOFF_MAX_MS, HEALTHY_STREAM_MS, type PreviewSession, type SessionHandle, sleepFor } from "./snapshot.ts";
 
-export type { PresenceOther } from "./presence-read.ts";
+export { PRESENCE_LIMITS, type PresenceOther } from "./presence-read.ts";
 
 export type PresenceSubscribeParams = typeof PresenceSubscribePayload.Type;
 export type PresenceUpdateParams = typeof PresenceUpdatePayload.Encoded;
@@ -65,11 +72,11 @@ export type PresenceUpdateResult = typeof PresenceUpdateSuccess.Type;
 /** A `presence.subscribe` item as the wire carries it (`presence`, `seen`, `speed`, `subjectId`, `session`). */
 export type PresenceItemWire = typeof PresenceItem.Encoded;
 
-/** The contracts' bounds this client keeps (`PRESENCE_*`), and its own send rate and the core's overlay cap. */
-export const PRESENCE_LIMITS = { refreshMs: 4_000, ttlMs: 10_000, dragOpsMax: 16, selectionMax: 64, publishPerS: 20, overlaysMax: 8 } as const;
-
 /** Others' overlays are keyed `p0`…`p6` by rank: the core draws in key order, `"self"` last. */
 const KEY_PREFIX = "p";
+
+/** A time at or after 0 as the model writes it (fin-core's `Rational`; at most 64 characters). */
+const TIME = /^(0|[1-9]\d*(\/([2-9]\d*|1\d+))?)$/u;
 
 /** A playing playhead within this of where the last one sent puts it now is not sent again. */
 const FOLLOW_S = 0.25;
@@ -90,7 +97,10 @@ export interface PresenceOptions<S extends PresenceHandle> {
   readonly projectId: string;
   /** The branch updates name (a name, an id or `name#id`), the session's own. */
   readonly branch: string;
-  /** The branch's id, as items carry it; default `branch` (`main` is its own id). */
+  /**
+   * The branch's id, as items carry it. Needed unless `branch` is `main` (its own id) or a
+   * `name#id`; `start` refuses one it cannot tell (`INVALID_REQUEST`).
+   */
   readonly branchId?: string;
   readonly session: Pick<PreviewSession<S>, "current" | "on" | "changed">;
   /** For tests: a monotonic clock in ms (default `performance.now`) and its timers. */
@@ -105,12 +115,12 @@ export interface PlayheadInput {
   /** A timeline time (the model's rational), never negative. */
   readonly time: string;
   readonly playing?: boolean;
-  /** While playing; default 1. */
+  /** While playing; default 1. Held to `0 < |rate| <= 16`: 0 or one not finite is a pause. */
   readonly rate?: number;
 }
 
 export interface SelectedRef {
-  readonly kind: "item" | "track" | "asset" | "marker" | "transition";
+  readonly kind: SelectedKind;
   readonly id: string;
 }
 
@@ -124,9 +134,20 @@ function namesPending(v: unknown): boolean {
   return Object.values(v).some(namesPending);
 }
 
+/** The branch's id as items carry it (`PresenceOptions.branchId`). */
+function branchIdOf(o: { readonly branch: string; readonly branchId?: string }): string {
+  if (o.branchId !== undefined) return o.branchId;
+  if (o.branch === "main") return "main";
+  const hash = o.branch.lastIndexOf("#");
+  if (hash > 0 && hash < o.branch.length - 1) return o.branch.slice(hash + 1);
+  throw finError("INVALID_REQUEST", `presence cannot tell the id of the branch ${JSON.stringify(o.branch)}`, { branch: o.branch }, "pass `branchId`, or the branch as `name#id`");
+}
+
 export class Presence<S extends PresenceHandle = PresenceHandle> {
-  /** Set when presence stopped for good (a refusal a retry does not cure). */
+  /** Set when presence stopped for good (a refusal a retry does not cure): nothing is published or shown. */
   error: FinErrorLike | undefined;
+  /** The server's refusal of the last state sent (a coded error); it is not sent again until the state changes. */
+  refused: FinErrorLike | undefined;
   readonly #o: PresenceOptions<S>;
   readonly #now: () => number;
   readonly #timers: PresenceTimers;
@@ -134,6 +155,7 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
   readonly #listeners = new Set<() => void>();
   readonly #entries = new Map<string, Entry>();
   #closed = false;
+  readonly #branchId: string;
   #detach: () => void;
   // The local state.
   #drag: { json: string; ops: readonly unknown[] } | null = null;
@@ -163,8 +185,15 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
     this.#o = o;
     this.#now = o.now ?? (() => performance.now());
     this.#timers = o.timers ?? REAL_TIMERS;
+    this.#branchId = branchIdOf(o);
     this.#detach = o.session.on((e) => {
-      if (e.type === "snapshot" || e.type === "applied") this.#redraw();
+      if (e.type !== "snapshot" && e.type !== "applied") return;
+      const changed = this.#redraw();
+      // A new handle: a new committed position (`at`, maybe a new generation) to publish, the
+      // first one after a state set before any snapshot; and a local drag it could not hold goes
+      // for everyone at once.
+      if (e.type === "snapshot") this.#schedule(this.#sentDrag && this.#drag === null);
+      if (changed || e.type === "snapshot") this.#notify();
     });
     void this.#loop();
   }
@@ -197,7 +226,12 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
       this.#playhead = null;
       return this.#schedule(true);
     }
-    const rate = p.playing === true ? (p.rate ?? 1) : undefined;
+    if (p.time.length > 64 || !TIME.test(p.time)) {
+      throw finError("INVALID_REQUEST", `the playhead time ${JSON.stringify(p.time)} is not a time at or after 0`, { time: p.time }, 'pass the model\'s rational, such as "3/2"');
+    }
+    const asked = p.playing === true ? (p.rate ?? 1) : undefined;
+    // The contract refuses the whole update over a rate of 0, past ±16 or not finite.
+    const rate = asked === undefined || !Number.isFinite(asked) || asked === 0 ? undefined : Math.max(-PRESENCE_LIMITS.rateMax, Math.min(PRESENCE_LIMITS.rateMax, asked));
     if (prev !== null && prev.timeline === p.timeline && prev.rate === rate) {
       const predicted = seconds(prev.time) + ((rate ?? 0) * (this.#now() - prev.sentAt)) / 1000;
       if (rate === undefined ? prev.time === p.time : Math.abs(predicted - seconds(p.time)) < FOLLOW_S) return;
@@ -213,6 +247,11 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
     if (JSON.stringify(next) === JSON.stringify(this.#selection)) return;
     this.#selection = next;
     this.#schedule(next === null);
+  }
+
+  /** Whether the local drag is set (it goes by itself when a new handle cannot hold it; `on` hears that). */
+  get dragging(): boolean {
+    return this.#drag !== null;
   }
 
   /** Everyone else on the project, in the order they were first heard. */
@@ -244,10 +283,6 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
     } catch {
       // gone with the connection: the server drops the state with it
     }
-  }
-
-  get #branchId(): string {
-    return this.#o.branchId ?? this.#o.branch;
   }
 
   #open(): void {
@@ -298,7 +333,7 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
 
   /** Marks the state changed: sent now when `urgent` (a clear), else within the throttle. */
   #schedule(urgent: boolean): void {
-    if (this.#closed) return;
+    if (this.#closed || this.error !== undefined) return;
     this.#dirty = true;
     this.#urgent ||= urgent;
     if (this.#inflight) return;
@@ -315,10 +350,12 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
     this.#sendTimer = undefined;
     this.#dirty = false;
     this.#urgent = false;
-    this.#inflight = true;
-    this.#lastSent = this.#now();
     const state = this.#state();
     const empty = Object.keys(state).length === 0;
+    // Nothing shown and nothing to show (no snapshot yet, say): nothing to say. A snapshot sends it.
+    if (empty && !this.#shown) return;
+    this.#inflight = true;
+    this.#lastSent = this.#now();
     this.#shown = !empty;
     this.#sentDrag = state.drag !== undefined;
     if (this.#refreshTimer !== undefined) this.#timers.clear(this.#refreshTimer);
@@ -331,10 +368,19 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
     }
     answer
       .then(
-        // Over the server's rate: the latest is sent again after the throttle (never queued there).
-        (r) => void (r.accepted || r.reason !== "rate" || (this.#dirty = true)),
-        // A lost update: the refresh, or the republish after a resubscribe, sends it again.
-        () => undefined,
+        (r) => {
+          this.refused = undefined;
+          // Over the server's rate: the latest is sent again after the throttle (never queued there).
+          if (!r.accepted && r.reason === "rate") this.#dirty = true;
+        },
+        (e: unknown) => {
+          // A lost update: the refresh, or the republish after a resubscribe, sends it again. A
+          // refusal would be refused again: that state is not sent again until it changes.
+          if (transport(e)) return;
+          this.refused = e as FinErrorLike;
+          if (this.#refreshTimer !== undefined) this.#timers.clear(this.#refreshTimer);
+          this.#refreshTimer = undefined;
+        },
       )
       .finally(() => {
         this.#inflight = false;
@@ -365,7 +411,10 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
         if (this.#closed) return;
         if (!transport(e)) {
           this.error = e as FinErrorLike;
+          for (const t of [this.#sendTimer, this.#refreshTimer]) if (t !== undefined) this.#timers.clear(t);
+          this.#sendTimer = this.#refreshTimer = undefined;
           this.#dropAll();
+          this.#notify();
           return;
         }
       }
@@ -414,9 +463,9 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
    * Sets the overlays the handle should draw now: others' drags under the frame rule, by rank,
    * then the local one. `strictSelf`: the local drag's refusal is thrown (the caller's own).
    */
-  #redraw(strictSelf = false): void {
+  #redraw(strictSelf = false): boolean {
     const h = this.#handle();
-    if (h === undefined) return;
+    if (h === undefined) return false;
     if (this.#on !== h) {
       // A new handle holds none of them.
       this.#on = h;
@@ -456,6 +505,7 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
     }
     changed = this.#drawSelf(h, strictSelf) || changed;
     if (changed) this.#o.session.changed();
+    return changed;
   }
 
   /** The local drag on `h`; whether it changed. */
@@ -475,10 +525,11 @@ export class Presence<S extends PresenceHandle = PresenceHandle> {
       return true;
     } catch (e) {
       if (strict) throw e;
-      // It named what this handle does not hold: it goes, as PendingQueue's do.
+      // It named what this handle does not hold: it goes, as PendingQueue's do (the caller hears
+      // it on `on`, and the snapshot that brought the handle clears it for everyone).
       this.#drag = null;
       this.#selfOn = null;
-      return false;
+      return true;
     }
   }
 }

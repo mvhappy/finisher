@@ -6,14 +6,19 @@
  * a malformed field is left out rather than the item refused, and a selected `kind` this client
  * does not know is skipped (its ids, known or not, are kept: the receiver may be behind).
  */
+import type { ClientSelected } from "@finisher/contracts";
 import type { Generation } from "@finisher/core-types";
 import { sameGeneration } from "./pending-errors.ts";
 
 export { sameGeneration };
 
-const KINDS = new Set(["item", "track", "asset", "marker", "transition"]);
-/** The drag ops one state holds at most (contracts `PRESENCE_DRAG_OPS_MAX`). */
-const DRAG_OPS_MAX = 16;
+/** The contracts' bounds this client keeps (`PRESENCE_*`), and its own send rate and the core's overlay cap. */
+export const PRESENCE_LIMITS = { refreshMs: 4_000, ttlMs: 10_000, dragOpsMax: 16, selectionMax: 64, rateMax: 16, publishPerS: 20, overlaysMax: 8 } as const;
+
+/** A selected entity's kind (contracts `ClientSelected`; a type-only import: no Effect is loaded). */
+export type SelectedKind = (typeof ClientSelected.Type)["kind"];
+/** Every `SelectedKind`, once: a test holds it equal to the contract's literals. */
+export const SELECTED_KINDS: ReadonlySet<string> = new Set(["item", "track", "asset", "marker", "transition"] satisfies SelectedKind[]);
 
 export interface PresenceSenderRef {
   readonly kind: string;
@@ -91,7 +96,7 @@ function atOf(v: unknown): Entry["at"] {
 
 function dragOf(v: unknown): Entry["drag"] {
   const ops = obj(v)?.ops;
-  if (!Array.isArray(ops) || ops.length === 0 || ops.length > DRAG_OPS_MAX) return undefined;
+  if (!Array.isArray(ops) || ops.length === 0 || ops.length > PRESENCE_LIMITS.dragOpsMax) return undefined;
   if (!ops.every((op) => typeof obj(op)?.op === "string")) return undefined;
   return { json: JSON.stringify(ops) };
 }
@@ -113,7 +118,7 @@ function stateOf(p: Obj): Omit<Entry, "sender" | "connection" | "branch" | "hear
     out.selection = p.selection.flatMap((s) => {
       const kind = str(obj(s)?.kind);
       const id = str(obj(s)?.id);
-      return kind !== undefined && id !== undefined && KINDS.has(kind) ? [{ kind, id }] : [];
+      return kind !== undefined && id !== undefined && SELECTED_KINDS.has(kind) ? [{ kind, id }] : [];
     });
   }
   const total = num(p.selectionTotal);

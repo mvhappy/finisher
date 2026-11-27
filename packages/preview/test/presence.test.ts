@@ -3,11 +3,17 @@
 // the same branch are transient overlays in the core under Task 7's frame rule, in a fixed order;
 // playheads, selections, agents and other branches are listed, never drawn. With a fake clock, a
 // fake session whose handle records its overlays, and a scripted `presence.*` RPC.
-import { PRESENCE_DRAG_OPS_MAX, PRESENCE_REFRESH_MS, PRESENCE_SELECTION_MAX, PRESENCE_TTL_MS } from "@finisher/contracts";
+import { ClientSelected, PRESENCE_DRAG_OPS_MAX, PRESENCE_RATE_MAX, PRESENCE_REFRESH_MS, PRESENCE_SELECTION_MAX, PRESENCE_TTL_MS } from "@finisher/contracts";
 import { describe, expect, it } from "vitest";
 import { PRESENCE_LIMITS, Presence, type PresenceHandle, type PresenceItemWire, type PresenceUpdateParams, type PresenceUpdateResult } from "../src/session/presence.ts";
+import { SELECTED_KINDS } from "../src/session/presence-read.ts";
 import type { SessionEvent } from "../src/session/snapshot.ts";
-import { deferred, settle } from "./support/pending-kit.ts";
+import { deferred } from "./support/pending-kit.ts";
+
+/** Lets every queued promise reaction run (the clock is fake: no timer needs a real turn). */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 40; i++) await Promise.resolve();
+};
 
 const gen = (n: number) => ({ incarnation: "inc-1", n });
 
@@ -27,7 +33,7 @@ class Clock {
   async advance(ms: number): Promise<void> {
     const end = this.t + ms;
     for (;;) {
-      await settle();
+      await flush();
       const [id, next] = [...this.#due.entries()].sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0] ?? [];
       if (next === undefined || next.at > end) break;
       this.#due.delete(id!);
@@ -35,7 +41,7 @@ class Clock {
       next.f();
     }
     this.t = end;
-    await settle();
+    await flush();
   }
 }
 
@@ -71,9 +77,12 @@ class FakeHandle implements PresenceHandle {
 
 class FakeSession {
   handle = new FakeHandle();
+  /** False until the first snapshot: `current()` throws, as `PreviewSession`'s does. */
+  ready = true;
   changes = 0;
   readonly #listeners = new Set<(e: SessionEvent) => void>();
   current(): FakeHandle {
+    if (!this.ready) throw { code: "PREVIEW_SESSION_CLOSED", message: "the first snapshot is not in yet", details: {} };
     return this.handle;
   }
   on(l: (e: SessionEvent) => void): () => void {
@@ -142,14 +151,19 @@ class FakePresenceRpc {
   }
 }
 
-async function start(o: { rev?: number } = {}) {
+async function start(o: { rev?: number; ready?: boolean; branch?: string; branchId?: string } = {}) {
   const clock = new Clock();
   const session = new FakeSession();
   if (o.rev !== undefined) session.handle.rev = o.rev;
+  if (o.ready === false) session.ready = false;
   const rpc = new FakePresenceRpc();
-  const presence = Presence.start({ rpc, projectId: "p1", branch: "main", session, now: clock.now, timers: clock, sleep: async () => {} });
+  /** The resubscribe backoffs asked for, in ms. */
+  const sleeps: number[] = [];
+  const sleep = async (ms: number) => void sleeps.push(ms);
+  const branch = o.branch ?? "main";
+  const presence = Presence.start({ rpc, projectId: "p1", branch, ...(o.branchId === undefined ? {} : { branchId: o.branchId }), session, now: clock.now, timers: clock, sleep });
   await clock.advance(0);
-  return { clock, session, rpc, presence, handle: () => session.handle };
+  return { clock, session, rpc, presence, sleeps, handle: () => session.handle };
 }
 
 const trim = (delta: string) => [{ op: "item.trim", item: "i1", edge: "start", delta, mode: "ripple" }];
@@ -165,7 +179,9 @@ const leftOf = (connection: string) => ({ type: "left", sender: ALICE, connectio
 
 describe("Presence", () => {
   it("limits_match_the_contract", () => {
-    expect(PRESENCE_LIMITS).toEqual({ refreshMs: PRESENCE_REFRESH_MS, ttlMs: PRESENCE_TTL_MS, dragOpsMax: PRESENCE_DRAG_OPS_MAX, selectionMax: PRESENCE_SELECTION_MAX, publishPerS: 20, overlaysMax: 8 });
+    expect(PRESENCE_LIMITS).toEqual({ refreshMs: PRESENCE_REFRESH_MS, ttlMs: PRESENCE_TTL_MS, dragOpsMax: PRESENCE_DRAG_OPS_MAX, selectionMax: PRESENCE_SELECTION_MAX, rateMax: PRESENCE_RATE_MAX, publishPerS: 20, overlaysMax: 8 });
+    // The reader's selected kinds are the contract's (`ClientSelected`), not a copy that drifts.
+    expect([...SELECTED_KINDS].sort()).toEqual([...ClientSelected.fields.kind.literals].sort());
   });
 
   it("publishes_self_transient_throttled", async () => {
@@ -505,5 +521,184 @@ describe("Presence", () => {
     await clock.advance(PRESENCE_REFRESH_MS * 2);
     expect(rpc.updates).toHaveLength(n);
     expect(() => presence.drag(trim("2/30"))).toThrow(expect.objectContaining({ code: "PREVIEW_SESSION_CLOSED" }));
+  });
+  it("state_set_before_first_snapshot_is_sent_on_it", async () => {
+    const { clock, rpc, presence, session } = await start({ ready: false });
+    presence.setPlayhead({ timeline: "tl", time: "1", playing: false });
+    presence.drag(trim("1/30"));
+    await clock.advance(100);
+    // Nothing to say yet: no committed position to name.
+    expect(rpc.updates).toEqual([]);
+    session.ready = true;
+    session.emit({ type: "snapshot", epoch: 1, rev: 5, reason: "start" });
+    await clock.advance(0);
+    expect(session.handle.overlays.get("self")).toBe(JSON.stringify(trim("1/30")));
+    expect(rpc.updates.at(-1)!.state).toEqual({ at: { generation: gen(0), rev: 5 }, timeline: "tl", playhead: { time: "1" }, drag: { branch: "main", ops: trim("1/30") } });
+    // And it is refreshed from then on.
+    const n = rpc.updates.length;
+    await clock.advance(PRESENCE_REFRESH_MS);
+    expect(rpc.updates).toHaveLength(n + 1);
+  });
+
+  it("new_generation_republishes_at", async () => {
+    const { clock, rpc, presence, session } = await start();
+    presence.setSelection([{ kind: "item", id: "i1" }]);
+    await clock.advance(100);
+    expect(rpc.updates.at(-1)!.state.at).toEqual({ generation: gen(0), rev: 5 });
+    session.handle = new FakeHandle(2, 1);
+    session.emit({ type: "snapshot", epoch: 2, rev: 2, reason: "rewound" });
+    // Within the throttle, not at the next refresh: peers would list this sender as stale.
+    await clock.advance(50);
+    expect(rpc.updates.at(-1)!.state.at).toEqual({ generation: gen(1), rev: 2 });
+  });
+
+  it("playhead_rate_and_time_are_checked", async () => {
+    const { clock, rpc, presence } = await start();
+    const sent = async (p: Parameters<typeof presence.setPlayhead>[0]) => {
+      presence.setPlayhead(p);
+      await clock.advance(100);
+      return rpc.updates.at(-1)!.state.playhead;
+    };
+    // The contract refuses a rate of 0, past ±16 or not finite, and the whole update with it.
+    expect(await sent({ timeline: "tl", time: "1", playing: true, rate: 0 })).toEqual({ time: "1" });
+    expect(await sent({ timeline: "tl", time: "2", playing: true, rate: 40 })).toEqual({ time: "2", rate: 16 });
+    expect(await sent({ timeline: "tl", time: "3", playing: true, rate: -40 })).toEqual({ time: "3", rate: -16 });
+    expect(await sent({ timeline: "tl", time: "4", playing: true, rate: Number.NaN })).toEqual({ time: "4" });
+    expect(await sent({ timeline: "tl", time: "5", playing: true, rate: Number.POSITIVE_INFINITY })).toEqual({ time: "5" });
+    // A time that is not the model's rational, or is negative, is the caller's error.
+    for (const time of ["-1", "-1/2", "1.5", "abc", "", "1/0", `${"9".repeat(65)}`]) {
+      expect(() => presence.setPlayhead({ timeline: "tl", time }), time).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+    }
+    expect(await sent({ timeline: "tl", time: "7/2" })).toEqual({ time: "7/2" });
+  });
+
+  it("refused_update_not_repeated", async () => {
+    const { clock, rpc, presence } = await start();
+    rpc.answer = () => Promise.reject({ code: "INVALID_FORMAT", message: "refused", details: {} });
+    presence.setSelection([{ kind: "item", id: "i1" }]);
+    await clock.advance(100);
+    expect(rpc.updates).toHaveLength(1);
+    expect(presence.refused).toMatchObject({ code: "INVALID_FORMAT" });
+    // The same state is not sent again every refresh.
+    await clock.advance(PRESENCE_REFRESH_MS * 3);
+    expect(rpc.updates).toHaveLength(1);
+    // A new state is.
+    rpc.answer = () => ({ accepted: true });
+    presence.setSelection([{ kind: "item", id: "i2" }]);
+    await clock.advance(100);
+    expect(rpc.updates).toHaveLength(2);
+    expect(presence.refused).toBeUndefined();
+    await clock.advance(PRESENCE_REFRESH_MS);
+    expect(rpc.updates).toHaveLength(3);
+  });
+
+  it("self_drag_lost_on_new_handle_is_cleared_for_others", async () => {
+    const { clock, rpc, presence, session } = await start();
+    let heard = 0;
+    presence.on(() => heard++);
+    presence.drag(trim("1/30"));
+    await clock.advance(100);
+    expect(presence.dragging).toBe(true);
+    const next = new FakeHandle(6);
+    next.refuse.add(JSON.stringify(trim("1/30")));
+    session.handle = next;
+    const before = heard;
+    session.emit({ type: "snapshot", epoch: 2, rev: 6, reason: "reconnect" });
+    await clock.advance(0);
+    expect(presence.dragging).toBe(false);
+    expect(heard).toBeGreaterThan(before);
+    // Cleared for everyone at once, not left to expire.
+    expect(rpc.updates.at(-1)!.state).toEqual({});
+  });
+
+  it("session_changes_notify_listeners", async () => {
+    const { clock, rpc, presence, session, handle } = await start({ rev: 5 });
+    rpc.stream.push(dragOf("c1", trim("1/15"), { rev: 6 }));
+    await clock.advance(0);
+    let heard = 0;
+    presence.on(() => heard++);
+    handle().rev = 6;
+    session.emit({ type: "applied", epoch: 1, rev: 6 });
+    expect(presence.others()[0]!.drag).toBe("drawn");
+    expect(heard).toBe(1);
+    // A record that changes nothing of it says nothing.
+    handle().rev = 7;
+    session.emit({ type: "applied", epoch: 1, rev: 7 });
+    expect(heard).toBe(1);
+  });
+
+  it("final_error_stops_publishing", async () => {
+    const { clock, rpc, presence } = await start();
+    rpc.stream.fail({ code: "UNKNOWN_RPC", message: "no such RPC", details: {} });
+    await clock.advance(0);
+    expect(presence.error).toMatchObject({ code: "UNKNOWN_RPC" });
+    presence.drag(trim("1/30"));
+    presence.setPlayhead({ timeline: "tl", time: "1" });
+    await clock.advance(PRESENCE_REFRESH_MS * 2);
+    expect(rpc.updates).toEqual([]);
+    // Drawn here all the same: it is the user's own drag.
+    expect(presence.dragging).toBe(true);
+  });
+
+  it("branch_id_needed_off_main", async () => {
+    await expect(start({ branch: "feature" })).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    // `name#id` names its id; an explicit `branchId` does too.
+    for (const o of [{ branch: "feature#br-9" }, { branch: "feature", branchId: "br-9" }]) {
+      const { clock, rpc, handle, presence } = await start(o);
+      rpc.stream.push(dragOf("c1", trim("1/15"), { branch: "br-9" }));
+      await clock.advance(0);
+      expect(handle().drawn()).toEqual([trim("1/15")]);
+      expect(presence.others()[0]!.sameBranch).toBe(true);
+    }
+  });
+
+  it("drag_start_anchored_on_age_and_reanchored_after_resubscribe", async () => {
+    const { clock, rpc, handle } = await start();
+    await clock.advance(1000);
+    // c-new's drag reached the server later than c-old's, though c-old's item arrived second.
+    rpc.stream.push(dragOf("c-new", trim("2/15"), { age: 100 }));
+    rpc.stream.push(dragOf("c-old", trim("1/15"), { age: 600 }));
+    await clock.advance(0);
+    expect(handle().drawn()).toEqual([trim("1/15"), trim("2/15")]);
+    // Its later states (with their own ages) keep where it began.
+    await clock.advance(1000);
+    rpc.stream.push(dragOf("c-old", trim("3/15"), { age: 0 }));
+    await clock.advance(0);
+    expect(handle().drawn()).toEqual([trim("3/15"), trim("2/15")]);
+    // After a resubscribe the hub's ages are the latest states': the order is anchored again.
+    rpc.stream.end();
+    await clock.advance(0);
+    rpc.stream.push(dragOf("c-old", trim("3/15"), { age: 0 }));
+    rpc.stream.push(dragOf("c-new", trim("2/15"), { age: 50 }));
+    await clock.advance(0);
+    expect(handle().drawn()).toEqual([trim("2/15"), trim("3/15")]);
+  });
+
+  it("rev_gated_drags_do_not_take_slots", async () => {
+    const { clock, rpc, presence, handle } = await start({ rev: 5 });
+    for (let i = 0; i < 7; i++) {
+      rpc.stream.push(dragOf(`c${i}`, trim(`${i + 1}/30`)));
+      await clock.advance(10);
+    }
+    // Newer, but ahead of this client's rev: waiting, and not counted among the 7.
+    rpc.stream.push(dragOf("c-ahead", trim("1/2"), { rev: 9 }));
+    await clock.advance(10);
+    expect(handle().drawn()).toEqual(Array.from({ length: 7 }, (_, i) => trim(`${i + 1}/30`)));
+    expect(presence.others().find((o) => o.connection === "c-ahead")!.drag).toBe("waiting");
+  });
+
+  it("resubscribe_backs_off_from_the_second_short_stream", async () => {
+    const { clock, rpc, sleeps } = await start();
+    for (let i = 0; i < 6; i++) {
+      rpc.stream.end();
+      await clock.advance(0);
+    }
+    expect(rpc.streams).toHaveLength(7);
+    expect(sleeps).toEqual([250, 500, 1000, 2000, 4000]);
+    // A stream that stayed open longer than 10 s resets it.
+    await clock.advance(11_000);
+    rpc.stream.end();
+    await clock.advance(0);
+    expect(sleeps).toHaveLength(5);
   });
 });
