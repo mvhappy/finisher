@@ -5,23 +5,18 @@ codex/usage.ts + rollback.ts, run_provider_turns (agent 0021), turnStarted.provi
 plan Step 1 tests in agent-codex-{budget,resume}.test.ts on fake-codex; unblock #828 (subscription basis).
 
 ## Status
-- Done: all code, both test files, fake-codex `revertFails` count (+ Rust test), regen (PricingUnknown
-  details), plan Task 13 As-built note with the judge's rulings (Q1-Q7), boxes ticked.
-- Left: run the tests green, then checks, Opus review, land.
+- Built, tested, Opus-reviewed (findings 1-3 fixed, 4 an accepted residual in the As-built note).
+- Merged integration bf5a28557; regen no diff, tsc, 78/78 codex/store tests, gates 58/58 green.
+- e2e: 21/23 scenarios pass; library (a.mov never probed) and workspace (fake harness turn
+  wrote no results) fail; both outside this diff; checking them on pure integration.
 
 ## Next step
-- Run vitest FROM THE REPO ROOT (root config builds the test-hooks binding; from apps/finisherd
-  Codex is undetected -> HARNESS_UNKNOWN): `pnpm exec vitest run apps/finisherd/test/agent-codex-budget.test.ts`
-  then agent-codex-resume, agent-codex-{session,map,auto}, agent-store, agent-claude-resume
-  (crash child now takes FIN_CRASH_HARNESS), the formatVersion-21 tests (agent-trust/adopt/
-  remember-lift/eval-tag), contracts agent-events.
-- Then: finisherd tsc, `cargo test -p fin-agent-fakes`, `pnpm regen` (no diff), gates, e2e (plan says
-  `pnpm e2e`), Opus review on `git diff home/sp4c-edit-breadth...HEAD`, land (renumber 0021 if taken).
+- If library/workspace fail on integration too: land (merge commit, Task: #835, tasks done 835).
+- Gitea unreachable (DNS) since the last run: push and land once it resolves.
 
 ## Blockers/questions
-- none
+- git.home.olhapi.com does not resolve from this host.
 
 ## Last verification
-- contracts agent-events.test.ts: pass. budget "usage memory" unit tests: 7 pass (FAIL before the module).
-- finisherd tsc: clean but the PricingUnknown error, fixed by the regen now committed (not re-run).
-- Runtime/fake tests: not yet run with the root config (first run, from apps/finisherd, was invalid).
+- vitest (repo root) agent-codex-{budget,resume,session}, agent-store: 78 passed.
+- gates: all passed. e2e per scenario: library=1 workspace=1, the rest 0.
