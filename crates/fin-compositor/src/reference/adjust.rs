@@ -8,9 +8,10 @@
 use fin_media::Size;
 
 use super::mipchain::Image;
+use super::stages::Composites;
 use crate::adjust::{Adjustment, mix};
 
-pub(crate) fn draw(acc: &mut [[f32; 4]], target: Size, a: &Adjustment) {
+pub(crate) fn draw(acc: &mut [[f32; 4]], target: Size, a: &Adjustment, mattes: &Composites) {
     let (w, h) = (target.width as usize, target.height as usize);
     let below = Image {
         width: w,
@@ -20,8 +21,8 @@ pub(crate) fn draw(acc: &mut [[f32; 4]], target: Size, a: &Adjustment) {
     let mask = a
         .mask
         .as_ref()
-        .map(|m| super::stages::apply(m, below.clone()).0);
-    let (adjusted, delta) = super::stages::apply(&a.chain, below);
+        .map(|m| super::stages::apply(m, below.clone(), mattes).0);
+    let (adjusted, delta) = super::stages::apply(&a.chain, below, mattes);
     debug_assert!(delta > 0 || (adjusted.width, adjusted.height) == (w, h));
     for y in 0..h {
         for x in 0..w {

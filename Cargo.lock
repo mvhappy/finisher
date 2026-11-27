@@ -1097,11 +1097,13 @@ name = "example-rust-tools"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "blake3",
  "fin-core",
  "fin-jobs",
  "fin-plugin-api",
  "fin-plugin-sdk",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1191,14 +1193,17 @@ dependencies = [
 name = "fin-analyze"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "blake3",
  "fin-core",
+ "fin-jobs",
  "fin-plugin-api",
  "fin-plugin-sdk",
  "fin-speech",
  "serde",
  "serde_json",
  "symphonia",
+ "tempfile",
 ]
 
 [[package]]
@@ -1575,6 +1580,7 @@ name = "fin-plugin-sdk"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
+ "blake3",
  "fin-core",
  "fin-jobs",
  "fin-plugin-api",
@@ -1596,6 +1602,7 @@ name = "fin-plugin-test"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
+ "blake3",
  "fin-core",
  "fin-jobs",
  "fin-plugin-api",

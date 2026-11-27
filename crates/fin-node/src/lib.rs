@@ -54,6 +54,7 @@ mod cert;
 mod client_tx;
 mod commit_log;
 mod create_beneath;
+mod door;
 mod engine;
 mod eval;
 mod fonts;

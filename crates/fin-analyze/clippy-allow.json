@@ -6,5 +6,13 @@
   {
     "path": "tests/onnx_sessions.rs",
     "reason": "The A1 row reads and (under FIN_A1_BLESS, Linux x64 only) writes its committed reference JSON under the package directory; it is not a library reader."
+  },
+  {
+    "path": "tests/host_io.rs",
+    "reason": "The adapter rows play the host: they write media.pcm's copies into the job's in/ and read the artifact back from out/, test directories they made; not a library reader."
+  },
+  {
+    "path": "tests/binary.rs",
+    "reason": "The real-binary rows play the host: they write media.pcm's copies into the job's in/ and read the artifact back from out/, test directories they made; not a library reader."
   }
 ]

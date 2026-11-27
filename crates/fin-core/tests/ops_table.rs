@@ -474,6 +474,19 @@ fn every_variant() -> Vec<Op> {
         }
         .into(),
     );
+    // Schema 12 (arch D47, #314): the mask list ops, an undo's add with its keyframes.
+    for v in [
+        serde_json::json!({ "op": "mask.add", "item": "c1", "id": "mk2", "at": 0,
+            "mask": { "source": { "kind": "track", "track": "t3", "channel": "luma" } },
+            "keyframes": { "masks.mk2.feather": [
+                { "id": "kf4", "at": "0", "value": 2.0, "interp": { "type": "hold" } }] } }),
+        serde_json::json!({ "op": "mask.update", "item": "c1", "mask": "mk2",
+            "source": { "kind": "matte", "matte": "a4" } }),
+        serde_json::json!({ "op": "mask.move", "item": "c1", "mask": "mk2", "to": 1 }),
+        serde_json::json!({ "op": "mask.drop", "item": "c1", "mask": "mk2" }),
+    ] {
+        ops.push(serde_json::from_value(v).unwrap());
+    }
     // The test-only synthetic op (#317).
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     ops.push(
@@ -545,7 +558,11 @@ fn every_variant() -> Vec<Op> {
             | Op::MaskSet(_)
             | Op::MaskRemove(_)
             | Op::TrackCloseRange(_)
-            | Op::TrackOpenRange(_) => {}
+            | Op::TrackOpenRange(_)
+            | Op::MaskAdd(_)
+            | Op::MaskUpdate(_)
+            | Op::MaskMove(_)
+            | Op::MaskDrop(_) => {}
             #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
             Op::SkewProbe(_) => {}
         }
@@ -635,6 +652,7 @@ fn styles_and_fonts() -> Vec<Op> {
         fin_core::CaptionMerge {
             item: "cap1".into(),
             with: "cap2".into(),
+            keep_source: false,
         }
         .into(),
         fin_core::CaptionSetStyle {

@@ -241,7 +241,8 @@ fn corpus_covers_the_plan() {
                     continue;
                 }
                 // Registry form: `effects.<fx>.<param>` is `<kind>.<param>`; a slot is keyed
-                // by its template's slot kind.
+                // by its template's slot kind; a mask list entry's `masks.<mk>.<param>` is
+                // `masks.<id>.<param>` (arch D47).
                 let name = match path.split_once('.') {
                     Some(("effects", rest)) => {
                         let (fx, param) = rest.split_once('.').unwrap();
@@ -255,6 +256,11 @@ fn corpus_covers_the_plan() {
                         let lottie = p.assets[asset].lottie.as_ref().unwrap();
                         let s = lottie.slots.iter().find(|s| s.id == slot).unwrap();
                         format!("slots.<{}>", s.kind)
+                    }
+                    Some(("masks", rest)) => {
+                        let (mk, param) = rest.split_once('.').unwrap();
+                        assert!(item.common.masks.iter().any(|m| m.id == mk), "{path}");
+                        format!("masks.<id>.{param}")
                     }
                     _ => path.clone(),
                 };

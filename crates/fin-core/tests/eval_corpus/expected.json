@@ -1066,5 +1066,35 @@
     "case": "24-frame-blend",
     "t": "3/2",
     "blake3": "f5c534b3695b03e0a3ca24ab2ed79ab97ea11d99ae32d3888e1a24d525724af9"
+  },
+  {
+    "case": "25-mask-list",
+    "t": "0",
+    "blake3": "fe67d85292ff72e4fabfb90f3402f1fa178af3cd55ce99961d9d0a69995b4566"
+  },
+  {
+    "case": "25-mask-list",
+    "t": "1",
+    "blake3": "a15364cf4697742fac7c88e809d375c4d3242c20dcb498c914361f7c4780b8f1"
+  },
+  {
+    "case": "25-mask-list",
+    "t": "5/2",
+    "blake3": "ee63d045f5a0b215480299c8896b221d00f62e8648c09e41675f65c76299f689"
+  },
+  {
+    "case": "25-mask-list",
+    "t": "4",
+    "blake3": "92a7ca169e29611318beebd09d1b7f7aea222780a0fd2a248e589d11e41a72ac"
+  },
+  {
+    "case": "25-mask-list",
+    "t": "59/10",
+    "blake3": "1bd697bfcd742129d72fa0079cf88d9c57dffb0c1dcd1b3e530d2fa5384750ec"
+  },
+  {
+    "case": "25-mask-list",
+    "t": "6",
+    "blake3": "bf6b6f8e4a4aba81e6bd0f533ede8b6c11c6cd6886e8289fb749399ae82fc837"
   }
 ]

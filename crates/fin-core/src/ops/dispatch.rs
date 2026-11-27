@@ -177,6 +177,10 @@ pub(crate) fn prunes(op: &Op) -> bool {
                 | Op::CaptionSetStyle(_)
                 | Op::MaskSet(_)
                 | Op::MaskRemove(_)
+                | Op::MaskAdd(_)
+                | Op::MaskUpdate(_)
+                | Op::MaskMove(_)
+                | Op::MaskDrop(_)
         )
 }
 
@@ -302,6 +306,10 @@ ops_table! {
     MaskRemove => mask_remove,
     TrackCloseRange => track_close_range,
     TrackOpenRange => track_open_range,
+    MaskAdd => mask_add,
+    MaskUpdate => mask_update,
+    MaskMove => mask_move,
+    MaskDrop => mask_drop,
     ClipInsert => clip_insert,
     ClipTrim => clip_trim,
     ClipDelete => clip_delete,

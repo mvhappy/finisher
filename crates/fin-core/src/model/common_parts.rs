@@ -1,5 +1,5 @@
-//! The parts every item kind may carry beside its body: effects, the mask and the item's own
-//! audio (moved out of `item.rs` with schema 9's generator member; no wire change).
+//! The parts every item kind may carry beside its body: effects and the item's own audio (moved
+//! out of `item.rs` with schema 9's generator member; no wire change). Masks are `mask.rs`'s.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::model::item::ParamValue;
-use crate::model::{is_false, is_true, is_zero, is_zero_time};
+use crate::model::{is_true, is_zero, is_zero_time};
 use crate::time::Rational;
 
 /// One effect of an item (`fx<n>`, addressed as `(item, effect)`); `params` is sparse.
@@ -40,21 +40,6 @@ impl Effect {
         out.extend(self.params.values().filter_map(ParamValue::asset));
         out
     }
-}
-
-/// A matte that masks the item.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Mask {
-    /// A `matte` asset id (schema 7). An older free string that names no asset stays as it is
-    /// and renders `MATTE_MISSING` until relinked (plan 6D Decision 2).
-    pub matte: String,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub feather: f64,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub choke: f64,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub invert: bool,
 }
 
 /// The item's own audio: gain in dB, pan in −1…1, fades in seconds. A fade's offset

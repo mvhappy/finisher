@@ -16,6 +16,7 @@ use fin_media::Size;
 
 use super::matte::MattePicture;
 use super::{Lut3d, Stage, StageShader};
+use crate::matte_track::MatteKey;
 
 /// What a pass does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +87,10 @@ pub enum StageInput {
     Matte(Arc<MattePicture>),
     /// A picture of the chain (`texture_2d<f32>`, premultiplied).
     Picture(PassInput),
+    /// A track matte's composite (arch D47): the frame-space picture of a track in the layer's
+    /// timeline instance, made by the walk before the layer (`texture_2d<f32>`, premultiplied
+    /// R′G′B′A at the instance's accumulation size), each compositor holding its own.
+    Track(MatteKey),
 }
 
 /// One full-picture pass of a stage.
@@ -184,6 +189,9 @@ pub(crate) enum Bound<'a, T> {
     /// Another picture of the chain (the matte stage's alpha, read by its apply pass).
     #[cfg_attr(all(target_os = "wasi", not(feature = "reference")), allow(dead_code))]
     Picture(&'a T),
+    /// A track matte's composite, which the compositor looks up by its key.
+    #[cfg_attr(all(target_os = "wasi", not(feature = "reference")), allow(dead_code))]
+    Track(&'a MatteKey),
 }
 
 /// One pass to run: the stage and pass, the picture at binding 1, the inputs after it and the
@@ -247,6 +255,7 @@ pub(crate) fn execute<T: Clone>(
                 .map(|i| match i {
                     StageInput::Lut3d(l) => Bound::Lut3d(l),
                     StageInput::Matte(m) => Bound::Matte(m),
+                    StageInput::Track(k) => Bound::Track(k),
                     StageInput::Picture(sel) => {
                         Bound::Picture(&pick(*sel, &outs, &start, &original).0)
                     }

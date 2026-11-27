@@ -173,7 +173,8 @@ pub fn input_bytes(chain: &StageChain) -> u64 {
                 Arc::as_ptr(l).cast::<()>(),
                 u64::from(l.size).pow(3) * ACC_TEXEL,
             ),
-            StageInput::Picture(_) => continue,
+            // A track matte's composite is charged by the walk as it is made.
+            StageInput::Picture(_) | StageInput::Track(_) => continue,
         };
         if !seen.contains(&ptr) {
             seen.push(ptr);

@@ -78,6 +78,27 @@ pub struct HookReport {
     pub cold: Option<RunSummary>,
 }
 
+/// One declared analyzer (the `analyzer` profile).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyzerReport {
+    pub id: String,
+    /// The artifact kind it declares.
+    pub artifact: String,
+    /// Why it was not run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cold: Option<RunSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<RunSummary>,
+    /// `progress` messages in the cold run.
+    pub progress: usize,
+    /// The cold run's longest stretch without one (from its start to its end).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub longest_gap_ms: Option<u64>,
+}
+
 /// A host call the plugin made, as the fake host answered it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,6 +127,8 @@ pub struct Report {
     pub commands: Vec<CommandReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hooks: Vec<HookReport>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub analyzers: Vec<AnalyzerReport>,
     pub calls: Vec<CallRecord>,
     pub findings: Vec<Finding>,
 }

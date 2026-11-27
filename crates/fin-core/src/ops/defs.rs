@@ -20,8 +20,12 @@ use crate::ops::keyframe_set::KeyframeSet;
 use crate::ops::marker_add::MarkerAdd;
 use crate::ops::marker_remove::MarkerRemove;
 use crate::ops::marker_set::MarkerSet;
+use crate::ops::mask_add::MaskAdd;
+use crate::ops::mask_drop::MaskDrop;
+use crate::ops::mask_move::MaskMove;
 use crate::ops::mask_remove::MaskRemove;
 use crate::ops::mask_set::MaskSet;
+use crate::ops::mask_update::MaskUpdate;
 use crate::ops::param_set::ParamSet;
 use crate::ops::style_set_safe_area::StyleSetSafeArea;
 use crate::ops::timeline_add::TimelineAdd;
@@ -233,6 +237,18 @@ pub enum Op {
     /// Internal (inverse of `track.closeRange`): opens empty time on a track at `at`.
     #[serde(rename = "track.openRange")]
     TrackOpenRange(TrackOpenRange),
+    /// Adds an entry to an item's mask list (schema 12): a matte, a shape or a track matte.
+    #[serde(rename = "mask.add")]
+    MaskAdd(Box<MaskAdd>),
+    /// Replaces the source of an entry of an item's mask list.
+    #[serde(rename = "mask.update")]
+    MaskUpdate(Box<MaskUpdate>),
+    /// Moves an entry of an item's mask list to another index.
+    #[serde(rename = "mask.move")]
+    MaskMove(MaskMove),
+    /// Takes an entry (and the keyframes of its params) off an item's mask list.
+    #[serde(rename = "mask.drop")]
+    MaskDrop(MaskDrop),
     /// Client alias of `item.insert` of a clip in ripple mode.
     #[serde(rename = "clip.insert")]
     ClipInsert {

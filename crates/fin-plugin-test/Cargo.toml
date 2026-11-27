@@ -9,6 +9,8 @@ publish = false
 description = "The plugin test harness: a fake host for the fin-jobs envelope and the conformance profiles behind `fin-plugin test` (sub-project 8B)."
 
 [dependencies]
+# The analyzer profile checks an artifact's BLAKE3 as the host does (already locked).
+blake3 = "1"
 # Snapshot pages, `net.read` pages and request bodies are base64 in the envelope.
 base64 = "0.23"
 fin-core = { path = "../fin-core" }

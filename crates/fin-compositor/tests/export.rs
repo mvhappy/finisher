@@ -387,3 +387,74 @@ fn letterbox_reference_matches_gpu_t1() {
         assert_eq!(frame_nv12(&reference, vp.picture(), &vp), oracle);
     }
 }
+
+/// A masked export frame (arch D47, #314): eval corpus project 25 (a feathered shape, a
+/// two-matte fold, a track matte by luma, masks in two nested instances) at each of its
+/// frames, as the export hands it on: the oracle's NV12 is `nv12::from_rgb` of the reference,
+/// and the encoder's input (the GPU render, `FIN_GPU`) is within T1 of it per code.
+#[test]
+fn masked_export_frame_matches_the_reference() {
+    use common::corpus::Corpus;
+    use fin_core::eval::eval_frame;
+    use fin_core::{Rational, upcast_snapshot};
+
+    let case: serde_json::Value = serde_json::from_str(include_str!(
+        "../../fin-core/tests/eval_corpus/projects/25-mask-list.json"
+    ))
+    .unwrap();
+    let project = upcast_snapshot(case["project"].clone()).unwrap();
+    let times: Vec<Rational> = serde_json::from_value(case["frames"].clone()).unwrap();
+    #[cfg(not(target_os = "wasi"))]
+    let mut gpu = {
+        use fin_compositor::{AdapterChoice, Compositor, Gpu};
+        match Gpu::new(AdapterChoice::from_env().expect("FIN_GPU")) {
+            Ok(g) => {
+                let c = Compositor::new(&g);
+                Some((g, c))
+            }
+            Err(e) => {
+                assert!(
+                    std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1"),
+                    "FIN_REQUIRE_GPU=1 but there is no adapter: {e}"
+                );
+                eprintln!("notice: no GPU adapter, the reference half only ({e})");
+                None
+            }
+        }
+    };
+    let mut masked = 0;
+    for t in times {
+        let plan = eval_frame(&project, "tl1", t, None).unwrap();
+        masked +=
+            usize::from(plan.layers.iter().any(|l| !l.masks.is_empty()) && !plan.mattes.is_empty());
+        let out = Size::new(plan.resolution.width / 10, plan.resolution.height / 10);
+        let r = reference::render(&plan, &mut Corpus::new(&project), out);
+        assert!(r.skipped.is_empty(), "{t}: {:?}", r.skipped);
+        let oracle = from_rgba8(&r.rgba8, out);
+        assert_eq!(oracle, nv12::from_rgb(&rgb_of(&r.rgba8), out), "{t}");
+        #[cfg(not(target_os = "wasi"))]
+        if let Some((g, c)) = gpu.as_mut() {
+            let got = c.render(g, &plan, &mut Corpus::new(&project), out).unwrap();
+            assert_eq!(got.skipped, r.skipped, "{t}");
+            let m = t1(&r.rgba8, &got.rgba8);
+            assert!(passes(&m), "{t}: T1 {m:?}");
+            let encoder = from_rgba8(&got.rgba8, out);
+            for (plane, x, y) in [
+                ("y", &encoder.y, &oracle.y),
+                ("uv", &encoder.uv, &oracle.uv),
+            ] {
+                let d: Vec<u8> = x.iter().zip(y).map(|(p, q)| p.abs_diff(*q)).collect();
+                let over = d.iter().filter(|&&d| d > 2).count();
+                let max = d.iter().copied().max().unwrap_or(0);
+                assert!(
+                    max <= 8 && over as f64 <= 0.001 * d.len() as f64,
+                    "{t}: {plane}: max {max}, {over} codes over 2"
+                );
+            }
+        }
+    }
+    assert!(
+        masked >= 3,
+        "frames with a mask list and a track matte: {masked}"
+    );
+}

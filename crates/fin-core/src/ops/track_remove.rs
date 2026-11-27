@@ -1,7 +1,8 @@
 //! `track.remove`: takes a track off its timeline (plan 4C Task 12). A track holding items is
 //! `TRACK_NOT_EMPTY` (structural) unless `withItems`: then its items and transitions go with
 //! it, and the other members of their link groups keep their `link`. A locked track is
-//! `TRACK_LOCKED` (policy). The diff records every removed entity (items and transitions on
+//! `TRACK_LOCKED` (policy). A track another track's item reads as a matte (a `track` mask
+//! source, arch D47) is `MASK_SOURCE_IN_USE {item, mask, track}` (structural). The diff records every removed entity (items and transitions on
 //! the track, then the track); the inverse is the internal `track.restore` of the whole track
 //! at its index. No shift, and the transition pass does not run (the track is gone).
 
@@ -63,6 +64,8 @@ pub(crate) fn apply(
         .with_fix("remove it with its items (--with-items), or delete them first"));
     }
     check_unlocked(track, None, bindings)?;
+    // Structural, as `ASSET_IN_USE`: an item of another track reads it as a matte (arch D47).
+    crate::ops::util::masks::check_track_unused(project, &track.id)?;
     let timeline = &mut project.timelines[at.timeline];
     let track = timeline.tracks.remove(at.track);
     record_track(&track, ChangeKind::Removed, diff);

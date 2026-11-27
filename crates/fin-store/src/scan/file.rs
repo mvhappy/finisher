@@ -161,7 +161,7 @@ fn foreign_file(w: &mut Walk, f: &File, decode: bool, copy_of: Option<Provider>)
     let (path, name, meta) = (f.path, f.name, f.meta);
     let key = f.key.filter(|_| decode && meta.len <= SEGMENT_CAP);
     if key.is_some()
-        && let Some(c) = w.old.remove(path)
+        && let Some(c) = w.old.get(path).cloned()
         && c.hit(f)
     {
         w.out.push(c.entry.clone());
@@ -255,7 +255,7 @@ fn canonical(w: &mut Walk, f: &File, branch: &str, seg: bool) {
     if meta.len > if seg { SEGMENT_CAP } else { SNAPSHOT_CAP } {
         return w.out.push(damaged("too large".into()));
     }
-    if let Some(c) = w.old.remove(path)
+    if let Some(c) = w.old.get(path).cloned()
         && c.hit(f)
     {
         w.out.push(c.entry.clone());

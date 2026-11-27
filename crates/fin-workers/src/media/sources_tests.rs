@@ -29,6 +29,7 @@ fn layer(asset: &str) -> Layer {
         frame_blend: Default::default(),
         effects: Vec::new(),
         mask: None,
+        masks: vec![],
         transition: None,
         caption: None,
         graphic: None,

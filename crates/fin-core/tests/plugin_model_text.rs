@@ -682,6 +682,10 @@ fn every_model_string_is_classified() {
         "Item.timeline",
         "Keyframe.id",
         "Marker.id",
+        // A mask list entry's id, its matte asset and its matte track (arch D47).
+        "MaskEntry.id",
+        "MaskSource.matte",
+        "MaskSource.track",
         "ParamValue.asset",
         "Project.id",
         "Timeline.id",
@@ -714,6 +718,7 @@ fn every_model_string_is_classified() {
         "Item.kind",
         "LottieInfo.fonts",
         "Marker.color",
+        "MaskSource.kind",
         "SlotSpec.id",
         "SlotSpec.kind",
         "Stroke.color",

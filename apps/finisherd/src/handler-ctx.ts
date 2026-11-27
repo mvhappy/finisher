@@ -42,6 +42,7 @@ import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
+import { refreshPolicy } from "./media/refresh-wiring.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import type { AnalysesService } from "./analysis/api.ts";
@@ -181,6 +182,10 @@ export const makeHandlerCtx = Effect.gen(function* () {
   // Agent sessions (7A Task 7): branch reach over their root's subtree, path reach over their
   // project folder and its libraries, the server's author, `session_txs` after every write.
   const reach = new BranchReach(agents.store, agents.lineage, projects);
+  // 6E Task 27: the automatic refresh's server side (where agents write, live session subtrees,
+  // protected branches); without server data nothing refreshes on its own.
+  const refreshData = admin.control.serverData;
+  if (refreshData !== undefined) mediaProxy?.bindRefresh?.(refreshPolicy({ serverData: refreshData, projectDirs: () => registry.knownDirs(), sessions: agents.store, lineage: agents.lineage, projects, protectedBranches: (id) => reviews.chain.protectedBranches(id) }));
   // Then the outcome tracker (Task 11), once the session's own rows are written.
   // Then the review link (7B Task 11): a session's `review.request` is recorded and `branchReady` emitted.
   const workspace = workspaceDeps({ registry, store: agents.store, now: agents.clock.now, audit, transport: connections.transport }); // 7G Task 11

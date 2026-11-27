@@ -2706,10 +2706,10 @@
               "$ref": "#/$defs/ReadOnlyReason"
             }
           ],
-          "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`)."
+          "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`; stage 3: also the\nbranch's lease reason, `LEASE_HELD`, `LEASE_LOST` or `CATCHING_UP`, and `CATCHING_UP`\nwhile it rests on a differing seed)."
         },
         "scope": {
-          "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason).",
+          "description": "The branch whose fork or conflict copy caused it: this one or an ancestor (the branch\nitself for `REMOTE_OWNER` and a lease reason; for a differing seed, the branch whose\nseed differs: this one or an ancestor).",
           "type": "string"
         }
       },
@@ -3067,6 +3067,10 @@
       "properties": {
         "item": {
           "type": "string"
+        },
+        "keepSource": {
+          "description": "Internal, written only by the record step from schema 12 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 13 did. Absent when\nfalse.",
+          "type": "boolean"
         },
         "with": {
           "type": "string"
@@ -8479,6 +8483,16 @@
           },
           "type": "array"
         },
+        "mattes": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Layer"
+            },
+            "type": "array"
+          },
+          "description": "The track mattes of the evaluated timeline (arch D47): per track a mask list reads,\nits layers at `t` over transparent (a hidden track's too), bottom first. A nested\ninstance's are its [`NestedPlan::mattes`]. Absent when no layer reads one.",
+          "type": "object"
+        },
         "resolution": {
           "$ref": "#/$defs/Resolution"
         },
@@ -10953,6 +10967,13 @@
         "mask": {
           "$ref": "#/$defs/Mask"
         },
+        "masks": {
+          "description": "The mask list beside the legacy `mask` (schema 12, arch D47, #314): folded after it, in\norder (`model::mask`).",
+          "items": {
+            "$ref": "#/$defs/MaskEntry"
+          },
+          "type": "array"
+        },
         "opacity": {
           "format": "double",
           "type": "number"
@@ -12976,6 +12997,13 @@
         },
         "mask": {
           "$ref": "#/$defs/MaskPlan"
+        },
+        "masks": {
+          "description": "The enabled entries of the item's mask list, in order, folded after `mask` (arch D47);\nabsent when there are none, so plans without them keep their bytes.",
+          "items": {
+            "$ref": "#/$defs/MaskLayerPlan"
+          },
+          "type": "array"
         },
         "nested": {
           "allOf": [
@@ -15285,7 +15313,7 @@
       "type": "object"
     },
     "Mask": {
-      "description": "A matte that masks the item.",
+      "description": "A matte that masks the item (the legacy slot: the item's first mask, mode `intersect`).",
       "properties": {
         "choke": {
           "format": "double",
@@ -15305,6 +15333,158 @@
       },
       "required": [
         "matte"
+      ],
+      "type": "object"
+    },
+    "MaskAdd": {
+      "description": "`mask.add`: `mask` on `item` as entry `id`, at index `at` (appended when absent).",
+      "properties": {
+        "at": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
+        },
+        "keyframes": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Keyframe"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "mask": {
+          "$ref": "#/$defs/MaskSpec"
+        }
+      },
+      "required": [
+        "item",
+        "id",
+        "mask"
+      ],
+      "type": "object"
+    },
+    "MaskDrop": {
+      "description": "`mask.drop`: entry `mask` off `item`.",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "mask": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "mask"
+      ],
+      "type": "object"
+    },
+    "MaskEntry": {
+      "description": "One mask of an item's list (`mk<n>`, unique per item; a split copies it with its id).",
+      "properties": {
+        "choke": {
+          "description": "Timeline px, −1000…1000: positive shrinks the edge.",
+          "format": "double",
+          "type": "number"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "feather": {
+          "description": "Timeline px, at least 0.",
+          "format": "double",
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "invert": {
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/MaskMode"
+        },
+        "source": {
+          "$ref": "#/$defs/MaskSource"
+        }
+      },
+      "required": [
+        "id",
+        "source"
+      ],
+      "type": "object"
+    },
+    "MaskLayerPlan": {
+      "description": "One enabled mask list entry at the plan's time.",
+      "properties": {
+        "choke": {
+          "description": "Timeline px, −1000…1000 (as [`super::MaskPlan::choke`]).",
+          "format": "double",
+          "type": "number"
+        },
+        "feather": {
+          "description": "Timeline px, at least 0 (as [`super::MaskPlan::feather`]).",
+          "format": "double",
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "invert": {
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/MaskMode"
+        },
+        "source": {
+          "$ref": "#/$defs/MaskSourcePlan"
+        }
+      },
+      "required": [
+        "id",
+        "mode",
+        "feather",
+        "choke",
+        "invert",
+        "source"
+      ],
+      "type": "object"
+    },
+    "MaskMode": {
+      "description": "How a mask combines with the masks before it (`m` the value so far, `c` its coverage):\n`intersect` `m·c`, `subtract` `m·(1 − c)`, `add` `m + c − m·c`. The fold starts at 0 when\nthe first mask adds, else at 1.",
+      "enum": [
+        "add",
+        "subtract",
+        "intersect"
+      ],
+      "type": "string"
+    },
+    "MaskMove": {
+      "description": "`mask.move`: entry `mask` of `item` to index `to`.",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "mask": {
+          "type": "string"
+        },
+        "to": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "item",
+        "mask",
+        "to"
       ],
       "type": "object"
     },
@@ -15383,6 +15563,235 @@
       ],
       "type": "object"
     },
+    "MaskSource": {
+      "description": "Where a mask's coverage comes from, tagged by `kind`: a `matte` asset, a `shape` or a\n`track` matte. A reader keeps a source of any other kind as it is (it draws nothing).",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "matte",
+              "type": "string"
+            },
+            "matte": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "matte"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ShapeMask"
+            },
+            {
+              "properties": {
+                "kind": {
+                  "const": "shape",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "properties": {
+            "channel": {
+              "$ref": "#/$defs/MatteChannel"
+            },
+            "kind": {
+              "const": "track",
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "track",
+            "channel"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MaskSourcePlan": {
+      "description": "Where an entry's coverage comes from, resolved.",
+      "oneOf": [
+        {
+          "description": "A `matte` asset read at `time`, by the matte time rule of [`super::MaskPlan::time`].",
+          "properties": {
+            "kind": {
+              "const": "matte",
+              "type": "string"
+            },
+            "matte": {
+              "type": "string"
+            },
+            "time": {
+              "$ref": "#/$defs/Rational"
+            }
+          },
+          "required": [
+            "kind",
+            "matte",
+            "time"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A rectangle or ellipse: `center` and `size` item-normalised over the display box before\ncrop, `rotation` degrees clockwise, `radius` 0…1 of the shorter half-side.",
+          "properties": {
+            "center": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "kind": {
+              "const": "shape",
+              "type": "string"
+            },
+            "radius": {
+              "format": "double",
+              "type": "number"
+            },
+            "rotation": {
+              "format": "double",
+              "type": "number"
+            },
+            "shape": {
+              "$ref": "#/$defs/ShapeKind"
+            },
+            "size": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "shape",
+            "center",
+            "size",
+            "rotation",
+            "radius"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The composite of `track` in the same timeline instance: its layers are the plan's\n`mattes[track]` (the frame's, or the nested instance's).",
+          "properties": {
+            "channel": {
+              "$ref": "#/$defs/MatteChannel"
+            },
+            "kind": {
+              "const": "track",
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "track",
+            "channel"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A source kind this build does not know (`name`): it draws nothing, with a layer issue.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MaskSpec": {
+      "description": "A mask as `mask.add` gives it: an entry without its id.",
+      "properties": {
+        "choke": {
+          "format": "double",
+          "type": "number"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "feather": {
+          "format": "double",
+          "type": "number"
+        },
+        "invert": {
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/MaskMode"
+        },
+        "source": {
+          "$ref": "#/$defs/MaskSource"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "MaskUpdate": {
+      "description": "`mask.update`: entry `mask` of `item` reads `source`.",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "keyframes": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Keyframe"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "mask": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/MaskSource"
+        }
+      },
+      "required": [
+        "item",
+        "mask",
+        "source"
+      ],
+      "type": "object"
+    },
     "MasteringDisplay": {
       "description": "SMPTE ST 2086 mastering display colour volume (`mdcv`), in the box's own units:\nchromaticities in 0.00002, luminance in 0.0001 cd/m².",
       "properties": {
@@ -15454,6 +15863,14 @@
           "type": "string"
         }
       ]
+    },
+    "MatteChannel": {
+      "description": "Which value of a track matte's composite masks: its alpha, or the Rec. 709 luma of its\npremultiplied colour.",
+      "enum": [
+        "alpha",
+        "luma"
+      ],
+      "type": "string"
     },
     "MatteEncodeParams": {
       "additionalProperties": false,
@@ -16162,8 +16579,17 @@
       "type": "string"
     },
     "NestedPlan": {
-      "description": "The nested timeline of a group layer, the time evaluated on it (`sourceIn + local`) and\nits frame size.",
+      "description": "The nested timeline of a group layer, the time evaluated on it (`sourceIn + local`), its\nframe size, and the track mattes of this instance (as [`FramePlan::mattes`], at this\ninstance's time and resolution: two instances of one timeline never share them).",
       "properties": {
+        "mattes": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Layer"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
         "resolution": {
           "$ref": "#/$defs/Resolution"
         },
@@ -17454,6 +17880,86 @@
             }
           ],
           "description": "Internal (inverse of `track.closeRange`): opens empty time on a track at `at`."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MaskAdd"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "mask.add",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Adds an entry to an item's mask list (schema 12): a matte, a shape or a track matte."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MaskUpdate"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "mask.update",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Replaces the source of an entry of an item's mask list."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MaskMove"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "mask.move",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Moves an entry of an item's mask list to another index."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MaskDrop"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "mask.drop",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Takes an entry (and the keyframes of its params) off an item's mask list."
         },
         {
           "description": "Client alias of `item.insert` of a clip in ripple mode.",
@@ -22167,12 +22673,64 @@
         },
         "kind": {
           "$ref": "#/$defs/ItemKind"
+        },
+        "masks": {
+          "description": "Its enabled mask list entries, in order (arch D47); omitted when none.",
+          "items": {
+            "$ref": "#/$defs/RangeMask"
+          },
+          "type": "array"
         }
       },
       "required": [
         "item",
         "kind",
         "assets"
+      ],
+      "type": "object"
+    },
+    "RangeMask": {
+      "description": "One enabled entry of an item's mask list: its id, and the `matte` asset or the `track` it\nreads (neither for a shape, or a kind this build does not know).",
+      "properties": {
+        "mask": {
+          "type": "string"
+        },
+        "matte": {
+          "type": "string"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mask"
+      ],
+      "type": "object"
+    },
+    "RangeMatte": {
+      "description": "A track a folded mask list reads: the reading `item`, its entry (`mask`), the `track`, and\nthe items that track holds over the reader's part of the range, once each, in the order met.",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mask": {
+          "type": "string"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "mask",
+        "track",
+        "items"
       ],
       "type": "object"
     },
@@ -22187,6 +22745,12 @@
           "type": "array",
           "uniqueItems": true
         },
+        "composites": {
+          "description": "The most track matte composites one instant of the range makes; omitted when 0.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "fonts": {
           "description": "The sha256s of the faces the range's caption blocks are measured and drawn with.",
           "items": {
@@ -22198,6 +22762,13 @@
         "items": {
           "items": {
             "$ref": "#/$defs/RangeItem"
+          },
+          "type": "array"
+        },
+        "mattes": {
+          "description": "Each track a folded mask list reads, with the items it holds under the reader (arch\nD47); omitted when empty.",
+          "items": {
+            "$ref": "#/$defs/RangeMatte"
           },
           "type": "array"
         },
@@ -24983,7 +25554,7 @@
           "$ref": "#/$defs/Curve"
         },
         "kind": {
-          "$ref": "#/$defs/ShapeKind"
+          "$ref": "#/$defs/ShapeKind2"
         },
         "p": {
           "items": {
@@ -25003,6 +25574,14 @@
       "type": "object"
     },
     "ShapeKind": {
+      "description": "A shape mask's outline.",
+      "enum": [
+        "rect",
+        "ellipse"
+      ],
+      "type": "string"
+    },
+    "ShapeKind2": {
       "enum": [
         "fadeIn",
         "fadeOut",
@@ -25010,6 +25589,50 @@
         "crossOut"
       ],
       "type": "string"
+    },
+    "ShapeMask": {
+      "description": "A shape mask (module docs); `rotation` and `radius` are omitted at 0.",
+      "properties": {
+        "center": {
+          "description": "Item-normalised.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "radius": {
+          "description": "A rectangle's corner radius, 0…1 of the shorter half-side.",
+          "format": "double",
+          "type": "number"
+        },
+        "rotation": {
+          "description": "Degrees, clockwise.",
+          "format": "double",
+          "type": "number"
+        },
+        "shape": {
+          "$ref": "#/$defs/ShapeKind"
+        },
+        "size": {
+          "description": "Item-normalised.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "size"
+      ],
+      "type": "object"
     },
     "Shift": {
       "description": "Items on `track` at or after `from` moved by `by` (ripple), recorded by op `op` of the\ntransaction.",
@@ -29751,6 +30374,6 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
-  "x-minReaderSchema": 11,
-  "x-schemaVersion": 11
+  "x-minReaderSchema": 13,
+  "x-schemaVersion": 13
 }

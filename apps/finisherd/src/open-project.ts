@@ -3,18 +3,21 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Engine } from "@finisher/fin-node";
-import type { Semaphore } from "effect";
+import type { BranchLocks } from "./branch-locks.ts";
 import { projectIdIn } from "./chain/resolve.ts";
 import { asLocation, mayHold, projectRoots, type RootDirs, type Roots } from "./media/roots.ts";
 
-/** One open project: its engine and a commit lock. */
+/** One open project: its engine and its commit locks. */
 export interface OpenProject {
   readonly engine: Engine;
   /** The registry's number for this engine, rising with each one registered (`project.events`' `source`). */
   readonly epoch: number;
   readonly dir: string;
-  /** Serializes commit + publish so hubs see revs in commit order. */
-  readonly commitLock: Semaphore.Semaphore;
+  /**
+   * Serializes commit + publish per branch, so each hub sees its revs in commit order; writes to
+   * different branches run together (`branch-locks.ts`, U2 stage 3 Task 10).
+   */
+  readonly locks: BranchLocks;
   /** Releases the libraries its assets live in (5D Decision 28). */
   release?: () => void;
   /** Calls in flight on it, a commit or history write waiting for the lock among them. */

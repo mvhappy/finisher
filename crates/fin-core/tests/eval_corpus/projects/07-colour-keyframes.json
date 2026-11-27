@@ -16,7 +16,7 @@
   "project": {
     "id": "p1",
     "name": "Corpus",
-    "schemaVersion": 11,
+    "schemaVersion": 13,
     "rate": "30",
     "timelines": [
       {
