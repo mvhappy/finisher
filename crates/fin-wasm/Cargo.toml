@@ -91,3 +91,8 @@ proptest = { version = "1", default-features = false, features = ["std", "bit-se
 # its output against the committed A0 hashes (`tests/node/a0.mjs`).
 name = "a0_corpus"
 required-features = ["worklet"]
+
+[[example]]
+# The decode harness's fixtures (6F Task 13): it reads fin-container and the main build's fonts.
+name = "decode_fixtures"
+required-features = ["main"]
