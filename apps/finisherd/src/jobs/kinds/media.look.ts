@@ -11,7 +11,8 @@
 //   into a temporary file the host creates beside the destination and that is renamed over it
 //   (review B1). The name of every destination is built from the host's own params and plan
 //   samples (`p.at[i]`, `extra.planSamples[i]`), never from what the worker's answer says
-//   (review B2).
+//   (review B2). The result names the rev drawn: the snapshot `prepare` wrote (`extra.rev`),
+//   which may be past the params' `rev` (#688).
 // - With `agents.frames` withholding frames for the project when the frames are moved (#365,
 //   `media/held-frames.ts`): a look naming no folder goes to the server-only held folder, never
 //   `workspace/shared/look/`, and an agent's look naming one (an agent or MCP owner, or the
@@ -33,6 +34,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
 import { inside, LOOK_DIR, lookDestination } from "../../media/destination.ts";
 import { heldFramesDir, heldLookDestination, heldOutRefused, isAgentOut, sweepHeldFrames } from "../../media/held-frames.ts";
+import { generationKey, preparedRev } from "../../media/head-host.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import type { ShaderCache } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
@@ -124,13 +126,16 @@ export type LookJobParams = LookParams;
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "submit a media.look with its project, branch and rev");
 
 /**
- * The `(project, branch, rev, timeline, at, size, out, originals)` a look is: equal looks coalesce.
+ * The `(project, branch, generation, rev, timeline, at, size, out, originals)` a look is: equal
+ * looks coalesce. The generation is the branch's when the handler read `rev` (its host state,
+ * `generationKey`): after a rewind the branch may reach the same rev with other contents, and a
+ * look there must not join a job of the earlier one (#688: `fin look` marks what it drew as read).
  * An agent's look naming a folder (`agentOut` in its host state, #365) keys apart, so it never
  * joins an unmarked job, whose folder the job would not refuse once frames are withheld.
  */
 export function lookDedupe(p: LookJobParams, host?: unknown): string | undefined {
   if (p.projectId == null || p.branch == null || p.rev == null) return undefined;
-  const key = [p.projectId, p.branch, p.rev, p.timeline, p.at, p.size ?? null, p.outName, p.outDir ?? null, p.originals === true];
+  const key = [p.projectId, p.branch, generationKey(host), p.rev, p.timeline, p.at, p.size ?? null, p.outName, p.outDir ?? null, p.originals === true];
   return JSON.stringify(isAgentOut(host) ? [...key, "agentOut"] : key);
 }
 
@@ -365,6 +370,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
       Effect.tryPromise({
         try: async (): Promise<LookResult> => {
           const p = ctx.job.params;
+          // The rev drawn: the snapshot `prepare` wrote when the job ran, never the worker's (#688).
+          const rev = preparedRev(ctx.extra);
           const dir = p.projectId == null ? undefined : deps.projects.dirOf(p.projectId);
           if (dir === undefined) throw finError("PROJECT_NOT_FOUND", `project ${p.projectId ?? ""} is not open`, { projectId: p.projectId ?? null }, "open the project and look again");
           // `agents.frames` as it is now (#365): withheld, the server-only folder, and no folder an agent names.
@@ -421,7 +428,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
             frames.push({ ...f, at, file });
           }
           if (held && p.outDir == null) await sweepHeldFrames(deps.serverData, { projectId: p.projectId! });
-          return { ...ctx.result, frames };
+          const { rev: _worker, ...drawn } = ctx.result;
+          return { ...drawn, frames, rev };
         },
         catch: toFinError,
       }),

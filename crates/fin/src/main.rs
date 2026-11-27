@@ -32,6 +32,7 @@ mod pipe_client;
 #[cfg(windows)]
 mod private_windows;
 mod probed;
+mod proxy_tunnel;
 mod registry;
 mod registry_alias;
 mod registry_output;

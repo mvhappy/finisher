@@ -1,12 +1,10 @@
 //! The plugins feature's error codes (#323): seeded from the old exit tables, with the comments
-//! they stood under there; details typed in Task 4d (`plugins/manifest.rs`, `plugins/lifecycle.rs`).
+//! they stood under there; details typed in Task 4d (`plugins/manifest.rs`, `plugins/lifecycle.rs`)
+//! and 4c (`PLUGIN_CRASHED`, `PLUGIN_TIMEOUT` in `plugins/workers.rs`; `PLAN_MISMATCH`).
 //!
 //! Still `Open`, by design for now: the codes a plugin may answer with (`plugin-errors.ts`
 //! `PLUGIN_ANSWER_CODES`: the SDKs' contract and the egress broker's refusals), whose details are
-//! the plugin's own (`PluginError(code, message, details)`), relayed with `source: plugin`;
-//! `PLUGIN_CRASHED` and `PLUGIN_TIMEOUT`, which carry the jobs feature's `WORKER_CRASHED`,
-//! `WORKER_HUNG` and `JOB_TIMEOUT` details as given (`plugins/host/family.ts` `mapPluginError`);
-//! `PLAN_MISMATCH`, whose media raise sites give `expected` and `layout` different types.
+//! the plugin's own (`PluginError(code, message, details)`), relayed with `source: plugin`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -18,9 +16,12 @@ use crate::{Details, Entry};
 mod lifecycle;
 #[path = "plugins/manifest.rs"]
 mod manifest;
+#[path = "plugins/workers.rs"]
+mod workers;
 
 pub use lifecycle::*;
 pub use manifest::*;
+pub use workers::*;
 
 const F: &str = "plugins";
 
@@ -68,14 +69,14 @@ pub const CODES: &[Entry] = &[
     // nothing installed under that id; that version already installed; an older version
     // without `--allow-downgrade`; a bundled plugin (it updates with the app).
     Entry::typed::<PlanExpired>(F, Validation),
-    Entry::open(F, "PLAN_MISMATCH", Validation),
+    Entry::typed::<PlanMismatch>(F, Validation),
     Entry::typed::<PluginNotInstalled>(F, Validation),
     Entry::typed::<PluginAlreadyInstalled>(F, Validation),
     Entry::typed::<PluginDowngradeRefused>(F, Validation),
     Entry::typed::<PluginBundled>(F, Validation),
     // A plugin job's process crashed, hung or broke the envelope (sp8 §13; sp8b Task 4).
-    Entry::open(F, "PLUGIN_CRASHED", Conflict),
-    Entry::open(F, "PLUGIN_TIMEOUT", Conflict),
+    Entry::typed::<PluginCrashed>(F, Conflict),
+    Entry::typed::<PluginTimeout>(F, Conflict),
     Entry::open(F, "PLUGIN_PROTOCOL", Conflict),
     // A plugin job's output file failed its checks (`{reason}`; sp8 §13, sp8b Tasks 12-15).
     Entry::open(F, "PLUGIN_OUTPUT_INVALID", Conflict),

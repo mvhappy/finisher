@@ -37,6 +37,7 @@ import { framesPolicy } from "../agent/settings.ts";
 import type { AgentOrigin } from "../connections.ts";
 import { finError } from "../errors.ts";
 import { inside } from "./destination.ts";
+import type { HeadHost } from "./head-host.ts";
 
 /** Whether the owner's `agents.frames` withholds frames for `projectId` now (fails closed, `agent/settings.ts`). */
 export const framesHeld = (serverData: string, projectId: string): boolean => !framesPolicy(serverData, projectId).send;
@@ -133,12 +134,16 @@ export function hideHeldView(view: JobView, roots: readonly string[]): JobView {
   return view.kind === "media.look" && view.result !== undefined ? { ...view, result: hideHeldFiles(view.result, roots) } : view;
 }
 
-/** The host state a look from an agent leaves for its job (`media/look.ts`): the job refuses its folder too if frames are withheld by then. */
-export interface LookHost {
-  readonly agentOut: true;
+/**
+ * A look's host state (`media/look.ts`): the head its handler read (`HeadHost`, #688) and, for a
+ * look from an agent naming a folder, `agentOut`: the job refuses its folder too if frames are
+ * withheld by then.
+ */
+export interface LookHost extends HeadHost {
+  readonly agentOut?: true;
 }
 
-/** Whether a job's host state is [`LookHost`]. */
+/** Whether a job's host state marks an agent's folder ([`LookHost`]'s `agentOut`). */
 export const isAgentOut = (host: unknown): boolean => (host as { agentOut?: unknown } | null | undefined)?.agentOut === true;
 
 /**

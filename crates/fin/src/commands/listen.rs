@@ -170,9 +170,15 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ListenArgs) -> Result<V
             super::bounded::Follow::Result,
         )?
     };
+    // The head the job measured (#688; queued, the head the server read as it submitted the
+    // job). A server before #688 names none: the answer says the snapshot's, which the job
+    // measures or comes after, and marks no read, as `--no-wait` marks none.
+    let measured = answer["rev"].as_u64();
+    let rev = measured.unwrap_or(snap.rev);
     if a.no_wait {
-        // The job by its id (#571 item 4).
-        let mut out = json!({ "kind": "queued", "timeline": tl.id, "job": answer["job"].take() });
+        // The job by its id (#571 item 4); nothing is shown yet, so no read is marked.
+        let mut out = json!({ "kind": "queued", "timeline": tl.id, "job": answer["job"].take(),
+                              "rev": rev });
         for k in ["from", "to"] {
             if let Some(v) = req.get(k) {
                 out[k] = v.clone();
@@ -185,16 +191,28 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ListenArgs) -> Result<V
         super::media_wire::listen(&mut answer);
         if let Some(m) = answer.as_object_mut() {
             m.insert("kind".into(), json!("result"));
+            m.insert("rev".into(), json!(rev));
         }
-        return Ok(answer);
+    } else {
+        answer = json!({
+            "kind": "lines",
+            "timeline": answer["timeline"].take(),
+            "rev": rev,
+            "from": answer["from"].take(),
+            "to": answer["to"].take(),
+            "lines": summary(&answer),
+        });
     }
-    Ok(json!({
-        "kind": "lines",
-        "timeline": answer["timeline"].take(),
-        "from": answer["from"].take(),
-        "to": answer["to"].take(),
-        "lines": summary(&answer),
-    }))
+    let Some(rev) = measured else {
+        return Ok(answer);
+    };
+    Ok(crate::seen::saw_at(
+        backend,
+        &branch,
+        rev,
+        snap.generation.as_ref(),
+        answer,
+    ))
 }
 
 #[cfg(test)]

@@ -478,7 +478,9 @@ fn ls_project(backend: &dyn Backend, globals: &Globals, detail: bool) -> Result<
             v
         })
         .collect();
-    Ok(json!({ "kind": "pinned", "rev": snap.rev, "pins": pins, "fallbackOrder": fonts.fallback }))
+    let doc =
+        json!({ "kind": "pinned", "rev": snap.rev, "pins": pins, "fallbackOrder": fonts.fallback });
+    Ok(crate::seen::saw(backend, &branch, &snap, doc))
 }
 
 /// What `fonts.fetch` is asked for: a key holds `|`, a SHA-256 is 64 hex digits, anything

@@ -13,8 +13,9 @@ use serde_json::Value;
 
 use crate::manifest::RESERVED_DEVICE_NAMES;
 
-/// The job kind of an analysis.
-pub const ANALYZE_KIND: &str = "analyze";
+/// The job kind of an analysis: `<family>.<kind>` as finisherd's registry names every kind, as
+/// the 8B kinds `plugin.command` and `plugin.hook` are (8C Task 15).
+pub const ANALYZE_KIND: &str = "plugin.analyze";
 /// The version of [`ANALYZE_KIND`]'s params and result.
 pub const ANALYZE_KIND_VERSION: u32 = 1;
 

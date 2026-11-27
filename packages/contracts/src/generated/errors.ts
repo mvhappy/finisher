@@ -10,6 +10,22 @@ import { Schema, SchemaTransformation } from "effect";
 export { ERROR_CLASS, type ErrorClass, type ErrorCode } from "./error-class.ts";
 
 /**
+ * An entry of `CAPTIONS_UNMEASURED`'s `items`: a caption item's id (the preflight, a skip) or,
+ * in a render frame's refusal, a refusing skip.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportCaptionItem".
+ */
+export type ExportCaptionItem = string | ExportSkipRow;
+/**
+ * One of `FONT_UNPINNED.items`: a caption id (the status warning) or a refusing skip (an
+ * export's render failure).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FontUnpinnedItem".
+ */
+export type FontUnpinnedItem = string | SkipOfFrame;
+/**
  * `dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live
  * alias turned retired without a higher major version (0.x: minor); `revived`: a retired
  * alias runs again; `noAlias`: a command went with all its names while a new one came, and
@@ -78,9 +94,7 @@ export interface ErrorDetails {
   };
   ARTIFACT_NOT_FOUND: ArtifactNotFound;
   ARTIFACT_STALE: ArtifactStale;
-  ASSET_CHANGED: {
-    [k: string]: unknown;
-  };
+  ASSET_CHANGED: AssetChanged;
   ASSET_HASH_MISSING: AssetHashMissing;
   ASSET_IN_USE: {
     [k: string]: unknown;
@@ -101,15 +115,9 @@ export interface ErrorDetails {
   ASSET_UPDATE_INVALID: {
     [k: string]: unknown;
   };
-  AUDIO_EFFECT_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
-  AUDIO_NON_FINITE: {
-    [k: string]: unknown;
-  };
-  AUDIO_STRETCH_EXTREME: {
-    [k: string]: unknown;
-  };
+  AUDIO_EFFECT_UNAVAILABLE: AudioEffectUnavailable;
+  AUDIO_NON_FINITE: AudioNonFinite;
+  AUDIO_STRETCH_EXTREME: AudioStretchExtreme;
   AUTO_MERGE_UNAVAILABLE: {
     [k: string]: unknown;
   };
@@ -149,21 +157,13 @@ export interface ErrorDetails {
   BUDGET_EXCEEDED: {
     [k: string]: unknown;
   };
-  CACHE_IO: {
-    [k: string]: unknown;
-  };
-  CALL_LIMIT: {
-    [k: string]: unknown;
-  };
-  CALL_TOO_LARGE: {
-    [k: string]: unknown;
-  };
+  CACHE_IO: CacheIo;
+  CALL_LIMIT: CallLimit;
+  CALL_TOO_LARGE: CallTooLarge;
   CANCELLED: {
     [k: string]: unknown;
   };
-  CAPTIONS_UNMEASURED: {
-    [k: string]: unknown;
-  };
+  CAPTIONS_UNMEASURED: CaptionsUnmeasured;
   CAPTION_OVERFLOW: {
     [k: string]: unknown;
   };
@@ -209,9 +209,7 @@ export interface ErrorDetails {
   CATALOG_UNAVAILABLE: {
     [k: string]: unknown;
   };
-  CHECKPOINT_TOO_LARGE: {
-    [k: string]: unknown;
-  };
+  CHECKPOINT_TOO_LARGE: CheckpointTooLarge;
   CLIP_EMPTY: {
     [k: string]: unknown;
   };
@@ -227,12 +225,8 @@ export interface ErrorDetails {
   CLOCK_SUSPECT: {
     [k: string]: unknown;
   };
-  CODEC_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
-  COLOUR_PROFILE_UNSUPPORTED: {
-    [k: string]: unknown;
-  };
+  CODEC_UNAVAILABLE: CodecUnavailable;
+  COLOUR_PROFILE_UNSUPPORTED: ColourProfileUnsupported;
   COMMAND_RETIRED: CommandRetired;
   COMPACTION_ABANDONED: {
     [k: string]: unknown;
@@ -286,12 +280,8 @@ export interface ErrorDetails {
   DB_TOO_NEW: {
     [k: string]: unknown;
   };
-  DECODER_HUNG: {
-    [k: string]: unknown;
-  };
-  DECODE_FAILED: {
-    [k: string]: unknown;
-  };
+  DECODER_HUNG: DecoderHung;
+  DECODE_FAILED: DecodeFailed;
   DEFECT: {
     [k: string]: unknown;
   };
@@ -344,9 +334,7 @@ export interface ErrorDetails {
   EGRESS_UNREACHABLE: {
     [k: string]: unknown;
   };
-  ENCODER_HUNG: {
-    [k: string]: unknown;
-  };
+  ENCODER_HUNG: EncoderHung;
   ENCODE_FAILED: {
     [k: string]: unknown;
   };
@@ -374,18 +362,10 @@ export interface ErrorDetails {
   EVENT_TOO_LARGE: {
     [k: string]: unknown;
   };
-  EXPORT_ASPECT_FIT: {
-    [k: string]: unknown;
-  };
-  EXPORT_DESTINATION: {
-    [k: string]: unknown;
-  };
-  EXPORT_QUALITY_LOW: {
-    [k: string]: unknown;
-  };
-  EXPORT_TEMPLATE_UNSUPPORTED: {
-    [k: string]: unknown;
-  };
+  EXPORT_ASPECT_FIT: ExportAspectFit;
+  EXPORT_DESTINATION: ExportDestination;
+  EXPORT_QUALITY_LOW: ExportQualityLow;
+  EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupported;
   FILE_CHANGED: {
     [k: string]: unknown;
   };
@@ -423,39 +403,27 @@ export interface ErrorDetails {
   FONT_PINNED: {
     [k: string]: unknown;
   };
-  FONT_UNPINNED: {
-    [k: string]: unknown;
-  };
+  FONT_UNPINNED: FontUnpinned;
   FOREIGN_FILES: {
     [k: string]: unknown;
   };
-  FORMAT_TEMPLATE_INVALID: {
-    [k: string]: unknown;
-  };
+  FORMAT_TEMPLATE_INVALID: FormatTemplateInvalid;
   FRAME_TOO_LARGE: {
     [k: string]: unknown;
   };
   GENESIS_MISMATCH: {
     [k: string]: unknown;
   };
-  GPU_DEVICE_LOST: {
-    [k: string]: unknown;
-  };
-  GPU_OUT_OF_MEMORY: {
-    [k: string]: unknown;
-  };
-  GPU_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
+  GPU_DEVICE_LOST: GpuDeviceLost;
+  GPU_OUT_OF_MEMORY: GpuOutOfMemory;
+  GPU_UNAVAILABLE: GpuUnavailable;
   GUIDE_TOPIC_UNKNOWN: {
     [k: string]: unknown;
   };
   HARNESS_UNKNOWN: {
     [k: string]: unknown;
   };
-  HELPER_FAILED: {
-    [k: string]: unknown;
-  };
+  HELPER_FAILED: HelperFailed;
   HISTORY_REWOUND: {
     [k: string]: unknown;
   };
@@ -465,9 +433,7 @@ export interface ErrorDetails {
   HOOK_TIMEOUT: {
     [k: string]: unknown;
   };
-  HOST_GONE: {
-    [k: string]: unknown;
-  };
+  HOST_GONE: HostGone;
   HOST_REFUSED: {
     [k: string]: unknown;
   };
@@ -531,46 +497,24 @@ export interface ErrorDetails {
   IO_ERROR: {
     [k: string]: unknown;
   };
-  JOBHOST_STATE: {
-    [k: string]: unknown;
-  };
-  JOB_CANCELLED: {
-    [k: string]: unknown;
-  };
+  JOBHOST_STATE: JobhostState;
+  JOB_CANCELLED: JobCancelled;
   JOB_ENDED: JobEnded;
-  JOB_FAILED: {
-    [k: string]: unknown;
-  };
+  JOB_FAILED: JobFailed;
   JOB_FILE_MISSING: {
     [k: string]: unknown;
   };
-  JOB_INPUT_INVALID: {
-    [k: string]: unknown;
-  };
-  JOB_INTERRUPTED: {
-    [k: string]: unknown;
-  };
+  JOB_INPUT_INVALID: JobInputInvalid;
+  JOB_INTERRUPTED: JobInterrupted;
   JOB_ITEM_INVALID: {
     [k: string]: unknown;
   };
-  JOB_KIND_UNKNOWN: {
-    [k: string]: unknown;
-  };
-  JOB_NOT_FOUND: {
-    [k: string]: unknown;
-  };
-  JOB_PARAMS_INVALID: {
-    [k: string]: unknown;
-  };
-  JOB_QUEUE_FULL: {
-    [k: string]: unknown;
-  };
-  JOB_STALLED: {
-    [k: string]: unknown;
-  };
-  JOB_TIMEOUT: {
-    [k: string]: unknown;
-  };
+  JOB_KIND_UNKNOWN: JobKindUnknown;
+  JOB_NOT_FOUND: JobNotFound;
+  JOB_PARAMS_INVALID: JobParamsInvalid;
+  JOB_QUEUE_FULL: JobQueueFull;
+  JOB_STALLED: JobStalled;
+  JOB_TIMEOUT: JobTimeout;
   JOURNAL_BUSY: {
     [k: string]: unknown;
   };
@@ -586,9 +530,7 @@ export interface ErrorDetails {
   KEY_FILE_INVALID: {
     [k: string]: unknown;
   };
-  LAYER_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
+  LAYER_UNAVAILABLE: LayerUnavailable;
   LEASE_CHECK: {
     [k: string]: unknown;
   };
@@ -645,52 +587,28 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   LOGIN_PATH_UNREAD: LoginPathUnread;
-  LOUDNESS_TARGET_UNREACHABLE: {
-    [k: string]: unknown;
-  };
-  LUT_INVALID: {
-    [k: string]: unknown;
-  };
+  LOUDNESS_TARGET_UNREACHABLE: LoudnessTargetUnreachable;
+  LUT_INVALID: LutInvalid;
   MANIFEST_TOO_LARGE: ManifestTooLarge;
   MASK_CYCLE: MaskCycle;
   MASK_SOURCE_IN_USE: MaskSourceInUse;
-  MATTE_MISSING: {
-    [k: string]: unknown;
-  };
-  MATTE_PRODUCER_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
-  MEDIA_BUSY: {
-    [k: string]: unknown;
-  };
-  MEDIA_CORRUPT: {
-    [k: string]: unknown;
-  };
-  MEDIA_FETCH_FAILED: {
-    [k: string]: unknown;
-  };
-  MEDIA_LIMIT: {
-    [k: string]: unknown;
-  };
+  MATTE_MISSING: MatteMissing;
+  MATTE_PRODUCER_UNAVAILABLE: MatteProducerUnavailable;
+  MEDIA_BUSY: MediaBusy;
+  MEDIA_CORRUPT: MediaCorrupt;
+  MEDIA_FETCH_FAILED: MediaFetchFailed;
+  MEDIA_LIMIT: MediaLimit;
   MISSING_FROM_FOLDER: {
     [k: string]: unknown;
   };
   MODEL_CONTEXT_EXCEEDED: {
     [k: string]: unknown;
   };
-  MODEL_DOWNLOAD_FAILED: {
-    [k: string]: unknown;
-  };
-  MODEL_HASH_MISMATCH: {
-    [k: string]: unknown;
-  };
-  MODEL_IN_USE: {
-    [k: string]: unknown;
-  };
+  MODEL_DOWNLOAD_FAILED: ModelDownloadFailed;
+  MODEL_HASH_MISMATCH: ModelHashMismatch;
+  MODEL_IN_USE: ModelInUse;
   MODEL_LICENCE_REFUSED: ModelLicenceRefused;
-  MODEL_MISSING: {
-    [k: string]: unknown;
-  };
+  MODEL_MISSING: ModelMissing;
   MODEL_UNKNOWN: {
     [k: string]: unknown;
   };
@@ -740,9 +658,7 @@ export interface ErrorDetails {
   NOT_FOUND: {
     [k: string]: unknown;
   };
-  ORIGINALS_MISSING: {
-    [k: string]: unknown;
-  };
+  ORIGINALS_MISSING: OriginalsMissing;
   ORIGIN_REFUSED: {
     [k: string]: unknown;
   };
@@ -795,9 +711,7 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   PLAN_EXPIRED: PlanExpired;
-  PLAN_MISMATCH: {
-    [k: string]: unknown;
-  };
+  PLAN_MISMATCH: PlanMismatch;
   PLUGINS_UNCONFINED: {
     [k: string]: unknown;
   };
@@ -814,9 +728,7 @@ export interface ErrorDetails {
   PLUGIN_COMMAND_RENAMED: PluginCommandRenamed;
   PLUGIN_COMMAND_REPOINTED: PluginCommandRepointed;
   PLUGIN_CONTRIBUTION_UNSUPPORTED: PluginContributionUnsupported;
-  PLUGIN_CRASHED: {
-    [k: string]: unknown;
-  };
+  PLUGIN_CRASHED: PluginCrashed;
   PLUGIN_CRASH_LOOP: PluginCrashLoop;
   PLUGIN_DISABLED: PluginDisabled;
   PLUGIN_DOWNGRADE_REFUSED: PluginDowngradeRefused;
@@ -838,13 +750,9 @@ export interface ErrorDetails {
   };
   PLUGIN_REVOKED: PluginRevoked;
   PLUGIN_RUNTIME_UNAVAILABLE: PluginRuntimeUnavailable;
-  PLUGIN_TIMEOUT: {
-    [k: string]: unknown;
-  };
+  PLUGIN_TIMEOUT: PluginTimeout;
   PLUGIN_TX_INVALID: PluginTxInvalid;
-  POISON_ITEM: {
-    [k: string]: unknown;
-  };
+  POISON_ITEM: PoisonItem;
   POLICY_BUSY: {
     [k: string]: unknown;
   };
@@ -921,9 +829,7 @@ export interface ErrorDetails {
   PROVIDER_VERSION: {
     [k: string]: unknown;
   };
-  PROXY_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
+  PROXY_UNAVAILABLE: ProxyUnavailable;
   QUARANTINE: {
     [k: string]: unknown;
   };
@@ -949,12 +855,8 @@ export interface ErrorDetails {
   REPLAY_FAILED: {
     [k: string]: unknown;
   };
-  RESOURCE_STUCK: {
-    [k: string]: unknown;
-  };
-  RESULT_TOO_LARGE: {
-    [k: string]: unknown;
-  };
+  RESOURCE_STUCK: ResourceStuck;
+  RESULT_TOO_LARGE: ResultTooLarge;
   REVIEW_CLOSED: {
     [k: string]: unknown;
   };
@@ -974,9 +876,7 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   REV_GAP: RevGap;
-  REV_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
+  REV_UNAVAILABLE: RevUnavailable;
   REWOUND: {
     [k: string]: unknown;
   };
@@ -1128,9 +1028,7 @@ export interface ErrorDetails {
   SETTINGS_WRITE_FAILED: {
     [k: string]: unknown;
   };
-  SHM_REFUSED: {
-    [k: string]: unknown;
-  };
+  SHM_REFUSED: ShmRefused;
   SLIDE_BLOCKED: {
     [k: string]: unknown;
   };
@@ -1140,9 +1038,7 @@ export interface ErrorDetails {
   SOCKET_PATH_TOO_LONG: {
     [k: string]: unknown;
   };
-  SOURCE_OUT_OF_RANGE: {
-    [k: string]: unknown;
-  };
+  SOURCE_OUT_OF_RANGE: SourceOutOfRange;
   SPLIT_BRAIN_SUSPECTED: {
     [k: string]: unknown;
   };
@@ -1164,24 +1060,14 @@ export interface ErrorDetails {
   STYLE_IN_USE: {
     [k: string]: unknown;
   };
-  SVG_INVALID: {
-    [k: string]: unknown;
-  };
-  SVG_UNCHECKED: {
-    [k: string]: unknown;
-  };
-  SVG_UNSAFE: {
-    [k: string]: unknown;
-  };
+  SVG_INVALID: SvgInvalid;
+  SVG_UNCHECKED: SvgUnchecked;
+  SVG_UNSAFE: SvgUnsafe;
   SYNC_ARRIVING: {
     [k: string]: unknown;
   };
-  TEMPLATE_INVALID: {
-    [k: string]: unknown;
-  };
-  TEMPLATE_UNCHECKED: {
-    [k: string]: unknown;
-  };
+  TEMPLATE_INVALID: TemplateInvalid;
+  TEMPLATE_UNCHECKED: TemplateUnchecked;
   TEST_FAIL: {
     [k: string]: unknown;
   };
@@ -1263,21 +1149,13 @@ export interface ErrorDetails {
   UNBOUND_PLACEHOLDER: {
     [k: string]: unknown;
   };
-  UNKNOWN_MESSAGE: {
-    [k: string]: unknown;
-  };
-  UNSUPPORTED_CONTAINER: {
-    [k: string]: unknown;
-  };
+  UNKNOWN_MESSAGE: UnknownMessage;
+  UNSUPPORTED_CONTAINER: UnsupportedContainer;
   UNSUPPORTED_HASH: {
     [k: string]: unknown;
   };
-  UNSUPPORTED_PIXEL_FORMAT: {
-    [k: string]: unknown;
-  };
-  UNSUPPORTED_TRANSFORM: {
-    [k: string]: unknown;
-  };
+  UNSUPPORTED_PIXEL_FORMAT: UnsupportedPixelFormat;
+  UNSUPPORTED_TRANSFORM: UnsupportedTransform;
   USAGE: {
     [k: string]: unknown;
   };
@@ -1303,24 +1181,14 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   WORD_RANGE_INVALID: WordRangeInvalid;
-  WORKER_CRASHED: {
-    [k: string]: unknown;
-  };
-  WORKER_HUNG: {
-    [k: string]: unknown;
-  };
-  WORKER_OOM: {
-    [k: string]: unknown;
-  };
+  WORKER_CRASHED: WorkerCrashed;
+  WORKER_HUNG: WorkerHung;
+  WORKER_OOM: WorkerOom;
   WORKER_PROTOCOL: {
     [k: string]: unknown;
   };
-  WORKER_PROTOCOL_MISMATCH: {
-    [k: string]: unknown;
-  };
-  WORKER_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
+  WORKER_PROTOCOL_MISMATCH: WorkerProtocolMismatch;
+  WORKER_UNAVAILABLE: WorkerUnavailable;
   WORKSPACE_FULL: {
     [k: string]: unknown;
   };
@@ -1356,13 +1224,17 @@ export interface AnalysisLanguageUnsupported {
 }
 /**
  * `ANALYZER_NOT_FOUND` (pl §13): no enabled analyzer makes `kind` (for `language`), or the
- * named `analyzer` is not one; a kind reserved for a later batch (8D–8F) too.
+ * named `analyzer` is not one; a kind reserved for a later batch (8D–8F) too. An `analyze`
+ * job ends with it, hence the job relays' `job`, `asset` and `fix`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "AnalyzerNotFound".
  */
 export interface AnalyzerNotFound {
   analyzer?: string | null;
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   kind?: string | null;
   language?: string | null;
 }
@@ -1402,9 +1274,12 @@ export interface ArtifactNotFound {
 export interface ArtifactStale {
   actual?: string | null;
   artifact: string;
+  asset?: string | null;
   current?: string | null;
   expected?: string | null;
+  fix?: string | null;
   item?: string | null;
+  job?: string | null;
   reason?: string | null;
   /**
    * `[first, end)` of the cited transcript.
@@ -1419,16 +1294,97 @@ export interface ArtifactStale {
   words?: number | null;
 }
 /**
+ * `ASSET_CHANGED` (6B-1 Task 11): the file of `asset` is not the content asked for. `reason`:
+ * `fingerprint` (with the model's `expected` and the file's `actual` where the site has both),
+ * `kind` (no longer media: its `kind`), `record` (the asset was edited while it was hashed) or
+ * `changed` (reached through a link); the template gate names the `path` it probed and the
+ * probe's `kind`. An export's preflight lists every changed asset as `assets` beside its other
+ * `refusals` and `warnings`; a frame feed's job adds the `job`, a worker its `fix`; `asset.url`
+ * sends the `asset` alone.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AssetChanged".
+ */
+export interface AssetChanged {
+  actual?: string | null;
+  /**
+   * Absent from `fin render --check`, which sends the first refusal's code with only the
+   * report (`refusals`, `warnings`, `lines`, `picked`).
+   */
+  asset?: string | null;
+  assets?: ChangedAsset[] | null;
+  expected?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  /**
+   * `fin render --check`'s lines for every refusal and warning (`commands/render.rs` `checked`).
+   */
+  lines?: string[] | null;
+  path?: string | null;
+  /**
+   * The template `fin render --check` picked (`commands/render.rs` `checked`).
+   */
+  picked?: ExportTemplatePick | null;
+  reason?: string | null;
+  /**
+   * The preflight's refusals and warnings: whole errors, any code's.
+   */
+  refusals?: ReportError[] | null;
+  warnings?: ReportError[] | null;
+}
+/**
+ * One changed asset of an export's preflight (`ASSET_CHANGED.assets`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ChangedAsset".
+ */
+export interface ChangedAsset {
+  asset: string;
+}
+/**
+ * The template a render without one took (finisherd's `TemplatePick`): `template`, the aspect's
+ * `wanted` one, `reason` (`aspect`, `unsupported`), `aspect` (`9:16`, `other`) and `why`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportTemplatePick".
+ */
+export interface ExportTemplatePick {
+  aspect: string;
+  reason: string;
+  template: string;
+  wanted: string;
+  why: string;
+}
+/**
+ * One of an export report's refusals or warnings, a whole error: `{code, message, details,
+ * fix?, class?}` (each its own code's details; `class`, the server's wire stamp, #323 Task 3b,
+ * reaches a refusal, never a `warnings` entry, and is optional for both).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ReportError".
+ */
+export interface ReportError {
+  class?: string | null;
+  code: string;
+  details?: unknown;
+  fix?: string | null;
+  message: string;
+}
+/**
  * `ASSET_HASH_MISSING` (arch D40): assets whose whole-file hash is not recorded yet.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "AssetHashMissing".
  */
 export interface AssetHashMissing {
+  asset?: string | null;
   /**
    * The assets without a hash.
    */
   assets: string[];
+  fix?: string | null;
+  job?: string | null;
 }
 /**
  * `ASSET_ROOT_UNMAPPED` (arch D40): an asset location whose root (a library or linked folder,
@@ -1442,10 +1398,304 @@ export interface AssetRootUnmapped {
    * The asset, when one is named.
    */
   asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   /**
    * The location's root as the record holds it (`fin_core`'s `AssetRoot`).
    */
   root: unknown;
+}
+/**
+ * `AUDIO_EFFECT_UNAVAILABLE` (an export's mix, `render_audio_skips.rs`): the effects of kinds
+ * this build does not know, as `items`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AudioEffectUnavailable".
+ */
+export interface AudioEffectUnavailable {
+  asset?: string | null;
+  fix?: string | null;
+  items: ExportSkippedEffect[];
+  job?: string | null;
+}
+/**
+ * An audio effect the mixer skipped: the plan `item`, the `effect`'s id and its `kind`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportSkippedEffect".
+ */
+export interface ExportSkippedEffect {
+  effect: string;
+  item: string;
+  kind: string;
+}
+/**
+ * `AUDIO_NON_FINITE` (an export's warning, RENDER-8): `asset` answered `samples` NaN or
+ * infinite samples, mixed as silence.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AudioNonFinite".
+ */
+export interface AudioNonFinite {
+  asset: string;
+  fix?: string | null;
+  job?: string | null;
+  samples: number;
+}
+/**
+ * `AUDIO_STRETCH_EXTREME` (an export's warning): `item` plays at `speed`, outside the 1/4 to
+ * 4 the time stretch does well.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AudioStretchExtreme".
+ */
+export interface AudioStretchExtreme {
+  asset?: string | null;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  speed: string;
+}
+/**
+ * `CACHE_IO` (6B-1 plan Decision 12): the media or the analysis (`cache: analysis`) cache could
+ * not take or keep an entry: its volume is full (`reason: full`, `freeBytes`, `neededBytes`),
+ * its directory or index failed (`reason: io | index`), or it did not open. A frame feed's job
+ * adds the `job`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CacheIo".
+ */
+export interface CacheIo {
+  asset?: string | null;
+  cache?: string | null;
+  fix?: string | null;
+  freeBytes?: number | null;
+  job?: string | null;
+  neededBytes?: number | null;
+  reason: string;
+}
+/**
+ * `CALL_LIMIT` (`jobs/calls.ts`): the host's reply to a worker with `limit` host calls already
+ * open; a worker that fails its job with it passes it on.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CallLimit".
+ */
+export interface CallLimit {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  limit: number;
+}
+/**
+ * `CALL_TOO_LARGE` (fin-jobs): a worker's host call of `method` too large for the envelope.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CallTooLarge".
+ */
+export interface CallTooLarge {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  method: string;
+}
+/**
+ * `CAPTIONS_UNMEASURED`: captions without a layout. The preflight lists the `items`, their font
+ * `keys` and each block (`captions`); a caption's skip names its `reason` (`fontMissing`,
+ * `fontFetchFailed`, `fontUnpinned`, `noMeasurer`; `null` when the plan says none), `keys` and
+ * item; a render frame's refusal adds `at`, `frame` and its skip rows as `items`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CaptionsUnmeasured".
+ */
+export interface CaptionsUnmeasured {
+  asset?: string | null;
+  at?: string | null;
+  captions?: ExportUnmeasuredCaption[] | null;
+  fix?: string | null;
+  frame?: number | null;
+  items?: ExportCaptionItem[] | null;
+  job?: string | null;
+  keys?: string[] | null;
+  lines?: string[] | null;
+  picked?: ExportTemplatePick | null;
+  reason?: string | null;
+  refusals?: ReportError[] | null;
+  warnings?: ReportError[] | null;
+}
+/**
+ * A caption block the preflight found without a layout: its `item`, `reason` and font `keys`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportUnmeasuredCaption".
+ */
+export interface ExportUnmeasuredCaption {
+  item: string;
+  keys: string[];
+  reason: string;
+}
+/**
+ * One row of a refusal's `items`: a render frame's refusing skip (`{item, kind, code,
+ * details}`, `details` the skip's own, any code's, so any JSON) or a preflight layer verdict
+ * (`{code, item?, asset?}` with the verdict's details flattened: `reason`, `kind`, and a
+ * transition's `transition` and `transitionKind`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportSkipRow".
+ */
+export interface ExportSkipRow {
+  asset?: string | null;
+  code: string;
+  details?: unknown;
+  item?: string | null;
+  kind?: string | null;
+  reason?: string | null;
+  transition?: string | null;
+  transitionKind?: string | null;
+}
+/**
+ * `CHECKPOINT_TOO_LARGE` (fin-jobs): a checkpoint of `bytes` JSON over 256 KiB (`{}` for any
+ * other failure to send it).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CheckpointTooLarge".
+ */
+export interface CheckpointTooLarge {
+  asset?: string | null;
+  bytes?: number | null;
+  fix?: string | null;
+  job?: string | null;
+}
+/**
+ * `CODEC_UNAVAILABLE` (spec §17): no decoder or encoder here for a stream, or a policy refuses
+ * one. The registry names the `codec`, `direction` and `os`; a backend adds itself (`backend`)
+ * and why (`reason`: `channels`, `rate`, `bitrate`, `profile`, `bitDepth`, `chroma`, `size`,
+ * `refScaling`, `session`, `dolbyVisionProfile5`, a policy's `gpuForDistributed` with its
+ * `purpose` and vendor `class` …) with the stream's own facts, the OS codecs their `status` or
+ * `hresult`. `profile` is VP9's or AV1's number, or AAC's (`he-aac`) or a DXVA profile's name;
+ * `guidance` is a guidance row's code from `fin-codecs` (`mediaFeaturePack`) and the caps
+ * report's rows (`{code, batch?, fix}`) from `finisherd`'s proxies: so both any JSON. The
+ * browser preview names the `fourcc` it does not decode (`where: client`); `asset.reprobe
+ * --deep` the `asset` and the deep probe's `failure` (a whole error, or null); an export's
+ * preflight the first `asset` and every source as `assets` beside its other `refusals` and
+ * `warnings`. Some sites send `{}`. Relayed as the module docs say.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CodecUnavailable".
+ */
+export interface CodecUnavailable {
+  applied?: number | null;
+  asset?: string | null;
+  assets?: UndecodedSource[] | null;
+  at?: string | null;
+  backend?: string | null;
+  bitDepth?: number | null;
+  bitrate?: number | null;
+  channelConfiguration?: number | null;
+  channels?: number | null;
+  class?: string | null;
+  codec?: string | null;
+  config?: string | null;
+  direction?: string | null;
+  during?: string | null;
+  failure?: unknown;
+  family?: number | null;
+  file?: string | null;
+  /**
+   * The worker's fix (`job_error`), or the Linux AAC decoder's `codecPlugin`.
+   */
+  fix?: string | null;
+  format?: string | null;
+  fourcc?: string | null;
+  frame?: number | null;
+  guidance?: unknown;
+  height?: number | null;
+  hresult?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  /**
+   * `fin render --check`'s lines for every refusal and warning (`commands/render.rs` `checked`).
+   */
+  lines?: string[] | null;
+  message?: string | null;
+  monochrome?: boolean | null;
+  objectType?: number | null;
+  os?: string | null;
+  outputLayout?: number | null;
+  path?: string | null;
+  /**
+   * The template `fin render --check` picked (`commands/render.rs` `checked`).
+   */
+  picked?: ExportTemplatePick | null;
+  profile?: unknown;
+  purpose?: string | null;
+  rate?: number | null;
+  reason?: string | null;
+  refHeight?: number | null;
+  refWidth?: number | null;
+  /**
+   * The preflight's refusals and warnings: whole errors, any code's.
+   */
+  refusals?: ReportError[] | null;
+  shift?: number[] | null;
+  status?: number | null;
+  warnings?: ReportError[] | null;
+  where?: string | null;
+  width?: number | null;
+}
+/**
+ * A source track nothing here decodes, in an export's preflight (`CODEC_UNAVAILABLE.assets`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UndecodedSource".
+ */
+export interface UndecodedSource {
+  asset: string;
+  codec?: string | null;
+  direction?: string | null;
+  probeError?: string | null;
+  /**
+   * `probe`: the original's shallow probe failed (the preflight's `codecs`), with its code.
+   */
+  reason?: string | null;
+  track?: string | null;
+}
+/**
+ * One refusing skip of the frame an export's render failed on (the failure's `items`): the
+ * item, its kind, the skip's code and that code's own details (any code's: any JSON object).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SkipOfFrame".
+ */
+export interface SkipOfFrame {
+  code: string;
+  details: unknown;
+  item: string;
+  kind: string;
+}
+/**
+ * `COLOUR_PROFILE_UNSUPPORTED` (a warning, `fin-graphics`): an image whose colour profile is
+ * neither sRGB nor Display P3, drawn as sRGB: why (`reason`), the image `format`, and a PNG's
+ * colour `chunk`. Drawn in an export, it gains the decode's `message`, the layer `item` and
+ * the time `at`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ColourProfileUnsupported".
+ */
+export interface ColourProfileUnsupported {
+  asset?: string | null;
+  at?: string | null;
+  chunk?: string | null;
+  fix?: string | null;
+  format: string;
+  item?: string | null;
+  /**
+   * An export preflight's layer verdicts of this code (`export/preflight/items.rs`).
+   */
+  items?: ExportSkipRow[] | null;
+  job?: string | null;
+  message?: string | null;
+  reason: string;
 }
 /**
  * `COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a
@@ -1482,6 +1732,95 @@ export interface CopyleftNotAccepted {
   spdx: string;
 }
 /**
+ * `DECODER_HUNG` (`fin-codecs` `session_decode.rs`): the hardware `backend` that stopped
+ * answering twice, or with no fallback left, and its `adapter` (`null` when none is known).
+ * An export's refusal adds the module's frame keys.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DecoderHung".
+ */
+export interface DecoderHung {
+  adapter?: CodecAdapter | null;
+  asset?: string | null;
+  at?: string | null;
+  backend: string;
+  fix?: string | null;
+  frame?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  message?: string | null;
+}
+/**
+ * A GPU by numeric ids only (`fin-media`'s `AdapterId`): never a name or a driver string.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CodecAdapter".
+ */
+export interface CodecAdapter {
+  deviceId: number;
+  driverMajor?: number | null;
+  vendorId: number;
+}
+/**
+ * `DECODE_FAILED`: a video or audio decoder failed (`fin-codecs`), or the encoder quality
+ * check could not read its stream back. Each backend names its own facts: the `backend`; the
+ * packet (`frame`, `packet`) and the OS's or library's status (`hresult`, Media Foundation's;
+ * `status`, Apple's and libopus's; `error`, dav1d's and libvpx's with its `name` and `detail`;
+ * `hr` and the failed `call`, D3D11VA's); `reason` (`pixelFormat` with the buffer's `format`,
+ * `maxPixels` / `size` with `pixels`, `width`, `height`, `maxPixels`, `bufferBytes`,
+ * `missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the
+ * `buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's
+ * (`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,
+ * `direction`, `during`, `channels` and `rate`. Some sites send no details. An export's
+ * refusal, and an export's audio mix (`asset`), add the module's frame keys.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DecodeFailed".
+ */
+export interface DecodeFailed {
+  asked?: number | null;
+  asset?: string | null;
+  at?: string | null;
+  backend?: string | null;
+  buffer?: string | null;
+  bufferBytes?: number | null;
+  bytes?: number | null;
+  call?: string | null;
+  channels?: number | null;
+  codec?: string | null;
+  count?: number | null;
+  detail?: string | null;
+  direction?: string | null;
+  during?: string | null;
+  error?: number | null;
+  fix?: string | null;
+  /**
+   * A fourcc.
+   */
+  format?: string | null;
+  frame?: number | null;
+  got?: number | null;
+  height?: number | null;
+  hr?: string | null;
+  hresult?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  maxPixels?: number | null;
+  message?: string | null;
+  name?: string | null;
+  packet?: number | null;
+  pitch?: number | null;
+  pixels?: number | null;
+  rate?: number | null;
+  reason?: string | null;
+  rows?: number | null;
+  size?: number | null;
+  slot?: number | null;
+  status?: number | null;
+  surface?: number | null;
+  width?: number | null;
+}
+/**
  * `EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step
  * ahead that the server's strict read cannot read (an op or key of the newer step). Per edit, not
  * final: the client stays writable, and its edits that use nothing new are committed at the
@@ -1491,10 +1830,13 @@ export interface CopyleftNotAccepted {
  * via the `definition` "EditTooNew".
  */
 export interface EditTooNew {
+  asset?: string | null;
   /**
    * The model schema the client wrote the edit at.
    */
   clientSchema: number;
+  fix?: string | null;
+  job?: string | null;
   /**
    * The key the server's strict read did not read, or, for an edit that failed at apply,
    * the parameter path (or effect kind) the server has no spec for.
@@ -1510,6 +1852,185 @@ export interface EditTooNew {
   serverSchema: number;
 }
 /**
+ * `ENCODER_HUNG` (`fin-codecs` `hung.rs`): the `backend` that stopped producing output twice
+ * in one job, or with no other encoder left, and its `adapter` (`null` for a software
+ * encoder or none bound).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "EncoderHung".
+ */
+export interface EncoderHung {
+  adapter?: CodecAdapter | null;
+  asset?: string | null;
+  backend: string;
+  fix?: string | null;
+  job?: string | null;
+}
+/**
+ * `EXPORT_ASPECT_FIT` (a warning, `fit::aspect_fit_warning`): the `timeline` (`[w, h]`) is
+ * fitted into the `template`'s `frame` at `viewport`, on black bars.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportAspectFit".
+ */
+export interface ExportAspectFit {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  frame: [number, number];
+  job?: string | null;
+  template: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  timeline: [number, number];
+  viewport: ExportViewport;
+}
+/**
+ * Where the timeline's picture sits inside the template's frame (pixels).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportViewport".
+ */
+export interface ExportViewport {
+  height: number;
+  width: number;
+  x: number;
+  y: number;
+}
+/**
+ * `EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight
+ * names every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,
+ * `name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one
+ * `reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),
+ * or `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`.
+ * `file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportDestination".
+ */
+export interface ExportDestination {
+  asset?: string | null;
+  cause?: string | null;
+  dir?: string | null;
+  file?: ExportFileRef | null;
+  fix?: string | null;
+  job?: string | null;
+  lines?: string[] | null;
+  picked?: ExportTemplatePick | null;
+  reason?: string | null;
+  reasons?: string[] | null;
+  /**
+   * The preflight's refusals, whole errors (each its own code's details; the wire's `class`).
+   */
+  refusals?: ReportError[] | null;
+  session?: string | null;
+  space?: ExportSpaceShort[] | null;
+  /**
+   * The preflight's warnings, whole errors.
+   */
+  warnings?: ReportError[] | null;
+}
+/**
+ * An export's destination as reports name it (`fin_media::jobs::ExportFile`): a file name
+ * when `external`, else the project-relative `path`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportFileRef".
+ */
+export interface ExportFileRef {
+  external: boolean;
+  name?: string | null;
+  path?: string | null;
+}
+/**
+ * A volume without room for the export (`destination` or `serverData`): its `free` bytes and
+ * the bytes `needed`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportSpaceShort".
+ */
+export interface ExportSpaceShort {
+  free: number;
+  needed: number;
+  volume: string;
+}
+/**
+ * `EXPORT_QUALITY_LOW` (a warning, `render_verify.rs`): `what: video`, a sampled `frame`
+ * decoding below T5 (`psnr` in dB, absent or `null` for identical planes; `ssim`), or `what:
+ * loudness`, the exported audio `lu` LU from the mix.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportQualityLow".
+ */
+export interface ExportQualityLow {
+  asset?: string | null;
+  fix?: string | null;
+  frame?: number | null;
+  job?: string | null;
+  lu?: number | null;
+  psnr?: number | null;
+  ssim?: number | null;
+  what: string;
+}
+/**
+ * `EXPORT_TEMPLATE_UNSUPPORTED`: no allowed encoder here produces the `template`, or its output
+ * cannot be encoded. `reason` (`encoder`, `softwareOnly`, `size`, `level`, `codec`) and every
+ * problem in `missing`; `offer: av1-web` when that template is the way out; a `size` out of
+ * bounds or without an H.264 level (`bps`), the level it `needs` past what the `backends`
+ * signal, the template's field `path` (a JSON pointer) for a codec no export produces.
+ * finisherd adds `checking: true` while a hardware encoder's quality check runs.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportTemplateUnsupported".
+ */
+export interface ExportTemplateUnsupported {
+  asset?: string | null;
+  backends?: string[] | null;
+  bps?: number | null;
+  checking?: boolean | null;
+  fix?: string | null;
+  job?: string | null;
+  lines?: string[] | null;
+  missing?: ExportEncodeGap[] | null;
+  needs?: number | null;
+  offer?: string | null;
+  path?: string | null;
+  picked?: ExportTemplatePick | null;
+  reason?: string | null;
+  refusals?: ReportError[] | null;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  size?: [number, number] | null;
+  template?: string | null;
+  warnings?: ReportError[] | null;
+}
+/**
+ * One problem of `EXPORT_TEMPLATE_UNSUPPORTED`: the `codec` (`direction: encode`) and why
+ * (`reason`: `encoder`, `softwareOnly`, `notQualified`, `bitrate`, `size`, `level`, `codec`,
+ * a policy's), with the template's `profile`, the `guidance` codes and their `batch`, the
+ * `bitrate` past the encoders' and the highest H.264 `level` (`level_idc`) one signals.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportEncodeGap".
+ */
+export interface ExportEncodeGap {
+  batch?: string | null;
+  bitrate?: number | null;
+  codec: string;
+  direction: string;
+  guidance?: string[] | null;
+  level?: number | null;
+  profile?: string | null;
+  reason: string;
+}
+/**
  * `FONT_MISSING`: a pinned font file that is not on this server, so captions using it are
  * unmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).
  *
@@ -1517,6 +2038,9 @@ export interface EditTooNew {
  * via the `definition` "FontMissing".
  */
 export interface FontMissing {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   /**
    * The face key.
    */
@@ -1531,6 +2055,196 @@ export interface FontMissing {
   sha256: string;
 }
 /**
+ * `FONT_UNPINNED` (4C Decision 35), an error and a warning: text needs fonts no pin of the
+ * project provides. `asset.probe` refuses an SVG naming unpinned `families`; a look skips the
+ * text of an SVG (`asset`, `families`) or a Lottie template (`families`), and an export's render
+ * fails on that skip (`at`, `frame`, `items`). The project status warns of a face `key`
+ * (`family|weight|slope` or `script:<code>`) that caption `items` need. `items` is the caption
+ * ids in the warning and [`SkipOfFrame`] objects in the render failure ([`FontUnpinnedItem`]).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FontUnpinned".
+ */
+export interface FontUnpinned {
+  asset?: string | null;
+  at?: string | null;
+  families?: string[] | null;
+  fix?: string | null;
+  frame?: number | null;
+  items?: FontUnpinnedItem[] | null;
+  job?: string | null;
+  key?: string | null;
+}
+/**
+ * `FORMAT_TEMPLATE_INVALID` (fin-media `template::parse`): the field at JSON pointer `path`
+ * (`""`: the document) fails `reason`; `shape` names the parser's `line` and `column`; the
+ * `template`'s name when it has a usable one.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FormatTemplateInvalid".
+ */
+export interface FormatTemplateInvalid {
+  asset?: string | null;
+  column?: number | null;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  path: string;
+  reason: string;
+  template?: string | null;
+}
+/**
+ * `GPU_DEVICE_LOST`: the compositor's device was lost (wgpu's `reason`), retried once on a
+ * fresh worker. A test job's (`test.fail`) has no details.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "GpuDeviceLost".
+ */
+export interface GpuDeviceLost {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  reason?: string | null;
+}
+/**
+ * `GPU_OUT_OF_MEMORY`: a GPU allocation failed (wgpu's `error` text), retried with backoff.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "GpuOutOfMemory".
+ */
+export interface GpuOutOfMemory {
+  asset?: string | null;
+  error: string;
+  fix?: string | null;
+  job?: string | null;
+}
+/**
+ * `GPU_UNAVAILABLE`: no GPU to draw or decode on. `reason`: the compositor's (`fin-compositor`)
+ * `noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`), `unknownChoice`
+ * and `badAdapterPin` (the `env` variable and its `value`: `FIN_GPU`; `FIN_GPU_ADAPTER` or D3D11VA's `FIN_D3D11VA_ADAPTER`),
+ * `pinOutsideChoice` (`wanted`), `adapterMissing` (`wanted`, the last enumeration's pins
+ * `seen`, `attempts`; D3D11VA's names its `backend`), `noDevice` (`choice`, `pinned`); a
+ * hardware decoder's `deviceRemoved` (`backend`; D3D11VA's failed `call` and its `hr`) or
+ * `stalled` (`backend`, `stalledMs`); a frame feed's `adapterChanged` (the `expected` GPU and
+ * the worker's `actual` one); `finisherd`'s `noAdapter` and `driverUnknown` for a frame feed.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "GpuUnavailable".
+ */
+export interface GpuUnavailable {
+  actual?: FeedGpuId | null;
+  asset?: string | null;
+  at?: string | null;
+  attempts?: number | null;
+  backend?: string | null;
+  call?: string | null;
+  /**
+   * The `FIN_GPU` choice, as the compositor spells it (`Auto`, `Software`, `Backend(…)`).
+   */
+  choice?: string | null;
+  /**
+   * The environment variable a refused setting came from (`unknownChoice`: `FIN_GPU`;
+   * `badAdapterPin`: `FIN_GPU_ADAPTER` or `FIN_D3D11VA_ADAPTER`), and its `value`.
+   */
+  env?: string | null;
+  expected?: FeedGpuId | null;
+  fix?: string | null;
+  frame?: number | null;
+  /**
+   * The `HRESULT`, as `0x…` hex.
+   */
+  hr?: string | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  message?: string | null;
+  /**
+   * The adapter that gave no device is the one `FIN_GPU_ADAPTER` names.
+   */
+  pinned?: boolean | null;
+  reason: string;
+  seen?: string[] | null;
+  stalledMs?: number | null;
+  value?: string | null;
+  /**
+   * The pin (`<backend>:<vendor hex>:<device hex>`).
+   */
+  wanted?: string | null;
+}
+/**
+ * A frame feed's GPU identity (`fin-media`'s `FeedGpu`): never a driver string, only its
+ * digest `driverId` (16 lower-case hex digits).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FeedGpuId".
+ */
+export interface FeedGpuId {
+  backend: string;
+  device: number;
+  driverId: string;
+  name: string;
+  software: boolean;
+  vendor: number;
+}
+/**
+ * `HELPER_FAILED` (`jobs/helpers.ts`): the job's `helper` (its id) failed, with the `code` it
+ * failed with (its own error's, its exit's, `WORKER_UNAVAILABLE` for one not registered,
+ * `WORKER_PROTOCOL_MISMATCH` for a wrong `hello`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "HelperFailed".
+ */
+export interface HelperFailed {
+  asset?: string | null;
+  code: string;
+  fix?: string | null;
+  helper: string;
+  job?: string | null;
+}
+/**
+ * `HOST_GONE` (fin-jobs): a worker's host call with no answer, the host being gone (`{}`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "HostGone".
+ */
+export interface HostGone {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+}
+/**
+ * `JOBHOST_STATE` (fin-node's job host): a call on a group or host the caller should know is
+ * gone; `reason` `unknownGroup`, `groupClosed` or `shutDown`, `error` the host's words. A spawn
+ * so refused ends the job's attempt with it, hence the job relays' `job`, `asset` and `fix`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobhostState".
+ */
+export interface JobhostState {
+  asset?: string | null;
+  error: string;
+  fix?: string | null;
+  job?: string | null;
+  reason: string;
+}
+/**
+ * `JOB_CANCELLED`: a job cancelled (`{}`, from the engine, a worker or a plugin), a kind's
+ * `hook` stopped, a plugin command `name`'s `job` cancelled, a job ended for a `reason`
+ * (`lookBackstop`, `takenOver`), or `fin render`'s Ctrl-C (`job`, and the `state` the cancel
+ * answered).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobCancelled".
+ */
+export interface JobCancelled {
+  asset?: string | null;
+  fix?: string | null;
+  hook?: string | null;
+  job?: string | null;
+  name?: string | null;
+  reason?: string | null;
+  state?: string | null;
+}
+/**
  * `JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended
  * (or `running` past its last cancellable phase, the hooks).
  *
@@ -1538,8 +2252,247 @@ export interface FontMissing {
  * via the `definition` "JobEnded".
  */
 export interface JobEnded {
+  asset?: string | null;
+  fix?: string | null;
   job: string;
   state: string;
+}
+/**
+ * `JOB_FAILED`: a job that did not succeed, or broke the host's rules for it.
+ * - A caller waiting on a job that ended without an error: `job`, `state` (`null` when the job
+ *   was never seen), `path` for a media probe (`asset` instead once its caller scrubs it); a
+ *   media probe's or preview frames' answer that is none (`job`, `path` or `key`).
+ * - `fin wait`: `failed` (each failed job's id, state and code) and `jobs` (each whole view).
+ * - A job directory a worker broke (`problem`: `link`, `special`, `hardLink`, `notDir`; `path`,
+ *   `file`), a helper granted a directory (`helper`, `file`), a file the host prepared that
+ *   changed (`file`), a GPU shader cache left odd (`file`).
+ * - A kind's host checks of the worker's answer: a frame's `at`, `width`/`height`, `plan` or
+ *   `frame` index, the entries' count (`keys`), a proxy `item` answered nothing.
+ * - `reason`: `noHost`, `noMaterialiser`, `unboundInput` (with the `input`), `heldFramesUnsafe`
+ *   or `heldFramesIo` (with the errno code as `cause`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobFailed".
+ */
+export interface JobFailed {
+  asset?: string | null;
+  at?: string | null;
+  cause?: string | null;
+  failed?: FailedJob[] | null;
+  file?: string | null;
+  fix?: string | null;
+  frame?: number | null;
+  height?: number | null;
+  helper?: string | null;
+  input?: string | null;
+  item?: string | null;
+  job?: string | null;
+  /**
+   * The whole job views `jobs.wait` answered (`commands/job.rs`), an array of `JobView`s each
+   * with its own nested error: any JSON here, typed by the jobs contract rather than here (the
+   * Effect generator takes no array of any JSON, and a closed copy of `JobView` would refuse
+   * every field the jobs contract adds).
+   */
+  jobs?: unknown;
+  key?: string | null;
+  keys?: number | null;
+  path?: string | null;
+  plan?: string | null;
+  problem?: string | null;
+  reason?: string | null;
+  state?: string | null;
+  width?: number | null;
+}
+/**
+ * One job `fin wait` found not succeeded: its id, state and error code (none for a job that
+ * ended without one).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FailedJob".
+ */
+export interface FailedJob {
+  code?: string | null;
+  id: string;
+  state: string;
+}
+/**
+ * `JOB_INPUT_INVALID`: a job's staged input is missing, not a regular file, too large (`size`)
+ * or badly named or formed, mostly naming its job-relative `file` (`{}` for an inputs list or
+ * manifest version a worker refuses). `reason`: `inputName`, `header` (a matte chunk: `first`,
+ * `count`; one fin-node staged also names its `producer`, `null` when unnamed), `io`, `table`,
+ * `framesOverSource` (`frames`, `sourceFrames`). A manifest naming an `input` not listed, an
+ * `asset` it lacks, or of another `version`; a check's bytes not the `expected` BLAKE3
+ * (`found`); font files not holding the `faces` named (`loaded`: each face found, as
+ * `[sha256, face]`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobInputInvalid".
+ */
+export interface JobInputInvalid {
+  asset?: string | null;
+  count?: number | null;
+  expected?: string | null;
+  faces?: SvgCheckFace[] | null;
+  file?: string | null;
+  first?: number | null;
+  fix?: string | null;
+  found?: string | null;
+  frames?: number | null;
+  input?: string | null;
+  job?: string | null;
+  loaded?: [string, number][] | null;
+  producer?: string | null;
+  reason?: string | null;
+  size?: number | null;
+  sourceFrames?: number | null;
+  version?: number | null;
+}
+/**
+ * A font face an SVG check names: the font file's SHA-256 and the face's index in it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SvgCheckFace".
+ */
+export interface SvgCheckFace {
+  face: number;
+  sha256: string;
+}
+/**
+ * `JOB_INTERRUPTED`: a job a server stop ended (`{}`, `jobs/restart.ts`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobInterrupted".
+ */
+export interface JobInterrupted {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+}
+/**
+ * `JOB_KIND_UNKNOWN`: no registered job `kind` (`jobs.submit`, a kind not submittable by RPC,
+ * a persisted job whose kind never registered), no worker `family`, or a worker refusing a kind
+ * it does not serve or runs only cold (`{}`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobKindUnknown".
+ */
+export interface JobKindUnknown {
+  asset?: string | null;
+  family?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  kind?: string | null;
+}
+/**
+ * `JOB_NOT_FOUND`: no `job` of this id the caller may see (another owner's is answered alike).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobNotFound".
+ */
+export interface JobNotFound {
+  asset?: string | null;
+  fix?: string | null;
+  job: string;
+}
+/**
+ * `JOB_PARAMS_INVALID`: params a kind refuses. The server's checks list them as `errors` (with
+ * `max`, the params' JSON byte cap, when too large); a kind's or fin-media's own check names
+ * the `field` (with `reason: pastVideoEnd` and `videoEnd`, an exact rational as a string, for a
+ * frame plan past the video's end); a template size class that is none (`side`). A worker's
+ * params that do not decode send `{}`. A worker's error carries its `fix` in details
+ * (fin-workers' `job_error`), which only `media.proxy` lifts out.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobParamsInvalid".
+ */
+export interface JobParamsInvalid {
+  asset?: string | null;
+  errors?: string[] | null;
+  field?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  max?: number | null;
+  reason?: string | null;
+  side?: number | null;
+  videoEnd?: string | null;
+}
+/**
+ * `JOB_QUEUE_FULL`: the engine's `limit` of unfinished jobs reached, or the owner's own
+ * (`reason: owner`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobQueueFull".
+ */
+export interface JobQueueFull {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  limit: number;
+  reason?: string | null;
+}
+/**
+ * `JOB_STALLED`: the job made no progress for too long and the host killed it; the process's
+ * `exitCode` (Windows: an NTSTATUS, possibly signed) or `signal` when it had one.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobStalled".
+ */
+export interface JobStalled {
+  asset?: string | null;
+  exitCode?: number | null;
+  fix?: string | null;
+  job?: string | null;
+  signal?: string | null;
+}
+/**
+ * `JOB_TIMEOUT`: the job ran past its kind's `timeoutS` (the host killed it: the exit's facts),
+ * or one of its kind's hooks (`hook`: `prepare`, `onSucceeded`, `resourceHealthy`) ran past its
+ * `timeoutS` (a kind's bound may be a function of the params: a fraction is possible).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobTimeout".
+ */
+export interface JobTimeout {
+  asset?: string | null;
+  exitCode?: number | null;
+  fix?: string | null;
+  hook?: string | null;
+  job?: string | null;
+  signal?: string | null;
+  timeoutS?: number | null;
+}
+/**
+ * `LAYER_UNAVAILABLE`: a layer this build cannot draw. The preflight lists its verdicts as
+ * `items` only. A skip names its `reason`: `notYet` (a pack transition's `transition` and
+ * `transitionKind`), `noSource`, `svgUnchecked` (`asset`, `why`, `retryable`, the font
+ * `families`, a refused face's `cause` code and `causeReason`); the preview's
+ * `rasterWorkerCrashed` names the `layer`, its `cause` and `detail`. A render frame's refusal
+ * adds `at`, `frame`, `items`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LayerUnavailable".
+ */
+export interface LayerUnavailable {
+  asset?: string | null;
+  at?: string | null;
+  cause?: string | null;
+  causeReason?: string | null;
+  detail?: string | null;
+  families?: string[] | null;
+  fix?: string | null;
+  frame?: number | null;
+  items?: ExportSkipRow[] | null;
+  job?: string | null;
+  layer?: string | null;
+  lines?: string[] | null;
+  picked?: ExportTemplatePick | null;
+  reason?: string | null;
+  refusals?: ReportError[] | null;
+  retryable?: boolean | null;
+  transition?: string | null;
+  transitionKind?: string | null;
+  warnings?: ReportError[] | null;
+  why?: string | null;
 }
 /**
  * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
@@ -1575,6 +2528,51 @@ export interface LoginPathUnread {
    * The shell asked.
    */
   shell: string;
+}
+/**
+ * `LOUDNESS_TARGET_UNREACHABLE` (a warning, fin-audio `normalise`): the `target` LUFS cannot
+ * be reached from the `measured` loudness (`null`: silent).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LoudnessTargetUnreachable".
+ */
+export interface LoudnessTargetUnreachable {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  measured?: number | null;
+  target: number;
+}
+/**
+ * `LUT_INVALID`: a LUT an effect cannot use, by `reason`: `missing` (with the opener's `open`
+ * and `message` when it refused), `notALut`, `tooLarge` (`maxBytes`), `table`, `domain`, or a
+ * `.cube` parse error at `line` (`keyword` for an unknown one). Raised as a skip; a render
+ * frame's refusal adds `at`, `frame`, `items`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LutInvalid".
+ */
+export interface LutInvalid {
+  asset?: string | null;
+  at?: string | null;
+  fix?: string | null;
+  frame?: number | null;
+  items?: ExportSkipRow[] | null;
+  job?: string | null;
+  keyword?: string | null;
+  line?: number | null;
+  lines?: string[] | null;
+  maxBytes?: number | null;
+  message?: string | null;
+  open?: string | null;
+  picked?: ExportTemplatePick | null;
+  reason: string;
+  /**
+   * As the export's first preflight refusal: the whole report (`media/render.ts`) and
+   * `fin render --check`'s lines and pick (`commands/render.rs` `checked`).
+   */
+  refusals?: ReportError[] | null;
+  warnings?: ReportError[] | null;
 }
 /**
  * `MANIFEST_TOO_LARGE` (8A): the manifest is `bytes` long, over `max` (256 KiB).
@@ -1652,6 +2650,273 @@ export interface MaskSourceInUse {
   track: string;
 }
 /**
+ * `MATTE_MISSING` (6D Decision 2): the `matte` of `item`'s mask (which the compositor names
+ * again as `mask`) gives no frame, `reason`: `notAMatte`, `missing`, `noVideo`, `open` (the
+ * reader's refusal: its code as `open`, its details, any code's, as `openDetails`), `decode`
+ * (the decoder's code and `message`) or `format` (a decoded pixel `format` without luma). A
+ * look draws the layer unmasked; an export's render fails (`at`, `frame`, `items`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MatteMissing".
+ */
+export interface MatteMissing {
+  asset?: string | null;
+  at?: string | null;
+  decode?: string | null;
+  fix?: string | null;
+  format?: string | null;
+  frame?: number | null;
+  item: string;
+  items?: ExportSkipRow[] | null;
+  job?: string | null;
+  lines?: string[] | null;
+  mask?: string | null;
+  matte: string;
+  message?: string | null;
+  open?: string | null;
+  openDetails?: unknown;
+  picked?: ExportTemplatePick | null;
+  reason: string;
+  /**
+   * As the export's first preflight refusal: the whole report (`media/render.ts`) and
+   * `fin render --check`'s lines and pick (`commands/render.rs` `checked`).
+   */
+  refusals?: ReportError[] | null;
+  warnings?: ReportError[] | null;
+}
+/**
+ * `MATTE_PRODUCER_UNAVAILABLE` (6D Task 17): `media.matte.encode` of the video asset `source`
+ * on a server with no matte producer.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MatteProducerUnavailable".
+ */
+export interface MatteProducerUnavailable {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  source: string;
+}
+/**
+ * `MEDIA_BUSY` (audit-p review S3, #218), retryable, after `waitedMs`. `fin-probe`: no
+ * container-parse permit freed (`permits`, the count of `stalled` holders). `finisherd`'s
+ * limiter for originals: a call on a stalled volume or under a mount where one is stuck
+ * (`reason: stalled`, `path`, `mount`), or no place in its `budget` in time (`reason: busy`,
+ * `path` unless the call was anonymous). A client is never sent `path` or `mount`
+ * (`forClient`; `scrubPath`, which names the `asset`). Relayed as the module docs say.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MediaBusy".
+ */
+export interface MediaBusy {
+  asset?: string | null;
+  budget?: number | null;
+  file?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  mount?: string | null;
+  path?: string | null;
+  permits?: number | null;
+  reason?: string | null;
+  stalled?: number | null;
+  waitedMs: number;
+}
+/**
+ * `MEDIA_CORRUPT` (spec §17): a structurally broken file, stream or cache file. `at` locates the
+ * fault: a byte offset (`fin-container`, with the `box` type; the Ogg and WAVE readers), a
+ * sample time (the audio sources' `pts`), a named place (`header`, `end`, `esds`, `edts`, `moov`,
+ * a cache file such as `index.bin`, `table.bin` or a frame feed's chunk) or, on an export's
+ * render failure, the timeline time; so any JSON. The video bitstream guard names the `check`
+ * (`reason: bitstream`, with the `parser`'s words, sizes, a reference `slot` or the `tiles`);
+ * the audio readers the `format`, `backend`, `during` and the counts that disagree; the image
+ * decoders `format` and `reason`; `fin-probe` a sample table larger than its file (`value`,
+ * `size`). Some sites send `{}`. Relayed as the module docs say.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MediaCorrupt".
+ */
+export interface MediaCorrupt {
+  asset?: string | null;
+  at?: unknown;
+  backend?: string | null;
+  box?: string | null;
+  bytes?: number | null;
+  check?: string | null;
+  chunk?: string | null;
+  codec?: string | null;
+  declared?: number | null;
+  during?: string | null;
+  file?: string | null;
+  fix?: string | null;
+  format?: string | null;
+  /**
+   * The frame an export's render failed on, or the packet a Media Foundation check refused.
+   */
+  frame?: number | null;
+  frames?: number | null;
+  granule?: number | null;
+  height?: number | null;
+  hresult?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  max?: number | null;
+  maxChunks?: number | null;
+  maxHeight?: number | null;
+  maxWidth?: number | null;
+  message?: string | null;
+  offset?: number | null;
+  padding?: number | null;
+  parser?: string | null;
+  path?: string | null;
+  previous?: number | null;
+  priming?: number | null;
+  pts?: number | null;
+  reason?: string | null;
+  refHeight?: number | null;
+  refWidth?: number | null;
+  sample?: number | null;
+  samples?: number | null;
+  sequence?: number | null;
+  size?: number | null;
+  slot?: number | null;
+  status?: number | null;
+  tiles?: TileSpan | null;
+  timescale?: number | null;
+  value?: number | null;
+  width?: number | null;
+}
+/**
+ * The tile group an AV1 bitstream check refused (`MEDIA_CORRUPT {check: tileOrder}`): its first
+ * and last tile, the tile expected next and the picture's tile count.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TileSpan".
+ */
+export interface TileSpan {
+  end: number;
+  expected: number;
+  start: number;
+  total: number;
+}
+/**
+ * `MEDIA_FETCH_FAILED`: the browser preview's fetch of `target` got HTTP `status` (neither 200
+ * nor 206).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MediaFetchFailed".
+ */
+export interface MediaFetchFailed {
+  status: number;
+  target: FetchTarget;
+}
+/**
+ * What a browser preview's media fetch asked for: a cache entry's `key` and `file`, or an
+ * asset's original (`projectId`, `asset`, `branch`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FetchTarget".
+ */
+export interface FetchTarget {
+  asset?: string | null;
+  branch?: string | null;
+  file?: string | null;
+  key?: string | null;
+  projectId?: string | null;
+}
+/**
+ * `MEDIA_LIMIT` (spec §17): past one of Finisher's limits, named by `limit` (`fin-container`'s
+ * `maxSamples` and the others, with `value` and `max`; `imagePixels`, `svgBytes`, `lottieBytes`,
+ * `captionRaster`, `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,
+ * `memory` …), with that limit's own numbers (a caption raster's are fractions). A probe under
+ * the in-process sample limit is marked for a worker probe (`inProcessLimit`, the file's
+ * `fingerprint` and `size`); a worker probe or export check that ran out of memory names its
+ * `job` and that end's code as `cause`; the table-memory preflight the bytes `needed` and
+ * `allowed`. Relayed as the module docs say (a compositor skip of a quad names its `quad`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MediaLimit".
+ */
+export interface MediaLimit {
+  allowed?: number | null;
+  asset?: string | null;
+  at?: string | null;
+  backend?: string | null;
+  budget?: number | null;
+  bytes?: number | null;
+  cause?: string | null;
+  count?: number | null;
+  file?: string | null;
+  fingerprint?: string | null;
+  fix?: string | null;
+  frame?: number | null;
+  height?: number | null;
+  inProcessLimit?: boolean | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  limit: string;
+  max?: number | null;
+  maxBytes?: number | null;
+  maxPixels?: number | null;
+  maxSide?: number | null;
+  message?: string | null;
+  needed?: number | null;
+  path?: string | null;
+  quad?: number | null;
+  reason?: string | null;
+  size?: number | null;
+  timeline?: string | null;
+  value?: number | null;
+  what?: string | null;
+  width?: number | null;
+}
+/**
+ * `MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is
+ * `fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,
+ * `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelDownloadFailed".
+ */
+export interface ModelDownloadFailed {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  model: string;
+  reason: string;
+}
+/**
+ * `MODEL_HASH_MISMATCH` (8C Decision 10): a fetched body of `model` is not its pinned SHA-256
+ * (`fin-fetch`), or a placed `file` of it was found changed (`fin-node`'s store, `reason`:
+ * `digest`, `changedWhileHashing`, `missing`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelHashMismatch".
+ */
+export interface ModelHashMismatch {
+  asset?: string | null;
+  /**
+   * The file's name in the model's directory.
+   */
+  file?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  model: string;
+  reason?: string | null;
+}
+/**
+ * `MODEL_IN_USE` (8C Decision 21): `models.rm` of a `model` a registered `stage` or a running
+ * job uses (`analyze:<plugin>:<analyzer>`), or one being fetched or checked (`reason`:
+ * `fetching`, `verifying`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelInUse".
+ */
+export interface ModelInUse {
+  model: string;
+  reason?: string | null;
+  stage?: string | null;
+}
+/**
  * `MODEL_LICENCE_REFUSED` (8C Decision 9): a bundled plugin's `model` is licensed `license`,
  * which is not on the model licence list; `path` points at it in the manifest.
  *
@@ -1668,6 +2933,16 @@ export interface ModelLicenceRefused {
   problems?: ManifestProblem[] | null;
 }
 /**
+ * `MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server
+ * while `analysis.models.autoFetch` is off, or a placed model whose directory is gone.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelMissing".
+ */
+export interface ModelMissing {
+  models: string[];
+}
+/**
  * `MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its
  * client serve the lease files and listings from a cache longer than the lease's timing allows
  * (cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,
@@ -1677,14 +2952,60 @@ export interface ModelLicenceRefused {
  * via the `definition` "MountCacheUnsafe".
  */
 export interface MountCacheUnsafe {
+  asset?: string | null;
+  fix?: string | null;
   /**
    * The mount's file-system type (`cifs`, `smb3`, `nfs`, `nfs4`).
    */
   fsType: string;
+  job?: string | null;
   /**
    * The offending options, as the mount table spells them.
    */
   options: string[];
+}
+/**
+ * `ORIGINALS_MISSING`: an original cannot be read. A job or RPC names one `asset` and its
+ * `reason` (`root`, `null` or the location's root, for `unmapped`; a worker's opener adds its
+ * `message`, and `fix` for `changed`); an export lists them in `assets` (preflight, prepare, a
+ * mix); a listen's mix sends `reason` alone; a render frame's refusal adds `at`, `frame`,
+ * `items`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "OriginalsMissing".
+ */
+export interface OriginalsMissing {
+  asset?: string | null;
+  assets?: ExportMissingOriginal[] | null;
+  at?: string | null;
+  fix?: string | null;
+  frame?: number | null;
+  items?: ExportSkipRow[] | null;
+  job?: string | null;
+  lines?: string[] | null;
+  message?: string | null;
+  picked?: ExportTemplatePick | null;
+  reason?: string | null;
+  refusals?: ReportError[] | null;
+  /**
+   * An unmapped original's root as the record holds it (`fin_core`'s `AssetRoot`, as
+   * `ASSET_ROOT_UNMAPPED.root`), or null.
+   */
+  root?: unknown;
+  warnings?: ReportError[] | null;
+}
+/**
+ * One original an export cannot read: `asset`, `reason` (`missing`, `link`, `cloudOnly`,
+ * `escapes`, `changed`, `io`, `unmapped`, `notInManifest`, an opener's reason) and, in the
+ * preflight, `proxy: true` when a proxy of it exists (never used in its place).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExportMissingOriginal".
+ */
+export interface ExportMissingOriginal {
+  asset: string;
+  proxy?: boolean | null;
+  reason: string;
 }
 /**
  * `PACKAGE_TOO_LARGE` (8A Task 2): the package has `got` of `reason` (bytes, files, …), over
@@ -1744,6 +3065,80 @@ export interface PendingFull {
 export interface PlanExpired {
   expiresAt?: number | null;
   reason: string;
+}
+/**
+ * `PLAN_MISMATCH`: what was planned is not what is there now. Raised by two families:
+ *
+ * - **Plugins** (8A Task 9b): the plan's `digest` or `registry`, or the `installed` version
+ *   or grants (a font catalog id taken since: `field: catalogIds`, its `rule`, the `entry`),
+ *   changed since the plan (`fin-registry`'s `plan` and tree checks too).
+ * - **Media** (host and worker disagree): a plan sample's `hash` or `malformed` hash, or none
+ *   (`noSample`, `extraSample`) at `at` / output `frame` (`want` the host's, `got` the
+ *   worker's; `what: audio` for an export's audio plan; `what: factsDigest` for an export's
+ *   facts); a cache `cacheKey` (`expected` the host's `key`, the worker's `decoderClass`,
+ *   `layout`, `audio`, `audioDecoder`, `audioClass`; `key` and `got` at a commit) or
+ *   `cacheEntry` (`file`); a frame feed's `frames` (`planned` against the sample `table`'s
+ *   count) or `display`, thumbnails' `sprites` (`expected` and `found`); a render manifest's
+ *   `proxyInRender` (`assets`); `encoderQuality` (`backend`, `checkVersion`,
+ *   `workerCheckVersion`, `stale`; or `pool: hwenc`); a caption's `glyphs` (`layout: null`, the
+ *   `words` counts `{layout, shaped, plan}`, a `word`'s `plan` and `shaped` boxes `{line, x,
+ *   width}`, or a `font` file's SHA-256 and `face`); an export file's `exportReport` (`what`
+ *   differs: `expected`, `actual`; a container over the check's sample limit copies
+ *   `MEDIA_LIMIT`'s `limit`, `max`, `value`).
+ *
+ * `expected`, `actual` and `found` are JSON values: their type is the fact's (`what` or
+ * `reason` says which): a key, a digest or a class as text, a count as a number, a size as
+ * `{width, height}`, an export fact as its report gives it. `audio` is the proxy's source
+ * audio (`none`, `unavailable` or `{decoded: <class>}`). The relays: a worker's `fix`
+ * (`job_error`), `retryable: true` from a preview frame's re-plan (`media/preview-frames.ts`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PlanMismatch".
+ */
+export interface PlanMismatch {
+  actual?: unknown;
+  asset?: string | null;
+  assets?: string[] | null;
+  /**
+   * A rational time, as text.
+   */
+  at?: string | null;
+  audio?: unknown;
+  audioClass?: string | null;
+  audioDecoder?: string | null;
+  backend?: string | null;
+  checkVersion?: number | null;
+  decoderClass?: string | null;
+  entry?: string | null;
+  expected?: unknown;
+  face?: number | null;
+  field?: string | null;
+  file?: string | null;
+  fix?: string | null;
+  font?: string | null;
+  found?: unknown;
+  frame?: number | null;
+  got?: string | null;
+  job?: string | null;
+  key?: string | null;
+  layout?: string | null;
+  limit?: string | null;
+  max?: number | null;
+  plan?: unknown;
+  planned?: number | null;
+  pool?: string | null;
+  reason: string;
+  retryable?: boolean | null;
+  rule?: string | null;
+  shaped?: unknown;
+  stale?: string | null;
+  table?: number | null;
+  value?: number | null;
+  want?: string | null;
+  what?: string | null;
+  word?: number | null;
+  words?: unknown;
+  workerCheckVersion?: number | null;
 }
 /**
  * `PLUGIN_ALREADY_INSTALLED` (8A Task 9b): the plan's `version` is the `installed` one, or an
@@ -1889,6 +3284,44 @@ export interface PluginContributionUnsupported {
   kind: string;
   plugin?: string | null;
   problems?: ManifestProblem[] | null;
+}
+/**
+ * `PLUGIN_CRASHED`: a plugin job's `WORKER_CRASHED` (`cause`) without a broken envelope (that
+ * one is `PLUGIN_PROTOCOL`), so with none of its `protocol`, `item`, `scope`, `limit` or
+ * `bytes`: the exit's facts, `stderrTail`, `resourceFault`, `abandoned`, `killed`, a warm
+ * worker's `heldFiles`/`checkFailed`, a test-hooks worker's `foreign`, batch isolation's
+ * `isolation`, `crashRuns`, `poisoned` (with an OOM's `used` and `sampled`), and `resourceHealthy`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginCrashed".
+ */
+export interface PluginCrashed {
+  abandoned?: boolean | null;
+  asset?: string | null;
+  cause: string;
+  checkFailed?: string | null;
+  crashRuns?: number | null;
+  exitCode?: number | null;
+  fix?: string | null;
+  foreign?: number | null;
+  heldFiles?: string[] | null;
+  isolation?: string | null;
+  /**
+   * A cold plugin job's item that crashed on every attempt (`plugins/host/cold.ts`).
+   */
+  item?: string | null;
+  /**
+   * The relays of a job's error (`jobs/workers.rs`): the job's id, a probe's asset.
+   */
+  job?: string | null;
+  killed?: string | null;
+  poisoned?: number | null;
+  resourceFault?: boolean | null;
+  resourceHealthy?: boolean | null;
+  sampled?: boolean | null;
+  signal?: string | null;
+  stderrTail?: string | null;
+  used?: number | null;
 }
 /**
  * `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5): `plugin` crashed three times in ten minutes and is
@@ -2147,6 +3580,32 @@ export interface PluginRuntimeUnavailable {
   runtime?: string | null;
 }
 /**
+ * `PLUGIN_TIMEOUT`: a plugin job's `WORKER_HUNG` or `JOB_TIMEOUT` (`cause`: the exit's facts,
+ * or a kind hook's `hook` and `timeoutS`); or a command `name` that did not finish within its
+ * manifest's `timeoutS` (`plugins/host/command-run.ts` `commandTimeout`, no `cause`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginTimeout".
+ */
+export interface PluginTimeout {
+  asset?: string | null;
+  cause?: string | null;
+  exitCode?: number | null;
+  hook?: string | null;
+  /**
+   * The relays of a job's error (`jobs/workers.rs`): the job's id, a probe's asset.
+   */
+  job?: string | null;
+  limitMs?: number | null;
+  name?: string | null;
+  /**
+   * `fin plugin test`'s cancel check (`profiles/judge.rs`): `reason: cancel`, `limitMs`.
+   */
+  reason?: string | null;
+  signal?: string | null;
+  timeoutS?: number | null;
+}
+/**
  * `PLUGIN_TX_INVALID` (sp8b Task 9): the transaction command `name` returned is refused, with
  * fin-core's refusals as `problems` (each an error: `{code, message, details}`); inside them,
  * fin-core's own `PLUGIN_TX_INVALID` names the `reason` (`absolutePath`, `readOnlyCommand`) and
@@ -2156,6 +3615,9 @@ export interface PluginRuntimeUnavailable {
  * via the `definition` "PluginTxInvalid".
  */
 export interface PluginTxInvalid {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   name?: string | null;
   op?: number | null;
   problems?: TxProblem[] | null;
@@ -2174,6 +3636,20 @@ export interface TxProblem {
   details?: unknown;
   fix?: string | null;
   message: string;
+}
+/**
+ * `POISON_ITEM` (an item error, `jobs/retry.ts`): the `item` crashed the worker alone; `cause`
+ * is the crash's code.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PoisonItem".
+ */
+export interface PoisonItem {
+  asset?: string | null;
+  cause: string;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
 }
 /**
  * `PREVIEW_STALLED` (6F Global Constraints, Decision 14): the browser preview's video or audio
@@ -2213,6 +3689,19 @@ export interface PreviewStalled {
    * `video` or `audio`.
    */
   what: string;
+}
+/**
+ * `PROXY_UNAVAILABLE` (6B-1 Task 14): the `tier` proxy of `asset` is being made, by `job` when
+ * the caller may see it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProxyUnavailable".
+ */
+export interface ProxyUnavailable {
+  asset: string;
+  fix?: string | null;
+  job?: string | null;
+  tier: string;
 }
 /**
  * `REGISTRY_AMBIGUOUS`: several `registries` list plugin `id`, or the `registry` it was
@@ -2309,6 +3798,33 @@ export interface RegistryUntrusted {
   got: string;
 }
 /**
+ * `RESOURCE_STUCK`: a resource `pool` (`io:…`) that abandoned processes hold, at submit; or a
+ * queued `job` whose last attempt's process did not exit (`reason: abandoned`) within
+ * `waitedMs`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ResourceStuck".
+ */
+export interface ResourceStuck {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  pool?: string | null;
+  reason?: string | null;
+  waitedMs?: number | null;
+}
+/**
+ * `RESULT_TOO_LARGE` (fin-jobs): a worker's answer too large for the envelope (`{}`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ResultTooLarge".
+ */
+export interface ResultTooLarge {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+}
+/**
  * `REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,
  * so nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from
  * its rev; `packages/preview` does that by itself.
@@ -2325,6 +3841,22 @@ export interface RevGap {
    * The session's rev.
    */
   have: number;
+}
+/**
+ * `REV_UNAVAILABLE` (fin-store `project_at`): `branch` cannot be read at `rev` (its `head`
+ * rev), `reason` `afterHead` or `folded`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RevUnavailable".
+ */
+export interface RevUnavailable {
+  asset?: string | null;
+  branch: string;
+  fix?: string | null;
+  head: number;
+  job?: string | null;
+  reason: string;
+  rev: number;
 }
 /**
  * `ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but
@@ -2401,6 +3933,169 @@ export interface ServerTooOld {
    * The model schema the server runs.
    */
   serverSchema: number;
+}
+/**
+ * `SHM_REFUSED` (sub-project 6 spec §17): a job's mapped or staged `file` failed `fin-shm`'s
+ * checks; `reason`: `link`, `hardLinked`, `notRegular`, `overCap`, `sizeMismatch`, `truncated`,
+ * `changed`, `exists`, `cancelled`, `io` (with the OS error as `cause`) …. A staged matte chunk
+ * names its `producer` (or null), `media.matte.encode` a chunk's `size` and the `cap`. A job's
+ * commit names the file relative to the job; a worker adds its `fix`, a frame feed's job the
+ * `job`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ShmRefused".
+ */
+export interface ShmRefused {
+  asset?: string | null;
+  cap?: number | null;
+  cause?: string | null;
+  file: string;
+  fix?: string | null;
+  job?: string | null;
+  producer?: string | null;
+  reason: string;
+  size?: number | null;
+}
+/**
+ * `SOURCE_OUT_OF_RANGE` (an export's warning, spec §10.2): `item`'s source `time` fell outside
+ * its original's frames at the timeline's `at`, so its first or last frame was drawn.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SourceOutOfRange".
+ */
+export interface SourceOutOfRange {
+  asset?: string | null;
+  at: string;
+  fix?: string | null;
+  item: string;
+  /**
+   * An export preflight's layer verdicts of this code (`export/preflight/items.rs`).
+   */
+  items?: ExportSkipRow[] | null;
+  job?: string | null;
+  time: string;
+}
+/**
+ * `SVG_INVALID` (6D Decision 13): the SVG does not parse or convert, is not UTF-8 or has no
+ * size in px (`reason`, the text cut to 200 characters, with the worker's `fix` where it gave
+ * one), or `media.svgCheck` crashed or hung on it (`reason: crashed|hung`, with the `job` and
+ * its end's code as `cause`); `finisherd` adds the `fingerprint` checked. A look's skip carries
+ * the `reason` only; an export's render failure adds `at`, `frame` and `items`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SvgInvalid".
+ */
+export interface SvgInvalid {
+  asset?: string | null;
+  at?: string | null;
+  cause?: string | null;
+  fingerprint?: string | null;
+  fix?: string | null;
+  frame?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  reason: string;
+}
+/**
+ * `SVG_UNCHECKED` (6D Task 14): the SVG of `fingerprint` has no verdict, `reason`: how its check
+ * ended (`workerUnavailable`, `cancelled`, `timeout`, `failed`, `interrupted`, `changed`) or
+ * `backedOff`; `cause` is the code the check ended with, when it recorded one.
+ * `asset.svgVerdict` adds `retryable: true` and `retryAfterMs`, the time left before it checks
+ * again.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SvgUnchecked".
+ */
+export interface SvgUnchecked {
+  asset?: string | null;
+  cause?: string | null;
+  fingerprint: string;
+  fix?: string | null;
+  job?: string | null;
+  reason: string;
+  retryAfterMs?: number | null;
+  retryable?: boolean | null;
+}
+/**
+ * `SVG_UNSAFE` (6D Decision 13): the pre-pass or the conversion refused the SVG (`reason`, the
+ * refusal's text cut to 200 characters, with the worker's `fix`), or `media.svgCheck` ran out
+ * of memory (`reason: memory`, with the `job` and its end's code as `cause`); `finisherd` adds
+ * the `fingerprint` checked. A look's skip carries the `reason` only; an export's render
+ * failure adds `at`, `frame` and `items`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SvgUnsafe".
+ */
+export interface SvgUnsafe {
+  asset?: string | null;
+  at?: string | null;
+  cause?: string | null;
+  fingerprint?: string | null;
+  fix?: string | null;
+  frame?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  reason: string;
+}
+/**
+ * `TEMPLATE_INVALID` (6D Decisions 17 and 27): thorvg or the reader refused the Lottie template
+ * (`reason`: `loadFailed` with thorvg's `result` code or the reader's `why`; `slots` with the
+ * `result` and, from `media.templateCheck`, the `slot` refused alone; `renderFailed`), or its
+ * check crashed, hung or ran out of memory (`reason: crashed|hung|memory`, with the `job` and
+ * its end's code as `cause`). A sized check, and a look past a kept refusal of that size class,
+ * name the class as `side`. The worker's `fix` rides in the job row's details. `finisherd` adds
+ * the `fingerprint` checked and, at commit (the template gate), the `asset`; a look's skip of a
+ * refused size class names both. An export's render failure adds `at`, `frame` and `items`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TemplateInvalid".
+ */
+export interface TemplateInvalid {
+  asset?: string | null;
+  at?: string | null;
+  cause?: string | null;
+  fingerprint?: string | null;
+  fix?: string | null;
+  frame?: number | null;
+  items?: ExportSkipRow[] | null;
+  job?: string | null;
+  lines?: string[] | null;
+  picked?: ExportTemplatePick | null;
+  reason: string;
+  /**
+   * As the export's first preflight refusal: the whole report (`media/render.ts`) and
+   * `fin render --check`'s lines and pick (`commands/render.rs` `checked`).
+   */
+  refusals?: ReportError[] | null;
+  result?: number | null;
+  side?: number | null;
+  slot?: string | null;
+  warnings?: ReportError[] | null;
+  why?: string | null;
+}
+/**
+ * `TEMPLATE_UNCHECKED` (6D Decision 27): the template of `fingerprint` has no verdict. At
+ * `asset.probe` and at commit (which names the `asset`), `reason` is how its check ended
+ * (`workerUnavailable`, `cancelled`, `timeout`, `failed`, `interrupted`), with that end's code
+ * as `cause`. A look's skip names the `asset` and whether it is `retryable`, with `reason:
+ * noVerdict|otherBytes`, or `reason: sizeUnchecked` and the size class `side`. An export's
+ * render failure adds `at`, `frame` and `items`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TemplateUnchecked".
+ */
+export interface TemplateUnchecked {
+  asset?: string | null;
+  at?: string | null;
+  cause?: string | null;
+  fingerprint: string;
+  fix?: string | null;
+  frame?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  reason: string;
+  retryable?: boolean | null;
+  side?: number | null;
 }
 /**
  * `THIRD_PARTY_CODE_NOT_ACCEPTED` (8A Task 9b): a plan of third-party code that runs
@@ -2501,6 +4196,91 @@ export interface TufThreshold {
   valid: number;
 }
 /**
+ * `UNKNOWN_MESSAGE` (fin-jobhost): the host's reply to a message type it does not know from a
+ * newer worker or plugin (`{}`); a worker that fails its job with it passes it on.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UnknownMessage".
+ */
+export interface UnknownMessage {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+}
+/**
+ * `UNSUPPORTED_CONTAINER` (spec §17): a file this build does not read. `fin-container` names the
+ * `format` and the `reason` (`contentEncoding`, or the refusal's text, which `fin-probe` copies
+ * from the message when the container gave none); `fin-probe` names a file no reader takes
+ * (`reason`, `path`); the image decoder a file that is no image (`kind: image`); the browser
+ * preview a proxy that is not one plain MP4 (`container`, `fragmented`). Relayed as the module
+ * docs say.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UnsupportedContainer".
+ */
+export interface UnsupportedContainer {
+  asset?: string | null;
+  at?: string | null;
+  container?: string | null;
+  file?: string | null;
+  fix?: string | null;
+  format?: string | null;
+  fragmented?: boolean | null;
+  frame?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  kind?: string | null;
+  message?: string | null;
+  path?: string | null;
+  reason?: string | null;
+}
+/**
+ * `UNSUPPORTED_PIXEL_FORMAT`: a picture no compositor reads (its `format` and why, `reason`;
+ * a caption quad's index `quad`), a JPEG coding or `colourSpace` (CMYK, YCCK) the image
+ * decoder refuses, or a dav1d picture `layout` and `bitDepth` (with its `backend`). An
+ * export's refusal adds the module's frame keys.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UnsupportedPixelFormat".
+ */
+export interface UnsupportedPixelFormat {
+  asset?: string | null;
+  at?: string | null;
+  backend?: string | null;
+  bitDepth?: number | null;
+  colourSpace?: string | null;
+  fix?: string | null;
+  format?: string | null;
+  frame?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  layout?: string | null;
+  message?: string | null;
+  quad?: number | null;
+  reason?: string | null;
+}
+/**
+ * `UNSUPPORTED_TRANSFORM` (sub-project 6 spec §17): an MP4 track `matrix` that is not a rotation
+ * by a multiple of 90° (its nine fixed-point values), or a Matroska video track with a 360°
+ * projection or a pose (`projectionType`). Relayed as the module docs say.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UnsupportedTransform".
+ */
+export interface UnsupportedTransform {
+  asset?: string | null;
+  at?: string | null;
+  file?: string | null;
+  fix?: string | null;
+  frame?: number | null;
+  items?: SkipOfFrame[] | null;
+  job?: string | null;
+  matrix?: number[] | null;
+  message?: string | null;
+  path?: string | null;
+  projectionType?: number | null;
+}
+/**
  * `WORD_RANGE_INVALID` (fin-core `analysis::words`, `compose`): `words` is what the caller
  * addressed (a range or a quote); `reason`: `syntax`, `reversed`, `outOfRange`
  * (`transcriptWords`), `outsideClip` (`clip`), `quoteNotFound` / `quoteAmbiguous`
@@ -2511,6 +4291,7 @@ export interface TufThreshold {
  * via the `definition` "WordRangeInvalid".
  */
 export interface WordRangeInvalid {
+  asset?: string | null;
   candidates?: string[] | null;
   clip?: string | null;
   count?: number | null;
@@ -2518,6 +4299,8 @@ export interface WordRangeInvalid {
    * The current transcript's ref.
    */
   current?: string | null;
+  fix?: string | null;
+  job?: string | null;
   reason: string;
   /**
    * The caption was remapped from another transcript.
@@ -2532,6 +4315,124 @@ export interface WordRangeInvalid {
   sourceMs?: [number, number] | null;
   transcriptWords?: number | null;
   words: string;
+}
+/**
+ * `WORKER_CRASHED`: the job's worker died or broke the envelope. The host's exit verdict gives
+ * the exit's facts and the last of its `stderrTail`, `resourceFault: true` (a mapped file or
+ * disk failed under it), `abandoned: true` (it did not exit when killed), or `killed` (the
+ * host's kill reason: `shutdown`, `recycle`, `helperFailed`, ...). A broken envelope names
+ * `protocol` (the exit's `what`, `readyBeforeAnswer`, or an item report the engine refused:
+ * `itemTooLong`/`itemLimit` with `limit`, `itemUnknown` with `item`, `itemTooLarge` with
+ * `scope` (`item`, `job`), `limit` and for an item its `bytes`). A test-hooks worker that
+ * started processes gives `foreign`; a warm worker that held job files past its ready gives
+ * `heldFiles` (empty, with `checkFailed`, when they could not be listed). Batch isolation adds
+ * `isolation: budget`, `crashRuns` and `poisoned` when no single item explains the crashes
+ * (over the last failure's details: a `WORKER_OOM`'s `used` and `sampled` too, `jobs/retry.ts`);
+ * a crash the kind's `resourceHealthy` answered false for adds `resourceHealthy: false`. A
+ * worker's own (a caught panic, fin-jobs `JobError::crashed`) sends `{}`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkerCrashed".
+ */
+export interface WorkerCrashed {
+  abandoned?: boolean | null;
+  asset?: string | null;
+  bytes?: number | null;
+  checkFailed?: string | null;
+  crashRuns?: number | null;
+  exitCode?: number | null;
+  fix?: string | null;
+  foreign?: number | null;
+  heldFiles?: string[] | null;
+  isolation?: string | null;
+  item?: string | null;
+  job?: string | null;
+  killed?: string | null;
+  limit?: number | null;
+  poisoned?: number | null;
+  protocol?: string | null;
+  resourceFault?: boolean | null;
+  resourceHealthy?: boolean | null;
+  sampled?: boolean | null;
+  scope?: string | null;
+  signal?: string | null;
+  stderrTail?: string | null;
+  used?: number | null;
+}
+/**
+ * `WORKER_HUNG`: the worker stopped answering or stopped reading its input; the host killed it
+ * (the exit's facts, when it had them).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkerHung".
+ */
+export interface WorkerHung {
+  asset?: string | null;
+  exitCode?: number | null;
+  fix?: string | null;
+  job?: string | null;
+  signal?: string | null;
+}
+/**
+ * `WORKER_OOM`: the job's processes passed their memory limit (the exit's facts), with the
+ * group's peak as `used` (bytes) when the host knows it and `sampled: true` when the host's
+ * sampler, not the kernel, decided it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkerOom".
+ */
+export interface WorkerOom {
+  asset?: string | null;
+  exitCode?: number | null;
+  fix?: string | null;
+  job?: string | null;
+  sampled?: boolean | null;
+  signal?: string | null;
+  used?: number | null;
+}
+/**
+ * `WORKER_PROTOCOL_MISMATCH`: a worker built for another envelope. `expected` and `got` are
+ * heterogeneous (`serde_json::Value`): the envelope's protocol versions as strings when the
+ * host refused the `hello`, or the `hello` the kind needs and the one the worker sent as
+ * objects (`role`, `family` (or null), `kind`, `version`, `kinds`, `warm`) when it serves
+ * another family or kind. A plugin of another plugin protocol major gives the `host`'s and the
+ * `plugin`'s versions instead.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkerProtocolMismatch".
+ */
+export interface WorkerProtocolMismatch {
+  asset?: string | null;
+  expected?: unknown;
+  fix?: string | null;
+  got?: unknown;
+  host?: string | null;
+  job?: string | null;
+  plugin?: string | null;
+}
+/**
+ * `WORKER_UNAVAILABLE`: no worker could be started or used. `reason`: the job host's
+ * (fin-node, with its `error` text: `noBroker`, `processLimit`, `program`, `spawner`, `spawn`,
+ * ...), `spawnFailed` (with the exit's `what`), `noHello`, `warmExited`, `program` (a warm
+ * family without a program), `warmReach` (the job reads `count` files its project's warm worker
+ * cannot), `notWarm` (with the `family`), `closing`. A job naming no resource `pool` gives the
+ * pool; a library scan that could not be submitted its library `id`. A worker's own (fin-workers'
+ * SVG check that could not limit its memory) sends `{}`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkerUnavailable".
+ */
+export interface WorkerUnavailable {
+  asset?: string | null;
+  count?: number | null;
+  error?: string | null;
+  family?: string | null;
+  fix?: string | null;
+  id?: string | null;
+  job?: string | null;
+  pool?: string | null;
+  reason?: string | null;
+  what?: string | null;
 }
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
@@ -2562,6 +4463,9 @@ export const AnalysisLanguageUnsupportedSchema = Schema.Struct({
 export const analysisLanguageUnsupportedMatches: Same<typeof AnalysisLanguageUnsupportedSchema.Type, AnalysisLanguageUnsupported> = true;
 export const AnalyzerNotFoundSchema = Schema.Struct({
   analyzer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   language: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
@@ -2575,23 +4479,245 @@ export const artifactNotFoundMatches: Same<typeof ArtifactNotFoundSchema.Type, A
 export const ArtifactStaleSchema = Schema.Struct({
   actual: Schema.optionalKey(Schema.NullOr(Schema.String)),
   artifact: Schema.String,
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   current: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   wordRange: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
   words: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const artifactStaleMatches: Same<typeof ArtifactStaleSchema.Type, ArtifactStale> = true;
+export const ChangedAssetSchema = Schema.Struct({
+  asset: Schema.String,
+});
+export const changedAssetMatches: Same<typeof ChangedAssetSchema.Type, ChangedAsset> = true;
+export const ExportTemplatePickSchema = Schema.Struct({
+  aspect: Schema.String,
+  reason: Schema.String,
+  template: Schema.String,
+  wanted: Schema.String,
+  why: Schema.String,
+});
+export const exportTemplatePickMatches: Same<typeof ExportTemplatePickSchema.Type, ExportTemplatePick> = true;
+export const ReportErrorSchema = Schema.Struct({
+  class: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  code: Schema.String,
+  details: Schema.optionalKey(Schema.Unknown),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  message: Schema.String,
+});
+export const reportErrorMatches: Same<typeof ReportErrorSchema.Type, ReportError> = true;
+export const AssetChangedSchema = Schema.Struct({
+  actual: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  assets: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ChangedAssetSchema)))),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+});
+export const assetChangedMatches: Same<typeof AssetChangedSchema.Type, AssetChanged> = true;
 export const AssetHashMissingSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   assets: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const assetHashMissingMatches: Same<typeof AssetHashMissingSchema.Type, AssetHashMissing> = true;
 export const AssetRootUnmappedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   root: Schema.Unknown,
 });
 export const assetRootUnmappedMatches: Same<typeof AssetRootUnmappedSchema.Type, AssetRootUnmapped> = true;
+export const ExportSkippedEffectSchema = Schema.Struct({
+  effect: Schema.String,
+  item: Schema.String,
+  kind: Schema.String,
+});
+export const exportSkippedEffectMatches: Same<typeof ExportSkippedEffectSchema.Type, ExportSkippedEffect> = true;
+export const AudioEffectUnavailableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.mutable(Schema.Array(ExportSkippedEffectSchema)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const audioEffectUnavailableMatches: Same<typeof AudioEffectUnavailableSchema.Type, AudioEffectUnavailable> = true;
+export const AudioNonFiniteSchema = Schema.Struct({
+  asset: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  samples: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const audioNonFiniteMatches: Same<typeof AudioNonFiniteSchema.Type, AudioNonFinite> = true;
+export const AudioStretchExtremeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  speed: Schema.String,
+});
+export const audioStretchExtremeMatches: Same<typeof AudioStretchExtremeSchema.Type, AudioStretchExtreme> = true;
+export const CacheIoSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cache: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  freeBytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  neededBytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.String,
+});
+export const cacheIoMatches: Same<typeof CacheIoSchema.Type, CacheIo> = true;
+export const CallLimitSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const callLimitMatches: Same<typeof CallLimitSchema.Type, CallLimit> = true;
+export const CallTooLargeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  method: Schema.String,
+});
+export const callTooLargeMatches: Same<typeof CallTooLargeSchema.Type, CallTooLarge> = true;
+export const ExportSkipRowSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  code: Schema.String,
+  details: Schema.optionalKey(Schema.Unknown),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  transition: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  transitionKind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const exportSkipRowMatches: Same<typeof ExportSkipRowSchema.Type, ExportSkipRow> = true;
+export const ExportCaptionItemSchema = Schema.Union([Schema.String, ExportSkipRowSchema]);
+export const exportCaptionItemMatches: Same<typeof ExportCaptionItemSchema.Type, ExportCaptionItem> = true;
+export const ExportUnmeasuredCaptionSchema = Schema.Struct({
+  item: Schema.String,
+  keys: Schema.mutable(Schema.Array(Schema.String)),
+  reason: Schema.String,
+});
+export const exportUnmeasuredCaptionMatches: Same<typeof ExportUnmeasuredCaptionSchema.Type, ExportUnmeasuredCaption> = true;
+export const CaptionsUnmeasuredSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  captions: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportUnmeasuredCaptionSchema)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportCaptionItemSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  keys: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+});
+export const captionsUnmeasuredMatches: Same<typeof CaptionsUnmeasuredSchema.Type, CaptionsUnmeasured> = true;
+export const CheckpointTooLargeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const checkpointTooLargeMatches: Same<typeof CheckpointTooLargeSchema.Type, CheckpointTooLarge> = true;
+export const CodecAdapterSchema = Schema.Struct({
+  deviceId: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  driverMajor: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  vendorId: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const codecAdapterMatches: Same<typeof CodecAdapterSchema.Type, CodecAdapter> = true;
+export const SkipOfFrameSchema = Schema.Struct({
+  code: Schema.String,
+  details: Schema.Unknown,
+  item: Schema.String,
+  kind: Schema.String,
+});
+export const skipOfFrameMatches: Same<typeof SkipOfFrameSchema.Type, SkipOfFrame> = true;
+export const UndecodedSourceSchema = Schema.Struct({
+  asset: Schema.String,
+  codec: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  direction: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  probeError: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  track: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const undecodedSourceMatches: Same<typeof UndecodedSourceSchema.Type, UndecodedSource> = true;
+export const CodecUnavailableSchema = Schema.Struct({
+  applied: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  assets: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(UndecodedSourceSchema)))),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bitDepth: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  bitrate: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  channelConfiguration: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  channels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  class: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  codec: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  config: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  direction: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  during: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  failure: Schema.optionalKey(Schema.Unknown),
+  family: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  format: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fourcc: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  guidance: Schema.optionalKey(Schema.Unknown),
+  height: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  hresult: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  monochrome: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  objectType: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  os: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  outputLayout: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  profile: Schema.optionalKey(Schema.Unknown),
+  purpose: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rate: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  refHeight: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  refWidth: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  shift: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))))),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  where: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  width: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const codecUnavailableMatches: Same<typeof CodecUnavailableSchema.Type, CodecUnavailable> = true;
+export const ColourProfileUnsupportedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  chunk: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  format: Schema.String,
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportSkipRowSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const colourProfileUnsupportedMatches: Same<typeof ColourProfileUnsupportedSchema.Type, ColourProfileUnsupported> = true;
 export const CommandRetiredSchema = Schema.Struct({
   command: Schema.String,
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -2602,24 +4728,434 @@ export const CopyleftNotAcceptedSchema = Schema.Struct({
   spdx: Schema.String,
 });
 export const copyleftNotAcceptedMatches: Same<typeof CopyleftNotAcceptedSchema.Type, CopyleftNotAccepted> = true;
+export const DecodeFailedSchema = Schema.Struct({
+  asked: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  buffer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bufferBytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  call: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  channels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  codec: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  detail: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  direction: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  during: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  error: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  format: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  got: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  height: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  hr: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  hresult: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  maxPixels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  packet: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  pitch: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  pixels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  rate: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rows: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  slot: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  surface: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  width: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const decodeFailedMatches: Same<typeof DecodeFailedSchema.Type, DecodeFailed> = true;
+export const DecoderHungSchema = Schema.Struct({
+  adapter: Schema.optionalKey(Schema.NullOr(CodecAdapterSchema)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backend: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const decoderHungMatches: Same<typeof DecoderHungSchema.Type, DecoderHung> = true;
 export const EditTooNewSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   clientSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   key: Schema.optionalKey(Schema.NullOr(Schema.String)),
   op: Schema.optionalKey(Schema.NullOr(Schema.String)),
   serverSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const editTooNewMatches: Same<typeof EditTooNewSchema.Type, EditTooNew> = true;
+export const EncoderHungSchema = Schema.Struct({
+  adapter: Schema.optionalKey(Schema.NullOr(CodecAdapterSchema)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backend: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const encoderHungMatches: Same<typeof EncoderHungSchema.Type, EncoderHung> = true;
+export const ExportViewportSchema = Schema.Struct({
+  height: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  width: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  x: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  y: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const exportViewportMatches: Same<typeof ExportViewportSchema.Type, ExportViewport> = true;
+export const ExportAspectFitSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  template: Schema.String,
+  timeline: Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])),
+  viewport: ExportViewportSchema,
+});
+export const exportAspectFitMatches: Same<typeof ExportAspectFitSchema.Type, ExportAspectFit> = true;
+export const ExportFileRefSchema = Schema.Struct({
+  external: Schema.Boolean,
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const exportFileRefMatches: Same<typeof ExportFileRefSchema.Type, ExportFileRef> = true;
+export const ExportSpaceShortSchema = Schema.Struct({
+  free: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  needed: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  volume: Schema.String,
+});
+export const exportSpaceShortMatches: Same<typeof ExportSpaceShortSchema.Type, ExportSpaceShort> = true;
+export const ExportDestinationSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(ExportFileRefSchema)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reasons: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  session: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  space: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportSpaceShortSchema)))),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+});
+export const exportDestinationMatches: Same<typeof ExportDestinationSchema.Type, ExportDestination> = true;
+export const ExportEncodeGapSchema = Schema.Struct({
+  batch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bitrate: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  codec: Schema.String,
+  direction: Schema.String,
+  guidance: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  level: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  profile: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const exportEncodeGapMatches: Same<typeof ExportEncodeGapSchema.Type, ExportEncodeGap> = true;
+export const ExportMissingOriginalSchema = Schema.Struct({
+  asset: Schema.String,
+  proxy: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  reason: Schema.String,
+});
+export const exportMissingOriginalMatches: Same<typeof ExportMissingOriginalSchema.Type, ExportMissingOriginal> = true;
+export const ExportQualityLowSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lu: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  psnr: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  ssim: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  what: Schema.String,
+});
+export const exportQualityLowMatches: Same<typeof ExportQualityLowSchema.Type, ExportQualityLow> = true;
+export const ExportTemplateUnsupportedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backends: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  bps: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  checking: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  missing: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportEncodeGapSchema)))),
+  needs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  offer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  size: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
+  template: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+});
+export const exportTemplateUnsupportedMatches: Same<typeof ExportTemplateUnsupportedSchema.Type, ExportTemplateUnsupported> = true;
+export const FailedJobSchema = Schema.Struct({
+  code: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.String,
+  state: Schema.String,
+});
+export const failedJobMatches: Same<typeof FailedJobSchema.Type, FailedJob> = true;
+export const FeedGpuIdSchema = Schema.Struct({
+  backend: Schema.String,
+  device: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  driverId: Schema.String,
+  name: Schema.String,
+  software: Schema.Boolean,
+  vendor: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const feedGpuIdMatches: Same<typeof FeedGpuIdSchema.Type, FeedGpuId> = true;
+export const FetchTargetSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fetchTargetMatches: Same<typeof FetchTargetSchema.Type, FetchTarget> = true;
 export const FontMissingSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   key: Schema.String,
   reason: Schema.String,
   sha256: Schema.String,
 });
 export const fontMissingMatches: Same<typeof FontMissingSchema.Type, FontMissing> = true;
+export const FontUnpinnedItemSchema = Schema.Union([Schema.String, SkipOfFrameSchema]);
+export const fontUnpinnedItemMatches: Same<typeof FontUnpinnedItemSchema.Type, FontUnpinnedItem> = true;
+export const FontUnpinnedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  families: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(FontUnpinnedItemSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fontUnpinnedMatches: Same<typeof FontUnpinnedSchema.Type, FontUnpinned> = true;
+export const FormatTemplateInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  column: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.String,
+  reason: Schema.String,
+  template: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const formatTemplateInvalidMatches: Same<typeof FormatTemplateInvalidSchema.Type, FormatTemplateInvalid> = true;
+export const GpuDeviceLostSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const gpuDeviceLostMatches: Same<typeof GpuDeviceLostSchema.Type, GpuDeviceLost> = true;
+export const GpuOutOfMemorySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  error: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const gpuOutOfMemoryMatches: Same<typeof GpuOutOfMemorySchema.Type, GpuOutOfMemory> = true;
+export const GpuUnavailableSchema = Schema.Struct({
+  actual: Schema.optionalKey(Schema.NullOr(FeedGpuIdSchema)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  attempts: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  call: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  choice: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  env: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.NullOr(FeedGpuIdSchema)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  hr: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pinned: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  reason: Schema.String,
+  seen: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  stalledMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  value: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  wanted: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const gpuUnavailableMatches: Same<typeof GpuUnavailableSchema.Type, GpuUnavailable> = true;
+export const HelperFailedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  code: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  helper: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const helperFailedMatches: Same<typeof HelperFailedSchema.Type, HelperFailed> = true;
+export const HostGoneSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const hostGoneMatches: Same<typeof HostGoneSchema.Type, HostGone> = true;
+export const JobCancelledSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  hook: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  state: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const jobCancelledMatches: Same<typeof JobCancelledSchema.Type, JobCancelled> = true;
 export const JobEndedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.String,
   state: Schema.String,
 });
 export const jobEndedMatches: Same<typeof JobEndedSchema.Type, JobEnded> = true;
+export const JobFailedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  failed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(FailedJobSchema)))),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  height: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  helper: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  input: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  jobs: Schema.optionalKey(Schema.Unknown),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  keys: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plan: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  state: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  width: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+export const jobFailedMatches: Same<typeof JobFailedSchema.Type, JobFailed> = true;
+export const SvgCheckFaceSchema = Schema.Struct({
+  face: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  sha256: Schema.String,
+});
+export const svgCheckFaceMatches: Same<typeof SvgCheckFaceSchema.Type, SvgCheckFace> = true;
+export const JobInputInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  faces: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SvgCheckFaceSchema)))),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  first: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  found: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frames: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  input: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  loaded: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([Schema.String, Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))))),
+  producer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sourceFrames: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  version: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const jobInputInvalidMatches: Same<typeof JobInputInvalidSchema.Type, JobInputInvalid> = true;
+export const JobInterruptedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const jobInterruptedMatches: Same<typeof JobInterruptedSchema.Type, JobInterrupted> = true;
+export const JobKindUnknownSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  family: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const jobKindUnknownMatches: Same<typeof JobKindUnknownSchema.Type, JobKindUnknown> = true;
+export const JobNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.String,
+});
+export const jobNotFoundMatches: Same<typeof JobNotFoundSchema.Type, JobNotFound> = true;
+export const JobParamsInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  side: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  videoEnd: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const jobParamsInvalidMatches: Same<typeof JobParamsInvalidSchema.Type, JobParamsInvalid> = true;
+export const JobQueueFullSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const jobQueueFullMatches: Same<typeof JobQueueFullSchema.Type, JobQueueFull> = true;
+export const JobStalledSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const jobStalledMatches: Same<typeof JobStalledSchema.Type, JobStalled> = true;
+export const JobTimeoutSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  hook: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  timeoutS: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+export const jobTimeoutMatches: Same<typeof JobTimeoutSchema.Type, JobTimeout> = true;
+export const JobhostStateSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  error: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const jobhostStateMatches: Same<typeof JobhostStateSchema.Type, JobhostState> = true;
+export const LayerUnavailableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  causeReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  detail: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  families: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportSkipRowSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  layer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  retryable: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  transition: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  transitionKind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  why: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const layerUnavailableMatches: Same<typeof LayerUnavailableSchema.Type, LayerUnavailable> = true;
 export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
@@ -2630,6 +5166,33 @@ export const LoginPathUnreadSchema = Schema.Struct({
   shell: Schema.String,
 });
 export const loginPathUnreadMatches: Same<typeof LoginPathUnreadSchema.Type, LoginPathUnread> = true;
+export const LoudnessTargetUnreachableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  measured: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  target: Schema.Number,
+});
+export const loudnessTargetUnreachableMatches: Same<typeof LoudnessTargetUnreachableSchema.Type, LoudnessTargetUnreachable> = true;
+export const LutInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportSkipRowSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  keyword: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  maxBytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  open: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  reason: Schema.String,
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+});
+export const lutInvalidMatches: Same<typeof LutInvalidSchema.Type, LutInvalid> = true;
 export const ManifestProblemSchema = Schema.Struct({
   class: Schema.optionalKey(Schema.NullOr(Schema.String)),
   code: Schema.String,
@@ -2659,6 +5222,166 @@ export const MaskSourceInUseSchema = Schema.Struct({
   track: Schema.String,
 });
 export const maskSourceInUseMatches: Same<typeof MaskSourceInUseSchema.Type, MaskSourceInUse> = true;
+export const MatteMissingSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  decode: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  format: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  item: Schema.String,
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportSkipRowSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  mask: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  matte: Schema.String,
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  open: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  openDetails: Schema.optionalKey(Schema.Unknown),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  reason: Schema.String,
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+});
+export const matteMissingMatches: Same<typeof MatteMissingSchema.Type, MatteMissing> = true;
+export const MatteProducerUnavailableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  source: Schema.String,
+});
+export const matteProducerUnavailableMatches: Same<typeof MatteProducerUnavailableSchema.Type, MatteProducerUnavailable> = true;
+export const MediaBusySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  budget: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mount: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  permits: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stalled: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  waitedMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const mediaBusyMatches: Same<typeof MediaBusySchema.Type, MediaBusy> = true;
+export const TileSpanSchema = Schema.Struct({
+  end: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  expected: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  start: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  total: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const tileSpanMatches: Same<typeof TileSpanSchema.Type, TileSpan> = true;
+export const MediaCorruptSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.Unknown),
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  box: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  check: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  chunk: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  codec: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  declared: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  during: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  format: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  frames: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  granule: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  height: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  hresult: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  maxChunks: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  maxHeight: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  maxWidth: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  offset: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  padding: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  parser: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  previous: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  priming: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  pts: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  refHeight: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  refWidth: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sample: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  samples: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sequence: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  slot: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  tiles: Schema.optionalKey(Schema.NullOr(TileSpanSchema)),
+  timescale: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  value: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  width: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const mediaCorruptMatches: Same<typeof MediaCorruptSchema.Type, MediaCorrupt> = true;
+export const MediaFetchFailedSchema = Schema.Struct({
+  status: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  target: FetchTargetSchema,
+});
+export const mediaFetchFailedMatches: Same<typeof MediaFetchFailedSchema.Type, MediaFetchFailed> = true;
+export const MediaLimitSchema = Schema.Struct({
+  allowed: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  budget: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  height: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  inProcessLimit: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.String,
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  maxBytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  maxPixels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  maxSide: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  needed: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  quad: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  timeline: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  value: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  what: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  width: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+export const mediaLimitMatches: Same<typeof MediaLimitSchema.Type, MediaLimit> = true;
+export const ModelDownloadFailedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  model: Schema.String,
+  reason: Schema.String,
+});
+export const modelDownloadFailedMatches: Same<typeof ModelDownloadFailedSchema.Type, ModelDownloadFailed> = true;
+export const ModelHashMismatchSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  model: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const modelHashMismatchMatches: Same<typeof ModelHashMismatchSchema.Type, ModelHashMismatch> = true;
+export const ModelInUseSchema = Schema.Struct({
+  model: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stage: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const modelInUseMatches: Same<typeof ModelInUseSchema.Type, ModelInUse> = true;
 export const ModelLicenceRefusedSchema = Schema.Struct({
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
   errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
@@ -2669,8 +5392,15 @@ export const ModelLicenceRefusedSchema = Schema.Struct({
   problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
 });
 export const modelLicenceRefusedMatches: Same<typeof ModelLicenceRefusedSchema.Type, ModelLicenceRefused> = true;
+export const ModelMissingSchema = Schema.Struct({
+  models: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const modelMissingMatches: Same<typeof ModelMissingSchema.Type, ModelMissing> = true;
 export const MountCacheUnsafeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fsType: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   options: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const mountCacheUnsafeMatches: Same<typeof MountCacheUnsafeSchema.Type, MountCacheUnsafe> = true;
@@ -2684,6 +5414,23 @@ export const NameChangeSchema = Schema.Struct({
 export const nameChangeMatches: Same<typeof NameChangeSchema.Type, NameChange> = true;
 export const NetworkUnfilteredReasonSchema = Schema.Literals(["filterMissing", "statusUnreadable"]);
 export const networkUnfilteredReasonMatches: Same<typeof NetworkUnfilteredReasonSchema.Type, NetworkUnfilteredReason> = true;
+export const OriginalsMissingSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  assets: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportMissingOriginalSchema)))),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportSkipRowSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  root: Schema.optionalKey(Schema.Unknown),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+});
+export const originalsMissingMatches: Same<typeof OriginalsMissingSchema.Type, OriginalsMissing> = true;
 export const PackageTooLargeSchema = Schema.Struct({
   got: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -2708,6 +5455,49 @@ export const PlanExpiredSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const planExpiredMatches: Same<typeof PlanExpiredSchema.Type, PlanExpired> = true;
+export const PlanMismatchSchema = Schema.Struct({
+  actual: Schema.optionalKey(Schema.Unknown),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  assets: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  audio: Schema.optionalKey(Schema.Unknown),
+  audioClass: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  audioDecoder: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  checkVersion: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  decoderClass: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  entry: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.Unknown),
+  face: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  font: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  found: Schema.optionalKey(Schema.Unknown),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  got: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  layout: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  plan: Schema.optionalKey(Schema.Unknown),
+  planned: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  pool: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+  retryable: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  rule: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  shaped: Schema.optionalKey(Schema.Unknown),
+  stale: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  table: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  value: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  want: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  what: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  word: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  words: Schema.optionalKey(Schema.Unknown),
+  workerCheckVersion: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const planMismatchMatches: Same<typeof PlanMismatchSchema.Type, PlanMismatch> = true;
 export const PluginAlreadyInstalledSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   installed: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -2762,6 +5552,29 @@ export const PluginCrashLoopSchema = Schema.Struct({
   plugin: Schema.String,
 });
 export const pluginCrashLoopMatches: Same<typeof PluginCrashLoopSchema.Type, PluginCrashLoop> = true;
+export const PluginCrashedSchema = Schema.Struct({
+  abandoned: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.String,
+  checkFailed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  crashRuns: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  foreign: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  heldFiles: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  isolation: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  killed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  poisoned: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  resourceFault: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  resourceHealthy: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  sampled: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stderrTail: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  used: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const pluginCrashedMatches: Same<typeof PluginCrashedSchema.Type, PluginCrashed> = true;
 export const PluginDisabledSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -2878,6 +5691,19 @@ export const PluginRuntimeUnavailableSchema = Schema.Struct({
   runtime: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginRuntimeUnavailableMatches: Same<typeof PluginRuntimeUnavailableSchema.Type, PluginRuntimeUnavailable> = true;
+export const PluginTimeoutSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  hook: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limitMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  timeoutS: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+export const pluginTimeoutMatches: Same<typeof PluginTimeoutSchema.Type, PluginTimeout> = true;
 export const TxProblemSchema = Schema.Struct({
   class: Schema.optionalKey(Schema.NullOr(Schema.String)),
   code: Schema.String,
@@ -2887,12 +5713,23 @@ export const TxProblemSchema = Schema.Struct({
 });
 export const txProblemMatches: Same<typeof TxProblemSchema.Type, TxProblem> = true;
 export const PluginTxInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   op: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(TxProblemSchema)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginTxInvalidMatches: Same<typeof PluginTxInvalidSchema.Type, PluginTxInvalid> = true;
+export const PoisonItemSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const poisonItemMatches: Same<typeof PoisonItemSchema.Type, PoisonItem> = true;
 export const PreviewStalledSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -2903,6 +5740,13 @@ export const PreviewStalledSchema = Schema.Struct({
   what: Schema.String,
 });
 export const previewStalledMatches: Same<typeof PreviewStalledSchema.Type, PreviewStalled> = true;
+export const ProxyUnavailableSchema = Schema.Struct({
+  asset: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tier: Schema.String,
+});
+export const proxyUnavailableMatches: Same<typeof ProxyUnavailableSchema.Type, ProxyUnavailable> = true;
 export const RegistryAmbiguousSchema = Schema.Struct({
   id: Schema.String,
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -2947,11 +5791,36 @@ export const RegistryUntrustedSchema = Schema.Struct({
   got: Schema.String,
 });
 export const registryUntrustedMatches: Same<typeof RegistryUntrustedSchema.Type, RegistryUntrusted> = true;
+export const ResourceStuckSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pool: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  waitedMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const resourceStuckMatches: Same<typeof ResourceStuckSchema.Type, ResourceStuck> = true;
+export const ResultTooLargeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const resultTooLargeMatches: Same<typeof ResultTooLargeSchema.Type, ResultTooLarge> = true;
 export const RevGapSchema = Schema.Struct({
   got: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const revGapMatches: Same<typeof RevGapSchema.Type, RevGap> = true;
+export const RevUnavailableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  head: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+  rev: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const revUnavailableMatches: Same<typeof RevUnavailableSchema.Type, RevUnavailable> = true;
 export const RollbackIncompleteSchema = Schema.Struct({
   failed: Schema.mutable(Schema.Array(Schema.String)),
   session: Schema.String,
@@ -2974,6 +5843,97 @@ export const ServerTooOldSchema = Schema.Struct({
   serverSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const serverTooOldMatches: Same<typeof ServerTooOldSchema.Type, ServerTooOld> = true;
+export const ShmRefusedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cap: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  producer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+  size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const shmRefusedMatches: Same<typeof ShmRefusedSchema.Type, ShmRefused> = true;
+export const SourceOutOfRangeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportSkipRowSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  time: Schema.String,
+});
+export const sourceOutOfRangeMatches: Same<typeof SourceOutOfRangeSchema.Type, SourceOutOfRange> = true;
+export const SvgInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const svgInvalidMatches: Same<typeof SvgInvalidSchema.Type, SvgInvalid> = true;
+export const SvgUncheckedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fingerprint: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+  retryAfterMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  retryable: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+});
+export const svgUncheckedMatches: Same<typeof SvgUncheckedSchema.Type, SvgUnchecked> = true;
+export const SvgUnsafeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const svgUnsafeMatches: Same<typeof SvgUnsafeSchema.Type, SvgUnsafe> = true;
+export const TemplateInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportSkipRowSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  picked: Schema.optionalKey(Schema.NullOr(ExportTemplatePickSchema)),
+  reason: Schema.String,
+  refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  result: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  side: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  slot: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
+  why: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const templateInvalidMatches: Same<typeof TemplateInvalidSchema.Type, TemplateInvalid> = true;
+export const TemplateUncheckedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fingerprint: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+  retryable: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  side: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const templateUncheckedMatches: Same<typeof TemplateUncheckedSchema.Type, TemplateUnchecked> = true;
 export const ThirdPartyCodeNotAcceptedSchema = Schema.Struct({
   confined: Schema.Boolean,
 });
@@ -3020,11 +5980,68 @@ export const TufThresholdSchema = Schema.Struct({
   valid: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const tufThresholdMatches: Same<typeof TufThresholdSchema.Type, TufThreshold> = true;
+export const UnknownMessageSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const unknownMessageMatches: Same<typeof UnknownMessageSchema.Type, UnknownMessage> = true;
+export const UnsupportedContainerSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  container: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  format: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fragmented: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const unsupportedContainerMatches: Same<typeof UnsupportedContainerSchema.Type, UnsupportedContainer> = true;
+export const UnsupportedPixelFormatSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bitDepth: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  colourSpace: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  format: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  layout: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  quad: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const unsupportedPixelFormatMatches: Same<typeof UnsupportedPixelFormatSchema.Type, UnsupportedPixelFormat> = true;
+export const UnsupportedTransformSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  matrix: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt()))))),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectionType: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const unsupportedTransformMatches: Same<typeof UnsupportedTransformSchema.Type, UnsupportedTransform> = true;
 export const WordRangeInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   candidates: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   clip: Schema.optionalKey(Schema.NullOr(Schema.String)),
   count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   current: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
   remapped: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   sourceMs: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
@@ -3032,6 +6049,73 @@ export const WordRangeInvalidSchema = Schema.Struct({
   words: Schema.String,
 });
 export const wordRangeInvalidMatches: Same<typeof WordRangeInvalidSchema.Type, WordRangeInvalid> = true;
+export const WorkerCrashedSchema = Schema.Struct({
+  abandoned: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  checkFailed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  crashRuns: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  foreign: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  heldFiles: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  isolation: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  killed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  poisoned: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  protocol: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  resourceFault: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  resourceHealthy: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  sampled: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stderrTail: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  used: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const workerCrashedMatches: Same<typeof WorkerCrashedSchema.Type, WorkerCrashed> = true;
+export const WorkerHungSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const workerHungMatches: Same<typeof WorkerHungSchema.Type, WorkerHung> = true;
+export const WorkerOomSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sampled: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  used: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const workerOomMatches: Same<typeof WorkerOomSchema.Type, WorkerOom> = true;
+export const WorkerProtocolMismatchSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.Unknown),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  got: Schema.optionalKey(Schema.Unknown),
+  host: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const workerProtocolMismatchMatches: Same<typeof WorkerProtocolMismatchSchema.Type, WorkerProtocolMismatch> = true;
+export const WorkerUnavailableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  family: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pool: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  what: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const workerUnavailableMatches: Same<typeof WorkerUnavailableSchema.Type, WorkerUnavailable> = true;
 
 /** The Effect schema of each typed code's details, by code; an untyped code has none. */
 export const ERROR_DETAILS_SCHEMA = {
@@ -3040,24 +6124,75 @@ export const ERROR_DETAILS_SCHEMA = {
   ANALYZER_NOT_FOUND: AnalyzerNotFoundSchema,
   ARTIFACT_NOT_FOUND: ArtifactNotFoundSchema,
   ARTIFACT_STALE: ArtifactStaleSchema,
+  ASSET_CHANGED: AssetChangedSchema,
   ASSET_HASH_MISSING: AssetHashMissingSchema,
   ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
+  AUDIO_EFFECT_UNAVAILABLE: AudioEffectUnavailableSchema,
+  AUDIO_NON_FINITE: AudioNonFiniteSchema,
+  AUDIO_STRETCH_EXTREME: AudioStretchExtremeSchema,
+  CACHE_IO: CacheIoSchema,
+  CALL_LIMIT: CallLimitSchema,
+  CALL_TOO_LARGE: CallTooLargeSchema,
+  CAPTIONS_UNMEASURED: CaptionsUnmeasuredSchema,
+  CHECKPOINT_TOO_LARGE: CheckpointTooLargeSchema,
+  CODEC_UNAVAILABLE: CodecUnavailableSchema,
+  COLOUR_PROFILE_UNSUPPORTED: ColourProfileUnsupportedSchema,
   COMMAND_RETIRED: CommandRetiredSchema,
   COPYLEFT_NOT_ACCEPTED: CopyleftNotAcceptedSchema,
+  DECODER_HUNG: DecoderHungSchema,
+  DECODE_FAILED: DecodeFailedSchema,
   EDIT_TOO_NEW: EditTooNewSchema,
+  ENCODER_HUNG: EncoderHungSchema,
+  EXPORT_ASPECT_FIT: ExportAspectFitSchema,
+  EXPORT_DESTINATION: ExportDestinationSchema,
+  EXPORT_QUALITY_LOW: ExportQualityLowSchema,
+  EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupportedSchema,
   FONT_MISSING: FontMissingSchema,
+  FONT_UNPINNED: FontUnpinnedSchema,
+  FORMAT_TEMPLATE_INVALID: FormatTemplateInvalidSchema,
+  GPU_DEVICE_LOST: GpuDeviceLostSchema,
+  GPU_OUT_OF_MEMORY: GpuOutOfMemorySchema,
+  GPU_UNAVAILABLE: GpuUnavailableSchema,
+  HELPER_FAILED: HelperFailedSchema,
+  HOST_GONE: HostGoneSchema,
+  JOBHOST_STATE: JobhostStateSchema,
+  JOB_CANCELLED: JobCancelledSchema,
   JOB_ENDED: JobEndedSchema,
+  JOB_FAILED: JobFailedSchema,
+  JOB_INPUT_INVALID: JobInputInvalidSchema,
+  JOB_INTERRUPTED: JobInterruptedSchema,
+  JOB_KIND_UNKNOWN: JobKindUnknownSchema,
+  JOB_NOT_FOUND: JobNotFoundSchema,
+  JOB_PARAMS_INVALID: JobParamsInvalidSchema,
+  JOB_QUEUE_FULL: JobQueueFullSchema,
+  JOB_STALLED: JobStalledSchema,
+  JOB_TIMEOUT: JobTimeoutSchema,
+  LAYER_UNAVAILABLE: LayerUnavailableSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LOGIN_PATH_UNREAD: LoginPathUnreadSchema,
+  LOUDNESS_TARGET_UNREACHABLE: LoudnessTargetUnreachableSchema,
+  LUT_INVALID: LutInvalidSchema,
   MANIFEST_TOO_LARGE: ManifestTooLargeSchema,
   MASK_CYCLE: MaskCycleSchema,
   MASK_SOURCE_IN_USE: MaskSourceInUseSchema,
+  MATTE_MISSING: MatteMissingSchema,
+  MATTE_PRODUCER_UNAVAILABLE: MatteProducerUnavailableSchema,
+  MEDIA_BUSY: MediaBusySchema,
+  MEDIA_CORRUPT: MediaCorruptSchema,
+  MEDIA_FETCH_FAILED: MediaFetchFailedSchema,
+  MEDIA_LIMIT: MediaLimitSchema,
+  MODEL_DOWNLOAD_FAILED: ModelDownloadFailedSchema,
+  MODEL_HASH_MISMATCH: ModelHashMismatchSchema,
+  MODEL_IN_USE: ModelInUseSchema,
   MODEL_LICENCE_REFUSED: ModelLicenceRefusedSchema,
+  MODEL_MISSING: ModelMissingSchema,
   MOUNT_CACHE_UNSAFE: MountCacheUnsafeSchema,
+  ORIGINALS_MISSING: OriginalsMissingSchema,
   PACKAGE_TOO_LARGE: PackageTooLargeSchema,
   PACKAGE_UNSAFE: PackageUnsafeSchema,
   PENDING_FULL: PendingFullSchema,
   PLAN_EXPIRED: PlanExpiredSchema,
+  PLAN_MISMATCH: PlanMismatchSchema,
   PLUGIN_ALREADY_INSTALLED: PluginAlreadyInstalledSchema,
   PLUGIN_AUTHORITY_RETIRED: PluginAuthorityRetiredSchema,
   PLUGIN_BUNDLED: PluginBundledSchema,
@@ -3065,6 +6200,7 @@ export const ERROR_DETAILS_SCHEMA = {
   PLUGIN_COMMAND_RENAMED: PluginCommandRenamedSchema,
   PLUGIN_COMMAND_REPOINTED: PluginCommandRepointedSchema,
   PLUGIN_CONTRIBUTION_UNSUPPORTED: PluginContributionUnsupportedSchema,
+  PLUGIN_CRASHED: PluginCrashedSchema,
   PLUGIN_CRASH_LOOP: PluginCrashLoopSchema,
   PLUGIN_DISABLED: PluginDisabledSchema,
   PLUGIN_DOWNGRADE_REFUSED: PluginDowngradeRefusedSchema,
@@ -3077,8 +6213,11 @@ export const ERROR_DETAILS_SCHEMA = {
   PLUGIN_PLATFORM: PluginPlatformSchema,
   PLUGIN_REVOKED: PluginRevokedSchema,
   PLUGIN_RUNTIME_UNAVAILABLE: PluginRuntimeUnavailableSchema,
+  PLUGIN_TIMEOUT: PluginTimeoutSchema,
   PLUGIN_TX_INVALID: PluginTxInvalidSchema,
+  POISON_ITEM: PoisonItemSchema,
   PREVIEW_STALLED: PreviewStalledSchema,
+  PROXY_UNAVAILABLE: ProxyUnavailableSchema,
   REGISTRY_AMBIGUOUS: RegistryAmbiguousSchema,
   REGISTRY_EXISTS: RegistryExistsSchema,
   REGISTRY_INVALID: RegistryInvalidSchema,
@@ -3086,11 +6225,21 @@ export const ERROR_DETAILS_SCHEMA = {
   REGISTRY_STALE: RegistryStaleSchema,
   REGISTRY_UNREACHABLE: RegistryUnreachableSchema,
   REGISTRY_UNTRUSTED: RegistryUntrustedSchema,
+  RESOURCE_STUCK: ResourceStuckSchema,
+  RESULT_TOO_LARGE: ResultTooLargeSchema,
   REV_GAP: RevGapSchema,
+  REV_UNAVAILABLE: RevUnavailableSchema,
   ROLLBACK_INCOMPLETE: RollbackIncompleteSchema,
   SANDBOX_ENV: SandboxEnvSchema,
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
   SERVER_TOO_OLD: ServerTooOldSchema,
+  SHM_REFUSED: ShmRefusedSchema,
+  SOURCE_OUT_OF_RANGE: SourceOutOfRangeSchema,
+  SVG_INVALID: SvgInvalidSchema,
+  SVG_UNCHECKED: SvgUncheckedSchema,
+  SVG_UNSAFE: SvgUnsafeSchema,
+  TEMPLATE_INVALID: TemplateInvalidSchema,
+  TEMPLATE_UNCHECKED: TemplateUncheckedSchema,
   THIRD_PARTY_CODE_NOT_ACCEPTED: ThirdPartyCodeNotAcceptedSchema,
   TOO_MANY_PLANS: TooManyPlansSchema,
   TOO_MANY_SUGGESTIONS: TooManySuggestionsSchema,
@@ -3100,5 +6249,14 @@ export const ERROR_DETAILS_SCHEMA = {
   TUF_SIGNATURE: TufSignatureSchema,
   TUF_TARGET_MISMATCH: TufTargetMismatchSchema,
   TUF_THRESHOLD: TufThresholdSchema,
+  UNKNOWN_MESSAGE: UnknownMessageSchema,
+  UNSUPPORTED_CONTAINER: UnsupportedContainerSchema,
+  UNSUPPORTED_PIXEL_FORMAT: UnsupportedPixelFormatSchema,
+  UNSUPPORTED_TRANSFORM: UnsupportedTransformSchema,
   WORD_RANGE_INVALID: WordRangeInvalidSchema,
+  WORKER_CRASHED: WorkerCrashedSchema,
+  WORKER_HUNG: WorkerHungSchema,
+  WORKER_OOM: WorkerOomSchema,
+  WORKER_PROTOCOL_MISMATCH: WorkerProtocolMismatchSchema,
+  WORKER_UNAVAILABLE: WorkerUnavailableSchema,
 } as const;

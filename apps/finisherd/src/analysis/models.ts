@@ -353,3 +353,19 @@ export class ModelManager {
     this.#watchers.clear();
   }
 }
+
+/**
+ * Each of `models`' folder when its row is `ready` (8C Task 15: an analyze job's `model:<id>`
+ * handles): `<server-data>/plugins/models/<sha256>` (fin-node `ModelStore::dir`), read from the
+ * control store's `models` rows, so the job needs no model store open. Any other state, or no
+ * row, is `MODEL_MISSING` with the fetch command.
+ */
+export function readyModelDirs(serverData: string, db: DatabaseSync) {
+  const state = db.prepare("SELECT state FROM models WHERE sha256 = ?");
+  return (models: ReadonlyArray<{ readonly id: string; readonly sha256: string }>): Effect.Effect<ReadonlyArray<{ readonly id: string; readonly dir: string }>, FinError> =>
+    Effect.suspend(() => {
+      const missing = models.filter((m) => (state.get(m.sha256) as { state?: string } | undefined)?.state !== "ready").map((m) => m.id);
+      if (missing.length > 0) return Effect.fail(finError("MODEL_MISSING", `models ${missing.join(", ")} are not ready on this server`, { models: missing }, `fetch them: finisherd models fetch ${missing.join(" ")}`));
+      return Effect.succeed(models.map((m) => ({ id: m.id, dir: join(serverData, "plugins", "models", m.sha256) })));
+    });
+}

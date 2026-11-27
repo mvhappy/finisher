@@ -27,6 +27,8 @@ export interface NodeArgv {
    * name it; the sandbox grant for it is 8B Task 16's (7C's mapping accepts it from then on).
    */
   readonly data?: { readonly path: string; readonly write: boolean };
+  /** A cold file job's (8C Task 15, `cold.ts`): `in/` and its read-only handles' roots, and `out/`. */
+  readonly cold?: { readonly read: ReadonlyArray<string>; readonly write: ReadonlyArray<string> };
 }
 
 /**
@@ -47,6 +49,8 @@ export function nodeArgs(a: NodeArgv): string[] {
     args.push(`--allow-fs-read=${flagPath(a.data.path)}`);
     if (a.data.write) args.push(`--allow-fs-write=${flagPath(a.data.path)}`);
   }
+  for (const r of a.cold?.read ?? []) args.push(`--allow-fs-read=${flagPath(r)}`);
+  for (const w of a.cold?.write ?? []) args.push(`--allow-fs-read=${flagPath(w)}`, `--allow-fs-write=${flagPath(w)}`);
   args.push(`--allow-fs-read=${flagPath(a.tmp)}`, `--allow-fs-write=${flagPath(a.tmp)}`, a.main);
   return args;
 }

@@ -39,8 +39,8 @@ use fin_media::{ChromaSiting, PixelFormat, Range, Size};
 use crate::nv12::{self, Nv12Frame};
 use crate::source::{SourceFrame, readable};
 
-/// The threads [`half_nv12`] takes at most: in a pipelined proxy job the scale runs beside
-/// SVT-AV1's encoder threads, and 4 already give ~1.3 ms a frame at 1080p → 540.
+/// The threads [`half_nv12`] takes at most: in a proxy job the scale runs beside the encoder
+/// session's own thread and SVT-AV1's, and 4 already give ~1.3 ms a frame at 1080p → 540.
 pub const MAX_THREADS: usize = 4;
 
 /// Below this many output chroma rows a band is not split further.

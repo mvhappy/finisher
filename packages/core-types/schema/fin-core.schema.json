@@ -9609,6 +9609,14 @@
       "additionalProperties": false,
       "description": "`history.log`: the branch's head rev and a window of its records, oldest first (review\nbatch L; `fin log` summarises them).",
       "properties": {
+        "generation": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Generation"
+            }
+          ],
+          "description": "The branch's generation, read with `head` (#688: `fin log` marks the read cursor at it)."
+        },
         "head": {
           "format": "uint64",
           "minimum": 0,
@@ -9623,6 +9631,7 @@
       },
       "required": [
         "head",
+        "generation",
         "records"
       ],
       "type": "object"
@@ -12541,7 +12550,7 @@
     },
     "JobSubmit": {
       "additionalProperties": false,
-      "description": "`job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `analyze`\nnaming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most\n[`MAX_JOB_SUBMITS`] per job.",
+      "description": "`job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `plugin.analyze`\nnaming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most\n[`MAX_JOB_SUBMITS`] per job.",
       "properties": {
         "kind": {
           "type": "string"
@@ -14722,6 +14731,12 @@
             "$ref": "#/$defs/LookFrame"
           },
           "type": "array"
+        },
+        "rev": {
+          "description": "The branch rev of the snapshot drawn: the host's, from the snapshot its `prepare` wrote\nwhen the job ran (`extra.rev`), which may be past the params' `rev` (#688). The worker\nleaves it out; the host sets it on the result it keeps.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "skipped": {
           "description": "Every frame's, in `at` order, bottom layer first within a frame.",

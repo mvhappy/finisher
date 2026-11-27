@@ -48,6 +48,7 @@ import { addLogRootSource, addLogRoots, makePluginLog, scrubLogText, type Server
 import { makeProjectRoots, type PluginRootSource } from "./roots.ts";
 import { type CommandRunEventLike, type CommandRunExtra, commandRunOf, journalPluginCommand } from "./command-journal.ts";
 import { makePluginStats } from "./stats.ts";
+import { forgetColdJob } from "./cold.ts";
 import { splitVia } from "./program.ts";
 import type { JobRights, Permission, PluginContext } from "@finisher/core-types";
 import { type Invoker, rightsFor, type SessionReach } from "./rights.ts";
@@ -60,6 +61,16 @@ import { type Invoker, rightsFor, type SessionReach } from "./rights.ts";
  * additive step adds a feature id (arch D39, fin-node's `pluginHostFeatures`), never a minor.
  */
 export const PLUGIN_HOST_API = "1.6.0";
+
+/** What a job's `PluginContext` is built with (`contextOf`). */
+export interface ContextOptions {
+  readonly timeoutS: number;
+  readonly locale?: string;
+  /** A cold kind's handles beside `pkg`, `tmp` and `data` (their roots are set at spawn). */
+  readonly handles?: PluginContext["handles"];
+  /** The host runtimes the job may load (`onnxruntime` for a plugin with `models`). */
+  readonly runtimes?: PluginContext["runtimes"];
+}
 
 /** What the lifecycle asks of the plugin processes. */
 export interface PluginHostHooks {
@@ -455,7 +466,7 @@ export function makePluginHost(d: PluginHostDeps) {
      * grants, its package, the caller's `pluginData` (with `fs pluginData`), the key's temp and the
      * host's feature ids (fin-node's `pluginHostFeatures`: the one set validation uses too).
      */
-    contextOf(job: JobView, opts: { readonly timeoutS: number; readonly locale?: string }): PluginContext {
+    contextOf(job: JobView, opts: ContextOptions): PluginContext {
       const { id, version } = splitVia(job.via?.plugin ?? "");
       const row = d.tables.installedFull(id);
       if (row === undefined || row.version !== version) throw finError("PLUGIN_NOT_FOUND", `${id}@${version} is not installed`, { plugin: id, version });
@@ -469,9 +480,12 @@ export function makePluginHost(d: PluginHostDeps) {
           pkg: { kind: "dir", access: "read" },
           tmp: { kind: "dir", access: "readWrite" },
           ...(data === undefined ? {} : { data: { kind: "dir", access: data.write ? "readWrite" : "read" } }),
+          // A cold kind's own (8C Task 15, `cold.ts`): `in`, `out`, `model:<id>`, `runtime:<name>`.
+          ...opts.handles,
         },
         locale: opts.locale ?? "en",
         limits: { timeoutS: opts.timeoutS, messageBytes: MESSAGE_BYTES, pageBytes: PAGE_BYTES },
+        ...(opts.runtimes === undefined || Object.keys(opts.runtimes).length === 0 ? {} : { runtimes: opts.runtimes }),
         features: pluginHostFeatures(),
       };
     },
@@ -487,6 +501,7 @@ export function makePluginHost(d: PluginHostDeps) {
       e.onDone((job) => {
         calls.release(job.id);
         cold.delete(job.id);
+        forgetColdJob(job.id);
         crashLoop.onDone(job);
         if (job.family === PLUGIN_FAMILY && job.via !== undefined) stats.jobEnded(job.via.plugin, job.error?.code);
       });

@@ -152,16 +152,18 @@ const ClaudeSettings = Schema.Struct({
     // Frames withheld only (#365): `Read(//…)` rules of `cli/frames.ts` (`checkSettings`).
     deny: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
   }),
-  // Claude Code's own Bash sandbox (AM-18; keys from the 2.1.322 bundle, TODO(7D Task 18) on
-  // 2.1.321): on, no per-call escape, no auto-allow, and only the allowance `fin` needs.
+  // Claude Code's own Bash sandbox (AM-18, #296; the same keys on 2.1.321 to 2.1.327): on, no
+  // per-call escape, no auto-allow, no weaker nesting, no local binding, and only the allowance
+  // `fin` needs (never every socket).
   sandbox: Schema.optionalKey(
     Schema.Struct({
       enabled: Schema.Literal(true),
       autoAllowBashIfSandboxed: Schema.Literal(false),
       allowUnsandboxedCommands: Schema.Literal(false),
+      enableWeakerNestedSandbox: Schema.Literal(false),
       network: Schema.optionalKey(
         Schema.Struct({
-          allowAllUnixSockets: Schema.optionalKey(Schema.Literal(true)),
+          allowLocalBinding: Schema.Literal(false),
           allowUnixSockets: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
           allowedDomains: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
         }),

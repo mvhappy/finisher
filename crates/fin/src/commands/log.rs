@@ -152,9 +152,14 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &LogArgs) -> Result<Value, Cor
         }
         crate::follow::cmd(&cmd)
     });
-    Ok(json!({
-        "kind": "page", "branch": branch, "head": answer["head"], "records": list, "next": next,
-    }))
+    // A page is read at the head (`rev`, the key every read answers, beside `head`), with the
+    // generation `history.log` read it at (#688; none from an older server: nothing is marked).
+    let head = answer["head"].as_u64().unwrap_or(0);
+    let doc = json!({
+        "kind": "page", "branch": branch, "head": head, "rev": head, "records": list, "next": next,
+    });
+    let generation = answer.get("generation").filter(|g| g.is_object());
+    Ok(crate::seen::saw_at(backend, &branch, head, generation, doc))
 }
 
 /// `fin log <txId>`: the record with its ops and diff (each list capped), or where it was set

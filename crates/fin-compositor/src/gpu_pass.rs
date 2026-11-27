@@ -122,7 +122,7 @@ pub(crate) fn too_large(what: &str, size: Size, max: u32) -> CoreError {
         "MEDIA_LIMIT",
         format!("the {what} is larger than the GPU's {max}-pixel texture limit"),
     )
-    .with_details(json!({ "what": what, "width": size.width, "height": size.height, "limit": max }))
+    .with_details(json!({ "limit": "gpuTexture", "what": what, "width": size.width, "height": size.height, "max": max }))
 }
 
 /// The per-frame state the layer passes share: the current accumulation (the frame's or the

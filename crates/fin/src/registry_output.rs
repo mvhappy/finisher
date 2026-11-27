@@ -567,3 +567,7 @@ pub mod fixture {
 #[cfg(test)]
 #[path = "registry_output_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "registry_output_read_tests.rs"]
+mod read_tests;
