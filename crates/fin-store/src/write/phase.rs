@@ -6,14 +6,17 @@
 //! does (`crate::tick::phased`), and takes it only for the in-memory steps between:
 //!
 //! 1. under the store: the targets resolved; each branch not held begins its attempt
-//!    (`Store::acquire_begin`) and is marked in flight;
+//!    (`Store::acquire_begin`) and is marked in flight. With nothing to acquire, the same step
+//!    also finds what follows (whether D2's pass is due, each held target's fence): a write to
+//!    held branches takes the store once in its phase;
 //! 2. without it: each attempt's claim and record (`Attempt::run`);
-//! 3. under the store: each answer put in force or noted (`Store::acquire_end`);
+//! 3. under the store: each answer put in force or noted (`Store::acquire_end`), and what follows;
 //! 4. D2's pass when the ordering rule's block needs no wait: planned under the store, read
 //!    without it, applied under it ([`crate::tick::phased`]'s pass; one for the set);
-//! 5. without the store: the full fence of each held target (the shared fence pass); under it,
-//!    each target's [`WriteFence`], which marks the write in flight (no idle release until the
-//!    write ends) and is trusted by the transaction's own fence for `super::TRUSTS_CHECK`.
+//! 5. without the store: each held target's write marked in flight on its activity (no idle
+//!    release until the write ends), then its fence, trusting a pass up to half
+//!    `super::TRUSTS_CHECK` old, so the transaction's own fence (trusting `TRUSTS_CHECK`) finds
+//!    it fresh and stays in memory: the [`WriteFence`]s the write holds to its commit.
 //!
 //! The write then runs in [`Store::write_in_phase`]: its in-memory checks find the branches held
 //! and fenced, and answer a refusal the phase met without attempting again. Nothing the phase
@@ -31,8 +34,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::lease::LeaseState;
-use crate::lease::activity::WriteFence;
-use crate::lease::authority::{HeldLease, LeaseFence};
+use crate::lease::activity::{Activity, WriteFence};
+use crate::lease::authority::LeaseFence;
 use crate::tick::{Attempt, Begin, Gate, StoreAccess, in_id_order};
 use crate::{Store, StoreError};
 
@@ -172,9 +175,85 @@ struct Go {
     refused: BTreeMap<String, LeaseState>,
     flight: Flight,
     hook: Hook,
+    /// When there is nothing to acquire: what follows, found in the same step.
+    after: Option<After>,
+}
+
+/// What follows the acquisitions, found under the store in their last step: whether D2's pass
+/// is due, and each held target's fence (with its activity, to mark the write in flight).
+struct After {
+    pass: bool,
+    fences: Vec<(String, Arc<dyn LeaseFence>, Option<Activity>)>,
+    hook: Hook,
+}
+
+/// Steps 2–3: the attempts' folder I/O without the store, then their answers under it (and
+/// what follows, [`After`]). `None` when the store went (each lease acquired is let go).
+fn acquire<A: StoreAccess>(
+    access: &mut A,
+    hook: Hook,
+    attempts: Vec<(String, Attempt)>,
+    mut refused: BTreeMap<String, LeaseState>,
+    want: &[String],
+    all: bool,
+) -> Option<(Vec<String>, BTreeMap<String, LeaseState>, After)> {
+    if let Some(h) = hook {
+        h();
+    }
+    let tried: Vec<_> = attempts
+        .into_iter()
+        .map(|(b, mut t)| {
+            let r = t.run();
+            (b, t, r)
+        })
+        .collect();
+    let mut tried = Some(tried);
+    let answered = access.with(|s| {
+        let mut taken = Vec::new();
+        for (b, t, r) in tried.take().into_iter().flatten() {
+            match s.acquire_end(&b, t, r) {
+                Ok(true) => taken.push(b),
+                Ok(false) => {}
+                Err(state) => {
+                    refused.insert(b, state);
+                }
+            }
+        }
+        let after = s.phase_after(want, all && !refused.is_empty());
+        (taken, refused, after)
+    });
+    if answered.is_none() {
+        for (_, _, r) in tried.into_iter().flatten() {
+            if let Ok(lease) = r {
+                lease.release();
+            }
+        }
+    }
+    answered
 }
 
 impl Store {
+    /// [`After`] for `want`, under the store. `set_refused`: the write is refused whole (no pass).
+    fn phase_after(&mut self, want: &[String], set_refused: bool) -> After {
+        let fences = want
+            .iter()
+            .filter_map(|b| {
+                let l = self.export.leases.real(b)?;
+                Some((b.clone(), l.fence(), l.activity()))
+            })
+            .collect();
+        let hook = if want.iter().any(|b| self.holds(b)) {
+            self.phase_hook(PhaseHookAt::Fence)
+        } else {
+            None
+        };
+        After {
+            pass: !set_refused && self.ctl.gate_needs_no_wait(),
+            fences,
+            hook,
+        }
+    }
+
     /// A write's folder phase for the branches `targets` names (module docs), through `access`:
     /// `None` when the store went (closed, taken by a long call), and any lease it acquired then
     /// is let go. Its answers (acquired, refused) are the write's: pass the result to
@@ -200,38 +279,26 @@ impl Store {
             want,
             gate,
             attempts,
-            mut refused,
+            refused,
             flight,
             hook,
+            after,
         } = go;
-        if let Some(h) = hook {
-            h();
-        }
-        let tried: Vec<_> = attempts
-            .into_iter()
-            .map(|(b, mut t)| {
-                let r = t.run();
-                (b, t, r)
-            })
-            .collect();
         let all = want.len() > 1;
-        let answered = access.with(|s| {
-            let mut taken = Vec::new();
-            for (b, t, r) in tried {
-                match s.acquire_end(&b, t, r) {
-                    Ok(true) => taken.push(b),
-                    Ok(false) => {}
-                    Err(state) => {
-                        refused.insert(b, state);
-                    }
-                }
+        let (taken, refused, after) = match after {
+            // Nothing to acquire: step 1 also said what follows (one engine step in all).
+            Some(after) => {
+                drop(flight);
+                (Vec::new(), refused, after)
             }
-            (taken, refused)
-        });
-        drop(flight);
-        let Some((taken, refused)) = answered else {
-            // The store went with the leases in hand: nobody holds them for it any more.
-            return Ok(None);
+            None => {
+                let Some(answered) = acquire(access, hook, attempts, refused, &want, all) else {
+                    // The store went with the leases in hand: nobody holds them for it any more.
+                    return Ok(None);
+                };
+                drop(flight);
+                answered
+            }
         };
         let mut prepared = Prepared {
             refused,
@@ -247,15 +314,14 @@ impl Store {
                 _fences: Vec::new(),
             }));
         }
-        d2_pass(access)?;
-        let Some(fences) = fences(access, &want) else {
-            return Ok(None);
-        };
+        if after.pass {
+            d2_pass(access)?;
+        }
+        let fences = fence(after);
         prepared.fenced = fences.iter().map(|(b, _)| b.clone()).collect();
-        let fences = fences.into_iter().map(|(_, f)| f).collect();
         Ok(Some(WritePhase {
             prepared,
-            _fences: fences,
+            _fences: fences.into_iter().map(|(_, f)| f).collect(),
         }))
     }
 
@@ -314,9 +380,15 @@ impl Store {
                 branches: Vec::new(),
             },
             hook: None,
+            after: None,
         };
         // A write that is refused before its leases needs no folder phase.
         if self.shared_refusal().is_some() || self.project_read_only().is_some() {
+            go.after = Some(After {
+                pass: false,
+                fences: Vec::new(),
+                hook: None,
+            });
             return Begun::Go(Box::new(go));
         }
         let mut set = flights.lock();
@@ -340,7 +412,10 @@ impl Store {
         }
         drop(set);
         go.flight = flight;
-        if !go.attempts.is_empty() {
+        if go.attempts.is_empty() {
+            let all = want.len() > 1;
+            go.after = Some(self.phase_after(&want, all && !go.refused.is_empty()));
+        } else {
             go.hook = self.phase_hook(PhaseHookAt::Acquire);
         }
         Begun::Go(Box::new(go))
@@ -415,36 +490,22 @@ fn d2_pass<A: StoreAccess>(access: &mut A) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Step 5: each held target's full fence without the store, then its write fence under it.
-/// `None` when the store went.
-fn fences<A: StoreAccess>(access: &mut A, want: &[String]) -> Option<Vec<(String, WriteFence)>> {
-    let (checks, hook) = access.with(|s| {
-        let checks: Vec<Arc<dyn LeaseFence>> = want
-            .iter()
-            .filter_map(|b| s.export.leases.real(b).map(HeldLease::fence))
-            .collect();
-        let hook = if want.iter().any(|b| s.holds(b)) {
-            s.phase_hook(PhaseHookAt::Fence)
-        } else {
-            None
-        };
-        (checks, hook)
-    })?;
-    if let Some(h) = hook {
+/// Step 5, without the store: each held target's write marked in flight on its activity, then
+/// its fence (a pass up to half the write's window old is trusted, so the write's own fence
+/// under the store finds it fresh): the [`WriteFence`]s the write holds to its commit, as
+/// `HeldLease::fence_write` makes them. A loss a fence finds is noted on the lease itself:
+/// the write's checks read it in memory.
+fn fence(after: After) -> Vec<(String, WriteFence)> {
+    if let Some(h) = after.hook {
         h();
     }
-    // A loss these find is noted on the lease itself: the write's checks read it in memory.
-    // Trusted up to half the write's window, so its own fence (under the store, trusting
-    // `TRUSTS_CHECK`) finds this one fresh.
-    for f in &checks {
-        let _ = f.check_recent(super::TRUSTS_CHECK / 2);
-    }
-    access.with(|s| {
-        want.iter()
-            .filter_map(|b| {
-                let f = s.export.leases.fence_write(b, super::TRUSTS_CHECK).ok()?;
-                Some((b.clone(), f))
-            })
-            .collect()
-    })
+    after
+        .fences
+        .into_iter()
+        .filter_map(|(b, f, activity)| {
+            let in_flight = activity.map(|a| a.writing());
+            let epoch = f.check_recent(super::TRUSTS_CHECK / 2).ok()?;
+            Some((b, WriteFence::new(epoch, in_flight)))
+        })
+        .collect()
 }

@@ -411,7 +411,10 @@ fn two_phases_of_one_unheld_branch_make_one_acquisition() {
     drop(go);
     let first = within(10, move || first.join().unwrap()).unwrap();
     let second = within(10, move || second.join().unwrap()).unwrap();
-    assert_eq!((first.rev, second.rev), (3, 4));
+    // Not serial on one branch without finisherd's branch lock: either may commit first.
+    let mut revs = [first.rev, second.rev];
+    revs.sort();
+    assert_eq!(revs, [3, 4]);
     let s = shared.lock();
     assert_eq!(s.lease_looks_for_test().1, attempts, "one acquisition");
     assert!(held(&s, &side).is_some());
