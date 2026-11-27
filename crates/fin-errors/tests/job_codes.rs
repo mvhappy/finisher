@@ -8,9 +8,9 @@
 //! A code a job can end with is taken to be a catalogue code whose literal stands in the non-test
 //! sources of what runs a job: the worker (`fin-workers` and every crate it links by path), the
 //! prepare and the commit of a media kind (fin-node's `media/`, the store it reads revs from) and
-//! the server's job engine and kinds (`apps/finisherd/src/{jobs,media}`). Any literal counts (a
-//! code matched on as well as raised): a row taking the keys it never gets costs nothing, one
-//! refusing a key it does get fails strict mode.
+//! the server's job engine and kinds (`apps/finisherd/src/{jobs,media}`, and the cold plugin job's
+//! `plugins/host/cold.ts`). Any literal counts (a code matched on as well as raised): a row taking
+//! the keys it never gets costs nothing, one refusing a key it does get fails strict mode.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -22,11 +22,12 @@ use serde_json::Value;
 const RELAYED: [&str; 3] = ["job", "asset", "fix"];
 
 /// Beside the worker's crates: the host side of a job.
-const HOST: [&str; 4] = [
+const HOST: [&str; 5] = [
     "crates/fin-node/src/media",
     "crates/fin-store/src",
     "apps/finisherd/src/jobs",
     "apps/finisherd/src/media",
+    "apps/finisherd/src/plugins/host/cold.ts",
 ];
 
 fn repo() -> PathBuf {
@@ -129,8 +130,12 @@ fn job_codes() -> BTreeMap<String, String> {
     dirs.extend(HOST.iter().map(|d| root.join(d)));
     let mut files = Vec::new();
     for d in &dirs {
-        assert!(d.is_dir(), "{} is gone: update the scope", d.display());
-        sources(d, &mut files);
+        assert!(d.exists(), "{} is gone: update the scope", d.display());
+        if d.is_file() {
+            files.push(d.clone());
+        } else {
+            sources(d, &mut files);
+        }
     }
     let known: BTreeSet<&str> = entries().map(|e| e.code).collect();
     let mut out = BTreeMap::new();

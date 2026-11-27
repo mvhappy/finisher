@@ -65,9 +65,27 @@
     },
     "AnalyzerNotFound": {
       "additionalProperties": false,
-      "description": "`ANALYZER_NOT_FOUND` (pl §13): no enabled analyzer makes `kind` (for `language`), or the\nnamed `analyzer` is not one; a kind reserved for a later batch (8D–8F) too.",
+      "description": "`ANALYZER_NOT_FOUND` (pl §13): no enabled analyzer makes `kind` (for `language`), or the\nnamed `analyzer` is not one; a kind reserved for a later batch (8D–8F) too. An `analyze`\njob ends with it, hence the job relays' `job`, `asset` and `fix`.",
       "properties": {
         "analyzer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -5741,6 +5759,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "foreign": {
           "format": "uint64",
           "minimum": 0,
@@ -5759,6 +5783,13 @@
           ]
         },
         "isolation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "description": "A cold plugin job's item that crashed on every attempt (`plugins/host/cold.ts`).",
           "type": [
             "string",
             "null"

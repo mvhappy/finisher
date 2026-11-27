@@ -1222,13 +1222,17 @@ export interface AnalysisLanguageUnsupported {
 }
 /**
  * `ANALYZER_NOT_FOUND` (pl §13): no enabled analyzer makes `kind` (for `language`), or the
- * named `analyzer` is not one; a kind reserved for a later batch (8D–8F) too.
+ * named `analyzer` is not one; a kind reserved for a later batch (8D–8F) too. An `analyze`
+ * job ends with it, hence the job relays' `job`, `asset` and `fix`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "AnalyzerNotFound".
  */
 export interface AnalyzerNotFound {
   analyzer?: string | null;
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   kind?: string | null;
   language?: string | null;
 }
@@ -3249,9 +3253,14 @@ export interface PluginCrashed {
   checkFailed?: string | null;
   crashRuns?: number | null;
   exitCode?: number | null;
+  fix?: string | null;
   foreign?: number | null;
   heldFiles?: string[] | null;
   isolation?: string | null;
+  /**
+   * A cold plugin job's item that crashed on every attempt (`plugins/host/cold.ts`).
+   */
+  item?: string | null;
   /**
    * The relays of a job's error (`jobs/workers.rs`): the job's id, a probe's asset.
    */
@@ -4405,6 +4414,9 @@ export const AnalysisLanguageUnsupportedSchema = Schema.Struct({
 export const analysisLanguageUnsupportedMatches: Same<typeof AnalysisLanguageUnsupportedSchema.Type, AnalysisLanguageUnsupported> = true;
 export const AnalyzerNotFoundSchema = Schema.Struct({
   analyzer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   language: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
@@ -5485,9 +5497,11 @@ export const PluginCrashedSchema = Schema.Struct({
   checkFailed: Schema.optionalKey(Schema.NullOr(Schema.String)),
   crashRuns: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   foreign: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   heldFiles: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   isolation: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   killed: Schema.optionalKey(Schema.NullOr(Schema.String)),
   poisoned: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),

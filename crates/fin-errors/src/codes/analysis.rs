@@ -138,7 +138,8 @@ impl Details for WordRangeInvalid {
 }
 
 /// `ANALYZER_NOT_FOUND` (pl §13): no enabled analyzer makes `kind` (for `language`), or the
-/// named `analyzer` is not one; a kind reserved for a later batch (8D–8F) too.
+/// named `analyzer` is not one; a kind reserved for a later batch (8D–8F) too. An `analyze`
+/// job ends with it, hence the job relays' `job`, `asset` and `fix`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AnalyzerNotFound {
@@ -148,6 +149,12 @@ pub struct AnalyzerNotFound {
     pub analyzer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AnalyzerNotFound {
