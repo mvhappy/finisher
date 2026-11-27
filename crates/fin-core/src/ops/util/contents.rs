@@ -127,6 +127,7 @@ pub(crate) fn returning_track(
         super::keys::check_key_lists(&item.common.keyframes, [], !bindings.policy())?;
         resolve_item_refs(item, bindings)?;
         super::kind_params::check_item(project, item)?;
+        super::masks::check_item_sources(project, item)?;
     }
     for item in &track.items {
         check_body(
@@ -140,7 +141,7 @@ pub(crate) fn returning_track(
         )?;
         let kinds = item.common.effects.iter().map(|e| e.kind.as_str());
         super::check_effect_domains(&track, item, kinds, bindings)?;
-        if item.common.mask.is_some() {
+        if item.common.mask.is_some() || !item.common.masks.is_empty() {
             super::check_mask_domain(&track, &item.id, bindings)?;
         }
     }
@@ -181,8 +182,9 @@ pub(crate) fn put_back_track(f: &mut crate::rebase::Footprint, track: &Track) {
 
 /// Declares every entity `item` names as used, once: what its body names (the asset it shows,
 /// a nested timeline, a caption style, its slots' assets), its effects' and keyframes' asset
-/// values and its mask's matte (schema 7). That is [`Item::ids`] without the ids the item
-/// brings back itself (its own, its effects', its keyframes') and its link group. A restore of
+/// values, its mask's matte (schema 7) and its mask list's matte assets and tracks (arch D47).
+/// That is [`Item::ids`] without the ids the item
+/// brings back itself (its own, its effects', its masks', its keyframes') and its link group. A restore of
 /// the item then meets an intervening removal of any of them (`REMOVED`): an `item.restore`,
 /// or an item of a `track.restore` or `timeline.restore`.
 pub(crate) fn use_item_refs(f: &mut crate::rebase::Footprint, item: &Item) {
@@ -194,7 +196,8 @@ pub(crate) fn use_item_refs(f: &mut crate::rebase::Footprint, item: &Item) {
         .ids()
         .into_iter()
         .chain(effects.chain(keys).filter_map(ParamValue::asset))
-        .chain(common.mask.as_ref().map(|m| m.matte.as_str()));
+        .chain(common.mask.as_ref().map(|m| m.matte.as_str()))
+        .chain(common.masks.iter().filter_map(|m| m.source.id()));
     for x in named {
         if !f.uses.iter().any(|u| u == x) {
             f.uses.push(x.to_string());

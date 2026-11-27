@@ -108,7 +108,7 @@ impl Edit {
             Edit::Param(c) => param::plan(b, c),
             Edit::Keyframe(c) => keyframe::plan(b, c, suffix),
             Edit::Effect(c) => effect::plan(b, c, suffix),
-            Edit::Mask(c) => mask::plan(b, c),
+            Edit::Mask(c) => mask::plan(b, c, suffix),
             Edit::Caption(c) => caption::plan(b, c, suffix),
             Edit::Transcript(c) => transcript::plan(b, c, suffix),
             Edit::Style(c) => style::plan(b, c, suffix),

@@ -235,11 +235,12 @@ pub(super) fn captions(f: &PreflightFacts) -> Option<CoreError> {
 
 /// The layer codes with a refusal of their own, in this order; any other refusing code
 /// follows, in the order first met.
-const LAYER_ORDER: [&str; 4] = [
+const LAYER_ORDER: [&str; 5] = [
     "LAYER_UNAVAILABLE",
     "MATTE_MISSING",
     "LUT_INVALID",
     "TEMPLATE_INVALID",
+    "MEDIA_LIMIT",
 ];
 
 /// The layer verdicts grouped by code: the refusing ones (by `export::severity`) and the
@@ -300,14 +301,20 @@ fn skip_row(l: &LayerFact) -> Value {
 /// `merge_same_code`).
 fn layer_error(code: &str, facts: &[&LayerFact]) -> CoreError {
     let rows: Vec<Value> = facts.iter().map(|l| skip_row(l)).collect();
+    // A list entry's matte names the entry too (arch D47); a frame's limit names no layer.
     let ids: Vec<String> = facts
         .iter()
-        .map(|l| {
-            l.item
-                .as_deref()
-                .or(l.asset.as_deref())
-                .unwrap_or("?")
-                .to_string()
+        .filter_map(|l| {
+            let id = l.item.as_deref().or(l.asset.as_deref());
+            let mask = l.details.get("mask").and_then(Value::as_str);
+            match (id, mask) {
+                (Some(id), Some(mask)) if code == "MATTE_MISSING" => {
+                    Some(format!("{id} (mask {mask})"))
+                }
+                (Some(id), _) => Some(id.to_string()),
+                (None, _) if code == "MEDIA_LIMIT" => None,
+                (None, _) => Some("?".to_string()),
+            }
         })
         .collect();
     let listed = names(ids.iter().map(String::as_str));
@@ -355,13 +362,75 @@ fn layer_error(code: &str, facts: &[&LayerFact]) -> CoreError {
             format!("the graphic template {listed} is invalid"),
             Some("fix or replace the template, or remove the graphics that use it"),
         ),
+        "MEDIA_LIMIT" => {
+            let (message, fix) = mask_limits(facts, &listed);
+            return error(code, message, details, Some(fix));
+        }
         _ => (format!("{code} for {listed} in the range"), None),
     };
+    error(code, message, details, fix.map(str::to_string))
+}
+
+fn error(
+    code: &str,
+    message: String,
+    details: Map<String, Value>,
+    fix: Option<String>,
+) -> CoreError {
     CoreError {
         code: code.to_string(),
         message,
         details: Value::Object(details),
-        fix: fix.map(str::to_string),
+        fix,
         class: None,
     }
+}
+
+/// `MEDIA_LIMIT`'s message and fix for the mask list's limits (arch D47): `masks` names the
+/// layers (`listed`), `matteTracks` the frame's most composites; any other limit its own.
+fn mask_limits(facts: &[&LayerFact], listed: &str) -> (String, String) {
+    let limit = |l: &&&LayerFact| {
+        l.details
+            .get("limit")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let number = |l: &LayerFact, k: &str| l.details.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let (mut said, mut fixes) = (Vec::new(), Vec::new());
+    if let Some(l) = facts.iter().find(|l| limit(l).as_deref() == Some("masks")) {
+        said.push(format!("more than {} masks on {listed}", number(l, "max")));
+        fixes.push(format!(
+            "remove masks (at most {} a layer)",
+            number(l, "max")
+        ));
+    }
+    if let Some(l) = facts
+        .iter()
+        .find(|l| limit(l).as_deref() == Some("matteTracks"))
+    {
+        said.push(format!(
+            "a frame of the range needs {} track matte composites, more than {}",
+            number(l, "count"),
+            number(l, "max")
+        ));
+        fixes.push(format!(
+            "use fewer matte tracks at once (at most {} a frame)",
+            number(l, "max")
+        ));
+    }
+    let others: BTreeSet<String> = facts
+        .iter()
+        .filter_map(|l| limit(&l))
+        .filter(|k| k != "masks" && k != "matteTracks")
+        .collect();
+    if !others.is_empty() {
+        let others: Vec<String> = others.into_iter().collect();
+        said.push(format!("past the limit {} in the range", others.join(", ")));
+    }
+    let fix = if fixes.is_empty() {
+        "export a shorter or simpler range".to_string()
+    } else {
+        fixes.join(", and ")
+    };
+    (said.join("; "), fix)
 }

@@ -844,3 +844,82 @@ fn preflight_refuses_a_pack_transition() {
     let fix = check(&f).refusals[0].fix.clone().unwrap();
     assert!(!fix.contains("dissolve"), "{fix}");
 }
+
+/// Arch D47 (#314): the mask list's verdicts. A list entry's missing matte names the entry
+/// (`mask`) in its row and message; a layer a matte track holds that an export cannot draw is
+/// reported on its reader with the mask, the track and the source (`via` for a nested track,
+/// as the compositor's note); a list over 16 masks and a frame over 4 composites are
+/// `MEDIA_LIMIT`, after the other layer codes. Each refusal fits its catalogue row.
+#[test]
+fn preflight_mask_list_verdicts() {
+    let mut f = base();
+    f["layers"] = json!([
+        { "code": "MEDIA_LIMIT", "item": "c2", "details": { "limit": "masks", "count": 17, "max": 16 } },
+        { "code": "MATTE_MISSING", "item": "c1", "details": { "matte": "m1", "mask": "mk1", "reason": "missing" } },
+        { "code": "LAYER_UNAVAILABLE", "item": "c1", "details": {
+            "reason": "notYet", "mask": "mk2", "track": "V8", "source": "g8",
+            "via": [{ "track": "V9", "source": "s9", "mask": "mkS" }] } },
+        { "code": "MEDIA_LIMIT", "details": { "limit": "matteTracks", "count": 5, "max": 4 } }
+    ]);
+    let r = check(&f);
+    assert_eq!(
+        codes(&r.refusals),
+        ["LAYER_UNAVAILABLE", "MATTE_MISSING", "MEDIA_LIMIT"],
+        "{:#?}",
+        r.refusals
+    );
+    assert_rows(&r.refusals);
+    assert_eq!(
+        r.refusals[0].details["items"],
+        json!([{ "code": "LAYER_UNAVAILABLE", "item": "c1", "reason": "notYet", "mask": "mk2",
+                 "track": "V8", "source": "g8",
+                 "via": [{ "track": "V9", "source": "s9", "mask": "mkS" }] }])
+    );
+    let m = &r.refusals[1];
+    assert_eq!(
+        (&m.details["item"], &m.details["mask"], &m.details["matte"]),
+        (&json!("c1"), &json!("mk1"), &json!("m1"))
+    );
+    assert!(m.message.contains("mk1"), "{}", m.message);
+    let l = &r.refusals[2];
+    assert_eq!(
+        (&l.details["limit"], &l.details["item"], &l.details["max"]),
+        (&json!("masks"), &json!("c2"), &json!(16))
+    );
+    assert_eq!(listed(l, "items", "code"), ["MEDIA_LIMIT", "MEDIA_LIMIT"]);
+    assert_eq!(
+        l.details["items"][1]["details"],
+        json!({ "limit": "matteTracks", "count": 5, "max": 4 })
+    );
+    assert!(
+        l.message.contains("c2") && l.message.contains("composites"),
+        "{}",
+        l.message
+    );
+    let fix = l.fix.as_deref().unwrap();
+    assert!(
+        fix.contains("remove masks") && fix.contains("fewer matte tracks"),
+        "{fix}"
+    );
+    // A legacy mask's missing matte names no entry.
+    f["layers"] = json!([{ "code": "MATTE_MISSING", "item": "c1", "details": { "matte": "m1", "reason": "missing" } }]);
+    let r = check(&f);
+    assert!(
+        !r.refusals[0].message.contains("mask "),
+        "{}",
+        r.refusals[0].message
+    );
+    // The frame's limit alone names no layer.
+    f["layers"] = json!([{ "code": "MEDIA_LIMIT", "details": { "limit": "matteTracks", "count": 5, "max": 4 } }]);
+    let r = check(&f);
+    assert_rows(&r.refusals);
+    assert!(
+        !r.refusals[0].message.contains('?'),
+        "{}",
+        r.refusals[0].message
+    );
+    assert_eq!(
+        r.refusals[0].fix.as_deref(),
+        Some("use fewer matte tracks at once (at most 4 a frame)")
+    );
+}

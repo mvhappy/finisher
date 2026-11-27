@@ -114,7 +114,12 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::ItemSplit { .. }
         | Op::KeyframeRestore { .. }
         | Op::CaptionSetWords { .. }
-        | Op::MaskSet { .. } => NONE,
+        | Op::MaskSet { .. }
+        // The mask list is the item's value (its order too), and its keys count from it.
+        | Op::MaskAdd { .. }
+        | Op::MaskUpdate { .. }
+        | Op::MaskMove { .. }
+        | Op::MaskDrop { .. } => NONE,
         // A trim rolls, carves or stops at its neighbour; a slide moves its neighbours' edges;
         // a merge needs the two captions to be neighbours.
         Op::ItemTrim { .. }

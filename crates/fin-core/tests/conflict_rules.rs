@@ -956,6 +956,10 @@ fn every_op_has_a_footprint() {
                 f.touches == mask_touches(&s.item) && f.uses == [s.mask.matte.clone()]
             }
             Op::MaskRemove(r) => f.touches == mask_touches(&r.item) && f.uses.is_empty(),
+            // An entry and the item's mask order, and its source (arch D47).
+            Op::MaskAdd(_) | Op::MaskUpdate(_) | Op::MaskMove(_) | Op::MaskDrop(_) => {
+                common::mask_list::footprint_ok(&op, &f)
+            }
             // The test-only synthetic op (#317) is in no table of this file.
             #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
             Op::SkewProbe(_) => unreachable!("skew.probe is not listed here"),
@@ -966,7 +970,7 @@ fn every_op_has_a_footprint() {
             "{f:?}"
         );
     }
-    assert_eq!(seen.len(), 58);
+    assert_eq!(seen.len(), 62);
 }
 
 /// What a mask op touches on `item`: its `mask` group, then each mask path.
@@ -1010,7 +1014,9 @@ fn mask_ops(p: &Project) -> Vec<(Project, Op, Vec<&'static str>)> {
     let with_matte = apply(p, vec![matte.into()]).project;
     let masked = apply(&with_matte, vec![set.clone()]).project;
     let remove: Op = fin_core::MaskRemove { item: "c2".into() }.into();
-    vec![(with_matte, set, vec!["t1"]), (masked, remove, vec!["t1"])]
+    let list = common::mask_list::ops(&with_matte);
+    let legacy = vec![(with_matte, set, vec!["t1"]), (masked, remove, vec!["t1"])];
+    legacy.into_iter().chain(list).collect()
 }
 
 /// The style and font ops (plan 4C Task 18), each at a project where it applies; none is on

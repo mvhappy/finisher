@@ -127,11 +127,11 @@ pub fn choke_radius(choke_timeline_px: f64, axis_scale: f64) -> u32 {
 
 /// Where the alpha pass reads the matte (pass 1 of the module docs).
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Sampling {
+pub(crate) struct Sampling {
     /// Texel centre → matte pixel coordinates: `[a, b, c, d, e, f]`.
-    affine: [f64; 6],
+    pub affine: [f64; 6],
     /// Whether centres outside the matte read 0 (frame space) rather than its edge.
-    outside_zero: bool,
+    pub outside_zero: bool,
 }
 
 fn flag(on: bool) -> f32 {
@@ -240,15 +240,30 @@ fn choke_passes(radius: u32, shader: StageShader, grow: bool) -> impl Iterator<I
     })
 }
 
-/// The stage's passes on an input built for `c` (module docs): alpha, choke, feather, apply;
-/// a part picture's (`c.part`) alpha, choke and feather on its `domain::Domain`.
-fn passes(
-    m: &MaskPlan,
+/// A mask's coverage passes (the alpha, choke and feather of the module docs) and how a later
+/// pass reads their last picture: `sampled` when it lies below the input's size, `at` the
+/// apply pass's domain uniforms (`[domain, before x, before y, 1 / 2^k, 1 / 2^k]`).
+pub(crate) struct Coverage {
+    pub passes: Vec<StagePass>,
+    pub sampled: bool,
+    pub at: [f32; 5],
+}
+
+/// The choke and feather (in timeline px) a mask's coverage passes apply.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Edge {
+    pub choke: f64,
+    pub feather: f64,
+}
+
+/// The coverage passes of a matte read through `sampling` on an input built for `c`: alpha,
+/// choke, feather; a part picture's (`c.part`) on its `domain::Domain`.
+pub(crate) fn coverage(
+    m: Edge,
     matte: &Arc<MattePicture>,
     mut sampling: Sampling,
     c: &StageContext,
-    weight_only: bool,
-) -> Vec<StagePass> {
+) -> Coverage {
     let input = level_size(c.processed, c.input_level);
     let texel = f64::from(1u32 << c.input_level.min(31));
     let choke = [0, 1].map(|k| choke_radius(m.choke, c.axis_scale[k] * texel));
@@ -295,19 +310,8 @@ fn passes(
         None => input,
     };
     alpha.uniforms = alpha_uniforms(&sampling, matte.range);
-    let mut out = vec![alpha];
-    let radius = |k: usize, len: u32| choke[k].min(len.saturating_sub(1));
-    let grow = m.choke < 0.0;
-    out.extend(choke_passes(radius(0, size.width), CHOKE_H, grow));
-    out.extend(choke_passes(radius(1, size.height), CHOKE_V, grow));
-    if let Some([x, y]) = kernels {
-        out.extend((0..level).map(|_| StagePass::box_down().single()));
-        for (k, shader) in [(x, blur::H_SHADER), (y, blur::V_SHADER)] {
-            if k.taps.len() > 1 {
-                out.push(StagePass::new(shader, blur::uniforms(&k)).single());
-            }
-        }
-    }
+    let mut passes = vec![alpha];
+    passes.extend(filters(m.choke, choke, size, kernels));
     let at = match domain {
         // `1 / 2^k`, exact in `f32`.
         Some(d) => {
@@ -316,24 +320,88 @@ fn passes(
         }
         None => [0.0; 5],
     };
-    out.push(
-        StagePass::new(
-            APPLY,
-            // The module's one uniform block: three `vec4f`s, the last unused here.
-            [flag(m.invert), flag(level > 0), flag(weight_only)]
-                .into_iter()
-                .chain(at)
-                .chain([0.0; 4])
-                .collect(),
-        )
-        .reading(PassInput::StageInput)
-        .with(StageInput::Picture(PassInput::Previous)),
-    );
-    if weight_only {
-        // The weight is one value too (the adjustment mix reads `.r`).
-        let last = out.pop().expect("the apply pass");
-        out.push(last.single());
+    Coverage {
+        passes,
+        sampled: level > 0,
+        at,
     }
+}
+
+/// The choke (`radius` texels per axis, at most the picture's `size` less 1) and feather
+/// (`kernels`) passes on a single-value picture.
+fn filters(
+    choke: f64,
+    radius: [u32; 2],
+    size: Size,
+    kernels: Option<[blur::GaussKernel; 2]>,
+) -> Vec<StagePass> {
+    let mut out = Vec::new();
+    let r = |k: usize, len: u32| radius[k].min(len.saturating_sub(1));
+    let grow = choke < 0.0;
+    out.extend(choke_passes(r(0, size.width), CHOKE_H, grow));
+    out.extend(choke_passes(r(1, size.height), CHOKE_V, grow));
+    if let Some([x, y]) = kernels {
+        out.extend((0..x.level).map(|_| StagePass::box_down().single()));
+        for (k, shader) in [(x, blur::H_SHADER), (y, blur::V_SHADER)] {
+            if k.taps.len() > 1 {
+                out.push(StagePass::new(shader, blur::uniforms(&k)).single());
+            }
+        }
+    }
+    out
+}
+
+/// A picture's coverage passes from `first` (a single value at the input's size, built for
+/// `c`), choked and feathered by `m` as a matte's are (no part domain: the coverage is the
+/// picture's own).
+pub(crate) fn filtered(first: StagePass, m: Edge, c: &StageContext) -> Coverage {
+    let input = level_size(c.processed, c.input_level);
+    let texel = f64::from(1u32 << c.input_level.min(31));
+    let choke = [0, 1].map(|k| choke_radius(m.choke, c.axis_scale[k] * texel));
+    let kernels = axis_kernels(m.feather, c);
+    let level = kernels.as_ref().map_or(0, |[x, _]| x.level);
+    let mut passes = vec![first];
+    passes.extend(filters(m.choke, choke, input, kernels));
+    Coverage {
+        passes,
+        sampled: level > 0,
+        at: [0.0; 5],
+    }
+}
+
+/// The apply pass (module docs, pass 4) reading the alpha `Previous` wrote as `cov` says.
+pub(crate) fn apply(invert: bool, sampled: bool, at: [f32; 5], weight_only: bool) -> StagePass {
+    let pass = StagePass::new(
+        APPLY,
+        // The module's one uniform block: three `vec4f`s, the last unused here.
+        [flag(invert), flag(sampled), flag(weight_only)]
+            .into_iter()
+            .chain(at)
+            .chain([0.0; 4])
+            .collect(),
+    )
+    .reading(PassInput::StageInput)
+    .with(StageInput::Picture(PassInput::Previous));
+    // The weight is one value too (the adjustment mix reads `.r`).
+    if weight_only { pass.single() } else { pass }
+}
+
+/// The stage's passes on an input built for `c` (module docs): alpha, choke, feather, apply;
+/// a part picture's (`c.part`) alpha, choke and feather on its `domain::Domain`.
+fn passes(
+    m: &MaskPlan,
+    matte: &Arc<MattePicture>,
+    sampling: Sampling,
+    c: &StageContext,
+    weight_only: bool,
+) -> Vec<StagePass> {
+    let edge = Edge {
+        choke: m.choke,
+        feather: m.feather,
+    };
+    let cov = coverage(edge, matte, sampling, c);
+    let mut out = cov.passes;
+    out.push(apply(m.invert, cov.sampled, cov.at, weight_only));
     out
 }
 

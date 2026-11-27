@@ -7,7 +7,7 @@ use crate::model::{Item, ItemBody, LottieInfo};
 use crate::params::check::{spec_only, unknown};
 use crate::params::{DefaultValue, ParamSpec, ParamType, Scope, effect_path, effects};
 
-const ALL: &[&str] = &[
+pub(super) const ALL: &[&str] = &[
     "clip",
     "caption",
     "graphic",
@@ -425,6 +425,9 @@ pub(super) fn find(
     if path.starts_with("params.") && matches!(item.body, ItemBody::Generator { .. }) {
         return Err(generator_not_yet(item, path));
     }
+    if path.starts_with("masks.") {
+        return super::masks::find(item, path);
+    }
     if path.starts_with("mask.") && item.common.mask.is_none() {
         return Err(
             CoreError::new("PARAM_UNKNOWN", format!("item {} has no mask", item.id))
@@ -450,6 +453,12 @@ pub(super) fn find(
     }
     for e in &item.common.effects {
         candidates.extend(effects::params_of(&e.kind).map(|p| format!("effects.{}.{p}", e.id)));
+    }
+    for m in &item.common.masks {
+        let params = crate::model::MASK_ENTRY_PARAMS
+            .iter()
+            .chain(m.source.params());
+        candidates.extend(params.map(|p| format!("masks.{}.{p}", m.id)));
     }
     Err(spec_only(unknown(
         format!("a {kind} item has no parameter {path}"),

@@ -7,7 +7,7 @@
 use std::sync::OnceLock;
 
 /// Every file in `src/shaders/`, by name (a test keeps the list whole), then the pipeline code.
-const SOURCES: [(&str, &str); 25] = [
+const SOURCES: [(&str, &str); 26] = [
     ("shaders/adjust.wgsl", include_str!("shaders/adjust.wgsl")),
     ("shaders/blend.wgsl", include_str!("shaders/blend.wgsl")),
     (
@@ -36,6 +36,7 @@ const SOURCES: [(&str, &str); 25] = [
     ),
     ("shaders/layer.wgsl", include_str!("shaders/layer.wgsl")),
     ("shaders/lut.wgsl", include_str!("shaders/lut.wgsl")),
+    ("shaders/mask.wgsl", include_str!("shaders/mask.wgsl")),
     ("shaders/matte.wgsl", include_str!("shaders/matte.wgsl")),
     ("shaders/mip.wgsl", include_str!("shaders/mip.wgsl")),
     (

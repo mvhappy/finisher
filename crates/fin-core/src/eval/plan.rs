@@ -8,6 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 use crate::eval::caption_paint::CaptionPaint;
+use crate::eval::plan_mask::MaskLayerPlan;
 use crate::layout::TextLayout;
 use crate::model::{BlendMode, Curve, Fit, FrameBlend, ParamValue, Resolution, TransitionKindName};
 use crate::time::Rational;
@@ -28,6 +29,11 @@ pub struct FramePlan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub text_engine: Option<String>,
+    /// The track mattes of the evaluated timeline (arch D47): per track a mask list reads,
+    /// its layers at `t` over transparent (a hidden track's too), bottom first. A nested
+    /// instance's are its [`NestedPlan::mattes`]. Absent when no layer reads one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mattes: BTreeMap<String, Vec<Layer>>,
 }
 
 /// The item kinds, as they appear in plans.
@@ -80,6 +86,10 @@ pub struct Layer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "MaskPlan")]
     pub mask: Option<MaskPlan>,
+    /// The enabled entries of the item's mask list, in order, folded after `mask` (arch D47);
+    /// absent when there are none, so plans without them keep their bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masks: Vec<MaskLayerPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "TransitionState")]
     pub transition: Option<TransitionState>,
@@ -362,12 +372,15 @@ pub struct GraphicPlan {
     pub slots: BTreeMap<String, PlanValue>,
 }
 
-/// The nested timeline of a group layer, the time evaluated on it (`sourceIn + local`) and
-/// its frame size.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// The nested timeline of a group layer, the time evaluated on it (`sourceIn + local`), its
+/// frame size, and the track mattes of this instance (as [`FramePlan::mattes`], at this
+/// instance's time and resolution: two instances of one timeline never share them).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NestedPlan {
     pub timeline: String,
     pub time: Rational,
     pub resolution: Resolution,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mattes: BTreeMap<String, Vec<Layer>>,
 }

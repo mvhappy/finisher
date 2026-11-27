@@ -78,6 +78,7 @@ mod aside;
 mod branches;
 mod ctx;
 mod errors;
+mod filtered;
 mod first;
 mod hydrate;
 mod known;
@@ -163,6 +164,8 @@ pub(crate) struct ImportState {
     /// Storage kind for the epoch rule (detected or overridden at open).
     pub(crate) kind: StorageKind,
     resolves: u64,
+    /// D2's inline passes run so far (`filtered`; a test hook reads them).
+    inline_passes: u64,
     /// What decided the last lease-file read: the segment hashes and the lease held then.
     lease_seen: Option<read::LeaseSeen>,
     /// The highest epoch the lease files back, per branch ([`LeaseTops`]).
@@ -313,6 +316,7 @@ impl Store {
             applied,
             rewound,
             dirs,
+            ..
         } = pass::resolve_branches(
             &txn,
             &mut ctx,
@@ -324,6 +328,7 @@ impl Store {
             &held,
             &lease_top,
             kind,
+            None,
         )?;
         report.rewound.extend(rewound);
         // `merged` flags the applied records change (Decision 21), before the marks below

@@ -16,8 +16,13 @@ use crate::picture::{FramePair, PictureProvider};
 use crate::placement::{axis_scale, never_placed, part_in_display, place_in};
 
 mod enter;
+mod mattes;
 mod quads;
-use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext};
+mod skips;
+
+use self::skips::{part_skipped, settle, skipped};
+use crate::matte_track::MatteKey;
+use crate::stages::{FrameMap, Resources, StageChain, StageContext};
 use crate::transition::{Close, Onto, Step, schedule};
 
 /// A decoded source picture as a compositor reads it: coded orientation, planes with strides
@@ -100,42 +105,6 @@ pub(crate) fn readable(src: &SourceFrame) -> Result<(), Value> {
     Ok(())
 }
 
-fn skipped(l: &Layer, code: &str, details: Value) -> Skipped {
-    Skipped {
-        item: l.item.clone(),
-        kind: l.kind,
-        code: code.to_string(),
-        details,
-        drawn: false,
-    }
-}
-
-/// The skip of a part of a drawn layer its chain left out, `drawn: true` (the layer is in the
-/// frame, without the part): `notYet` as 6A reported it (`{reason: notYet}` and the effect's
-/// id and kind, or the mask's matte), any other issue with its own details and the part named.
-fn part_skipped(l: &Layer, c: ChainIssue) -> Skipped {
-    let not_yet = c.issue.code == "LAYER_UNAVAILABLE" && c.issue.details["reason"] == "notYet";
-    let mut details = if not_yet {
-        json!({ "reason": "notYet" })
-    } else {
-        c.issue.details
-    };
-    if !details.is_object() {
-        details = json!({ "value": details });
-    }
-    match c.part {
-        Part::Effect { id, kind } => {
-            details["effect"] = json!(id);
-            details["effectKind"] = json!(kind);
-        }
-        Part::Mask { matte } => details["mask"] = json!(matte),
-    }
-    Skipped {
-        drawn: true,
-        ..skipped(l, &c.issue.code, details)
-    }
-}
-
 /// What `l`'s stages are built for: its picture's processed level and size and the axis
 /// scale (6D Decision 5); level 0 at the picture's size when the layer has no stage to build
 /// (no effect, no mask: not placed twice). `None` when a layer with stages lands nowhere: it
@@ -150,7 +119,7 @@ fn context(
     frame: Resolution,
     out: Size,
 ) -> Option<StageContext> {
-    if l.effects.is_empty() && l.mask.is_none() {
+    if l.effects.is_empty() && l.mask.is_none() && l.masks.is_empty() {
         return Some(StageContext {
             level: 0,
             processed: coded,
@@ -158,6 +127,7 @@ fn context(
             input_level: 0,
             rotation,
             part: None,
+            frame: None,
         });
     }
     let p = place_in(l, coded, display, rotation, part, frame, out)?;
@@ -169,6 +139,13 @@ fn context(
         input_level: 0,
         rotation,
         part: part.map(|r| part_in_display(r, display)),
+        frame: Some(FrameMap {
+            matrix: [0, 1, 2, 3, 4, 5].map(|k| p.frame_matrix[k]),
+            out: [
+                f64::from(out.width) / f64::from(frame.width.max(1)),
+                f64::from(out.height) / f64::from(frame.height.max(1)),
+            ],
+        }),
     })
 }
 
@@ -194,6 +171,12 @@ pub(crate) enum Draw<'a, 'p> {
     /// accumulations [`Onto`] names (none: its draw was refused, it is dropped undrawn), and
     /// dropped; the parent's is current again.
     Pop(&'a Layer, &'a Group, &'a StageChain, Option<Onto>),
+    /// A track matte's composite opens (arch D47, [`crate::matte_track`]): a transparent
+    /// accumulation of the current one's size and frame becomes current.
+    MatteOpen,
+    /// It closes: the current accumulation is kept as the composite of its key for the frame,
+    /// and the one before it is current again.
+    MatteClose(&'a MatteKey),
 }
 
 /// A group being walked: its layer and what drawing it needs once its children are done.
@@ -229,10 +212,20 @@ struct Level<'a> {
     group: Option<Opened<'a>>,
     /// Whether a transition is open in it.
     open: bool,
+    /// The timeline instance its layers belong to ([`MatteKey::instance`]).
+    instance: u32,
+    /// The track matte composite it draws, when it is one ([`crate::matte_track`]).
+    matte: Option<mattes::Composite>,
 }
 
 impl<'a> Level<'a> {
-    fn new(layers: &'a [Layer], frame: Resolution, out: Size, drawing: bool) -> Level<'a> {
+    fn new(
+        layers: &'a [Layer],
+        frame: Resolution,
+        out: Size,
+        drawing: bool,
+        instance: u32,
+    ) -> Level<'a> {
         Level {
             layers,
             steps: schedule(layers),
@@ -242,6 +235,8 @@ impl<'a> Level<'a> {
             drawing,
             group: None,
             open: false,
+            instance,
+            matte: None,
         }
     }
 }
@@ -290,10 +285,12 @@ pub(crate) fn walk<E>(
         skips: Vec::new(),
         budget: Budget::default(),
         ledger: Ledger::default(),
+        mattes: mattes::Made::default(),
     };
-    let mut stack = vec![Level::new(&plan.layers, plan.resolution, out, true)];
+    let mut stack = vec![Level::new(&plan.layers, plan.resolution, out, true, 0)];
     // The root's upper pair is charged up front when a transition opens in it, as a group's.
     st.ledger = Ledger::new(out, stack[0].steps.iter().any(|s| s.open));
+    mattes::schedule(&plan.mattes, &mut stack, &mut st);
     levels(plan, out, &mut stack, &mut st, &mut draw)?;
     Ok((std::mem::take(&mut st.skips), st.ledger.peak()))
 }
@@ -306,6 +303,8 @@ struct State<'s> {
     budget: Budget,
     /// The frame's working set ([`Ledger`]: every texture, the cap that bounds the frame).
     ledger: Ledger,
+    /// The track matte composites made so far ([`crate::matte_track`]).
+    mattes: mattes::Made,
 }
 
 /// The walk's loop over its explicit `stack` of levels (see [`walk`]).
@@ -317,10 +316,15 @@ fn levels<'a, E>(
     draw: &mut impl FnMut(Draw<'_, '_>) -> Result<(), E>,
 ) -> Result<(), E> {
     while let Some(level) = stack.last_mut() {
+        mattes::open(level, st, draw)?;
         let layers = level.layers;
         let Some(l) = layers.get(level.next) else {
             // The level is done: a group is drawn onto its parent.
             let done = stack.pop().expect("the level just read");
+            if let Some(m) = done.matte {
+                mattes::close(m, st, draw)?;
+                continue;
+            }
             let Some(g) = done.group else {
                 break;
             };
@@ -364,6 +368,7 @@ fn levels<'a, E>(
             draw(Draw::Open)?;
         }
         let open = stack.last().is_some_and(|v| v.open);
+        let instance = stack.last().map_or(0, |v| v.instance);
         if l.kind == ItemKind::Nested {
             let at_level = At {
                 step,
@@ -372,6 +377,7 @@ fn levels<'a, E>(
                 depth: stack.len(),
                 frame,
                 out: at,
+                instance,
             };
             let entered = enter(l, at_level, plan, out, side, st);
             if let Some(next) = entered {
@@ -380,7 +386,11 @@ fn levels<'a, E>(
                     draw(Draw::Push(&opened.group))?;
                 }
                 st.nesting.nest(opened.group.frame, opened.group.size);
+                let drawn = next.drawing;
                 stack.push(next);
+                if let (true, Some(n)) = (drawn, &l.nested) {
+                    mattes::schedule(&n.mattes, stack, st);
+                }
                 // Its close comes after its children.
                 continue;
             }
@@ -393,6 +403,7 @@ fn levels<'a, E>(
                 depth: stack.len(),
                 frame,
                 out: at,
+                instance,
             };
             layer(l, at_level, st, draw)?;
             settle(l, side, st);
@@ -402,39 +413,6 @@ fn levels<'a, E>(
         }
     }
     Ok(())
-}
-
-/// Settles layer `l`'s skips (those from index `before` on; a group's children's are left as
-/// they are) once its draw outcome is known: `shown` when its step draws it. A layer not
-/// drawn for its own reason keeps exactly one skip, that reason (the first; its parts are
-/// dropped). A side of a transition of a kind this build does not draw (arch D47, #314: a
-/// pack's, until 8H) gets `LAYER_UNAVAILABLE {reason: notYet, transition, transitionKind}`,
-/// `drawn` when the side shows (the cut at the midpoint, [`crate::transition`]); a side that
-/// does not show reports no part of itself. A layer that lands nowhere has no skip.
-fn settle(l: &Layer, (shown, before): (bool, usize), st: &mut State<'_>) {
-    let tail: Vec<Skipped> = st.skips.drain(before..).collect();
-    let failed = tail.iter().any(|s| s.item == l.item && !s.drawn);
-    let pack = l
-        .transition
-        .as_ref()
-        .filter(|t| t.kind.builtin().is_none() && !never_placed(l));
-    let parts = !failed && (shown || pack.is_none());
-    let mut whole = false;
-    for s in tail {
-        let keep = s.item != l.item || if s.drawn { parts } else { !whole };
-        whole |= s.item == l.item && !s.drawn;
-        if keep {
-            st.skips.push(s);
-        }
-    }
-    let Some(t) = pack.filter(|_| !failed) else {
-        return;
-    };
-    let details = json!({ "reason": "notYet", "transition": t.id, "transitionKind": t.kind });
-    st.skips.push(Skipped {
-        drawn: shown,
-        ..skipped(l, "LAYER_UNAVAILABLE", details)
-    });
 }
 
 /// Closes the innermost level's open transition.
@@ -458,6 +436,8 @@ struct At {
     depth: usize,
     frame: Resolution,
     out: Size,
+    /// The timeline instance of its level ([`MatteKey::instance`]).
+    instance: u32,
 }
 
 impl At {
@@ -492,7 +472,8 @@ fn layer<E>(
     let onto = at.step.onto.filter(|_| at.drawing);
     let src = &mut *st.nesting.src;
     if l.kind == ItemKind::Adjustment {
-        let res = Resources::fetch(l, src);
+        let mut res = Resources::fetch(l, src);
+        mattes::fill(l, &at, &st.mattes, &mut res);
         let (adjustment, issues) = adjust::build(l, at.frame, at.out, &res);
         if let (Some(a), Some(onto)) = (&adjustment, onto) {
             // Its stage inputs (LUTs, the mask's matte) stay for the frame; its effect and
@@ -538,11 +519,12 @@ fn layer<E>(
     }
     // Before the picture, which holds the provider; none for a layer that lands nowhere (its
     // picture's issues are still reported).
-    let res = if never_placed(l) {
+    let mut res = if never_placed(l) {
         Resources::default()
     } else {
         Resources::fetch(l, src)
     };
+    mattes::fill(l, &at, &st.mattes, &mut res);
     // One picture, or a blended clip's two frames (6D Decision 26, [`blend_frames`]).
     let pair = match blend_frames::fetch(l, src) {
         Ok(pair) => pair,

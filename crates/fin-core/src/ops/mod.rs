@@ -6,7 +6,7 @@
 //! `transition.remove`, `track.add|remove|move|set|closeRange`, `timeline.add|set|remove`,
 //! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe|update|hash`,
 //! `param.set`, `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove|setSafeArea`,
-//! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove` (and the
+//! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove|add|update|move|drop` (and the
 //! `clip.*` aliases of `item.insert`, `item.trim` and `item.delete`, [`alias`]). Internal ops
 //! exist only as inverses (`item.remove`, `item.restore`, `track.restore`,
 //! `timeline.restore`, `track.openRange`, `effect.restore`, `keyframe.restore`, `caption.setWords`, and `item.trim` in `strict` mode
@@ -68,8 +68,12 @@ mod keyframe_set;
 mod marker_add;
 mod marker_remove;
 mod marker_set;
+mod mask_add;
+mod mask_drop;
+mod mask_move;
 mod mask_remove;
 mod mask_set;
+mod mask_update;
 mod param_set;
 #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
 mod skew_probe;
@@ -119,8 +123,12 @@ pub use font_unpin::FontUnpin;
 pub use keyframe_remove::KeyframeRemove;
 pub use keyframe_restore::KeyframeRestore;
 pub use keyframe_set::KeyframeSet;
+pub use mask_add::MaskAdd;
+pub use mask_drop::MaskDrop;
+pub use mask_move::MaskMove;
 pub use mask_remove::MaskRemove;
 pub use mask_set::MaskSet;
+pub use mask_update::MaskUpdate;
 pub use param_set::ParamSet;
 #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
 pub use skew_probe::SkewProbeOp;

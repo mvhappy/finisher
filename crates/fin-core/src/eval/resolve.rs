@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::eval::interp::{ValueType, interpolate};
 use crate::eval::plan::SourceRef;
 use crate::eval::plan::{EffectPlan, MaskPlan, PlanCrop, PlanTransform, PlanValue};
-use crate::model::{Effect, Item, ItemBody, Keyframe, LottieInfo, ParamValue};
+use crate::eval::plan_mask::{MaskLayerPlan, MaskSourcePlan};
+use crate::model::{Effect, Item, ItemBody, Keyframe, LottieInfo, MaskSource, ParamValue};
 use crate::params::{DefaultValue, MASK_CHOKE, ParamSpec, effect_specs};
 use crate::time::Rational;
 
@@ -129,6 +130,54 @@ impl Resolver<'_> {
             invert: self.flag("mask.invert", m.invert),
             time: matte_time(&self.item.body, self.local, source),
         })
+    }
+
+    /// The enabled entries of the mask list, in order (arch D47): `feather` at least 0,
+    /// `choke` clamped to its domain, a shape's `size` at least 0 and `radius` in 0…1 (a
+    /// bézier ease can overshoot each), a matte read at [`matte_time`].
+    pub fn masks(&self, source: Option<&SourceRef>) -> Vec<MaskLayerPlan> {
+        let item = self.item;
+        item.common
+            .masks
+            .iter()
+            .filter(|m| m.enabled)
+            .map(|m| {
+                let p = |param: &str| format!("masks.{}.{param}", m.id);
+                let source = match &m.source {
+                    MaskSource::Matte { matte } => MaskSourcePlan::Matte {
+                        matte: matte.clone(),
+                        time: matte_time(&item.body, self.local, source),
+                    },
+                    MaskSource::Shape(s) => {
+                        let size = self.vec2(&p("size"), s.size);
+                        MaskSourcePlan::Shape {
+                            shape: s.shape,
+                            center: self.vec2(&p("center"), s.center),
+                            size: [size[0].max(0.0), size[1].max(0.0)],
+                            rotation: self.number(&p("rotation"), s.rotation),
+                            radius: self.number(&p("radius"), s.radius).clamp(0.0, 1.0),
+                        }
+                    }
+                    MaskSource::Track { track, channel } => MaskSourcePlan::Track {
+                        track: track.clone(),
+                        channel: *channel,
+                    },
+                    MaskSource::Other(_) => MaskSourcePlan::Unknown {
+                        name: m.source.kind().to_string(),
+                    },
+                };
+                MaskLayerPlan {
+                    id: m.id.clone(),
+                    mode: m.mode,
+                    feather: self.number(&p("feather"), m.feather).max(0.0),
+                    choke: self
+                        .number(&p("choke"), m.choke)
+                        .clamp(-MASK_CHOKE, MASK_CHOKE),
+                    invert: m.invert,
+                    source,
+                }
+            })
+            .collect()
     }
 
     /// The enabled effects, in order, with their stored and keyframed (`effects.<fx>.<param>`)

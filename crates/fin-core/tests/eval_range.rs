@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use eval_common::*;
 use fin_core::captions::presets::preset;
 use fin_core::eval::range::{RangeRefs, references};
-use fin_core::eval::{Layer, PlanValue, UnmeasuredReason, eval_audio, eval_frame};
+use fin_core::eval::{Layer, MaskSourcePlan, PlanValue, UnmeasuredReason, eval_audio, eval_frame};
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::layout::{Measured, TextMeasurer, TextRequest};
 use fin_core::view::timeline_end;
@@ -79,7 +79,9 @@ fn media(p: &mut Project, id: &str) {
 // ---- the oracle: every frame evaluated -------------------------------------------------------
 
 /// What one evaluated frame references (`inputs::referenced_assets`' collection, plus the
-/// matte when it names an asset), its items, and its unmeasured captions.
+/// matte when it names an asset, each mask list matte, and the layers of the track mattes
+/// planned for each timeline instance, hidden tracks' too), its items, and its unmeasured
+/// captions.
 #[derive(Default)]
 struct Seen {
     assets: BTreeSet<String>,
@@ -112,6 +114,17 @@ fn seen_layer(p: &Project, l: &Layer, out: &mut Seen) {
     if let Some(m) = l.mask.as_ref().filter(|m| p.assets.contains_key(&m.matte)) {
         out.assets.insert(m.matte.clone());
     }
+    for m in &l.masks {
+        if let MaskSourcePlan::Matte { matte, .. } = &m.source {
+            out.assets.insert(matte.clone());
+        }
+    }
+    if let Some(n) = &l.nested {
+        n.mattes
+            .values()
+            .flatten()
+            .for_each(|c| seen_layer(p, c, out));
+    }
     if let Some(u) = l.caption.as_ref().and_then(|c| c.unmeasured.as_ref()) {
         let reason = format!("{:?}", u.reason);
         out.unmeasured
@@ -143,6 +156,10 @@ fn exhaustive(
         }
         let plan = eval_frame(p, timeline, t, m).unwrap();
         plan.layers.iter().for_each(|l| seen_layer(p, l, &mut out));
+        plan.mattes
+            .values()
+            .flatten()
+            .for_each(|l| seen_layer(p, l, &mut out));
     }
     for a in eval_audio(p, timeline, from, to).unwrap().items {
         out.assets.insert(a.asset.clone());
@@ -563,6 +580,68 @@ fn references_collect_mask_matte() {
     assert_eq!(ids(&refs(&p, secs(5), secs(10)).assets), ["a1"]);
 }
 
+/// `item` with its `masks` set from JSON, as a record carries them.
+fn with_masks(item: Item, masks: Value) -> Item {
+    let mut v = serde_json::to_value(&item).unwrap();
+    v["masks"] = masks;
+    serde_json::from_value(v).unwrap()
+}
+
+fn track_mask(id: &str, track: &str) -> Value {
+    serde_json::json!([{ "id": id, "source": { "kind": "track", "track": track, "channel": "alpha" } }])
+}
+
+#[test]
+fn references_include_hidden_matte_track_items() {
+    let mut p = project_with(Vec::new());
+    media(&mut p, "a4");
+    // c1 (0..2) reads muted t3, whose c3 (0..5) reads muted t4 in turn; c5 on t3 is never
+    // under a reader, and c4 on t4 only while c3 reads it.
+    let c1 = with_masks(
+        clip("c1", secs(0), secs(0), secs(2)),
+        track_mask("mk1", "t3"),
+    );
+    let c3 = with_masks(image("c3", "a2", secs(0), secs(5)), track_mask("mk2", "t4"));
+    let c5 = image("c5", "a3", secs(8), secs(2));
+    let mut t3 = track("t3", TrackKind::Video, vec![c3, c5]);
+    t3.mute = true;
+    let c4 = Item::clip("c4", "a4", secs(1), secs(0), secs(9));
+    let mut t4 = track("t4", TrackKind::Video, vec![c4]);
+    t4.mute = true;
+    let filler = clip("c6", secs(0), secs(0), secs(10));
+    p.timelines = vec![timeline(
+        "tl1",
+        vec![
+            track("t1", TrackKind::Video, vec![c1]),
+            t3,
+            t4,
+            track("t2", TrackKind::Video, vec![filler]),
+        ],
+    )];
+    let first = refs(&p, secs(0), secs(2));
+    assert_eq!(
+        ids(&first.assets),
+        ["a1", "a2", "a4"],
+        "the matte tracks' items are inputs"
+    );
+    assert_eq!(
+        item_ids(&first),
+        ["c1", "c3", "c4", "c6"].map(String::from).into()
+    );
+    // Only while c1 reads it: before c4 starts, t4 adds nothing.
+    assert_eq!(ids(&refs(&p, secs(0), secs(1)).assets), ["a1", "a2"]);
+    // Past c1 no reader: hidden tracks stay out.
+    let later = refs(&p, secs(2), secs(10));
+    assert_eq!(ids(&later.assets), ["a1"]);
+    assert_eq!(item_ids(&later), ["c6"].map(String::from).into());
+    for (from, to) in [(secs(0), secs(10)), (secs(0), secs(2)), (secs(1), secs(3))] {
+        let want = exhaustive(&p, "tl1", from, to, None);
+        let got = refs(&p, from, to);
+        assert_eq!(got.assets, want.assets, "[{from}, {to}): assets");
+        assert_eq!(item_ids(&got), want.items, "[{from}, {to}): items");
+    }
+}
+
 #[test]
 fn references_keyframed_effect_and_slot_assets() {
     // The LUT switches from `l1` to `l2` at 5 s and to `l3` at 20 s (past the item's end:
@@ -862,4 +941,206 @@ fn references_nested_visits_capped() {
     let e = references(&big, "tl1", secs(0), secs(1001), None).unwrap_err();
     assert_eq!(e.code, "NESTED_TOO_LARGE");
     assert_eq!(e.details["max"], 1_000_000);
+}
+
+// ---- the mask list's facts for an export preflight (arch D47, #314) ----------------------------
+
+fn shape_entry(id: &str) -> Value {
+    serde_json::json!({ "id": id, "source": { "kind": "shape", "shape": "rect", "center": [0.5, 0.5], "size": [1.0, 1.0] } })
+}
+
+fn track_entry(id: &str, track: &str) -> Value {
+    serde_json::json!({ "id": id, "source": { "kind": "track", "track": track, "channel": "alpha" } })
+}
+
+fn hidden(id: &str, items: Vec<Item>) -> fin_core::Track {
+    let mut t = track(id, TrackKind::Video, items);
+    t.mute = true;
+    t
+}
+
+fn read(r: &RangeRefs, item: &str, track: &str) -> Option<(String, Vec<String>)> {
+    r.mattes
+        .iter()
+        .find(|m| m.item == item && m.track == track)
+        .map(|m| (m.mask.clone(), m.items.clone()))
+}
+
+/// Each item's enabled list entries (the plan's, in order) with their matte or track; each
+/// track a folded list reads (hidden or drawn) with the items it holds over the reader's part
+/// of the range, through nested matte tracks.
+#[test]
+fn references_list_mask_entries_and_track_reads() {
+    let mut p = project_with(Vec::new());
+    let masks = serde_json::json!([
+        shape_entry("mk0"),
+        { "id": "mk1", "source": { "kind": "matte", "matte": "m1" } },
+        track_entry("mk2", "t3"),
+        { "id": "mk3", "source": { "kind": "matte", "matte": "m2" }, "enabled": false },
+        track_entry("mk4", "t2")
+    ]);
+    let c1 = with_masks(clip("c1", secs(0), secs(0), secs(2)), masks);
+    let c3 = with_masks(image("c3", "a2", secs(0), secs(5)), track_mask("mk5", "t4"));
+    let c4 = Item::clip("c4", "a1", secs(1), secs(0), secs(9));
+    let c6 = clip("c6", secs(0), secs(0), secs(10));
+    let c7 = clip("c7", secs(5), secs(0), secs(5));
+    p.timelines = vec![timeline(
+        "tl1",
+        vec![
+            track("t1", TrackKind::Video, vec![c1]),
+            hidden("t3", vec![c3]),
+            hidden("t4", vec![c4]),
+            track("t2", TrackKind::Video, vec![c6, c7]),
+        ],
+    )];
+    let r = refs(&p, secs(0), secs(10));
+    let c1 = r.items.iter().find(|i| i.item == "c1").unwrap();
+    assert_eq!(
+        serde_json::to_value(&c1.masks).unwrap(),
+        serde_json::json!([
+            { "mask": "mk0" },
+            { "mask": "mk1", "matte": "m1" },
+            { "mask": "mk2", "track": "t3" },
+            { "mask": "mk4", "track": "t2" }
+        ])
+    );
+    assert_eq!(
+        read(&r, "c1", "t3"),
+        Some(("mk2".into(), vec!["c3".into()]))
+    );
+    assert_eq!(
+        read(&r, "c3", "t4"),
+        Some(("mk5".into(), vec!["c4".into()]))
+    );
+    // A drawn track read: only its items under the reader (c7 starts after c1 ends).
+    assert_eq!(
+        read(&r, "c1", "t2"),
+        Some(("mk4".into(), vec!["c6".into()]))
+    );
+    assert_eq!(r.composites, 3);
+    // Before c4 starts, t4 holds nothing under c3.
+    let early = refs(&p, secs(0), secs(1));
+    assert_eq!(read(&early, "c3", "t4"), Some(("mk5".into(), vec![])));
+    // Past c1 nothing is read.
+    let later = refs(&p, secs(2), secs(10));
+    assert!(
+        later.mattes.is_empty() && later.composites == 0,
+        "{later:?}"
+    );
+    // A range without masks keeps its bytes.
+    let bare = serde_json::to_value(refs(
+        &project_with(vec![timeline(
+            "tl1",
+            vec![track(
+                "t1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(2))],
+            )],
+        )]),
+        secs(0),
+        secs(2),
+    ))
+    .unwrap();
+    assert!(
+        bare.get("mattes").is_none() && bare.get("composites").is_none(),
+        "{bare}"
+    );
+    assert!(bare["items"][0].get("masks").is_none(), "{bare}");
+}
+
+/// The most composites any instant of the range makes, as the compositor counts a frame's:
+/// one a track an instance reads (two readers share it, a nested instance has its own), the
+/// tracks a matte track's layers read too, none for a list past 16 entries.
+#[test]
+fn references_count_the_peak_composites() {
+    let mut p = project_with(Vec::new());
+    // r1..r3 read t3, t4, t5 over 0..4; r4 reads t3 too (shared) over 2..6; r5 reads t6 over
+    // 5..8, after r1..r3 end.
+    let reader = |id: &str, track: &str, start: i64, d: i64| {
+        with_masks(
+            clip(id, secs(start), secs(0), secs(d)),
+            track_mask(&format!("{id}m"), track),
+        )
+    };
+    let mattes: Vec<_> = ["t3", "t4", "t5", "t6"]
+        .into_iter()
+        .map(|t| hidden(t, vec![clip(&format!("{t}c"), secs(0), secs(0), secs(10))]))
+        .collect();
+    let mut tracks = vec![
+        track(
+            "v1",
+            TrackKind::Video,
+            vec![reader("r1", "t3", 0, 4), reader("r5", "t6", 5, 3)],
+        ),
+        track("v2", TrackKind::Video, vec![reader("r2", "t4", 0, 4)]),
+        track("v3", TrackKind::Video, vec![reader("r3", "t5", 0, 4)]),
+        track("v4", TrackKind::Video, vec![reader("r4", "t3", 2, 4)]),
+    ];
+    tracks.extend(mattes);
+    p.timelines = vec![timeline("tl1", tracks)];
+    assert_eq!(refs(&p, secs(0), secs(10)).composites, 3);
+    assert_eq!(
+        refs(&p, secs(4), secs(10)).composites,
+        2,
+        "r4 and r5 meet over 5..6"
+    );
+    // t3's layer reads t7: one more wherever t3 is made.
+    let t7 = hidden("t7", vec![clip("t7c", secs(0), secs(0), secs(10))]);
+    let tl = &mut p.timelines[0];
+    let t3 = tl.tracks.iter_mut().find(|t| t.id == "t3").unwrap();
+    t3.items[0] = with_masks(t3.items[0].clone(), track_mask("t3m", "t7"));
+    tl.tracks.push(t7);
+    assert_eq!(refs(&p, secs(0), secs(10)).composites, 4);
+    // A list past 16 entries is not folded: its tracks make no composite and are not read.
+    let mut over: Vec<Value> = (0..16).map(|i| shape_entry(&format!("s{i}"))).collect();
+    over.push(track_entry("big", "t5"));
+    let tl = &mut p.timelines[0];
+    let v3 = tl.tracks.iter_mut().find(|t| t.id == "v3").unwrap();
+    v3.items[0] = with_masks(clip("r3", secs(0), secs(0), secs(4)), Value::Array(over));
+    let r = refs(&p, secs(0), secs(10));
+    assert_eq!(r.composites, 3);
+    assert!(read(&r, "r3", "t5").is_none(), "{:?}", r.mattes);
+    assert_eq!(
+        r.items.iter().find(|i| i.item == "r3").unwrap().masks.len(),
+        17
+    );
+}
+
+/// A nested timeline is an instance of its own: its reads of a track id the outer timeline
+/// also reads are separate composites, at the nested item's place in the outer time.
+#[test]
+fn references_count_a_nested_instances_composites() {
+    let mut p = project_with(Vec::new());
+    let reads = |id: &str, start: i64| {
+        with_masks(
+            clip(id, secs(start), secs(0), secs(2)),
+            track_mask(&format!("{id}m"), "t3"),
+        )
+    };
+    let matte = || hidden("t3", vec![clip("t3c", secs(0), secs(0), secs(20))]);
+    // Inside n1 the reader sits at 10..12 of tl2; n1 starts at 0 with sourceIn 10, so at 0..2.
+    let inner = timeline(
+        "tl2",
+        vec![
+            track("w1", TrackKind::Video, vec![reads("in1", 10)]),
+            matte(),
+        ],
+    );
+    let outer = timeline(
+        "tl1",
+        vec![
+            track("v1", TrackKind::Video, vec![reads("out1", 1)]),
+            track(
+                "v2",
+                TrackKind::Video,
+                vec![nested("n1", "tl2", secs(0), secs(10), secs(5))],
+            ),
+            matte(),
+        ],
+    );
+    p.timelines = vec![outer, inner];
+    assert_eq!(refs(&p, secs(0), secs(5)).composites, 2);
+    // Moved past the outer reader, they never meet.
+    p.timelines[0].tracks[1].items[0] = nested("n1", "tl2", secs(3), secs(10), secs(2));
+    assert_eq!(refs(&p, secs(0), secs(5)).composites, 1);
 }

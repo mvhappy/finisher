@@ -20,7 +20,7 @@ use std::sync::Arc;
 use fin_compositor::{
     FramePair, LayerIssue, Lut3d, MattePicture, Picture, PictureProvider, SourceProvider,
 };
-use fin_core::eval::{ItemKind, Layer, MaskPlan};
+use fin_core::eval::{ItemKind, Layer, MaskLayerPlan, MaskPlan, MaskSourcePlan};
 use fin_core::model::Resolution;
 use fin_core::{AssetKind, CoreError, Project};
 use fin_media::Size;
@@ -211,6 +211,21 @@ impl PictureProvider for Pictures<'_> {
     fn matte(&mut self, l: &Layer, mask: &MaskPlan) -> Result<Arc<MattePicture>, LayerIssue> {
         let ctx = ctx!(self);
         mattes::matte(&mut self.states.mattes, &ctx, &mut self.sources, l, mask)
+    }
+
+    /// A mask list entry's matte (arch D47): read as the legacy mask's, its issues naming the
+    /// entry.
+    fn mask_matte(
+        &mut self,
+        l: &Layer,
+        entry: &MaskLayerPlan,
+    ) -> Result<Arc<MattePicture>, LayerIssue> {
+        let MaskSourcePlan::Matte { matte, time } = &entry.source else {
+            return Err(not_yet());
+        };
+        let ctx = ctx!(self);
+        let state = &mut self.states.mattes;
+        mattes::entry_matte(state, &ctx, &mut self.sources, l, &entry.id, matte, *time)
     }
 
     fn lut(&mut self, asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {

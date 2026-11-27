@@ -12,9 +12,10 @@ pub use fin_core::{
     Common, Crop, Curve, DEFAULT_RESOLUTION, DEFAULT_TIMELINE_NAME, DisplaySize, Effect, Fit,
     FontFace, FontFile, FontFormat, FontPin, FontSource, Fonts, FrameBlend, ImageInfo, Interp,
     Item, ItemBody, Keyframe, KindName, LottieInfo, LutInfo, MAX_IMAGE_DIMENSION, Marker, Mask,
-    ParamValue, Project, Resolution, Rotation, SCHEMA_VERSION, SafeArea, SlotSpec, Stroke,
-    Timeline, Track, TrackKind, Transform, Transition, TransitionKind, TransitionKindName,
-    VideoInfo, Word, new_project,
+    MaskEntry, MaskMode, MaskSource, MaskSpec, MatteChannel, ParamValue, Project, Resolution,
+    Rotation, SCHEMA_VERSION, SafeArea, ShapeKind, ShapeMask, SlotSpec, Stroke, Timeline, Track,
+    TrackKind, Transform, Transition, TransitionKind, TransitionKindName, VideoInfo, Word,
+    new_project,
 };
 // The ops a plugin proposes, with their payload and mode types.
 pub use fin_core::{
@@ -23,10 +24,10 @@ pub use fin_core::{
     EffectMove, EffectRemove, EffectRestore, FontPinOp, FontRepin, FontUnpin, InsertMode,
     ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove, ItemRestore, ItemSlide, ItemSlip,
     ItemSplit, ItemTrim, ItemUnlink, KeyframeRemove, KeyframeRestore, KeyframeSet, MarkerAdd,
-    MarkerRemove, MarkerSet, MaskRemove, MaskSet, Op, ParamSet, SlideSides, StyleAdd, StyleRemove,
-    StyleSet, StyleSetSafeArea, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet,
-    TrackAdd, TrackCloseRange, TrackMove, TrackOpenRange, TrackRemove, TrackRestore, TrackSet,
-    TransitionRemove, TransitionSet, TrimMode,
+    MarkerRemove, MarkerSet, MaskAdd, MaskDrop, MaskMove, MaskRemove, MaskSet, MaskUpdate, Op,
+    ParamSet, SlideSides, StyleAdd, StyleRemove, StyleSet, StyleSetSafeArea, TimelineAdd,
+    TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackCloseRange, TrackMove,
+    TrackOpenRange, TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet, TrimMode,
 };
 // A caption style's text (`CaptionStyle.text`).
 pub use fin_core::layout::{Align, TextStyle};

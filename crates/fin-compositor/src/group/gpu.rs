@@ -44,6 +44,26 @@ impl Compositor {
         Ok(())
     }
 
+    /// Closes the current track matte composite (arch D47, opened as a group of the current
+    /// size, [`Group::matte`]): the parent is current again and the composite's current target
+    /// is kept for the frame under `key`, its other one back to the pool.
+    pub(crate) fn matte_close(&mut self, f: &mut Frame<'_>, key: &crate::MatteKey) {
+        let Some(p) = f.parents.pop() else {
+            debug_assert!(false, "a composite closes after it opens");
+            return;
+        };
+        let acc = std::mem::replace(&mut f.acc, p.acc);
+        let cur = std::mem::replace(&mut f.cur, p.cur);
+        f.upper = p.upper;
+        f.acc_key = p.acc_key;
+        f.resolution = p.resolution;
+        f.out = p.out;
+        let [a, b] = acc;
+        let (kept, spare) = if cur == 0 { (a, b) } else { (b, a) };
+        self.pool.release(&spare);
+        f.mattes.push((key.clone(), kept));
+    }
+
     /// Closes the current group: the parent is current again and the group is drawn as layer
     /// `l` with `chain` onto the accumulations `onto` names (`None`: not drawn, its draw
     /// refused); its pair goes back to the pool.
