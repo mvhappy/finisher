@@ -5,19 +5,20 @@ Typed, closed `details` for the `server`, `auth`, `devices`, `library` and `revi
 (plan `docs/superpowers/plans/2026-11-23-arch-errors.md`, Tasks 4a–4e).
 
 ## Status
-- 104 of 136 typed; 32 Open with reasons beside their rows; plan line 4e written.
-- Strict runs not done: host overloaded; lane rule is one cargo job at a time (vitest's
-  global setup builds fin-node `build:test`, so it counts).
+- 105 of 136 typed; 31 Open with reasons beside their rows; plan line 4e written.
+- Ready for the coordinator's merge into integration (expect conflicts in untyped.txt,
+  DETAIL_KEYS and the generated contracts: `pnpm regen --merge`).
 
 ## Next step
-- When `uptime` load < 16 and no other lane cargo runs: `CARGO_BUILD_JOBS=4`, then
-  `FIN_STRICT_ERRORS=1` vitest batches of 6 (one at a time) over the group's server tests,
-  `FIN_STRICT_ERRORS=1 FIN_REQUIRE_SERVER=1 cargo test -p fin --test <cli tests>`.
-- Clippy on fin-errors and fin-core; `pnpm regen` no-diff; `check-generated-types`.
+- Coordinator: merge, regen, rerun strict on the merged tree.
 
 ## Blockers / questions
-- None (waiting on the host).
+- Two non-strict failures outside this diff, not checked on base: `plugins-rights.test.ts`
+  (agent `media.pcm` granted → PLUGIN_PERMISSION_DENIED), `console-plugin.test.ts` (search
+  `incompatible` for `call:media.pcm`).
 
 ## Last verification
-- `cargo test -p fin-errors`, fin-core `--test events`, fin `--test catalogue_details`
-  (skip server), `pnpm -r typecheck`, check-{file-size,commit-messages,error-ledger,rust-fmt}: green.
+- Whole `fin` crate strict (`FIN_STRICT_ERRORS=1 FIN_REQUIRE_SERVER=1`): green after fixes.
+- finisherd strict, 178 files in 31 batches: no refusals outside strict-errors.test.ts's own.
+- fin-errors, fin-core events, catalogue_details, clippy (fin-errors, fin-core, fin), typecheck,
+  regen no diff, check-{generated-types,file-size,commit-messages,error-ledger,rust-fmt}.
