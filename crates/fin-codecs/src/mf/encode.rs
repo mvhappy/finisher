@@ -346,7 +346,7 @@ impl MfEncoder {
                 "backend": name, "reason": "property", "property": r.property, "hresult": r.hr,
             }))
         })?;
-        let out = output_type(mf, cfg, limits.map(|l| l.level), kind != Kind::Dx12)
+        let out = output_type(mf, cfg, limits.map(|l| l.level))
             .map_err(|hr| failed(name, "type", Some(hr)))?;
         mft.set_output(&out)
             .map_err(|hr| failed(name, "outputType", Some(hr)))?;

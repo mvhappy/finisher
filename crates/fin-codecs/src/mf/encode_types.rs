@@ -20,15 +20,11 @@ use crate::config::EncoderConfig;
 use crate::frame::RawFrame;
 
 /// The output type: H.264 of `cfg`'s size, rate, bitrate, profile and colour, at `level`
-/// (`level_idc`) when given (an export's), else the MFT's own. `colour: false` leaves the colour
-/// attributes out: Microsoft's AVC DX12 encoder writes them into the stream's SPS but not into
-/// the sequence header it gives before the first frame (measured), so the record would not be
-/// the stream's; its colour is the container's (`colr`) alone.
+/// (`level_idc`) when given (an export's), else the MFT's own.
 pub(super) fn output_type(
     mf: &Mfplat,
     cfg: &EncoderConfig,
     level: Option<u8>,
-    colour: bool,
 ) -> Result<MediaType, Hr> {
     let t = MediaType::new(mf)?;
     t.set_guid(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
@@ -45,9 +41,6 @@ pub(super) fn output_type(
     t.set_u32(&MF_MT_MPEG2_PROFILE, profile)?;
     if let Some(l) = level {
         t.set_u32(&MF_MT_MPEG2_LEVEL, u32::from(l))?;
-    }
-    if !colour {
-        return Ok(t);
     }
     let c = cfg.colour;
     let primaries = match c.primaries {
