@@ -23,14 +23,16 @@
 //!   frame (0 outside its box), choked, feathered and inverted as a layer's is
 //!   ([`crate::stages::matte`], in the target's pixels with lengths × `out / timeline`), and
 //!   multiplies `w` per pixel: `below + w·m·(adjusted − below)`. A matte the provider cannot
-//!   give leaves the layer unmasked, reported on the drawn layer (`MATTE_MISSING`).
+//!   give leaves the layer unmasked, reported on the drawn layer (`MATTE_MISSING`). A mask
+//!   list (arch D47) weights it by its fold instead ([`mask_combine`]), in frame space: a
+//!   shape's box is the frame, a track matte's composite is read at the pixel itself.
 
 use fin_core::Resolution;
 use fin_core::eval::Layer;
 use fin_media::{Rotation, Size};
 
 use crate::accum::mix_encoded;
-use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext, matte};
+use crate::stages::{ChainIssue, Part, Resources, StageChain, StageContext, mask_combine, matte};
 
 #[cfg(not(target_os = "wasi"))]
 pub(crate) mod gpu;
@@ -65,6 +67,7 @@ pub fn context(frame: Resolution, target: Size) -> StageContext {
         input_level: 0,
         rotation: Rotation::R0,
         part: None,
+        frame: None,
     }
 }
 
@@ -91,18 +94,25 @@ pub fn build(
     res: &Resources,
 ) -> (Option<Adjustment>, Vec<ChainIssue>) {
     let (chain, mut issues) = StageChain::effects(l, context(frame, target), res);
-    let mask = l.mask.as_ref().and_then(|m| {
-        matte::frame_weight(m, frame, target, res)
-            .map_err(|issue| {
-                issues.push(ChainIssue {
-                    part: Part::Mask {
-                        matte: m.matte.clone(),
-                    },
-                    issue,
-                });
-            })
-            .ok()
-    });
+    let list = mask_combine::list(l, &mut issues);
+    let folded = list.map(|list| mask_combine::frame_weight(l, list, frame, target, res));
+    let mask = if let Some((m, more)) = folded {
+        issues.extend(more);
+        m
+    } else {
+        l.mask.as_ref().and_then(|m| {
+            matte::frame_weight(m, frame, target, res)
+                .map_err(|issue| {
+                    issues.push(ChainIssue {
+                        part: Part::Mask {
+                            matte: m.matte.clone(),
+                        },
+                        issue,
+                    });
+                })
+                .ok()
+        })
+    };
     let weight = weight(l);
     let changes = chain.stages.iter().any(|s| !s.passes.is_empty());
     let adjustment = (changes && weight > 0.0).then_some(Adjustment {

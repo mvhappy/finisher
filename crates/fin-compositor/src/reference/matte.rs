@@ -34,7 +34,7 @@ fn luma(m: &MattePicture, limited: bool, x: i64, y: i64) -> f32 {
 }
 
 /// `a + (b − a)·t` along x, then y, of the four texels `get` gives at `q`'s floor and after.
-fn bilinear(qx: f32, qy: f32, get: impl Fn(i64, i64) -> f32) -> f32 {
+pub(super) fn bilinear(qx: f32, qy: f32, get: impl Fn(i64, i64) -> f32) -> f32 {
     let (x0, y0) = (qx.floor(), qy.floor());
     let (tx, ty) = (qx - x0, qy - y0);
     let (i, j) = (x0 as i64, y0 as i64);
@@ -108,6 +108,34 @@ fn choke(step: &Pass<'_>, horizontal: bool) -> Image {
     }
 }
 
+/// The value of single-value picture `alpha` a pass writing `w × h` texels reads at texel
+/// `(x, y)` (as `matte.wgsl`'s `alpha_at` and `mask.wgsl`'s `coverage_at`): a part's domain
+/// (`((p + ½) + before)·(1 / 2^k) − ½`), bilinear at the texel centre below the input's size
+/// (`(p + ½)·size_m / size − ½`), or its own texel; reads clamped to its edge.
+pub(super) fn read_at(
+    alpha: &Image,
+    sampled: bool,
+    domain: Option<([f32; 2], [f32; 2])>,
+    (x, y): (usize, usize),
+    (w, h): (usize, usize),
+) -> f32 {
+    let (aw, ah) = (alpha.width as i64, alpha.height as i64);
+    let get = |i: i64, j: i64| alpha.px[(j.clamp(0, ah - 1) * aw + i.clamp(0, aw - 1)) as usize][0];
+    if let Some(([bx, by], [sx, sy])) = domain {
+        let qx = ((x as f32 + 0.5) + bx) * sx - 0.5;
+        let qy = ((y as f32 + 0.5) + by) * sy - 0.5;
+        bilinear(qx, qy, get)
+    } else if sampled {
+        let (fw, fh) = (w as f32, h as f32);
+        let (faw, fah) = (alpha.width as f32, alpha.height as f32);
+        let qx = (x as f32 + 0.5) * faw / fw - 0.5;
+        let qy = (y as f32 + 0.5) * fah / fh - 0.5;
+        bilinear(qx, qy, get)
+    } else {
+        alpha.px[y * w + x][0]
+    }
+}
+
 fn apply(step: &Pass<'_>) -> Image {
     let Some(Bound::Picture(alpha)) = step.inputs.first() else {
         unreachable!("the apply pass reads the alpha picture");
@@ -115,26 +143,10 @@ fn apply(step: &Pass<'_>) -> Image {
     let p = apply_params(&step.pass.uniforms);
     let src = step.src;
     let (w, h) = (src.width, src.height);
-    let (aw, ah) = (alpha.width as i64, alpha.height as i64);
-    let get = |i: i64, j: i64| alpha.px[(j.clamp(0, ah - 1) * aw + i.clamp(0, aw - 1)) as usize][0];
-    let (fw, fh) = (w as f32, h as f32);
-    let (faw, fah) = (alpha.width as f32, alpha.height as f32);
     let mut px = Vec::with_capacity(w * h);
     for y in 0..h {
         for x in 0..w {
-            let a = if let Some(([bx, by], [sx, sy])) = p.domain {
-                // As `matte.wgsl`: `((p + ½) + before)·(1 / 2^k) − ½`, in that order.
-                let qx = ((x as f32 + 0.5) + bx) * sx - 0.5;
-                let qy = ((y as f32 + 0.5) + by) * sy - 0.5;
-                bilinear(qx, qy, get)
-            } else if p.sampled {
-                // As `matte.wgsl`: `(p + ½)·size_m / size − ½`, in that order.
-                let qx = (x as f32 + 0.5) * faw / fw - 0.5;
-                let qy = (y as f32 + 0.5) * fah / fh - 0.5;
-                bilinear(qx, qy, get)
-            } else {
-                alpha.px[y * w + x][0]
-            };
+            let a = read_at(alpha, p.sampled, p.domain, (x, y), (w, h));
             let mut m = a.clamp(0.0, 1.0);
             if p.invert {
                 m = 1.0 - m;

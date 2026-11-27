@@ -2043,7 +2043,7 @@
     },
     "ExportSkipRow": {
       "additionalProperties": false,
-      "description": "One row of a refusal's `items`: a render frame's refusing skip (`{item, kind, code,\ndetails}`, `details` the skip's own, any code's, so any JSON) or a preflight layer verdict\n(`{code, item?, asset?}` with the verdict's details flattened: `reason`, `kind`, and a\ntransition's `transition` and `transitionKind`).",
+      "description": "One row of a refusal's `items`: a render frame's refusing skip (`{item, kind, code,\ndetails}`, `details` the skip's own, any code's, so any JSON) or a preflight layer verdict\n(`{code, item?, asset?}` with the verdict's details flattened: `reason`, `kind`, a\ntransition's `transition` and `transitionKind`, and a matte track's layer reported on its\nreader, arch D47: the reader's `mask`, the `track`, the `source` layer and `via`).",
       "properties": {
         "asset": {
           "type": [
@@ -2067,7 +2067,25 @@
             "null"
           ]
         },
+        "mask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
           "type": [
             "string",
             "null"
@@ -2082,6 +2100,15 @@
         "transitionKind": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "via": {
+          "items": {
+            "$ref": "#/$defs/MatteVia"
+          },
+          "type": [
+            "array",
             "null"
           ]
         }
@@ -3587,7 +3614,7 @@
     },
     "LayerUnavailable": {
       "additionalProperties": false,
-      "description": "`LAYER_UNAVAILABLE`: a layer this build cannot draw. The preflight lists its verdicts as\n`items` only. A skip names its `reason`: `notYet` (a pack transition's `transition` and\n`transitionKind`), `noSource`, `svgUnchecked` (`asset`, `why`, `retryable`, the font\n`families`, a refused face's `cause` code and `causeReason`); the preview's\n`rasterWorkerCrashed` names the `layer`, its `cause` and `detail`. A render frame's refusal\nadds `at`, `frame`, `items`.",
+      "description": "`LAYER_UNAVAILABLE`: a layer this build cannot draw. The preflight lists its verdicts as\n`items` only. A skip names its `reason`: `notYet` (a pack transition's `transition` and\n`transitionKind`), `noSource`, `svgUnchecked` (`asset`, `why`, `retryable`, the font\n`families`, a refused face's `cause` code and `causeReason`); the preview's\n`rasterWorkerCrashed` names the `layer`, its `cause` and `detail`. A matte track's layer\nreported on the layer it masks (arch D47) names that layer's `mask`, the `track`, the\n`source` layer (`sourceDrawn`, a mask of its own as `sourceMask`) and, through nested\ntracks, `via`. A render frame's refusal adds `at`, `frame`, `items`.",
       "properties": {
         "asset": {
           "type": [
@@ -3672,6 +3699,12 @@
             "null"
           ]
         },
+        "mask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "picked": {
           "anyOf": [
             {
@@ -3703,6 +3736,30 @@
             "null"
           ]
         },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceDrawn": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sourceMask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "transition": {
           "type": [
             "string",
@@ -3712,6 +3769,15 @@
         "transitionKind": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "via": {
+          "items": {
+            "$ref": "#/$defs/MatteVia"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
@@ -4021,6 +4087,25 @@
       "additionalProperties": false,
       "description": "`MASK_CYCLE` (arch D47, #314): on the graph after an op, the tracks of items with track masks\nand the tracks those masks read close a loop (`mask.add`, `mask.update`, `item.move`,\n`item.restore`, `track.restore`, `timeline.restore`). Nothing changed: drop one of the masks.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code\ncounts as one a job can end with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "opIndex": {
           "description": "The op of the transaction that closed the loop (every op error carries it).",
           "format": "uint64",
@@ -4052,9 +4137,28 @@
       "additionalProperties": false,
       "description": "`MASK_SOURCE_IN_USE` (arch D47, #314): `track.remove` of a track another track's item reads\nas a matte; the first such mask is named. Drop it (`fin mask drop`) first.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "item": {
           "description": "The item holding the mask.",
           "type": "string"
+        },
+        "job": {
+          "description": "A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code\ncounts as one a job can end with.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "mask": {
           "description": "The mask list entry (`mk<n>`).",
@@ -4083,7 +4187,7 @@
     },
     "MatteMissing": {
       "additionalProperties": false,
-      "description": "`MATTE_MISSING` (6D Decision 2): the `matte` of `item`'s mask (which the compositor names\nagain as `mask`) gives no frame, `reason`: `notAMatte`, `missing`, `noVideo`, `open` (the\nreader's refusal: its code as `open`, its details, any code's, as `openDetails`), `decode`\n(the decoder's code and `message`) or `format` (a decoded pixel `format` without luma). A\nlook draws the layer unmasked; an export's render fails (`at`, `frame`, `items`).",
+      "description": "`MATTE_MISSING` (6D Decision 2): the `matte` of `item`'s mask (which the compositor names\nagain as `mask`) gives no frame, `reason`: `notAMatte`, `missing`, `noVideo`, `open` (the\nreader's refusal: its code as `open`, its details, any code's, as `openDetails`), `decode`\n(the decoder's code and `message`) or `format` (a decoded pixel `format` without luma). A\nlook draws the layer unmasked; an export's render fails (`at`, `frame`, `items`). The\npreflight names a list entry's matte the project lacks (`notAMatte`) or cannot read\n(`missing`). A matte track's layer reported on the layer it masks (arch D47) adds that\nlayer's `mask`'s `track`, the `source` layer (`sourceDrawn`, its own entry as `sourceMask`)\nand `via` (the compositor's note, `source/mattes.rs`).",
       "properties": {
         "asset": {
           "type": [
@@ -4195,6 +4299,39 @@
             "null"
           ]
         },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceDrawn": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sourceMask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "items": {
+            "$ref": "#/$defs/MatteVia"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "warnings": {
           "items": {
             "$ref": "#/$defs/ReportError"
@@ -4239,6 +4376,29 @@
         }
       },
       "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "MatteVia": {
+      "additionalProperties": false,
+      "description": "A link of a nested track matte's issue (arch D47, the compositor's `source/mattes.rs`\n`note`, outermost first): the `track` read, the `source` layer on it whose own mask (`mask`;\nnull when the link had none) read the next track.",
+      "properties": {
+        "mask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
         "source"
       ],
       "type": "object"
@@ -4676,7 +4836,7 @@
     },
     "MediaLimit": {
       "additionalProperties": false,
-      "description": "`MEDIA_LIMIT` (spec §17): past one of Finisher's limits, named by `limit` (`fin-container`'s\n`maxSamples` and the others, with `value` and `max`; `imagePixels`, `svgBytes`, `lottieBytes`,\n`captionRaster`, `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,\n`memory` …), with that limit's own numbers (a caption raster's are fractions). A probe under\nthe in-process sample limit is marked for a worker probe (`inProcessLimit`, the file's\n`fingerprint` and `size`); a worker probe or export check that ran out of memory names its\n`job` and that end's code as `cause`; the table-memory preflight the bytes `needed` and\n`allowed`. Relayed as the module docs say (a compositor skip of a quad names its `quad`).",
+      "description": "`MEDIA_LIMIT` (spec §17): past one of Finisher's limits, named by `limit` (`fin-container`'s\n`maxSamples` and the others, with `value` and `max`; `imagePixels`, `svgBytes`, `lottieBytes`,\n`captionRaster`, `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,\n`memory` …), with that limit's own numbers (a caption raster's are fractions). A probe under\nthe in-process sample limit is marked for a worker probe (`inProcessLimit`, the file's\n`fingerprint` and `size`); a worker probe or export check that ran out of memory names its\n`job` and that end's code as `cause`; the table-memory preflight the bytes `needed` and\n`allowed`. Relayed as the module docs say (a compositor skip of a quad names its `quad`).\nThe mask list's (arch D47): `masks` (a layer's list past 16 entries, its `count`) and\n`matteTracks` (a frame past 4 track matte composites; the preflight's peak `count`), the\npreflight's grouped as a layer verdict (the first's `item`, every entry as `items`, the\nreport as an export's first refusal); a matte track's layer reported on the layer it masks\nnames that layer's `mask`, the `track`, the `source` layer and `via`.",
       "properties": {
         "allowed": {
           "format": "double",
@@ -4772,9 +4932,15 @@
             "null"
           ]
         },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "items": {
           "items": {
-            "$ref": "#/$defs/SkipOfFrame"
+            "$ref": "#/$defs/ExportSkipRow"
           },
           "type": [
             "array",
@@ -4789,6 +4955,21 @@
         },
         "limit": {
           "type": "string"
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "mask": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "max": {
           "format": "double",
@@ -4840,6 +5021,16 @@
             "null"
           ]
         },
+        "picked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportTemplatePick"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "quad": {
           "format": "uint64",
           "minimum": 0,
@@ -4854,11 +5045,38 @@
             "null"
           ]
         },
+        "refusals": {
+          "items": {
+            "$ref": "#/$defs/ReportError"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "size": {
           "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceDrawn": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sourceMask": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -4868,10 +5086,34 @@
             "null"
           ]
         },
+        "track": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "value": {
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "via": {
+          "items": {
+            "$ref": "#/$defs/MatteVia"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/ReportError"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },

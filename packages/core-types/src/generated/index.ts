@@ -13044,10 +13044,19 @@ export interface RangeRefs {
    */
   assets: string[];
   /**
+   * The most track matte composites one instant of the range makes; omitted when 0.
+   */
+  composites?: number;
+  /**
    * The sha256s of the faces the range's caption blocks are measured and drawn with.
    */
   fonts: string[];
   items: RangeItem[];
+  /**
+   * Each track a folded mask list reads, with the items it holds under the reader (arch
+   * D47); omitted when empty.
+   */
+  mattes?: RangeMatte[];
   /**
    * The transitions of a kind this build does not draw or mix (a pack's, arch D47, until
    * 8H) whose window meets the range on a drawn or a sounding track, through nested
@@ -13070,6 +13079,35 @@ export interface RangeItem {
   assets: string[];
   item: string;
   kind: ItemKind;
+  /**
+   * Its enabled mask list entries, in order (arch D47); omitted when none.
+   */
+  masks?: RangeMask[];
+}
+/**
+ * One enabled entry of an item's mask list: its id, and the `matte` asset or the `track` it
+ * reads (neither for a shape, or a kind this build does not know).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeMask".
+ */
+export interface RangeMask {
+  mask: string;
+  matte?: string;
+  track?: string;
+}
+/**
+ * A track a folded mask list reads: the reading `item`, its entry (`mask`), the `track`, and
+ * the items that track holds over the reader's part of the range, once each, in the order met.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeMatte".
+ */
+export interface RangeMatte {
+  item: string;
+  items: string[];
+  mask: string;
+  track: string;
 }
 /**
  * A transition in the range that this build does not draw: its id, kind and cut.

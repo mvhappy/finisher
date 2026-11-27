@@ -547,10 +547,12 @@ fn masks_plan_runs_a_strided_choke() {
         input_level: 0,
         rotation: fin_media::Rotation::R0,
         part: None,
+        frame: None,
     };
     let res = Resources {
         luts: BTreeMap::new(),
         matte: Some(Ok(std::sync::Arc::new(common::chains::test_matte()))),
+        ..Resources::default()
     };
     let (chain, _) = StageChain::build(l, context, &res);
     let chokes: Vec<(f32, f32)> = chain.stages[0]
@@ -594,6 +596,7 @@ fn a_part_matte_domain_is_charged_at_its_size() {
         input_level: 0,
         rotation: fin_media::Rotation::R0,
         part: Some(part_in_display(part, frame)),
+        frame: None,
     };
     let res = Resources {
         luts: BTreeMap::new(),
@@ -602,6 +605,7 @@ fn a_part_matte_domain_is_charged_at_its_size() {
             luma: vec![255; 200 * 100],
             range: fin_media::Range::Full,
         }))),
+        ..Resources::default()
     };
     let (chain, left) = StageChain::build(&l, context, &res);
     assert!(left.is_empty(), "{left:?}");

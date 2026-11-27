@@ -18,6 +18,7 @@ mod interp;
 mod plan;
 mod plan_mask;
 pub mod range;
+mod range_mattes;
 mod resolve;
 mod segments;
 mod source;

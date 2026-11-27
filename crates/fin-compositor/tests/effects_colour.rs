@@ -96,6 +96,7 @@ fn stage_of(fx: &EffectPlan) -> StageChain {
         input_level: 0,
         rotation: fin_media::Rotation::R0,
         part: None,
+        frame: None,
     };
     let (chain, issues) = StageChain::build(&l, context, &Resources::default());
     assert!(issues.is_empty(), "{issues:?}");
