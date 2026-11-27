@@ -8,12 +8,14 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TemplateChecked } from "@finisher/core-types";
+import { probe, stagedBlake3 } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { CallCtx } from "../src/jobs/kinds.ts";
 import { writeLookTemplateChecks } from "../src/media/template-check.ts";
 import { makeLookTemplateJobs, TEMPLATE_SIZE_CALL, templateSizeOnCall, templateSizeWaitMs } from "../src/media/template-size-wait.ts";
 import { writeBoundManifest } from "./support/bound-manifest.ts";
+import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
 
 let work: string;
 beforeAll(() => {
@@ -168,6 +170,36 @@ describe("the media family's media.templateSizeCheck call", () => {
     }
     await expect(run(call, ctxOf(jobDir), ask({}), "media.other")).rejects.toMatchObject({ code: "INVALID_REQUEST" });
     await expect(run(call, ctxOf(jobDir, "media.render"), ask({}))).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  });
+
+  test("an export's question is checked directly from the listed original (6E Task 19), never through the looks' queue", async () => {
+    const file = join(work, "export-title.lottie");
+    writeDotLottie(file, lottieTemplate("export-title"));
+    const fp = (JSON.parse(await probe(file)) as { fingerprint: string }).fingerprint;
+    const blake3 = await stagedBlake3(file);
+    const jobDir = join(mkdtempSync(join(work, "jobs-")), "j1");
+    mkdirSync(join(jobDir, "in"), { recursive: true });
+    const st = lstatSync(file);
+    writeBoundManifest(join(jobDir, "in"), { assets: [{ asset: "g1", kind: "lottieTemplate", fingerprint: fp, original: { path: file, size: st.size, mtimeNs: String(BigInt(Math.trunc(st.mtimeMs)) * 1_000_000n) } }] });
+    const jobs = makeLookTemplateJobs();
+    const state: { pass: TemplateChecked; sized: unknown[]; ensured: unknown[] } = { pass: { fingerprint: fp, blake3 }, sized: [], ensured: [] };
+    const checks = {
+      passing: async (f: string) => (f === fp ? state.pass : undefined),
+      ensure: async (...a: unknown[]) => void state.ensured.push(a),
+      stagePath: () => join(work, `stage-${state.sized.length}.lottie`),
+      discard: async (stage: string) => rmSync(stage, { force: true }),
+      checkSized: (f: string, stage: string, side: number) =>
+        Effect.sync(() => {
+          state.sized.push([f, readFileSync(stage).equals(readFileSync(file)), side]);
+          state.pass = { fingerprint: fp, blake3, side };
+        }),
+    };
+    await writeLookTemplateChecks(join(jobDir, "in"), checks, (l) => jobs.listed("j1", l));
+    const call = templateSizeOnCall({ checks, jobs, kinds: { ...LOOK, "media.render": { timeoutS: 43_200, stallS: 600, run: "direct" } } });
+    expect(await run(call, ctxOf(jobDir, "media.render"), { fingerprint: fp, blake3, side: 2048 })).toEqual({ checked: { fingerprint: fp, blake3, side: 2048 } });
+    // The staged copy is the original's bytes; the looks' queue is never asked.
+    expect(state.sized).toEqual([[fp, true, 2048]]);
+    expect(state.ensured).toEqual([]);
   });
 
   test("the wait is half the job's limit less what it used, and at most half its stall limit (#238 review F2)", () => {
