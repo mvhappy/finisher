@@ -8,16 +8,18 @@ publish = false
 description = "The bundled analyzers' native plugin binary (sub-project 8 spec §8.1): ONNX sessions over the host's ONNX Runtime through the plugin SDK, and the speech stages of fin-speech."
 
 [dependencies]
+# The artifact's content hash (`ArtifactOut.contentBlake3`), as fin-core hashes.
+blake3 = "1"
 fin-core = { path = "../fin-core" }
 fin-plugin-api = { path = "../fin-plugin-api" }
 # Sessions only through the SDK's `onnx` feature (it builds the one environment; fin-analyze
 # builds none, `fin-plugin-sdk/tests/onnx_telemetry.rs`).
 fin-plugin-sdk = { path = "../fin-plugin-sdk", features = ["onnx"] }
 fin-speech = { path = "../fin-speech" }
-
-[dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
 # The A1 fixtures are LibriSpeech FLAC clips (testdata/speech-fixtures.json); decoded in the
 # tests only.
 symphonia = { workspace = true, features = ["flac"] }
