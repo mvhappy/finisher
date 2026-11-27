@@ -224,9 +224,17 @@ fn a_new_branch_is_leased_at_its_create_and_its_record_carries_that_epoch() {
         1,
         "the branch record's epoch is its lease's"
     );
-    // Its own writes stay on its own lease, `main`'s on `main`'s.
+    // Its own writes stay on its own lease, `main`'s on `main`'s: after a reopen `main` is
+    // re-taken at epoch 2, `side` stays at 1 until it is written.
     on(&e, &mut a, "s1", &side, vec![asset("/m/s.mov")]);
     assert_eq!(tx_epoch(&a, "s1"), 1);
+    e.flush(&mut a);
+    a.close().unwrap();
+    let mut a = e.open("a");
+    on(&e, &mut a, "t1", MAIN, vec![asset("/m/1.mov")]);
+    assert_eq!((held(&a, MAIN), held(&a, &side)), (Some(2), None));
+    assert_eq!((tx_epoch(&a, "t0"), tx_epoch(&a, "t1")), (1, 2));
+    assert_eq!(record_of(&e, &side).unwrap().epoch, 1);
 }
 
 #[test]
@@ -626,5 +634,454 @@ mod recovery {
             groups,
             "rolled back whole"
         );
+    }
+}
+
+mod review_fixes {
+    //! The Task 6 review's findings, each pinned (numbers as in the review).
+
+    use super::*;
+    use fin_store::lease::MonoClock;
+    use fin_store::{CollectPolicy, ReadOnlyReason, StoreAccess, TickOptions, TickPoint};
+    use std::sync::Mutex;
+
+    /// `released_project`, opened again by `a`: no lease held.
+    fn reopened(e: &Env) -> Store {
+        released_project(e);
+        e.open("a")
+    }
+
+    fn reason(err: &CoreError) -> &str {
+        err.details["reason"].as_str().unwrap_or_default()
+    }
+
+    // 1. Acquisitions outside a write lift the ordering rule's block as a write's do.
+
+    #[test]
+    fn a_sweep_after_a_reopen_leaves_the_store_writable() {
+        let e = env();
+        let mut a = reopened(&e);
+        let doubts = a.sweep_doubts().unwrap();
+        assert!(!doubts.contains(&"readOnly"), "{doubts:?}");
+        assert_eq!(a.read_only(), None);
+        try_once(&mut a, "t1", MAIN, vec![asset("/m/1.mov")]).unwrap();
+    }
+
+    #[test]
+    fn set_collect_after_a_reopen_leaves_the_store_writable() {
+        let e = env();
+        let mut a = reopened(&e);
+        a.set_collect(CollectPolicy::Never).unwrap();
+        assert_eq!(a.read_only(), None);
+        try_once(&mut a, "t1", MAIN, vec![asset("/m/1.mov")]).unwrap();
+    }
+
+    #[test]
+    fn a_genesis_backfill_at_open_leaves_the_store_writable() {
+        let e = env();
+        released_project(&e);
+        let pf = e.dir.join("finisher.project.json");
+        let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&pf).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("genesis");
+        fs::write(&pf, serde_json::to_vec(&v).unwrap()).unwrap();
+        let mut a = e.open("a");
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&pf).unwrap()).unwrap();
+        assert!(v.get("genesis").is_some(), "backfilled");
+        assert_eq!(a.read_only(), None);
+        try_once(&mut a, "t1", MAIN, vec![asset("/m/1.mov")]).unwrap();
+    }
+
+    // 2. A restore fences each segment by its own branch's lease.
+
+    /// A store behind a mutex, as fin-node keeps it.
+    #[derive(Clone)]
+    struct Shared(Arc<Mutex<Store>>);
+
+    impl StoreAccess for Shared {
+        fn with<R>(&mut self, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+            Some(f(&mut self.0.lock().unwrap()))
+        }
+    }
+
+    fn sorted_files(e: &Env, branch: &str) -> Vec<PathBuf> {
+        let dir = e.dir.join(".finisher").join("segments").join(branch);
+        let mut v: Vec<PathBuf> = fs::read_dir(dir)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_restore_writes_nothing_for_a_branch_lost_after_its_plan() {
+        let e = env();
+        let mut a = e.create("a");
+        let side = branch(&mut a, "mk", "side");
+        for i in 0..3 {
+            on(
+                &e,
+                &mut a,
+                &format!("t{i}"),
+                MAIN,
+                vec![asset(&format!("/m/{i}.mov"))],
+            );
+            on(
+                &e,
+                &mut a,
+                &format!("s{i}"),
+                &side,
+                vec![asset(&format!("/m/s{i}.mov"))],
+            );
+            e.flush(&mut a);
+        }
+        let (mains, sides) = (sorted_files(&e, MAIN), sorted_files(&e, &side));
+        assert_eq!((mains.len(), sides.len()), (3, 3));
+        fs::remove_file(&mains[1]).unwrap();
+        fs::remove_file(&sides[1]).unwrap();
+        e.poll(&mut a);
+        e.advance(11);
+        let fence = HeldLease::fence(a.lease_of(&side).unwrap());
+        let hooks = a.tick_hooks();
+        hooks.hang(TickPoint::RestoreWrite);
+        a.poll_now_for_test();
+        let shared = Shared(Arc::new(Mutex::new(a)));
+        let (now, mut access) = (e.clock.now(), shared.clone());
+        let tick = std::thread::spawn(move || {
+            Store::tick_phased(&mut access, now, TickOptions::default()).map(|_| ())
+        });
+        hooks.wait_hung();
+        // Between the plan and the writes another server takes `side` over.
+        fin_store::lease::take_over_branch_record_for_test(&e.dir.join(".finisher"), &side);
+        assert!(fence.check().is_err());
+        hooks.release();
+        tick.join().unwrap().unwrap();
+        assert!(mains[1].exists(), "main's segment is re-written");
+        assert!(!sides[1].exists(), "nothing is written for the lost branch");
+    }
+
+    // 3–5. A write's set: what it acquired goes on any refusal; precedence and order.
+
+    /// Branches `names`, made by `a` (each leased at its create), then released by a close.
+    fn released_branches(e: &Env, names: &[&str]) -> Vec<String> {
+        let mut a = e.create("a");
+        commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+        let ids = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| branch(&mut a, &format!("mk{i}"), n))
+            .collect();
+        e.flush(&mut a);
+        a.close().unwrap();
+        ids
+    }
+
+    #[test]
+    fn a_refused_round_releases_what_earlier_rounds_acquired() {
+        let e = env();
+        let ids = released_branches(&e, &["side", "other"]);
+        let (side, other) = (ids[0].clone(), ids[1].clone());
+        let mut a = e.open("a");
+        let mut b = e.open("b");
+        assert!(b.acquire_for_test(&other));
+        // Round 1 finds `side`, round 2 acquires it and finds `other`, round 3 is refused.
+        let rounds = [vec![side.clone()], vec![side.clone(), other.clone()]];
+        let err = a
+            .write_set_for_test("w", &[], &rounds)
+            .map_err(CoreError::from)
+            .unwrap_err();
+        assert_eq!(reason(&err), "LEASE_HELD", "{err:?}");
+        assert_eq!(held(&a, &side), None, "round 2's lease is released");
+        assert!(record_of(&e, &side).unwrap().released);
+        assert_eq!(err.details["branch"], other.as_str(), "{err:?}");
+        assert!(a.held_branches_for_test().is_empty());
+    }
+
+    #[test]
+    fn a_write_out_of_rounds_names_the_branch_it_still_needed_and_releases_the_rest() {
+        let e = env();
+        let ids = released_branches(&e, &["b1", "b2", "b3", "b4"]);
+        let mut a = e.open("a");
+        let rounds: Vec<Vec<String>> = (1..=ids.len()).map(|n| ids[..n].to_vec()).collect();
+        let err = a
+            .write_set_for_test("w", &[], &rounds)
+            .map_err(CoreError::from)
+            .unwrap_err();
+        assert_eq!(err.code, "PROJECT_READ_ONLY", "{err:?}");
+        assert_eq!(err.details["branch"], ids[3].as_str(), "{err:?}");
+        assert!(
+            a.held_branches_for_test().is_empty(),
+            "{:?}",
+            a.held_branches_for_test()
+        );
+        for b in &ids[..3] {
+            assert!(record_of(&e, b).unwrap().released, "{b}");
+        }
+    }
+
+    #[test]
+    fn an_unreachable_set_is_lease_lost_not_lease_held() {
+        let e = env();
+        let ids = released_branches(&e, &["side"]);
+        let mut a = e.open("a");
+        // `.finisher/` without a project file: not ours to lease (#401).
+        fs::remove_file(e.dir.join("finisher.project.json")).unwrap();
+        let rounds = [vec![MAIN.to_string(), ids[0].clone()]];
+        let err = a
+            .write_set_for_test("w", &[MAIN, &ids[0]], &rounds)
+            .map_err(CoreError::from)
+            .unwrap_err();
+        assert_eq!(reason(&err), "LEASE_LOST", "{err:?}");
+        assert_eq!(err.details["branch"], MAIN, "{err:?}");
+    }
+
+    #[test]
+    fn in_a_set_a_subtree_reason_outranks_the_lease() {
+        let e = env();
+        let ids = released_branches(&e, &["side", "other"]);
+        let (side, other) = (ids[0].clone(), ids[1].clone());
+        let mut a = e.open("a");
+        let mut b = e.open("b");
+        assert!(b.acquire_for_test(&other));
+        // A sync client's copy of `other`'s record: `other`'s subtree is read-only.
+        let rec = leases(&e).join(names::branch_record(&other));
+        let copy = leases(&e).join(format!("{other} (Bob's conflicted copy 2026-11-04).json"));
+        fs::copy(rec, copy).unwrap();
+        e.poll(&mut a);
+        assert_eq!(a.read_only_for(&other), Some(ReadOnlyReason::ConflictCopy));
+        let rounds = [vec![side.clone(), other.clone()]];
+        let err = a
+            .write_set_for_test("w", &[&side, &other], &rounds)
+            .map_err(CoreError::from)
+            .unwrap_err();
+        assert_eq!(reason(&err), "CONFLICT_COPY", "{err:?}");
+        assert_eq!(err.details["branch"], other.as_str(), "{err:?}");
+        assert_eq!(held(&a, &side), None, "the set's acquisitions are released");
+    }
+
+    #[test]
+    fn a_set_is_acquired_and_listed_in_id_order() {
+        let e = env();
+        let names: Vec<String> = (1..=10).map(|i| format!("b{i}")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let ids = released_branches(&e, &refs);
+        let (br2, br10) = (ids[1].clone(), ids[9].clone());
+        assert!(
+            br2.starts_with("br2_") && br10.starts_with("br10_"),
+            "{ids:?}"
+        );
+        let mut a = e.open("a");
+        let mut b = e.open("b");
+        assert!(b.acquire_for_test(&br2) && b.acquire_for_test(&br10));
+        let rounds = [vec![br10.clone(), br2.clone()]];
+        let err = a
+            .write_set_for_test("w", &[&br10, &br2], &rounds)
+            .map_err(CoreError::from)
+            .unwrap_err();
+        assert_eq!(reason(&err), "LEASE_HELD", "{err:?}");
+        assert_eq!(
+            err.details["branches"],
+            serde_json::json!([br2, br10]),
+            "{err:?}"
+        );
+    }
+
+    // 7. Maintenance compacts a held branch while `main` is not held.
+
+    #[test]
+    fn a_server_writing_only_a_side_branch_still_compacts_it() {
+        let e = env();
+        let mut a = reopened(&e);
+        // Longer than the idle window (30 s): the run's leases must stay held through it.
+        a.set_compaction_grace_for_test(Duration::from_secs(60));
+        let side = branch(&mut a, "mk", "side");
+        let count = |e: &Env| {
+            fs::read_dir(e.dir.join(".finisher/segments").join(&side))
+                .map(|d| d.count())
+                .unwrap_or(0)
+        };
+        let n = fin_store::COMPACT_TRIGGER + 1;
+        let mut i = 0;
+        while count(&e) < n {
+            on(
+                &e,
+                &mut a,
+                &format!("s{i}"),
+                &side,
+                vec![asset(&format!("/m/{i}.mov"))],
+            );
+            i += 1;
+            let mut waited = 0;
+            while e.poll(&mut a).export.segments_written == 0 {
+                assert!(waited < 60, "not exported");
+                e.advance(1);
+                waited += 1;
+            }
+        }
+        assert_eq!(held(&a, MAIN), None, "only side was written");
+        assert!(held(&a, &side).is_some());
+        e.poll(&mut a);
+        let manifests = fs::read_dir(e.dir.join(".finisher/compaction"))
+            .map(|d| d.count())
+            .unwrap_or(0);
+        assert!(
+            manifests > 0,
+            "side is compacted: {:?}",
+            a.compaction_status()
+        );
+        // Phase 2 after the grace period: the originals and the manifest go.
+        for _ in 0..40 {
+            e.advance(2);
+            e.poll(&mut a);
+        }
+        assert_eq!(
+            count(&e),
+            1,
+            "only the pack is left: {:?}",
+            a.compaction_status()
+        );
+        let left = fs::read_dir(e.dir.join(".finisher/compaction"))
+            .unwrap()
+            .count();
+        assert_eq!(left, 0, "{:?}", a.compaction_status());
+        // Done: nothing keeps `main` now; it is idle-released like any branch.
+        e.advance(40);
+        e.poll(&mut a);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while held(&a, MAIN).is_some() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(held(&a, MAIN), None);
+    }
+
+    // 8. The ordering rule's wait: whose branch is fresh, and which epochs are known.
+
+    #[test]
+    fn taking_another_devices_unimported_branch_waits_for_the_folder() {
+        let e = env();
+        released_project(&e);
+        let mut a = e.open("a");
+        let mut b = e.open("b");
+        let p = branch(&mut b, "mk", "phone");
+        on(&e, &mut b, "p1", &p, vec![asset("/m/p.mov")]);
+        e.flush(&mut b);
+        b.close().unwrap();
+        // `phone`'s lease files are gone (not synced yet); A has not imported `phone`.
+        for f in fs::read_dir(leases(&e)).unwrap() {
+            let f = f.unwrap().path();
+            if f.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(p.as_str())
+            {
+                fs::remove_file(f).unwrap();
+            }
+        }
+        assert!(a.acquire_for_test(&p));
+        assert_eq!(a.read_only(), Some(ReadOnlyReason::CatchingUp));
+    }
+
+    #[test]
+    fn a_foreign_claim_above_the_branchs_own_epochs_waits() {
+        let e = env();
+        let side = released_branches(&e, &["side"]).remove(0);
+        // `main` goes to epoch 3 over two reopens; `side` stays at 1.
+        for t in ["t1", "t2"] {
+            let mut a = e.open("a");
+            on(&e, &mut a, t, MAIN, vec![asset(&format!("/m/{t}.mov"))]);
+            e.flush(&mut a);
+            a.close().unwrap();
+        }
+        // A claim of `side` at 2 nobody can read the owner of: another server may have
+        // written `side` at 2, though `main` is past it.
+        fs::write(leases(&e).join(names::branch_claim(&side, 2)), b"x").unwrap();
+        let mut a = e.open("a");
+        e.advance(50);
+        let mut waited = 0;
+        while !a.acquire_for_test(&side) {
+            assert!(waited < 120, "{:?}", a.lease_state_of(&side));
+            e.advance(2);
+            waited += 2;
+        }
+        assert_eq!(a.read_only_for(&side), Some(ReadOnlyReason::CatchingUp));
+    }
+
+    // 9. Folder looks under the store lock are rate-limited.
+
+    #[test]
+    fn a_poll_observes_mains_holder_at_the_beat_cadence() {
+        let e = env();
+        let mut a = reopened(&e);
+        let mut b = e.open("b");
+        on(&e, &mut b, "b1", MAIN, vec![asset("/m/b.mov")]);
+        e.poll(&mut a);
+        let (o0, _) = a.lease_looks_for_test();
+        for _ in 0..5 {
+            e.advance(2);
+            e.poll(&mut a);
+        }
+        let observed = a.lease_looks_for_test().0 - o0;
+        assert!(observed <= 3, "{observed} looks in 10 s");
+        assert!(matches!(a.lease_state(), LeaseState::HeldElsewhere { .. }));
+    }
+
+    #[test]
+    fn a_poll_backs_off_a_refused_branch_with_rows_to_export() {
+        let e = env();
+        let mut a = e.create("a");
+        let side = branch(&mut a, "mk", "side");
+        e.flush(&mut a);
+        on(&e, &mut a, "s1", &side, vec![asset("/m/s.mov")]);
+        // Before its export another server takes `side` over.
+        fin_store::lease::take_over_branch_record_for_test(&e.dir.join(".finisher"), &side);
+        e.poll(&mut a);
+        assert_eq!(held(&a, &side), None);
+        let (_, t0) = a.lease_looks_for_test();
+        for _ in 0..5 {
+            e.advance(2);
+            e.poll(&mut a);
+        }
+        let tries = a.lease_looks_for_test().1 - t0;
+        assert!(tries <= 3, "{tries} attempts in 10 s");
+        assert!(tries >= 1, "still retried");
+    }
+
+    // 10. A newer project file, then readable again: plain polls make it writable.
+
+    #[test]
+    fn newer_format_then_readable_again_is_writable_by_plain_polls() {
+        let e = env();
+        let ids = released_branches(&e, &["side"]);
+        let side = ids[0].clone();
+        let mut a = e.open("a");
+        let mut b = e.open("b");
+        assert!(b.acquire_for_test(&side));
+        on(&e, &mut a, "t1", MAIN, vec![asset("/m/1.mov")]);
+        e.flush(&mut a);
+        let err = try_once(&mut a, "s1", &side, vec![asset("/m/s.mov")]).unwrap_err();
+        assert_eq!(reason(&err), "LEASE_HELD", "{err:?}");
+        let pf = e.dir.join("finisher.project.json");
+        let original = fs::read(&pf).unwrap();
+        let mut v: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        v["schemaVersion"] = serde_json::json!(999);
+        v.as_object_mut().unwrap().remove("minSchemaVersion");
+        fs::write(&pf, serde_json::to_vec(&v).unwrap()).unwrap();
+        e.poll(&mut a);
+        assert_eq!(a.read_only(), Some(ReadOnlyReason::NewerFormat));
+        assert!(matches!(
+            a.lease_state_of(&side),
+            LeaseState::HeldElsewhere { .. }
+        ));
+        fs::write(&pf, &original).unwrap();
+        e.poll(&mut a);
+        assert_eq!(a.read_only(), None);
+        let state = format!("{:?}", a.lease_state());
+        assert!(!state.contains("newer"), "{state}");
+        assert!(matches!(
+            a.lease_state_of(&side),
+            LeaseState::HeldElsewhere { .. }
+        ));
+        assert_eq!(a.read_only_for(&side), Some(ReadOnlyReason::LeaseHeld));
+        try_once(&mut a, "t2", MAIN, vec![asset("/m/2.mov")]).unwrap();
     }
 }

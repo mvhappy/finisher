@@ -1,0 +1,328 @@
+//! Acquiring a branch's lease (spec 4 §4.9.3 "Acquisition on demand"; U2 stage 3 Task 6):
+//! one attempt ([`Store::acquire`], private to the lease control), what a new lease sets
+//! ([`Store::acquired`]) and the entry points.
+//!
+//! Every acquisition arms the ordering rule's block (one gate until Task 7), and every one
+//! lifts it the same way: an import pass at once when no wait is due. Outside the tick that is
+//! [`Store::acquire_lifting`], the only way in for a write's set, a sweep, `set_collect`, a
+//! genesis backfill, an asked-for compaction and the test hook. The open
+//! ([`Store::acquire_at_open`]) and a poll ([`Store::acquire_unexported`],
+//! [`Store::acquire_for_maintenance`]) run that pass themselves right after: an open's step 7,
+//! a poll's pass through its access (`tick::phased`).
+
+use std::collections::BTreeSet;
+
+use fin_core::branch::{MAIN, order_key};
+
+use super::leases::Gate;
+use crate::lease::authority::{HeldLease, Holder, LeaseContender, LeaseScope};
+use crate::lease::{LeaseLost, LeaseState, LostKind};
+use crate::{Store, StoreError};
+
+/// Per branch, in id order: acquired now (`true`), held already (`false`), or the refusal.
+pub(crate) type Attempts = Vec<(String, Result<bool, LeaseState>)>;
+
+/// `branches` in id order (spec 4 §4.9.1: `main`, then by (number, tag), the bare id first).
+pub(crate) fn in_id_order<'a>(branches: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let set: BTreeSet<&String> = branches.into_iter().collect();
+    let mut v: Vec<String> = set.into_iter().cloned().collect();
+    v.sort_by(|a, b| order_key(a).cmp(&order_key(b)));
+    v
+}
+
+impl Store {
+    /// Attempts at the lease of each of `branches` this server does not hold, in id order,
+    /// outside any database lock; then, when one was acquired and its block needs no wait, the
+    /// import pass that lifts it (module docs). `all` (a write's set, all or nothing): no pass
+    /// when any was refused, as the write is refused and lets go of what it took.
+    pub(crate) fn acquire_lifting(
+        &mut self,
+        branches: &[String],
+        all: bool,
+    ) -> Result<Attempts, StoreError> {
+        let out: Attempts = in_id_order(branches)
+            .into_iter()
+            .map(|b| {
+                let r = self.acquire(&b);
+                (b, r)
+            })
+            .collect();
+        let refused = out.iter().any(|(_, r)| r.is_err());
+        let acquired = out.iter().any(|(_, r)| *r == Ok(true));
+        if acquired && !(all && refused) && self.ctl.gate_needs_no_wait() {
+            self.import_pass()?;
+        }
+        Ok(out)
+    }
+
+    /// An open's acquisitions (spec 4 §4.9.3): the restart shortcut's re-takes, the branches
+    /// with rows to export, and `main` at a create (its creator takes it, as any new branch's
+    /// does); then `main`'s holder observed. The open's import pass follows at once.
+    pub(crate) fn acquire_at_open(&mut self, create: bool) {
+        self.restart_leases();
+        self.acquire_unexported();
+        if create {
+            let _ = self.acquire(MAIN);
+        }
+        self.observe_main();
+    }
+
+    pub(super) fn contender(&mut self, branch: &str) -> &mut dyn LeaseContender {
+        let activity = self.ctl.activity(branch);
+        let super::leases::LeaseCtl {
+            contenders,
+            authority,
+            ..
+        } = &mut self.ctl;
+        let who = Holder::new(self.server_id.clone())
+            .in_project(&self.project_id)
+            .with_activity(&activity);
+        let scope = LeaseScope::Branch(branch.to_string());
+        contenders
+            .entry(branch.to_string())
+            .or_insert_with(|| authority.contender(&scope, &who))
+            .as_mut()
+    }
+
+    /// The highest epoch in a segment name under `.finisher/segments/<branch>/` (0 if none; a
+    /// listing cut short refuses the claim), asked by an acquisition right before its claim:
+    /// with every lease file gone, the segments still carry the epochs used, so none is
+    /// repeated (spec 4 §4.9.3: `base` per branch).
+    pub(super) fn segment_floor(
+        &self,
+        branch: &str,
+    ) -> impl FnMut() -> Result<u64, LeaseLost> + use<> {
+        let folder = self.folder.clone();
+        let branch = branch.to_string();
+        move || folder.highest_branch_segment_epoch(&branch)
+    }
+
+    /// While `main` is not held and nothing else says why: whom its record names as holder, read
+    /// without contending (an open's look and a poll's, so status shows `LEASE_HELD` before any
+    /// write attempts the lease; U2 stage 3 Task 8 makes it per branch). A poll looks at most
+    /// once a beat: the record is read uncached, under the store lock.
+    pub(crate) fn observe_main(&mut self) {
+        if self.holds(MAIN) || self.ctl.is_fixed() {
+            return;
+        }
+        let now = self.ctl.now();
+        let every = self.ctl.params.heartbeat;
+        if self
+            .ctl
+            .observed_at
+            .is_some_and(|t| now.saturating_duration_since(t) < every)
+        {
+            return;
+        }
+        self.ctl.observed_at = Some(now);
+        let own = crate::lease::names::own_id(&self.project_id, &self.server_id);
+        let scope = LeaseScope::Branch(MAIN.to_string());
+        self.ctl.looks.0 += 1;
+        match self.ctl.authority.holder(&scope) {
+            Some((holder, epoch)) if holder != own => {
+                let state = LeaseState::HeldElsewhere {
+                    holder,
+                    epoch,
+                    age_server_ms: None,
+                };
+                self.ctl.observed.insert(MAIN.to_string(), state);
+            }
+            _ => {
+                self.ctl.observed.remove(MAIN);
+            }
+        }
+    }
+
+    /// One acquisition attempt of `branch`'s lease, outside any database lock: whether it was
+    /// acquired now (held already: `false`), else this attempt's answer (`HeldElsewhere`, …).
+    /// Never creates `.finisher/`: a project folder that vanished must not come back empty.
+    /// Its caller lifts the block it arms (module docs).
+    pub(super) fn acquire(&mut self, branch: &str) -> Result<bool, LeaseState> {
+        if self.holds(branch) {
+            return Ok(false);
+        }
+        if self.follow_if_newer() {
+            return Err(self.ctl.seen(branch));
+        }
+        if self.shared_refusal().is_some() {
+            self.drop_shared();
+            return Err(self.ctl.seen(branch));
+        }
+        if let Some((epoch, held)) = self.ctl.fixed {
+            #[cfg(any(test, feature = "test-hooks"))]
+            {
+                let lease = crate::lease::authority::FixedLease::new(epoch, held);
+                self.export.leases.insert(branch, Box::new(lease));
+                self.phase.io_gen += 1;
+                return if held {
+                    Ok(true)
+                } else {
+                    Err(self.lease_state_of(branch))
+                };
+            }
+            #[cfg(not(any(test, feature = "test-hooks")))]
+            let _ = (epoch, held);
+        }
+        if !self.folder.dot_is_dir() {
+            let state = LeaseState::lost(
+                LostKind::Unavailable,
+                format!("{} cannot be reached", self.project_dir.display()),
+            );
+            self.ctl.set_seen(branch, state.clone());
+            return Err(state);
+        }
+        if let Some(why) = self.not_ours_here(false) {
+            self.release_lost_all();
+            let state = LeaseState::lost(LostKind::Unavailable, why);
+            self.ctl.set_seen(branch, state.clone());
+            return Err(state);
+        }
+        self.release_lost(branch);
+        let mut floor = self.segment_floor(branch);
+        self.ctl.looks.1 += 1;
+        match self.contender(branch).try_acquire(&mut floor) {
+            Ok(lease) => {
+                self.acquired(branch, lease);
+                Ok(true)
+            }
+            Err(state) => {
+                self.ctl.set_seen(branch, state.clone());
+                Err(state)
+            }
+        }
+    }
+
+    /// A new lease of `branch` is in force: block until caught up (`super::leases` docs).
+    pub(super) fn acquired(&mut self, branch: &str, lease: Box<dyn HeldLease>) {
+        self.note_unexported_of(branch);
+        // Epochs are per branch (spec 4 §4.9.3): what this database knows of `branch`'s. A
+        // database that cannot say counts as knowing nothing: wait.
+        let known = crate::db::max_epoch_of(&self.conn, branch).unwrap_or(0);
+        let previous = lease.previous();
+        let missing = previous.record.is_none() && !previous.damaged && !self.fresh(branch);
+        // A branch lease's files name servers by their device hash.
+        let own = crate::lease::names::own_id(&self.project_id, &self.server_id);
+        let wait = previous.other_writer_since(&own, known)
+            || (missing && self.folder_has_other_writes(branch, known));
+        // The sole-writer chain (#363) follows `main`'s epochs; another server's lease of any
+        // branch is a doubt of its own (`Store::sweep_doubts`).
+        if branch == MAIN {
+            self.note_acquired(previous, lease.epoch(), wait);
+        }
+        let now = self.ctl.now();
+        let window = self.dir_cache().window;
+        let wait_until = wait.then(|| now + window);
+        // One gate until Task 7: a pending wait is never shortened by another acquisition.
+        self.ctl.gate = match self.ctl.gate {
+            Gate::Pending {
+                wait_until: Some(t),
+            } if wait_until.is_none_or(|w| w < t) => Gate::Pending {
+                wait_until: Some(t),
+            },
+            _ => Gate::Pending { wait_until },
+        };
+        self.ctl.contenders.remove(branch);
+        self.ctl.retry_at.remove(branch);
+        self.ctl.check_error = None;
+        self.ctl.set_seen(branch, lease.state());
+        self.export.leases.insert(branch, lease);
+        self.phase.io_gen += 1;
+    }
+
+    /// Whether `branch` is a new branch of this device: an id in its own namespace that the
+    /// database does not know yet, so nothing of it can be waiting in the folder (spec 4
+    /// §4.9.3 "New branches"). Another device's branch not imported yet is not.
+    fn fresh(&self, branch: &str) -> bool {
+        let ours = self
+            .namespace()
+            .is_some_and(|(_, tag)| order_key(branch).2 == Some(tag.as_str()));
+        ours && crate::branch::index::get(&self.conn, branch)
+            .ok()
+            .flatten()
+            .is_none()
+    }
+
+    /// [`Store::note_unexported_at_rest`] for `branch` alone (at its acquisition).
+    fn note_unexported_of(&mut self, branch: &str) {
+        let unexported =
+            crate::export::unexported_branches(&self.conn).is_none_or(|p| p.contains(branch));
+        self.ctl.activity(branch).set_unexported(unexported);
+    }
+
+    /// The restart shortcut at open (spec 4 §4.9.3 "Liveness"): our own records of another run
+    /// are re-taken at a fresh epoch when their branch has rows unexported, else released.
+    fn restart_leases(&mut self) {
+        let pending = crate::export::unexported_branches(&self.conn);
+        let who = Holder::new(self.server_id.clone()).in_project(&self.project_id);
+        let authority = self.ctl.authority.clone();
+        let mut activity = |b: &str| self.ctl.activity(b);
+        let kept = authority.restart(
+            &who,
+            &mut |b| pending.as_ref().is_none_or(|p| p.contains(b)),
+            &mut activity,
+        );
+        for (b, lease) in kept {
+            self.acquired(&b, lease);
+        }
+    }
+
+    /// An attempt at the lease of each branch with rows to export that this store does not
+    /// hold (an export is a write; at open and at every poll): whether any was acquired.
+    pub(super) fn acquire_unexported(&mut self) -> bool {
+        let unexported = crate::export::unexported_branches(&self.conn).unwrap_or_default();
+        let mut acquired = false;
+        for b in in_id_order(&unexported) {
+            if !self.holds(&b) && !self.import.scopes.contains_key(&b) {
+                acquired |= self.acquire_backed_off(&b);
+            }
+        }
+        acquired
+    }
+
+    /// A poll's attempt at `main` for maintenance: a held branch is due for compaction, whose
+    /// manifests and claim sets go under `main`'s lease (until U2 stage 3 Task 7), and `main`
+    /// is not held. Whether it was acquired.
+    pub(super) fn acquire_for_maintenance(&mut self) -> bool {
+        !self.holds(MAIN)
+            && crate::compact::wants_main(self, self.ctl.now())
+            && self.acquire_backed_off(MAIN)
+    }
+
+    /// A poll's attempt at `branch`, none while a refusal's back-off runs (a beat: the
+    /// contender's cadence, as staleness needs rounds 5 s apart), so a branch held elsewhere
+    /// costs no folder I/O under the store lock at every poll. Whether it was acquired.
+    fn acquire_backed_off(&mut self, branch: &str) -> bool {
+        let now = self.ctl.now();
+        if self.ctl.retry_at.get(branch).is_some_and(|t| now < *t) {
+            return false;
+        }
+        match self.acquire(branch) {
+            Ok(got) => got,
+            Err(_) => {
+                let at = now + self.ctl.params.heartbeat;
+                self.ctl.retry_at.insert(branch.to_string(), at);
+                false
+            }
+        }
+    }
+
+    /// `branch`'s lease record was missing (deleted, or not synced yet): whether the folder
+    /// still shows another server's writes (a segment by another writer, or one of `branch`
+    /// above the epochs we know of it). A folder that cannot be listed counts as yes.
+    fn folder_has_other_writes(&mut self, branch: &str, known: u64) -> bool {
+        let own = crate::devices::own_hashes(&self.conn, &self.project_id, &self.server_id)
+            .unwrap_or_default();
+        match self
+            .import
+            .scanner
+            .scan_folder_for(self.folder.as_ref(), self.dir_cache())
+        {
+            Ok(entries) => entries.iter().any(|e| {
+                matches!(e, crate::scan::Entry::Segment { seg, .. }
+                    if !own.contains(&seg.header.writer_id)
+                        || (seg.header.branch == branch && seg.header.epoch > known))
+            }),
+            Err(_) => true,
+        }
+    }
+}

@@ -394,12 +394,7 @@ impl Store {
         // shortcut's re-takes (our own records of an earlier run with rows unexported); a
         // create takes `main`'s, as any new branch's creator takes its lease.
         if !self.file_old && !self.newer_format() && self.shared_refusal().is_none() {
-            self.restart_leases();
-            self.acquire_unexported();
-            if file.is_none() {
-                let _ = self.acquire(MAIN);
-            }
-            self.observe_main();
+            self.acquire_at_open(file.is_none());
         }
         if self.rebuilt.is_some() {
             self.queue_rebuilt();
@@ -409,8 +404,9 @@ impl Store {
             && (file.genesis.is_none() || self.sync_marker.is_some())
             && !file.is_newer()
             && !file.is_old()
-            // A write of the project file: under `main`'s lease, taken for it.
-            && self.acquire(MAIN).is_ok()
+            // A write of the project file: under `main`'s lease, taken for it (and the block
+            // that arms lifted, as after a write's acquisition).
+            && self.acquire_lifting(&[MAIN.to_string()], false)?[0].1.is_ok()
         {
             self.backfill_genesis(file)?;
         }

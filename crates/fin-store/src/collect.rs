@@ -62,7 +62,8 @@ impl Store {
         let lost =
             |s: &Store, e: &fin_core::CoreError| crate::import::lease_lost_error(&s.project_id, e);
         // A write of the project file: under `main`'s lease, acquired for it (spec 4 §4.9.3).
-        if let Err(state) = self.acquire(crate::MAIN) {
+        let main = [crate::MAIN.to_string()];
+        if let Some((_, Err(state))) = self.acquire_lifting(&main, false)?.pop() {
             let e = crate::write::lease_refusal(&self.project_id, crate::MAIN, &state);
             return Err(e.into());
         }

@@ -317,20 +317,42 @@ impl Store {
     ) -> Result<Option<R>, StoreError> {
         self.write_outcome = None;
         self.seen_through = None;
-        let mut want = if dry_run {
+        let want = if dry_run {
             BTreeSet::new()
         } else {
             self.resolve_targets(targets)
         };
+        // Every lease this write acquires, in any round: all let go if it is refused.
+        let (gate, mut taken) = (self.ctl.gate, Vec::new());
+        let out = self.write_rounds(first_tx_id, dry_run, want, &mut taken, &mut f);
+        if let Err(e) = &out
+            && leases::lets_go(e)
+        {
+            self.release_taken(&taken, gate);
+        }
+        out
+    }
+
+    /// [`Store::write`]'s rounds ([`leases`]), at most [`leases::ROUNDS`].
+    fn write_rounds<R>(
+        &mut self,
+        first_tx_id: &str,
+        dry_run: bool,
+        mut want: BTreeSet<String>,
+        taken: &mut Vec<String>,
+        f: &mut impl FnMut(&mut WriteCtx<'_>) -> Result<R, StoreError>,
+    ) -> Result<Option<R>, StoreError> {
+        let mut needs = BTreeSet::new();
         for _ in 0..leases::ROUNDS {
-            match self.write_round(first_tx_id, dry_run, &want, &mut f)? {
+            match self.write_round(first_tx_id, dry_run, &want, taken, f)? {
                 Round::Done(out) => return Ok(out),
-                Round::Needs(more) => want.extend(more),
+                Round::Needs(more) => {
+                    want.extend(more.iter().cloned());
+                    needs = more;
+                }
             }
         }
-        let b = want.iter().next().map_or(crate::MAIN, String::as_str);
-        let why = "the branches this write changes could not be leased together";
-        Err(leases::lost(&self.project_id, b, why).into())
+        Err(self.out_of_rounds(&needs).into())
     }
 
     fn write_round<R>(
@@ -338,6 +360,7 @@ impl Store {
         first_tx_id: &str,
         dry_run: bool,
         want: &BTreeSet<String>,
+        taken: &mut Vec<String>,
         f: &mut impl FnMut(&mut WriteCtx<'_>) -> Result<R, StoreError>,
     ) -> Result<Round<R>, StoreError> {
         // A retry of a committed write is answered whatever the state (it writes nothing).
@@ -349,6 +372,7 @@ impl Store {
         // The reason behind `deferred`, kept after `f` takes the refusal.
         let mut held_back = None;
         let mut fenced = leases::Fenced::default();
+        let mut set_refusal = None;
         let leased = if dry_run {
             false
         } else {
@@ -364,8 +388,11 @@ impl Store {
                 self.ensure_namespace()?;
             }
             // Acquisitions read the folder: before the database write lock is taken.
-            let refused = self.acquire_set(want)?;
-            if let Some(reason) = self.gate_read_only() {
+            let answer = self.acquire_set(want, taken)?;
+            set_refusal = answer.set_refusal.clone();
+            // A refused set is refused at its branch (precedence), whatever the gate says.
+            let gate = self.gate_read_only().filter(|_| set_refusal.is_none());
+            if let Some(reason) = gate {
                 let e = crate::import::read_only_error(&self.project_id, reason);
                 if !self.branch_reasons_possible() {
                     return Err(e);
@@ -380,7 +407,7 @@ impl Store {
                 // too; each answer is applied as `f` reaches its branch. A fence marks the write
                 // in flight on its branch's activity and keeps it marked until the commit lands
                 // or rolls back (no idle release between).
-                fenced = self.fence_set(want, refused);
+                fenced = self.fence_set(want, answer);
             }
             deferred.is_none()
         };
@@ -436,7 +463,7 @@ impl Store {
             txn.rollback()?;
             return Err(e);
         }
-        if let Some(e) = ctx.met.take() {
+        if let Some(e) = ctx.met.take().or(set_refusal) {
             drop(ctx);
             txn.rollback()?;
             return Err(e.into());

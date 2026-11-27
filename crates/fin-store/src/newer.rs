@@ -48,6 +48,8 @@ impl Store {
     /// held lease (module docs) and reports why there is none. Returns whether it is either.
     pub(crate) fn follow_if_newer(&mut self) -> bool {
         let Some(why) = self.follow_only() else {
+            // Readable again: a branch noted only for that reads as not taken.
+            self.ctl.forget_seen(&[WHY, WHY_OLD]);
             return false;
         };
         let reason = if why == ReadOnlyReason::OldLayout {

@@ -148,6 +148,9 @@ pub(crate) struct CompactState {
     pub(super) corrupt_sets: BTreeMap<String, Instant>,
     /// Test hook: a grace period replacing [`grace`].
     pub(crate) grace: Option<Duration>,
+    /// Bindings that keep the leases a pending manifest needs from idle release
+    /// (`super::keep_leases`), by branch.
+    pub(super) kept: BTreeMap<String, crate::lease::activity::Binding>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(super) fail_at: Option<CompactFail>,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -458,20 +461,14 @@ impl Store {
     /// where it can, the lease of each branch with segments in the folder, as a write takes its
     /// branch's (spec 4 §4.9.3; until U2 stage 3 Task 7). A branch held elsewhere is left out.
     fn acquire_for_compaction(&mut self) -> Result<(), StoreError> {
-        let mut want: std::collections::BTreeSet<String> = self
+        let mut want: Vec<String> = self
             .import
             .segrefs()
             .map(|s| s.header().branch.clone())
             .filter(|b| !self.import.scopes.contains_key(b))
             .collect();
-        want.insert(crate::MAIN.to_string());
-        let mut acquired = false;
-        for b in &want {
-            acquired |= self.acquire(b) == Ok(true);
-        }
-        if acquired && self.ctl.gate_needs_no_wait() {
-            self.import_pass()?;
-        }
+        want.push(crate::MAIN.to_string());
+        self.acquire_lifting(&want, false)?;
         Ok(())
     }
 

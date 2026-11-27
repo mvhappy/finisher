@@ -80,8 +80,9 @@ impl Store {
     pub fn sweep_doubts(&mut self) -> Result<Vec<&'static str>, StoreError> {
         let mut doubts = Vec::new();
         // The sweep deletes from the folder: a write under `main`'s lease, taken for it
-        // (spec 4 §4.9.3 "Acquisition on demand").
-        let _ = self.acquire(crate::MAIN);
+        // (spec 4 §4.9.3 "Acquisition on demand"), and judged after the pass that lifts the
+        // block the acquisition armed.
+        self.acquire_lifting(&[crate::MAIN.to_string()], false)?;
         let status = self.status();
         if status.read_only.is_some() {
             doubts.push("readOnly");

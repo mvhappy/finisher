@@ -328,12 +328,14 @@ impl Store {
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
+mod acquire;
 pub mod hooks;
 mod leases;
 mod phased;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use acquire::in_id_order;
 pub(crate) use leases::{Gate, LeaseCtl};
 pub use phased::StoreAccess;
 pub(crate) use phased::{Direct, Phase};

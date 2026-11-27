@@ -28,6 +28,44 @@ fn unpacked(store: &Store, branch: &str) -> usize {
         .count()
 }
 
+/// Whether maintenance wants `main`'s lease (`Store::acquire_for_maintenance`): not held, and
+/// a held branch is due for phase 1, whose manifest and claim set go under `main`'s lease
+/// (until U2 stage 3 Task 7).
+pub(crate) fn wants_main(store: &Store, now: Instant) -> bool {
+    !store.holds(crate::MAIN)
+        && store
+            .export
+            .leases
+            .held()
+            .iter()
+            .any(|b| branch_due(store, b, now, false))
+}
+
+/// Keeps the leases a compaction in progress needs (spec 4 §4.9.3 "Idle release": a run in
+/// progress is activity): while a manifest of a held branch waits out its grace period, `main`
+/// (whose lease covers the manifest) and that branch (the originals phase 2 deletes) are
+/// bound, so an idle release does not end the run and start its grace period again. Once none
+/// is pending (done, or forgotten with a lost lease) the bindings go.
+pub(crate) fn keep_leases(store: &mut Store) {
+    let want: std::collections::BTreeSet<String> = store
+        .compact
+        .seen
+        .values()
+        .filter(|s| matches!(s.state, State::Grace | State::Waiting(_)))
+        .filter_map(|s| s.manifest.as_ref().map(|m| m.branch.clone()))
+        .filter(|b| store.holds(b))
+        .flat_map(|b| [crate::MAIN.to_string(), b])
+        .filter(|b| store.holds(b))
+        .collect();
+    store.compact.kept.retain(|b, _| want.contains(b));
+    for b in want {
+        if !store.compact.kept.contains_key(&b) {
+            let bound = store.ctl.activity(&b).bind();
+            store.compact.kept.insert(b, bound);
+        }
+    }
+}
+
 /// What a run remembers only while it may run (the lease held, writable).
 fn forget(store: &mut Store) {
     store.compact.seen.clear();
