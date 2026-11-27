@@ -19,6 +19,9 @@ export const steps = [
   ["node", ["scripts/check-skew-pin.mjs"]],
   // fin-core's test-only skew features (a server one synthetic model step newer) are built only by build-skew-next.mjs (#317).
   ["node", ["scripts/check-skew-features.mjs"]],
+  // The client-path and skew runs are gates (arch D49, #317): both specs whole, no skip, and a CI
+  // job that runs them with the REQUIRE variables and checks their report (`--report` there).
+  ["node", ["scripts/check-client-gates.mjs"]],
   // Conventional Commits subjects and no `wip` commit in the commits not yet landed (audit XCUT-12, D7).
   ["node", ["scripts/check-commit-messages.mjs"]],
   ["node", ["scripts/check-wasm-deps.mjs"]],
