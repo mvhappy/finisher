@@ -46,6 +46,8 @@ export const REGION_PAIRS = [
   ["graphic", GRAPHIC_BOX, 75],
   ["caption", CAPTION_BAND, 30],
   ["control", GRAPHIC_BOX, 15],
+  // The caption band after the caption ends (2 s): neither export draws there.
+  ["control", CAPTION_BAND, 75],
 ];
 
 /** The largest |Δ| of the mean Y, U and V of two regions (`reference_render --regions` rows). */
