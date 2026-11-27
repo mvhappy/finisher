@@ -105,6 +105,7 @@ pub const CODES: &[Entry] = &[
     // a job directory, media I/O). Raised before the catalogue knew it; admitted untyped (#323).
     Entry::open(F, "IO_ERROR", Internal),
     Entry::typed::<PendingFull>(F, Unavailable),
+    Entry::typed::<TransientTooLarge>(F, Usage),
     Entry::typed::<RevGap>(F, Conflict),
     // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
     // (exit 6), details `Open`; another class is a listed break (D39).
@@ -119,7 +120,8 @@ pub const CODES: &[Entry] = &[
 /// `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
 /// pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
 /// of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
-/// dropped behind a sent one held past 4,096 records (#586).
+/// dropped behind a sent one held past 4,096 records (#586), and why a new drag overlay is
+/// refused while 8 are set (`core::transient`; nothing changes): clear one, then set it.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PendingFull {
@@ -128,7 +130,7 @@ pub struct PendingFull {
     /// What the queue would hold with the proposal.
     pub have: u64,
     /// What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied
-    /// since the frame of a held queue.
+    /// since the frame of a held queue, or drag `overlays` set.
     pub what: PendingFullWhat,
 }
 
@@ -139,10 +141,37 @@ pub enum PendingFullWhat {
     Transactions,
     Bytes,
     Records,
+    Overlays,
 }
 
 impl Details for PendingFull {
     const CODE: &'static str = "PENDING_FULL";
+}
+
+/// `TRANSIENT_TOO_LARGE` (arch D50, #321): a drag's transient overlay (`fin-wasm`
+/// `core::transient`) holds more than 16 ops or 16 KiB of op JSON. It never fits on a retry:
+/// describe the drag with fewer ops. Nothing changed.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransientTooLarge {
+    /// The bound.
+    pub limit: u64,
+    /// What the overlay holds.
+    pub have: u64,
+    /// What is counted: `ops`, or `bytes` of op JSON as passed.
+    pub what: TransientTooLargeWhat,
+}
+
+/// What [`TransientTooLarge`] counts.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum TransientTooLargeWhat {
+    Ops,
+    Bytes,
+}
+
+impl Details for TransientTooLarge {
+    const CODE: &'static str = "TRANSIENT_TOO_LARGE";
 }
 
 /// `REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,

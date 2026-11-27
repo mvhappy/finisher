@@ -441,6 +441,12 @@ impl LeaseFence for BranchFence {
         self.0.deadline().map(|()| self.0.ours.mine.epoch)
     }
 
+    fn check_recent(&self, max_age: Duration) -> Result<u64, LeaseLost> {
+        self.let_go()?;
+        let epoch = self.0.check(Some(max_age))?;
+        self.let_go().map(|()| epoch)
+    }
+
     fn is(&self, lease: &dyn HeldLease) -> bool {
         lease
             .as_any()

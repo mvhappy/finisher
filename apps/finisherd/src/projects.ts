@@ -4,7 +4,8 @@ import { resolve } from "node:path";
 import type { BranchView, CommitAnswer, CompactReport, ProjectStatusView, RebuildReport, VerifyReport } from "@finisher/core-types";
 import type { FinError, TxGetResult } from "@finisher/contracts";
 import { Engine } from "@finisher/fin-node";
-import { Context, Effect, Layer, type Scope, Semaphore } from "effect";
+import { Context, Effect, Layer, type Scope } from "effect";
+import { makeBranchLocks } from "./branch-locks.ts";
 import { isBusy } from "./busy-retry.ts";
 import { attempt, attemptJson, closedUnder, finError, isEngineDead } from "./errors.ts";
 import type { CallMeta } from "./diagnostics.ts";
@@ -13,7 +14,7 @@ import { Hubs } from "./hubs.ts";
 import { routeEngineEvent } from "./engine-events.ts";
 import { engineEvicted, opStream } from "./op-stream.ts";
 import { projectIdIn } from "./chain/resolve.ts";
-import { holdLibraries, type MediaJobPrepared, movedFrom, type OpenExpect, type OpenProject, type ProjectRef, pushRoots, rootsFor } from "./open-project.ts";
+import { holdLibraries, type MediaJobPrepared, movedFrom, type OpenExpect, type OpenProject, pastOwnLong, type ProjectRef, pushRoots, rootsFor } from "./open-project.ts";
 import { projectEvents, type StatusAt } from "./project-events.ts";
 import { OpenShare } from "./open-share.ts";
 import { ProjectIndex } from "./project-index.ts";
@@ -32,6 +33,41 @@ export const DEFAULT_IDLE_CLOSE_MS = 10 * 60_000;
 
 export const DEFAULT_HUB_CAPACITY = 1024;
 const MAIN = "main";
+
+/** A branch id (fin-core `branch::looks_like_id`: `br<n>`, `br<n>_<tag>`, any case). */
+const BRANCH_ID = /^br\d+(?:_[0-9a-hjkmnp-tv-z]{4})?$/i;
+
+/** The branch reference a commit's tx names (`main` when it names none). */
+const txBranch = (tx: unknown): string => {
+  const b = (tx as { branch?: unknown } | null)?.branch;
+  return typeof b === "string" ? b : MAIN;
+};
+
+/**
+ * The branches a history call changes or reads, to lock (U2 stage 3 Task 10): a merge, pick or
+ * drop its target (`into`; a merge takes only its target's lease, spec 4 §4.9.3), a review plan
+ * its target and source, the others their `branch`; a branch create none (its branch is new: no
+ * other call can name it). `undefined` for `recover`, whose set is known only inside it: the
+ * project lock.
+ */
+export function historyBranches(op: HistoryOp, payload: HistoryPayload): ReadonlyArray<string> | undefined {
+  const s = (f: string): string[] => (typeof payload[f] === "string" ? [payload[f]] : []);
+  switch (op) {
+    case "recover":
+      return undefined;
+    case "branchCreate":
+      return [];
+    case "merge":
+    case "cherryPick":
+    case "drop":
+    case "dropMany":
+      return s("into");
+    case "reviewPlan":
+      return [...s("into"), ...s("from")];
+    default:
+      return s("branch");
+  }
+}
 
 export function makeProjectRegistry(
   serverData: string,
@@ -66,8 +102,8 @@ export function makeProjectRegistry(
         const closes = Effect.forEach(
           [...byId.values()],
           (p) =>
-            // Waiting for the commit lock means no commit is in flight when the engine closes.
-            p.commitLock.withPermits(1)(
+            // Waiting for the project lock means no commit is in flight when the engine closes.
+            p.locks.project(
               Effect.promise(() => {
                 p.release?.();
                 p.release = () => {};
@@ -102,7 +138,7 @@ export function makeProjectRegistry(
         return existing;
       }
       epochs += 1;
-      const project: OpenProject = { engine, epoch: epochs, dir, commitLock: Semaphore.makeUnsafe(1), active: 0, lastUsed: Date.now(), retired: false };
+      const project: OpenProject = { engine, epoch: epochs, dir, locks: makeBranchLocks(), active: 0, lastUsed: Date.now(), retired: false };
       byId.set(engine.projectId, project);
       closedHere.delete(engine.projectId);
       byDir.set(dir, engine.projectId);
@@ -160,9 +196,9 @@ export function makeProjectRegistry(
       return closing;
     };
 
-    /** `project.close` and the idle close: under the commit lock, so no commit is in flight. */
+    /** `project.close` and the idle close: under the project lock, so no commit is in flight. */
     const closeProject = (p: OpenProject, onlyIfIdle: boolean): Effect.Effect<boolean, FinError> =>
-      p.commitLock.withPermits(1)(
+      p.locks.project(
         Effect.suspend(() => {
           if (byId.get(p.engine.projectId) !== p) return Effect.succeed(false);
           if (onlyIfIdle && !idle(p, Date.now())) return Effect.succeed(false);
@@ -303,7 +339,7 @@ export function makeProjectRegistry(
       const id = old.engine.projectId;
       index.touch(id, dir);
       for (const [folder, made] of created) if (made.projectId === id) created.delete(folder);
-      await Effect.runPromise(old.commitLock.withPermits(1)(Effect.promise(() => forget(old, "moved").catch(() => undefined))));
+      await Effect.runPromise(old.locks.project(Effect.promise(() => forget(old, "moved").catch(() => undefined))));
       // An eviction that raced this one closes without the lock: its lease must be let go too.
       await (closingDirs.get(old.dir) ?? Promise.resolve());
       try {
@@ -371,6 +407,54 @@ export function makeProjectRegistry(
     const resolveBranch = (projectId: string, branch: string): Effect.Effect<string, FinError> =>
       branch === MAIN ? Effect.succeed(MAIN) : on<string>(projectId, (e) => e.resolveBranch(branch));
 
+    /**
+     * The id `r` (a name or an id) names now, for its lock: an id needs no engine call (no
+     * branch name reads as an id, fin-core `name_rules`); a name is resolved after the
+     * registry's own long call (`pastOwnLong`), never keyed by itself because the engine was
+     * busy. One that names no branch locks as written (the engine refuses the call).
+     */
+    const lockId = (p: OpenProject, r: string): Effect.Effect<string, FinError> =>
+      r === MAIN || BRANCH_ID.test(r)
+        ? Effect.succeed(r.toLowerCase())
+        : Effect.catchIf(
+            attemptJson<string>(() => pastOwnLong(p, () => p.engine.resolveBranch(r))),
+            (e) => e.code === "BRANCH_NOT_FOUND" || e.code === "BRANCH_AMBIGUOUS",
+            () => Effect.succeed(r),
+          );
+
+    /**
+     * `effect` under `p`'s locks of the branches `refs` name (U2 stage 3 Task 10), each by its
+     * id (`lockId`), so a name and an id of one branch share its lock. A name that names
+     * another branch once the locks are held (a rename between) takes the locks again, at most
+     * twice; then the call runs (the engine answers it).
+     */
+    const underBranches =
+      (p: OpenProject, refs: ReadonlyArray<string>) =>
+      <A>(effect: Effect.Effect<A, FinError>): Effect.Effect<A, FinError> => {
+        const ids = Effect.forEach(refs, (r) => lockId(p, r));
+        const same = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.length === b.length && a.every((x, i) => x === b[i]);
+        const once = (n: number): Effect.Effect<A, FinError> =>
+          Effect.flatMap(ids, (held) =>
+            Effect.flatMap(
+              p.locks.branches(held)(
+                Effect.flatMap(refs.every((r) => r === MAIN || BRANCH_ID.test(r)) ? Effect.succeed(held) : ids, (now) =>
+                  same(held, now) || n >= 2 ? Effect.map(effect, (value) => ({ value })) : Effect.succeed(undefined),
+                ),
+              ),
+              (out) => (out === undefined ? once(n + 1) : Effect.succeed(out.value)),
+            ),
+          );
+        return once(0);
+      };
+
+    /** A history call's locks: its branches (`historyBranches`), or the project lock for a call that names none to lock (`recover`). */
+    const underHistory =
+      (p: OpenProject, op: HistoryOp, payload: HistoryPayload) =>
+      <A>(effect: Effect.Effect<A, FinError>): Effect.Effect<A, FinError> => {
+        const refs = historyBranches(op, payload);
+        return refs === undefined ? p.locks.project(effect) : underBranches(p, refs)(effect);
+      };
+
     return {
       create: (dir, name, rate, idemKey) =>
         Effect.suspend(() => {
@@ -420,7 +504,7 @@ export function makeProjectRegistry(
 
       commit: (projectId, tx, generation, meta, reach, dryRun = false) =>
         withOpen(projectId, (p) =>
-          using(p, Effect.andThen((dryRun ? commitGate?.dry : commitGate)?.(projectId, rootsFor(p.dir, rootDirs), tx, reach) ?? Effect.void, p.commitLock.withPermits(1)(
+          using(p, Effect.andThen((dryRun ? commitGate?.dry : commitGate)?.(projectId, rootsFor(p.dir, rootDirs), tx, reach) ?? Effect.void, underBranches(p, [txBranch(tx)])(
             Effect.uninterruptible(
               Effect.map(
                 call<Written<CommitAnswer>>(p, (e) =>
@@ -440,7 +524,7 @@ export function makeProjectRegistry(
 
       history: <O extends HistoryOp>(projectId: string, op: O, payload: HistoryPayload, meta?: CallMeta) =>
         withOpen(projectId, (p) =>
-          using(p, p.commitLock.withPermits(1)(
+          using(p, underHistory(p, op, payload)(
             Effect.uninterruptible(
               Effect.map(
                 call<Written<HistoryResults[O]>>(p, (e) => callEngine(e, op, payload, meta)),
@@ -492,7 +576,7 @@ export function makeProjectRegistry(
         Effect.suspend(() => {
           const p = byId.get(projectId);
           if (p === undefined) return Effect.fail(engineEvicted(projectId, closedHere.has(projectId) ? "closed" : "evicted"));
-          return using(p, p.commitLock.withPermits(1)(Effect.uninterruptible(asOwnLong(p, engineCall(p, (e) => f(e))))));
+          return using(p, p.locks.project(Effect.uninterruptible(asOwnLong(p, engineCall(p, (e) => f(e))))));
         }),
       ...branchReads(resolveBranch, on),
 

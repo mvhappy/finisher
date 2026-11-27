@@ -243,7 +243,10 @@ impl Store {
             claims,
             ..
         } = read;
-        // Its cache holds verified write-once files: still valid whatever happened meanwhile.
+        // Its cache holds verified write-once files: still valid whatever happened meanwhile,
+        // with what another pass verified since its walk began (an inline pass's, Task 10).
+        let mut scanner = scanner;
+        scanner.keep_since(&self.import.scanner);
         self.import.scanner = scanner;
         self.import.claims = claims;
         self.import.hydrate_from = hydrate_from;

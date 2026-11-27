@@ -1458,6 +1458,7 @@ fn caption_edits(p: &Project) -> Vec<(Project, Op, Vec<&'static str>)> {
             CaptionMerge {
                 item: "cap1".into(),
                 with: "cap2".into(),
+                keep_source: false,
             }
             .into(),
             vec!["t9"],

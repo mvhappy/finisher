@@ -12,6 +12,7 @@
 //! scanner's cache, so it decodes only files neither pass has verified. A brand-new branch of
 //! this device has no block (nothing can exist under a fresh id).
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use fin_core::CoreError;
@@ -27,12 +28,7 @@ impl Store {
     /// cache: it decodes only files neither has verified). An inline pass that fails (a busy
     /// or failing database) lifts nothing: a refusal, never a lost lease.
     pub(crate) fn lift(&mut self, branches: &[String]) -> Result<(), StoreError> {
-        let now = self.ctl.now();
-        let due: Vec<String> = in_id_order(branches)
-            .into_iter()
-            .filter(|b| self.holds(b))
-            .filter(|b| self.ctl.gate_of(b).is_some_and(|p| p.waited(now)))
-            .collect();
+        let due = self.lift_due(branches);
         if due.is_empty() {
             return Ok(());
         }
@@ -40,6 +36,29 @@ impl Store {
             self.ctl.open_gate(&b);
         }
         Ok(())
+    }
+
+    /// Which of `branches` [`Store::lift`] would lift now: held, blocked, their wait over.
+    pub(crate) fn lift_due(&self, branches: &[String]) -> Vec<String> {
+        let now = self.ctl.now();
+        in_id_order(branches)
+            .into_iter()
+            .filter(|b| self.holds(b))
+            .filter(|b| self.ctl.gate_of(b).is_some_and(|p| p.waited(now)))
+            .collect()
+    }
+
+    /// Lifts the blocks of `clean` that an inline pass planned at `started` found caught up and
+    /// may lift: still held, and lifted by a pass that started at `started` by the tick's own
+    /// rule (`Pending::lifted_by`: armed at or before it, its wait over by then; one armed
+    /// since, a re-take's, waits for a pass of its own). A write's phased inline pass
+    /// (`crate::write::phase`): its read ran without the store.
+    pub(crate) fn lift_clean(&mut self, clean: BTreeSet<String>, started: Instant) {
+        for b in clean {
+            if self.holds(&b) && self.ctl.gate_of(&b).is_some_and(|p| p.lifted_by(started)) {
+                self.ctl.open_gate(&b);
+            }
+        }
     }
 
     /// Each of `branches` is blocked as in `gate` (a snapshot from before a refused write or
@@ -112,6 +131,13 @@ impl Store {
             .ok()
             .flatten();
         Some((seed, failed))
+    }
+
+    /// Test hook: the paths the store's scanner cache holds verified entries for.
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn scanner_paths_for_test(&self) -> Vec<String> {
+        self.import.scanner.cached_paths_for_test()
     }
 
     /// Whether this server holds `branch` and the ordering rule does not block it: a

@@ -69,7 +69,7 @@ pub(crate) fn to_item(op: &Op) -> Op {
 /// schema-1 `asset.add` is `SCHEMA_VERSION {reason: "assetLocation"}`, as the client-op step
 /// from 8 refuses a schema-8 one (schema 9 names the file by location, arch D40); a schema-1 tx
 /// with another op is `SCHEMA_VERSION` (with `opIndex`). A tx at an older schema whose steps up
-/// are identities for client txs (none since 8 → 9, `upgrade::client_tx_upgrades`) is stamped
+/// are identities for client txs (none since 12 → 13, #728, `upgrade::client_tx_upgrades`) is stamped
 /// with the current one; any other version is left for the apply to refuse. Ids, bindings and
 /// `argsHash` are untouched.
 ///
