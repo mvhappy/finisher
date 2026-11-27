@@ -2,7 +2,7 @@
 // compositor, a fake RPC and a fake Lottie host: pictures by layer, the look's skip codes, the
 // Lottie upload (straight, as it is), a lost device, and the player's provider order.
 import { describe, expect, it } from "vitest";
-import { type CompositorGlue, CompositorProvider, type CompositorOptions, resetMeasuredIngest, type WasmCompositor } from "../src/compositor-provider.ts";
+import { type CompositorGlue, CompositorProvider, type CompositorOptions, lottieScale, resetMeasuredIngest, type WasmCompositor } from "../src/compositor-provider.ts";
 import type { LottieJob, LottieResult } from "../src/lottie/host.ts";
 import { engineOrder, type DrawRequest, type ProviderContext } from "../src/provider.ts";
 import { CanvasSurfaces } from "../src/render-worker.ts";
@@ -529,5 +529,75 @@ describe("canvas surfaces (re-check fixes)", () => {
     cs.surface().show({});
     await new Promise((r) => setTimeout(r, 0));
     expect(log).toEqual(["attach", "free"]);
+  });
+});
+
+describe("lottie raster scale", () => {
+  // The look's effective scale (`fin-workers` `lotties.rs` `effective_scale`): the fit base box over
+  // the intrinsic width × the larger transform scale × the larger out / frame ratio.
+  it("lottie_scale_is_the_looks_effective_scale", () => {
+    const frame = { width: 1080, height: 1920 };
+    const out = { width: 360, height: 640 };
+    expect(lottieScale({ width: 512, height: 512 }, { fit: "contain", transform: { scale: [0.5, -0.25] } }, frame, out)).toBeCloseTo((1080 / 512) * 0.5 * (360 / 1080), 12);
+    expect(lottieScale({ width: 512, height: 512 }, { fit: "cover", transform: { scale: [1, 1] } }, frame, out)).toBeCloseTo((1920 / 512) * (360 / 1080), 12);
+    expect(lottieScale({ width: 512, height: 512 }, { fit: "none", transform: { scale: [2, 1] } }, frame, frame)).toBe(2);
+    // No intrinsic size known: the fit counts as 1.
+    expect(lottieScale(undefined, { transform: { scale: [0.5, 0.5] } }, frame, frame)).toBe(0.5);
+  });
+
+  it("the_draw_asks_the_effective_scale_and_keeps_a_size_refusals_side", async () => {
+    const jobs: LottieJob[] = [];
+    const refusal = { code: "TEMPLATE_UNCHECKED", message: "unchecked", details: { reason: "sizeUnchecked", side: 1024 } };
+    const s = setup({ lottie: async (job) => (jobs.push(job), { layer: job.layer, ok: false, error: refusal }), verdicts: [{ state: "pass", blake3: "b3", side: 512 }, { state: "checking" }, { state: "checking" }] });
+    const p = await s.open();
+    await p.draw(req(1));
+    await p.draw(req(2));
+    // The size refusal's side is asked again while its check runs, not dropped.
+    expect(s.asked).toEqual([
+      { projectId: "p1", asset: "a3", branch: "main" },
+      { projectId: "p1", asset: "a3", branch: "main", side: 1024 },
+      { projectId: "p1", asset: "a3", branch: "main", side: 1024 },
+    ]);
+    p.close();
+  });
+});
+
+describe("lottie size classes", () => {
+  // A size the first verdict does not cover, whose sized pass the server already holds: asked with
+  // `{side}` and drawn again in the same frame, so the layer is never skipped for it.
+  it("a_covered_size_draws_in_the_same_frame", async () => {
+    const jobs: LottieJob[] = [];
+    let n = 0;
+    const refusal = { code: "TEMPLATE_UNCHECKED", message: "unchecked", details: { reason: "sizeUnchecked", side: 1024 } };
+    const s = setup({
+      verdicts: [{ state: "pass", blake3: "b3", side: 512 }, { state: "pass", blake3: "b3", side: 1024 }],
+      lottie: async (job) => (jobs.push(job), ++n === 1 ? { layer: job.layer, ok: false, error: refusal } : { layer: job.layer, ok: true, frame: { width: 2, height: 2, display: { width: 2, height: 2 }, frame: 0, rgba: new Uint8Array(16) } }),
+    });
+    const p = await s.open();
+    const d = await p.draw(req(1));
+    expect(jobs.map((j) => j.verdict)).toEqual([{ state: "pass", blake3: "b3", side: 512 }, { state: "pass", blake3: "b3", side: 1024 }]);
+    expect(d.skipped.filter((x) => x.item === "g1")).toEqual([]);
+    expect(s.calls.textures).toHaveLength(1);
+    p.close();
+  });
+});
+
+describe("lottie size classes (waiting)", () => {
+  // A sized pass that does not cover the side yet is not kept: the next frame asks again (with the
+  // side), and draws once the server's sized check has passed.
+  it("an_uncovering_pass_is_asked_again_until_the_sized_check_passes", async () => {
+    const refusal = { code: "TEMPLATE_UNCHECKED", message: "unchecked", details: { reason: "sizeUnchecked", side: 1024 } };
+    const covered = (v: { side?: number } | undefined) => (v?.side ?? 0) >= 1024;
+    const s = setup({
+      verdicts: [{ state: "pass", blake3: "b3", side: 512 }, { state: "pass", blake3: "b3", side: 512 }, { state: "pass", blake3: "b3", side: 512 }, { state: "pass", blake3: "b3", side: 1024 }],
+      lottie: async (job) => (covered(job.verdict as { side?: number }) ? { layer: job.layer, ok: true, frame: { width: 2, height: 2, display: { width: 2, height: 2 }, frame: 0, rgba: new Uint8Array(16) } } : { layer: job.layer, ok: false, error: refusal }),
+    });
+    const p = await s.open();
+    const d1 = await p.draw(req(1));
+    const d2 = await p.draw(req(2));
+    const d3 = await p.draw(req(3));
+    expect([d1, d2, d3].map((d) => d.skipped.some((x) => x.item === "g1"))).toEqual([true, true, false]);
+    expect(s.asked.slice(1).every((a) => (a as { side?: number }).side === 1024)).toBe(true);
+    p.close();
   });
 });

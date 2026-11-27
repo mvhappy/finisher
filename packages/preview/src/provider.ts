@@ -116,7 +116,7 @@ export interface ProviderContext {
   /** The render worker's transferred canvas (the compositor provider draws on it with WebGPU). */
   readonly canvas?: OffscreenCanvas;
   /** Each asset's kind and a video's display size, from the project at mount (the compositor provider's). */
-  readonly assets?: Readonly<Record<string, { readonly kind: string; readonly display?: { readonly width: number; readonly height: number }; readonly fontFamilies?: readonly string[] }>>;
+  readonly assets?: Readonly<Record<string, { readonly kind: string; readonly display?: { readonly width: number; readonly height: number }; readonly fontFamilies?: readonly string[]; readonly size?: { readonly width: number; readonly height: number } }>>;
   /** `project.fonts` as JSON (the Lottie text slots' pins). */
   readonly fontPins?: string;
   /** Said once a compositor holds the canvas's WebGPU context (a later provider's surface then goes through a compositor). */
@@ -128,8 +128,9 @@ export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;
 /**
  * Whether the player tries the compositor provider without being asked (`PlayerOptions.providers`):
  * false until it draws every kind of layer the server's frames do. Today it leaves out measured
- * captions (no caption raster in the client yet), checked SVGs (the raster worker is not wired to
- * it) and, while `LOTTIE_CLIENT` is false, Lottie layers, which server frames draw (6F Task 9).
+ * captions (no caption raster in the client yet) and checked SVGs (the raster worker is not wired
+ * to it), which server frames draw (6F Task 9). Lottie layers it draws through the Lottie worker
+ * while `LOTTIE_CLIENT` is on (Task 18's passing pair).
  */
 export const COMPOSITOR_BY_DEFAULT = false;
 

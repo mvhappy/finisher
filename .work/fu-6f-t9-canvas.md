@@ -4,7 +4,7 @@
 6F Task 9 (#807): `Picture::Texture`, canvas output, web warm, fin-wasm canvas/texture/planes bindings, the measured ingest, the compositor provider; review B1–B4 and optional items fixed.
 
 ## Status
-- Stacked on fu-6f-t8-async-device; integration a800254b8 (with #806) merged. Not merged into integration; coordinator lands after review, after Task 8.
+- Stacked on fu-6f-t8-async-device; integration f74fe8050 merged (62feca863; Task 18: client Lottie on). Not merged into integration; coordinator lands after review, after Task 8.
 - Compositor provider registered, off by default (`COMPOSITOR_BY_DEFAULT = false`, accepted); `PlayerOptions.providers` / e2e `FIN_PREVIEW_PROVIDER` picks it.
 
 ## Next step

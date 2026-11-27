@@ -88,6 +88,8 @@ export interface AssetInfo {
   readonly display?: { readonly width: number; readonly height: number };
   /** A Lottie template's font families (`LottieInfo.fonts`): the pins its text slots need. */
   readonly fontFamilies?: readonly string[];
+  /** A Lottie template's intrinsic size (`LottieInfo.width`, `height`): its raster's effective scale. */
+  readonly size?: { readonly width: number; readonly height: number };
 }
 
 /** What the provider is opened with beyond the render worker's context. */
@@ -117,6 +119,29 @@ interface Layer extends PlanLayerLike {
   readonly source?: { readonly asset: string; readonly time: string } | undefined;
   readonly graphic?: ({ readonly asset: string; readonly slots?: Readonly<Record<string, unknown>> } & Record<string, unknown>) | undefined;
   readonly transform?: { readonly scale?: readonly [number, number] } | undefined;
+  readonly fit?: string;
+}
+
+/**
+ * The scale a Lottie template of `intrinsic` size is drawn at in an output of `out` (the look's
+ * `effective_scale`, `fin-workers` `lotties.rs`, as an SVG's): the `fit` base box over the intrinsic
+ * width, × the larger transform scale, × the larger `out / frame` ratio. With no intrinsic size
+ * known, the fit counts as 1.
+ */
+export function lottieScale(
+  intrinsic: { readonly width: number; readonly height: number } | undefined,
+  l: { readonly fit?: string; readonly transform?: { readonly scale?: readonly number[] } | undefined },
+  frame: { readonly width: number; readonly height: number },
+  out: { readonly width: number; readonly height: number },
+): number {
+  let fit = 1;
+  if (intrinsic !== undefined) {
+    const [dw, dh] = [Math.max(intrinsic.width, 1), Math.max(intrinsic.height, 1)];
+    fit = l.fit === "none" ? 1 : l.fit === "cover" ? Math.max(frame.width / dw, frame.height / dh) : Math.min(frame.width / dw, frame.height / dh);
+  }
+  const [sx = 1, sy = 1] = l.transform?.scale ?? [1, 1];
+  const ratio = Math.max(out.width / Math.max(frame.width, 1), out.height / Math.max(frame.height, 1));
+  return fit * Math.max(Math.abs(sx), Math.abs(sy)) * ratio;
 }
 
 /** The key a layer's picture is set under: `item@local`, an image's item (`fin-wasm` `core::compositor::picture_key`). */
@@ -163,6 +188,8 @@ export class CompositorProvider implements FrameProvider {
   readonly #images = new Map<string, Raster | FinErrorLike>();
   readonly #lottie: Pick<LottieHost, "draw" | "close"> | undefined;
   readonly #verdicts = new Map<string, TemplateVerdict>();
+  /** The largest raster side a template's draws were refused for (`sizeUnchecked`): every verdict asked for it carries it, so its sized check is the one waited for. */
+  readonly #sides = new Map<string, number>();
   /** The Lottie upload textures by layer path, reused while the frame size holds. */
   readonly #uploads = new Map<string, { texture: UploadTexture; width: number; height: number }>();
   /** The font files the Lottie worker holds (by SHA-256), and the slot images' bytes by asset. */
@@ -273,7 +300,7 @@ export class CompositorProvider implements FrameProvider {
       if (l.kind === "clip" && l.source !== undefined) held = await this.#clip(l, path, key, r, skip);
       else if (l.kind === "image" && l.source !== undefined && this.#kind(l.source.asset) !== "svg") held = await this.#image(l, key, skip);
       else if (l.kind === "graphic" && l.graphic !== undefined && this.#lottie !== undefined) {
-        held = await this.#graphic(l, path, key, skip);
+        held = await this.#graphic(l, path, key, plan, skip);
         if (held !== undefined) lottieDrawn.add(l.item);
       }
       // A skip never draws: a key skipped this frame stays out even if another instance set it.
@@ -356,26 +383,40 @@ export class CompositorProvider implements FrameProvider {
   }
 
   /** A Lottie layer's frame onto a texture of the compositor's device under `key`; what it holds, or undefined after a refusal (the layer's skip). */
-  async #graphic(l: Layer, path: string, key: string, skip: Skip): Promise<unknown> {
+  async #graphic(l: Layer, path: string, key: string, plan: FramePlanLike, skip: Skip): Promise<unknown> {
     const asset = l.graphic!.asset;
-    const verdict = await this.#verdict(asset, undefined);
-    const scale = Math.max(...(l.transform?.scale ?? [1, 1]).map(Math.abs), 1e-6);
+    const verdict = await this.#verdict(asset);
+    const frame = (plan as { resolution?: { width: number; height: number } }).resolution ?? { width: 1, height: 1 };
+    const cv = this.#o.canvas as { width?: number; height?: number };
+    const out = typeof cv.width === "number" && typeof cv.height === "number" ? { width: cv.width, height: cv.height } : frame;
+    const scale = Math.max(lottieScale(this.#o.assets?.[asset]?.size, l, frame, out), 1e-6);
     const fonts = await this.#fonts(asset);
     const images = await this.#slotBytes(l.graphic!.slots);
-    const got = await this.#lottie!.draw({
+    const job = (v: TemplateVerdict) => ({
       layer: l.item,
       asset,
-      verdict,
+      verdict: v,
       bytes: () => this.#ctx.bytes.readAll({ projectId: this.#ctx.projectId, asset, branch: this.#ctx.branch }),
       draw: { graphic: JSON.stringify(l.graphic), scale, pins: this.#o.fontPins ?? "{}", fonts, images },
     });
+    let got = await this.#lottie!.draw(job(verdict));
+    if (!got.ok) {
+      const side = got.error.details.side;
+      if (got.error.code === "TEMPLATE_UNCHECKED" && got.error.details.reason === "sizeUnchecked" && typeof side === "number" && side > (this.#sides.get(asset) ?? 0)) {
+        // A size the pass does not cover: its sized check is asked for (and started) from now on;
+        // a pass the server already holds for it is drawn in this same frame.
+        this.#sides.set(asset, side);
+        this.#verdicts.delete(asset);
+        const sized = await this.#verdict(asset);
+        if (sized.state === "pass") got = await this.#lottie!.draw(job(sized));
+      }
+    }
+    // A size still refused: the verdict is not kept, so the next frame asks again (with the side)
+    // until the server's sized check has passed.
+    if (!got.ok && got.error.code === "TEMPLATE_UNCHECKED" && got.error.details.reason === "sizeUnchecked") this.#verdicts.delete(asset);
     if (!got.ok) {
       // A worker that crashed held no fonts any more: the next one is sent them again.
       if (got.error.details.reason === "rasterWorkerCrashed") this.#fontsSent.clear();
-      if (got.error.code === "TEMPLATE_UNCHECKED" && got.error.details.reason === "sizeUnchecked") {
-        this.#verdicts.delete(asset);
-        await this.#verdict(asset, got.error.details.side as number | undefined);
-      }
       skip(l, got.error.code, { ...got.error.details });
       return undefined;
     }
@@ -389,7 +430,8 @@ export class CompositorProvider implements FrameProvider {
     }
   }
 
-  async #verdict(asset: string, side: number | undefined): Promise<TemplateVerdict> {
+  async #verdict(asset: string): Promise<TemplateVerdict> {
+    const side = this.#sides.get(asset);
     const had = this.#verdicts.get(asset);
     if (had !== undefined && had.state !== "checking") return had;
     const rpc = this.#ctx.rpc as unknown as { mediaTemplateVerdict(p: { projectId: string; asset: string; branch: string; side?: number }): Promise<TemplateVerdict> };

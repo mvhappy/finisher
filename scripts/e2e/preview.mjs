@@ -49,13 +49,17 @@ const CANVAS = { width: 360, height: 640 };
 const PROVIDER = process.env.FIN_PREVIEW_PROVIDER;
 if (PROVIDER !== undefined && !["compositor", "serverFrames"].includes(PROVIDER)) throw new Error(`FIN_PREVIEW_PROVIDER is compositor or serverFrames, not ${PROVIDER}`);
 /**
- * What the compositor provider reports beyond the look's own skips by design, as `[code, reason]`:
- * while client Lottie is off (`lottie/client.json`), a Lottie layer is `LAYER_UNAVAILABLE {reason:
- * lottieUnmeasured}` there (the look draws it; server frames do too). Matched by code and reason,
- * only for that provider.
+ * What the compositor provider reports beyond the look's own skips by design, as `[code, reason]`,
+ * matched by code and reason, only for that provider, and logged:
+ * - client Lottie off (`lottie/client.json`): a Lottie layer is `LAYER_UNAVAILABLE {reason:
+ *   lottieUnmeasured}` (the look draws it; server frames do too);
+ * - client Lottie on: the first draw at a raster size class the template's pass does not cover yet
+ *   is `TEMPLATE_UNCHECKED {reason: sizeUnchecked, retryable: true}` (Task 17's #238 gate). The
+ *   client's class (a 360 px canvas) is not the look's, so its sized check starts on that refusal
+ *   and the layer is drawn once it has passed.
  */
 const lottieClient = JSON.parse(readFileSync(join(ROOT, "packages", "preview", "src", "lottie", "client.json"), "utf8")).enabled === true;
-const BY_DESIGN = { compositor: lottieClient ? [] : [["LAYER_UNAVAILABLE", "lottieUnmeasured"]], serverFrames: [] };
+const BY_DESIGN = { compositor: lottieClient ? [["TEMPLATE_UNCHECKED", "sizeUnchecked"]] : [["LAYER_UNAVAILABLE", "lottieUnmeasured"]], serverFrames: [] };
 /** The dissolve's time and the times 1 and 2 frames after it (30 fps): its distance from the look's still is logged at each. */
 const DISSOLVE = ["49/5", "59/6", "148/15"];
 /**
@@ -342,9 +346,10 @@ export async function run() {
     if (!ids.every((n, i) => i === 0 || n >= ids[i - 1])) throw new Error(`frame ids went back: ${JSON.stringify(ids)}`);
     if (ids.length < 5) throw new Error(`only ${ids.length} frames in 10 s of reel`);
     const allowed = BY_DESIGN[mounted.provider] ?? [];
-    const byDesign = (n) => allowed.some(([code, reason]) => n.code === code && n.details?.reason === reason);
+    const byDesign = (n) => allowed.some(([code, reason]) => n.code === code && n.details?.reason === reason && (code !== "TEMPLATE_UNCHECKED" || n.details?.retryable === true));
     if (seen.notices.some(byDesign)) log(`by design for provider ${mounted.provider} (not compared): ${allowed.map((x) => x.join(" ")).join("; ")}`);
     const beyond = codes(seen.notices.filter((n) => !byDesign(n))).filter((c) => !expected.includes(c));
+    for (const n of seen.notices.filter((x) => beyond.includes(x.code))) log(`beyond the look: ${n.code} ${JSON.stringify(n.details ?? {})}`);
     log(`engine notices: ${[...new Set(seen.notices.map((n) => [n.code, n.details?.reason, n.details?.kind].filter(Boolean).join(" ")))].join("; ") || "none"}`);
     const scrubbed = await scrub(page, shots, "engine");
     // The dissolve's distance from the look's still, the same frame and 1-2 frames off (each provider's bound is measured so).
