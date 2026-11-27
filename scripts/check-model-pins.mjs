@@ -55,8 +55,14 @@ import { report, rootArg } from "./walk.mjs";
 
 /** pl §18.2: the licences a model may carry. */
 export const LICENCES = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "CC-BY-4.0"];
-/** Corpus and per-file licences (owner decision 6: no NC, ND or SA anywhere). */
+/** Corpus licences (owner decision 6: no NC, ND or SA anywhere). */
 export const CORPUS_LICENCES = ["CC-BY-4.0", "CC0-1.0", "PD"];
+/** A listed file's own licence (`testdata/speech-gate/PROTOCOL.md` §1: public domain, CC0 or CC BY
+ * of any version; no NC, ND or SA). `CC-BY` is CC BY whose version the file's licence text does
+ * not state (MUSAN's FMA blocks: "licensed under a Attribution License"); such a file must carry
+ * that text as `licenceText`, naming Attribution and no NC, ND or SA term. */
+export const FILE_LICENCES = ["CC-BY-1.0", "CC-BY-2.0", "CC-BY-2.5", "CC-BY-3.0", "CC-BY-4.0", "CC-BY", "CC0-1.0", "PD"];
+const RESTRICTED_TEXT = /share[\s-]*alike|non[\s-]*commercial|no[\s-]*deriv|\bby-(?:sa|nc|nd)\b|\b(?:nc|nd|sa)\b/i;
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const ID = /^[a-z0-9._-]{1,128}$/;
@@ -352,7 +358,11 @@ export function checkCorpora(doc) {
       if (!/^https:\/\//.test(a.url ?? "") && a.url !== null) bad(`${a.name}: url must be https (or null when only an account can download it)`);
       if (a.sha256 == null ? !(typeof a.sha256Owed === "string" && a.sha256Owed) : !HEX64.test(a.sha256)) bad(`${a.name}: sha256 must be 64 hex digits, or null with sha256Owed saying who records it`);
     }
-    for (const f of c.files ?? []) if (!CORPUS_LICENCES.includes(f.licence) || NC_ND_SA.test(f.licence ?? "")) bad(`${f.path}: licence ${f.licence} is refused (no NC, ND or SA file enters any list)`);
+    for (const f of c.files ?? []) {
+      if (!FILE_LICENCES.includes(f.licence) || NC_ND_SA.test(f.licence ?? "")) bad(`${f.path}: licence ${f.licence} is refused (no NC, ND or SA file enters any list)`);
+      else if (f.licence === "CC-BY" && !(typeof f.licenceText === "string" && /attribution/i.test(f.licenceText) && !RESTRICTED_TEXT.test(f.licenceText)))
+        bad(`${f.path}: an unversioned CC-BY needs its licenceText naming Attribution and no NC, ND or SA term`);
+    }
     if (c.terms?.required && !(c.terms.accepted === true || typeof c.terms.owedBy === "string")) bad("its download terms are neither accepted nor owed by someone");
   }
   return out;

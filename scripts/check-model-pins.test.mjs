@@ -332,6 +332,39 @@ test("corpora: no NC, ND or SA anywhere, a pinned or owed SHA-256 per archive, a
   assert.match(at(checkCorpora(r)), /CORPUS_PIN: librispeech: releaseDate/);
 });
 
+test("corpora: a file may be CC BY of any version, CC0 or PD (PROTOCOL.md §1)", () => {
+  for (const lic of ["CC-BY-1.0", "CC-BY-2.0", "CC-BY-2.5", "CC-BY-3.0", "CC-BY-4.0", "CC0-1.0", "PD"]) {
+    const c = corpora();
+    c.corpora[1].files[0].licence = lic;
+    assert.deepEqual(checkCorpora(c), [], lic);
+  }
+  for (const lic of ["CC-BY-SA-3.0", "CC-BY-NC-3.0", "CC-BY-ND-2.5", "CC-BY-NC-ND-3.0", "CC-BY-5.0", "GPL-3.0"]) {
+    const c = corpora();
+    c.corpora[1].files[0].licence = lic;
+    assert.match(at(checkCorpora(c)), /CORPUS_PIN: musan: music\/fma\/x.wav: licence/, lic);
+  }
+});
+
+test("corpora: an unversioned CC-BY file needs Attribution text without NC, ND or SA", () => {
+  const ok = corpora();
+  Object.assign(ok.corpora[1].files[0], { licence: "CC-BY", licenceText: "Memory Bank by Airglow is licensed under a Attribution License." });
+  assert.deepEqual(checkCorpora(ok), []);
+  const missing = corpora();
+  missing.corpora[1].files[0].licence = "CC-BY";
+  assert.match(at(checkCorpora(missing)), /unversioned CC-BY needs its licenceText/);
+  for (const text of [
+    "X is licensed under a Attribution-ShareAlike License.",
+    "X is licensed under a Attribution-NonCommercial License.",
+    "X is licensed under a Attribution-Noncommercial-No Derivative Works License.",
+    "Attribution (CC BY-SA)",
+    "X is licensed under a Creative Commons License.",
+  ]) {
+    const c = corpora();
+    Object.assign(c.corpora[1].files[0], { licence: "CC-BY", licenceText: text });
+    assert.match(at(checkCorpora(c)), /unversioned CC-BY needs its licenceText/, text);
+  }
+});
+
 test("the gate passes on the repository's own lock, ORT pin and corpus list", () => {
   const r = runGate("./check-model-pins.mjs", []);
   assert.equal(r.code, 0, r.out);
