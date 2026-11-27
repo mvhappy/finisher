@@ -121,10 +121,10 @@ impl Compositor {
         }
     }
 
-    /// Microseconds the last successful [`Compositor::render`] spent reading the picture
-    /// back from the GPU (`render.stats`' `readback` phase), or the last
-    /// [`Compositor::scale_nv12`] spent mapping and copying out its planes once the GPU had
-    /// finished the scale (0 on the CPU path, which reads nothing back).
+    /// Microseconds the last successful [`Compositor::render`] or [`Compositor::scale_nv12`]
+    /// spent mapping and copying its output out of the GPU once the GPU had finished the work
+    /// (`render.stats`' `readback` phase; the GPU's execution is the caller's `composite`). 0
+    /// after a scale on the CPU path, which reads nothing back.
     pub fn last_readback_micros(&self) -> u64 {
         self.last_readback_micros
     }
@@ -198,6 +198,9 @@ impl Compositor {
             });
         }
         let (skipped, buffer) = self.scoped(gpu, out, |c| c.encode(gpu, plan, src, out, start))?;
+        // The render is waited for first, so the readback time is the map and copy out alone,
+        // as `scale_nv12`'s is (#113).
+        readback::wait(gpu)?;
         let started = std::time::Instant::now();
         let rgba8 = readback::read(gpu, &buffer, out.width, out.height)?;
         self.last_readback_micros =
