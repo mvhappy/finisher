@@ -43,6 +43,44 @@ function openFresh(path) {
   return openSync(path, "wx");
 }
 
+/** Streams `url` into a fresh `<dest>.part` through the named hashes (`["sha256", …]`), read
+ * only up to the pinned `bytes` (a longer body is aborted there) and refused unless exactly that
+ * long. Returns `{part, digests}`; the `.part` is removed on any failure. */
+async function download(url, dest, algos, { fetchFn = fetch, label = url, bytes } = {}) {
+  if (!(Number.isInteger(bytes) && bytes > 0)) throw new Error(`${label}: no pinned size (bytes)`);
+  mkdirSync(dirname(dest), { recursive: true });
+  const part = `${dest}.part`;
+  let fd;
+  try {
+    const res = await fetchFn(url, { redirect: "follow" });
+    if (!res.ok || !res.body) throw new Error(`${label}: HTTP ${res.status}`);
+    fd = openFresh(part);
+    const hs = algos.map((a) => createHash(a));
+    let got = 0;
+    const reader = res.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        got += value.length;
+        if (got > bytes) throw new Error(`${label}: the body is more than the pinned ${bytes} bytes`);
+        for (const h of hs) h.update(value);
+        writeSync(fd, value);
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    closeSync(fd);
+    fd = undefined;
+    if (got !== bytes) throw new Error(`${label}: the body is ${got} bytes, the pin says ${bytes}`);
+    return { part, digests: Object.fromEntries(algos.map((a, i) => [a, hs[i].digest("hex")])) };
+  } catch (e) {
+    if (fd !== undefined) closeSync(fd);
+    rmSync(part, { force: true });
+    throw e;
+  }
+}
+
 /** Downloads `url` to `dest` unless a file with SHA-256 `sha256` is already there, then
  * verifies it. The body goes to `<dest>.part` first and is renamed only after it verifies; it
  * is read only up to the pinned `bytes` (a longer body is aborted there), must be exactly that
@@ -53,40 +91,29 @@ export async function fetchPinned(url, dest, sha256, { fetchFn = fetch, label = 
     await verifyFile(dest, sha256, label);
     return dest;
   }
-  mkdirSync(dirname(dest), { recursive: true });
-  const part = `${dest}.part`;
-  let fd;
-  try {
-    const res = await fetchFn(url, { redirect: "follow" });
-    if (!res.ok || !res.body) throw new Error(`${label}: HTTP ${res.status}`);
-    fd = openFresh(part);
-    const h = createHash("sha256");
-    let got = 0;
-    const reader = res.body.getReader();
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        got += value.length;
-        if (got > bytes) throw new Error(`${label}: the body is more than the pinned ${bytes} bytes`);
-        h.update(value);
-        writeSync(fd, value);
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
-    }
-    closeSync(fd);
-    fd = undefined;
-    if (got !== bytes) throw new Error(`${label}: the body is ${got} bytes, the pin says ${bytes}`);
-    const digest = h.digest("hex");
-    if (digest !== sha256) throw new Error(`${label}: SHA-256 mismatch (expected ${sha256}, got ${digest})`);
-    renameSync(part, dest);
-    return dest;
-  } catch (e) {
-    if (fd !== undefined) closeSync(fd);
+  const { part, digests } = await download(url, dest, ["sha256"], { fetchFn, label, bytes });
+  if (digests.sha256 !== sha256) {
     rmSync(part, { force: true });
-    throw e;
+    throw new Error(`${label}: SHA-256 mismatch (expected ${sha256}, got ${digests.sha256})`);
   }
+  renameSync(part, dest);
+  return dest;
+}
+
+/** The first fetch of an archive its publisher pins by MD5 only: downloads `url` (exactly
+ * `bytes` long) and refuses it unless its MD5 is `md5`; then renames it to `destOf(sha256)` and
+ * returns the SHA-256, which the caller records so every later fetch is SHA-256-pinned. */
+export async function fetchByMd5(url, destOf, md5, { fetchFn = fetch, label = url, bytes, tmp } = {}) {
+  if (!/^[0-9a-f]{32}$/.test(md5 ?? "")) throw new Error(`${label}: no published MD5`);
+  const { part, digests } = await download(url, tmp, ["sha256", "md5"], { fetchFn, label, bytes });
+  if (digests.md5 !== md5) {
+    rmSync(part, { force: true });
+    throw new Error(`${label}: MD5 mismatch (published ${md5}, got ${digests.md5})`);
+  }
+  const dest = destOf(digests.sha256);
+  mkdirSync(dirname(dest), { recursive: true });
+  renameSync(part, dest);
+  return digests.sha256;
 }
 
 /** `want` as a checked map: member name → `{dest, sha256?}`. */
@@ -307,5 +334,81 @@ export function extractZip(file, want) {
   } catch (e) {
     for (const s of map.values()) rmSync(s.dest, { force: true });
     throw e;
+  }
+}
+
+/** Streams `stream` (a `.tar.gz`) and calls `want(name, size)` for each regular member; it
+ * returns how many leading bytes of the body it wants (0 for none, `Infinity` for all), which
+ * `got(name, body)` then receives. For listing a corpus (transcripts, audio headers) without
+ * writing anything. Links and other entries are skipped; `want` returning a negative number stops
+ * the scan there (the rest of the archive is not read). */
+export async function scanTarGz(stream, want, got) {
+  let state = "header";
+  let hdr = Buffer.alloc(0);
+  let remaining = 0;
+  let pad = 0;
+  let cur; // { name, keep, chunks, have } of a member being read
+  let special;
+  let override;
+  const endBody = () => {
+    if (cur) got(cur.name, Buffer.concat(cur.chunks));
+    if (special) {
+      const body = Buffer.concat(special.chunks);
+      override = special.type === "x" ? paxPath(body) : cstr(body);
+    }
+    cur = special = undefined;
+    state = pad ? "pad" : "header";
+  };
+  const gunzip = createGunzip();
+  try {
+    outer: for await (const chunk of stream.pipe(gunzip)) {
+      let buf = chunk;
+      while (buf.length) {
+        if (state === "header") {
+          const take = buf.subarray(0, 512 - hdr.length);
+          hdr = Buffer.concat([hdr, take]);
+          buf = buf.subarray(take.length);
+          if (hdr.length < 512) continue;
+          const h = hdr;
+          hdr = Buffer.alloc(0);
+          if (h.every((b) => b === 0)) break outer;
+          const type = String.fromCharCode(h[156] || 0x30);
+          remaining = octal(h.subarray(124, 136));
+          pad = (512 - (remaining % 512)) % 512;
+          if (type === "x" || type === "L") special = { type, chunks: [] };
+          else {
+            const prefix = cstr(h.subarray(345, 500));
+            const raw = override ?? (prefix ? `${prefix}/${cstr(h.subarray(0, 100))}` : cstr(h.subarray(0, 100)));
+            override = undefined;
+            if (type === "0" || type === "\0") {
+              const name = memberName(raw);
+              const keep = want(name, remaining);
+              if (keep < 0) break outer;
+              if (keep > 0) cur = { name, keep, chunks: [], have: 0 };
+            }
+          }
+          if (remaining === 0) endBody();
+          else state = "body";
+        } else if (state === "body") {
+          const take = buf.subarray(0, remaining);
+          buf = buf.subarray(take.length);
+          remaining -= take.length;
+          if (cur && cur.have < cur.keep) {
+            const part = take.subarray(0, Math.min(take.length, cur.keep - cur.have));
+            cur.chunks.push(Buffer.from(part));
+            cur.have += part.length;
+          } else if (special) special.chunks.push(Buffer.from(take));
+          if (remaining === 0) endBody();
+        } else {
+          const take = Math.min(pad, buf.length);
+          buf = buf.subarray(take);
+          pad -= take;
+          if (pad === 0) state = "header";
+        }
+      }
+    }
+  } finally {
+    gunzip.destroy();
+    stream.destroy?.();
   }
 }

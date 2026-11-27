@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
-import { extractTarGz, fetchPinned } from "./archive.mjs";
+import { extractTarGz, fetchPinned, scanTarGz } from "./archive.mjs";
 import { sha, tarGz } from "./archive-fixture.mjs";
 import { fixtureRoot, NO_LINKS } from "./gate-helpers.mjs";
 
@@ -53,4 +53,29 @@ test("a symlink at a destination is replaced, never followed", { skip: NO_LINKS 
   symlinkSync(target, join(root, "d.bin.part"));
   await fetchPinned("https://x/d", join(root, "d.bin"), sha(body), { fetchFn: respond([body]), bytes: body.length });
   assert.equal(readFileSync(target, "utf8"), "keep");
+});
+
+test("scanTarGz visits every regular member and hands over at most the bytes asked for", async () => {
+  const root = fixtureRoot({});
+  const file = join(root, "a.tar.gz");
+  const long = `${"d/".repeat(60)}long.txt`;
+  writeFileSync(file, tarGz([
+    { name: "a/one.txt", data: "first file" },
+    { name: "a/link", type: "2" },
+    { name: long, data: "long name" },
+    { name: "a/two.bin", data: Buffer.alloc(3000, 7) },
+  ]));
+  const seen = [];
+  await scanTarGz(createReadStream(file), (name, size) => {
+    seen.push([name, size]);
+    return name.endsWith(".bin") ? 4 : name.endsWith(".txt") ? Infinity : 0;
+  }, (name, body) => seen.push([name, body.toString("hex")]));
+  assert.deepEqual(seen, [
+    ["a/one.txt", 10],
+    ["a/one.txt", Buffer.from("first file").toString("hex")],
+    [long, 9],
+    [long, Buffer.from("long name").toString("hex")],
+    ["a/two.bin", 3000],
+    ["a/two.bin", "07070707"],
+  ]);
 });

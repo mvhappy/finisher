@@ -1,0 +1,355 @@
+// The permissive reference set of sub-project 8C (Task 23, Decision 24): its rules, as
+// `testdata/speech-gate/PROTOCOL.md` pre-registers them.
+//
+//   node scripts/speech-labels.mjs draw --lang <lang> [--cache <dir>]   (23a; refused once labels exist)
+//   node scripts/speech-labels.mjs status --lang <lang>                  (what is labelled, what is next)
+//   node scripts/speech-labels.mjs check [--record]                      (23b: every rule over every label)
+//
+// The label schema (`validateLabel`), the seeded draw with its speaker-disjoint `select`/`gate`
+// split (`drawLanguage`), the skip rule's replacements and the minimum retained counts
+// (`outcome`), and the coverage report (`check`). Labels live in
+// `testdata/speech-gate/labels/<lang>/<clip>.json`; audio is never committed (speech-fixtures.mjs
+// fetches it by hash). Nothing here reads model output or alignments.
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const SEED = "finisher-8c-speech-gate-1";
+export const TARGET_WORDS = 300; // per half
+export const MIN_RETAINED_WORDS = 270; // per half, after skips
+export const MIN_HALF_SPEAKERS = 6;
+export const MIN_SPEAKERS = 12; // per language
+export const MAX_PER_SPEAKER = 3;
+export const SKIP_LIMIT = 0.1; // a clip with more than this share skipped is excluded
+export const REPLACE_SHARE = 0.2; // of a language's drawn clips, at most, may be replaced
+export const MIN_LABELLED = 600; // words per language
+export const CV_MIN_WORDS = 3;
+/** Whole segments of 8–20 s (inclusive) from LibriSpeech and MLS; Common Voice clips are whole. */
+export const LENGTHS = { librispeech: [8000, 20000], mls: [8000, 20000] };
+export const SKIP_REASONS = ["overlap", "noise", "inaudible", "other"];
+export const LABELLER = "owner";
+export const TOOL = "scripts/speech-label";
+export const HALVES = ["select", "gate"];
+
+/** key(x) = SHA-256(seed ‖ 0x00 ‖ lang ‖ 0x00 ‖ x), lower-case hex. */
+export const keyOf = (seed, lang, x) => createHash("sha256").update(`${seed}\0${lang}\0${x}`).digest("hex");
+
+/** The reference words: whitespace tokens of the NFC text holding a letter or a digit. */
+export const wordsOf = (text) =>
+  String(text ?? "")
+    .normalize("NFC")
+    .split(/\s+/)
+    .filter((t) => /[\p{L}\p{N}]/u.test(t));
+
+const byKey = (k) => (a, b) => (k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0);
+
+function eligible(c, exclude) {
+  if (exclude.has(c.file)) return false;
+  const n = wordsOf(c.text).length;
+  if (n === 0 || (c.corpus === "common-voice" && n < CV_MIN_WORDS)) return false;
+  const len = LENGTHS[c.corpus];
+  return !len || (c.durationMs >= len[0] && c.durationMs <= len[1]);
+}
+
+/** Interleaves lists a0, b0, a1, b1, …; a list that runs out leaves the others to go on. */
+function interleave(lists) {
+  const out = [];
+  for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]);
+  return out;
+}
+
+/**
+ * The seeded draw of one language (Decision 24, review S5). Per stratum (en: LibriSpeech
+ * test-clean then test-other; pt: MLS then Common Voice; else one), speakers are sorted by
+ * key(`corpus:speaker`) and dealt alternately to `select` and `gate`, select first. Each half's
+ * queue runs rounds 0–2 (≤ 3 clips a speaker) over its speakers, the strata's lists interleaved,
+ * each speaker's clips in key(clip id) order. Clips are added to the half with fewer words (ties
+ * to select) until each holds 300; then each half's next R queued clips are its reserves, R =
+ * floor(0.2 × the drawn clips). A shortfall is recorded, never redrawn.
+ */
+export function drawLanguage({ candidates, seed = SEED, lang, exclude = new Set(), strata }) {
+  const key = (x) => keyOf(seed, lang, x);
+  const pool = candidates.filter((c) => eligible(c, exclude));
+  const order = strata ?? [...new Set(pool.map((c) => c.stratum ?? ""))].sort();
+  const speakersOf = new Map(); // `corpus:speaker` → clips in key order
+  for (const c of pool) {
+    const s = `${c.corpus}:${c.speaker}`;
+    if (!speakersOf.has(s)) speakersOf.set(s, []);
+    speakersOf.get(s).push(c);
+  }
+  for (const cs of speakersOf.values()) cs.sort(byKey((c) => key(c.id)));
+  const dealt = { select: [], gate: [] };
+  for (const stratum of order) {
+    const sp = [...speakersOf.keys()].filter((s) => (speakersOf.get(s)[0].stratum ?? "") === stratum).sort(byKey(key));
+    for (const h of HALVES) dealt[h].push(sp.filter((_, i) => HALVES[i % 2] === h));
+  }
+  const queue = {};
+  for (const h of HALVES) {
+    const speakers = interleave(dealt[h]);
+    queue[h] = [];
+    for (let r = 0; r < MAX_PER_SPEAKER; r++) for (const s of speakers) if (speakersOf.get(s)[r]) queue[h].push(speakersOf.get(s)[r]);
+  }
+  const words = { select: 0, gate: 0 };
+  const at = { select: 0, gate: 0 };
+  const clips = [];
+  const shortfall = [];
+  const entry = (c, half, role) => ({ ...c, words: wordsOf(c.text).length, half, role, order: clips.length });
+  for (;;) {
+    const open = HALVES.filter((h) => words[h] < TARGET_WORDS && at[h] < queue[h].length);
+    if (!open.length) break;
+    const h = open.length === 2 ? (words.gate < words.select ? "gate" : "select") : open[0];
+    const c = entry(queue[h][at[h]++], h, "draw");
+    clips.push(c);
+    words[h] += c.words;
+  }
+  for (const h of HALVES) if (words[h] < TARGET_WORDS) shortfall.push(`the ${h} half ran out of clips at ${words[h]} words (target ${TARGET_WORDS})`);
+  const r = Math.floor(REPLACE_SHARE * clips.length);
+  for (const h of HALVES) for (const c of queue[h].slice(at[h], at[h] + r)) clips.push(entry(c, h, "reserve"));
+  const drawn = clips.filter((c) => c.role === "draw");
+  const n = new Set(drawn.map((c) => `${c.corpus}:${c.speaker}`)).size;
+  if (n < MIN_SPEAKERS) shortfall.push(`only ${n} speakers drawn (at least ${MIN_SPEAKERS})`);
+  for (const h of HALVES) {
+    const k = new Set(drawn.filter((c) => c.half === h).map((c) => `${c.corpus}:${c.speaker}`)).size;
+    if (k < MIN_HALF_SPEAKERS) shortfall.push(`the ${h} half has ${k} speakers (at least ${MIN_HALF_SPEAKERS})`);
+  }
+  for (const h of HALVES) if (clips.filter((c) => c.half === h && c.role === "reserve").length < r) shortfall.push(`the ${h} half has fewer than ${r} reserves`);
+  return { clips, shortfall };
+}
+
+const LABEL_KEYS = new Set(["clip", "words", "labeller", "tool", "toolVersion", "date"]);
+const TIMED_KEYS = new Set(["text", "startMs", "endMs"]);
+const SKIP_KEYS = new Set(["text", "skip", "reason"]);
+const isMs = (v) => Number.isInteger(v) && v >= 0;
+
+/** The label schema: `{clip, words: [{text, startMs, endMs} | {text, skip: true, reason}],
+ * labeller: "owner", tool, toolVersion, date}`, one entry per reference word in order, the
+ * timed ones in order without overlap and inside the clip. Returns the errors (none = valid). */
+export function validateLabel(label, clip) {
+  const errs = [];
+  if (!label || typeof label !== "object" || Array.isArray(label)) return ["a label is a JSON object"];
+  for (const k of Object.keys(label)) if (!LABEL_KEYS.has(k)) errs.push(`unknown field ${k}`);
+  if (label.clip !== clip.id) errs.push(`the label is for clip ${JSON.stringify(label.clip)}, not ${clip.id}`);
+  if (label.labeller !== LABELLER) errs.push(`labeller must be "${LABELLER}"`);
+  if (typeof label.tool !== "string" || !label.tool) errs.push("tool is missing");
+  if (typeof label.toolVersion !== "string" || !label.toolVersion) errs.push("toolVersion is missing");
+  if (typeof label.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(label.date)) errs.push("date must be YYYY-MM-DD");
+  const ref = wordsOf(clip.text);
+  if (!Array.isArray(label.words)) return [...errs, "words must be a list"];
+  if (label.words.length !== ref.length) errs.push(`the label has ${label.words.length} words; the clip has ${ref.length} reference words`);
+  let prev; // [index, endMs] of the last timed word
+  label.words.forEach((w, i) => {
+    const n = i + 1;
+    if (!w || typeof w !== "object") return errs.push(`word ${n} is not an object`);
+    if (i < ref.length && w.text !== ref[i]) errs.push(`word ${n} is ${JSON.stringify(w.text)}; reference word ${n} is ${JSON.stringify(ref[i])}`);
+    if (w.skip !== undefined) {
+      for (const k of Object.keys(w)) if (!SKIP_KEYS.has(k) && k !== "startMs" && k !== "endMs") errs.push(`word ${n} has an unknown field ${k}`);
+      if (w.skip !== true) errs.push(`word ${n}: skip must be true`);
+      if ("startMs" in w || "endMs" in w) errs.push(`skipped word ${n} has times (a skipped word has none)`);
+      if (!SKIP_REASONS.includes(w.reason)) errs.push(`skipped word ${n} needs a reason: one of ${SKIP_REASONS.join(", ")}`);
+      return;
+    }
+    for (const k of Object.keys(w)) if (!TIMED_KEYS.has(k)) errs.push(`word ${n} has an unknown field ${k}`);
+    if (!isMs(w.startMs) || !isMs(w.endMs)) return errs.push(`word ${n}: startMs and endMs must be whole milliseconds ≥ 0`);
+    if (w.endMs <= w.startMs) errs.push(`word ${n} must end after its start`);
+    if (Number.isInteger(clip.durationMs) && w.endMs > clip.durationMs) errs.push(`word ${n} ends past the clip (${clip.durationMs} ms)`);
+    if (prev && w.startMs < prev[1]) errs.push(`word ${n} overlaps word ${prev[0]} (out of order or overlapping)`);
+    prev = [n, w.endMs];
+  });
+  return errs;
+}
+
+const skippedOf = (label) => label.words.filter((w) => w.skip === true).length;
+
+/**
+ * What the labels make of one language's clips (the skip rule, Decision 24): a clip with more
+ * than 10 % of its words skipped is excluded and replaced by the next reserve of its half in
+ * draw order; a half that, once all its clips are labelled, keeps fewer than 270 words or 6
+ * speakers takes its next reserve too; all of it within floor(0.2 × drawn clips), past which
+ * the language is not measurable. `labels`: Map clip id → a valid label.
+ */
+export function outcome(entry, labels) {
+  const clips = [...entry.clips].sort((a, b) => a.order - b.order);
+  const limit = Math.floor(REPLACE_SHARE * clips.filter((c) => c.role === "draw").length);
+  const active = { select: [], gate: [] };
+  const reserves = { select: [], gate: [] };
+  for (const c of clips) (c.role === "draw" ? active : reserves)[c.half].push(c);
+  const excluded = [];
+  const replacements = [];
+  const judged = new Set();
+  let measurable = true;
+  let reason;
+  const callUp = (h, forId, why) => {
+    if (replacements.length >= limit || !reserves[h].length) {
+      measurable = false;
+      reason = replacements.length >= limit ? `more than 20 % of the clips (${limit}) would be replaced` : `the ${h} half has no reserve left`;
+      return false;
+    }
+    const by = reserves[h].shift();
+    active[h].push(by);
+    replacements.push({ for: forId, by: by.id, why });
+    return true;
+  };
+  const stats = (h) => {
+    const kept = active[h].filter((c) => !excluded.some((x) => x.clip === c.id));
+    const done = kept.filter((c) => labels.has(c.id));
+    return {
+      words: kept.reduce((a, c) => a + c.words, 0),
+      retained: done.reduce((a, c) => a + c.words - skippedOf(labels.get(c.id)), 0),
+      speakers: new Set(kept.map((c) => `${c.corpus}:${c.speaker}`)).size,
+      complete: done.length === kept.length,
+    };
+  };
+  for (let changed = true; changed && measurable; ) {
+    changed = false;
+    for (const h of HALVES) {
+      for (const c of [...active[h]]) {
+        if (judged.has(c.id) || !labels.has(c.id)) continue;
+        judged.add(c.id);
+        const skipped = skippedOf(labels.get(c.id));
+        if (skipped / c.words > SKIP_LIMIT) {
+          excluded.push({ clip: c.id, reason: `skipped ${skipped} of ${c.words} words (> 10 %)`, skipped, words: c.words });
+          changed = true;
+          if (!callUp(h, c.id, "skipped")) break;
+        }
+      }
+      if (!measurable) break;
+      const s = stats(h);
+      if (s.complete && (s.retained < MIN_RETAINED_WORDS || s.speakers < MIN_HALF_SPEAKERS)) {
+        changed = true;
+        if (!callUp(h, null, "minimum")) break;
+      }
+    }
+  }
+  const out = excluded.map((x) => x.clip);
+  const live = HALVES.flatMap((h) => active[h]).filter((c) => !out.includes(c.id));
+  const unlabelled = live.filter((c) => !labels.has(c.id)).map((c) => c.id);
+  return {
+    limit,
+    replaced: replacements.length,
+    measurable,
+    ...(reason ? { reason } : {}),
+    excluded,
+    replacements,
+    active: live.map((c) => c.id),
+    called: HALVES.flatMap((h) => active[h]).map((c) => c.id),
+    unlabelled,
+    next: unlabelled.filter((id) => clips.find((c) => c.id === id).role === "reserve"),
+    halves: Object.fromEntries(HALVES.map((h) => [h, stats(h)])),
+  };
+}
+
+/** `doc` with `o`'s exclusions and replacements added to `lang` (idempotent; no clip, no
+ * earlier entry is ever removed). Returns a copy. */
+export function recordOutcome(doc, lang, o) {
+  const d = structuredClone(doc);
+  const l = d.languages[lang];
+  l.exclusions ??= [];
+  l.replacements ??= [];
+  for (const x of o.excluded) if (!l.exclusions.some((y) => y.clip === x.clip)) l.exclusions.push(x);
+  for (const x of o.replacements) if (!l.replacements.some((y) => y.by === x.by)) l.replacements.push(x);
+  if (!o.measurable) Object.assign(l, { notMeasurable: true, notMeasurableReason: o.reason });
+  return d;
+}
+
+/** Every rule over every label. `labels`: Map lang → Map clip id → label (as read from disk).
+ * Returns `{errors, languages: {<lang>: report}}`. */
+export function check(doc, labels) {
+  const errors = [];
+  const languages = {};
+  for (const [lang, entry] of Object.entries(doc.languages ?? {})) {
+    const mine = labels.get(lang) ?? new Map();
+    const byId = new Map(entry.clips.map((c) => [c.id, c]));
+    const valid = new Map();
+    for (const [id, label] of mine) {
+      const clip = byId.get(id);
+      if (!clip) {
+        errors.push(`${lang}/${id}: a label for a clip not in clips.json`);
+        continue;
+      }
+      const errs = validateLabel(label, clip);
+      for (const e of errs) errors.push(`${lang}/${id}: ${e}`);
+      if (!errs.length) valid.set(id, label);
+    }
+    const o = outcome(entry, valid);
+    for (const id of valid.keys()) if (!o.called.includes(id)) errors.push(`${lang}/${id}: a reserve clip no exclusion called up was labelled`);
+    for (const id of o.unlabelled) errors.push(`${lang}/${id}: not labelled`);
+    const done = o.active.filter((id) => valid.has(id));
+    const skipped = done.reduce((a, id) => a + skippedOf(valid.get(id)), 0);
+    const labelledWords = done.reduce((a, id) => a + byId.get(id).words, 0) - skipped;
+    const shortfall = [...(entry.shortfall ?? [])];
+    if (labelledWords < MIN_LABELLED) shortfall.push(`${labelledWords} labelled words, fewer than ${MIN_LABELLED}`);
+    if (!o.measurable) shortfall.push(`not measurable: ${o.reason}`);
+    languages[lang] = { status: entry.status ?? "drawn", labelledWords, skipped, unlabelled: o.unlabelled, shortfall, outcome: o };
+  }
+  return { errors, languages };
+}
+
+/** The labels on disk: Map lang → Map clip id → parsed label (a file that does not parse is
+ * kept as `null`, which `check` reports). */
+export function readLabels(root) {
+  const dir = join(root, "testdata/speech-gate/labels");
+  const out = new Map();
+  if (!existsSync(dir)) return out;
+  for (const lang of readdirSync(dir)) {
+    const m = new Map();
+    for (const f of readdirSync(join(dir, lang)).filter((x) => x.endsWith(".json"))) {
+      let v = null;
+      try {
+        v = JSON.parse(readFileSync(join(dir, lang, f), "utf8"));
+      } catch {}
+      m.set(f.slice(0, -5), v);
+    }
+    out.set(lang, m);
+  }
+  return out;
+}
+
+export const clipsPath = (root) => join(root, "testdata/speech-gate/clips.json");
+export const readClips = (root) => JSON.parse(readFileSync(clipsPath(root), "utf8"));
+export const writeClips = (root, doc) => writeFileSync(clipsPath(root), `${JSON.stringify(doc, null, 2)}\n`);
+
+function arg(argv, flag) {
+  const i = argv.indexOf(flag);
+  return i === -1 ? undefined : argv[i + 1];
+}
+
+export async function main(argv = process.argv.slice(2), env = process.env) {
+  const root = arg(argv, "--root") ?? process.cwd();
+  const cmd = argv[0];
+  if (cmd === "draw") {
+    const { drawFromCorpora } = await import("./speech-label/corpora.mjs");
+    const cacheDir = arg(argv, "--cache") ?? env.FIN_SPEECH_FIXTURES ?? join(root, ".cache/speech-fixtures");
+    await drawFromCorpora({ root, lang: arg(argv, "--lang"), cacheDir, log: console.log });
+    return;
+  }
+  const doc = readClips(root);
+  const r = check(doc, readLabels(root));
+  if (cmd === "status") {
+    const lang = arg(argv, "--lang");
+    const l = r.languages[lang];
+    if (!l) throw new Error(`no language ${lang} in clips.json`);
+    console.log(`${lang}: ${l.labelledWords} words labelled, ${l.unlabelled.length} clips to go, ${l.skipped} skipped`);
+    if (l.outcome.next.length) console.log(`label next: ${l.outcome.next.join(", ")}`);
+    return;
+  }
+  if (cmd !== "check") throw new Error("usage: speech-labels.mjs draw --lang <lang> | status --lang <lang> | check [--record]");
+  for (const [lang, l] of Object.entries(r.languages)) {
+    console.log(`${lang}: ${l.status}, ${l.labelledWords} labelled words, ${l.skipped} skipped, ${l.outcome.excluded.length} excluded, ${l.outcome.replaced} replaced`);
+    for (const s of l.shortfall) console.log(`  shortfall: ${s}`);
+  }
+  if (argv.includes("--record")) {
+    let d = doc;
+    for (const [lang, l] of Object.entries(r.languages)) d = recordOutcome(d, lang, l.outcome);
+    writeClips(root, d);
+  }
+  for (const e of r.errors) console.error(`  ${e}`);
+  if (r.errors.length) process.exitCode = 1;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(`speech-labels: ${err.message}`);
+    process.exitCode = 1;
+  });
+}
