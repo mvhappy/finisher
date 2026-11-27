@@ -130,6 +130,7 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "media.probeDeep",
     "media.proxy",
     "media.proxy.status",
+    "media.refresh",
     "media.render",
     "media.svgVerdict",
     "media.templates",

@@ -8614,6 +8614,260 @@
       ],
       "title": "asset.move"
     },
+    "asset.refresh": {
+      "$defs": {
+        "AssetRefreshCommit": {
+          "properties": {
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "rev"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshDiff": {
+          "description": "One difference, each side as a person reads it (`10 → 12`, `320x180`, `video, audio`).",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "what": {
+              "description": "`duration`, `frameRate`, `size`, `streams`, `channels` or `sampleRate`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "what",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshError": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshItem": {
+          "description": "One asset of the answer.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "auto": {
+              "description": "Whether it would refresh on its own (a dry run).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "changed": {
+              "description": "The file changed again during the call: nothing committed for it.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "differs": {
+              "description": "What differs between the record and the file.",
+              "items": {
+                "$ref": "#/$defs/AssetRefreshDiff"
+              },
+              "type": "array"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshError"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "This asset could not be read or refreshed; the others are answered."
+            },
+            "fingerprint": {
+              "description": "The record's fingerprint.",
+              "type": "string"
+            },
+            "kept": {
+              "description": "`--keep`: the new file is declined (`false`: not saved, `needs` says why).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "needs": {
+              "description": "Why it does not refresh on its own, or why a keep was not saved (`noVettedRow`, …).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "refreshed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshCommit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "refused": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshRefusal"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`asset.update` refuses the file (OD2b): nothing is committed."
+            },
+            "to": {
+              "description": "The file's fingerprint now (what a confirmed call names in `expect`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unchanged": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "asset",
+            "fingerprint"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshKind": {
+          "oneOf": [
+            {
+              "enum": [
+                "refreshed",
+                "kept"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "planned",
+              "description": "`--dry-run`: listed only.",
+              "type": "string"
+            },
+            {
+              "const": "nothing",
+              "description": "No listed file can be refreshed (unchanged, or refused): nothing asked or sent.",
+              "type": "string"
+            }
+          ]
+        },
+        "AssetRefreshRefusal": {
+          "description": "`asset.update`'s refusal: its `code` and `reason`, the notice (`message`), the refusal's\n`details`, and what a person may do (`keep`; `relink` once it is built).",
+          "properties": {
+            "actions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "additionalProperties": true,
+              "default": {},
+              "type": "object"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "reason",
+            "actions"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin asset refresh`: `{kind, assets, lines}` (`--json`: without `lines`).",
+      "properties": {
+        "assets": {
+          "items": {
+            "$ref": "#/$defs/AssetRefreshItem"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "kind": {
+          "$ref": "#/$defs/AssetRefreshKind"
+        },
+        "lines": {
+          "description": "One line per asset, for a person (left out with `--json`).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "assets"
+      ],
+      "title": "asset.refresh",
+      "type": "object"
+    },
     "asset.relink": {
       "$defs": {
         "AssetLocation": {
