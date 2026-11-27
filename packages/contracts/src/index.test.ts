@@ -126,10 +126,15 @@ test("project.events items keep every field of each event kind", async () => {
     projectId: "p",
     storage: "sync:dropbox",
     storageWarning: null,
-    lease: { state: "heldElsewhere", holder: "h", epoch: 2, ageServerMs: null },
-    leaseCheck: null,
-    readOnly: { reason: "LEASE_HELD", fix: "wait" },
-    branches: [{ branch: "main", name: "main", parent: null, forkSeq: 0, state: "active", head: 3, exportedThrough: 3, rewinds: 0 }],
+    // Per branch (U2 stage 3 Task 12): `leases` by branch id and this server's `beat`.
+    leases: { main: { state: "heldElsewhere", holder: "h", epoch: 2, ageServerMs: null }, br1: { state: "held", epoch: 3 } },
+    relays: { br1: "d" },
+    beat: { ageServerMs: 1200, check: null },
+    readOnly: null,
+    branches: [
+      { branch: "main", name: "main", parent: null, forkSeq: 0, state: "active", head: 3, exportedThrough: 3, rewinds: 0, readOnly: { reason: "LEASE_HELD", scope: "main" } },
+      { branch: "br1", name: "b", parent: "main", forkSeq: 3, state: "active", head: 1, exportedThrough: 1, rewinds: 0 },
+    ],
     lastExportMs: null,
     exportError: null,
     importError: { code: "IO_ERROR", message: "m", details: { path: "x" } },
@@ -145,9 +150,18 @@ test("project.events items keep every field of each event kind", async () => {
   };
   // `projectStatus` on the wire (#571).
   expect(await encode({ type: "status", status })).toEqual({ type: "status", projectStatus: status });
-  // A status that is not one is refused, not passed on.
+  // A status that is not one is refused, not passed on: the old `lease` alone is not one.
   await expect(encode({ type: "status", status: { lease: { state: "held" } } })).rejects.toThrow();
+  const { leases: _leases, ...noLeases } = status;
+  await expect(encode({ type: "status", status: { ...noLeases, lease: { state: "held", epoch: 1 }, leaseCheck: null } })).rejects.toThrow();
   expect(await encode({ type: "rebuilt", incarnation: "i2" })).toEqual({ type: "rebuilt", incarnation: "i2" });
+});
+
+test("project.takeover names its branch, optional (finisherd takes main without one)", async () => {
+  const decode = (v: unknown) => Effect.runPromise(Schema.decodeUnknownEffect(FinRpcs.requests.get("project.takeover")!.payloadSchema as PlainSchema)(v));
+  expect(await decode({ projectId: "p", confirm: false, branch: "br1" })).toEqual({ projectId: "p", confirm: false, branch: "br1" });
+  expect(await decode({ projectId: "p", confirm: true })).toEqual({ projectId: "p", confirm: true });
+  await expect(decode({ projectId: "p", confirm: false, branch: 3 })).rejects.toThrow();
 });
 
 test("history payloads decode what finisherd needs and the results are not streams", async () => {

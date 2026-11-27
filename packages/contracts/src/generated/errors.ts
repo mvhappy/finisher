@@ -10,6 +10,15 @@ import { Schema, SchemaTransformation } from "effect";
 export { ERROR_CLASS, type ErrorClass, type ErrorCode } from "./error-class.ts";
 
 /**
+ * Whether a changed original refreshes on its own (`auto`), once a person confirms it
+ * (`confirm`, `fin asset refresh`) or not at all (`no`: the new file is not one `asset.update`
+ * takes).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "Refreshable".
+ */
+export type Refreshable = "auto" | "confirm" | "no";
+/**
  * An entry of `CAPTIONS_UNMEASURED`'s `items`: a caption item's id (the preflight, a skip) or,
  * in a render frame's refusal, a refusing skip.
  *
@@ -1014,13 +1023,15 @@ export interface AssetChanged {
   warnings?: ReportError[] | null;
 }
 /**
- * One changed asset of an export's preflight (`ASSET_CHANGED.assets`).
+ * One changed asset of an export's preflight (`ASSET_CHANGED.assets`): with the automatic
+ * refresh (6E Task 27), whether it refreshes on its own.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ChangedAsset".
  */
 export interface ChangedAsset {
   asset: string;
+  refreshable?: Refreshable | null;
 }
 /**
  * The template a render without one took (finisherd's `TemplatePick`): `template`, the aspect's
@@ -6118,9 +6129,10 @@ export interface ProjectOriginalUnreachable {
 }
 /**
  * `PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by
- * `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP`, `REMOTE_OWNER`, a subtree's `scope`, a
- * seed's `seedBranch` and the code its rebuild failed with as `seedRebuildFailed`); a write
- * across several names the `branches` refused. The server's hash and relink refusals name
+ * `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP` with the ordering rule's remaining
+ * wait as `retryAfterMs`, `REMOTE_OWNER`, a subtree's `scope`, a seed's `seedBranch` and the
+ * code its rebuild failed with as `seedRebuildFailed`); a write across several names the
+ * `branches` refused. The server's hash and relink refusals name
  * the `asset` alone.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -6137,6 +6149,7 @@ export interface ProjectReadOnly {
   line?: number | null;
   projectId?: string | null;
   reason?: string | null;
+  retryAfterMs?: number | null;
   scope?: string | null;
   seedBranch?: string | null;
   seedRebuildFailed?: string | null;
@@ -8519,8 +8532,11 @@ export const ArtifactStaleSchema = Schema.Struct({
   words: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const artifactStaleMatches: Same<typeof ArtifactStaleSchema.Type, ArtifactStale> = true;
+export const RefreshableSchema = Schema.Literals(["auto", "confirm", "no"]);
+export const refreshableMatches: Same<typeof RefreshableSchema.Type, Refreshable> = true;
 export const ChangedAssetSchema = Schema.Struct({
   asset: Schema.String,
+  refreshable: Schema.optionalKey(Schema.NullOr(RefreshableSchema)),
 });
 export const changedAssetMatches: Same<typeof ChangedAssetSchema.Type, ChangedAsset> = true;
 export const ExportTemplatePickSchema = Schema.Struct({
@@ -11422,6 +11438,7 @@ export const ProjectReadOnlySchema = Schema.Struct({
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  retryAfterMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
   seedBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
   seedRebuildFailed: Schema.optionalKey(Schema.NullOr(Schema.String)),

@@ -11,6 +11,7 @@ import { look as mediaLook } from "./look.ts";
 import { framesHeld, heldFramesRoots } from "./held-frames.ts";
 import { probeDeep } from "./probe-deep.ts";
 import { reprobe } from "./reprobe.ts";
+import { mediaRefresh } from "./refresh-rpc.ts";
 import { mediaProbeWorker } from "./probe-worker.ts";
 import { matteEncode } from "./matte.ts";
 import { capsAnswer } from "./caps.ts";
@@ -75,6 +76,16 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
     "media.matte.encode": (req, options) =>
       guard("media.matte.encode", withMeta(options, (m) => matteEncode({ ...mediaDeps, stagings: mediaProxy?.mattes }, ownerOf(options), m, req, testHooks !== undefined))),
+    // 6E Task 28: a person's refresh of changed originals (`fin asset refresh`).
+    "media.refresh": (req, options) =>
+      guard(
+        "media.refresh",
+        withMeta(options, (m) => {
+          const auto = mediaProxy?.refresh?.();
+          const declined = mediaProxy?.declined;
+          return mediaRefresh({ registry, projects, mediaProbes, ...(vetted === undefined ? {} : { vetted }), ...(declined === undefined ? {} : { declined }), ...(auto === undefined ? {} : { auto }) }, chainOf(options)?.principal, m, req);
+        }),
+      ),
     "asset.reprobe": (req, options) =>
       guard(
         "asset.reprobe",

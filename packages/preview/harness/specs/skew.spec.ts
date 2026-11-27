@@ -131,6 +131,8 @@ async function assertUnharmed(server: Started, projectId: string, rev: number): 
   expect(verify.ok, JSON.stringify(verify.checks)).toBe(true);
   const status = await server.call<Record<string, unknown>>("project.status", { projectId });
   for (const k of ["readOnly", "importError", "exportError"]) expect(status[k] ?? null, `project.status ${k}`).toBeNull();
+  // `main`'s own reason (its lease held elsewhere or lost: U2 stage 3 Task 12) is `branches[].readOnly`.
+  expect((status.branches as Array<{ branch: string; readOnly?: unknown }>).find((b) => b.branch === "main")?.readOnly ?? null, "project.status main readOnly").toBeNull();
 }
 
 /** The final error of a refused first read, and that nothing looped. */

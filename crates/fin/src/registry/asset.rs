@@ -5,7 +5,7 @@
 use crate::commands::asset_update::UpdateArgs;
 use crate::commands::edit::out::{HashOutput, RelinkOutput, ReprobeOutput};
 use crate::commands::item::out as i;
-use crate::commands::{asset, inspect};
+use crate::commands::{asset, asset_refresh, inspect};
 use crate::registry::{Command, Example, Mark, edit, read, schema_of};
 use crate::registry_output::{output_of, read_output_of};
 use crate::registry_rpcs::{Match, PB, Row, RpcUse, row, rpc};
@@ -111,6 +111,24 @@ pub const COMMANDS: &[Command] = &[
             || schema_of::<asset::RelinkArgs>("asset.relink"),
         )
     },
+    // 6E Task 28: a person confirms the server's refresh of a changed file (`media.refresh`).
+    Command {
+        // Each refresh is the server's `asset.update` by the caller, after a dry run and a
+        // person's yes: no key of the caller's, and `--dry-run` lists only.
+        write: false,
+        composable: false,
+        marks: &[Mark::PlansDryRun],
+        output: output_of::<crate::commands::asset_refresh_out::AssetRefreshOutput>(),
+        sample: "asset refresh a1 --yes",
+        ..edit::<serde_json::Value>(
+            735,
+            "asset.refresh",
+            "asset",
+            "<aN> | --all [--yes] [--keep] [--relink] [--json]",
+            "refresh assets whose files changed on disk, once a person confirms what changed (server only)",
+            || schema_of::<asset_refresh::RefreshArgs>("asset.refresh"),
+        )
+    },
     Command {
         output: read_output_of::<inspect::out::AssetLsOutput>(),
         marks: &[Mark::Sees],
@@ -183,6 +201,12 @@ pub const ROWS: &[Row] = &[
             method: "asset.relink",
             matches: &[]
         }],
+        &["projectId", "branch", "asset"]
+    ),
+    // A dry run, then the confirmed call with `expect` (6E Task 28).
+    row!(
+        "asset.refresh",
+        rpc!("media.refresh"),
         &["projectId", "branch", "asset"]
     ),
     row!("asset.ls", rpc!(), PB),
