@@ -269,9 +269,10 @@ fn template(f: &PreflightFacts, r: &mut PreflightReport) -> Option<Shape> {
             let vp = fit::fit_inside(timeline, size);
             // `fit::aspect_fit_warning` is the one constructor, so the worker's report and
             // the preflight say it alike.
-            r.warnings.extend(fit::aspect_fit_warning(timeline, &vp, &t.name).map(|w| {
-                w.with_fix("export with a template of the timeline's aspect to fill the frame")
-            }));
+            r.warnings
+                .extend(fit::aspect_fit_warning(timeline, &vp, &t.name).map(|w| {
+                    w.with_fix("export with a template of the timeline's aspect to fill the frame")
+                }));
             shape = Some(Shape {
                 bps: u64::from(video) + u64::from(t.audio.bitrate),
             });
