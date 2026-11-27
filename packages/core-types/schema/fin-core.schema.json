@@ -19016,6 +19016,220 @@
       ],
       "type": "object"
     },
+    "PendingEvent": {
+      "description": "What happened since the last drain; an open union for its readers (arch D39).",
+      "oneOf": [
+        {
+          "description": "The tx's own record arrived at `rev`; `bindings` are its real ids.",
+          "properties": {
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "resolved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "txId",
+            "rev",
+            "bindings"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The committed state under the tx changed; it was recomputed (see `pending()`).",
+          "properties": {
+            "txId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "rebased",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "txId"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The tx was removed: `error` is why. `because`, when present, is the tx the drop follows\nfrom: an earlier one dropped, withdrawn or refused (whose entities it names, or past\nwhose removal it conflicts), or the answered sent one when the conflict (its first, the\none the message names) names it (`againstTx`) or its entities, or, refused, is with the\nstate with no record to blame; when its record binds no placeholder the tx names, or it\nholds the queue past the record window. Absent for a conflict with another author's\nrecord, or with the state at a committed head, and for the seen-rev judgment (#599).",
+          "properties": {
+            "because": {
+              "type": "string"
+            },
+            "error": {
+              "$ref": "#/$defs/CoreError"
+            },
+            "txId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "dropped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "txId",
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PendingProposed": {
+      "description": "What `propose` answers: the tx's id and its speculative bindings (placeholder to bare id;\nnone for a retried one not drawn now).",
+      "properties": {
+        "bindings": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "txId",
+        "bindings"
+      ],
+      "type": "object"
+    },
+    "PendingRow": {
+      "description": "One row of [`Pending::rows`], in queue order.",
+      "properties": {
+        "argsHash": {
+          "type": "string"
+        },
+        "proposedRev": {
+          "description": "The committed rev when it was proposed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/PendingState"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "txId",
+        "state",
+        "argsHash",
+        "proposedRev"
+      ],
+      "type": "object"
+    },
+    "PendingSendForm": {
+      "description": "What `sendForm` and `markSent` answer: `tx.commit`'s `tx`, `generation` and `seenGeneration`,\nsent as they are (every retry the same bytes).",
+      "properties": {
+        "generation": {
+          "$ref": "#/$defs/Generation"
+        },
+        "seenGeneration": {
+          "$ref": "#/$defs/Generation"
+        },
+        "tx": {
+          "$ref": "#/$defs/PendingWireTx"
+        }
+      },
+      "required": [
+        "tx"
+      ],
+      "type": "object"
+    },
+    "PendingState": {
+      "description": "Where a pending transaction is.",
+      "enum": [
+        "queued",
+        "sent",
+        "sentUnpredicted"
+      ],
+      "type": "string"
+    },
+    "PendingWireTx": {
+      "description": "The tx as sent: its own fields in its own order, with the floor after them when set. With no\nfloor these are exactly the tx's bytes, so a server at this build's version gets the form a\nclient before #720 sent, byte for byte.",
+      "properties": {
+        "argsHash": {
+          "description": "What produced the tx, for a client that sends an idempotency key as `txId`:\n`blake3:<64 hex>` of the command input (op kinds and canonical args, before they were\nresolved against a snapshot). A retry rebuilds `ops` against a newer head (positions\nmove; the stored tx is rebased), so `ops` cannot tell a retry from another command;\nthis can. The store refuses a `txId` it holds with another `argsHash`\n(`IDEM_KEY_REUSED`). Stored with the record, so every server that imported it checks.",
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "minSchemaVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ops": {
+          "items": {
+            "$ref": "#/$defs/Op"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seenRev": {
+          "description": "The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the\nhead the tx was applied to. Stored as stamped. A write that carries it is to be judged\nover `(min(seenRev, baseRev), head]` against other authors' records and never remapped\n(until that judgment lands, nothing reads it). A rebase keeps it (the same write); a\nrecord a history planner makes (undo, redo, rollback, merge, pick, revert) has none.\nAbsent: not written, so records keep their bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stack": {
+          "description": "The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when\nit differs from its author's own stack key: a rollback recorded as the person acting\n(arch D44, #309). Only the server sets it. Absent: not written.",
+          "type": "string"
+        },
+        "subject": {
+          "description": "Reserved for the identity seam (arch D44, D53): the person the record was written by, a\nsubject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The\nopen core never writes it.",
+          "type": "string"
+        },
+        "txId": {
+          "type": "string"
+        },
+        "via": {
+          "$ref": "#/$defs/Via"
+        }
+      },
+      "required": [
+        "txId",
+        "author",
+        "branch",
+        "baseRev",
+        "schemaVersion",
+        "ops"
+      ],
+      "type": "object"
+    },
     "Permission": {
       "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
       "oneOf": [

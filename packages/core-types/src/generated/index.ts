@@ -3260,6 +3260,38 @@ export type PcmLayout = "mono" | "stereo";
  */
 export type PcmRecipe = "pcm48" | "pcm16m";
 /**
+ * What happened since the last drain; an open union for its readers (arch D39).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingEvent".
+ */
+export type PendingEvent =
+  | {
+      bindings: {
+        [k: string]: string;
+      };
+      rev: number;
+      txId: string;
+      type: "resolved";
+    }
+  | {
+      txId: string;
+      type: "rebased";
+    }
+  | {
+      because?: string;
+      error: CoreError;
+      txId: string;
+      type: "dropped";
+    };
+/**
+ * Where a pending transaction is.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingState".
+ */
+export type PendingState = "queued" | "sent" | "sentUnpredicted";
+/**
  * A cloud placeholder (Decision 12): catalogued from metadata only, never opened unless the
  * library has `hydrate`.
  *
@@ -12579,6 +12611,94 @@ export interface PcmResult {
   recipe: PcmRecipe;
   sourceChannels: number;
   sourceRate: number;
+}
+/**
+ * What `propose` answers: the tx's id and its speculative bindings (placeholder to bare id;
+ * none for a retried one not drawn now).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingProposed".
+ */
+export interface PendingProposed {
+  bindings: {
+    [k: string]: string;
+  };
+  txId: string;
+}
+/**
+ * One row of [`Pending::rows`], in queue order.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingRow".
+ */
+export interface PendingRow {
+  argsHash: string;
+  /**
+   * The committed rev when it was proposed.
+   */
+  proposedRev: number;
+  state: PendingState;
+  txId: string;
+}
+/**
+ * What `sendForm` and `markSent` answer: `tx.commit`'s `tx`, `generation` and `seenGeneration`,
+ * sent as they are (every retry the same bytes).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingSendForm".
+ */
+export interface PendingSendForm {
+  generation?: Generation;
+  seenGeneration?: Generation;
+  tx: PendingWireTx;
+}
+/**
+ * The tx as sent: its own fields in its own order, with the floor after them when set. With no
+ * floor these are exactly the tx's bytes, so a server at this build's version gets the form a
+ * client before #720 sent, byte for byte.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PendingWireTx".
+ */
+export interface PendingWireTx {
+  /**
+   * What produced the tx, for a client that sends an idempotency key as `txId`:
+   * `blake3:<64 hex>` of the command input (op kinds and canonical args, before they were
+   * resolved against a snapshot). A retry rebuilds `ops` against a newer head (positions
+   * move; the stored tx is rebased), so `ops` cannot tell a retry from another command;
+   * this can. The store refuses a `txId` it holds with another `argsHash`
+   * (`IDEM_KEY_REUSED`). Stored with the record, so every server that imported it checks.
+   */
+  argsHash?: string;
+  author: string;
+  baseRev: number;
+  branch: string;
+  minSchemaVersion?: number;
+  ops: Op[];
+  schemaVersion: number;
+  /**
+   * The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the
+   * head the tx was applied to. Stored as stamped. A write that carries it is to be judged
+   * over `(min(seenRev, baseRev), head]` against other authors' records and never remapped
+   * (until that judgment lands, nothing reads it). A rebase keeps it (the same write); a
+   * record a history planner makes (undo, redo, rollback, merge, pick, revert) has none.
+   * Absent: not written, so records keep their bytes.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when
+   * it differs from its author's own stack key: a rollback recorded as the person acting
+   * (arch D44, #309). Only the server sets it. Absent: not written.
+   */
+  stack?: string;
+  /**
+   * Reserved for the identity seam (arch D44, D53): the person the record was written by, a
+   * subject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The
+   * open core never writes it.
+   */
+  subject?: string;
+  txId: string;
+  via?: Via;
 }
 /**
  * One command as `plugin.commands` lists it.

@@ -41,6 +41,7 @@ impl SendForm {
 /// floor these are exactly the tx's bytes, so a server at this build's version gets the form a
 /// client before #720 sent, byte for byte.
 #[derive(Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema), schemars(rename = "PendingWireTx"))]
 struct WireTx<'a> {
     #[serde(flatten)]
     tx: &'a Tx,
@@ -48,14 +49,38 @@ struct WireTx<'a> {
     floor: Option<u32>,
 }
 
+/// What `sendForm` and `markSent` answer: `tx.commit`'s `tx`, `generation` and `seenGeneration`,
+/// sent as they are (every retry the same bytes).
 #[derive(Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 struct Wire<'a> {
     tx: WireTx<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "generation_ref"))]
     generation: Option<&'a Generation>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "generation_ref"))]
     seen_generation: Option<&'a Generation>,
+}
+
+/// The store's `Generation` (fin-store's `export_schema` registers it; this crate cannot name
+/// it): the same `{incarnation, n}` as [`Generation`], one definition in the TS contract.
+#[cfg(feature = "schema")]
+fn generation_ref(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let path = g.settings().definitions_path.clone();
+    schemars::json_schema!({ "$ref": format!("#{path}/Generation") })
+}
+
+/// `SendForm`'s schema is its wire form's ([`Wire`]), named `PendingSendForm` in the TS contract.
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for SendForm {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "PendingSendForm".into()
+    }
+    fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        Wire::json_schema(g)
+    }
 }
 
 impl Serialize for SendForm {
