@@ -11,6 +11,9 @@
 // - converted rows: the same for the upstream commit, then the **published** commit's date
 //   (our own file is under the same 7-day rule) and the licence its card carries;
 //   a row still `pendingPublication` always fails: nothing unpublished can pass this gate;
+// - trained rows (ours, shipped in the package's `data/`): no upstream; the **published**
+//   commit's date and the licence its card carries there, as for a converted row; a row still
+//   `pendingPublication` always fails;
 // - the ONNX Runtime release: its publication date, and each pinned archive's SHA-256 against
 //   the digest GitHub publishes for the asset; with no GitHub release page (#791), the date
 //   NuGet (else PyPI) published that version;
@@ -59,6 +62,16 @@ export async function checkAges({ locks, ort, corpora }, source, { now = new Dat
   for (const { lock } of locks) {
     for (const r of lock.models ?? []) {
       const up = r.upstream;
+      if (r.source === "trained") {
+        const pub = r.training?.published;
+        if (r.training?.state !== "published" || !pub) {
+          out.push(`MODEL_AGE_UNPUBLISHED: ${r.id}: the trained model is not published yet (training ${r.training?.state ?? "missing"}); it fails this gate until the owner publishes it and the lock pins the published commit`);
+          continue;
+        }
+        await dated(r.id, pub, r.commitDate);
+        await licensed(r.id, pub, r.license);
+        continue;
+      }
       if (r.source === "upstream") {
         await dated(r.id, up, r.commitDate);
         await licensed(r.id, up, r.licenceReadAt?.licence);

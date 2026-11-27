@@ -164,3 +164,46 @@ test("packageDate: NuGet's listed version first, else PyPI's earliest unyanked u
   await assert.rejects(date({ [PYPI]: [503, {}] }), /pypi\.org.*HTTP 503/);
   assert.deepEqual(await date({ [NUGET]: [200, { listed: true }], [PYPI]: pypi }), { publishedAt: "2026-10-09T04:18:03.504315Z", from: "PyPI" }, "no NuGet date: PyPI's");
 });
+
+// Decision 25: a model we train ourselves; the published commit is its clock and licence source.
+const C4 = "4".repeat(40);
+const trainedPending = () => ({
+  id: "boundary-start-v1",
+  source: "trained",
+  license: "MIT",
+  training: { state: "pendingPublication", data: ["librispeech"], tools: { xgboost: "3.1.1" } },
+});
+const trainedPublished = (date = OLD) => ({
+  ...trainedPending(),
+  commitDate: date,
+  training: { ...trainedPending().training, state: "published", published: { host: "huggingface", repo: "finisher-editor/boundary-v1", commit: C4 } },
+});
+const trainedSrc = (date = OLD, licence = "MIT") => {
+  const s = good();
+  return { ...s, commitDate: async (r) => (r.commit === C4 ? date : s.commitDate(r)), licenceAt: async (r) => (r.commit === C4 ? licence : s.licenceAt(r)) };
+};
+
+test("trained_pending_fails: a trained model not yet published can never pass the age gate", async () => {
+  assert.match(at(await run([trainedPending()], trainedSrc())), /MODEL_AGE_UNPUBLISHED: boundary-start-v1: the trained model is not published yet \(training pendingPublication\)/);
+  assert.match(at(await run([{ ...trainedPending(), training: undefined }], trainedSrc())), /MODEL_AGE_UNPUBLISHED: boundary-start-v1: .*training missing/);
+});
+
+test("trained_published_young_fails: the published commit under 7 days old", async () => {
+  const young = "2026-11-14T00:00:00Z";
+  assert.match(at(await run([trainedPublished(young)], trainedSrc(young))), /MODEL_AGE_YOUNG: boundary-start-v1: finisher-editor\/boundary-v1@4{40}/);
+  // The recorded commitDate must be the host's.
+  assert.match(at(await run([trainedPublished("2026-09-01T00:00:00Z")], trainedSrc())), /MODEL_AGE_DATE: boundary-start-v1/);
+});
+
+test("trained_published_old_passes: an old published commit whose card carries the row's licence", async () => {
+  const asked = [];
+  const s = trainedSrc();
+  const src = { ...s, commitDate: async (r) => (asked.push(r.commit), s.commitDate(r)) };
+  assert.deepEqual(await run([trainedPublished()], src), []);
+  assert.deepEqual(asked, [C4], "no upstream commit is asked for");
+});
+
+test("trained_licence_changed_fails: the published card's licence is not the row's", async () => {
+  assert.match(at(await run([trainedPublished()], trainedSrc(OLD, "Apache-2.0"))), /MODEL_AGE_LICENCE: boundary-start-v1: finisher-editor\/boundary-v1@4{40} is licensed Apache-2.0/);
+  assert.match(at(await run([trainedPublished()], trainedSrc(OLD, null))), /MODEL_AGE_LICENCE: boundary-start-v1/);
+});

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkCorpora, checkLock, checkOrtPin, pinnedUrl, setDigest } from "./check-model-pins.mjs";
@@ -489,4 +490,172 @@ test("a lock row names its form: url (one file, the file's own hash) or files (t
   const p = pendingRow();
   p.form = "files";
   assert.match(at(check(lock(p))), /MODEL_PIN_CONVERSION: parakeet-tdt-0.6b-v2: a pending conversion has no form/);
+});
+
+// Decision 25: a model we train ourselves, shipped in the package's data/.
+const MODEL_BYTES = Buffer.from("boundary-start model bytes");
+const MODEL_SHA = createHash("sha256").update(MODEL_BYTES).digest("hex");
+const TRAINED_REPO = "finisher-editor/boundary-v1";
+const packagedFile = (p) => (p === "data/boundary-start-v1.bin" ? MODEL_BYTES : null);
+const CORPUS_IDS = ["librispeech", "mls", "common-voice", "musan"];
+const checkTrained = (l, opts = {}) => check(l, { packagedFile, corpusIds: CORPUS_IDS, ...opts });
+
+function trainedPendingRow() {
+  return {
+    id: "boundary-start-v1",
+    purpose: "boundary:start",
+    source: "trained",
+    license: "MIT",
+    attribution: "Finisher boundary model, trained by Finisher",
+    card: "cards/boundary-start.md",
+    neededFor: "all",
+    packaged: "data/boundary-start-v1.bin",
+    form: "url",
+    sha256: MODEL_SHA,
+    bytes: MODEL_BYTES.length,
+    files: [{ name: "boundary-start-v1.bin", sha256: MODEL_SHA, bytes: MODEL_BYTES.length }],
+    training: { state: "pendingPublication", data: ["librispeech", "mls", "musan"], tools: { xgboost: "3.1.1" } },
+  };
+}
+
+function trainedPublishedRow() {
+  const r = trainedPendingRow();
+  r.files[0].url = `https://huggingface.co/${TRAINED_REPO}/resolve/${C3}/boundary-start-v1.bin`;
+  r.training = { ...r.training, state: "published", published: { host: "huggingface", repo: TRAINED_REPO, commit: C3 } };
+  r.commitDate = "2026-11-10T10:00:00Z";
+  return r;
+}
+
+test("trained_row_pending_accepted: a pending trained row beside the other kinds", () => {
+  assert.deepEqual(checkTrained(lock(upstreamRow(), pendingRow(), trainedPendingRow())), []);
+  // No corpus list given: training.data is not checked against one.
+  assert.deepEqual(check(lock(trainedPendingRow()), { packagedFile }), []);
+});
+
+test("trained_row_published_accepted: the file commit-pinned at the owner's repository", () => {
+  assert.deepEqual(checkTrained(lock(trainedPublishedRow())), []);
+  const gh = trainedPublishedRow();
+  gh.training.published.host = "github";
+  gh.files[0].url = `https://raw.githubusercontent.com/${TRAINED_REPO}/${C3}/boundary-start-v1.bin`;
+  assert.deepEqual(checkTrained(lock(gh)), []);
+});
+
+test("trained_row_with_upstream_refused: no upstream, licenceReadAt or conversion", () => {
+  for (const [k, v] of [
+    ["upstream", { host: "github", repo: "a/b", commit: C1 }],
+    ["licenceReadAt", { commit: C1, date: "2026-11-16", licence: "MIT" }],
+    ["conversion", pendingRow().conversion],
+  ]) {
+    const r = trainedPendingRow();
+    r[k] = v;
+    assert.match(at(checkTrained(lock(r))), new RegExp(`MODEL_PIN_TRAINED: boundary-start-v1: a trained row has no ${k}`), k);
+  }
+  // ...and the upstream rules never fire for a trained row that has none.
+  assert.doesNotMatch(at(checkTrained(lock({ ...trainedPendingRow(), license: "CC-BY-NC-4.0" }))), /MODEL_PIN_(LICENCE_READ|COMMIT|URL)/);
+});
+
+test("trained_packaged_file_hash_mismatch_refused: the packaged file's SHA-256 and size are the row's", () => {
+  const other = Buffer.from("another boundary model");
+  const out = at(checkTrained(lock(trainedPendingRow()), { packagedFile: () => other }));
+  assert.match(out, /MODEL_PIN_SHA: boundary-start-v1: data\/boundary-start-v1\.bin has SHA-256/);
+  assert.match(out, /MODEL_PIN_BYTES: boundary-start-v1: data\/boundary-start-v1\.bin is 22 bytes/);
+  // The row and its file must agree too.
+  const r = trainedPendingRow();
+  r.files[0].sha256 = H("e");
+  assert.match(at(checkTrained(lock(r))), /MODEL_PIN_SHA: boundary-start-v1: the row's sha256 is not its file's/);
+});
+
+test("trained_packaged_file_missing_refused: no file, a path outside data/ or a second file", () => {
+  assert.match(at(checkTrained(lock(trainedPendingRow()), { packagedFile: () => null })), /MODEL_PIN_TRAINED: boundary-start-v1: data\/boundary-start-v1\.bin does not exist/);
+  for (const p of ["../data/boundary-start-v1.bin", "data/../x.bin", "data/sub/x.bin", "/data/x.bin", "boundary-start-v1.bin", undefined]) {
+    const r = trainedPendingRow();
+    r.packaged = p;
+    assert.match(at(checkTrained(lock(r))), /MODEL_PIN_TRAINED: boundary-start-v1: packaged must be data\/<name>/, String(p));
+  }
+  const n = trainedPendingRow();
+  n.files[0].name = "other.bin";
+  assert.match(at(checkTrained(lock(n))), /MODEL_PIN_TRAINED: boundary-start-v1: a trained row is the url form with one file/);
+  const f = trainedPendingRow();
+  f.form = "files";
+  assert.match(at(checkTrained(lock(f))), /MODEL_PIN_TRAINED: boundary-start-v1: a trained row is the url form/);
+});
+
+test("trained_pending_with_url_refused: nothing published before publication", () => {
+  for (const mutate of [
+    (r) => (r.files[0].url = trainedPublishedRow().files[0].url),
+    (r) => (r.training.published = { host: "huggingface", repo: TRAINED_REPO, commit: C3 }),
+    (r) => (r.commitDate = "2026-11-10T10:00:00Z"),
+  ]) {
+    const r = trainedPendingRow();
+    mutate(r);
+    assert.match(at(checkTrained(lock(r))), /MODEL_PIN_TRAINED: boundary-start-v1: a pending trained model('s file)? has no/);
+  }
+  const s = trainedPendingRow();
+  s.training.state = "done";
+  assert.match(at(checkTrained(lock(s))), /MODEL_PIN_TRAINED: boundary-start-v1: training.state must be/);
+});
+
+test("trained_published_url_unpinned_refused: a branch, another repository or commit, no commit or no date", () => {
+  for (const url of [
+    `https://huggingface.co/${TRAINED_REPO}/resolve/main/boundary-start-v1.bin`,
+    `https://huggingface.co/someone/boundary-v1/resolve/${C3}/boundary-start-v1.bin`,
+    `https://huggingface.co/${TRAINED_REPO}/resolve/${C1}/boundary-start-v1.bin`,
+    undefined,
+  ]) {
+    const r = trainedPublishedRow();
+    r.files[0].url = url;
+    assert.match(at(checkTrained(lock(r))), /MODEL_PIN_URL: boundary-start-v1/, String(url));
+  }
+  const c = trainedPublishedRow();
+  c.training.published.commit = "main";
+  assert.match(at(checkTrained(lock(c))), /MODEL_PIN_COMMIT: boundary-start-v1: training.published.commit/);
+  const h = trainedPublishedRow();
+  h.training.published.host = "gitlab";
+  assert.match(at(checkTrained(lock(h))), /MODEL_PIN_TRAINED: boundary-start-v1: training.published must name/);
+  const d = trainedPublishedRow();
+  delete d.commitDate;
+  assert.match(at(checkTrained(lock(d))), /MODEL_PIN_TRAINED: boundary-start-v1: a published trained model records its commitDate/);
+});
+
+test("trained_unknown_corpus_refused: training.data names corpora of corpora.json; tools named", () => {
+  const r = trainedPendingRow();
+  r.training.data = ["librispeech", "voxpopuli"];
+  assert.match(at(checkTrained(lock(r))), /MODEL_PIN_TRAINED: boundary-start-v1: training.data: voxpopuli is not a corpus/);
+  for (const data of [[], undefined, [""], "librispeech"]) {
+    const e = trainedPendingRow();
+    e.training.data = data;
+    assert.match(at(checkTrained(lock(e))), /MODEL_PIN_TRAINED: boundary-start-v1: training.data must list/, String(data));
+  }
+  for (const tools of [{}, undefined, ["xgboost"]]) {
+    const t = trainedPendingRow();
+    t.training.tools = tools;
+    assert.match(at(checkTrained(lock(t))), /MODEL_PIN_TRAINED: boundary-start-v1: training.tools/, JSON.stringify(tools));
+  }
+  const n = trainedPendingRow();
+  delete n.training;
+  assert.match(at(checkTrained(lock(n))), /MODEL_PIN_TRAINED: boundary-start-v1: a trained row needs its training record/);
+});
+
+test("trained_row_as_manifest_model_refused: neither a manifest ModelRef nor an analyzer's models list", () => {
+  const t = trainedPublishedRow();
+  const tref = { id: t.id, url: t.files[0].url, sha256: t.sha256, bytes: t.bytes, license: t.license, purpose: "p" };
+  assert.match(at(checkTrained(lock(t), { manifest: { models: [tref] } })), /MODEL_PIN_MANIFEST: boundary-start-v1: a trained model ships in the package's data\/boundary-start-v1\.bin/);
+  assert.match(at(checkTrained(lock(t), { manifest: manifest([], [t.id]) })), /MODEL_PIN_MANIFEST: boundary-start-v1: analyzer transcript lists a trained model/);
+  assert.deepEqual(checkTrained(lock(t), { manifest: manifest(["en"], []) }), []);
+});
+
+test("the gate script reads a trained row's packaged file and the corpus ids from the tree", () => {
+  const dir = "resources/plugins/staged/speech";
+  const ok = trainedPendingRow();
+  ok.training.data = ["librispeech", "musan"]; // the fixture's corpora.json
+  const tree = { ...treeFiles(dir, lock(ok)), [`${dir}/cards/boundary-start.md`]: "# Boundary\n", [`${dir}/data/boundary-start-v1.bin`]: MODEL_BYTES.toString() };
+  assert.equal(runGate("./check-model-pins.mjs", ["--root", fixtureRoot(tree)]).code, 0);
+  tree[`${dir}/data/boundary-start-v1.bin`] = "changed";
+  assert.match(runGate("./check-model-pins.mjs", ["--root", fixtureRoot(tree)]).out, /MODEL_PIN_SHA: boundary-start-v1/);
+  delete tree[`${dir}/data/boundary-start-v1.bin`];
+  assert.match(runGate("./check-model-pins.mjs", ["--root", fixtureRoot(tree)]).out, /MODEL_PIN_TRAINED: boundary-start-v1: data\/boundary-start-v1\.bin does not exist/);
+  const r = trainedPendingRow();
+  r.training.data = ["mls"]; // not in the fixture's corpora.json
+  const t2 = { ...treeFiles(dir, lock(r)), [`${dir}/cards/boundary-start.md`]: "# Boundary\n", [`${dir}/data/boundary-start-v1.bin`]: MODEL_BYTES.toString() };
+  assert.match(runGate("./check-model-pins.mjs", ["--root", fixtureRoot(t2)]).out, /MODEL_PIN_TRAINED: boundary-start-v1: training.data: mls is not a corpus/);
 });
