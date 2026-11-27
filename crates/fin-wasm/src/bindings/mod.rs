@@ -29,3 +29,5 @@ mod version {
 pub mod demux;
 // Task 10: `rasterImage`, `rasterSvg` and `blake3Hex`.
 mod rasters;
+// Task 8: `Compositor` (`open`, `renderReadback` on WebGPU).
+mod compositor;

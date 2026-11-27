@@ -1,0 +1,7 @@
+# 6F Decision 3: `std::time::Instant::now` panics on wasm32-unknown-unknown, where the
+# compositor runs in the browser. Library code reads time through `clock::Clock::now_micros`
+# (`Instant` natively, `performance.now()` on wasm32); `clippy-allow.json` lists each
+# `allow(clippy::disallowed_methods)` with its reason.
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "panics on wasm32-unknown-unknown: use clock::Clock::now_micros" },
+]
