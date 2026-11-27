@@ -10,6 +10,7 @@ use fin_media::{Rotation, Size};
 
 use super::blend_frames;
 use super::mipchain::{Image, chain, sample};
+use super::stages::Composites;
 use crate::accum::{composite, unpremultiply};
 use crate::coverage::coverage;
 use crate::geometry::transform_point;
@@ -67,7 +68,7 @@ impl Source<'_, '_> {
 /// The levels the layer pass samples and the level it samples them at: the picture's chain at
 /// `L`, or, with stages (6D Decision 5), the processed picture's chain at `L − ℓ − δ` (`δ` the
 /// chain's level delta: below 0 the processed picture itself is sampled, magnified).
-fn levels(src: &Source, level: f64, stages: &StageChain) -> (Vec<Image>, f64) {
+fn levels(src: &Source, level: f64, stages: &StageChain, mattes: &Composites) -> (Vec<Image>, f64) {
     if stages.is_empty() {
         return (chain(src.level0(), level), level);
     }
@@ -78,7 +79,8 @@ fn levels(src: &Source, level: f64, stages: &StageChain) -> (Vec<Image>, f64) {
         at as usize + 1,
         "the processed level exists"
     );
-    let (processed, delta) = super::stages::apply(stages, ingested.pop().expect("level 0"));
+    let level0 = ingested.pop().expect("level 0");
+    let (processed, delta) = super::stages::apply(stages, level0, mattes);
     let rest = level - f64::from(at) - f64::from(delta);
     (chain(processed, rest), rest)
 }
@@ -90,6 +92,7 @@ pub(crate) fn draw(
     l: &Layer,
     src: &Source,
     stages: &StageChain,
+    mattes: &Composites,
 ) {
     let Some(p) = place_in(
         l,
@@ -102,7 +105,7 @@ pub(crate) fn draw(
     ) else {
         return;
     };
-    let (levels, level) = levels(src, p.level, stages);
+    let (levels, level) = levels(src, p.level, stages, mattes);
     let opacity = l.opacity.clamp(0.0, 1.0) as f32;
     let w = out.width as i64;
     let [x0, y0, x1, y1] = p.bounds;

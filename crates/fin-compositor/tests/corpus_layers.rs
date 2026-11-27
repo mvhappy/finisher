@@ -31,7 +31,7 @@ macro_rules! corpus {
 }
 
 /// The corpus, by file name (included, so the test also runs on WASI).
-const PROJECTS: [(&str, &str); 24] = corpus![
+const PROJECTS: [(&str, &str); 25] = corpus![
     "01-bezier-transform.json",
     "02-bezier-crop-opacity.json",
     "03-bezier-mask.json",
@@ -56,6 +56,7 @@ const PROJECTS: [(&str, &str); 24] = corpus![
     "22-caption-animation.json",
     "23-fit.json",
     "24-frame-blend.json",
+    "25-mask-list.json",
 ];
 
 /// A tenth of the timeline's resolution (at least 1 px a side): enough for every layer to be

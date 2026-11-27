@@ -1780,6 +1780,98 @@
       "write": true
     },
     {
+      "argKinds": {},
+      "composable": true,
+      "group": "mask",
+      "id": "mask.add",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "mask.add",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "mask.add"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "toolName": "mask_add",
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": true,
+      "group": "mask",
+      "id": "mask.update",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "mask.update",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "mask.update"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "toolName": "mask_update",
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": true,
+      "group": "mask",
+      "id": "mask.move",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "mask.move",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "mask.move"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "toolName": "mask_move",
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": true,
+      "group": "mask",
+      "id": "mask.drop",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "mask.drop",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "mask.drop"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "toolName": "mask_drop",
+      "write": true
+    },
+    {
       "argKinds": {
         "srt": "path",
         "words": "path"
@@ -2664,6 +2756,21 @@
       "name": "effect.ls",
       "rpcs": [],
       "toolName": "effect_ls",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "mask",
+      "id": "mask.ls",
+      "identity": [
+        "projectId",
+        "branch"
+      ],
+      "mutates": false,
+      "name": "mask.ls",
+      "rpcs": [],
+      "toolName": "mask_ls",
       "write": false
     },
     {

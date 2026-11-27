@@ -74,7 +74,14 @@ pub(super) fn enter<'a>(
     }
     let group = Group::new(nested.resolution, plan.resolution, out);
     let drawing = at.drawing && at.step.onto.is_some();
-    let mut next = Level::new(children, group.frame, group.size, drawing);
+    st.mattes.instances += 1;
+    let mut next = Level::new(
+        children,
+        group.frame,
+        group.size,
+        drawing,
+        st.mattes.instances,
+    );
     // Its own accumulation, and the upper side's when a transition opens inside it.
     let charged = if drawing {
         1 + u32::from(next.steps.iter().any(|s| s.open))
@@ -94,7 +101,8 @@ pub(super) fn enter<'a>(
         ));
         return None;
     }
-    let res = Resources::fetch(l, &mut *st.nesting.src);
+    let mut res = Resources::fetch(l, &mut *st.nesting.src);
+    super::mattes::fill(l, &at, &st.mattes, &mut res);
     let Some(context) = context(
         l,
         group.size,

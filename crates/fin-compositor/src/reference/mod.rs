@@ -26,6 +26,7 @@ mod group;
 mod ingest;
 mod layer;
 mod lut;
+mod mask;
 mod matte;
 mod mipchain;
 mod rgba;
@@ -69,17 +70,20 @@ pub fn render_with(
     };
     // The levels below the innermost open group (6D Decision 11): an explicit stack.
     let mut parents: Vec<Level> = Vec::new();
+    // The frame's track matte composites (arch D47), kept for the frame.
+    let mut mattes = stages::Composites::new();
     let (skipped, _) = walk(plan, src, out, |d| {
         let (at, frame) = (cur.out, cur.frame);
         match d {
             Draw::Layer(l, pic, chain, onto) => {
                 for acc in cur.targets(onto) {
-                    layer::draw(acc, at, frame, l, &Source::Picture(pic), chain);
+                    let src = Source::Picture(pic);
+                    layer::draw(acc, at, frame, l, &src, chain, &mattes);
                 }
             }
             Draw::Adjust(a, onto) => {
                 for acc in cur.targets(onto) {
-                    adjust::draw(acc, at, a);
+                    adjust::draw(acc, at, a, &mattes);
                 }
             }
             Draw::Open => cur.upper = Some(cur.acc.clone()),
@@ -93,7 +97,11 @@ pub fn render_with(
                 }
             }
             Draw::Push(g) => group::push(&mut cur, &mut parents, g),
-            Draw::Pop(l, g, chain, onto) => group::pop(&mut cur, &mut parents, l, g, chain, onto),
+            Draw::Pop(l, g, chain, onto) => {
+                group::pop(&mut cur, &mut parents, l, g, chain, onto, &mattes);
+            }
+            Draw::MatteOpen => group::push_matte(&mut cur, &mut parents),
+            Draw::MatteClose(key) => group::pop_matte(&mut cur, &mut parents, key, &mut mattes),
         }
         Ok::<(), Infallible>(())
     })

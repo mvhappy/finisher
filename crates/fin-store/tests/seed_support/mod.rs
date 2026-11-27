@@ -130,7 +130,9 @@ pub fn poll_until_held(e: &Env, s: &mut Store) {
 /// (compaction only noted due, [`LIGHT`]).
 pub fn poll_until_held_with(e: &Env, s: &mut Store, light: bool) {
     let mut waited = 0;
-    while held_epoch(s).is_none() || s.read_only_for(MAIN).is_some() {
+    // `main`'s lease writable: a differing seed's own `CATCHING_UP` (#578, reported by
+    // `read_only_for` since U2 stage 3 Task 7) is what these tests wait out themselves.
+    while held_epoch(s).is_none() || s.main_read_only().is_some() {
         assert!(waited <= 120, "not writable: {:?}", s.read_only());
         e.advance(2);
         waited += 2;

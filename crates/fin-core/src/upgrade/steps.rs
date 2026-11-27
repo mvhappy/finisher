@@ -24,9 +24,12 @@
 //! first additive step: a reader at 9 keeps reading. 10 → 11 (`track.closeRange` and its
 //! internal inverse `track.openRange`, #724) is breaking by the rule: the op moves, trims and
 //! removes items, members a reader at 10 knows, so one that skipped it would show an unrippled
-//! track; its record and snapshot steps are the shared identity. A writer says the floor in the
-//! data (`minSchemaVersion` on a record, `minModelSchemaVersion` on a snapshot), omitted when it
-//! equals the version.
+//! track; its record and snapshot steps are the shared identity. 11 → 12 (an item's mask list
+//! `masks` and `mask.add|update|move|drop`, which write only the list and the `masks.*` keys;
+//! arch D47, #314) is additive: a reader at 11 ignores the unknown key, and skips the ops and a
+//! `param.set`/`keyframe.set` on a `masks.*` path, touching nothing it knows. A writer says the
+//! floor in the data (`minSchemaVersion` on a record, `minModelSchemaVersion` on a snapshot),
+//! omitted when it equals the version.
 
 use serde_json::Value;
 
@@ -107,6 +110,7 @@ pub(crate) const RECORD_STEPS: &[Step] = &[
     breaking(8, record_v8::run),
     additive(9),
     breaking(10, identity),
+    additive(11),
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     SKEW,
 ];
@@ -122,6 +126,7 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
     breaking(8, snapshot_v8::run),
     additive(9),
     breaking(10, identity),
+    additive(11),
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     SKEW,
 ];
@@ -134,7 +139,7 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
 /// schema-8 `asset.add` no longer decodes, and the client-op step from 8
 /// ([`super::client_ops`]) refuses it. 9 → 10 is one (an additive step), and 10 → 11 is one
 /// too: that step is breaking for readers (`track.closeRange` moves items they know), but a
-/// client tx at 10 means the same at 11. A bump adds its `from` here, or leaves it out when the
+/// client tx at 10 means the same at 11. 11 → 12 is one (an additive step). A bump adds its `from` here, or leaves it out when the
 /// step changes what a client tx means (then such a tx is `SCHEMA_VERSION` unless a client-op
 /// step reads it, as is any version above the current one). The test-only additive skew step
 /// from [`crate::model::REAL_SCHEMA_VERSION`] (#317) is one; the breaking one has a client-op
@@ -148,6 +153,7 @@ pub(crate) const CLIENT_TX_IDENTITY_FROM: &[u32] = &[
     7,
     9,
     10,
+    11,
     #[cfg(feature = "test-skew-additive")]
     REAL_SCHEMA_VERSION,
 ];
@@ -210,7 +216,8 @@ mod tests {
     }
 
     /// 1 → 2 through 7 → 8 shipped breaking, and 8 → 9 is breaking too; 9 → 10 is additive;
-    /// 10 → 11 (`track.closeRange`, #724) is breaking, so a reader needs schema 11. (The
+    /// 10 → 11 (`track.closeRange`, #724) is breaking, so a reader needs schema 11; 11 → 12
+    /// (the mask list, #314) is additive, so it still does. (The
     /// test-only skew row, past the real ones, is decided by its own tests below.)
     #[test]
     fn min_reader_schema_is_one_above_the_last_breaking_step() {
@@ -218,7 +225,7 @@ mod tests {
             RECORD_STEPS
                 .iter()
                 .filter(|s| s.from < REAL_SCHEMA_VERSION)
-                .all(|s| (s.class == StepClass::Breaking) == (s.from != 9))
+                .all(|s| (s.class == StepClass::Breaking) == !matches!(s.from, 9 | 11))
         );
         #[cfg(not(feature = "test-skew-breaking"))]
         assert_eq!(MIN_READER_SCHEMA, 11);
@@ -239,7 +246,7 @@ mod tests {
     }
 
     /// `test-skew-additive` (#317, arch D49): the build is one synthetic step newer, from the
-    /// real schema (11 → 12 today), additive in both tables and for client txs, so the floor
+    /// real schema (12 → 13 today), additive in both tables and for client txs, so the floor
     /// stays what the real steps make it (11).
     #[cfg(feature = "test-skew-additive")]
     #[test]
