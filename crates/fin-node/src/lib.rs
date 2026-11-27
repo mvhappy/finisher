@@ -49,6 +49,7 @@ mod acl_broker;
 mod analysis;
 mod asset_place;
 mod auto;
+mod binding;
 mod bundled;
 mod cert;
 mod client_tx;

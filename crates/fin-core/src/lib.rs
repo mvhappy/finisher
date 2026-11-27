@@ -9,6 +9,7 @@ pub mod apply;
 pub mod branch;
 pub mod captions;
 pub mod compose;
+pub mod details;
 pub mod error;
 pub mod eval;
 pub mod events;

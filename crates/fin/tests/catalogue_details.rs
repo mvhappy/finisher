@@ -56,9 +56,9 @@ fn finish_refuses_a_missing_field() {
 }
 
 #[test]
-#[should_panic(expected = "CONFLICT")]
+#[should_panic(expected = "INTERNAL")]
 fn finish_refuses_an_untyped_code_whose_details_are_not_an_object() {
-    finish(&["x"], printed(4, error("CONFLICT", json!([1]))));
+    finish(&["x"], printed(6, error("INTERNAL", json!([1]))));
 }
 
 /// A code with no catalogue row is refused (#100, #669): every code `fin` prints has a row, so
@@ -78,7 +78,7 @@ fn finish_takes_declared_details() {
     assert_eq!(run.json["error"]["code"], "LIBRARY_ID_TAKEN");
     finish(
         &["x"],
-        printed(4, error("CONFLICT", json!({ "anything": [1] }))),
+        printed(6, error("INTERNAL", json!({ "anything": [1] }))),
     );
     // A success document holding an `error` field (a job row) is not an error document.
     finish(

@@ -37,7 +37,7 @@
 // - **Wait** (`agent.session.wait`, Decision 21): until every child (`any`: one) is done (idle,
 //   interrupted or ended), at most 90 s, else `WAIT_TIMEOUT` (exit 5, repeatable); 4 waits at a
 //   time per caller (`TOO_MANY_WATCHES`, exit 5).
-import type { ChildResult, FinError, Mode, Principal, Session } from "@finisher/contracts";
+import type { ChildResult, ErrorDetails, FinError, Mode, Principal, Session } from "@finisher/contracts";
 import { SESSION_WAIT_MAX_MS } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { Clock } from "./clock.ts";
@@ -106,7 +106,7 @@ export interface SubagentDeps {
   readonly afterOpened?: (childId: string) => Promise<void>;
 }
 
-const depthExceeded = (message: string, details: Record<string, unknown>, fix: string): FinError =>
+const depthExceeded = (message: string, details: ErrorDetails["DEPTH_EXCEEDED"], fix: string): FinError =>
   finError("DEPTH_EXCEEDED", message, details, fix);
 
 const notFound = (sessionId: string): FinError =>

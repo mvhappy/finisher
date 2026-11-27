@@ -189,7 +189,7 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       const pack = yield* attemptJson<PackTemplate>(() => native.packTemplate(row.dir, req.name));
       if (pack.found === undefined) {
         return yield* Effect.fail(
-          finError("NOT_FOUND", `${req.id} has no format template ${req.name}`, { kind: "formatTemplate", id: req.id, name: req.name, available: pack.available }, "Name one of the pack's templates."),
+          finError("NOT_FOUND", `${req.id} has no format template ${req.name}`, { kind: "formatTemplate", id: req.id, name: req.name, available: [...pack.available] }, "Name one of the pack's templates."),
         );
       }
       return templateOf(pack.id, pack.version, pack.found);
@@ -212,7 +212,7 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       const found = pack.found;
       if (found === undefined) {
         return yield* Effect.fail(
-          finError("NOT_FOUND", `${req.id} has no caption style ${req.name}`, { kind: "captionStyle", id: req.id, name: req.name, available: pack.available }, "Name one of the pack's styles."),
+          finError("NOT_FOUND", `${req.id} has no caption style ${req.name}`, { kind: "captionStyle", id: req.id, name: req.name, available: [...pack.available] }, "Name one of the pack's styles."),
         );
       }
       const result: PluginContentStyle = {

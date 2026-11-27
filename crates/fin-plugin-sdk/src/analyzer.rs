@@ -157,8 +157,8 @@ impl Host {
 
     /// Writes `out/<name>` whole and syncs it: its size is `bytes`'s, the declared size of the
     /// result. `name` is a plain output name; at most [`MAX_OUTPUT_BYTES`]. A file already there
-    /// (an earlier attempt's: `out/` is the job's, not the attempt's) is replaced; a link there
-    /// is refused, never followed.
+    /// (an earlier attempt's: `out/` is the job's, not the attempt's), a link included, is
+    /// removed first and a new file written in its place, so a link there is never followed.
     pub fn write_output(&self, name: &str, bytes: &[u8]) -> Result<(), PluginError> {
         if !output_name_ok(name) {
             return Err(output_error(
