@@ -35,6 +35,7 @@ mod checks;
 mod layout;
 mod open;
 mod ring;
+mod sync;
 
 #[cfg(feature = "test-hooks")]
 pub mod hooks;
