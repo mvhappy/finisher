@@ -50,6 +50,7 @@
 //!   project folder (warning only: the copy is never read).
 
 mod branches;
+mod leases;
 mod warnings;
 
 pub(crate) use warnings::missing_after;
@@ -63,11 +64,11 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::import::{ImportReport, ReadOnlyReason};
-use crate::lease::{LeaseState, LostKind};
+use crate::lease::LeaseState;
 use crate::scan::NotArrivedWhy;
 use crate::storage_kind::StorageKind;
-use crate::tick::Gate;
 use crate::{Store, StoreError};
+use leases::stable;
 use warnings::quarantine_summary;
 
 /// Polls a file may stay incomplete on a non-sync root before it is a warning.
@@ -430,42 +431,6 @@ impl Store {
         None
     }
 
-    /// The lease's reason for the project (`status.readOnly`): `main`'s (until U2 stage 3
-    /// Task 8 gives every branch its own in status).
-    pub(crate) fn lease_read_only(&self) -> Option<ReadOnlyReason> {
-        self.lease_read_only_of(crate::MAIN)
-    }
-
-    /// `branch`'s lease reason (spec 4 §4.9.3; U2 stage 3 Task 6). Held: `CATCHING_UP` while
-    /// the ordering rule blocks. Not held: what its last attempt found (`LEASE_HELD` held or
-    /// stale elsewhere; `LEASE_LOST` lost by evidence, the self-fence, an unreachable folder),
-    /// and nothing when it was never taken or was released (the next write takes it).
-    pub(crate) fn lease_read_only_of(&self, branch: &str) -> Option<ReadOnlyReason> {
-        if self.holds(branch) {
-            return self.gate_read_only();
-        }
-        match self.lease_state_of(branch) {
-            LeaseState::HeldElsewhere { .. } | LeaseState::Stale { .. } => {
-                Some(ReadOnlyReason::LeaseHeld)
-            }
-            LeaseState::Lost {
-                kind: LostKind::NotTaken | LostKind::Released | LostKind::IdleReleased,
-                ..
-            } => self.gate_read_only(),
-            LeaseState::Lost { .. } => Some(ReadOnlyReason::LeaseLost),
-            LeaseState::Held { .. } => self.gate_read_only(),
-        }
-    }
-
-    /// `CATCHING_UP` while the ordering rule blocks after an acquisition (one gate until U2
-    /// stage 3 Task 7).
-    pub(crate) fn gate_read_only(&self) -> Option<ReadOnlyReason> {
-        match self.ctl.gate() {
-            Gate::Open => None,
-            Gate::Pending { .. } => Some(ReadOnlyReason::CatchingUp),
-        }
-    }
-
     /// The project's storage status (module docs).
     pub fn status(&self) -> ProjectStatus {
         let read_only = self.read_only().map(|reason| ReadOnly {
@@ -524,13 +489,4 @@ impl Store {
     ) -> Result<bool, StoreError> {
         crate::history::acknowledge(&self.conn, branch, generation)
     }
-}
-
-/// `status` without what changes on every poll.
-fn stable(s: &ProjectStatus) -> ProjectStatus {
-    let mut s = s.clone();
-    if let LeaseState::HeldElsewhere { age_server_ms, .. } = &mut s.lease {
-        *age_server_ms = None;
-    }
-    s
 }
