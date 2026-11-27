@@ -51,9 +51,10 @@ repository), which is where `evals/tasks/` and `archive/evals/` are.
 (default a generated id; one that the ledger or any run folder already has is refused) and `--yes`.
 
 **Not built:** `run --repeat <runId>` and `run --against <runId>` are refused ("not built yet").
-`--against` belongs to `report`. The report's "Ambiguous" section still prints a
-`pnpm eval run --repeat …` line for results worth repeating; until `--repeat` exists, repeat by
-running those tasks again with `run --only <task> …` under a new run id.
+`--against` belongs to `report`. Until `--repeat` exists, a repeat is a new run of the same
+tasks: the report's "Ambiguous" section prints that command (`pnpm eval run --cli <cli> … --only
+<task> …`, without the run's models or `--fin`: add them as the run had them), and
+`pnpm eval report <new> --against <runId>` compares the two.
 
 ## The guard
 
@@ -72,7 +73,8 @@ It runs on `plan`, `run` and `resume` for every variant.
   the names, never the values.
 - **Sign-in checked again right before each session** (`agent.providers {fresh: true}`), so a switch
   to an API key after the preflight is caught before the first turn. After each session a cost
-  basis other than `subscription` or `free` stops the whole run.
+  basis other than `subscription` stops the whole run, unless the session cost nothing (the fake
+  or local harness at zero money, or no model call at all; `guard.ts` `costStop`).
 - **Session caps.** `--max-sessions` per CLI per run: default and ceiling 20.
   `--max-day-sessions` per CLI per Europe/Berlin day across runs: default and ceiling 40.
   Anything above a ceiling needs `--allow-more-sessions` (recorded in `guard.json`). A session is
@@ -86,7 +88,8 @@ It runs on `plan`, `run` and `resume` for every variant.
 - **Stop rules** (per CLI): its first session ending infra stops it (the smoke test), as do two infra
   results in a row; a plan-limit message stops it (`planLimit`); the caps stop it (`sessionCap`,
   `dayCap`). The reasons are in `guard.json`. Infra codes (provider auth, unavailable, protocol,
-  exited, overloaded, internal, a setup failure, a server crash) are not task failures: the result
+  exited, overloaded, an account change waiting for a person, a model the CLI does not offer,
+  internal, a setup failure, a server crash) are not task failures: the result
   is `infra`, retried once as attempt 2 on a fresh project, then reported as infra.
 - **No child sessions.** The eval server's managed rules deny `rpc:agent.session.start` for agent
   principals, so `fin agent spawn` is refused whatever the role; a child session the server still
@@ -133,8 +136,8 @@ results hold metrics, codes and hashes, never prompts or model output. The eval 
   tokens, wall time and the stop reason.
 - **Failures:** per failed task, the task's `catches` line and each failed check with its reason.
 - **Ambiguous:** results to repeat before believing them: infra after its retry, a stop by
-  a per-session cap (budget), or (with `--against`) a result that differs from the earlier run's. See the
-  note on `--repeat` above.
+  a per-session cap (budget), or (with `--against`) a result that differs from the earlier run's. It prints the
+  `pnpm eval run … --only …` command that runs them again (see the note on `--repeat` above).
 - **Skipped:** tasks that did not run, with why (`needs 8C`, `fixture <id>`).
 
 A skipped task is never a failure. A budget stop is scored as it stands.

@@ -76,7 +76,8 @@ branch holds at the end.
 Two things to know when choosing checks:
 
 - A check that only asks for the wanted change passes for an agent that also broke something
-  else. Pair it with `unchangedExcept {kinds}` (the five tasks do) so a collateral edit fails.
+  else. Pair it with `unchangedExcept {kinds}` (`crossfade-all`, `mute-range` and `reframe-9x16` do)
+  so a collateral edit fails.
 - `onlyUndone` is in the set but no task uses it: `fin undo` takes back only the session's own
   edits, so no session can undo a setup edit. Score the final state with `matchesReplay
   {without: <label>}` instead (exactly one setup line carries that label).
