@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fin_core::CoreError;
 use fin_fetch::{Http, Origins, Target, download_with_retry};
@@ -90,6 +90,25 @@ pub struct FetchConfig {
     pub max_downloads: usize,
     pub http: HttpFor,
 }
+
+/// One finished fetch of a model, for the diagnostics journal (`models/fetch_log.rs`): a
+/// download or a fetch asked for a model already placed (`cached`). Not a check
+/// ([`Fetcher::start_reverify`]).
+#[derive(Debug, Clone)]
+pub struct FetchReport {
+    pub spec: ModelSpec,
+    pub outcome: fin_core::events::payloads::FetchOutcome,
+    /// The failure's code.
+    pub code: Option<String>,
+    /// The model's bytes (`ok`, `cached`) or what had arrived (`failed`).
+    pub bytes: u64,
+    /// Some file continued from an earlier attempt's `part.json`.
+    pub resumed: bool,
+    pub micros: u64,
+}
+
+/// Told of each [`FetchReport`].
+pub type Reporter = Arc<dyn Fn(&FetchReport) + Send + Sync>;
 
 /// The CDN hosts a host's downloads are documented to redirect to.
 const CDN_HOSTS: [(&str, &[&str]); 2] = [
@@ -197,6 +216,7 @@ struct Shared {
     running: Mutex<HashMap<String, Arc<Job>>>,
     slots: Mutex<usize>,
     slot_cv: Condvar,
+    report: Mutex<Option<Reporter>>,
 }
 
 /// A held download slot.
@@ -256,6 +276,36 @@ impl Shared {
         if let Op::Reverify(recorded) = &job.op {
             return self.check(spec, recorded.as_deref(), Some(job));
         }
+        let started = Instant::now();
+        let placed = self.store.dir(&spec.sha256).is_dir();
+        let tmp = self.store.tmp_dir(&spec.sha256);
+        let resumed = !placed
+            && spec
+                .files
+                .iter()
+                .any(|f| fin_fetch::json_path(&tmp, &f.sha256).exists());
+        let end = self.fetch_or_check(job);
+        if let Some(report) = lock(&self.report).clone() {
+            use fin_core::events::payloads::FetchOutcome;
+            let ready = end.state == ModelState::Ready;
+            report(&FetchReport {
+                spec: spec.clone(),
+                outcome: match (ready, placed) {
+                    (true, true) => FetchOutcome::Cached,
+                    (true, false) => FetchOutcome::Ok,
+                    (false, _) => FetchOutcome::Failed,
+                },
+                code: end.error.as_ref().map(|e| e.code.clone()),
+                bytes: if ready { spec.bytes } else { end.received },
+                resumed,
+                micros: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+            });
+        }
+        end
+    }
+
+    fn fetch_or_check(&self, job: &Job) -> ModelStatus {
+        let spec = &job.spec;
         if self.store.dir(&spec.sha256).is_dir() {
             return self.check(spec, None, Some(job));
         }
@@ -330,8 +380,14 @@ impl Fetcher {
                 running: Mutex::new(HashMap::new()),
                 slots: Mutex::new(0),
                 slot_cv: Condvar::new(),
+                report: Mutex::new(None),
             }),
         }
+    }
+
+    /// Has every fetch (not check) that ends reported to `report`.
+    pub fn set_reporter(&self, report: Reporter) {
+        *lock(&self.shared.report) = Some(report);
     }
 
     pub fn store(&self) -> &Arc<Store> {

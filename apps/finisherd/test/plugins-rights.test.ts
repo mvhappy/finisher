@@ -19,7 +19,7 @@ import { Audit } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { agentSubtree, authorizeCall, authorizeMethod, type ReachDeps } from "../src/plugins/host/reach.ts";
-import { type Invoker, liveInvokers, METHOD_PERMISSION, narrowRights, PLUGIN_SCOPES, pluginActor, requirePermission, rightsFor, type ServedMethod, type SessionReach, sessionReach } from "../src/plugins/host/rights.ts";
+import { EITHER_PERMISSION, type Invoker, liveInvokers, METHOD_PERMISSION, narrowRights, PLUGIN_SCOPES, pluginActor, requirePermission, rightsFor, SCOPE_OF_PERMISSION, type ServedMethod, type SessionReach, sessionReach } from "../src/plugins/host/rights.ts";
 
 /** A check's error code, or `undefined` when it passes. */
 const code = (e: Effect.Effect<unknown, FinError>): Promise<string | undefined> =>
@@ -130,10 +130,23 @@ describe("reach", () => {
     otherLibrary: { project: P_OWN, branch: "br2", library: "libOther" },
   };
 
-  /** What a call answers, for an agent (in a session's subtree) and an MCP credential (no branch limit). */
-  function expected(method: ServedMethod, granted: boolean, target: Target, invoker: "agent" | "mcp"): string | undefined {
-    const perm = METHOD_PERMISSION[method];
-    if (perm !== undefined && !granted) return "PLUGIN_PERMISSION_DENIED";
+  // The matrix's invokers hold no `library.read`: in v1 `library.read` reaches every library
+  // (`library/reach.ts`), so the "other library" column needs an invoker without it. A method
+  // whose permission maps to it (`media:read` → `library.read`, spec 8 §3.7) is therefore refused
+  // as `missing: invoker` even when granted; `plugins-calls-analysis.test.ts` covers it held.
+  const HELD = ["project.read", "project.write", "jobs.submit"] as const;
+
+  /**
+   * What a call answers, for an agent (in a session's subtree) and an MCP credential (no branch
+   * limit): a method's permission (any one of `EITHER_PERMISSION`'s) needs its grant and, when
+   * it maps to a scope, the invoker's scope (`requirePermission`).
+   */
+  function expected(method: ServedMethod, grants: ReadonlyArray<Permission>, target: Target, invoker: "agent" | "mcp"): string | undefined {
+    const one = METHOD_PERMISSION[method];
+    const perms = EITHER_PERMISSION[method] ?? (one === undefined ? [] : [one]);
+    const scopeOf = SCOPE_OF_PERMISSION as Record<string, string | undefined>;
+    const held = (p: Permission["perm"]) => grants.some((g) => g.perm === p) && (scopeOf[p] === undefined || (HELD as ReadonlyArray<string>).includes(scopeOf[p]));
+    if (perms.length > 0 && !perms.some(held)) return "PLUGIN_PERMISSION_DENIED";
     if (target === "otherProject") return "PROJECT_NOT_FOUND";
     if (target === "otherSubtree") return invoker === "agent" ? "BRANCH_NOT_ALLOWED" : undefined;
     if (target === "otherLibrary") return "LIBRARY_NOT_FOUND";
@@ -147,12 +160,10 @@ describe("reach", () => {
         for (const granted of [true, false]) {
           const perm = METHOD_PERMISSION[method];
           const grants = granted ? ALL_GRANTS : ALL_GRANTS.filter((g) => g.perm !== perm);
-          // The MCP credential without `library.read`: in v1 `library.read` reaches every library
-          // (`library/reach.ts`), so the "other library" column needs an invoker without it.
-          const rights = invoker === "agent" ? rightsOf(AGENT, grants, "br1") : rightsOf({ ...MCP, scopes: ["project.read", "project.write"] }, grants);
+          const rights = invoker === "agent" ? rightsOf({ ...AGENT, scopes: [...HELD] }, grants, "br1") : rightsOf({ ...MCP, scopes: [...HELD] }, grants);
           for (const target of Object.keys(TARGETS) as Target[]) {
             const got = await code((authorizeMethod(rights, method, TARGETS[target], deps())));
-            const want = expected(method, granted, target, invoker);
+            const want = expected(method, grants, target, invoker);
             rows.push(`${invoker} ${method} ${granted ? "granted" : "denied"} ${target}: ${got ?? "ok"}`);
             expect(got, rows.at(-1)).toBe(want);
           }
@@ -160,6 +171,11 @@ describe("reach", () => {
       }
     }
     expect(rows).toHaveLength(2 * METHODS.length * 2 * 4);
+    // `media:read` granted but no `library.read`: the invoker's refusal; with it, the reach checks.
+    expect(await code(authorizeMethod(rightsOf({ ...AGENT, scopes: [...HELD] }, ALL_GRANTS, "br1"), "media.pcm", TARGETS.own, deps()))).toBe("PLUGIN_PERMISSION_DENIED");
+    expect(requirePermission(rightsOf({ ...AGENT, scopes: [...HELD] }, ALL_GRANTS, "br1"), "media:read")).toMatchObject({ details: { perm: "media:read", missing: "invoker" } });
+    expect(await code(authorizeMethod(rightsOf({ ...AGENT, scopes: [...HELD, "library.read"] }, ALL_GRANTS, "br1"), "media.pcm", TARGETS.own, deps()))).toBeUndefined();
+    expect(await code(authorizeMethod(rightsOf({ ...AGENT, scopes: [...HELD, "library.read"] }, ALL_GRANTS, "br1"), "media.pcm", TARGETS.otherSubtree, deps()))).toBe("BRANCH_NOT_ALLOWED");
     // The answer for another project is the chain's own answer for an unknown one (`outOfReach`): no id leaks.
     const other = await failure(authorizeMethod(rightsOf(MCP, ALL_GRANTS), "project.snapshot", { project: P_OTHER }, deps()));
     const unknown = await failure(authorizeMethod(rightsOf(MCP, ALL_GRANTS), "project.snapshot", { project: "01PNONE" }, deps()));

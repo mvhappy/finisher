@@ -92,6 +92,7 @@ details_type! {
         reason: String,
         op: String,
         op_index: u64,
+        base_rev: u64,
         path: String,
         field: String,
         seq: u64, segment: String, line: u64, job: String, asset: String, fix: String,

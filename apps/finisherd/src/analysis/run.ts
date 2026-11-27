@@ -41,6 +41,7 @@ import type { OrtRuntime } from "./ort.ts";
 import { resolveAnalyzerParams } from "./params.ts";
 import type { ReachAsk } from "./reach.ts";
 import { analyzeRunOf, canonicalLanguage, feedOf, recipeOf, runtimeClassOf } from "./recipe.ts";
+import { type AnalysisJournal, recordCacheHit } from "./journal.ts";
 
 /** How long a waiting `analysis.run` waits for its job before it answers `making`. */
 export const RUN_WAIT_MS = 10 * 60_000;
@@ -121,6 +122,8 @@ export interface RunDeps {
   readonly making: Making;
   readonly waitMs?: number;
   readonly log?: (message: string) => void;
+  /** The diagnostics journal: a cache hit is one `analysis.run` with `cacheHit: true` (8C Task 21). */
+  readonly journal?: AnalysisJournal;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -149,7 +152,7 @@ function assetOf(project: ProjectJson, req: AnalysisRunRequest, branch: string):
   }
   const assets = project.assets ?? {};
   const record = Object.hasOwn(assets, asset!) ? assets[asset!] : undefined;
-  if (record === undefined) return finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset }, "use the id of an existing asset");
+  if (record === undefined) return finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, asset === undefined ? {} : { asset }, "use the id of an existing asset");
   return { asset: asset!, record };
 }
 
@@ -215,12 +218,17 @@ export function makeAnalysisRun(deps: RunDeps) {
       // 4. What serves the project, then the evidence whatever else the cache holds.
       const own = yield* deps.analyses.get(made.artifact, req.projectId);
       const reached = yield* Effect.result(deps.reach({ principal, projectId: req.projectId, assets: [{ asset, record, fingerprint }], live: own === undefined }));
-      if (own !== undefined) return { ...base, state: "ready", cached: true, job: null } satisfies AnalysisRunReply;
+      // A cache hit is recorded here; a job's `analysis.run` is recorded when it ends (`journal.ts`).
+      const hit = (): void => {
+        if (deps.journal !== undefined) recordCacheHit(deps.journal, (_level, m) => deps.log?.(m), { plugin: row.plugin.id, analyzer: row.contribution.id, language, durationMs, artifact: made.artifact });
+      };
+      if (own !== undefined) return (hit(), { ...base, state: "ready", cached: true, job: null }) satisfies AnalysisRunReply;
       if (reached._tag === "Failure") return yield* Effect.fail(reached.failure);
       if (!reached.success.has(fingerprint)) return yield* Effect.fail(unverified(asset, req.kind));
       const other = yield* deps.analyses.get(made.artifact);
       if (other !== undefined) {
         yield* deps.analyses.serve(req.projectId, made.artifact);
+        hit();
         return { ...base, state: "ready", cached: true, job: null } satisfies AnalysisRunReply;
       }
       // 5. The models.
