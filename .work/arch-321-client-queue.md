@@ -6,18 +6,18 @@ hooks, generated wire types, harness `pending` step. Decisions: plan Task 5 "Dec
 2026-11-27)" and its "As built" note.
 
 ## Status
-- Implementation, unit tests (pending.test.ts 25, snapshot.test.ts +3) and spec text committed.
-- Merged sp4c-edit-breadth (generated error files regenerated with `pnpm regen --merge`).
-- Harness `client-path` passes in chromium, electron, electron-open-codecs; `pending` step green.
-- Plan Task 5 ticked, "As built" added.
+- Implementation, unit tests and spec text committed; merged sp4c-edit-breadth.
+- Review (3 blockers, 9 optional) fixed in the branch; item 1 by Fable ruling 6 (tx.get judges a
+  carried tx across a rewind; recorded in plan Task 5 and media §12).
+- Harness `client-path` passes in chromium, electron, electron-open-codecs (pending step rebases a
+  queued edit over a foreign commit).
 
 ## Next step
-- Review, then merge into sp4c-edit-breadth.
+- Re-review, then merge into sp4c-edit-breadth (push to home first: Gitea unreachable so far).
 
 ## Blockers/questions
-- None.
+- Gitea (git.home.olhapi.com) does not resolve from this machine.
 
 ## Last verification
-- 2026-11-27 after merge: preview unit 245/245, tsc x3, regen fixpoint, harness client-path 3/3
-  (pending ~0.5 s each), clippy x4 (schema-only build after the fin-wasm feature-gate fix),
-  cargo test -p fin-wasm, check:crate-age, gates 57/58 then rust-fmt fixed (check-rust-fmt clean).
+- 2026-11-27 after the review fixes: preview suite 269/269, tsc x3, clippy x6, cargo test fin-wasm,
+  fin-errors, fin-store integration_rewind, regen fixpoint, harness client-path 3/3; gates below.
