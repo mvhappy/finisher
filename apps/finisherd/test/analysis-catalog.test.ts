@@ -3,7 +3,8 @@
 // ops in the indexer and its `match` query in the reader. Over the real catalog threads.
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, type TranscriptMatch, transcriptSpans } from "../src/analysis/catalog-ext.ts";
+import { SPANS_PER_OP, TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, type TranscriptMatch, transcriptSpans } from "../src/analysis/catalog-ext.ts";
+import { dropTranscripts, writeTranscript } from "../src/analysis/catalog-write.ts";
 import { CatalogExtensionRegistry } from "../src/library/catalog/extensions.ts";
 import { catalogPath } from "../src/library/catalog/open.ts";
 import { type Scratch, failCode, newLib, run, scratch, stopAll, threads } from "./library/support/catalog.ts";
@@ -119,8 +120,68 @@ test("catalog_remove_on_file_gone (the op)", async () => {
   await run(c.indexer.open(lib));
   await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(1, "ar:transcript:0000000000000001")));
   await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(2, "ar:transcript:0000000000000002")));
-  expect(await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "remove", { fileIds: [1] }))).toEqual({ removed: 2 });
+  expect(await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "remove", { fileIds: [1] }))).toEqual({ removed: 2, more: false });
   const hits = (await run(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query: "fox", limit: 10 }))) as TranscriptMatch[];
   expect(hits.map((h) => h.fileId)).toEqual([2]);
-  expect(await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "remove", { fileIds: [1] }))).toEqual({ removed: 0 });
+  expect(await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "remove", { fileIds: [1] }))).toEqual({ removed: 0, more: false });
+  await c.shutdown();
+  // The indexed text went with the spans (a join hides a text row left behind; a count does not).
+  expect(peek(catalogPath(s.serverData, lib), (db) => db.prepare("SELECT (SELECT count(*) FROM transcript_text) AS text, (SELECT count(*) FROM transcript_spans) AS spans").get())).toEqual({ text: 2, spans: 2 });
+});
+
+const count = (lib: string) =>
+  peek(catalogPath(s.serverData, lib), (db) => db.prepare("SELECT (SELECT count(*) FROM transcript_text) AS text, (SELECT count(*) FROM transcript_spans) AS spans").get() as { text: number; spans: number });
+
+test("a long transcript is indexed in ops of at most 2,000 rows (optional 3)", async () => {
+  const c = await threads(s, { extensions: withTranscripts() });
+  const lib = newLib();
+  await run(c.indexer.open(lib));
+  // 2,500 segments of two words, the last one unique.
+  const words = Array.from({ length: 5000 }, (_, i) => word(i === 4999 ? "zebra" : `w${i % 7}`, i));
+  const segments = Array.from({ length: 2500 }, (_, i) => ({ startMs: i * 1000, endMs: i * 1000 + 900, words: [2 * i, 2 * i + 2] }));
+  const long = { language: "en", words, segments };
+  // One op refuses more spans than its row budget.
+  expect(SPANS_PER_OP * 2).toBeLessThanOrEqual(2000);
+  expect(await failCode(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(3, "ar:transcript:00000000000000c3", long)))).toBe("CATALOG_OP_FAILED");
+  await run(writeTranscript(c.indexer, lib, { fileId: 3, artifact: "ar:transcript:00000000000000c3", language: "en", spans: transcriptSpans(long) }));
+  const match = (query: string) => run(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { query, limit: 10 })) as Promise<TranscriptMatch[]>;
+  expect(await match("zebra")).toEqual([expect.objectContaining({ fileId: 3, words: [4998, 5000] })]);
+  // More than 64,000 words and no segments: 2,188 windows of 32.
+  const bare = { language: "en", words: Array.from({ length: 70_000 }, (_, i) => word(i === 69_999 ? "okapi" : `v${i % 5}`, i)), segments: [] };
+  await run(writeTranscript(c.indexer, lib, { fileId: 4, artifact: "ar:transcript:00000000000000c4", language: "en", spans: transcriptSpans(bare) }));
+  expect(await match("okapi")).toEqual([expect.objectContaining({ fileId: 4, words: [69_984, 70_000] })]);
+  // Written again, shorter: the old rows go first, in ops of their own.
+  await run(writeTranscript(c.indexer, lib, { fileId: 3, artifact: "ar:transcript:00000000000000d3", language: "en", spans: transcriptSpans(TRANSCRIPT) }));
+  expect(await match("zebra")).toEqual([]);
+  expect(await match("fox")).toEqual([expect.objectContaining({ fileId: 3, artifact: "ar:transcript:00000000000000d3" })]);
+  // Dropped: every row of the long one, however many ops that takes.
+  await run(dropTranscripts(c.indexer, lib, [4]));
+  expect(await match("okapi")).toEqual([]);
+  // FTS5's tombstones (rowids past 2^53) broke no `run()`: a core op that inserts nothing still runs.
+  expect(await run(c.indexer.stagesStale(lib, "t.any", "v2"))).toEqual({ stale: 0 });
+  await c.shutdown();
+  expect(count(lib)).toEqual({ text: 2, spans: 2 });
+});
+
+test("match takes a person's text as plain words (optional 6)", async () => {
+  const c = await threads(s, { extensions: withTranscripts() });
+  const lib = newLib();
+  await run(c.indexer.open(lib));
+  const quoted = { language: "en", words: ["o'brien", "said", "AND", "near"].map(word), segments: [{ startMs: 0, endMs: 1900, words: [0, 4] }] };
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(1, "ar:transcript:0000000000000001", quoted)));
+  await run(c.indexer.exec(lib, TRANSCRIPTS_EXTENSION, "upsert", upsert(2, "ar:transcript:0000000000000002")));
+  const text = (t: string) => run(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { text: t, limit: 10 })) as Promise<TranscriptMatch[]>;
+  // What FTS5 syntax would refuse or read as operators is words here.
+  expect(await text("\"unclosed")).toEqual([]);
+  expect((await text("o'brien")).map((h) => h.fileId)).toEqual([1]);
+  expect((await text("said AND")).map((h) => h.fileId)).toEqual([1]);
+  expect((await text("NEAR(")).map((h) => h.fileId)).toEqual([1]);
+  expect(await text("title:fox")).toEqual([]);
+  // Every word must be there, in any order.
+  expect((await text("dog lazy")).map((h) => h.fileId)).toEqual([2]);
+  expect(await text("dog cat")).toEqual([]);
+  // Punctuation alone matches nothing; it is not an error.
+  expect(await text("'\"")).toEqual([]);
+  // Exactly one of `text` and `query`.
+  expect(await failCode(c.reader.query(lib, TRANSCRIPTS_EXTENSION, "match", { text: "fox", query: "fox", limit: 5 }))).toBe("CATALOG_OP_FAILED");
 });

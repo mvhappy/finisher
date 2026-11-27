@@ -6,11 +6,18 @@
 //   transcript itself stays in the analysis cache), one row per span, its rowid the span's id;
 // - `transcript_spans`: each span's file, artifact, language and word range `[wordFrom, wordTo)`
 //   in the transcript's word array: a segment's words, or 32 words where there are no segments.
-// Ops (indexer, one transaction): `upsert {fileId, artifact, language, spans}` replaces the
-// file's rows; `remove {fileIds}` drops them. Query (reader): `match {query, limit}` (FTS5
-// syntax, 1..100) answers `{fileId, artifact, language, words: [a, b], score}`, best first
-// (`bm25`: lower is better).
-import type { DatabaseSync } from "node:sqlite";
+// Ops (indexer, one transaction each, ≤ 2,000 rows: 5D Decision 2; a span is two rows):
+// - `upsert {fileId, artifact, language, spans ≤ SPANS_PER_OP, append?}` replaces the file's
+//   rows, refused while it holds more than `SPANS_PER_OP` less the new ones; `append: true` adds
+//   to them. A longer transcript is `remove` until none is left, then one `upsert` and appends
+//   (`catalog-write.ts`); a search meanwhile sees part of it.
+// - `remove {fileIds}` drops up to `SPANS_PER_OP` of their spans: `{removed, more}`.
+// Query (reader): `match {text | query, limit 1..100}` answers `{fileId, artifact, language,
+// words: [a, b], score}`, best first (`bm25`: lower is better). `text` is a person's words:
+// each is quoted (`matchText`), so every one must occur, in any order, and nothing in it is
+// FTS5 syntax. `query` is FTS5 syntax, for callers that build one; **8E's search passes what
+// a person typed as `text`, never as `query`.**
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 
 export const TRANSCRIPTS_EXTENSION = "transcripts";
 export const TRANSCRIPTS_MODULE = new URL(import.meta.url);
@@ -18,8 +25,19 @@ export const TRANSCRIPTS_MODULE = new URL(import.meta.url);
 /** Words per span when a transcript has no segments. */
 export const SPAN_WORDS = 32;
 export const MATCH_LIMIT_MAX = 100;
-/** Spans per upsert (5D Decision 2 keeps one op ≤ 2,000 rows). */
-export const SPANS_MAX = 2_000;
+/** Spans per op: two rows each (a span and its text), and 5D Decision 2 keeps an op ≤ 2,000 rows. */
+export const SPANS_PER_OP = 1_000;
+/** File ids per `remove`. */
+export const REMOVE_FILES_MAX = 2_000;
+
+/** A person's words as an FTS5 query: each whitespace-separated word one quoted string, so all must occur. */
+export function matchText(text: string): string {
+  return text
+    .split(/\s+/u)
+    .filter((w) => w.length > 0)
+    .map((w) => `"${w.replaceAll('"', '""')}"`)
+    .join(" ");
+}
 
 export interface TranscriptSpan {
   readonly words: readonly [number, number];
@@ -85,16 +103,29 @@ const bad = (why: string): Error => new Error(`transcripts: ${why}`);
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const fileIdOk = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 
-function removeFiles(db: DatabaseSync, fileIds: ReadonlyArray<number>): number {
-  const ids = db.prepare("SELECT id FROM transcript_spans WHERE fileId = ?");
-  const delText = db.prepare("DELETE FROM transcript_text WHERE rowid = ?");
-  const delSpans = db.prepare("DELETE FROM transcript_spans WHERE fileId = ?");
-  let removed = 0;
-  for (const f of fileIds) {
-    for (const r of ids.all(f) as Array<{ id: number }>) delText.run(r.id);
-    removed += Number(delSpans.run(f).changes);
+/**
+ * A deletion from a `contentless_delete` table writes tombstone pages under rowids past 2^53,
+ * which SQLite then reports as the connection's last insert rowid (5D's `fts.ts`): a `run()`
+ * read as a number throws. This op's runs read it as a BigInt; after each commit the indexer
+ * brings it back to 0 (`ftsSettle`).
+ */
+function bigRuns(st: StatementSync): StatementSync {
+  st.setReadBigInts(true);
+  return st;
+}
+
+/** Drops up to `max` spans of `fileIds` with their text; whether any are left. */
+function removeFiles(db: DatabaseSync, fileIds: ReadonlyArray<number>, max: number): { removed: number; more: boolean } {
+  const ids = db.prepare("SELECT id FROM transcript_spans WHERE fileId IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT ?");
+  const delText = bigRuns(db.prepare("DELETE FROM transcript_text WHERE rowid = ?"));
+  const delSpan = bigRuns(db.prepare("DELETE FROM transcript_spans WHERE id = ?"));
+  const list = JSON.stringify(fileIds);
+  const rows = ids.all(list, max + 1) as Array<{ id: number }>;
+  for (const r of rows.slice(0, max)) {
+    delText.run(r.id);
+    delSpan.run(r.id);
   }
-  return removed;
+  return { removed: Math.min(rows.length, max), more: rows.length > max };
 }
 
 export const ops = {
@@ -102,14 +133,18 @@ export const ops = {
     if (!isObj(args) || !fileIdOk(args.fileId) || typeof args.artifact !== "string" || typeof args.language !== "string" || !Array.isArray(args.spans)) {
       throw bad("upsert takes {fileId, artifact, language, spans}");
     }
-    if (args.spans.length > SPANS_MAX) throw bad(`at most ${SPANS_MAX} spans`);
+    if (args.spans.length > SPANS_PER_OP) throw bad(`at most ${SPANS_PER_OP} spans an op`);
+    if (args.append !== undefined && typeof args.append !== "boolean") throw bad("append is a boolean");
     const spans = args.spans as unknown[];
     for (const s of spans) {
       if (!isObj(s) || !Array.isArray(s.words) || !Number.isSafeInteger(s.words[0]) || !Number.isSafeInteger(s.words[1]) || typeof s.text !== "string") throw bad("a span is {words: [a, b], text}");
     }
-    removeFiles(db, [args.fileId]);
+    if (args.append !== true) {
+      const old = removeFiles(db, [args.fileId], SPANS_PER_OP - spans.length);
+      if (old.more) throw bad("the file holds more spans than one op replaces: remove them first");
+    }
     const span = db.prepare("INSERT INTO transcript_spans (fileId, artifact, language, wordFrom, wordTo) VALUES (?, ?, ?, ?, ?) RETURNING id");
-    const text = db.prepare("INSERT INTO transcript_text (rowid, text) VALUES (?, ?)");
+    const text = bigRuns(db.prepare("INSERT INTO transcript_text (rowid, text) VALUES (?, ?)"));
     for (const s of spans as Array<{ words: [number, number]; text: string }>) {
       const { id } = span.get(args.fileId, args.artifact, args.language, s.words[0], s.words[1]) as { id: number };
       text.run(id, s.text);
@@ -118,18 +153,23 @@ export const ops = {
   },
   remove: (db: DatabaseSync, args: unknown) => {
     const fileIds = isObj(args) && Array.isArray(args.fileIds) ? args.fileIds : undefined;
-    if (fileIds === undefined || fileIds.length > SPANS_MAX || !fileIds.every(fileIdOk)) throw bad("remove takes {fileIds} (at most 2,000)");
-    return { removed: removeFiles(db, fileIds as number[]) };
+    if (fileIds === undefined || fileIds.length > REMOVE_FILES_MAX || !fileIds.every(fileIdOk)) throw bad("remove takes {fileIds} (at most 2,000)");
+    return removeFiles(db, fileIds as number[], SPANS_PER_OP);
   },
 };
 
 export const queries = {
   match: (db: DatabaseSync, args: unknown): TranscriptMatch[] => {
-    const query = isObj(args) ? args.query : undefined;
-    const limit = isObj(args) ? args.limit : undefined;
-    if (typeof query !== "string" || query.trim() === "" || typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > MATCH_LIMIT_MAX) {
-      throw bad(`match takes {query, limit 1..${MATCH_LIMIT_MAX}}`);
+    const a = isObj(args) ? args : {};
+    const limit = a.limit;
+    const one = (typeof a.text === "string") !== (typeof a.query === "string") && (a.text === undefined || a.query === undefined);
+    const query = typeof a.text === "string" ? matchText(a.text) : a.query;
+    if (!one || typeof query !== "string" || typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > MATCH_LIMIT_MAX) {
+      throw bad(`match takes {text | query, limit 1..${MATCH_LIMIT_MAX}}`);
     }
+    // Nothing to look for (no words, or punctuation alone): no match.
+    if (query.trim() === "" && typeof a.text === "string") return [];
+    if (query.trim() === "") throw bad("an empty query");
     const rows = db
       .prepare(
         `SELECT s.fileId, s.artifact, s.language, s.wordFrom, s.wordTo, t.score FROM
