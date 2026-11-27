@@ -175,7 +175,11 @@ impl Store {
         let folder = self.folder.clone();
         let branch = branch.to_string();
         let row = self.db_floor(&branch);
-        move || Ok(row.clone()?.max(folder.highest_branch_segment_epoch(&branch)?))
+        move || {
+            Ok(row
+                .clone()?
+                .max(folder.highest_branch_segment_epoch(&branch)?))
+        }
     }
 
     /// While `main` is not held and nothing else says why: whom its record names as holder, read
@@ -434,9 +438,8 @@ impl Store {
         let authority = self.ctl.authority.clone();
         let conn = &self.conn;
         let mut floor = |b: &str| {
-            super::floor::read(conn, b).map_err(|e| {
-                LeaseLost::unsure(format!("cannot read the lease floor of {b}: {e}"))
-            })
+            super::floor::read(conn, b)
+                .map_err(|e| LeaseLost::unsure(format!("cannot read the lease floor of {b}: {e}")))
         };
         let activities = &mut self.ctl;
         let mut activity = |b: &str| activities.activity(b);

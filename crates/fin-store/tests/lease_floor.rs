@@ -109,7 +109,10 @@ fn dot(e: &Env) -> PathBuf {
 
 /// Every file in `leases/` goes (records, claims, beats: deleted by hand, or not synced yet).
 fn forget_lease_files(e: &Env) {
-    for f in fs::read_dir(dot(e).join(names::LEASES_DIR)).unwrap().flatten() {
+    for f in fs::read_dir(dot(e).join(names::LEASES_DIR))
+        .unwrap()
+        .flatten()
+    {
         fs::remove_file(f.path()).unwrap();
     }
 }
@@ -153,7 +156,7 @@ fn a_new_process_acquires_above_the_epochs_the_folder_forgot() {
     let mut a = e.open("a");
     on(&e, &mut a, "t2", MAIN, vec![asset("/m/2.mov")]);
     assert_eq!(held(&a, MAIN), Some(3), "never epoch 2 again");
-    assert_eq!(floor(&a.db_path().to_path_buf(), MAIN), Some(3));
+    assert_eq!(floor(a.db_path(), MAIN), Some(3));
 }
 
 /// The same for a branch other than `main`, which only its own row covers.
@@ -198,7 +201,11 @@ fn an_acquisition_claims_above_the_row_and_the_row_is_never_lowered() {
     new_process(&e);
     let mut a = e.open("a");
     on(&e, &mut a, "t1", MAIN, vec![asset("/m/1.mov")]);
-    assert_eq!(held(&a, MAIN), Some(11), "above the row, not the record's 1");
+    assert_eq!(
+        held(&a, MAIN),
+        Some(11),
+        "above the row, not the record's 1"
+    );
     assert_eq!(floor(&db, MAIN), Some(11));
 }
 
@@ -226,7 +233,11 @@ fn the_row_is_raised_inside_the_first_write_transaction_at_each_new_epoch() {
     let (seen2, db2) = (seen.clone(), db.clone());
     a.before_next_commit_for_test(move || *seen2.lock().unwrap() = Some(floor(&db2, MAIN)));
     try_once(&mut a, "t1", MAIN, vec![asset("/m/1.mov")]).unwrap();
-    assert_eq!(*seen.lock().unwrap(), Some(Some(1)), "not visible before the commit");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        Some(Some(1)),
+        "not visible before the commit"
+    );
     assert_eq!(floor(&db, MAIN), Some(2));
     try_once(&mut a, "t2", MAIN, vec![asset("/m/2.mov")]).unwrap();
     assert_eq!(floor(&db, MAIN), Some(2));
@@ -279,7 +290,11 @@ fn the_restart_shortcut_claims_above_the_row_and_raises_it_at_once() {
     let a = e.open("a");
     let retaken = held(&a, &side).expect("re-taken: rows unexported");
     assert_eq!(retaken, first + 1);
-    assert_eq!(floor(&db, &side), Some(retaken), "raised at the open, no write");
+    assert_eq!(
+        floor(&db, &side),
+        Some(retaken),
+        "raised at the open, no write"
+    );
     drop(a);
 
     set_floor(&db, &side, 20);
@@ -330,7 +345,7 @@ fn released_side(e: &Env) -> (Shared, String, PathBuf) {
     let mut a = e.create("a");
     commit(&mut a, "t0", vec![asset("/m/0.mov")]);
     let side = branch(&mut a, "b0", "side");
-    on(&e, &mut a, "s1", &side, vec![asset("/m/s1.mov")]);
+    on(e, &mut a, "s1", &side, vec![asset("/m/s1.mov")]);
     e.flush(&mut a);
     a.release_for_test(&side);
     let db = a.db_path().to_path_buf();
@@ -342,7 +357,10 @@ fn released_side(e: &Env) -> (Shared, String, PathBuf) {
 fn held_phased_write(
     shared: &Shared,
     side: &str,
-) -> (mpsc::Sender<()>, thread::JoinHandle<Result<CommittedTx, CoreError>>) {
+) -> (
+    mpsc::Sender<()>,
+    thread::JoinHandle<Result<CommittedTx, CoreError>>,
+) {
     let (reached_tx, reached) = mpsc::channel();
     let (go, go_rx) = mpsc::channel::<()>();
     shared
@@ -362,8 +380,10 @@ fn held_phased_write(
                 .expect("the store is there");
             let mut s = shared.0.lock().unwrap();
             let base = s.head(&side);
-            s.write_in_phase(phase, |s| s.commit(tx("w1", &side, base, vec![asset("/m/w.mov")])))
-                .map_err(CoreError::from)
+            s.write_in_phase(phase, |s| {
+                s.commit(tx("w1", &side, base, vec![asset("/m/w.mov")]))
+            })
+            .map_err(CoreError::from)
         })
     };
     reached.recv().unwrap();
@@ -380,7 +400,11 @@ fn a_phased_write_raises_the_row_in_its_transaction() {
     let (go, writer) = held_phased_write(&shared, &side);
     let epoch = held(&shared.0.lock().unwrap(), &side).expect("the phase acquired it");
     assert!(epoch > before);
-    assert_eq!(floor(&db, &side), Some(before), "no raise outside the transaction");
+    assert_eq!(
+        floor(&db, &side),
+        Some(before),
+        "no raise outside the transaction"
+    );
     drop(go);
     writer.join().unwrap().unwrap();
     assert_eq!(floor(&db, &side), Some(epoch));
@@ -397,7 +421,11 @@ fn a_compaction_run_under_a_new_epoch_raises_the_row_first() {
     let epoch = held(&shared.0.lock().unwrap(), &side).unwrap();
     assert_eq!(floor(&db, &side), Some(before));
     shared.0.lock().unwrap().compact(true).unwrap();
-    assert_eq!(floor(&db, &side), Some(epoch), "raised before the run planned");
+    assert_eq!(
+        floor(&db, &side),
+        Some(epoch),
+        "raised before the run planned"
+    );
     drop(go);
     writer.join().unwrap().unwrap();
     assert_eq!(floor(&db, &side), Some(epoch));

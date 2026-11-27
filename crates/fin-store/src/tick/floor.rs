@@ -79,9 +79,8 @@ impl Store {
     /// The row of `branch` as an acquisition's floor: a database that cannot say refuses the
     /// claim (as a cut-short segment listing does), never claims from 0.
     pub(super) fn db_floor(&self, branch: &str) -> Result<u64, LeaseLost> {
-        read(&self.conn, branch).map_err(|e| {
-            LeaseLost::unsure(format!("cannot read the lease floor of {branch}: {e}"))
-        })
+        read(&self.conn, branch)
+            .map_err(|e| LeaseLost::unsure(format!("cannot read the lease floor of {branch}: {e}")))
     }
 
     /// A lease of `branch` at `epoch` is in force: noted unraised, and raised at once unless a
@@ -147,6 +146,9 @@ mod tests {
         raise(&conn, "b", 3).unwrap();
         assert_eq!(read(&conn, "b").unwrap(), 5);
         raise(&conn, "b", 6).unwrap();
-        assert_eq!((read(&conn, "b").unwrap(), read(&conn, "c").unwrap()), (6, 0));
+        assert_eq!(
+            (read(&conn, "b").unwrap(), read(&conn, "c").unwrap()),
+            (6, 0)
+        );
     }
 }
