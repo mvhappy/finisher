@@ -143,14 +143,44 @@ test("a close that did not log the record released is no release", () => {
   assert.equal(r.counts.unsafeTakeovers, 1, "9 s after A's last stamp");
 });
 
-test("a takeover up to the tolerance before the close is judged as a takeover", () => {
+test("a gain more than the tolerance before the release is judged as a takeover", () => {
   const [c, a, , v] = two();
-  a.events.splice(5, 0, closedAt(9.5, ["bx"]));
-  // B on another host gains at 9.2 s by share time: within 1 s of A's close, either side.
-  const b = proc("b", "contender", "B", "bx", [held(9.2, 2, { previous: { record: "dev-A" } })], "h2");
+  a.events.splice(5, 0, closedAt(9.5, [{ branch: "bx", atMs: 9400 }]));
+  // B on another host gains at 8 s by share time: 1.4 s before A's release write.
+  const b = proc("b", "contender", "B", "bx", [held(8, 2, { previous: { record: "dev-A" } })], "h2");
   const r = analyseRound([c, a, b, v], { tolMs: 1000 });
-  assert.equal(r.counts.releasedRetakes, 0);
-  assert.equal(r.counts.takeovers, 1);
+  assert.equal(r.counts.releasedRetakes + r.counts.releaseSuspects, 0);
+  assert.equal(r.counts.unsafeTakeovers, 1);
+});
+
+test("a re-take 0.5 s after the release across hosts is a release suspect, not critical", () => {
+  const [c, a, , v] = two();
+  // A's release write landed at 9.0 s (share time); its `closed` came later, at 9.6 s.
+  a.events.splice(5, 0, closedAt(9.6, [{ branch: "bx", atMs: 9000 }]));
+  const b = proc("b", "contender", "B", "bx", [held(9.5, 2, { previous: { record: "dev-A" } })], "h2");
+  const r = analyseRound([c, a, b, v], { tolMs: 1000 });
+  assert.equal(r.counts.releaseSuspects, 1);
+  assert.equal(r.counts.unsafeTakeovers, 0);
+  assert.equal(r.critical, false);
+  // 1.5 s after it: a re-take.
+  b.events.find((x) => x.ev === "lease").wall = 10.5 * S;
+  assert.equal(analyseRound([c, a, b, v], { tolMs: 1000 }).counts.releasedRetakes, 1);
+});
+
+test("a gain that read the record released is a re-take, whatever the closer logged", () => {
+  const [c, a, , v] = two();
+  const b = proc("b", "contender", "B", "bx", [held(9.2, 2, { previous: { record: "dev-A", released: true } })], "h2");
+  const r = analyseRound([c, a, b, v], { tolMs: 1000 });
+  assert.equal(r.counts.releasedRetakes, 1);
+  assert.equal(r.critical, false);
+});
+
+test("a takeover of a record still held is critical", () => {
+  const [c, a, , v] = two();
+  const b = proc("b", "contender", "B", "bx", [held(9.5, 2, { previous: { record: "dev-A", released: false } })], "h2");
+  const r = analyseRound([c, a, b, v], { tolMs: 1000 });
+  assert.equal(r.counts.unsafeTakeovers, 1);
+  assert.equal(r.critical, true);
 });
 
 test("a later process of the same server holding the branch again is no release", () => {

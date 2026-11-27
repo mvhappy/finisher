@@ -213,21 +213,27 @@ export function analyseRound(procs, { tolMs = 1000, scenario = null } = {}) {
       const prev = prevHash && owner(prevHash);
       if (!prev || prev === e.server) continue;
       const branch = leaseBranch(e);
-      // A record its holder released on a clean close is re-taken at once: not a takeover. It
-      // is one only when the closing process logged the record released (`closed.released`,
-      // read after the close) and was the last of that server to hold the branch before the
-      // gain, its close before the gain by more than the tolerance.
-      let last = null;
-      for (const q of procs.filter((q) => q.server === prev))
+      // A record its holder released (a clean close, an idle release) is re-taken at once:
+      // not a takeover. The gain says so itself when it read the record released
+      // (`previous.released`). Otherwise the closer's own evidence: its `closed.released` entry
+      // for the branch (`atMs`, the release write's share time; a bare id in older logs: the
+      // `closed` event's time), when that process was its server's last to hold the branch. A
+      // gain more than the tolerance after the release is a re-take; within it, a release
+      // suspect (not judged); before it, a takeover.
+      const shareT = (q, ev) => ms(ev.wall) + (clk.hosts[q.host] ?? clk.offsets[q.id]?.offsetMs ?? 0);
+      const tG = shareT(p, e);
+      let relT = null, relTol = 0, lastHeld = -Infinity;
+      for (const q of procs.filter((q) => q.server === prev)) {
+        const tol = q.host === p.host ? 0 : tolMs;
         for (const c of q.events) {
-          const closed = c.ev === "closed" && !c.error && (c.released ?? []).includes(branch);
-          if (!closed && !(c.lease === "held" && leaseBranch(c) === branch)) continue;
-          const [tc, tg, tol] = at(q, c, p, e);
-          if (tc <= tg + tol && (!last || tc >= last.tc)) last = { c, closed, tc, tg, tol };
+          if (c.ev !== "closed" && c.lease === "held" && leaseBranch(c) === branch && shareT(q, c) <= tG + tol) lastHeld = Math.max(lastHeld, shareT(q, c));
+          const r = c.ev === "closed" && !c.error ? (c.released ?? []).find((x) => (x?.branch ?? x) === branch) : undefined;
+          if (r !== undefined) [relT, relTol] = [r?.atMs ?? shareT(q, c), tol];
         }
-      const released = last?.closed && last.tc + last.tol < last.tg;
-      if (released) {
-        takeovers.push({ branch, by: p.label, epoch: e.epoch, from: prev, released: true, early: false, unsafe: false });
+      }
+      const release = e.previous?.released ? "retake" : relT === null || lastHeld > relT ? null : relT + relTol < tG ? "retake" : relT - relTol <= tG ? "suspect" : null;
+      if (release) {
+        takeovers.push({ branch, by: p.label, epoch: e.epoch, from: prev, released: release, early: false, unsafe: false, ...(relT === null ? {} : { afterReleaseMs: Math.round(tG - relT), tolMs: relTol }) });
         continue;
       }
       const theirs = stamps.filter((s) => s.e.server === prev && (s.branch === null || s.branch === branch));
@@ -369,7 +375,8 @@ export function analyseRound(procs, { tolMs = 1000, scenario = null } = {}) {
       earlyTakeovers: takeovers.filter((t) => t.early).length,
       unsafeTakeovers: takeovers.filter((t) => t.unsafe).length,
       takeovers: takeovers.filter((t) => !t.released).length,
-      releasedRetakes: takeovers.filter((t) => t.released).length,
+      releasedRetakes: takeovers.filter((t) => t.released === "retake").length,
+      releaseSuspects: takeovers.filter((t) => t.released === "suspect").length,
       staleAcceptedAfterNewerEpoch: staleAccepts.length,
       staleExported: staleFolder.length,
       staleApplied: applied.length,

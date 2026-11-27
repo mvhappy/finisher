@@ -1330,3 +1330,34 @@ mod review_fixes {
         assert_eq!(side_count(&e, &side), 1, "{:?}", a.compaction_status());
     }
 }
+
+/// What a gain replaced says whether that record read released (U2 stage 3 Task 14 review: the
+/// cross-host analyser tells a re-take from a takeover by it): a re-take after a clean close
+/// replaced a released record, a takeover of a stopped holder did not.
+#[test]
+fn a_gain_reports_whether_the_record_it_replaced_was_released() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+    let side = branch(&mut a, "mk", "side");
+    e.flush(&mut a);
+    a.close().unwrap();
+    let mut b = e.open("b");
+    on(&e, &mut b, "b1", &side, vec![asset("/m/b.mov")]);
+    let p = b.lease_of(&side).unwrap().previous().clone();
+    assert!(p.released && p.record.is_some(), "{p:?}");
+    // B stops beating; once its lease of `side` is stale, A takes it over: not released.
+    let mut a = e.open("a");
+    b.lease_of(&side).unwrap().fail_heartbeats(u32::MAX);
+    let mut waited = 0;
+    while a.takeover_branch(&side, false).is_err() {
+        assert!(waited < 120, "{:?}", a.lease_state_of(&side));
+        e.advance(2);
+        waited += 2;
+    }
+    let p = a.lease_of(&side).unwrap().previous().clone();
+    assert_eq!(
+        (p.released, p.record),
+        (false, Some(b.device_hash_for_test()))
+    );
+}

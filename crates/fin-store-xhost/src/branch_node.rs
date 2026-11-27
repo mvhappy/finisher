@@ -49,21 +49,27 @@ pub fn resolve(store: &mut Store, name: &str) -> Result<String, String> {
 }
 
 /// The branches whose lease record in `dir` names `device_hash` and reads released: what a
-/// clean close let go (logged in `closed`, so the analyser tells a re-take of a released record
-/// from a takeover).
-pub fn released_records(dir: &std::path::Path, device_hash: &str) -> Vec<String> {
+/// clean close let go, each with the instant its release write landed (`atMs`: the record's
+/// mtime, the share's time), logged in `closed` so the analyser tells a re-take of a released
+/// record from a takeover. A record already re-taken by then is not listed (the gain's
+/// `previous.released` says it).
+pub fn released_records(dir: &std::path::Path, device_hash: &str) -> Vec<Value> {
     let leases = dir.join(".finisher").join(names::LEASES_DIR);
-    let mut out: Vec<String> = (std::fs::read_dir(&leases).into_iter().flatten().flatten())
+    let mut out: Vec<Value> = (std::fs::read_dir(&leases).into_iter().flatten().flatten())
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
             let Some(names::LeaseFile::Record(b)) = names::parse_leases_entry(&name) else {
                 return None;
             };
             let r = fin_store::lease::record::decode_branch(&std::fs::read(e.path()).ok()?)?;
-            (r.released && r.server_id == device_hash).then_some(b)
+            let at = (e.metadata().ok()?.modified().ok()?)
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis();
+            (r.released && r.server_id == device_hash).then(|| json!({ "branch": b, "atMs": at }))
         })
         .collect();
-    out.sort();
+    out.sort_by(|x, y| x["branch"].as_str().cmp(&y["branch"].as_str()));
     out
 }
 
@@ -110,7 +116,7 @@ impl Node<'_> {
             self.ever_held |= gained;
             let previous = self.held().filter(|_| gained).map(|x| {
                 let p = x.previous();
-                json!({ "record": p.record, "damaged": p.damaged, "claims": p.claims })
+                json!({ "record": p.record, "damaged": p.damaged, "released": p.released, "claims": p.claims })
             });
             let reason = match &l {
                 LeaseState::Lost { reason, .. } => json!(reason),
