@@ -52,4 +52,20 @@ Each finding goes in its own Gitea issue: a one-line title, and the finding as t
 ## 5. After a fix
 
 - [ ] An agent fixing a finding re-runs the same job on the same project (the evidence folder keeps the brief) and notes the result on the finding's line before ticking it.
-- [ ] A finding that recurs, or that a fixture can reproduce, becomes an eval task (`evals/tasks/`, see `evals/README.md` once 7H is built), so the harness catches it next time.
+- [ ] A finding that recurs, or that a fixture can reproduce, becomes an eval task (below), so the harness catches it next time.
+
+## 6. Turn a finding into an eval task
+
+Only a finding a task can state: a brief, a starting project the setup can build (generated media, or a fixture in `evals/fixtures.json`), and a final state that a check can tell right from wrong. Judgement calls ("looks off") stay manual.
+
+- [ ] Write `evals/tasks/<new>/task.json` and `README.md` as `evals/README.md` ("Writing a task") describes. `catches` names the failure mode in general terms, never your footage, and no other task may name the same one. No footage, prompt text, file paths or people's names go in a tracked file.
+- [ ] Prove it: `pnpm eval check --task <new>`. The oracle (a scripted solution) must pass every required check and the null solution (no edits) must fail at least one, so the check reproduces the finding and a fix can satisfy it. Fix the task until it passes; nothing runs on a subscription.
+- [ ] Commit the task and name it on the finding's line (`eval: <new>`).
+
+## 7. Before closing a finding
+
+For a finding fixed in `fin` (its commands, errors or guidance), check the fix against the earlier eval run instead of one lucky session:
+
+- [ ] Build the candidate `fin`, then run the tasks with it on the CLI the finding came from: `pnpm eval run --cli <claude> --fin <path> --only <task> …` (`pnpm eval plan` with the same options first shows the sessions it would use; `run` asks to proceed). It runs on your plan and counts against the session caps (`packages/eval/README.md`, "The guard"). Note the run id it prints.
+- [ ] Compare with a run from before the fix: `pnpm eval report <newRunId> --against <runId>`. Closing needs the finding's task `pass` (marked `fixed`) and no task marked `broke`. A flip on one model-driven task can be noise: repeat that task once (`pnpm eval run … --only <task>`, under a new run id) before believing it.
+- [ ] Put the two run ids on the finding's line, then tick it.

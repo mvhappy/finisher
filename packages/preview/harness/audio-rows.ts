@@ -43,7 +43,7 @@ let wasmModule: Promise<WebAssembly.Module> | undefined;
 const workletModule = (): Promise<WebAssembly.Module> => (wasmModule ??= fetch("wasm/fin_wasm_worklet.wasm").then((r) => WebAssembly.compileStreaming(r)));
 
 /** One asset's whole PCM in one span: the direct mix's source. */
-function wholeRing(asset: string, planes: readonly Float32Array[]): SourceRing {
+export function wholeRing(asset: string, planes: readonly Float32Array[]): SourceRing {
   const n = planes[0]!.length;
   const span = PcmSpan.create(planes.length, Math.max(1, n), n);
   span.reset(0);
@@ -152,7 +152,7 @@ async function renderLive(o: Live): Promise<{ l: Float32Array; r: Float32Array; 
 }
 
 /** `frames` of a stereo tone: 440 Hz at −6 dBFS left, 1 kHz at −12 dBFS right. */
-function tone(frames: number): [Float32Array, Float32Array] {
+export function tone(frames: number): [Float32Array, Float32Array] {
   const l = new Float32Array(frames);
   const r = new Float32Array(frames);
   for (let i = 0; i < frames; i++) {

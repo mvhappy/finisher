@@ -4,6 +4,7 @@
 // first call (so a page that never calls one fetches nothing of it). No static imports: every URL
 // here is relative to the document (6F Decision 30).
 import type { AudioRows } from "./audio-rows.ts";
+import type { BudgetRows } from "./budget-rows.ts";
 import type { ClientPath } from "./client-path.ts";
 import type { DecodeRows } from "./decode-rows.ts";
 import type { LottieRows } from "./lottie-rows.ts";
@@ -94,6 +95,8 @@ export interface Harness {
   player: PlayerRows;
   /** 6F Task 17's Lottie worker rows: `lottie-rows.ts`. */
   lottie: LottieRows;
+  /** 6F Task 22's latency and budget rows: `budget-rows.ts`. */
+  budgets: BudgetRows;
 }
 
 declare global {
@@ -310,5 +313,6 @@ const audio = lazy(() => import("./audio-rows.ts").then((m) => m.audioRows));
 const decode = lazy(() => import("./decode-rows.ts").then((m) => m.decodeRows));
 const player = lazy(() => import("./player-rows.ts").then((m) => m.playerRows));
 const lottie = lazy(() => import("./lottie-rows.ts").then((m) => m.lottieRows));
+const budgets = lazy(() => import("./budget-rows.ts").then((m) => m.budgetRows));
 
-window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player, lottie };
+window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player, lottie, budgets };
