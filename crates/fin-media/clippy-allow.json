@@ -2,5 +2,9 @@
   {
     "path": "src/frames/gpu.rs",
     "reason": "Reads macOS's /System/Library/CoreServices/SystemVersion.plist (the OS build a frame feed's GPU identity carries), never a library or project path."
+  },
+  {
+    "path": "tests/export_severity_6d.rs",
+    "reason": "Reads this repository's own 6D sources to collect the skip codes they raise (6E Task 19), never a library or project path."
   }
 ]

@@ -291,6 +291,9 @@ describe("the kind", () => {
         { name: "in/manifest.json", mode: "read" },
         { name: "in/inputs.json", mode: "read" },
         { name: "in/inputs.local.json", mode: "read" },
+        // The checks an export draws SVGs and templates with (6E Task 19, as a look's).
+        { name: "in/svg-checks.json", mode: "read" },
+        { name: "in/template-checks.json", mode: "read" },
         { name: "out/", mode: "write" },
       ],
     });
@@ -922,6 +925,25 @@ describe("review fixes", () => {
     const plain = mediaRenderKind({ serverData: sd, projects, report: () => ({ dropped: [], excluded: [] }) }) as Kind;
     const quiet = (await Effect.runPromise((plain.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")), materialise: () => Effect.succeed({ reads: ["/granted"], absent: [] }) } as never))) as { extra: Record<string, unknown> };
     expect(quiet.extra.avoid).toBeUndefined();
+  });
+
+  test("render_prepare_binds_the_font_cache_and_lists_the_checks (6E Task 19)", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "fonts-")));
+    mkdirSync(join(sd, "jobs", "01FONTS"), { recursive: true });
+    const prepared = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), legacy: {}, sizeCap: 1 << 20 };
+    const projects = { onBranch: () => Effect.succeed(prepared), dirOf: () => undefined } as never;
+    const k = mediaRenderKind({ serverData: sd, projects }) as Kind;
+    const job = { id: "01FONTS", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1" } } as never;
+    const asked: unknown[] = [];
+    const materialise = (r: unknown) => {
+      asked.push(r);
+      return Effect.succeed({ reads: [], absent: [] });
+    };
+    await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")), materialise } as never));
+    // Captions draw from the font cache: it is bound beside the originals.
+    expect(asked).toMatchObject([{ projectId: "p1", fontCache: join(sd, "fonts") }]);
+    // No checks wired: both lists are written empty, so no SVG or template is drawn (each refuses).
+    for (const name of ["svg-checks.json", "template-checks.json"]) expect(JSON.parse(readFileSync(join(sd, "jobs", "01FONTS", "in", name), "utf8")).checks).toEqual([]);
   });
 
   test("render_prepare_hands_the_worker_the_qualified_encoders", async () => {

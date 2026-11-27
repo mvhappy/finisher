@@ -17,7 +17,8 @@
 // compositor's `stages/`, `accum.rs`, `group.rs` and `adjust.rs` beside the reference. Task 7
 // moves fin-core's caption animation curves (`eval/caption_animate.rs`: the `pop` sine) from the
 // eval rules to the render rules; the rest of fin-core keeps the eval rules. `fin-media`'s raster
-// ladder (`raster.rs`, 6D Decision 3) is a render module too: the SVG and Lottie raster size is hashed.
+// ladder (`raster.rs`, 6D Decision 3) is a render module too: the SVG and Lottie raster size is hashed;
+// so is `layer_box.rs` (the base box, a group's target and the raster scale, moved from the compositor in 6E Task 19).
 // 6D Task 12 adds the compositor's `transition.rs` (`schedule`, `mix`) and `placement.rs` (`ease`, `weight`): both feed T0 hashes.
 // 6D Task 28 adds `blend_frames.rs` (a blended clip's mix of its two frames, Decision 26).
 // `fin-audio`'s mixer, resampler, stretcher, effects and limiter (sub-project 6C) follow the same
@@ -32,7 +33,7 @@ import { report, rootArg, walk } from "./walk.mjs";
 
 const SCOPE = /^crates\/fin-core\/src\/.*\.rs$/;
 const RENDER =
-  /^crates\/(fin-media\/src\/(colour\/.*|sample|raster)|fin-compositor\/src\/(geometry|coverage|mips|accum|group|adjust|blend_frames|transition|placement|stages\/.*|reference\/.*)|fin-captions\/src\/.*|fin-core\/src\/eval\/caption_animate)\.rs$/;
+  /^crates\/(fin-media\/src\/(colour\/.*|sample|raster|layer_box)|fin-compositor\/src\/(geometry|coverage|mips|accum|group|adjust|blend_frames|transition|placement|stages\/.*|reference\/.*)|fin-captions\/src\/.*|fin-core\/src\/eval\/caption_animate)\.rs$/;
 // The audio crate (6C Task 1): every file but the loudness meter (`ebur128` is the oracle there,
 // not a hashed path) and the analysis helpers (never hashed) is a render module: `libm::` for transcendentals.
 const AUDIO = /^crates\/fin-audio\/src\/(?!loudness\/meter\.rs$|testing\/analyse\.rs$).*\.rs$/;

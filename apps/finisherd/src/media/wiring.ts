@@ -56,7 +56,7 @@ import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
 import { MEDIA_PREVIEW_FRAMES } from "../jobs/kinds/media.previewFrames.ts";
 import { evalFrameVia, makePreviewFramesService, type PreviewFramesService } from "./preview-frames.ts";
 import { makePreviewRetry, type PreviewRetry } from "./preview-retry.ts";
-import { type LookTemplateJobs, makeLookTemplateJobs } from "./template-size-wait.ts";
+import { type LookTemplateJobs, makeLookTemplateJobs, templateJobEnded } from "./template-size-wait.ts";
 import type { LibraryService } from "../library/service.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaCacheService } from "./cache.ts";
@@ -372,7 +372,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         if (changed !== undefined) void autoRefresh?.consider(changed.projectId, changed.branch, changed.assets, { fileChanged: true }).catch(() => undefined);
         if (job.kind === MEDIA_FRAMES) frames?.jobEnded(job);
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN || job.kind === MEDIA_PREVIEW_FRAMES) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
-        if (job.kind === MEDIA_LOOK || job.kind === MEDIA_PREVIEW_FRAMES) templateJobs.ended(job.id);
+        // Looks', preview frames' and exports' listings end with the job; an export refused for an unchecked size class asks for it (6E Task 19).
+        templateJobEnded(templateJobs, templateChecks, job);
         const missing = adapterMissingOf(job);
         if (missing !== undefined) capabilities.adapterMissing(missing);
       });

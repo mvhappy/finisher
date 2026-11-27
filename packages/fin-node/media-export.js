@@ -8,6 +8,11 @@ export function exportPreflight(facts) {
   return JSON.parse(sync(() => native.exportPreflight(JSON.stringify(facts))));
 }
 
+/** The size class each Lottie template of an export is checked at; see `media-export.d.ts`. */
+export function exportTemplateSides(facts, template) {
+  return JSON.parse(sync(() => native.exportTemplateSides(JSON.stringify(facts), JSON.stringify(template))));
+}
+
 /** The first-party format templates; see `media-export.d.ts`. */
 export function templateList() {
   return JSON.parse(sync(() => native.templateList()));

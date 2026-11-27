@@ -10,8 +10,11 @@
 //   template (name, version, pack), purpose and destination.
 // - `prepare` (every attempt: its encoder plan follows that attempt's pools) makes `in/` and asks
 //   the project's engine for the inputs at the rev preflight checked (`Engine.prepareRenderJob`: the facts re-checked, originals only, the plan samples,
-//   the audio plan, the commit's size cap). The worker reads exactly the originals and font files
-//   the materialiser bound (#327), never a cache entry, never the destination (`workerParams`).
+//   the audio plan, the commit's size cap). The worker reads exactly the originals, font files and
+//   font cache the materialiser bound (#327), never a proxy, never the destination (`workerParams`),
+//   and the passing SVG and template checks `prepare` lists (`in/svg-checks.json`,
+//   `in/template-checks.json`, 6E Task 19, as a look's); a template's size class they do not cover
+//   is asked of the host mid-job and checked directly (`template-size-wait.ts`).
 // - `onSucceeded` (after the worker exited; at least once, rerun after a server stop) commits the
 //   worker's `out/<outName>` to the destination (Decision 16): a destination already holding the
 //   reported file (size and BLAKE3) answers the report at once and removes a leftover output (the
@@ -42,6 +45,9 @@ import { deadlineIn, type Deadline } from "../../media/deadline.ts";
 import { inProcessLimit, type MediaProbeWorker } from "../../media/probe-worker.ts";
 import { BATCH_MEMORY_LARGE, mediaBatchMemory } from "../../media/memory.ts";
 import type { RenderHooks } from "../../media/render-hooks.ts";
+import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
+import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
+import type { LookTemplateJobs, LookTemplateListing } from "../../media/template-size-wait.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
@@ -102,6 +108,12 @@ export interface RenderKindDeps {
   readonly platform?: NodeJS.Platform;
   /** The cold check of an export over the in-process sample limit (#778); absent: the in-process refusal stands. */
   readonly mediaProbes?: Pick<MediaProbeWorker, "exportCheck">;
+  /** 6E Task 19: the SVGs an export may draw (`in/svg-checks.json`, as a look's); absent: none, so each refuses. */
+  readonly svgChecks?: Pick<SvgChecks, "lookPass" | "ensure">;
+  /** The templates it may load (`in/template-checks.json`); absent: none, so each refuses. */
+  readonly templateChecks?: Pick<TemplateChecks, "passing" | "ensure">;
+  /** What the job's size questions trust (`template-size-wait.ts`), recorded at `prepare`. */
+  readonly templateJobs?: Pick<LookTemplateJobs, "listed">;
 }
 
 /**
@@ -278,6 +290,8 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
       ...INPUT_FILES,
+      { name: "in/svg-checks.json", mode: "read" },
+      { name: "in/template-checks.json", mode: "read" },
       { name: "out/", mode: "write" },
     ],
     dedupe: renderDedupe,
@@ -314,12 +328,18 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
             { kind: "batch", mark: false },
           ),
         ).pipe(Effect.mapError((e) => (deps.checking === undefined ? e : explainChecking(e, deps.checking))));
-        // The originals and font files, bound (no font cache: an export draws no caption yet). An
+        // The originals, font files and the font cache (captions draw from it, Task 19), bound. An
         // original not there fails here, never in the worker: the prepare's preflight refuses one
         // already gone when it re-reads the facts; the binding catches one gone since (#654).
-        const bound = yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy });
+        const bound = yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy, fontCache: join(deps.serverData, "fonts") });
         const gone = bound.absent.filter((a) => a.input.startsWith("asset:")).map((a) => ({ asset: a.input.slice("asset:".length), reason: "missing" }));
         if (gone.length > 0) return yield* Effect.fail(originalsMissing(gone));
+        // Read through the binding, the SVGs and templates it may draw (Task 19, as a look's):
+        // those with a passing check of their bytes, which the preflight ran; the listing is what
+        // the job's size questions trust.
+        yield* Effect.tryPromise({ try: () => writeLookSvgChecks(inDir, deps.svgChecks), catch: toFinError });
+        const listed = (l: LookTemplateListing) => deps.templateJobs?.listed(ctx.job.id, l);
+        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(inDir, deps.templateChecks, listed), catch: toFinError });
         const extra: RenderExtra = { planSamples: done.planSamples, audioPlan: done.audioPlan, rev: done.rev, sizeCap: done.sizeCap };
         // What the capability report left out, which the worker must not open (6B-1 Task 8), and
         // the hardware encoders the chooser took as qualified, the only ones it may open, and the
@@ -433,7 +453,9 @@ export function renderKindDeps(deps: MediaKindDeps) {
   const { renderHooks, exportsSwept } = deps;
   const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
   const checking = deps.proxy?.checking === undefined ? {} : { checking: deps.proxy.checking };
-  const render = { ...report, ...checking, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }), ...(deps.mediaProbes === undefined ? {} : { mediaProbes: deps.mediaProbes }) };
+  const { svgChecks, templateChecks, templateJobs } = deps;
+  const checks = { ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(templateJobs === undefined ? {} : { templateJobs }) };
+  const render = { ...report, ...checking, ...checks, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }), ...(deps.mediaProbes === undefined ? {} : { mediaProbes: deps.mediaProbes }) };
   return { serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } } satisfies RenderKindDeps;
 }
 
