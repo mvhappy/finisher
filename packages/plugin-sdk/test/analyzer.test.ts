@@ -21,7 +21,7 @@ interface Case {
 const CONTRACT = JSON.parse(readFileSync(join(import.meta.dirname, "../../../crates/fin-plugin-sdk/tests/fixtures/analyzer-contract.json"), "utf8")) as {
   readonly fingerprint: string;
   readonly durationMs: number;
-  readonly roundTrip: { readonly analyzer: string; readonly calls: unknown[]; readonly progress: unknown[]; readonly artifact: { kind: string; file: string; text: string } };
+  readonly roundTrip: { readonly analyzer: string; readonly calls: unknown[]; readonly progress: unknown[]; readonly artifact: { kind: string; file: string; text: string; contentBlake3: string } };
   readonly errors: ReadonlyArray<Case>;
 };
 const FP = CONTRACT.fingerprint;
@@ -141,7 +141,8 @@ describe("an analyzer plugin", () => {
     const want = rt.artifact;
     const written = readFileSync(join(d.output, want.file));
     expect(written.toString("utf8")).toBe(want.text);
-    expect(end.value).toEqual({ artifacts: [{ kind: want.kind, file: want.file, bytes: Buffer.byteLength(want.text), contentBlake3: blake3Hex(written) }] });
+    expect(blake3Hex(written)).toBe(want.contentBlake3);
+    expect(end.value).toEqual({ artifacts: [{ kind: want.kind, file: want.file, bytes: Buffer.byteLength(want.text), contentBlake3: want.contentBlake3 }] });
     expect(h.callsOf("media.pcm").map((c) => ({ method: c.method, params: c.params }))).toEqual(rt.calls);
     const progress = h.got.filter((m) => m.t === "progress").map((m) => ({ ...(m as object), v: undefined, seq: undefined, t: undefined }));
     expect(progress).toEqual(rt.progress.map((p) => ({ job: "j1", ...(p as object), v: undefined, seq: undefined, t: undefined })));
@@ -204,7 +205,7 @@ describe("an analyzer plugin", () => {
     expect(reports.slice(0, 6).map((p) => [p.job, p.done, p.unit, p.phase, "total" in p])).toEqual([1, 2, 3, 4, 5, 6].map((n) => ["j1", n, "seconds", "asr", false]));
   });
 
-  test("no progress after a cancel", async () => {
+  test("no progress after a cancel, a report from the abort listener included", async () => {
     const h = start(jobDirs());
     h.calls["media.pcm"] = () => undefined;
     analyzeJob(h, "j1", "ticker");
@@ -213,7 +214,30 @@ describe("an analyzer plugin", () => {
     const end = await h.outcome("j1");
     expect(end).toMatchObject({ t: "error", error: { code: "JOB_CANCELLED" } });
     expect(await h.exited).toBe(0);
+    // The listener's report (phase `aborted`) is written after the plugin read the cancel.
+    expect(h.got.filter((m) => m.t === "progress" && (m as { phase?: string }).phase === "aborted")).toEqual([]);
     expect(h.got.slice(h.got.indexOf(end)).filter((m) => m.t === "progress")).toEqual([]);
+  });
+
+  test("no progress after the job has ended (a warm process's timer outlives it)", async () => {
+    const d = jobDirs();
+    const h = new FakeHost([plugin, "--warm"], { [rootEnvName("in")!]: d.input, [rootEnvName("out")!]: d.output, [rootEnvName("tmp")!]: d.input });
+    hosts.push(h);
+    analyzeJob(h, "j1", "lingers");
+    const end = await h.outcome("j1");
+    expect(end).toMatchObject({ t: "result" });
+    await h.next((m) => m.t === "ready");
+    // The timer runs on after the result: asked (`late`, a command job each time) until it
+    // has ticked three times, bounded at 200 jobs; none of its reports was sent.
+    const extra = { hostApi: "1.6.0", plugin: { id: "@test/analyzers", version: "0.1.0" }, grants: [], handles: {}, locale: "en", limits: { timeoutS: 10, messageBytes: 1 << 20, pageBytes: 768_000 } };
+    let ticks = 0;
+    for (let i = 2; ticks < 3 && i < 200; i++) {
+      const id = `j${i}`;
+      h.start({ id, kind: "plugin.command", kindVersion: 1, attempt: 1, params: { command: "late", args: {}, project: "p1", branch: "main", rev: 1 }, extra } as never);
+      ticks = ((await h.outcome(id)) as unknown as { value: { value: number } }).value.value;
+    }
+    expect(ticks).toBeGreaterThanOrEqual(3);
+    expect(h.got.filter((m) => m.t === "progress").length).toBe(1);
   });
 
   test("a result without artifacts is badResult", async () => {

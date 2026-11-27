@@ -262,6 +262,7 @@ fn sdk_analyzer_round_trip() {
     let written = std::fs::read(d.output.join(&a.file)).unwrap();
     assert_eq!(written, text.as_bytes(), "written whole, the declared size");
     assert_eq!(a.content_blake3, blake3::hash(&written).to_hex().as_str());
+    assert_eq!(a.content_blake3, want["contentBlake3"].as_str().unwrap());
     let calls: Vec<_> = calls
         .iter()
         .map(|c| json!({ "method": c.method, "params": c.params }))

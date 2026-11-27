@@ -21,6 +21,7 @@ import type {
   ProjectSnapshotPage,
   ProjectView,
   ProjectViewText,
+  Progress,
   ProgressUnit,
 } from "@finisher/core-types";
 import { mediaPcmProblem, readWhole, writeOutput } from "./analyzer-io.ts";
@@ -31,15 +32,11 @@ import { type DirEntry, type HandleFile, JobFiles } from "./roots.ts";
 /** Sends one call and resolves to its reply's `value` (rejects with a `PluginError`). */
 export type CallFn = (method: HostMethod, params: unknown) => Promise<unknown>;
 
-/** One progress report of the job (the runtime adds the job's id and sends the line at once). */
-export interface ProgressReport {
-  readonly done: number;
-  readonly total?: number;
-  readonly unit: ProgressUnit;
-  readonly phase?: string;
-}
+/** One progress report of the job: the generated `Progress` without `job` (the runtime adds the job's id and sends the line at once). */
+export type ProgressReport = Omit<Progress, "job">;
 
-const UNITS: ReadonlySet<string> = new Set(["bytes", "items", "frames", "seconds"]);
+/** Every `ProgressUnit`: a unit added to the generated type fails the typecheck here. */
+const UNITS: ReadonlySet<string> = new Set(Object.keys({ bytes: true, items: true, frames: true, seconds: true } satisfies Record<ProgressUnit, true>));
 
 /**
  * The largest page this SDK asks for: 756 KiB (774,144 bytes), mirroring
@@ -239,11 +236,12 @@ export class Host {
   /**
    * Reports `done` of `total` in `unit`, in `phase`: the `progress` line is written now, by
    * whatever calls it (a timer while an awaited call is pending, too), never queued behind the
-   * job's work. Dropped once the job is cancelled or has ended. `RangeError` for a `done` or `total` that is not a finite number, or an unknown unit.
+   * job's work. Dropped once the job is cancelled or has ended (checked first). `RangeError` for a `done` or `total` that is not a finite number, or an unknown unit: thrown from a timer's callback it is the process's uncaught exception,
+   * so a value that may be bad is checked by the caller.
    */
   progress(done: number, total: number | undefined, unit: ProgressUnit, phase?: string): void {
-    if (!Number.isFinite(done) || (total !== undefined && !Number.isFinite(total)) || !UNITS.has(unit)) throw new RangeError("progress is finite numbers in bytes, items, frames or seconds");
     if (this.signal.aborted || this.#report === undefined) return;
+    if (!Number.isFinite(done) || (total !== undefined && !Number.isFinite(total)) || !UNITS.has(unit)) throw new RangeError("progress is finite numbers in bytes, items, frames or seconds");
     this.#report({ done, unit, ...(total === undefined ? {} : { total }), ...(phase === undefined ? {} : { phase }) });
   }
 }

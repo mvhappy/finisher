@@ -1,5 +1,5 @@
 {
-  "about": "The analyzer contract both SDKs answer (plan 8C Task 26): tests/analyzer.rs and packages/plugin-sdk/test/analyzer.test.ts each run a test plugin with the analyzers named here against a fake host that serves media.pcm for `fingerprint` only (a sine at 16 kHz, mono, f32, written to in/pcm-<n>.f32; any other fingerprint ARTIFACT_NOT_FOUND {fingerprint}), on a run of `durationMs` whose artifact is ar:transcript:0123456789abcdef. `roundTrip` is the echo analyzer's job: its calls, progress and artifact. Each `errors` case is one job: the analyzer, an optional patch of the run's top-level fields, how many calls reach the host, and the job's error (`message` compared when given).",
+  "about": "The analyzer contract both SDKs answer (plan 8C Task 26): tests/analyzer.rs and packages/plugin-sdk/test/analyzer.test.ts each run a test plugin with the analyzers named here against a fake host that serves media.pcm for `fingerprint` only (a sine at 16 kHz, mono, f32, written to in/pcm-<n>.f32; any other fingerprint ARTIFACT_NOT_FOUND {fingerprint}), on a run of `durationMs` whose artifact is ar:transcript:0123456789abcdef. `roundTrip` is the echo analyzer's job: its calls, progress and artifact. Each `errors` case is one job: the analyzer, an optional patch of the run's top-level fields, how many calls reach the host, and the job's error (`message` compared when given). Not here: a plugin without analyzers refusing the kind, `PLUGIN_PROTOCOL {reason: kind, kind}`, where the TypeScript SDK also names `version` (its command and hook shape).",
   "fingerprint": "fp-echo",
   "durationMs": 500,
   "roundTrip": {
@@ -9,7 +9,7 @@
       { "phase": "read", "done": 1, "total": 2, "unit": "items" },
       { "phase": "other", "done": 2, "total": 2, "unit": "items" }
     ],
-    "artifact": { "kind": "transcript", "file": "artifact.json", "text": "{\"bytes\":32000,\"frames\":8000}" }
+    "artifact": { "kind": "transcript", "file": "artifact.json", "text": "{\"bytes\":32000,\"frames\":8000}", "contentBlake3": "b9a0e3695c16d2f21999f6767c8c7a22927820c391a13561d80494751649fdc9" }
   },
   "errors": [
     { "analyzer": "missing", "calls": 0, "error": { "code": "PLUGIN_PROTOCOL", "message": "the plugin does not implement the analyzer \"missing\"", "details": { "reason": "unknownAnalyzer", "analyzer": "missing" } } },
