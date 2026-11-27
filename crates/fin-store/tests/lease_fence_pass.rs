@@ -100,7 +100,7 @@ fn folder() -> Folder {
         idle_after: Duration::from_secs(1 << 40),
         ..Params::for_kind(StorageKind::Local)
     };
-    let a = FolderLeaseAuthority::new(&dot, params, None)
+    let a = FolderLeaseAuthority::new(&dot, params)
         .for_project(PROJECT)
         .with_run(RUN_A);
     Folder {
@@ -144,7 +144,7 @@ impl Fixture for Folder {
 
     fn take(&self, b: &str) -> Box<dyn HeldLease> {
         self.a
-            .contender(&scope(b), &Holder::new(ME, "test"))
+            .contender(&scope(b), &Holder::new(ME))
             .try_acquire(&mut || Ok(0))
             .unwrap()
     }
@@ -215,7 +215,7 @@ impl Fixture for Mem {
 
     fn take(&self, b: &str) -> Box<dyn HeldLease> {
         self.a
-            .contender(&scope(b), &Holder::new(ME, "test"))
+            .contender(&scope(b), &Holder::new(ME))
             .try_acquire(&mut || Ok(0))
             .unwrap()
     }
@@ -223,7 +223,7 @@ impl Fixture for Mem {
     fn rival_takes(&self, b: &str) {
         let _gone = self
             .a
-            .contender(&scope(b), &Holder::new(OTHER, "rival"))
+            .contender(&scope(b), &Holder::new(OTHER))
             .takeover(true, &mut || Ok(0))
             .unwrap();
     }
@@ -929,4 +929,72 @@ fn a_lease_s_own_check_mends_its_torn_record() {
     f.c.advance(s(2));
     assert_eq!(held[1].check_recent(WINDOW).unwrap(), held[1].epoch());
     assert_eq!(f.record("br1"), mine, "check_recent wrote it back held");
+}
+
+/// Our own torn held record beside a claim above our epoch, even an old one (an acquirer that
+/// crashed long ago, which loses no lease): never written over (ported from the project
+/// lease's `lease_torn` when it went).
+#[test]
+fn our_own_torn_record_is_not_mended_beside_a_claim_above() {
+    let f = folder();
+    let held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    let torn = torn_ours(&f, "br1");
+    overwrite(&f, "br1", &torn);
+    let claim = f
+        .leases()
+        .join(names::Claims::Branch("br1").name(held[1].epoch() + 1));
+    fs::write(&claim, names::own_id(PROJECT, OTHER)).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&claim)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - s(100))
+        .unwrap();
+    beat_after(&f.c, &t, s(5));
+    let path = f.leases().join(names::branch_record("br1"));
+    assert_eq!(fs::read(path).unwrap(), torn, "never written over");
+    assert!(held[1].check_recent(WINDOW).is_err());
+}
+
+/// An empty held record (damage no write of ours could leave) is never written over by a pass.
+#[test]
+fn an_empty_held_record_is_not_mended() {
+    let f = folder();
+    let held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    overwrite(&f, "br1", b"");
+    let path = f.leases().join(names::branch_record("br1"));
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(0)
+        .unwrap();
+    beat_after(&f.c, &t, s(5));
+    beat_after(&f.c, &t, s(5));
+    assert_eq!(fs::read(path).unwrap(), b"");
+    assert!(held[1].check_recent(WINDOW).is_err());
+}
+
+/// `Handle::during_next_fence_pass` (xhost's `check` stall: a write in flight) waits for a pass
+/// a lease's own fence runs: the beat's pass leaves it armed.
+#[test]
+fn a_fence_pass_hook_lands_on_a_fence_s_pass_not_the_beat_s() {
+    let f = folder();
+    let held = take_n(&f, 1);
+    let t = table(&*held[0]);
+    let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = ran.clone();
+    t.during_next_fence_pass(move || flag.store(true, std::sync::atomic::Ordering::SeqCst));
+    beat_after(&f.c, &t, s(5));
+    assert!(
+        !ran.load(std::sync::atomic::Ordering::SeqCst),
+        "not the beat's pass"
+    );
+    assert_eq!(held[0].check(), Ok(held[0].epoch()));
+    assert!(
+        ran.load(std::sync::atomic::Ordering::SeqCst),
+        "the fence's own pass"
+    );
 }

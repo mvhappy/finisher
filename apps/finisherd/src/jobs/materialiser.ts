@@ -317,9 +317,12 @@ export function inputReadsOf(extra: unknown): ReadonlyArray<string> {
   return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
 }
 
-/** `extra` as a worker gets it in `start.job.extra`: no grant, no host path (#327). */
+/**
+ * `extra` as a worker gets it in `start.job.extra`: no grant, no host path (#327). Every key
+ * starting with `$` is the host's own (`$inputReads`, a cold plugin job's `$coldRoots`).
+ */
 export function workerExtra(extra: unknown): unknown {
   if (extra === null || typeof extra !== "object" || Array.isArray(extra)) return extra;
-  const { [INPUT_READS]: _r, reads: _legacy, ...rest } = extra as Record<string, unknown>;
-  return rest;
+  const { reads: _legacy, ...rest } = extra as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith("$")));
 }

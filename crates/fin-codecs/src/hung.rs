@@ -20,8 +20,8 @@
 //! [`Output::Restart`]: the caller drops every packet received and sends again from its first
 //! frame. A second hang in the session, or a hang with no candidate left, is
 //! `ENCODER_HUNG {backend, adapter}`. A session opted in to a cancel
-//! ([`EncoderSession::with_cancel`], exports) ends its waits with `JOB_CANCELLED` once the token
-//! is set, abandoning the encoder's thread the same way.
+//! ([`EncoderSession::with_cancel`]: exports, proxies, mattes) ends its waits with
+//! `JOB_CANCELLED` once the token is set, abandoning the encoder's thread the same way.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -305,11 +305,11 @@ impl EncoderSession {
         })
     }
 
-    /// Opts in to a cancel (exports, 6E plan Task 11): once `token` is set, a wait on the
-    /// encoder (a full command queue, the end of the stream, `config`'s answer, opening a
-    /// fallback) ends with `JOB_CANCELLED` within a few milliseconds. The encoder's thread is
-    /// abandoned as a hung one is: detached, never joined, it drops the encoder when its call
-    /// returns. A session without a token (proxies) waits as before.
+    /// Opts in to a cancel (exports, 6E plan Task 11; proxies and mattes, #113): once `token`
+    /// is set, a wait on the encoder (a full command queue, the end of the stream, `config`'s
+    /// answer, opening a fallback) ends with `JOB_CANCELLED` within a few milliseconds. The
+    /// encoder's thread is abandoned as a hung one is: detached, never joined, it drops the
+    /// encoder when its call returns. A session without a token waits as before.
     pub fn with_cancel(mut self, token: Arc<AtomicBool>) -> Self {
         self.cancel = Some(token);
         self

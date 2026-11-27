@@ -53,7 +53,8 @@
 //   (the `blockWrites…` refusal, a settings deny, "auto mode is unavailable") stays a `cliDenied`
 //   notice, with the type in its details.
 // - **Start notices** (`startNotices`): `permissionMode` once per instance (so a transcript shows
-//   which regime decided its calls, AM-1); `bashSandbox` (`bash-sandbox.ts`); and in auto mode,
+//   which regime decided its calls, AM-1); `bashSandbox` (`bash-sandbox.ts`) where no keys are
+//   written (with keys, the adapter sends it after the instance's own check, #296); and in auto mode,
 //   when a rule layer holds a `tool:*` `deny` or `ask` rule, `rulesAdvisory` (item 8: such rules
 //   apply only to the calls Claude Code escalates).
 import type { ProviderEvent } from "@finisher/contracts";
@@ -214,8 +215,8 @@ export function toolRuleCount(rules: readonly { readonly effect: string; readonl
 }
 
 /** An instance's start notices (module docs), released with its first events. */
-export function startNotices(mode: ClaudeMode, sandbox: InstanceSandbox, toolRules: number): ProviderEvent[] {
-  const out: ProviderEvent[] = [{ type: "notice", name: "permissionMode", details: { harness: "claudeCode", permissionMode: mode } }, sandboxNotice(sandbox)];
+export function startNotices(mode: ClaudeMode, sandbox: InstanceSandbox | undefined, toolRules: number): ProviderEvent[] {
+  const out: ProviderEvent[] = [{ type: "notice", name: "permissionMode", details: { harness: "claudeCode", permissionMode: mode } }, ...(sandbox === undefined ? [] : [sandboxNotice(sandbox)])];
   if (mode === "auto" && toolRules > 0) {
     out.push({ type: "notice", name: "rulesAdvisory", details: { harness: "claudeCode", count: toolRules, message: "in auto mode, tool rules apply only to calls Claude Code escalates" } });
   }

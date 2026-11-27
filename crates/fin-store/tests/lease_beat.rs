@@ -103,7 +103,7 @@ fn authority(
     run: &str,
     lock: Option<BeatLock>,
 ) -> FolderLeaseAuthority {
-    let a = FolderLeaseAuthority::new(dot, local(c), None)
+    let a = FolderLeaseAuthority::new(dot, local(c))
         .for_project(PROJECT)
         .with_run(run);
     match lock {
@@ -117,7 +117,7 @@ fn lock_of(data: &Path, id: &ServerIdentity) -> BeatLock {
 }
 
 fn take(a: &FolderLeaseAuthority, server: &str, b: &str) -> Result<Box<dyn HeldLease>, LeaseState> {
-    a.contender(&LeaseScope::Branch(b.into()), &Holder::new(server, "test"))
+    a.contender(&LeaseScope::Branch(b.into()), &Holder::new(server))
         .try_acquire(&mut || Ok(0))
 }
 
@@ -239,7 +239,7 @@ fn the_beat_comes_every_5_s_and_every_60_s_on_a_sync_folder() {
     ] {
         let e = env();
         let c = FakeClock::new();
-        let a = FolderLeaseAuthority::new(&e.dot, params(kind, &c), None)
+        let a = FolderLeaseAuthority::new(&e.dot, params(kind, &c))
             .for_project(PROJECT)
             .with_run(RUN_A);
         let l = take(&a, OTHER, "main").unwrap();
@@ -413,7 +413,7 @@ fn the_restart_shortcut_re_takes_a_branch_with_unexported_rows_and_releases_the_
     // Each branch's lease is handed the store's activity of that branch at its re-take.
     let main_activity = fin_store::lease::activity::Activity::new();
     let kept = a.restart_with(
-        &Holder::new(me.clone(), "test"),
+        &Holder::new(me.clone()),
         &mut |b| {
             asked.push(b.to_string());
             b == "main"

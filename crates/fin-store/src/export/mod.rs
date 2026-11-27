@@ -95,6 +95,12 @@ pub(crate) const READBACK_DELAY: std::time::Duration = std::time::Duration::from
 /// A file under our name that will not verify this many times is given up (another name).
 pub(crate) const MAX_FAILED_READS: u32 = 3;
 
+/// Whether the database holds rows not yet exported, from any run (a database that cannot say
+/// counts as yes: nothing is released on a guess).
+pub(crate) fn any_unexported(conn: &rusqlite::Connection) -> bool {
+    pending_branches(conn).map_or(true, |b| !b.is_empty())
+}
+
 #[cfg(test)]
 pub(crate) fn segments_root(project_dir: &Path) -> std::path::PathBuf {
     project_dir.join(".finisher").join("segments")
@@ -187,7 +193,8 @@ pub(crate) struct ExportState {
 }
 
 /// [`Store::close`]: a forced export pass, then the lease is released
-/// ([`crate::lease::Lease::release`]) if this pass left nothing unexported. With records
+/// ([`crate::lease::authority::HeldLease::release`]: `main`'s branch lease) if this pass left
+/// nothing unexported. With records
 /// still unexported (a folder failure, read-only, not caught up) it is not: they stay this
 /// server's to export on its next open (the restart shortcut), and others wait out staleness
 /// as before.
@@ -311,6 +318,9 @@ pub(crate) fn export_with<A: StoreAccess>(
     }
     let error = report.error.clone();
     let Some(()) = access.with(|s| {
+        if error.is_none() && pending_branches(&s.conn).is_ok_and(|b| b.is_empty()) {
+            s.ctl.note_exported();
+        }
         s.export.pending_since = error.as_ref().map(|_| now);
         s.export.error = error;
     }) else {
@@ -352,6 +362,8 @@ fn after_sweep(
     if branches.is_empty() {
         store.export.pending_since = None;
         store.export.error = None;
+        // Nothing unexported: `main`'s lease may go idle (U2 stage 3 Task 5a).
+        store.ctl.note_exported();
         return Ok(None);
     }
     let since = *store.export.pending_since.get_or_insert(now);

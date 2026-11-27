@@ -118,6 +118,12 @@ pub(super) fn entry(w: &mut Walk, folder: &dyn SegmentStore, it: &Item, place: P
             }),
             None => foreign_file(w, &f, false, None),
         },
+        Place::Leases => {
+            if crate::lease::names::parse_leases_entry(name).is_none() {
+                let copy = crate::conflict_names::classify_leases_file(name);
+                foreign_file(w, &f, false, copy);
+            }
+        }
     }
 }
 
@@ -423,6 +429,22 @@ pub(super) fn device_copies(w: &mut Walk, folder: &dyn SegmentStore) -> io::Resu
                 conflict_copy: Some(p),
                 content: None,
             });
+        }
+    }
+    Ok(())
+}
+
+/// `leases/`: every file but the lease's own (module docs); a directory there is foreign.
+pub(super) fn lease_files(w: &mut Walk, folder: &dyn SegmentStore) -> io::Result<()> {
+    for it in super::list(folder, &FolderKey::leases())? {
+        if it.meta.what == What::Dir {
+            w.out.push(Entry::Foreign {
+                path: it.path,
+                conflict_copy: None,
+                content: None,
+            });
+        } else {
+            entry(w, folder, &it, Place::Leases);
         }
     }
     Ok(())

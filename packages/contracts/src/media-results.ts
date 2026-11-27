@@ -137,9 +137,9 @@ const Job = Schema.NullOr(Schema.String);
 
 /** `media.frames` (`{key, state, cached?, job?, result?}`, `FramesResult`): untyped, pinned (`result.gpu.device` and `toneMapped` clash with other outputs' keys; #740 review B2). */
 export const MediaFramesSuccess = Schema.Unknown;
-/** `media.pcm`: the generated `PcmResult` once made. */
+/** `media.pcm`: the generated `PcmResult` once made; `frames` and `chunks` on every ready answer, a cache hit's too (6F Task 14). */
 export const MediaPcmSuccess = answer(
-  Schema.Struct({ asset: Schema.String, recipe: Schema.String, key: Schema.String, state: CacheState, cached: Schema.Boolean, job: Job, result: opt(G.PcmResultSchema) }),
+  Schema.Struct({ asset: Schema.String, recipe: Schema.String, key: Schema.String, state: CacheState, cached: Schema.Boolean, job: Job, result: opt(G.PcmResultSchema), frames: opt(Schema.Number), chunks: opt(Schema.Number) }),
 );
 /** `media.waveform`: the generated `WaveResult` once made, its level count as `levelsTotal` (`levels` is the asked list). */
 export const MediaWaveformSuccess = answer(

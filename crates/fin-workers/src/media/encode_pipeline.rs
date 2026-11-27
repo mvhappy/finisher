@@ -8,7 +8,10 @@
 //! out one per frame in order (no B-frames, no reordering): anything else is `ENCODE_FAILED`.
 //!
 //! When the session moves to another encoder (`ENCODER_HUNG`'s fallback, Decision 20), the
-//! output is made again from frame 0 with the new encoder's configuration record.
+//! output is made again from frame 0 with the new encoder's configuration record. The session
+//! takes the caller's cancel ([`Frames::cancel`], the job's token) once the first encoder is
+//! open: from then on a cancel ends even a wait on an encoder stuck in a call at once,
+//! `JOB_CANCELLED` (#113). A first open that hangs is seen only when it returns, as exports'.
 //!
 //! An audio track (proxy recipe v2, 6C plan Task 20: [`encode_with_audio`]) is added after the
 //! video one, its packets already encoded (`proxy_audio`); each is muxed once the video has
@@ -16,6 +19,8 @@
 //! last frame.
 
 use std::fs::File;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use fin_codecs::{EncoderConfig, EncoderSession, Fed, Output, ProbeResult, RawFrame, open_encoder};
@@ -108,6 +113,11 @@ pub trait Frames {
     /// The time `backend` took to take one frame and give what it had (its send and receive
     /// calls; the end of the stream counts as one more), for `render.stats`' `encode` rows.
     fn encoded(&mut self, _backend: &'static str, _micros: u64) {}
+    /// The job's cancel (`CancelToken::cancel_flag`), handed to the encoder session
+    /// (`EncoderSession::with_cancel`); `None` waits on a stuck encoder until its deadline.
+    fn cancel(&self) -> Option<Arc<AtomicBool>> {
+        None
+    }
 }
 
 fn encode_failed(message: impl Into<String>, entry: &BackendEntry) -> CoreError {
@@ -216,6 +226,9 @@ pub fn encode_with_audio(
         ));
     }
     let mut session = open_encoder(cfg, caps)?;
+    if let Some(token) = src.cancel() {
+        session = session.with_cancel(token);
+    }
     let every = u64::from(cfg.gop.interval());
     'again: loop {
         let (mut w, track, mut audio) = start(&mut session, t, cfg, frames, src, audio)?;

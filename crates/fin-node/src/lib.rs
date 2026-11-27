@@ -51,6 +51,7 @@ mod asset_place;
 mod auto;
 mod bundled;
 mod cert;
+mod client_tx;
 mod commit_log;
 mod create_beneath;
 mod engine;
@@ -100,7 +101,9 @@ mod vault;
 mod worker;
 mod workspace_tree;
 
-pub use analysis::{AnalysisCache, analysis_artifact_ref, analysis_cache_open};
+pub use analysis::{
+    AnalysisCache, analysis_artifact_ref, analysis_cache_open, analyze_result_check,
+};
 #[cfg(feature = "test-hooks")]
 pub use asset_place::asset_stage_rewrite_for_test;
 pub use asset_place::{AssetPlaceTask, asset_check, asset_place, asset_stage};

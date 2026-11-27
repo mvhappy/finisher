@@ -294,14 +294,23 @@ fn own_lost_records_are_rewound_too_and_reported_as_own() {
 fn a_winner_no_lease_file_backs_stays_a_chain_fork() {
     let e = env();
     let Split { b, mut f, .. } = split(&e, 1, &["t1"], false, &["u1"], Some(5));
+    // F stays a follower: B's real lease, replaced by its test lease, was let go and released,
+    // and an F taking `main` at a new epoch would back the winner itself.
+    f.set_test_lease(0, false);
     let r = e.poll(&mut f);
     assert!(rewound(&r.events).is_empty());
     assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     assert_eq!(f.generation(MAIN), 0);
     assert_eq!(f.head(MAIN), 2, "nothing un-applied");
-    // A claim at the winner's epoch backs it.
-    let claim = e.dir.join(".finisher").join("lease.claim-00000005");
-    fs::write(&claim, b.server_id()).unwrap();
+    // A project claim does not back it in a folder with `leases/` (U2 stage 3 Task 5a)...
+    let dot = e.dir.join(".finisher");
+    fs::write(dot.join("lease.claim-00000005"), b.server_id()).unwrap();
+    let r = e.poll(&mut f);
+    assert!(rewound(&r.events).is_empty(), "{:?}", r.events);
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
+    // ...a claim of `main` at the winner's epoch does.
+    let claim = dot.join("leases").join("main.claim-00000005");
+    fs::write(&claim, b.device_hash_for_test()).unwrap();
     let r = e.poll(&mut f);
     assert_eq!(rewound(&r.events).len(), 1, "{:?}", r.events);
     assert_eq!(f.head(MAIN), 2);

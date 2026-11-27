@@ -61,13 +61,8 @@ fn table() -> &'static Mutex<HashMap<Key, Entry>> {
     TABLE.get_or_init(Mutex::default)
 }
 
-/// The folder at `dir` now: its path as one spelling and its identity where it has one
-/// (module docs).
-pub(super) fn key(dir: &Path, server_id: &str) -> Key {
-    branch_key(dir, None, server_id)
-}
-
-/// [`key`] of `branch`'s lease (`None`: the project's) in the folder at `dir` (`.finisher/`).
+/// The key of `branch`'s lease (`None`: the project's) in the folder at `dir` (`.finisher/`):
+/// its path as one spelling and its identity where it has one (module docs).
 pub(super) fn branch_key(dir: &Path, branch: Option<&str>, server_id: &str) -> Key {
     Key(
         spelling(dir),
@@ -159,11 +154,26 @@ pub(super) fn lookup(key: &Key, server_id: &str, epoch: u64) -> Mine {
 }
 
 /// Test hook: this process forgets its leases on `dir` (`.finisher/`), as a new process
-/// would know nothing of them.
+/// would know nothing of them; branch leases taken there from now on are taken as a new process
+/// run ([`run_for_test`]), as a new process's would be.
 #[cfg(any(test, feature = "test-hooks"))]
 pub fn forget_process_for_test(dir: &Path) {
-    let k = key(dir, "");
-    lock(table()).retain(|key, _| key.0 != k.0);
+    let path = spelling(dir);
+    lock(table()).retain(|key, _| key.0 != path);
+    let run = ulid::Ulid::new().to_string().to_ascii_lowercase();
+    lock(runs()).insert(path, run);
+}
+
+/// The process run branch leases on `dir` are taken as after [`forget_process_for_test`].
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) fn run_for_test(dir: &Path) -> Option<String> {
+    lock(runs()).get(&spelling(dir)).cloned()
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn runs() -> &'static Mutex<HashMap<PathBuf, String>> {
+    static RUNS: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    RUNS.get_or_init(Mutex::default)
 }
 
 #[cfg(test)]
@@ -178,12 +188,18 @@ mod tests {
         let dir = tmp.path().join("gone").join(".finisher");
         let (k, acquired) = started(&dir, None, "s", 3);
         assert!(acquired.is_none());
-        assert_eq!(k, key(&dir, "s"));
+        assert_eq!(k, branch_key(&dir, None, "s"));
         assert_eq!(k.2, None);
-        assert!(matches!(lookup(&key(&dir, "s"), "s", 3), Mine::Live));
+        assert!(matches!(
+            lookup(&branch_key(&dir, None, "s"), "s", 3),
+            Mine::Live
+        ));
         stopped(&k, 3);
-        assert!(matches!(lookup(&key(&dir, "s"), "s", 3), Mine::Leftover));
-        assert!(stopped_at(&key(&dir, "s"), 3));
+        assert!(matches!(
+            lookup(&branch_key(&dir, None, "s"), "s", 3),
+            Mine::Leftover
+        ));
+        assert!(stopped_at(&branch_key(&dir, None, "s"), 3));
     }
 
     #[test]
@@ -192,7 +208,11 @@ mod tests {
         let (k, acquired) = started(tmp.path(), None, "s", 1);
         assert!(acquired.is_some());
         assert!(k.2.is_some(), "a temp dir has an identity");
-        assert_eq!(k, key(tmp.path(), "s"), "found by a lookup at its path");
+        assert_eq!(
+            k,
+            branch_key(tmp.path(), None, "s"),
+            "found by a lookup at its path"
+        );
     }
 
     #[test]
@@ -205,6 +225,6 @@ mod tests {
             Some(4)
         );
         assert_eq!(last_epoch(&branch_key(tmp.path(), Some("main"), "h")), None);
-        assert_eq!(last_epoch(&key(tmp.path(), "h")), None);
+        assert_eq!(last_epoch(&branch_key(tmp.path(), None, "h")), None);
     }
 }

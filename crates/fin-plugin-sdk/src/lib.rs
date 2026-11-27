@@ -55,6 +55,8 @@ pub mod hook;
 pub mod host;
 mod macros;
 pub mod model;
+#[cfg(feature = "onnx")]
+pub mod onnx;
 pub mod onnx_telemetry;
 mod open_at;
 pub mod prelude;

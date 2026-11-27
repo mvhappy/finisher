@@ -294,6 +294,11 @@ impl Gpu {
         self.summary.clone()
     }
 
+    /// Whether this is a CPU adapter (`AdapterSummary::software`), without cloning the summary.
+    pub fn is_software(&self) -> bool {
+        self.summary.software
+    }
+
     /// The adapter as reports name it: PCI vendor and device ids and the driver's major
     /// version (owner decision 7, no strings). A platform decoder or encoder binds to it
     /// (plan 6B-1 Task 6, arch §27.3).

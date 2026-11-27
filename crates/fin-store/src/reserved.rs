@@ -69,21 +69,6 @@ pub(crate) fn is_linked(e: &io::Error) -> bool {
     e.get_ref().is_some_and(|i| i.is::<Linked>())
 }
 
-/// The real directories directly in `dir` (links are skipped), or none when `dir` itself or a
-/// directory above it up to `.finisher` is a link.
-pub(crate) fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    if no_links(dir).is_err() {
-        return vec![];
-    }
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.path())
-        .collect()
-}
-
 #[cfg(any(test, feature = "test-hooks"))]
 fn failing_set() -> &'static std::sync::Mutex<std::collections::HashSet<PathBuf>> {
     static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =

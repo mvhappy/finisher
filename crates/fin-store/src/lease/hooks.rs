@@ -1,120 +1,12 @@
-//! Test hooks for the lease (`test-hooks` feature): points where a lease thread can be held,
-//! as a share that stalls or a machine that sleeps would hold it, and per-folder faults
-//! (reads of `lease.json`, creating it, creating claims).
+//! Test hooks for the lease (`test-hooks` feature): per-folder faults (reads and writes of the
+//! lease records, publishing one, creating claims, renames).
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock};
 
-use super::Inner;
 use super::clock::lock;
-
-/// Where a hung operation stops.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HangPoint {
-    /// In a heartbeat, after it stamped and verified the record, before it writes.
-    BeatBeforeWrite,
-    /// In [`super::Lease::check`], before it reads the record.
-    CheckBeforeRead,
-    /// In [`super::Lease::check`], after it read the record (the record lock released),
-    /// before it lists claims.
-    CheckAfterVerify,
-    /// In [`super::Lease::release`], after its looks, before it looks for the folder again
-    /// and writes.
-    ReleaseBeforeWrite,
-    /// In [`super::Lease::release`], after it looked for the folder again, right before it
-    /// writes.
-    ReleaseAtWrite,
-}
-
-#[derive(Debug, Default)]
-pub(super) struct Hang {
-    /// Full checks ([`super::Lease::check`]) so far.
-    pub(super) full_checks: std::sync::atomic::AtomicU64,
-    state: Mutex<(Option<HangPoint>, bool, bool)>,
-    cv: Condvar,
-}
-
-/// How long the test-side waits allow before failing the test.
-const WAIT: Duration = Duration::from_secs(5);
-
-impl Hang {
-    /// Blocks here if `point` is armed, until released (the arming is used up).
-    pub(super) fn at(&self, point: HangPoint) {
-        let mut s = lock(&self.state);
-        if s.0 != Some(point) {
-            return;
-        }
-        s.0 = None;
-        s.1 = true;
-        self.cv.notify_all();
-        while !s.2 {
-            s = self
-                .cv
-                .wait(s)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-        (s.1, s.2) = (false, false);
-    }
-}
-
-/// Handle on a lease's hooks; keeps working after the lease is dropped.
-#[derive(Clone)]
-pub struct LeaseHooks(pub(super) Arc<Inner>);
-
-impl LeaseHooks {
-    /// The next operation reaching `point` stops there until [`LeaseHooks::release`].
-    pub fn hang(&self, point: HangPoint) {
-        let mut s = lock(&self.0.hang.state);
-        *s = (Some(point), false, false);
-    }
-
-    /// Waits (real time) until an operation is stopped at the armed point.
-    pub fn wait_hung(&self) {
-        let h = &self.0.hang;
-        let s = lock(&h.state);
-        let (s, t) =
-            h.cv.wait_timeout_while(s, WAIT, |s| !s.1)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert!(!t.timed_out() || s.1, "nothing reached the hang point");
-    }
-
-    pub fn release(&self) {
-        let h = &self.0.hang;
-        lock(&h.state).2 = true;
-        h.cv.notify_all();
-    }
-
-    /// Loses the lease for a reason no fence found (as a heartbeat thread that panicked).
-    pub fn lose(&self, reason: &str) {
-        self.0
-            .set_lost(super::LostKind::Evidence, reason.to_string());
-    }
-
-    /// How many full checks (with folder I/O) this lease has done.
-    pub fn full_checks(&self) -> u64 {
-        self.0
-            .hang
-            .full_checks
-            .load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Whether the heartbeat thread has ended.
-    pub fn exited(&self) -> bool {
-        *lock(&self.0.exited)
-    }
-
-    /// Waits (real time) for the heartbeat thread to end.
-    pub fn wait_exited(&self) {
-        let until = Instant::now() + WAIT;
-        while !self.exited() {
-            assert!(Instant::now() < until, "the heartbeat thread did not end");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-}
 
 /// What one read of `lease.json` returns ([`fault_record_reads_for_test`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,7 +30,6 @@ pub(super) struct Faults {
     pub(super) claim_lands_failing: bool,
     pub(super) no_links: bool,
     /// The next heartbeat writes that land damaged, and whether each also reports an error.
-    pub(super) torn_writes: VecDeque<bool>,
     pub(super) crash_after_placeholder: bool,
     pub(super) refuse_rename: bool,
     /// Renames still to fail as busy ([`busy_error`]), and renames attempted so far.
@@ -224,22 +115,6 @@ pub fn crash_before_publishing_record_for_test(dir: &Path) {
     faults(dir, |f| f.crash_before_publish = true);
 }
 
-/// Test hook: the next `n` heartbeat writes of `dir/lease.json` land torn (a prefix of the new
-/// bytes, up to the first that differs, over the old: a write cut short on the share); with
-/// `fails` each also reports an error, else it reports success and only the read-back can tell.
-#[doc(hidden)]
-pub fn tear_record_writes_for_test(dir: &Path, n: usize, fails: bool) {
-    faults(dir, |f| {
-        f.torn_writes = std::iter::repeat_n(fails, n).collect()
-    });
-}
-
-/// Whether the heartbeat write about to happen in `dir` lands torn
-/// ([`tear_record_writes_for_test`]), and if so whether it also fails.
-pub(super) fn torn_write(dir: &Path) -> Option<bool> {
-    faults(dir, |f| f.torn_writes.pop_front())
-}
-
 /// Test hook: the next acquisition that creates `dir/lease.json` without hard links "crashes"
 /// right after it created the (empty) name, before it moved its record in.
 #[doc(hidden)]
@@ -297,6 +172,21 @@ pub fn deny_claim_creates_for_test(dir: &Path, n: u32) {
 #[doc(hidden)]
 pub fn claim_lands_failing_for_test(dir: &Path) {
     faults(dir, |f| f.claim_lands_failing = true);
+}
+
+/// Test hook: another server takes `branch`'s record in `leases/` of `.finisher/` `dot` over,
+/// at the next epoch, by an in-place write that bypasses its holder (only a full check sees
+/// it). The new holder is a device hash no server has.
+#[doc(hidden)]
+pub fn take_over_branch_record_for_test(dot: &Path, branch: &str) {
+    let path = dot
+        .join(super::names::LEASES_DIR)
+        .join(super::names::branch_record(branch));
+    let mut r = super::record::decode_branch(&std::fs::read(&path).expect("the branch's record"))
+        .expect("a v4 record");
+    let other = "b".repeat(64);
+    (r.server_id, r.holder, r.epoch) = (other.clone(), other, r.epoch + 1);
+    crate::fsio::write_in_place(&path, &super::record::encode_branch(&r)).expect("rewritten");
 }
 
 /// The error [`deny_claim_creates_for_test`] injects.

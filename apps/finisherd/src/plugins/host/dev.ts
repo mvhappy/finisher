@@ -130,7 +130,7 @@ export async function loadDevPlugin(dir: string, serverData: string, status: San
   if (!report.ok || report.manifest == null) {
     // The host-dependent refusals first (platform, host API, Node), as `plugin.enable` does.
     const first = errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID") ?? errors[0];
-    throw finErrorRaw(first?.code ?? "PLUGIN_MANIFEST_INVALID", first?.message ?? "the plugin's manifest does not validate", { ...(first?.details as object | undefined), dir: real, problems: errors.length });
+    throw finErrorRaw(first?.code ?? "PLUGIN_MANIFEST_INVALID", first?.message ?? "the plugin's manifest does not validate", { ...(first?.details as object | undefined), dir: real, problems: errors });
   }
   const manifest = report.manifest;
   const id = String(manifest.id);

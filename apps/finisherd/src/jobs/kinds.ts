@@ -106,8 +106,11 @@ export interface KindSpec<P = unknown, R = unknown> {
   readonly resourceHealthy?: (job: JobView & { params: P }) => Effect.Effect<boolean>;
   readonly files?: OrFn<P, ReadonlyArray<MappedFile>>;
   readonly helpers?: OrFn<P, ReadonlyArray<HelperSpec>>;
-  /** Per group (Decision 20). */
-  readonly memory?: OrFn<P, MemoryRule>;
+  /**
+   * Per group (Decision 20): a rule, or one of the params and the job (8C Task 15: an analysis's
+   * is its analyzer's `memoryMiB`, from the job's plugin's manifest). Read through `memoryOf`.
+   */
+  readonly memory?: MemoryRule | ((params: P, job: JobView) => MemoryRule);
   /**
    * The memory preflight (#224): given the params a run runs, the submitter's `host` state, the
    * `extra` its `prepare` returned (after it) and what the job's `memory` rule allows on this
@@ -398,6 +401,12 @@ export function exitPluginId(family: { readonly pluginId?: string | undefined },
   if (p === undefined) return undefined;
   const at = p.lastIndexOf("@");
   return at > 0 ? p.slice(0, at) : p;
+}
+
+/** A kind's memory rule for `job` (`KindSpec.memory`), or `undefined`. */
+export function memoryOf(kind: Pick<KindSpec, "memory">, job: JobView): MemoryRule | undefined {
+  const m = kind.memory;
+  return typeof m === "function" ? m(job.params as never, job) : m;
 }
 
 /** A value or a function of the params. */

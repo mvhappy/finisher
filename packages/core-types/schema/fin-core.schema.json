@@ -12533,7 +12533,7 @@
     },
     "JobSubmit": {
       "additionalProperties": false,
-      "description": "`job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `analyze`\nnaming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most\n[`MAX_JOB_SUBMITS`] per job.",
+      "description": "`job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `plugin.analyze`\nnaming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most\n[`MAX_JOB_SUBMITS`] per job.",
       "properties": {
         "kind": {
           "type": "string"

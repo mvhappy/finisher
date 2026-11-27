@@ -231,7 +231,7 @@ fn two_folders(e: &Env) -> (Store, String) {
     copy_dir(&e.dir("P"), &e.dir("Q"));
     let q = e.dir("Q");
     fs::remove_dir_all(q.join(".finisher/devices")).unwrap();
-    let _ = fs::remove_file(q.join(".finisher/lease.json"));
+    let _ = fs::remove_dir_all(q.join(".finisher/leases"));
     let serving = a.device_hash_for_test();
     edit_project_file(&q, |m| {
         m.insert("replicaOf".into(), serving.into());

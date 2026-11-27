@@ -12,7 +12,7 @@ import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope, Stream } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { CallGate, ProviderSession, SessionSpec } from "../src/agent/adapter.ts";
-import { ClaudeCodeAdapter, sessionUuid } from "../src/agent/claude/adapter.ts";
+import { type ClaudeDeps, ClaudeCodeAdapter, sessionUuid } from "../src/agent/claude/adapter.ts";
 import { accountCheck, accountKey, CliAccounts } from "../src/agent/cli/account.ts";
 import { CLAUDE_FLOOR } from "../src/agent/claude/detect.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
@@ -216,7 +216,8 @@ describe("a turn through the runtime", () => {
     const obs = observed(r.serverData, s.id);
     expect(obs).toHaveLength(1);
     expect(obs[0]!.argv).toContain("--session-id");
-    expect(obs[0]!.controlRequests?.map((c) => c.subtype)).toEqual(["initialize"]);
+    // The session's own Bash sandbox check (#296 Q6) follows `initialize` where keys are written (not under the launcher's profile).
+    expect(obs[0]!.controlRequests?.map((c) => c.subtype)).toEqual(status === undefined ? ["initialize", "get_sandbox_dialog"] : ["initialize"]);
     return { r, s };
   }
 
@@ -383,7 +384,7 @@ describe("a turn through the runtime", () => {
     const result = nodes(s.id).find((n) => n.kind === "toolResult");
     expect(result?.payload).toMatchObject({ ok: false, synthetic: true, code: "SESSION_INTERRUPTED" });
     // Interrupted through the request (the fake answers with its `result`), never a signal first.
-    expect(observed(r.serverData, s.id)[0]!.controlRequests?.map((c) => c.subtype)).toEqual(["initialize", "interrupt"]);
+    expect(observed(r.serverData, s.id)[0]!.controlRequests?.map((c) => c.subtype)).toEqual(["initialize", "get_sandbox_dialog", "interrupt"]);
     // The resumed process plays a plain turn.
     writeFileSync(join(dirname(r.binary), "script.json"), JSON.stringify({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }));
     ok(await r.local.call("agent.session.resume", { sessionId: s.id }));
@@ -565,6 +566,9 @@ interface WatchOptions {
   readonly autoMode?: boolean;
   /** `agents.claudeCode.bashSandbox` (default off here: no `sandbox status` spawn). */
   readonly bashSandbox?: boolean;
+  /** The probe's Bash sandbox proof and the Claude settings files the session's check reads (#296). */
+  readonly bashSandboxProof?: ClaudeDeps["bashSandboxProof"];
+  readonly claudeSettingsFiles?: readonly string[];
   /** The applicable `tool:*` deny/ask rules (`rulesAdvisory`). */
   readonly toolRules?: number;
   /** The adapter's OS (default this host's). */
@@ -652,6 +656,8 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
     enabled: () => opts.enabled ?? true,
     autoMode: () => opts.autoMode ?? false,
     bashSandbox: () => opts.bashSandbox ?? false,
+    ...(opts.bashSandboxProof === undefined ? {} : { bashSandboxProof: opts.bashSandboxProof }),
+    claudeSettingsFiles: () => opts.claudeSettingsFiles ?? [],
     ...(opts.toolRules === undefined ? {} : { toolRules: () => opts.toolRules! }),
     ...(opts.os === undefined ? {} : { os: opts.os }),
     ...(opts.initializeTimeoutMs === undefined ? {} : { initializeTimeoutMs: opts.initializeTimeoutMs }),
@@ -1393,8 +1399,20 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
     expect(JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")).sandbox).toBeUndefined();
   });
 
-  withFake("bash_sandbox_status_skipped_before_2_1_322 (review S5): no keys, unavailable, the reason named", async () => {
-    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true });
+  withFake("bash_sandbox_session_check (#296 Q3, Q6): proved, but the user's settings loosened it: not on, setting and file named", async () => {
+    const restrictions = { fs_allow_write: [], unix_sockets: [], allow_all_unix_sockets: false, network_allowed_domains: ["example.com"] };
+    const sandboxDialog = { enabled: true, mode: "regular", unsandboxed_fallback: false, excluded_commands: ["docker"], policy_origins: [], restrictions };
+    const file = join(tmp, "user-settings.json");
+    writeFileSync(file, JSON.stringify({ sandbox: { excludedCommands: ["docker"] } }));
+    const w = await openWatched({ ...oneTurn, sandboxDialog }, { autoMode: true, bashSandbox: true, version: SANDBOX_STATUS_SINCE, bashSandboxProof: async () => "pass", claudeSettingsFiles: [file] });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    const loosened = [{ setting: "sandbox.excludedCommands", values: ["docker"], from: [file] }];
+    expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "loosened", loosened, sites: ["example.com"], unconfined: true })]);
+  });
+
+  withFake("bash_sandbox_status_skipped_before_2_1_321 (review S5): no keys, unavailable, the reason named", async () => {
+    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true, version: "2.1.320" });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "notStarting", detail: "noStatusCommand" })]);

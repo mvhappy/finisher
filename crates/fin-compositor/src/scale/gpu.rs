@@ -19,7 +19,7 @@ use crate::nv12::Nv12Frame;
 use crate::pipelines::Stage;
 use crate::pool::Key;
 use crate::readback;
-use crate::scale::{code8, scale_level};
+use crate::scale::{code8, cpu, scale_level};
 use crate::source::{SourceFrame, readable};
 use fin_media::jobs::FeedFormat;
 
@@ -57,6 +57,8 @@ impl Compositor {
     /// `src` (coded orientation) scaled to `out` as BT.709 limited-range NV12 (module docs of
     /// [`crate::scale`]). `UNSUPPORTED_PIXEL_FORMAT` for a picture a compositor cannot read,
     /// `MEDIA_LIMIT` past the GPU's texture size, and the GPU's errors as `render` maps them.
+    /// On a CPU adapter, the shapes [`Compositor::scales_on_cpu`] names are computed by
+    /// [`crate::scale::cpu`] instead (the same errors come first).
     pub fn scale_nv12(
         &mut self,
         gpu: &Gpu,
@@ -64,6 +66,10 @@ impl Compositor {
         out: Size,
     ) -> Result<Nv12Frame, CoreError> {
         self.check_scale(gpu, src, out)?;
+        // `check_scale` has checked `readable` and the 2 × 2 floor: the rest of the shape is left.
+        if self.cpu_path(gpu, src, out) {
+            return Ok(cpu::halve(src, out, cpu::threads()));
+        }
         let buffers = self.scoped(gpu, out, |c| c.encode_scale(gpu, src, out, Planes::Nv12))?;
         let (cw, ch) = (out.width.div_ceil(2), out.height.div_ceil(2));
         let y = readback::read_bytes(gpu, &buffers[0], out.width, out.height, 1)?;
@@ -122,6 +128,26 @@ impl Compositor {
                 readback::read_bytes(gpu, &buffers[0], coded.width, coded.height, 1)?
             }
         })
+    }
+
+    /// Whether [`Compositor::scale_nv12`] computes `src` scaled to `out` on the CPU: the path
+    /// is allowed ([`Compositor::set_cpu_scale`]), `gpu` is a CPU adapter (lavapipe, WARP,
+    /// whose rasteriser is far slower than [`crate::scale::cpu`]), the shape
+    /// [qualifies](cpu::qualifies), and the source fits the GPU's texture size (past it the
+    /// GPU path's `MEDIA_LIMIT` stands).
+    pub fn scales_on_cpu(&self, gpu: &Gpu, src: &SourceFrame, out: Size) -> bool {
+        // A query on its own, so `check_scale`'s checks are repeated here.
+        readable(src).is_ok() && out.width >= 2 && out.height >= 2 && self.cpu_path(gpu, src, out)
+    }
+
+    /// [`Compositor::scales_on_cpu`] for a source and size `check_scale` has passed.
+    fn cpu_path(&self, gpu: &Gpu, src: &SourceFrame, out: Size) -> bool {
+        let max = gpu.device().limits().max_texture_dimension_2d;
+        self.cpu_scale()
+            && gpu.is_software()
+            && src.size.width <= max
+            && src.size.height <= max
+            && cpu::shape(src, out)
     }
 
     fn check_scale(&mut self, gpu: &Gpu, src: &SourceFrame, out: Size) -> Result<(), CoreError> {

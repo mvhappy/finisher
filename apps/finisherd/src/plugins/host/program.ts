@@ -12,7 +12,7 @@ import type { Manifest } from "@finisher/core-types";
 import { finError, toFinError } from "../../errors.ts";
 import type { InstalledFull } from "../tables.ts";
 import { viaPlugin } from "./keys.ts";
-import { nodeArgs } from "./node-runtime.ts";
+import { type NodeArgv, nodeArgs } from "./node-runtime.ts";
 
 /** The manifest's file name in a package (`fin_plugin_api::MANIFEST_FILE`). */
 export const MANIFEST_FILE = "finisher-plugin.json";
@@ -55,6 +55,12 @@ export function storeDirOf(serverData: string, row: Pick<InstalledFull, "id" | "
     throw finError("PLUGIN_NOT_FOUND", `${row.id} has no package in the store`, { plugin: row.id, reason: "storeDir" });
   }
   return join(serverData, "plugins", ...parts);
+}
+
+/** A manifest runtime's `type` as `PLUGIN_RUNTIME_UNAVAILABLE` names it: `null` when it names none as text. */
+function runtimeType(rt: unknown): string | null {
+  const t = (rt as { type?: unknown } | undefined)?.type;
+  return typeof t === "string" ? t : null;
 }
 
 /** A package path (`/`-separated, relative, no `.`/`..` part) inside `dir`. */
@@ -107,7 +113,7 @@ export function jobRow(installed: InstalledOf, job: JobView): { readonly row: In
  * The job's plugin, its package and its runtime's program; `tmp` is the key's temp, `data` the
  * caller's `pluginData` directory when `fs pluginData` is granted (a `node` plugin's flags name it).
  */
-export function resolveRuntime(deps: ResolveDeps, job: JobView, tmp: string, data?: { readonly path: string; readonly write: boolean }): ResolvedRuntime {
+export function resolveRuntime(deps: ResolveDeps, job: JobView, tmp: string, data?: { readonly path: string; readonly write: boolean }, cold?: NodeArgv["cold"]): ResolvedRuntime {
   const found = jobRow(deps.installed, job);
   if ("error" in found) throw found.error;
   const { row } = found;
@@ -128,7 +134,7 @@ export function resolveRuntime(deps: ResolveDeps, job: JobView, tmp: string, dat
   }
   if (rt?.type === "node") {
     const main = inPackage(storeDir, rt.main, id);
-    return { row, storeDir, runtime: "node", path: deps.execPath ?? process.execPath, args: nodeArgs({ pluginDir: storeDir, main, tmp, ...(data === undefined ? {} : { data }) }) };
+    return { row, storeDir, runtime: "node", path: deps.execPath ?? process.execPath, args: nodeArgs({ pluginDir: storeDir, main, tmp, ...(data === undefined ? {} : { data }), ...(cold === undefined ? {} : { cold }) }) };
   }
-  throw finError("PLUGIN_RUNTIME_UNAVAILABLE", `${id} has no runtime this host runs`, { plugin: id, runtime: (rt as { type?: unknown } | undefined)?.type ?? null });
+  throw finError("PLUGIN_RUNTIME_UNAVAILABLE", `${id} has no runtime this host runs`, { plugin: id, runtime: runtimeType(rt) });
 }

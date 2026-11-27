@@ -254,7 +254,7 @@ describe("the record through the lifecycle", () => {
     let refuse = false;
     const real = await import("../src/plugins/manifest-check.ts");
     const commandsOf: MakePluginsOptions["commandsOf"] = (row) =>
-      refuse ? Effect.fail(finError("PLUGIN_HOST_API", "this host lacks field:commands[].aliases", { plugin: row.id })) : real.makeCommandsOf(serverData)(row);
+      refuse ? Effect.fail(finError("PLUGIN_HOST_API", "this host lacks field:commands[].aliases", { wanted: "^1.0.0", host: "1.0.0", missing: ["field:commands[].aliases"], plugin: row.id })) : real.makeCommandsOf(serverData)(row);
     const s = await setup([tool("1.0.0", [["tidy", [["clean", "live"]]]])], { commandsOf });
     await s.install(TOOL);
     refuse = true;
