@@ -14,20 +14,21 @@ use crate::{addr, follow};
 use fin_core::view::{self, Filter, budget};
 
 /// Summarise the project: branch and head (`rev`: the snapshot read, as `fin view` reports
-/// it), lease and read-only state, last export, unmerged branches, every timeline and its
+/// it), the leases and read-only state, last export, unmerged branches, every timeline and its
 /// tracks, asset ids, font state and warnings.
 #[derive(Debug, Clone, Default, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusArgs {}
 
-/// `fin status`'s answer (arch D54 output, #325). With a server: the lease, read-only state,
-/// last export, unmerged branches and warnings too; offline (`FIN_OFFLINE_SNAPSHOT`, a dry
-/// run): `server: false` and only the snapshot's parts. A list cut to
-/// [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.
-/// `lease`, `readOnly` and the font entries are the server's `project.status` parts as it
-/// sends them (`ProjectStatusView` in `@finisher/contracts`); `readOnly` is the project's, else
-/// the branch's own `branches[].readOnly` (`{reason, scope}`, a fork or conflict copy in its
-/// subtree).
+/// `fin status`'s answer (arch D54 output, #325). With a server: the leases and the beat,
+/// read-only state, last export, unmerged branches and warnings too; offline
+/// (`FIN_OFFLINE_SNAPSHOT`, a dry run): `server: false` and only the snapshot's parts. A list
+/// cut to [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest,
+/// `<key>Next`. `beat`, `readOnly` and the font entries are the server's `project.status` parts
+/// as it sends them (`ProjectStatusView` in `@finisher/contracts`); `leases` is its `leases` as
+/// a table ([`LeaseRow`]); `readOnly` is the project's, else the branch's own
+/// `branches[].readOnly` (`{reason, scope}`: a fork or conflict copy in its subtree, another
+/// device's branch, or its lease's reason).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatusOutput {
@@ -41,7 +42,9 @@ pub struct StatusOutput {
     #[serde(default)]
     pub server: Option<bool>,
     #[serde(default)]
-    pub lease: Option<fin_store::lease::LeaseState>,
+    pub lease_table: Option<Vec<LeaseRow>>,
+    #[serde(default)]
+    pub beat: Option<fin_store::BeatState>,
     #[serde(default)]
     pub read_only: Option<fin_store::ReadOnly>,
     /// Unix ms of the last export, when one ran.
@@ -66,6 +69,18 @@ pub struct StatusOutput {
     pub warnings: Option<Vec<StatusWarning>>,
     #[serde(default)]
     pub warnings_total: Option<usize>,
+}
+
+/// One branch lease of `fin status` (U2 stage 3, spec 4 §4.9.3 "Status"): held here, held or
+/// stale elsewhere, or lost; `main` first, then by id.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LeaseRow {
+    /// The branch id.
+    pub branch: String,
+    /// The branch as people name it (its id when the branch is not listed).
+    pub name: String,
+    pub lease: fin_store::lease::LeaseState,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -271,10 +286,10 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
         .as_array()
         .and_then(|bs| bs.iter().find(|b| b["branch"] == json!(id)));
     let head = row.map_or(json!(snap.rev), |b| b["head"].clone());
-    // The project's reason, else the branch's own (a fork or conflict copy in its subtree,
-    // `{reason, scope}`, U2 stage 2).
+    // The project's reason, else the branch's own (a fork or conflict copy in its subtree, U2
+    // stage 2; its lease's, stage 3): `{reason, scope}` with the reason's `fix`.
     let read_only = if st["readOnly"].is_null() {
-        row.map_or(Value::Null, |b| b["readOnly"].clone())
+        row.map_or(Value::Null, |b| with_fix(&b["readOnly"]))
     } else {
         st["readOnly"].clone()
     };
@@ -291,7 +306,8 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
         "branch": current.as_ref().map_or(json!(reference), |v| v["display"].clone()),
         "head": head,
         "rev": snap.rev,
-        "lease": st["lease"],
+        "leaseTable": lease_rows(&st["leases"], &views),
+        "beat": st["beat"],
         "readOnly": read_only,
         "lastExport": st["lastExportMs"],
         "unmergedBranches": unmerged,
@@ -303,6 +319,32 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
     });
     summarise(&mut doc);
     Ok(crate::seen::saw(backend, &reference, &snap, doc))
+}
+
+/// A branch's own `readOnly` (`{reason, scope}`) with its reason's `fix`, as the project's
+/// carries one (`fin_store::ReadOnly`); `null` stays `null`.
+fn with_fix(ro: &Value) -> Value {
+    let reason = serde_json::from_value::<fin_store::ReadOnlyReason>(ro["reason"].clone());
+    let mut ro = ro.clone();
+    if let (Ok(r), Some(map)) = (reason, ro.as_object_mut()) {
+        map.insert("fix".into(), json!(r.fix()));
+    }
+    ro
+}
+
+/// `status.leases` as [`LeaseRow`]s, `main` first, then by id, each named as people name it.
+fn lease_rows(leases: &Value, views: &[Value]) -> Vec<Value> {
+    let name = |id: &str| {
+        let v = views.iter().find(|v| v["id"] == json!(id));
+        v.and_then(|v| v["display"].as_str())
+            .unwrap_or(id)
+            .to_string()
+    };
+    let mut rows: Vec<(&String, &Value)> = leases.as_object().into_iter().flatten().collect();
+    rows.sort_by_key(|(id, _)| (id.as_str() != fin_core::branch::MAIN, id.as_str()));
+    let row =
+        |(id, lease): (&String, &Value)| json!({ "branch": id, "name": name(id), "lease": lease });
+    rows.into_iter().map(row).collect()
 }
 
 /// `fin status` is a summary (review batch L): its project-sized lists keep

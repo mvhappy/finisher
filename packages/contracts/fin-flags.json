@@ -67,6 +67,7 @@
     "invert",
     "italic",
     "json",
+    "keep",
     "key",
     "kind",
     "kinds",
@@ -122,6 +123,7 @@
     "registry",
     "reject",
     "rejected",
+    "relink",
     "relocate",
     "requalify",
     "request-changes",
@@ -172,7 +174,8 @@
     "weight",
     "with-items",
     "word",
-    "words"
+    "words",
+    "yes"
   ],
   "version": 1
 }

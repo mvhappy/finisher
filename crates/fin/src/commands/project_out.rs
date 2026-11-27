@@ -72,7 +72,8 @@ pub struct OpenResolved {
 }
 
 /// `fin project status` and `fin project takeover`: the project's storage status
-/// (`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …),
+/// (`ProjectStatusView`: the leases by branch and the beat, the project's read-only reason,
+/// branches with their own, export, quarantine, warnings, …),
 /// as `projectStatus` (#571: `status` is a state's name).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

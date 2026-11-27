@@ -48,7 +48,13 @@ async function until<T>(f: () => T | undefined, ms: number, what: string): Promi
   }
 }
 
-type Status = { lease: { state: string }; readOnly: { reason: string } | null; busy: unknown; branches: { rewinds: number }[] };
+type Status = {
+  leases: Record<string, { state: string; epoch?: number }>;
+  beat: { ageServerMs: number | null; check: string | null };
+  readOnly: { reason: string } | null;
+  busy: unknown;
+  branches: { branch: string; rewinds: number; readOnly?: { reason: string; scope: string } }[];
+};
 
 describe("storage RPCs", () => {
   test("status/takeover/verify RPCs", async () => {
@@ -58,10 +64,17 @@ describe("storage RPCs", () => {
     ok(await commit(c, projectId, tx("tx-1", 0, [addAsset()])));
 
     const status = ok<Status>(await c.call("project.status", { projectId }));
-    expect(status.lease.state).toBe("held");
+    // Per branch (U2 stage 3 Task 12): `leases` by branch id and the server's `beat`.
+    expect(status.leases.main!.state).toBe("held");
+    expect(status).not.toHaveProperty("lease");
+    expect(typeof status.beat.ageServerMs).toBe("number");
     expect(status.readOnly).toBeNull();
     expect(status.busy).toBeNull();
-    expect(ok<Status>(await c.call("project.takeover", { projectId, confirm: false })).lease.state).toBe("held");
+    // `branch` is optional (`main`), resolved by name or id; one that does not exist is refused.
+    expect(ok<Status>(await c.call("project.takeover", { projectId, confirm: false })).leases.main!.state).toBe("held");
+    expect(ok<Status>(await c.call("project.takeover", { projectId, confirm: false, branch: "main" })).leases.main!.state).toBe("held");
+    const noBranch = await c.call("project.takeover", { projectId, confirm: false, branch: "no-such" });
+    expect(noBranch.ok ? undefined : noBranch.error.code).toBe("BRANCH_NOT_FOUND");
     const report = ok<{ ok: boolean; checks: unknown[] }>(await c.call("project.verify", { projectId }));
     expect(report.ok).toBe(true);
     expect(report.checks.length).toBeGreaterThan(0);
@@ -134,18 +147,20 @@ describe("storage RPCs", () => {
     const sub = c.stream("project.events", { projectId }, (v) => events.push(v as (typeof events)[number]));
     const first = await until(() => events[0], 5_000, "the first status");
     expect(first.type).toBe("status");
-    expect(first.projectStatus!.lease.state).toBe("held");
+    expect(first.projectStatus!.leases.main!.state).toBe("held");
     // `main`'s lease record disappears: the next beat's fence pass (≤ 5 s) loses the lease.
     rmSync(join(dir, ".finisher", "leases", "main.json"));
     const lost = await until(
-      () => events.find((e) => e.type === "status" && e.projectStatus!.lease.state !== "held"),
+      () => events.find((e) => e.type === "status" && e.projectStatus!.leases.main?.state !== "held"),
       15_000,
       "a status without the lease",
     );
     // Read-only now: this server knows it holds nothing (its own claim is all that is left;
     // other servers see that as held).
-    expect(lost.projectStatus!.lease.state).toBe("lost");
-    expect(lost.projectStatus!.readOnly?.reason).toBe("LEASE_LOST");
+    expect(lost.projectStatus!.leases.main!.state).toBe("lost");
+    // `main`'s reason (`branches[].readOnly`), not the project's.
+    expect(lost.projectStatus!.readOnly).toBeNull();
+    expect(lost.projectStatus!.branches.find((b) => b.branch === "main")!.readOnly?.reason).toBe("LEASE_LOST");
     c.interrupt(sub.id);
     await sub.done;
   }, 30_000);
@@ -157,7 +172,9 @@ describe("storage RPCs", () => {
     const { projectId } = ok<{ projectId: string }>(await writer.call("project.create", { dir, name: "Demo", rate: "30" }));
     expect(ok<{ projectId: string }>(await follower.call("project.open", { dir })).projectId).toBe(projectId);
     const status = ok<Status>(await follower.call("project.status", { projectId }));
-    expect(status.readOnly?.reason).toBe("LEASE_HELD");
+    expect(status.leases.main!.state).toBe("heldElsewhere");
+    expect(status.readOnly).toBeNull();
+    expect(status.branches.find((b) => b.branch === "main")!.readOnly?.reason).toBe("LEASE_HELD");
 
     const revs: number[] = [];
     const generation = await generationOf(follower, projectId);
@@ -442,7 +459,7 @@ describe("engine events in the registry", () => {
     expect(((await run(r.snapshot(projectId, "main"))) as { rev: number }).rev).toBe(1);
     expect(r.engineOf(projectId)).not.toBe(first);
     await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
-    expect(((await run(r.status(projectId))) as Status).lease.state).toBe("held");
+    expect(((await run(r.status(projectId))) as Status).leases.main!.state).toBe("held");
   });
 
   test("a subscriber, or a long call, keeps an engine from closing idle", async () => {

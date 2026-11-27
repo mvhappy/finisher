@@ -1,0 +1,162 @@
+// The automatic refresh's test harness (6E Tasks 27 and 28): a real project engine, the real probe
+// and the real vetted-originals record, with real files in a temp folder.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
+import { Engine, probe, testHooks } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { afterAll, afterEach, beforeAll } from "vitest";
+import type { ChainProjects } from "../../src/chain/resolve.ts";
+import { type ControlStore, openControlStore } from "../../src/control/db.ts";
+import { toFinError } from "../../src/errors.ts";
+import { AutoRefresh, type AutoRefreshDeps } from "../../src/media/refresh.ts";
+import { fileIdOf, UnconfinedSessions, VettedOriginals } from "../../src/media/vetted.ts";
+import { DeclinedFiles } from "../../src/media/declined.ts";
+
+export let work: string;
+const engines: Engine[] = [];
+const stores: ControlStore[] = [];
+
+/** Registers the harness's folder and its clean-up on the calling test file. */
+export function useRefreshHarness(): void {
+beforeAll(() => {
+  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-autorefresh-")));
+});
+afterEach(async () => {
+  for (const e of engines.splice(0)) await e.close();
+  for (const c of stores.splice(0)) c.close();
+});
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+}
+
+export const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
+/** The linked folder the fixtures' files are named below (arch D40). */
+export const FOLDER = "01jf0000000000000000000wk3";
+
+interface AssetJson {
+  readonly kind: string;
+  readonly location: unknown;
+  readonly fingerprint: string;
+  readonly duration?: string;
+}
+
+export type Fixture = { readonly seconds?: number; readonly fps?: number; readonly audio?: boolean; readonly sampleRate?: number };
+
+export interface Setup {
+  /** Overrides the probe fields the record holds. */
+  readonly recorded?: (p: Record<string, unknown>) => Record<string, unknown>;
+  /** How long the one clip reads (s). */
+  readonly uses?: string;
+  /** Where the file is: a linked folder (default), one reached through a link, or `workspace/shared/`. */
+  readonly place?: "folder" | "linked" | "shared";
+  /** Whether the server vetted it (a row; default yes). */
+  readonly vet?: boolean;
+  /** The fingerprint the record names (a crafted project's). */
+  readonly fingerprint?: string;
+}
+
+/** A project whose asset is a 4 s, 25 fps clip with 48 kHz stereo audio, shown by one clip on a video track. */
+export async function setup(opts: Setup = {}) {
+  const base = realpathSync(mkdtempSync(join(work, "case-")));
+  const serverData = join(base, "sd");
+  mkdirSync(serverData);
+  const dir = join(base, "proj");
+  let now = 1_000;
+  const clock = () => now;
+  const engine = await Engine.create(serverData, dir, "P", "25");
+  engines.push(engine);
+  const place = opts.place ?? "folder";
+  // The folder the root names, the real folder the file is in, and the location.
+  const real = join(base, "real1");
+  mkdirSync(real);
+  const folder = place === "linked" ? join(base, "lnk") : real;
+  if (place === "linked") symlinkSync(real, folder);
+  const shared = join(dir, "workspace", "shared");
+  if (place === "shared") mkdirSync(shared, { recursive: true });
+  const clip = place === "shared" ? join(shared, "clip.mp4") : join(real, "clip.mp4");
+  const location = place === "shared" ? { root: { kind: "project" }, path: "workspace/shared/clip.mp4" } : { root: { kind: "folder", id: FOLDER }, path: basename(clip) };
+  testHooks!.writeFixtureMp4(clip, { seconds: 4, fps: 25, audio: true, sampleRate: 48_000 });
+  const p = JSON.parse(await probe(clip)) as Record<string, unknown>;
+  const fields = { duration: p.duration, video: p.video, audio: p.audio };
+  const add = { op: "asset.add", id: "$a", kind: "media", location, fingerprint: opts.fingerprint ?? p.fingerprint, ...(opts.recorded?.(fields) ?? fields) };
+  const { bindings } = JSON.parse(await engine.commit(tx("t-add", 0, [add]))) as { bindings: Record<string, string> };
+  const asset = bindings["$a"]!;
+  const snap0 = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { timelines: Array<{ id: string }> } };
+  await engine.commit(
+    tx("t-use", snap0.rev, [
+      { op: "track.add", id: "$tr", timeline: snap0.project.timelines[0]!.id, kind: "video" },
+      { op: "item.insert", id: "$i1", track: "$tr", at: "0", duration: opts.uses ?? "1", mode: "overwrite", kind: "clip", asset, sourceIn: "0" },
+    ]),
+  );
+  mkdirSync(join(base, "ctl"));
+  const control = openControlStore(join(base, "ctl"), { serverId: "sid", checkpoint: false });
+  stores.push(control);
+  const vetted = new VettedOriginals(control.db, { clock });
+  const unconfined = new UnconfinedSessions(control.db, clock);
+  const declined = new DeclinedFiles(control.db, clock);
+  if (opts.vet !== false) {
+    vetted.refreshed(engine.projectId, asset, { path: realpathSync(clip), fileId: (await fileIdOf(clip))!, fingerprint: p.fingerprint as string, by: "person" });
+  }
+  now += 1_000;
+  const roots = { project: dir, libraries: {}, folders: { [FOLDER]: folder } };
+  const commits: Array<{ author: string; ops: Array<Record<string, unknown>> }> = [];
+  const writeRoots: string[] = [];
+  const protectedIds: string[] = [];
+  const sessionBranches: string[] = [];
+  /** Runs before each head the refresh reads (the second is `refreshOp`'s, just before its probe). */
+  let snapshots = 0;
+  let onSnapshot: ((n: number) => Promise<void> | void) | undefined;
+  const setOnSnapshot = (f: typeof onSnapshot) => {
+    snapshots = 0;
+    onSnapshot = f;
+  };
+  const projects = { isOpen: () => true, dirOf: () => dir, resolveBranch: (_: string, b: string) => Effect.succeed(b), branches: () => Effect.succeed([]) } as unknown as ChainProjects;
+  const deps = {
+    registry: {
+      resolveBranch: (_: string, b: string) => Effect.succeed(b),
+      snapshot: (_: string, b: string) =>
+        Effect.tryPromise({
+          try: async () => {
+            snapshots += 1;
+            await onSnapshot?.(snapshots);
+            return JSON.parse(await engine.snapshot(b));
+          },
+          catch: toFinError,
+        }),
+      commit: (_: string, t: { author: string; ops: Array<Record<string, unknown>> }, _g: unknown, meta: unknown, _reach: unknown, dryRun = false) =>
+        Effect.tryPromise({
+          try: async () => {
+            const m = meta === undefined ? undefined : JSON.stringify(meta);
+            const done = JSON.parse(await (dryRun ? engine.planCommit(JSON.stringify(t), undefined, m) : engine.commit(JSON.stringify(t), undefined, m)));
+            // Only what committed: a refused or planned commit records nothing.
+            if (!dryRun) commits.push(t);
+            return done;
+          },
+          catch: toFinError,
+        }),
+      dirOf: () => dir,
+      rootsOf: () => roots,
+    },
+    projects,
+    vetted,
+    declined,
+    unconfined,
+    writeRoots: async () => writeRoots,
+    protectedBranches: () => protectedIds,
+    inSession: (_: string, b: string) => Effect.succeed(sessionBranches.includes(b)),
+    clock,
+  } as unknown as AutoRefreshDeps;
+  const auto = new AutoRefresh(deps);
+  const snapshot = async () => JSON.parse(await engine.snapshot("main")) as { rev: number; project: { assets: Record<string, AssetJson> } };
+  const read = async (): Promise<AssetJson> => (await snapshot()).project.assets[asset]!;
+  const rewrite = (f: Fixture) => testHooks!.writeFixtureMp4(clip, { seconds: 4, fps: 25, audio: true, sampleRate: 48_000, ...f });
+  const consider = () => auto.consider(engine.projectId, "main", [asset]);
+  const tick = (ms = 1_000) => {
+    now += ms;
+  };
+  return { deps, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick, setOnSnapshot };
+}
+
+
+export type S = Awaited<ReturnType<typeof setup>>;

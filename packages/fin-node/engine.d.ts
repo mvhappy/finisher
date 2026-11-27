@@ -177,8 +177,11 @@ export declare class Engine {
   dropMany(reqJson: string, metaJson?: string): Promise<string>;
   /** Long call: lists recoverable groups and, with `create`, makes their branches (`RecoverReq` JSON); resolves to the `RecoverReport` JSON. */
   recover(reqJson: string, metaJson?: string): Promise<string>;
-  /** Long call: takes the lease over; resolves to the `ProjectStatus` JSON. */
-  takeover(confirm: boolean): Promise<string>;
+  /**
+   * Long call: takes `branch`'s lease over (default `main`; an id, an active name or
+   * `<name>#<id>`, `BRANCH_NOT_FOUND` for none); resolves to the `ProjectStatus` JSON.
+   */
+  takeover(confirm: boolean, branch?: string): Promise<string>;
   /** Long call: resolves to the `VerifyReport` JSON (`{ ok, checks: [{ name, ok, details }] }`). */
   verify(): Promise<string>;
   /**

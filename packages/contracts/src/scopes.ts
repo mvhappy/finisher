@@ -29,6 +29,7 @@ export interface RpcRule {
   readonly escalate?: (payload: never, facts: RuleFacts) => ReadonlyArray<Scope>;
   readonly writes?: ReadonlyArray<string>;
   readonly targets?: ReadonlyArray<string>;
+  readonly limitsOnly?: true;
   readonly branchDefault?: "main";
   readonly branchFields?: ReadonlyArray<BranchField>;
   readonly protectedNeeds?: Scope;
