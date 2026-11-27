@@ -1,7 +1,7 @@
 // Routing one engine event (`Engine.onEvent`) to the registry's hubs (`projects.ts`).
 import type { EngineEvent, ProjectEvent } from "@finisher/contracts";
 import type { Hubs } from "./hubs.ts";
-import { historyRewound } from "./op-stream.ts";
+import { historyRewound, rewoundAt } from "./op-stream.ts";
 import type { OpenProject } from "./open-project.ts";
 
 /**
@@ -30,7 +30,7 @@ export function routeEngineEvent(hubs: Hubs, p: OpenProject, json: string, seq: 
       break;
     case "rewound": {
       const generation = { incarnation: e.incarnation, n: e.generation };
-      hubs.rewind(id, e.branch, e.fromRev, historyRewound({ branch: e.branch, rev: e.fromRev, generation }), generation);
+      hubs.rewind(id, e.branch, e.fromRev, historyRewound({ branch: e.branch, rev: e.fromRev, ...rewoundAt(generation) }), generation);
       publish(e);
       break;
     }

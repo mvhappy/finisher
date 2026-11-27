@@ -2,7 +2,8 @@
 //! broken one (`tests/fixtures/broken`: an undeclared permission, a slow command, a crash, a
 //! leaky log) fails with the expected findings. The `hook` profile runs each declared hook
 //! handler of `tests/fixtures/hooked`, which the `command` profile ignores. The `analyzer`
-//! profile passes the Rust example's `echo` analyzer and fails `tests/fixtures/unwritten`, whose
+//! profile passes the Rust example's `echo` analyzer and the TypeScript SDK's
+//! (`tests/fixtures/ts-echo`) and fails `tests/fixtures/unwritten`, whose
 //! result declares an output it never wrote.
 //!
 //! The Node plugins run on `node` from `PATH` (or `FIN_PLUGIN_TEST_NODE`); the Rust example's
@@ -37,6 +38,21 @@ fn ts_tools() -> PathBuf {
             .status()
             .unwrap();
         assert!(status.success(), "build the ts-tools bundle");
+    });
+    dir
+}
+
+/// The TypeScript SDK's echo analyzer (`tests/fixtures/ts-echo`) with its bundle built.
+fn ts_echo() -> PathBuf {
+    static BUILT: std::sync::Once = std::sync::Once::new();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ts-echo");
+    BUILT.call_once(|| {
+        let node = node().unwrap_or_else(|| PathBuf::from("node"));
+        let status = Command::new(node)
+            .arg(dir.join("build.mjs"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "build the ts-echo bundle");
     });
     dir
 }
@@ -558,6 +574,31 @@ fn analyzer_profile_passes_echo_analyzer() {
     assert_eq!(a.progress, 2);
     assert!(a.longest_gap_ms.unwrap() <= 10_000);
     // Cancelled at its `media.pcm` call, which is still answered: the job ends cancelled.
+    let cancel = a.cancel.as_ref().unwrap();
+    assert_eq!(cancel.code.as_deref(), Some("JOB_CANCELLED"), "{cancel:?}");
+    assert!(cancel.after_cancel_ms.unwrap() < 2_000);
+    let pcm: Vec<_> = r.calls.iter().filter(|c| c.method == "media.pcm").collect();
+    assert_eq!(pcm.len(), 2, "{:?}", r.calls);
+    assert!(pcm.iter().all(|c| c.code.is_none()), "{pcm:?}");
+}
+
+#[test]
+fn analyzer_profile_passes_ts_echo_analyzer() {
+    // The TypeScript SDK's `defineAnalyzer`, held to the same profile as the Rust example.
+    let r = analyzer_profile(ts_echo(), None);
+    assert!(
+        r.ok,
+        "{}",
+        serde_json::to_string_pretty(&r.findings).unwrap()
+    );
+    assert_eq!(r.runtime, "node");
+    let [a] = r.analyzers.as_slice() else {
+        panic!("one analyzer: {:?}", r.analyzers)
+    };
+    assert_eq!((a.id.as_str(), a.artifact.as_str()), ("echo", "transcript"));
+    assert_eq!(a.cold.as_ref().unwrap().outcome, "artifact");
+    assert_eq!(a.progress, 2);
+    assert!(a.longest_gap_ms.unwrap() <= 10_000);
     let cancel = a.cancel.as_ref().unwrap();
     assert_eq!(cancel.code.as_deref(), Some("JOB_CANCELLED"), "{cancel:?}");
     assert!(cancel.after_cancel_ms.unwrap() < 2_000);

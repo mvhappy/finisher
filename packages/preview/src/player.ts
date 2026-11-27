@@ -169,6 +169,8 @@ class Core implements Player {
   #run = 0;
   #seq = 0;
   #tick = 0;
+  /** Bumped on every new session state (`DrawRequest.state`). */
+  #stateN = 0;
   #inFlight = false;
   #shown: number | null = null;
   #frames = { drawn: 0, stale: 0, late: 0 };
@@ -344,7 +346,7 @@ class Core implements Player {
       if (p === undefined || this.#closed) return;
       let d: Drawn;
       try {
-        d = await p.draw({ seq: ++this.#seq, tick: this.#tick, time, frame, planJson, dragging, playing });
+        d = await p.draw({ seq: ++this.#seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN });
       } catch (e) {
         if (isFinError(e) && e.code === "GPU_DEVICE_LOST") {
           await this.#lost(p, e);
@@ -423,6 +425,7 @@ class Core implements Player {
 
   #session(e: SessionEvent): void {
     if (e.type === "error") return void this.#log.add(e.error);
+    this.#stateN++;
     // A new state: a paused picture is drawn again from it.
     if (this.#state === "paused") {
       const at = this.#scheduler.position();
