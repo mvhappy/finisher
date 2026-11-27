@@ -999,6 +999,113 @@
       ],
       "description": "`analysis.get`'s reply: a file in `in/`, or one page."
     },
+    "AnalysisModelRef": {
+      "description": "A model as the journal names it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "hashed": {
+              "$ref": "#/$defs/Hashed"
+            }
+          },
+          "required": [
+            "hashed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AnalysisProvider": {
+      "description": "The execution provider of an analysis run.",
+      "enum": [
+        "cpu",
+        "gpu"
+      ],
+      "type": "string"
+    },
+    "AnalysisRun": {
+      "description": "`analysis.run`: one analysis answered, from a job or from the cache.",
+      "properties": {
+        "analyzer": {
+          "$ref": "#/$defs/AnalyzerRef"
+        },
+        "artifact": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/IdRef"
+            }
+          ],
+          "description": "The committed artifact; only a succeeded run has it."
+        },
+        "attempts": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cacheHit": {
+          "type": "boolean"
+        },
+        "code": {
+          "$ref": "#/$defs/Code"
+        },
+        "inputSecondsLog2": {
+          "description": "The input's seconds as a log₂ bucket; only a succeeded run has it.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "language": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Name"
+            }
+          ],
+          "description": "`LANGUAGES`."
+        },
+        "models": {
+          "description": "The models the run used, in the order given (none for a cache hit).",
+          "items": {
+            "$ref": "#/$defs/AnalysisModelRef"
+          },
+          "type": "array"
+        },
+        "outcome": {
+          "$ref": "#/$defs/JobOutcome"
+        },
+        "provider": {
+          "$ref": "#/$defs/AnalysisProvider"
+        },
+        "rtfMilli": {
+          "description": "Run seconds per input second, times 1000; only a succeeded run has it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "analyzer",
+        "language",
+        "outcome",
+        "provider",
+        "cacheHit",
+        "attempts"
+      ],
+      "type": "object"
+    },
     "AnalyzeInput": {
       "additionalProperties": false,
       "description": "What the analyzer reads: the input and what the host knows of it.",
@@ -1207,6 +1314,35 @@
         }
       ]
     },
+    "AnalyzerRef": {
+      "description": "An analyzer as the journal names it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "hashed": {
+              "$ref": "#/$defs/Hashed"
+            }
+          },
+          "required": [
+            "hashed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AnalyzerResources": {
       "additionalProperties": false,
       "description": "What one job of the analyzer needs.",
@@ -1288,6 +1424,12 @@
         },
         {
           "$ref": "#/$defs/PluginCommand"
+        },
+        {
+          "$ref": "#/$defs/AnalysisRun"
+        },
+        {
+          "$ref": "#/$defs/ModelFetch"
         },
         {
           "$ref": "#/$defs/ErrorInternal"
@@ -6526,6 +6668,50 @@
             },
             "payload": {
               "$ref": "#/$defs/PluginCommand"
+            }
+          },
+          "required": [
+            "kind",
+            "kv",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "analysis.run",
+              "type": "string"
+            },
+            "kv": {
+              "const": 1,
+              "type": "integer"
+            },
+            "payload": {
+              "$ref": "#/$defs/AnalysisRun"
+            }
+          },
+          "required": [
+            "kind",
+            "kv",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "model.fetch",
+              "type": "string"
+            },
+            "kv": {
+              "const": 1,
+              "type": "integer"
+            },
+            "payload": {
+              "$ref": "#/$defs/ModelFetch"
             }
           },
           "required": [
@@ -16329,6 +16515,44 @@
       ],
       "type": "object"
     },
+    "ModelFetch": {
+      "description": "`model.fetch`: one model fetch (a download, or a request for a placed model).",
+      "properties": {
+        "bytesLog2": {
+          "description": "The model's bytes as a log₂ bucket.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "code": {
+          "$ref": "#/$defs/Code"
+        },
+        "micros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "$ref": "#/$defs/AnalysisModelRef"
+        },
+        "outcome": {
+          "$ref": "#/$defs/FetchOutcome"
+        },
+        "resumed": {
+          "description": "A file continued from an earlier attempt's `part.json`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "model",
+        "bytesLog2",
+        "outcome",
+        "resumed",
+        "micros"
+      ],
+      "type": "object"
+    },
     "ModelFile": {
       "additionalProperties": false,
       "description": "One file of a model's file set, stored at `name` in the model's directory.",
@@ -23114,6 +23338,10 @@
         },
         "fingerprint": {
           "description": "The source's content fingerprint.",
+          "type": "string"
+        },
+        "language": {
+          "description": "The content language the analysis is forced to, in its canonical BCP 47 spelling\n([`canonical_language`]); absent: the analyzer detects it. Left out of the canonical\nJSON when absent, so an id made without one is the id made before this field existed\n(8C Task 17-run, owner decision 2026-11-27).",
           "type": "string"
         },
         "stream": {

@@ -21,6 +21,8 @@ export interface ModelSpec {
 export interface ModelStoreOptions {
   /** The models still being fetched: their temp directories survive the start sweep. */
   keep?: string[];
+  /** The server data folder: its journal gets a `model.fetch` entry per fetch (none when absent). */
+  serverData?: string;
   /** `test-hooks` builds only (refused otherwise): `[host, address]` pairs, the test CA, the backoff. */
   testHooks?: { resolve?: Array<[string, string]>; caPem?: string; backoffMs?: number[] };
 }

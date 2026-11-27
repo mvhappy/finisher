@@ -65,6 +65,36 @@ describe("plugin.analyze v1", () => {
     }
   });
 
+  test("a recipe names its analyzer qualified by the job's plugin (17-run, owner decision 2026-11-27)", async () => {
+    const rig = await coldRig();
+    const run = rig.run(writes());
+    // Another plugin's analyzer of the same local id, or the bare local id: never this job's recipe,
+    // so no plugin's run or submit can make another plugin's artifact id.
+    for (const analyzer of ["transcribe", "@other/plugin:transcribe", `${ID}@${VERSION}:transcribe`, `${ID}:other`]) {
+      const recipe = { ...run.recipe, spec: { ...run.recipe.spec, analyzer } };
+      const j = await rig.wait((await rig.submit(ANALYZE_KIND, { ...run, recipe, artifact: analysisArtifactRef(recipe, "transcript") })).id);
+      expect(errorOf(j), analyzer).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
+    }
+    expect(run.recipe.spec.analyzer).toBe(`${ID}:transcribe`);
+    const ok = await rig.wait((await rig.submit(ANALYZE_KIND, run)).id);
+    expect(ok.state, JSON.stringify(ok.error)).toBe("succeeded");
+  });
+
+  test("a recipe whose language is not the run's input is refused (17-run, owner decision 2026-11-27)", async () => {
+    const rig = await coldRig();
+    const run = rig.run(writes());
+    const withLanguage = (recipeLanguage: string | undefined, inputLanguage: string | undefined) => {
+      const recipe = { ...run.recipe, input: { ...run.recipe.input, ...(recipeLanguage === undefined ? {} : { language: recipeLanguage }) } };
+      return { ...run, recipe, artifact: analysisArtifactRef(recipe, "transcript"), input: { ...run.input, ...(inputLanguage === undefined ? {} : { language: inputLanguage }) } };
+    };
+    for (const [r, i] of [["de", undefined], [undefined, "de"], ["de", "uk"]] as const) {
+      const j = await rig.wait((await rig.submit(ANALYZE_KIND, withLanguage(r, i))).id);
+      expect(errorOf(j), `${r} ${i}`).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
+    }
+    const ok = await rig.wait((await rig.submit(ANALYZE_KIND, withLanguage("de", "de"))).id);
+    expect(ok.state, JSON.stringify(ok.error)).toBe("succeeded");
+  });
+
   test("a well-formed answer is committed to the cache, serving the job's project", async () => {
     const rig = await coldRig();
     const run = rig.run(writes());

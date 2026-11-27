@@ -78,7 +78,7 @@ Each task is its own branch from `sp4c-edit-breadth`, landed before the next of 
 
 ---
 
-## Task 1 (#317, arch D49): the browser's RPC client
+### Task 1: the browser's RPC client (#317, arch D49)
 
 **Problem.** D49's run must drive "the real client path", and there is no client: `PreviewRpc`
 is an interface (`packages/preview/src/session/rpc.ts:40-49`) with a fake behind it. The build
@@ -156,7 +156,7 @@ wider interface `ClientRpc extends PreviewRpc`, so `PreviewSession`'s `Pick` is 
 - [ ] **1.4 Verify.** `rtk pnpm --filter @finisher/preview test`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit** `feat(preview): the browser's RPC client over the wire fin speaks (#317)`.
 
-## Task 2 (#317, arch D49): the headless client-path run, stage 1
+### Task 2: the headless client-path run, stage 1 (#317, arch D49)
 
 **Problem.** Nothing connects a browser to a server and edits: the harness's only spec is
 `specs/smoke.spec.ts`; `fixtures.ts:5-6` says the fixture project "is added by the first spec
@@ -251,7 +251,7 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
   in a row and once under load (`stress`, test-infra plan's rule); `rtk pnpm test`;
   `rtk pnpm gates`. **Commit** `test(preview): the headless client-path run (#317, arch D49)`.
 
-## Task 3 (#317, arch D49): stage 2, a composited preview frame
+### Task 3: stage 2, a composited preview frame (#317, arch D49)
 
 **Problem.** A plan hash proves evaluation, not a picture. The player (`packages/preview/src/player.ts`)
 does not exist yet: 6F Task 16, on 6F Tasks 8–9 and 13.
@@ -299,7 +299,7 @@ does not exist yet: 6F Task 16, on 6F Tasks 8–9 and 13.
 - *Readback wait:* the page polls the readback each rAF (at most 2 s) until it differs from the
   previous one, instead of a fixed two rAFs.
 
-## Task 4 (#317, arch D49, D39): a server one synthetic step ahead
+### Task 4: a server one synthetic step ahead (#317, arch D49, D39)
 
 **Problem.** D39 has two classes of step, and D49's skew test must cover both. The one real step
 in sight (8 → 9) is breaking, and no additive step exists (schema-9 plan Task 1 point 3). The
@@ -376,7 +376,7 @@ new `scripts/check-skew-features.mjs` (a gate).
 - [ ] **4.4 Verify.** `rtk cargo test -p fin-core`, the two feature runs, `rtk pnpm test:gates`,
   `rtk pnpm gates`. **Commit** `test(fin-core): a synthetic next model step, additive or breaking, for skew runs (#317)`.
 
-## Task 5 (#317, arch D49): the pinned N−1 client build
+### Task 5: the pinned N−1 client build (#317, arch D49)
 
 **Problem.** "A client one schema version behind" has no artefact. Nothing is published (every
 package is `private`, `0.0.0`: `packages/preview/package.json`), so there is no older package
@@ -444,7 +444,7 @@ and is not an older client.
 - [ ] **5.4 Verify.** `rtk pnpm test:gates`, `rtk pnpm gates`. **Commit**
   `test(skew): the pinned N-1 client build and its pin gate (#317)`.
 
-## Task 6 (#317, arch D49, D39): the skew rows
+### Task 6: the skew rows (#317, arch D49, D39)
 
 **Problem.** No test runs two builds against each other. What an older client shows is whatever
 falls out: a retry loop, "damaged history", or the right "update needed".
@@ -612,7 +612,7 @@ other is final, and a code the client knows keeps its own rules whatever the wir
 - [ ] **6.4 Verify.** The command of 6.1 twice; `rtk pnpm test`; `rtk pnpm gates`. **Commit**
   `test(preview): the skew rows, additive and breaking (#317, arch D49)`.
 
-## Task 7 (#317, arch D49): both runs are gates
+### Task 7: both runs are gates (#317, arch D49)
 
 **Problem.** A harness spec that nothing requires is not a gate: browser rows skip without
 Chromium unless `FIN_REQUIRE_BROWSER=1` (6F Task 23), and `scripts/gates.mjs` cannot start one.

@@ -408,6 +408,49 @@ describe("engine playback", () => {
   });
 });
 
+describe("late frames", () => {
+  it("late_frame_flagged_and_due_time_in_its_event", async () => {
+    // The first playing draw waits (a provider fetching); the clock moves past its due time.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    class Slow extends FakeProvider {
+      override async draw(r: DrawRequest): Promise<Drawn> {
+        if (r.playing && this.draws.filter((d) => d.playing).length === 0) await gate;
+        return super.draw(r);
+      }
+    }
+    const audio = fakeAudio();
+    const { p, f } = await core({ engine: [async () => new Slow("compositor")], serverFrames: factory("serverFrames").make, audio });
+    const events: Array<{ frame: number; late: boolean; due?: number; at: number }> = [];
+    p.on("frame", (e) => events.push({ ...(e as { frame: number; late: boolean; due?: number }), at: f.now() }));
+    p.play();
+    await new Promise((r) => setTimeout(r, 0));
+    const tick = async (ms?: number) => {
+      audio.ts.contextTime = 1 + f.now() / 1000;
+      audio.ts.performanceTime = f.now();
+      f.step(ms);
+      // Every draw a tick asks lands before the next tick (no fake time passes meanwhile).
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    for (let i = 0; i < 3; i++) await tick();
+    await tick(200);
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 5; i++) await tick();
+    await new Promise((r) => setTimeout(r, 0));
+    // Every playing draw names its due time (when the scheduler put it on the glass).
+    expect(events.length).toBeGreaterThan(1);
+    expect(events.every((e) => typeof e.due === "number")).toBe(true);
+    const [first, ...rest] = events;
+    // The waited draw landed after its due time; the others by it.
+    expect(first).toMatchObject({ late: true });
+    expect(first!.at).toBeGreaterThan(first!.due!);
+    expect(rest.every((e) => e.late === false && e.at <= e.due!)).toBe(true);
+    expect(p.report().frames.late).toBe(1);
+    await p.close();
+  });
+});
+
 describe("presentation probe", () => {
   it("probe_reaches_the_scheduler_and_closes_with_the_player", async () => {
     const inserted: number[] = [];

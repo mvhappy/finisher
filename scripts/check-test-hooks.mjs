@@ -68,6 +68,7 @@ for (const [file, text] of texts) {
     }
   });
 }
+// (The analysis hooks' rule is at the end.)
 // finisherd's test hooks: the egress broker's resolver and address exception
 // (`egress-test-hooks.ts`, sp8b Task 8) are made only by tests; an import of that file from
 // any other source of an app is TEST_HOOK_UNGUARDED (the broker also refuses hooks unless
@@ -78,6 +79,31 @@ for (const file of walk(root)) {
   readFileSync(join(root, file), "utf8").split("\n").forEach((line, i) => {
     if (TS_HOOK_IMPORT.test(line)) {
       console.log(`TEST_HOOK_UNGUARDED: ${file}:${i + 1} imports the egress test hooks; only tests may`);
+      failed = true;
+    }
+  });
+}
+// The speech languages hook (8C Task 21, Decision 24): `FIN_TEST_SPEECH_LANGUAGES` is named only
+// by `apps/finisherd/src/analysis/test-hooks.ts`, which must gate on fin-node's `testHooks`; no
+// other source under `apps/*/src` names it, and no other file under `apps/finisherd/src/analysis/`
+// reads any `FIN_TEST_*` (tests set it freely).
+const ANALYSIS_HOOKS = "apps/finisherd/src/analysis/test-hooks.ts";
+const SPEECH_HOOK = /FIN_TEST_SPEECH_LANGUAGES/;
+const ANY_HOOK = /\bFIN_TEST_[A-Z0-9_]+/;
+for (const file of walk(root)) {
+  if (!/^apps\/[^/]+\/src\/.*\.(?:ts|mts|js|mjs)$/.test(file)) continue;
+  const text = readFileSync(join(root, file), "utf8");
+  if (file === ANALYSIS_HOOKS) {
+    if (!/\btestHooks\b/.test(text)) {
+      console.log(`TEST_HOOK_UNGUARDED: ${file} does not check testHooks (fin-node's test-hooks build)`);
+      failed = true;
+    }
+    continue;
+  }
+  const analysis = file.startsWith("apps/finisherd/src/analysis/");
+  text.split("\n").forEach((line, i) => {
+    if (SPEECH_HOOK.test(line) || (analysis && ANY_HOOK.test(line))) {
+      console.log(`TEST_HOOK_UNGUARDED: ${file}:${i + 1} reads a test hook; analysis hooks are read only in ${ANALYSIS_HOOKS}`);
       failed = true;
     }
   });

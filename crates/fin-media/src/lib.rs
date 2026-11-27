@@ -14,6 +14,7 @@ pub mod export;
 pub mod format;
 pub mod frame_id;
 pub mod frames;
+pub mod graphic_time;
 pub mod info;
 pub mod jobs;
 pub mod quality;

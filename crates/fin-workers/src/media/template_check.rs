@@ -87,11 +87,10 @@ fn check_size(prepared: &lottie::Prepared) -> Result<Size, CoreError> {
 /// The raster a sized check at `class` draws (#238): the composition's size as a look takes it
 /// (`lotties::picture`), at [`template_class_raster`].
 fn class_size(prepared: &lottie::Prepared, class: u32) -> Result<Size, CoreError> {
-    let [w, h] = prepared
-        .size
-        .ok_or_else(|| lottie::invalid_template("it has no size"))?;
-    let side = |v: f64| (v.round().clamp(1.0, f64::from(u32::MAX)) as u32).max(1);
-    Ok(template_class_raster(Size::new(side(w), side(h)), class))
+    Ok(template_class_raster(
+        lottie::plan::intrinsic(prepared)?,
+        class,
+    ))
 }
 
 /// What a check draws: the base check's raster and its first, middle and last frames, or a
