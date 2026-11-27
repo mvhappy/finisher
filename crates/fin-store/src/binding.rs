@@ -26,3 +26,13 @@ impl Store {
         Ok(self.ctl.activity(&id).bind())
     }
 }
+
+impl Store {
+    /// Test hook: the bindings alive on branch `r` now (0 for a branch that names none).
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn bindings_for_test(&mut self, r: &str) -> u64 {
+        let id = self.branch_or_raw(r);
+        self.ctl.activity(&id).bindings()
+    }
+}

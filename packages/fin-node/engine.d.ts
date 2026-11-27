@@ -40,6 +40,12 @@ export interface Engine extends EngineMediaJobs {}
  * the lease; scheduling backups and compaction) until `close`. An engine garbage-collected
  * without `close` is closed (and flushed) on its worker thread.
  */
+/** A session's binding of a branch (`Engine.bind`). */
+export interface Binding {
+  /** Ends the binding; a second call does nothing. Harmless after the engine closed. */
+  release(): void;
+}
+
 export declare class Engine {
   private constructor();
   /**
@@ -254,6 +260,14 @@ export declare class Engine {
    */
   setCollect(collect: "default" | "never", metaJson?: string): Promise<string>;
   /**
+   * Binds a session to `branch` (an id, a name or `<name>#<id>`; U2 stage 3 Task 11): while the
+   * `Binding` lives, the branch's lease, when this server holds it, is kept from its idle
+   * release (spec 4 §4.9.3 "Bound sessions"). It acquires nothing: the branch's next write
+   * does. Ended by `release()` or garbage collection. `BRANCH_NOT_FOUND`; `ENGINE_BUSY` during
+   * a long call.
+   */
+  bind(branch: string): Promise<Binding>;
+  /**
    * Stops maintenance, flushes the export and closes the database (after long calls queued
    * before it); later calls reject with `ENGINE_CLOSED`. Idempotent.
    */
@@ -315,6 +329,8 @@ export declare class Engine {
   ticksForTest(): number;
   /** @internal Test builds only: lets go of branch `branch`'s lease now. */
   releaseLeaseForTest(branch: string): void;
+  /** @internal Test builds only: the bindings alive on `branch` now. */
+  bindingsForTest(branch: string): number;
   /**
    * @internal Test builds only: a status refresh computes the summary of the pins now and
    * pauses before publishing it while `txJson` is committed (rescanning the pins); the newer
