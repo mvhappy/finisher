@@ -662,7 +662,7 @@ for the refused call is given back (`chain/chain.ts:334-335`, `restoreGrant`).
 
 ## Task 7: every read returns its rev and moves the cursor (#303, arch D41)
 
-*Status: 7a done (`2a699126f`); 7b (`look`, `listen`, `log`, `fonts ls`, #688) built on `fu-688-seen-reads-7b`, not merged yet.*
+*Status: 7a done (`2a699126f`); 7b (`look`, `listen`, `log`, `fonts ls`, #688) done (`f88d83316`).*
 
 **Problem.** Most reads print `rev` already (`crates/fin/src/commands/view.rs:117`, `:148`,
 `:287`; `inspect.rs:139-142`), some do not: `look` and `listen` read a snapshot and drop its rev
