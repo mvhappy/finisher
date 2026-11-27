@@ -5,6 +5,8 @@
 // a step that cannot run where the spec runs fails. The frame step's second half (stage 2, Task 3)
 // mounts the shipped player on the run's session and reads its canvas back: the frame drawn at
 // each time is `fin look`'s, by the frame id the clip carries, and the edit step's trim reached it.
+// The `pending` step (#321, arch D50) edits through the page's `PendingQueue` while the page holds
+// the commit's reply and its record: the edit shows in the plan hash and on the canvas first.
 import { readFileSync } from "node:fs";
 import { relative, isAbsolute } from "node:path";
 import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
@@ -69,6 +71,8 @@ interface Ctx {
   /** The canvas before the player drew anything, and the picture at `TRIMMED` before the trim. */
   clear?: Readback;
   before?: DrawnReport;
+  /** The frame step's picture at `TRIMMED` (the pending step's edit changes it). */
+  drawnTrimmed?: Picture;
 }
 
 const cp = (ctx: Ctx) => ctx.opened.page;
@@ -178,6 +182,76 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     await drawnHalf(ctx);
   },
 
+  async pending(ctx) {
+    const page = cp(ctx);
+    const lib = await lookLib();
+    const start = await page.evaluate((t) => window.__harness.clientPath.pendingState(t), TRIMMED);
+    expect(start.rev).toBe((await headOf(ctx.harness, ctx.projectId!)).rev);
+    await page.evaluate(() => window.__harness.clientPath.pendingHold());
+    // The player away from the time the edit changes, so drawing that time after it is a new picture.
+    await page.evaluate(() => window.__harness.clientPath.drawAt("0"));
+    // Two more frames off the clip's start: the picture at `TRIMMED` moves on by as many.
+    const edit = await page.evaluate(
+      ({ item, delta, t }) => window.__harness.clientPath.pendingEdit([{ op: "item.trim", item, edge: "start", delta, mode: "ripple" }], t),
+      { item: ctx.item!, delta: TRIM.delta, t: TRIMMED },
+    );
+    // The hash half: the plan changed while no record was applied; the committed state did not.
+    expect(edit.rev).toBe(start.rev);
+    expect(edit.stateHash).toBe(start.stateHash);
+    expect(edit.speculativeHash).not.toBe(edit.stateHash);
+    expect(edit.frameHash).not.toBe(start.frameHash);
+    // The server committed it and answered, and its record reached the page, which holds both.
+    await expect.poll(async () => (await headOf(ctx.harness, ctx.projectId!)).rev).toBe(start.rev + 1);
+    await expect.poll(() => page.evaluate((t) => window.__harness.clientPath.pendingState(t), TRIMMED)).toMatchObject({ replies: 1, heldRecords: 1 });
+    // The drawn half: the canvas shows the edit before its record is let through.
+    const d = await page.evaluate((t) => window.__harness.clientPath.drawAt(t), TRIMMED);
+    expect(d.drawnAfter).toBeGreaterThan(d.drawnBefore);
+    const p = pictureOf(d.picture);
+    expect(Buffer.from(p.rgba).equals(Buffer.from(ctx.drawnTrimmed!.rgba)), `the picture at ${TRIMMED} changed with the pending edit`).toBe(false);
+    expect(frameIdOf(lib, p), `the frame id drawn at ${TRIMMED} with the pending edit`).toBe(frameIdOf(lib, ctx.drawnTrimmed!)! + TRIM.frames);
+    // A second edit queues behind the one out: it is drawn too, and not sent.
+    const queued = await page.evaluate(
+      ({ timeline, t }) => window.__harness.clientPath.pendingEdit([{ op: "marker.add", id: "$q", timeline, at: "1/30", label: "queued" }], t),
+      { timeline: ctx.seeded!.timeline, t: TRIMMED },
+    );
+    expect(queued.speculativeHash).not.toBe(edit.speculativeHash);
+    const held = await page.evaluate((t) => window.__harness.clientPath.pendingState(t), TRIMMED);
+    expect(held.rev).toBe(start.rev);
+    expect(held.rows).toEqual([
+      { txId: edit.txId, state: "sent" },
+      { txId: queued.txId, state: "queued" },
+    ]);
+    // Another writer's edit lands in between: the queued edit is rebased over it in the core.
+    ctx.harness.fin(["marker", "add", "--at", "0", "--label", "pending"], { cwd: ctx.dir! });
+    expect((await headOf(ctx.harness, ctx.projectId!)).rev).toBe(start.rev + 2);
+    const done = await page.evaluate((t) => window.__harness.clientPath.pendingRelease(t), TRIMMED);
+    expect(done.settled.rev).toBe(start.rev + 1);
+    expect(done.all).toEqual([
+      { txId: edit.txId, rev: start.rev + 1 },
+      { txId: queued.txId, rev: start.rev + 3 },
+    ]);
+    const own = done.notices.findIndex((n) => n.type === "resolved" && n.txId === edit.txId);
+    expect(done.notices[own]).toMatchObject({ rev: start.rev + 1 });
+    // After the own record, the only other record before its own is the foreign one.
+    expect(done.notices.slice(own + 1)).toContainEqual({ type: "rebased", txId: queued.txId });
+    expect(done.notices).toContainEqual(expect.objectContaining({ type: "resolved", txId: queued.txId, rev: start.rev + 3 }));
+    expect(done.notices.filter((n) => n.type === "dropped")).toEqual([]);
+    expect(done.rows).toEqual([]);
+    // The prediction was what the server committed: the plan at `TRIMMED` is the one drawn.
+    expect(done.frameHash).toBe(edit.frameHash);
+    const head = await headOf(ctx.harness, ctx.projectId!);
+    expect(head.rev).toBe(start.rev + 3);
+    const followed = await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), head.rev);
+    expect(followed.applied.rev).toBe(head.rev);
+    // After both, the state equals a fresh snapshot's.
+    const r = await page.evaluate(() => window.__harness.clientPath.state());
+    expect(r.rev).toBe(head.rev);
+    expect(r.hash).toBe(r.freshHash);
+    const after = await page.evaluate((t) => window.__harness.clientPath.pendingState(t), TRIMMED);
+    expect(after.speculativeHash).toBe(after.stateHash);
+    await page.evaluate(() => window.__harness.clientPath.unmountPlayer());
+  },
+
   async resync(ctx) {
     const page = cp(ctx);
     const before = await page.evaluate(() => window.__harness.clientPath.epoch());
@@ -255,7 +329,8 @@ async function drawnHalf(ctx: Ctx): Promise<void> {
   expect(frameIdOf(lib, before), `the frame id drawn at ${TRIMMED} before the trim`).toBe(lookIds[FRAME_TIMES.indexOf(TRIMMED)]! - TRIM.frames);
   expect(Buffer.from(before.rgba).equals(Buffer.from(drawn[TRIMMED]!.rgba)), `the picture at ${TRIMMED} changed with the trim`).toBe(false);
   test.info().annotations.push({ type: "drawn frame", description: JSON.stringify({ provider: ctx.before!.provider, canvas: [width, height], ids: lookIds }) });
-  await page.evaluate(() => window.__harness.clientPath.unmountPlayer());
+  // The player stays mounted for the pending step, which unmounts it.
+  ctx.drawnTrimmed = drawn[TRIMMED]!;
 }
 
 test.describe("client path", () => {

@@ -6,7 +6,7 @@
 //! fonts, those fonts (base64) and the measured plan hashes: checked here against `fin_core` with
 //! `fin-text` over a `fin-fonts` cache natively, and by `tests/node/t0.mjs` against the wasm build
 //! in Node. `FIN_WASM_FONTS_BLESS=1` rewrites it after review (refused under `CI`).
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(all(feature = "main", not(target_arch = "wasm32")))]
 
 use std::path::Path;
 use std::sync::Arc;

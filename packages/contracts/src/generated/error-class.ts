@@ -270,6 +270,7 @@ export const ERROR_CLASS = {
   PARAM_UNKNOWN: "validation",
   PATH_AMBIGUOUS: "validation",
   PATH_NOT_ALLOWED: "denied",
+  PENDING_DROPPED: "conflict",
   PENDING_FULL: "unavailable",
   PIPE_BUSY: "internal",
   PIPE_NOT_FOUND: "internal",
