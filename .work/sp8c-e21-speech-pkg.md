@@ -8,14 +8,11 @@ hashes (Decision 18), the test-language hook and its gate, `analysis.run`/`model
 - Done, reviewed (one Opus reviewer; findings fixed or rejected, see below), Task 21 ticked.
 - #814 (17-run) is on integration (76f169e41); integration merged into this branch.
 - Owner, 2026-11-27: speech stays off by default until Task 25's gate (in the As-built note).
-- In progress: `run.ts` cache-hit branches call `recordCacheHit` (test row committed and
-  failing by design; the change: `journal?` in RunDeps/RunSources, `journal:
-  diagnostics.journal` in handler-ctx.ts, `hit()` before both `cached: true` returns).
+- `run.ts` cache hits record `analysis.run` (`recordCacheHit`), test-first.
 - Judge rulings and deviations: the plan's Task 21 As-built note.
 
 ## Next step
-- Apply the run.ts change; rerun analysis/plugins vitest, tsc, fin-node bundled*, regen,
-  gates, e2e plugin-code; then land on a fresh integration copy.
+- Land on a fresh integration copy.
 - Merge commit body ends `Task: #799` then `Co-Authored-By`; after push: comment SHA on #684,
   `tasks done 799 --commit <sha> --branch sp4c-edit-breadth`; `wt-done` + target dir + ORT.
 
