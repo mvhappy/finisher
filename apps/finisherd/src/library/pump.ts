@@ -30,12 +30,15 @@ import type { Catalogs } from "./catalog/client.ts";
 import type { StagePendingFile } from "./catalog/core/stage-rows.ts";
 import type { FileEvents } from "./events.ts";
 import { type JobClaim, InFlight } from "./inflight.ts";
-import { PROBE_BATCH, hashParams, probeExtensions, probeParams } from "./kind-params.ts";
+import { PROBE_BATCH, probeExtensions } from "./kind-params.ts";
 import type { LibraryPoolBook } from "./pools.ts";
+import { submitProbe } from "./pump-submit.ts";
 import type { LibraryRow, Registry } from "./registry.ts";
 import { itemFates, rescanItems, rowOf } from "./stage-outcome.ts";
 import { DEFAULT_MAX_IN_FLIGHT, MAX_ATTEMPTS, PROBE_STAGE, RETRY_AFTER_MS, type StageRegistry, stageFile } from "./stages.ts";
 import { SYSTEM_OWNER, type ServiceTimers, exec, toFin } from "./states.ts";
+
+export { submitHash, submitProbe } from "./pump-submit.ts";
 
 /** Every library is pumped again this often (failed rows' retry hour, missed kicks). */
 export const SWEEP_MS = 5 * 60_000;
@@ -63,49 +66,6 @@ export interface PumpDeps {
 const wantKey = (fp: string, stage: string): string => `${stage}\u0000${fp}`;
 
 const notFound = (fp: string): FinError => new FinError({ code: "FILE_NOT_FOUND", message: "no library holds a file with this fingerprint", details: { fp } });
-
-/**
- * A `library.probe` job of up to 256 catalogued files of `row`. A metadata-only library
- * (Decision 14) opens nothing: the files are recorded `skipped` with `METADATA_ONLY` (and
- * reported as `probed`), and no job is submitted.
- */
-export async function submitProbe(
-  d: Pick<PumpDeps, "catalogs" | "engine" | "book" | "files">,
-  row: LibraryRow,
-  fileIds: ReadonlyArray<number>,
-  priority?: Priority,
-): Promise<{ job?: JobView; skipped: number }> {
-  const params = probeParams(row, fileIds, d.book.readSlots(row.id));
-  if (params !== undefined) {
-    const job = await exec(d.engine.submit(SYSTEM_OWNER, { kind: "library.probe", params, library: row.id, ...(priority === undefined ? {} : { priority }) }));
-    return { job, skipped: 0 };
-  }
-  const { lines } = await exec(d.catalogs.reader.fileLines(row.id, { fileIds: [...fileIds], hydrate: true }));
-  const version = libraryProbeVersion();
-  const rows = lines.map((l) => ({ fileId: l.id, size: l.expect.size, mtimeNs: l.expect.mtimeNs, probeVersion: version, state: "skipped" as const, code: "METADATA_ONLY" }));
-  if (rows.length === 0) return { skipped: 0 };
-  const applied = await exec(d.catalogs.indexer.applyProbed(row.id, rows));
-  for (const p of applied.probed ?? []) d.files.emit({ type: "probed", library: row.id, fileId: p.fileId, ...(p.fp === null ? {} : { fp: p.fp }) });
-  return { skipped: applied.updated };
-}
-
-/** A `library.hash` job of up to 64 catalogued files (Decision 38); `LIBRARY_METADATA_ONLY` for a metadata-only library. */
-export function submitHash(
-  d: { readonly registry: Pick<Registry, "get">; readonly engine: Pick<JobEngine, "submit">; readonly book: LibraryPoolBook },
-  library: string,
-  fileIds: ReadonlyArray<number>,
-): Effect.Effect<JobView, FinError> {
-  return Effect.suspend(() => {
-    const row = d.registry.get(library);
-    if (row === undefined) return Effect.fail(new FinError({ code: "LIBRARY_NOT_FOUND", message: "there is no such library", details: { id: library } }));
-    const params = Effect.try({ try: () => hashParams(row, fileIds, d.book.readSlots(library)), catch: (e) => new FinError({ code: "INVALID_REQUEST", message: String((e as Error).message), details: {} }) });
-    return Effect.flatMap(params, (p) =>
-      p === undefined
-        ? Effect.fail(new FinError({ code: "LIBRARY_METADATA_ONLY", message: "the library is catalogued from metadata only", details: { id: library } }))
-        : d.engine.submit(SYSTEM_OWNER, { kind: "library.hash", params: p, library }),
-    );
-  });
-}
 
 export class StagePump {
   readonly inflight = new InFlight();
