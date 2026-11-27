@@ -8,8 +8,10 @@
 //! of an unknown type (a newer host) dropped, never fatal. A job is a `plugin.command` v1 run
 //! (params a [`CommandRun`](fin_plugin_api::protocol::CommandRun), result a [`CommandOut`]) or,
 //! for a plugin with [`Plugin::HOOKS`], a `plugin.hook` v1 run (params a
-//! [`HookRun`](fin_plugin_api::protocol::HookRun), result a [`HookReply`]; 7F Decision 20); its
-//! `start.extra` is the [`PluginContext`].
+//! [`HookRun`](fin_plugin_api::protocol::HookRun), result a [`HookReply`]; 7F Decision 20) or,
+//! for a plugin with [`Plugin::ANALYZERS`], a cold `plugin.analyze` v1 run (params an
+//! [`AnalyzeRun`], result an [`AnalyzeResult`]; 8C Task 26, [`analyzer`]); its `start.extra` is
+//! the [`PluginContext`].
 //!
 //! Typed host calls (`project.snapshot` with its pages joined, `project.view`, `net.fetch` with
 //! its body read through `net.read`, `log`) are [`Host`]'s methods. Plugins propose
@@ -48,6 +50,7 @@
 //! so a `fix` travels as `details.fix` (a string) and is lifted back out on the other side
 //! ([`command::error_from_job`], [`command::error_to_job`]).
 
+pub mod analyzer;
 pub mod command;
 #[cfg(feature = "files")]
 pub mod files;
@@ -64,7 +67,9 @@ pub mod roots;
 pub mod runtime;
 pub mod snapshot;
 
+pub use analyzer::{AnalyzerCall, ProgressSink};
 pub use command::{CommandCall, Plugin};
+pub use fin_jobs::ProgressUnit;
 /// A hook handler's request: the plugin protocol's [`PluginHookRequest`], which names the project
 /// by id only (no absolute host path reaches a plugin, #439). The command hooks' request, with
 /// the project's folder, is `fin_plugin_api::protocol::HookRequest`.
@@ -73,7 +78,10 @@ pub use command::{CommandCall, Plugin};
 pub use fin_plugin_api::protocol::PluginHookRequest as HookRequest;
 pub use fin_plugin_api::protocol::calls::{Header, HttpMethod, HttpRequest, LogLevel as Level};
 pub use fin_plugin_api::protocol::errors::codes;
-pub use fin_plugin_api::protocol::{CommandOut, HookEvent, HookReply, PluginContext, PluginError};
+pub use fin_plugin_api::protocol::{
+    AnalyzeResult, AnalyzeRun, ArtifactOut, CommandOut, HookEvent, HookReply, PluginContext,
+    PluginError,
+};
 pub use hook::HookCall;
 pub use host::{Host, HttpResponse, http_get};
 pub use roots::{DirEntry, EntryKind, FileMode, HandleFile};
