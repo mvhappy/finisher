@@ -383,15 +383,11 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed:
                                     door: &door,
                                     waited: Duration::ZERO,
                                 };
-                                let was = {
-                                    let _in = door.lock();
-                                    engine.lock().unwrap().lease_state_of(&branch)
-                                };
                                 let p = Store::write_phase(&mut access, &[branch.as_str()])
                                     .unwrap()
                                     .expect("the store is there");
-                                let acquired =
-                                    !matches!(was, fin_store::lease::LeaseState::Held { .. });
+                                // Released before the run: the first commit acquires.
+                                let acquired = c == 0;
                                 (Some((Instant::now(), access.waited)), Some(p), acquired)
                             }
                         };
