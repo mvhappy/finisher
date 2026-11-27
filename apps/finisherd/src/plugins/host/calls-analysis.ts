@@ -4,7 +4,8 @@
 // - `media.pcm {asset | fingerprint, range?, rate, channels}` copies a range of the input's
 //   cached `pcm16m` feed into this cold job's `in/` (fin-node's `copyPcmRange`: fin-media's one
 //   checked reader, `fin_shm::write_input_from`), as `pcm-<n>.f32`: for an analyze job the newest
-//   current entry of its recipe's decoder class (`pcm16mEntryFor`). Only 16 kHz mono is served
+//   current entry of its recipe's decoder class for its recipe's input, the newest for any other
+//   (`pcm16mEntryFor`). Only 16 kHz mono is served
 //   (`INVALID_REQUEST {reason: feed}`); at most 30 minutes a call, and a request without `range`
 //   on a longer input is `MEDIA_LIMIT {limit: rangeMs}`, never a silent cut. A feed not cached is
 //   `ARTIFACT_NOT_FOUND {reason: feedMissing, retryable}` (Decision 16).
@@ -113,11 +114,12 @@ export function pcm16mEntryFor(entries: ReadonlyArray<EntryMeta>, decoderClass?:
     .sort((a, b) => b.createdAt - a.createdAt || (a.key < b.key ? -1 : 1))[0];
 }
 
-/** The decoder class an analyze job's recipe names for its feed (none for any other job). */
-function recipeDecoderClass(job: JobView): string | undefined {
+/** The decoder class an analyze job's recipe names for the feed of its input `fingerprint` (none for another input or job). */
+function recipeDecoderClass(job: JobView, fingerprint: string): string | undefined {
   if (job.kind !== "plugin.analyze") return undefined;
-  const d = (job.params as { recipe?: { input?: { feed?: { decoderClass?: unknown } } } } | null)?.recipe?.input?.feed?.decoderClass;
-  return typeof d === "string" ? d : undefined;
+  const input = (job.params as { recipe?: { input?: { fingerprint?: unknown; feed?: { decoderClass?: unknown } } } } | null)?.recipe?.input;
+  const d = input?.feed?.decoderClass;
+  return input?.fingerprint === fingerprint && typeof d === "string" ? d : undefined;
 }
 
 export function makeAnalysisCalls() {
@@ -247,8 +249,10 @@ export function makeAnalysisCalls() {
       const media = deps.media();
       if (media === undefined) return yield* Effect.fail(feedMissing(named));
       const entries = yield* Effect.mapError(attempt(() => media.entriesFor({ fingerprint })), c.hide);
-      // An analysis reads the entry of its recipe's decoder class (review O4); another job the newest.
-      const meta = pcm16mEntryFor(entries, recipeDecoderClass(c.job));
+      // An analysis reads its recipe's input from the entry of the recipe's decoder class (review
+      // O4); any other input, or another job, the newest (re-check 2: a second input's class is
+      // not the recipe's to name).
+      const meta = pcm16mEntryFor(entries, recipeDecoderClass(c.job, fingerprint));
       const extent = meta === undefined ? undefined : pcmExtent(meta);
       const dir = meta === undefined ? null : media.entryDir(meta.key);
       if (meta === undefined || extent === undefined || dir === null) return yield* Effect.fail(feedMissing(named));

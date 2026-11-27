@@ -152,6 +152,12 @@ describe("analysis.runLibrary", () => {
     expect(params.recipe.input.feed.decoderClass).toBe("ffmpeg-7");
   });
 
+  test("a run whose rights cannot be made leaves no making row (re-check 3)", async () => {
+    const r = await runRig({ library: library({ feed: "present" }).sources, rightsThrow: true });
+    await expect(r.library({})).rejects.toThrow();
+    expect(r.making.size()).toBe(0);
+  });
+
   test("libraryOnlyRights keeps no project, no branch, the libraries named", () => {
     const rights: JobRights = {
       principal: { kind: "local", id: "local" },

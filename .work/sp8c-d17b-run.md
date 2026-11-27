@@ -6,7 +6,7 @@
 
 ## Status
 - Implemented and wired; plan's 17-run box ticked with its As-built note and deviations.
-- Review fixes B1, B2, O1–O4 done (As-built note updated).
+- Review fixes B1, B2, O1–O4 and re-check 1–4 done (As-built note updated).
 - Owner decisions taken in (2026-11-27): `RecipeInput.language`; qualified `spec.analyzer`;
   admit every run's input; build `runLibrary` here (`libraryOnlyRights` for Task 18).
 
@@ -17,5 +17,5 @@ Owner review and landing (not merged by this lane).
 - No content-language setting exists (arch §17.1): `contentLanguageOf` seam answers none.
 
 ## Last verification
-- 2026-11-27 (after review fixes): finisherd tsc ok; vitest 44 files 395 passed; cargo test
-  fin-core fin-node fin-plugin-api 2313 passed; clippy -D warnings ok; gates 57/57.
+- 2026-11-27 (after re-check fixes): finisherd tsc ok; vitest 44 files 399 passed; gates 57/57.
+  No Rust changed since cargo test and clippy passed at 78b352974.

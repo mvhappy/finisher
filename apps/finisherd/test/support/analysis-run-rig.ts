@@ -14,6 +14,7 @@ import { analysisHandlers } from "../../src/analysis/rpc.ts";
 import { makeAnalysisRun, type AnalysisRunRequest, type RunDeps } from "../../src/analysis/run.ts";
 import { type AnalysisRunLibraryRequest, makeAnalysisRunLibrary, type RunLibraryDeps } from "../../src/analysis/run-library.ts";
 import type { Located, StageState } from "../../src/library/api.ts";
+import { finError } from "../../src/errors.ts";
 import { LOCAL } from "../../src/principal.ts";
 import { refusedErrors } from "../../src/strict-errors.ts";
 import { ANALYZER, closeColdRigs, coldRig, GRANTS, ID, MODEL, TRANSCRIPT, VERSION, writes } from "./plugin-cold-rig.ts";
@@ -47,6 +48,10 @@ export interface Opts {
   readonly feedState?: "ready" | "making";
   /** How long a waiting feed takes to be made (default: at once). */
   readonly feedDelayMs?: number;
+  /** Whether a waiting feed of this request fails (`FEED_FAILED`, an `ASSET_UNREADABLE`). */
+  readonly feedFails?: (r: { readonly projectId: string; readonly wait: boolean }) => boolean;
+  /** The job's rights throw (a host that cannot compute them). */
+  readonly rightsThrow?: boolean;
   readonly waitMs?: number;
   /** The library run's sources (default: no file located, no feed, no stage rows). */
   readonly library?: Partial<Pick<RunLibraryDeps, "libraries" | "entriesFor">>;
@@ -84,14 +89,19 @@ export async function runRig(o: Opts = {}) {
       plan: (_p, _b, asset) => Effect.sync(() => (calls.push(`plan:${asset}`), { decoderClass: "ffmpeg-7" })),
       make: (_principal, r) =>
         Effect.flatMap(Effect.sync(() => calls.push(`feed:${r.asset}:${r.wait}`)), () =>
-          r.wait ? Effect.as(Effect.sleep(o.feedDelayMs ?? 0), { state: "ready" as const }) : Effect.succeed({ state: o.feedState ?? ("ready" as const) }),
+          r.wait
+            ? Effect.flatMap(Effect.sleep(o.feedDelayMs ?? 0), () => (o.feedFails?.(r) === true ? Effect.fail(finError("ASSET_UNREADABLE", "the feed could not be made", {})) : Effect.succeed({ state: "ready" as const })))
+            : Effect.succeed({ state: o.feedState ?? ("ready" as const) }),
         ),
     },
     engine: {
       submit: (owner, spec) => Effect.flatMap(Effect.sync(() => calls.push("submit")), () => rig.engine.submit(owner, spec)),
       wait: (ids, opts) => rig.engine.wait(ids, opts),
     },
-    rightsOf: (p, grants) => rig.host.rightsOf({ kind: p.kind, id: p.id, scopes: p.scopes, projects: p.projects }, grants),
+    rightsOf: (p, grants) => {
+      if (o.rightsThrow === true) throw new Error("no rights here");
+      return rig.host.rightsOf({ kind: p.kind, id: p.id, scopes: p.scopes, projects: p.projects }, grants);
+    },
     admit: (job, fp) => void admitted.set(job, fp),
     ort: () => ({ dir: rig.ortDir, version: "1.31.0" }),
     ...(o.models === true ? { models: { need: () => Effect.succeed(o.need?.() ?? { state: "ready" as const }) } } : {}),

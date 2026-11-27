@@ -473,6 +473,12 @@ describe("media.pcm reads the entry its recipe names (review O4)", () => {
     expect(await frames("o4-other", feed(made === "os" ? "gpu" : "os"))).toMatchObject({ code: "ARTIFACT_NOT_FOUND", details: { reason: "feedMissing" } });
     // A job whose params name no recipe reads the newest, as before.
     expect(await frames("o4-plain")).toBe(1600);
+    // Another input the job reads is not its recipe's: no decoder class is asked of it (re-check 2).
+    await r.pcm(FP_NONE, tone(800));
+    const second = r.job({ id: "o4-second", branch: "main", params: feed(made === "os" ? "gpu" : "os") });
+    r.inDir(second);
+    const got = await r.call(second, "media.pcm", { fingerprint: FP_NONE, ...PCM });
+    expect(got.ok && got.value.frames).toBe(800);
   });
 });
 

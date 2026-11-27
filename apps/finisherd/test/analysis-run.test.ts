@@ -182,13 +182,56 @@ describe("analysis.run", () => {
   test("a caller's failure leaves another caller's part of a making row (review O3)", async () => {
     const r = await runRig();
     const row = { artifact: "ar:transcript:0123456789abcdef", kind: "transcript", analyzer: `${ID}:transcribe`, fingerprint: FP };
-    r.making.note({ ...row, projectId: P1 });
-    r.making.note({ ...row, projectId: P2 });
-    r.making.failed(row.artifact, P1);
+    const p1 = r.making.note({ ...row, projectId: P1 });
+    const p2 = r.making.note({ ...row, projectId: P2 });
+    r.making.settled(p1, true);
     const list = (p: string) => Effect.runPromise(r.making.list(p));
     expect(await list(P1)).toEqual([]);
     expect(await list(P2)).toEqual([expect.objectContaining({ artifact: row.artifact, state: "feed" })]);
-    r.making.failed(row.artifact, P2);
+    r.making.settled(p2, true);
+    expect(r.making.size()).toBe(0);
+  });
+
+  test("a settle counts only on the row its note was made on (re-check 4)", async () => {
+    const r = await runRig();
+    const row = { artifact: "ar:transcript:fedcba9876543210", kind: "transcript", analyzer: `${ID}:transcribe`, fingerprint: FP };
+    const old = r.making.note({ ...row, projectId: P1 });
+    expect(old).toBeDefined();
+    // Its job ended: the row goes, the note not yet settled.
+    r.making.submitted(row.artifact, { id: "j-old", state: "failed" } as never);
+    expect(r.making.size()).toBe(0);
+    // A newer row of the same artifact: the old note's late settle leaves it, and twice is once.
+    const fresh = r.making.note({ ...row, projectId: P1 });
+    r.making.settled(old, true);
+    r.making.settled(old, true);
+    expect(await Effect.runPromise(r.making.list(P1))).toEqual([expect.objectContaining({ artifact: row.artifact })]);
+    r.making.settled(fresh, false);
+    expect(r.making.size()).toBe(0);
+  });
+
+  test("a joiner of background work stays counted until that work settles (re-check 1)", async () => {
+    // A (P1) starts the background work; B (P2) joins it; C (P2) waits for its own feed and fails.
+    // B still waits on A's work, so P2 stays on the row and is served once the job is committed.
+    const r = await runRig({ feedState: "making", feedDelayMs: 300, feedFails: (q) => q.projectId === P2 });
+    const a = await r.ok({ wait: false, params: slow(1500) });
+    const b = await r.ok({ projectId: P2, wait: false, params: slow(1500) });
+    expect(b).toMatchObject({ artifact: a.artifact, state: "making", job: null });
+    const c = await r.run({ projectId: P2, params: slow(1500) });
+    expect(c._tag === "Failure" && c.failure.code).toBe("ASSET_UNREADABLE");
+    expect(await Effect.runPromise(r.making.list(P2))).toEqual([expect.objectContaining({ artifact: a.artifact })]);
+    for (let i = 0; i < 150 && !r.calls.includes("submit"); i++) await new Promise((res) => setTimeout(res, 20));
+    const id = [...r.admitted.keys()][0]!;
+    expect((await r.rig.wait(id)).state).toBe("succeeded");
+    await new Promise((res) => setTimeout(res, 50));
+    expect(await Effect.runPromise(r.analyses.get(a.artifact, P2))).toBeDefined();
+  });
+
+  test("a joiner's part goes when the background work fails (re-check 1)", async () => {
+    const r = await runRig({ feedState: "making", feedDelayMs: 200, feedFails: () => true });
+    const a = await r.ok({ wait: false });
+    await r.ok({ projectId: P2, wait: false });
+    expect(await Effect.runPromise(r.making.list(P2))).toEqual([expect.objectContaining({ artifact: a.artifact })]);
+    for (let i = 0; i < 50 && r.making.size() > 0; i++) await new Promise((res) => setTimeout(res, 20));
     expect(r.making.size()).toBe(0);
   });
 

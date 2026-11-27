@@ -127,9 +127,14 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
       }
       const frames = meta.files.reduce((n, f) => n + f.bytes, 0) / 4;
       const durationMs = Math.ceil((frames * 1000) / 16_000);
-      deps.making.note({ artifact: made.artifact, kind: req.kind, analyzer: row.id, fingerprint });
-      const rights = libraryOnlyRights(deps.rightsOf(principal, row.grants), [lib.id]);
-      const job: JobView = yield* runs.submit(principal, row, analyzeRunOf(row, made, durationMs), undefined, rights).pipe(Effect.onExit((exit) => Effect.sync(() => deps.making.settled(made.artifact, undefined, Exit.isFailure(exit)))));
+      // The note and its settle are one effect: nothing between them can leave a row (re-check 3).
+      const job: JobView = yield* Effect.suspend(() => {
+        const n = deps.making.note({ artifact: made.artifact, kind: req.kind, analyzer: row.id, fingerprint });
+        return Effect.onExit(
+          Effect.suspend(() => runs.submit(principal, row, analyzeRunOf(row, made, durationMs), undefined, libraryOnlyRights(deps.rightsOf(principal, row.grants), [lib.id]))),
+          (exit) => Effect.sync(() => deps.making.settled(n, Exit.isFailure(exit))),
+        );
+      });
       if (req.wait === false) return { ...base, artifact: made.artifact, state: "making", cached: false, job: job.id } satisfies AnalysisRunLibraryReply;
       const waited = yield* Effect.result(deps.engine.wait([job.id], { timeoutMs: waitMs }));
       if (waited._tag === "Failure") {

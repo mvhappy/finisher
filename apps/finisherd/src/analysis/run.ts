@@ -35,7 +35,7 @@ import { ownerOf } from "../jobs/access.ts";
 import { analyzeSubmitAs } from "./run-submit.ts";
 import type { AnalysesService } from "./api.ts";
 import { type AnalyzerRow, chooseAnalyzer } from "./choose.ts";
-import type { Making } from "./making.ts";
+import type { Making, MakingNote } from "./making.ts";
 import type { MakingModels } from "./models.ts";
 import type { OrtRuntime } from "./ort.ts";
 import { resolveAnalyzerParams } from "./params.ts";
@@ -175,8 +175,11 @@ export const jobError = (job: JobView): FinError => {
 
 export function makeAnalysisRun(deps: RunDeps) {
   const waitMs = deps.waitMs ?? RUN_WAIT_MS;
-  /** Artifacts whose `wait: false` pipeline runs in the background now: one each (review O2). */
-  const background = new Set<string>();
+  /**
+   * Artifacts whose `wait: false` pipeline runs in the background now, one each (review O2),
+   * with the notes of the callers waiting on it (settled when it settles: re-check 1).
+   */
+  const background = new Map<string, MakingNote[]>();
 
   /** Submits the run (owned by `principal`; `rights`: the invoker ∩ the plugin's grants by default), admits its input and notes its job. */
   const submit = (principal: Principal, row: AnalyzerRow, run: ReturnType<typeof analyzeRunOf>, projectId: string | undefined, rights?: JobRights): Effect.Effect<JobView, FinError> =>
@@ -229,32 +232,45 @@ export function makeAnalysisRun(deps: RunDeps) {
       // 6–7. The feed, then the job. Each caller is counted on the making row until it settles.
       const runParams = analyzeRunOf(row, made, durationMs);
       const note = () => deps.making.note({ artifact: made.artifact, kind: req.kind, analyzer: row.id, fingerprint, projectId: req.projectId });
-      const settle = <A>(self: Effect.Effect<A, FinError>) => Effect.onExit(self, (exit) => Effect.sync(() => deps.making.settled(made.artifact, req.projectId, Exit.isFailure(exit))));
+      /** Runs `self` with this caller's note, settled as it ends. */
+      const noted = <A>(self: Effect.Effect<A, FinError>) =>
+        Effect.suspend(() => {
+          const n = note();
+          return Effect.onExit(self, (exit) => Effect.sync(() => deps.making.settled(n, Exit.isFailure(exit))));
+        });
       const pipeline = Effect.gen(function* () {
         yield* deps.feed.make(principal, { projectId: req.projectId, branch, asset, wait: true });
         return yield* submit(principal, row, runParams, req.projectId);
       });
-      note();
       if (req.wait === false) {
-        return yield* settle(
-          Effect.gen(function* () {
-            // The background work of an earlier call is joined, never repeated (review O2).
-            if (background.has(made.artifact)) return { ...base, state: "making", cached: false, job: null } satisfies AnalysisRunReply;
-            const feed = yield* deps.feed.make(principal, { projectId: req.projectId, branch, asset, wait: false });
-            if (feed.state === "ready") {
-              const job = yield* submit(principal, row, runParams, req.projectId);
-              return { ...base, state: "making", cached: false, job: job.id } satisfies AnalysisRunReply;
-            }
-            note();
-            background.add(made.artifact);
-            Effect.runPromise(settle(pipeline))
-              .catch((e: unknown) => deps.log?.(`finisherd: analysis: ${made.artifact} did not start (${(e as { code?: string }).code ?? "error"})`))
-              .finally(() => background.delete(made.artifact));
-            return { ...base, state: "making", cached: false, job: null } satisfies AnalysisRunReply;
-          }),
-        );
+        // The background work of an earlier call is joined, never repeated (review O2); a
+        // joiner's note stays counted until that work settles (re-check 1).
+        const joined = background.get(made.artifact);
+        if (joined !== undefined) {
+          joined.push(note());
+          return { ...base, state: "making", cached: false, job: null } satisfies AnalysisRunReply;
+        }
+        // This caller's note goes on with the background work, or settles with this call.
+        const n = note();
+        const settle = (exit: Exit.Exit<unknown, unknown>) => Effect.sync(() => deps.making.settled(n, Exit.isFailure(exit)));
+        const feed = yield* Effect.onExit(deps.feed.make(principal, { projectId: req.projectId, branch, asset, wait: false }), (exit) => (Exit.isFailure(exit) ? settle(exit) : Effect.void));
+        if (feed.state === "ready") {
+          const job = yield* Effect.onExit(submit(principal, row, runParams, req.projectId), settle);
+          return { ...base, state: "making", cached: false, job: job.id } satisfies AnalysisRunReply;
+        }
+        const notes = [n];
+        background.set(made.artifact, notes);
+        Effect.runPromise(
+          Effect.onExit(pipeline, (exit) =>
+            Effect.sync(() => {
+              background.delete(made.artifact);
+              for (const n of notes) deps.making.settled(n, Exit.isFailure(exit));
+            }),
+          ),
+        ).catch((e: unknown) => deps.log?.(`finisherd: analysis: ${made.artifact} did not start (${(e as { code?: string }).code ?? "error"})`));
+        return { ...base, state: "making", cached: false, job: null } satisfies AnalysisRunReply;
       }
-      const job = yield* settle(pipeline);
+      const job = yield* noted(pipeline);
       const waited = yield* Effect.result(deps.engine.wait([job.id], { timeoutMs: waitMs }));
       if (waited._tag === "Failure") {
         if (waited.failure.code === "WAIT_TIMEOUT") return { ...base, state: "making", cached: false, job: job.id } satisfies AnalysisRunReply;
