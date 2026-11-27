@@ -10,6 +10,9 @@ import {
   browserDecision,
   chromiumPinProblems,
   compareFrameIds,
+  compareScrub,
+  comparePictures,
+  pictureDistance,
   distProblems,
   moduleGraph,
   placeContain,
@@ -70,6 +73,17 @@ test("preview_lib_frame_ids_match_look: a picture with no readable code reads as
   assert.equal(readIdAt(grey), undefined);
 });
 
+test("preview_lib_frame_ids_match_look: a layer over the code (black, so all-zero bits with a valid CRC) is not frame 0", () => {
+  const covered = picture(844, 1500, 22);
+  // The whole code area and its quiet zone painted over with black, as an overlay would.
+  const { place, scale } = placeContain(844, 1500);
+  const [x0, y0] = place(0, 0);
+  const [x1, y1] = place(160, 96);
+  for (let y = Math.floor(y0); y < y1; y++) for (let x = Math.floor(x0); x < x1; x++) covered.rgba.fill(0, (y * 844 + x) * 4, (y * 844 + x) * 4 + 3);
+  assert.equal(scale, 844 / 960);
+  assert.equal(readIdAt(covered), undefined);
+});
+
 test("preview_lib_frame_ids_match_look: compareFrameIds names every time whose ids differ or cannot be read", () => {
   const times = PREVIEW_TIMES.slice(0, 3);
   assert.deepEqual(compareFrameIds(times, [0, 15, 147], [0, 15, 147]), []);
@@ -77,6 +91,39 @@ test("preview_lib_frame_ids_match_look: compareFrameIds names every time whose i
   assert.deepEqual(compareFrameIds(times, [0, undefined, 147], [0, 15, 147]), [`at ${times[1]}: the look's picture holds no readable frame id (the player shows frame 15)`]);
   assert.deepEqual(compareFrameIds(times, [0, 15, 147], [0, 15, undefined]), [`at ${times[2]}: the player's canvas holds no readable frame id (the look shows frame 147)`]);
   assert.deepEqual(compareFrameIds(times, [0], [0, 15, 147]), ["the look gave 1 ids and the player 3, for 3 times"]);
+});
+
+/** A flat or banded `width`×`height` RGBA picture: `band(x, y)` gives its grey. */
+function bands(width, height, band) {
+  const rgba = Buffer.alloc(width * height * 4, 255);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rgba.fill(band(x / width, y / height), (y * width + x) * 4, (y * width + x) * 4 + 3);
+  return { width, height, rgba };
+}
+
+test("preview_lib_frame_ids_match_look: where a layer covers the code the pictures are compared, at any size", () => {
+  const stripes = (u) => (Math.floor(u * 8) % 2 === 0 ? 40 : 200);
+  const look = bands(844, 1500, (u) => stripes(u));
+  const canvas = bands(360, 640, (u) => stripes(u));
+  assert.ok(pictureDistance(look, canvas) < 3, "the same picture at two sizes");
+  assert.equal(pictureDistance(look, look), 0);
+  const other = bands(360, 640, (u) => 255 - stripes(u));
+  assert.ok(pictureDistance(look, other) > 100, "an inverted picture");
+  const times = ["49/10", "49/5"];
+  assert.deepEqual(comparePictures(times, [look, look], [canvas, canvas], 12), []);
+  assert.deepEqual(comparePictures(times, [look, look], [canvas, other], 12), [`at 49/5: the look's still and the player's canvas differ by ${pictureDistance(look, other).toFixed(1)} (at most 12 allowed)`]);
+});
+
+test("preview_lib_frame_ids_match_look: a scrub is compared by id where the look's code reads and by picture where it does not", () => {
+  const stripes = (u) => (Math.floor(u * 8) % 2 === 0 ? 40 : 200);
+  const look = bands(844, 1500, stripes);
+  const canvas = bands(360, 640, stripes);
+  const wrong = bands(360, 640, (u) => 255 - stripes(u));
+  const times = ["0", "49/10", "12"];
+  const base = { times, lookIds: [0, undefined, 150], lookPictures: [look, look, look], ids: [0, undefined, 150], pictures: [canvas, canvas, canvas], tolerance: 12, minIds: 2 };
+  assert.deepEqual(compareScrub(base), []);
+  assert.deepEqual(compareScrub({ ...base, ids: [0, undefined, 151] }), ["at 12: the look shows frame 150, the player frame 151"]);
+  assert.equal(compareScrub({ ...base, pictures: [canvas, wrong, canvas] }).length, 1);
+  assert.deepEqual(compareScrub({ ...base, minIds: 3 }), ["only 2 of 3 times have a readable frame id in the look's still; at least 3 are needed for the ids to mean anything"]);
 });
 
 test("the seven look times are the reel's golden times, as rationals", () => {

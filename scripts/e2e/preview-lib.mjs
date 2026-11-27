@@ -25,10 +25,44 @@ export function placeContain(width, height) {
   return { scale, place: (cx, cy) => [scale * cx, (height - 540 * scale) / 2 + scale * cy] };
 }
 
-/** The frame id in the clip's top-left corner of `{width, height, rgba}`, or `undefined` (no code, or a CRC that fails). */
+/** Rec. 709 luma (0–255) of the pixels within `radius` of (`cx`, `cy`), averaged; `undefined` when the window leaves the picture. */
+function lumaAround({ width, height, rgba }, cx, cy, radius) {
+  let sum = 0;
+  let n = 0;
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      const [x, y] = [Math.floor(cx) + dx, Math.floor(cy) + dy];
+      if (x < 0 || y < 0 || x >= width || y >= height) return undefined;
+      const i = (y * width + x) * 4;
+      sum += 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
+      n++;
+    }
+  }
+  return sum / n;
+}
+
+/**
+ * Whether the code's quiet zone is where it belongs: the code sits in a ring of mid-grey (Y 126)
+ * one block wide (`fin_media::frame_id`), which a layer drawn over the corner does not reproduce.
+ * An all-black corner reads as frame 0 with a valid CRC, so the zone is what tells a real frame 0
+ * from something that covers the code.
+ */
+function quietZoneHolds(picture, place, scale) {
+  const radius = Math.floor((16 * scale) / 4);
+  const points = [];
+  for (let k = 0; k < 10; k++) points.push([16 * (k + 0.5), 8], [16 * (k + 0.5), 88]); // the rows above and below the grid
+  for (let k = 1; k < 5; k++) points.push([8, 16 * (k + 0.5)], [152, 16 * (k + 0.5)]); // the columns left and right of it
+  return points.every(([u, v]) => {
+    const luma = lumaAround(picture, ...place(u, v), radius);
+    return luma !== undefined && Math.abs(luma - 126) <= 40;
+  });
+}
+
+/** The frame id in the clip's top-left corner of `{width, height, rgba}`, or `undefined` (no code, a CRC that fails, or a corner something covers). */
 export function readIdAt(picture) {
   const { place, scale } = placeContain(picture.width, picture.height);
-  return readFrameId(picture, place, scale);
+  const id = readFrameId(picture, place, scale);
+  return id !== undefined && quietZoneHolds(picture, place, scale) ? id : undefined;
 }
 
 /**
@@ -46,6 +80,59 @@ export function compareFrameIds(times, look, player) {
     else if (p === undefined) out.push(`at ${t}: the player's canvas holds no readable frame id (the look shows frame ${l})`);
     else if (l !== p) out.push(`at ${t}: the look shows frame ${l}, the player frame ${p}`);
   });
+  return out;
+}
+
+/** A picture box-averaged to `width`×`height` (RGB; each output pixel the mean of the pixels it covers). */
+function shrunk({ width, height, rgba }, w, h) {
+  const out = new Float64Array(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    const [y0, y1] = [Math.floor((y * height) / h), Math.max(Math.floor(((y + 1) * height) / h), Math.floor((y * height) / h) + 1)];
+    for (let x = 0; x < w; x++) {
+      const [x0, x1] = [Math.floor((x * width) / w), Math.max(Math.floor(((x + 1) * width) / w), Math.floor((x * width) / w) + 1)];
+      const sum = [0, 0, 0];
+      for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) for (let c = 0; c < 3; c++) sum[c] += rgba[(yy * width + xx) * 4 + c];
+      for (let c = 0; c < 3; c++) out[(y * w + x) * 3 + c] = sum[c] / ((y1 - y0) * (x1 - x0));
+    }
+  }
+  return out;
+}
+
+/** The mean absolute difference (0–255, over RGB) of two pictures of any sizes, each shrunk to 72×128 first. */
+export function pictureDistance(a, b) {
+  const [x, y] = [shrunk(a, 72, 128), shrunk(b, 72, 128)];
+  let sum = 0;
+  for (let i = 0; i < x.length; i++) sum += Math.abs(x[i] - y[i]);
+  return sum / x.length;
+}
+
+/**
+ * For the times a layer covers the frame-id code (the reel's opaque PNG at 4.9 s, the dissolve at
+ * 9.8 s), where no id can be read: one message per time at which the look's still and the player's
+ * canvas differ by more than `tolerance` (see `pictureDistance`).
+ */
+export function comparePictures(times, looks, players, tolerance) {
+  const out = [];
+  times.forEach((t, i) => {
+    const d = pictureDistance(looks[i], players[i]);
+    if (d > tolerance) out.push(`at ${t}: the look's still and the player's canvas differ by ${d.toFixed(1)} (at most ${tolerance} allowed)`);
+  });
+  return out;
+}
+
+/**
+ * The whole comparison of a scrub with the look's stills: ids where the look's code reads
+ * (`compareFrameIds`), pictures where it does not (`comparePictures`), and at least `minIds` times
+ * of the first kind, so that passing means frames agreed and not only that pictures looked alike.
+ * `ids` and `pictures` are the player's canvas at each of `times`.
+ */
+export function compareScrub({ times, lookIds, lookPictures, ids, pictures, tolerance, minIds }) {
+  const readable = times.map((_, i) => i).filter((i) => lookIds[i] !== undefined);
+  const covered = times.map((_, i) => i).filter((i) => lookIds[i] === undefined);
+  const pick = (list, at) => at.map((i) => list[i]);
+  const out = compareFrameIds(pick(times, readable), pick(lookIds, readable), pick(ids, readable));
+  out.push(...comparePictures(pick(times, covered), pick(lookPictures, covered), pick(pictures, covered), tolerance));
+  if (readable.length < minIds) out.push(`only ${readable.length} of ${times.length} times have a readable frame id in the look's still; at least ${minIds} are needed for the ids to mean anything`);
   return out;
 }
 

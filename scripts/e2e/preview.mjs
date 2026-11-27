@@ -21,7 +21,7 @@
 // GPU adapter (the look and the server frames need one), unless `FIN_REQUIRE_GPU=1`. It builds the
 // preview package itself once it knows it runs (`--skip-build` leaves `dist/` as it is), so a run
 // that skips costs no wasm build; the wasm-bindgen CLI is found as `scripts/build-wasm.mjs` says.
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { ROOT, assertEqual, build, consoleLibraryAdd, fin, finRaw, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
@@ -29,7 +29,7 @@ import { writeFixtureOf } from "./fixture.mjs";
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
 import { readPng } from "./look-lib.mjs";
 import { WORDS } from "./reel.mjs";
-import { PREVIEW_TIMES, browserArgs, browserDecision, chromiumPinProblems, compareFrameIds, distProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
+import { PREVIEW_TIMES, browserArgs, browserDecision, chromiumPinProblems, compareScrub, distProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
 import { FIXTURE_BUILDS } from "./scenarios.mjs";
@@ -43,6 +43,10 @@ export const SCENARIO = { order: 240, builds: FIXTURE_BUILDS, deadlineFactor: 8 
 const playwright = () => createRequire(join(ROOT, "packages", "preview", "package.json"))("@playwright/test");
 
 const CANVAS = { width: 360, height: 640 };
+/** The most the look's still and the canvas may differ where no id reads (mean absolute difference, 0–255; a WebP at 360 px against a PNG at 844 px). */
+const PICTURE_TOLERANCE = 12;
+/** The reel shows the clip's code, uncovered, at 0, 0.5, 12, 20 and 29.9 s. */
+const MIN_IDS = 5;
 const END_FRAME = 30 * 30 - 1;
 /** Frame 299 is the last of the first 10 s of the reel (30 fps). */
 const TEN_SECONDS = 10 * 30 - 1;
@@ -131,14 +135,14 @@ async function openPage(browser, origin, server, responses, tickets) {
   return page;
 }
 
-/** The player's canvas as pixels (at the device scale 2 the half-size canvas shows 1:1): its frame id. */
-async function canvasId(page, file) {
+/** The player's canvas as pixels (at the device scale 2 the half-size canvas shows 1:1). */
+async function canvasPicture(page, file) {
   const box = await page.locator("#player").boundingBox();
   if (box === null) throw new Error("the player's canvas is not laid out");
   writeFileSync(file, await page.screenshot({ clip: box, animations: "disabled" }));
   const picture = readPng(file);
   assertEqual([picture.width, picture.height], [CANVAS.width, CANVAS.height], "the canvas's screenshot size");
-  return readIdAt(picture);
+  return picture;
 }
 
 /** What the page's `window.__harness.player` does, by name. */
@@ -146,18 +150,22 @@ const player = (page, name, ...args) => page.evaluate(([n, a]) => window.__harne
 
 const codes = (notices) => [...new Set(notices.map((n) => n.code))].sort();
 
-/** Scrubs to every time of `PREVIEW_TIMES`; the frame id of the canvas after each. */
+/** Scrubs to every time of `PREVIEW_TIMES`; the canvas's frame id and picture after each. */
 async function scrub(page, dir, what) {
-  const ids = [];
+  const pictures = [];
   for (const [i, t] of PREVIEW_TIMES.entries()) {
     await player(page, "seek", t);
     const shown = (await player(page, "seen")).frames.at(-1)?.time;
     assertEqual(shown, t, `${what}: the time the player shows after a seek to ${t}`);
-    ids.push(await canvasId(page, join(dir, `${what}-${i}.png`)));
+    pictures.push(await canvasPicture(page, join(dir, `${what}-${i}.png`)));
   }
-  log(`${what}: frame ids at ${PREVIEW_TIMES.join(", ")}: ${ids.join(", ")}`);
-  return ids;
+  const ids = pictures.map(readIdAt);
+  log(`${what}: frame ids at ${PREVIEW_TIMES.join(", ")}: ${ids.map((id) => id ?? "covered").join(", ")}`);
+  return { ids, pictures };
 }
+
+/** What the look and the player must agree on at the seven times: ids where the code reads, pictures where an overlay or the dissolve covers it. */
+const against = (look, scrubbed) => compareScrub({ times: PREVIEW_TIMES, lookIds: look.ids, lookPictures: look.pictures, ...scrubbed, tolerance: PICTURE_TOLERANCE, minIds: MIN_IDS });
 
 export async function run() {
   const started = Date.now();
@@ -265,9 +273,11 @@ export async function run() {
     step(3, `fin look --at ${PREVIEW_TIMES.join(",")}: the frame ids the player must show`);
     const look = f(["look", "--at", PREVIEW_TIMES.join(",")]);
     assertEqual(look.stills.map((s) => s.source), PREVIEW_TIMES.map(() => "proxy"), "the look reads the proxies");
-    const lookIds = look.stills.map((s) => readIdAt(readPng(s.path)));
+    look.stills.forEach((still, i) => copyFileSync(still.path, join(shots, `look-${i}.png`)));
+    const lookPictures = look.stills.map((s) => readPng(s.path));
+    const lookShown = { ids: lookPictures.map(readIdAt), pictures: lookPictures };
     const expected = codes(look.skipped ?? []);
-    log(`look frame ids: ${lookIds.join(", ")}; skipped codes: ${expected.join(", ") || "none"}`);
+    log(`look frame ids: ${lookShown.ids.map((id) => id ?? "covered").join(", ")}; skipped codes: ${expected.join(", ") || "none"}`);
 
     step(4, "the engine in headless Chromium with WebGPU: plays 10 s, scrubs to the look times");
     const page = await openPage(gpu, origin, server, responses, tickets);
@@ -291,8 +301,7 @@ export async function run() {
     if (!ids.every((n, i) => i === 0 || n >= ids[i - 1])) throw new Error(`frame ids went back: ${JSON.stringify(ids)}`);
     if (ids.length < 5) throw new Error(`only ${ids.length} frames in 10 s of reel`);
     assertEqual(codes(seen.notices).filter((c) => !expected.includes(c)), [], "playback notices beyond the look's own skips");
-    const engineIds = await scrub(page, shots, "engine");
-    assertEqual(compareFrameIds(PREVIEW_TIMES, lookIds, engineIds), [], "frame ids: the player (WebGPU) against fin look");
+    assertEqual(against(lookShown, await scrub(page, shots, "engine")), [], "the player (WebGPU) against fin look");
     await player(page, "close");
 
     step(5, "no WebGPU (--disable-unsafe-webgpu): the fallback scrubs through media.previewFrames and plays <video>");
@@ -302,8 +311,7 @@ export async function run() {
     assertEqual(await fb.evaluate(async () => (await navigator.gpu?.requestAdapter?.()) ?? null), null, "an adapter in the no-WebGPU browser");
     const fallback = await fb.evaluate((o) => window.__harness.player.mount(o), { ws, projectId: reel.projectId, timeline: reel.timeline, ...CANVAS, fallback: true });
     assertEqual([fallback.mode, fallback.provider, fallback.audioPath], ["fallback", "serverFrames", "videoElement"], "the fallback's report");
-    const fallbackIds = await scrub(fb, shots, "fallback");
-    assertEqual(compareFrameIds(PREVIEW_TIMES, lookIds, fallbackIds), [], "frame ids: the fallback's server frames against fin look");
+    assertEqual(against(lookShown, await scrub(fb, shots, "fallback")), [], "the fallback's server frames against fin look");
     await player(fb, "seek", "2");
     await player(fb, "play");
     await poll("the <video> playing the proxy", async () => {
@@ -344,6 +352,8 @@ export async function run() {
 
     log(`PASS preview in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
+    // `E2E_PREVIEW_PNG=<dir>` keeps the look's stills and the canvases' screenshots (look-<i>.png, engine-<i>.png, fallback-<i>.png).
+    if (process.env.E2E_PREVIEW_PNG) cpSync(shots, process.env.E2E_PREVIEW_PNG, { recursive: true });
     for (const b of browsers) await b.close().catch(() => undefined);
     try {
       if (server) await stopServer(server);
