@@ -76,6 +76,71 @@
       ],
       "type": "object"
     },
+    "AlreadyLinked": {
+      "additionalProperties": false,
+      "description": "`ALREADY_LINKED` (`item.link`): an item in a link group already.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "link": {
+          "type": "string"
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "link"
+      ],
+      "type": "object"
+    },
     "AnalysisFailed": {
       "additionalProperties": false,
       "description": "`ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,\n`assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its\n`reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the\ntranscript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its\nbytes are not its recorded hash (`rule: contentBlake3`). Analyze again.",
@@ -833,6 +898,368 @@
       ],
       "type": "object"
     },
+    "BaseRevAhead": {
+      "additionalProperties": false,
+      "description": "`BASE_REV_AHEAD`: a rev past `head` of `branch`: a commit's `baseRev` or `seenRev` (with\nthe `field` it is in, and its `txId`), a subscription's `fromRev`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fromRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "head": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seenRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branch",
+        "head"
+      ],
+      "type": "object"
+    },
+    "BinCycle": {
+      "additionalProperties": false,
+      "description": "`BIN_CYCLE` (`bin.move`): `parent` is `bin` or inside it; `path` the walk up from\n`parent`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bin": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "parent": {
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bin",
+        "parent",
+        "path"
+      ],
+      "type": "object"
+    },
+    "BinNotEmpty": {
+      "additionalProperties": false,
+      "description": "`BIN_NOT_EMPTY` (`bin.remove`): the assets and bins it holds.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bin": {
+          "type": "string"
+        },
+        "bins": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bin",
+        "assets",
+        "bins"
+      ],
+      "type": "object"
+    },
+    "BindingsMismatch": {
+      "additionalProperties": false,
+      "description": "`BINDINGS_MISMATCH` (`replay`): a record's bindings are not the ids its transaction\nallocates; both are maps keyed by placeholder (any JSON: a closed type cannot declare a\nmap's keys).",
+      "properties": {
+        "allocated": true,
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recorded": true,
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "recorded",
+        "allocated"
+      ],
+      "type": "object"
+    },
+    "BranchAmbiguous": {
+      "additionalProperties": false,
+      "description": "`BRANCH_AMBIGUOUS` (`branch`): a branch name two active branches hold; `candidates` each\nas `<name>#<id>`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "candidates"
+      ],
+      "type": "object"
+    },
+    "BranchArchived": {
+      "additionalProperties": false,
+      "description": "`BRANCH_ARCHIVED`: a write to archived branch `branch` (named `name`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "name"
+      ],
+      "type": "object"
+    },
     "BranchInUse": {
       "additionalProperties": false,
       "description": "`BRANCH_IN_USE`: `branch` has the live writer session `sessionId`.",
@@ -847,6 +1274,66 @@
       "required": [
         "branch",
         "sessionId"
+      ],
+      "type": "object"
+    },
+    "BranchNotFound": {
+      "additionalProperties": false,
+      "description": "`BRANCH_NOT_FOUND`: no branch `branch` (with the active ones as `alternatives`, `fin`), or\none the import left `orphaned` (`reason`).",
+      "properties": {
+        "alternatives": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branch"
       ],
       "type": "object"
     },
@@ -1108,6 +1595,171 @@
       ],
       "type": "object"
     },
+    "CaptionOverflow": {
+      "additionalProperties": false,
+      "description": "`CAPTION_OVERFLOW` (`captions::overflow`, at the end of a transaction): a caption laid out\nfrom its pinned fonts in more lines than `maxLines` or wider than `maxWidth` px (null when\nthe style sets no width); `missing` the code points no face maps; `opIndex` the last op\nthat made the caption need a check.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lines": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxLines": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxWidth": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "missing": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "width": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "item",
+        "lines",
+        "maxLines",
+        "width",
+        "missing",
+        "opIndex"
+      ],
+      "type": "object"
+    },
+    "CaptionTooLong": {
+      "additionalProperties": false,
+      "description": "`CAPTION_TOO_LONG` (`ops::util::caption`): a caption of more than `max` words.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "words": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "item",
+        "words",
+        "max"
+      ],
+      "type": "object"
+    },
     "CaptionsUnmeasured": {
       "additionalProperties": false,
       "description": "`CAPTIONS_UNMEASURED`: captions without a layout. The preflight lists the `items`, their font\n`keys` and each block (`captions`); a caption's skip names its `reason` (`fontMissing`,\n`fontFetchFailed`, `fontUnpinned`, `noMeasurer`; `null` when the plan says none), `keys` and\nitem; a render frame's refusal adds `at`, `frame` and its skip rows as `items`.",
@@ -1274,6 +1926,235 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ClipEmpty": {
+      "additionalProperties": false,
+      "description": "`CLIP_EMPTY` (`ops::util::check`): an item with no positive duration (`clip` and `item`\nboth name it).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clip": {
+          "type": "string"
+        },
+        "duration": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "clip",
+        "item",
+        "duration"
+      ],
+      "type": "object"
+    },
+    "ClipNegative": {
+      "additionalProperties": false,
+      "description": "`CLIP_NEGATIVE` (`ops::util::check`): an item starting, or reading its source, before 0.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clip": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sourceIn": {
+          "$ref": "#/$defs/Rational"
+        },
+        "start": {
+          "$ref": "#/$defs/Rational"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "clip",
+        "item",
+        "start",
+        "sourceIn"
+      ],
+      "type": "object"
+    },
+    "ClipOverlap": {
+      "additionalProperties": false,
+      "description": "`CLIP_OVERLAP` (`ops::util::check`): two items of a track overlap.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clips": {
+          "description": "The two items, in track order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "end": {
+          "$ref": "#/$defs/Rational",
+          "description": "Where the first ends."
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "$ref": "#/$defs/Rational",
+          "description": "Where the second starts."
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "clips",
+        "end",
+        "start"
+      ],
       "type": "object"
     },
     "CodecAdapter": {
@@ -1728,6 +2609,311 @@
       ],
       "type": "object"
     },
+    "ConfirmationRequired": {
+      "additionalProperties": false,
+      "description": "`CONFIRMATION_REQUIRED`: a change only a person may confirm, at the console or in the app\n(`where`), refused for `reason` (`missing`, `wrong`, `expired`; the console's own\n`cancelled`, `mismatch`, `uacDeclined`, `devManifestChanging`); `tag` the RPC or flag.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "where": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "ConflictDetails": {
+      "additionalProperties": false,
+      "description": "`CONFLICT`.\n- A rebase, merge, pick or revert (`rebase::Conflicts`): the first conflict's `reason`,\n  `opIndex`, `againstTx` (null at the head) and `txId`, and every conflict as `conflicts`\n  (`rebase::Conflict`s, any JSON: each one's `details` are its refusal's own); `fin merge`\n  pages them (`conflictsTotal`, `conflictsFrom`, `conflictsNext`, `commands/refusal.rs`),\n  a `seenRev` write adds the window it was read in (`seen`, fin-store `seen_window`) and\n  `fin` one line per conflict naming the change since (`lines`, `commands/fixes.rs`\n  `seen_conflict_then`), and an undo or redo the `author` and `branch` whose stack it looked at (`fin`\n  `commands/history.rs`).\n- `reason: headMoved`: the head is `head`, not the `expected` rev (or `expectHead`).\n  `branchMerged`: the `branch` was merged. `TIMELINE_GONE`: `timeline` read at `rev` is not\n  on the `head`. `contentMismatch`: a placed file at `path` holds other bytes.\n  `assetEdited`: `asset` changed while it was relinked. `droppedByOther`: review item\n  `itemId`'s `txId` was dropped by `droppedBy` in `dropTx`.\n- An agent's call: `decisionLate` (`late`, the `rule`), `targetChanged`,\n  `targetMoved`, `fileInUse` (`path`); a rollback that is `notReversible` (`why`,\n  `branch`, the undo `tx`, `afterSeq`, the units it `got`).\n- An agent session's rollback that stopped on a `branch` (the agent's `rollback.ts`, beside\n  the failure's own details): its `sessionId`, the run it rolled back to (`toRun`), the\n  branches `redone`, and for a restore that failed part way `partial`, `redoFailed` and the\n  units still `undone`.\n- A plugin command's commit (`fin`'s `plugin_cmd`): its `name`, the `rev` it saw and the\n  `ops` it proposed (any JSON), beside the store's details.",
+      "properties": {
+        "afterSeq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "againstTx": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conflicts": true,
+        "conflictsFrom": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "conflictsNext": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conflictsTotal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "dropTx": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "droppedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expectHead": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "expected": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "got": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "head": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "itemId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "late": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ops": true,
+        "partial": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "redoFailed": {
+          "items": {
+            "$ref": "#/$defs/RedoFailed"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "redone": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seen": true,
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeline": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toRun": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tx": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "undone": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ConsoleNeedsTty": {
+      "additionalProperties": false,
+      "description": "`CONSOLE_NEEDS_TTY` (the server's console): `command` needs an interactive terminal, or\nthis terminal cannot hide a typed secret (`reason: noSecretPrompt`).",
+      "properties": {
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "CopyleftNotAccepted": {
       "additionalProperties": false,
       "description": "`COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft\nlicence (`spdx`).",
@@ -1738,6 +2924,220 @@
       },
       "required": [
         "spdx"
+      ],
+      "type": "object"
+    },
+    "DbCorrupt": {
+      "additionalProperties": false,
+      "description": "`DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "DbError": {
+      "additionalProperties": false,
+      "description": "`DB_ERROR`: the database or what it stores is not as written: an SQLite or decode error\n(`{}`), a chain of links that loops or runs past `max` (`reason`, `txId`, `at`), a branch\nindex that loops (`loop`) or has a gap (`seq` expected, `found` or null), a branch with no\nsnapshot (`reason`, `seq`), a lost connection (`reason: DISCONNECTED`), a custom `folder`\nwith no lease authority.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "found": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "loop": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DbInUse": {
+      "additionalProperties": false,
+      "description": "`DB_IN_USE`: another process holds the database's `lock` file.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lock": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lock"
+      ],
+      "type": "object"
+    },
+    "DbTooNew": {
+      "additionalProperties": false,
+      "description": "`DB_TOO_NEW`: the database at `path` is at `dbVersion`, read from `minReaderVersion` on;\nthis code reads `supported`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dbVersion": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minReaderVersion": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "supported": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "dbVersion",
+        "minReaderVersion",
+        "supported"
       ],
       "type": "object"
     },
@@ -2141,6 +3541,140 @@
       "required": [
         "kind",
         "max"
+      ],
+      "type": "object"
+    },
+    "DuplicateId": {
+      "additionalProperties": false,
+      "description": "`DUPLICATE_ID`: an id that exists already (an entity, an allocated id), one a restore\nbrings back twice, a key listed twice for a `path`, or a key or effect `item` holds.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "DuplicatePlaceholder": {
+      "additionalProperties": false,
+      "description": "`DUPLICATE_PLACEHOLDER` (`ops`): a placeholder bound twice in one transaction.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "placeholder": {
+          "type": "string"
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "placeholder"
       ],
       "type": "object"
     },
@@ -3111,6 +4645,128 @@
       ],
       "type": "object"
     },
+    "FontCatalogInvalid": {
+      "additionalProperties": false,
+      "description": "`FONT_CATALOG_INVALID` (`fin-fonts`): a catalog breaking gate `rule` at JSON pointer\n`path` (empty for the whole catalog); a pack's entry `id` or `family` the catalog has.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "path"
+      ],
+      "type": "object"
+    },
+    "FontInUse": {
+      "additionalProperties": false,
+      "description": "`FONT_IN_USE` (`font.unpin`): the styles and captions that use face `key`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "styles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "styles",
+        "items"
+      ],
+      "type": "object"
+    },
     "FontMissing": {
       "additionalProperties": false,
       "description": "`FONT_MISSING`: a pinned font file that is not on this server, so captions using it are\nunmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).",
@@ -3150,6 +4806,190 @@
         "key",
         "sha256",
         "reason"
+      ],
+      "type": "object"
+    },
+    "FontNotInCatalog": {
+      "additionalProperties": false,
+      "description": "`FONT_NOT_IN_CATALOG`: what the font catalog lacks: a face `key` (with the catalog's\n`families` and the family's `weights`, or its `family`, `weight` and `italic`), a style\nof an `entry`, a `catalogVersion` other than the `requested` one, a file by `sha256`, a\n`script` no catalog font covers.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "catalogVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "families": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "requested": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "script": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "style": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "weight": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "weights": {
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FontPinned": {
+      "additionalProperties": false,
+      "description": "`FONT_PINNED` (`font.pin`): face `key` is pinned to file `sha256`, not `wanted`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "wanted": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "sha256",
+        "wanted"
       ],
       "type": "object"
     },
@@ -3281,6 +5121,88 @@
       "required": [
         "path",
         "reason"
+      ],
+      "type": "object"
+    },
+    "GenesisMismatch": {
+      "additionalProperties": false,
+      "description": "`GENESIS_MISMATCH`: segments written under another genesis than `expected`: the `files`\nthe import leaves out, or the genesis hashes a rebuild `found`, with the `genesis` it\nwould start from and where that came `from` (`database`, `projectFile`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "found": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "genesis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GenesisShown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "expected"
+      ],
+      "type": "object"
+    },
+    "GenesisShown": {
+      "additionalProperties": false,
+      "description": "The genesis a rebuild would start from (`GENESIS_MISMATCH.genesis`): its name and rate.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "rate"
       ],
       "type": "object"
     },
@@ -3504,6 +5426,26 @@
       ],
       "type": "object"
     },
+    "GuideTopicUnknown": {
+      "additionalProperties": false,
+      "description": "`GUIDE_TOPIC_UNKNOWN` (`agent.guide`): no guide `topic` of that name; `topics` the slugs.",
+      "properties": {
+        "topic": {
+          "type": "string"
+        },
+        "topics": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "topic",
+        "topics"
+      ],
+      "type": "object"
+    },
     "HarnessUnknown": {
       "additionalProperties": false,
       "description": "`HARNESS_UNKNOWN`: no adapter for `harness` on this server.",
@@ -3550,6 +5492,109 @@
         "helper",
         "code"
       ],
+      "type": "object"
+    },
+    "HistoryRewound": {
+      "additionalProperties": false,
+      "description": "`HISTORY_REWOUND`: `branch`'s history from `rev` is gone since the caller read it\n(`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its\n`generation` now and the `expected` one, the database's `incarnation` (and the\n`expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "baseRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "expectedIncarnation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "incarnation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seenRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "HookBlocked": {
@@ -3651,6 +5696,1052 @@
           ]
         },
         "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InsertInsideClip": {
+      "additionalProperties": false,
+      "description": "`INSERT_INSIDE_CLIP` (`ops::util::ripple`): a ripple insert at a time inside an item\n(`clip` and `item` both name it), with its edges and the nearer one; a clip's audio names\nthe audio `track` (`compose::audio`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "clip": {
+          "type": "string"
+        },
+        "end": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "nearest": {
+          "$ref": "#/$defs/Rational"
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "$ref": "#/$defs/Rational"
+        },
+        "track": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "clip",
+        "item",
+        "at",
+        "start",
+        "end",
+        "nearest"
+      ],
+      "type": "object"
+    },
+    "InvalidArgument": {
+      "additionalProperties": false,
+      "description": "`INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range\nthat is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);\nthe worklet's own check sends `{}`.",
+      "properties": {
+        "call": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sample": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "status": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "to": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InvalidFormat": {
+      "additionalProperties": false,
+      "description": "`INVALID_FORMAT`: a stored or sent document that does not decode or breaks its format: a\n`kind` (`record`, `snapshot`, `sp2Tx`) at `schemaVersion` (`txId` as stored: any JSON; a\nmigrated record's `rev`), or what the client core was given (`what`: `rev`, `proposal`,\n`sha256`, `error`); `reason` says what is wrong. The preview's own checks send `{}`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "schemaVersion": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": true,
+        "what": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InvalidId": {
+      "additionalProperties": false,
+      "description": "`INVALID_ID`: an id without its kind's `prefix` (`ops`); in the server, an agent\nsession id that is not a plain name (`sessionId`) or a blob reference that is not a\nBLAKE3 hex (`ref`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "prefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InvalidName": {
+      "additionalProperties": false,
+      "description": "`INVALID_NAME`: a branch or checkpoint name outside the rules (`kind`, `name`, `reason`),\nan empty project name (`field`, `input`), a device's or environment's name (`field`,\n`reason`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InvalidOp": {
+      "additionalProperties": false,
+      "description": "`INVALID_OP`. What is refused: an `op` (its name), a `field` (with the `reason`, or the\nJSON pointer `path`, of the refusal), a `txId`, an entity (`item`, `id`, `asset`, `track`,\n`timeline`, `transition`, `effect`, `style`, a `group` of links or of recovery, a\n`branch`), a font pin's `key` (its `face`, `sha256` and `size`, or its `source` as stored,\nany JSON), a caption's words (`word`, `codePoint`, `start`, `end`, `actual`, `max`), a\ncount over its `max`, a history request (`from`, `into`, `to`, `afterSeq`, `stack`, `at`,\n`head`, `name`, `archived`), a recover group's `problems` and `parent`, an ACL pair\n(`path`, `owner`, `why`, `problem`), a scaled picture's `width` and `height`. `kind` is\nthe asset's, item's, effect's or transition's kind; `reason: notYet` marks what this\nmodel cannot do yet.",
+      "properties": {
+        "actual": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "afterSeq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "artifact": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assetKind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "between": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codePoint": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "effect": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "face": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "height": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "into": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "itemKind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxNameBytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mirrorOf": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "description": "The group's conflicts (`rebase::Conflict`s), any JSON: a conflict's `details` are\nthe refusal's own."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "source": true,
+        "stack": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "style": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeline": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "width": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "with": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "word": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wordRange": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InvalidPatch": {
+      "additionalProperties": false,
+      "description": "`INVALID_PATCH` (`patch`): a patched state that is not a project: entity `id` of `kind` is\n`reason`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/PatchKind"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "InvalidPath": {
+      "additionalProperties": false,
+      "description": "`INVALID_PATH`: a path that is relative or has `.`/`..` segments (`field`, `path`), one\noutside a library's root, or a name the confined media worker cannot be granted (`reason:\nnotUtf8`); a library job's item names its `library`. The library's own path checks send\n`{}`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "library": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InvalidTime": {
+      "additionalProperties": false,
+      "description": "`INVALID_TIME`: a time that does not parse (`input`, with the `canonical` form of a\nrational written otherwise, and the JSON pointer `path` to it in a decoded document,\n`check_canonical_times`), or a request field that is not a time (`field`, the `value` as\nsent: any JSON, since a non-string is refused too). The preview's demuxer sends `{}` for a\ntime that is no rational.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "canonical": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "value": true
+      },
+      "type": "object"
+    },
+    "IoError": {
+      "additionalProperties": false,
+      "description": "`IO_ERROR`: a file or folder failed underneath. The `path` (or the job directory's\n`file`), what was done (`op`, a job directory's `step`, a credential file's\n`credentialId` and whether it was `revoked`), why (`reason`: the I/O error kind, a policy;\n`cause`: the errno code; `problem` or `problems`), and a staged font's `key` or `asset`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credentialId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "op": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revoked": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "step": {
           "type": [
             "string",
             "null"
@@ -4332,6 +7423,83 @@
       ],
       "type": "object"
     },
+    "KeyframeExists": {
+      "additionalProperties": false,
+      "description": "`KEYFRAME_EXISTS` (`ops::util::keys`): key `existing` of `path` holds `at` already, where\n`key` would go.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "existing": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "path",
+        "key",
+        "at",
+        "existing"
+      ],
+      "type": "object"
+    },
     "LayerUnavailable": {
       "additionalProperties": false,
       "description": "`LAYER_UNAVAILABLE`: a layer this build cannot draw. The preflight lists its verdicts as\n`items` only. A skip names its `reason`: `notYet` (a pack transition's `transition` and\n`transitionKind`), `noSource`, `svgUnchecked` (`asset`, `why`, `retryable`, the font\n`families`, a refused face's `cause` code and `causeReason`); the preview's\n`rasterWorkerCrashed` names the `layer`, its `cause` and `detail`. A matte track's layer\nreported on the layer it masks (arch D47) names that layer's `mask`, the `track`, the\n`source` layer (`sourceDrawn`, a mask of its own as `sourceMask`) and, through nested\ntracks, `via`. A render frame's refusal adds `at`, `frame`, `items`.",
@@ -4519,6 +7687,95 @@
       },
       "type": "object"
     },
+    "LeaseLost": {
+      "additionalProperties": false,
+      "description": "`LEASE_LOST`: the lease was lost (`cause`, why), or changed during a write (`{}`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LeaseTakeoverRefused": {
+      "additionalProperties": false,
+      "description": "`LEASE_TAKEOVER_REFUSED`: the lease was not taken over (`reason`: `HELD`, `CONTENDED`,\n`STALE_UNCONFIRMED`, `CONFIRM_REQUIRED`, `UNAVAILABLE`, a newer server's): its `holder`,\n`epoch` and age by the server's clock (`ageServerMs`, null when unknown); project\n`projectId`.",
+      "properties": {
+        "ageServerMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "epoch": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "holder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "LibraryIdTaken": {
       "additionalProperties": false,
       "description": "`LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.",
@@ -4530,6 +7787,74 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "LinkLegsOverlap": {
+      "additionalProperties": false,
+      "description": "`LINK_LEGS_OVERLAP` (`item.move`): two linked items that would land on one track.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "track"
       ],
       "type": "object"
     },
@@ -6216,6 +9541,79 @@
       ],
       "type": "object"
     },
+    "MoveIntoItself": {
+      "additionalProperties": false,
+      "description": "`MOVE_INTO_ITSELF` (`item.move`): a ripple move to a time `at` inside the item itself.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "end": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "item",
+        "at",
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
     "NameChange": {
       "additionalProperties": false,
       "description": "One change the window refuses.",
@@ -6251,6 +9649,219 @@
       ],
       "type": "string"
     },
+    "NameTaken": {
+      "additionalProperties": false,
+      "description": "`NAME_TAKEN`: display name `name` is held by branch `branch`, or is a checkpoint of\n`branch` already (at `seq`, made by `txId`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "NestedCycle": {
+      "additionalProperties": false,
+      "description": "`NESTED_CYCLE`: a timeline nesting itself or nesting more than `maxDepth` deep (the root\ncounted): evaluation names the chain (`timelines`), a nested insert the host and target\nwith the `depth`; the compositor's skip names the `timeline` it did not enter.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depth": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxDepth": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeline": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timelines": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "maxDepth"
+      ],
+      "type": "object"
+    },
+    "NestedTooLarge": {
+      "additionalProperties": false,
+      "description": "`NESTED_TOO_LARGE` (`eval`): nested items holding more than `max` layers at once, or a\nrange meeting more than `max` items inside nested timelines; `timelines` the chain.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timelines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "timelines",
+        "max"
+      ],
+      "type": "object"
+    },
     "NetworkUnfilteredReason": {
       "description": "Why `SANDBOX_NETWORK_UNFILTERED` was raised.",
       "enum": [
@@ -6258,6 +9869,720 @@
         "statusUnreadable"
       ],
       "type": "string"
+    },
+    "NewerFormat": {
+      "additionalProperties": false,
+      "description": "`NEWER_FORMAT`: a `kind` of document written by a newer model: at `schemaVersion` (needing\n`minSchemaVersion`) where this code reads `supported`, `class` `breaking` or `additive`; a\nrecord of an unknown `recordKind`; a record (`txId`, on `branch` from `sinceSeq`) or a\nbranch (from `sinceSeq` or the client's `sinceRev`) read only in part.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "minSchemaVersion": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "recordKind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schemaVersion": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sinceRev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sinceSeq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "supported": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "supported"
+      ],
+      "type": "object"
+    },
+    "NotAProjectDb": {
+      "additionalProperties": false,
+      "description": "`NOT_A_PROJECT_DB`: the file at `path` is no Finisher project database (SQLite's `reason`,\nits `applicationId` and `userVersion`, or a `minReaderVersion` that does not read).",
+      "properties": {
+        "applicationId": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minReaderVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userVersion": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "NotAdjacent": {
+      "additionalProperties": false,
+      "description": "`NOT_ADJACENT`: a slide against an item that does not touch it (`neighbour`), a roll with\nno item touching the `edge`, a transition `between` two items that do not touch, a caption\nmerge `with` a caption that is not the next one.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "between": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "edge": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "neighbour": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "with": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "NotFoundDetails": {
+      "additionalProperties": false,
+      "description": "`NOT_FOUND`: no such thing. For an entity, `kind` and `id`, with the ids of its kind\n(`alternatives`, the closest when there are more than `alternativesTotal` shows) and the\nwhole tagged ids it may mean (`didYouMean`, `apply::hint_not_found` and `fin`'s\n`addr::not_found`); a pending tx's `placeholder` (null when it names none); a checkpoint's\n`name` on its `branch`, a merge's `id`; a recover `group`; a font face of an `asset`\n(`alternatives` its faces); a file's video track (`kind: videoTrack`, `asset`). In the\nserver: a timeline among the `known` ones, a content pack's `name` (`available`), a format\n`template`, an agent session's node (`sessionId`, `fromNode`) or blob (`ref`), a\nworkspace or ACL `path`, a device `id`, a media file's `target`. `fin`'s stale default\nbranch names the `source` it came from, a flag's lookup the `field` (`fin`'s `addr`).\nAn item's parameter check names the `item` whose asset ref names a missing asset.",
+      "properties": {
+        "alternatives": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "alternativesTotal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "available": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "didYouMean": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fromNode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "known": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "placeholder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NotFoundTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "template": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "NotFoundTarget": {
+      "additionalProperties": false,
+      "description": "The media file a `NOT_FOUND` names (the preview's `cap-urls`): a media job's file by its\n`key` and `file`, or a project asset's original (`projectId`, `asset`, `branch`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "NothingToRedo": {
+      "additionalProperties": false,
+      "description": "`NOTHING_TO_REDO` (`history::undo`): stack `stack` of `author` has nothing to redo on\n`branch`, or its top `undo` was written by `undoAuthor` (`reason: foreignUndo`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "partial": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "redoFailed": {
+          "items": {
+            "$ref": "#/$defs/RedoFailed"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "redone": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stack": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toRun": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "undo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "undoAuthor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "undone": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branch",
+        "author"
+      ],
+      "type": "object"
+    },
+    "NothingToUndo": {
+      "additionalProperties": false,
+      "description": "`NOTHING_TO_UNDO` (`history::undo`): stack `stack` of `author` has nothing to undo on\n`branch` (after `checkpointSeq` for an undo to a checkpoint). An agent's rollback adds its\nown keys, as `CONFLICT`'s.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checkpointSeq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "partial": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "redoFailed": {
+          "items": {
+            "$ref": "#/$defs/RedoFailed"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "redone": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stack": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toRun": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "undone": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branch",
+        "author"
+      ],
+      "type": "object"
     },
     "OriginalsMissing": {
       "additionalProperties": false,
@@ -6368,6 +10693,83 @@
       },
       "type": "object"
     },
+    "OverwriteSplitsItem": {
+      "additionalProperties": false,
+      "description": "`OVERWRITE_SPLITS_ITEM` (`ops::util::carve`): an overwrite of `[from, to)` strictly inside\nitem `[start, end)`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/Rational"
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "$ref": "#/$defs/Rational"
+        },
+        "to": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "item",
+        "start",
+        "end",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "PackageTooLarge": {
       "additionalProperties": false,
       "description": "`PACKAGE_TOO_LARGE` (8A Task 2): the package has `got` of `reason` (bytes, files, …), over\nits `limit`.",
@@ -6411,6 +10813,361 @@
         "reason"
       ],
       "type": "object"
+    },
+    "ParamAnimated": {
+      "additionalProperties": false,
+      "description": "`PARAM_ANIMATED` (`param.set`): a static set of a path `keyframes` keys animate.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keyframes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "path",
+        "keyframes"
+      ],
+      "type": "object"
+    },
+    "ParamNotAnimatable": {
+      "additionalProperties": false,
+      "description": "`PARAM_NOT_ANIMATABLE` (`keyframe.set`): a keyframe on a path that cannot be animated.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ParamUnknown": {
+      "additionalProperties": false,
+      "description": "`PARAM_UNKNOWN`: a path with no spec in its scope (`scope`, or the `item` and its `kind`;\nan effect kind the model lacks names it as `kind`, with `reason: notYet`), with the closest\npaths or kinds (`alternatives`) and, for an effect param, the item's `effects`.",
+      "properties": {
+        "alternatives": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effects": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "specOnly": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ParamWrongType": {
+      "additionalProperties": false,
+      "description": "`PARAM_TYPE`: a value of the wrong shape for `path`: what it takes (`expected`) and what it\ngot (`got`, the value's kind, or the asset's kind for an asset ref of the wrong `kinds`);\n`fin` names the `input` it could not read instead.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "got": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kinds": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "specOnly": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "expected"
+      ],
+      "type": "object"
+    },
+    "PatchKind": {
+      "description": "The kinds of entity a patch upserts or removes, in the order a patch lists them.",
+      "enum": [
+        "asset",
+        "bin",
+        "style",
+        "timeline",
+        "track",
+        "item"
+      ],
+      "type": "string"
     },
     "PendingFull": {
       "additionalProperties": false,
@@ -7963,6 +12720,217 @@
       ],
       "type": "object"
     },
+    "ProjectCopy": {
+      "additionalProperties": false,
+      "description": "`PROJECT_COPY`: the folder at `path` is a copy of project `projectId`, whose `original`\nthis server uses.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "original": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "path",
+        "original"
+      ],
+      "type": "object"
+    },
+    "ProjectDbMismatch": {
+      "additionalProperties": false,
+      "description": "`PROJECT_DB_MISMATCH`: the database at `path` is project `dbProjectId`'s, not `projectId`'s.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dbProjectId": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "dbProjectId",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ProjectDbMissing": {
+      "additionalProperties": false,
+      "description": "`PROJECT_DB_MISSING`: project `projectId`'s database at `path` is gone.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ProjectDirUnwritable": {
+      "additionalProperties": false,
+      "description": "`PROJECT_DIR_UNWRITABLE`: a write into the project folder at `path` failed (`reason`, the\nI/O error; `branch` for an export), or the server's project folder `root` (null: none is\nset) cannot be used (`error`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProjectExists": {
+      "additionalProperties": false,
+      "description": "`PROJECT_EXISTS`: a project at `path` already, or every folder for `name` in `root` taken.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ProjectHooksUntrusted": {
       "additionalProperties": false,
       "description": "`PROJECT_HOOKS_UNTRUSTED`: a warning; the project's hooks file does not apply (`status`:\n`untrusted`, `changed`, or `trusted` with a `reason` such as `late`).",
@@ -7984,6 +12952,273 @@
         "projectId",
         "status"
       ],
+      "type": "object"
+    },
+    "ProjectInvalid": {
+      "additionalProperties": false,
+      "description": "`PROJECT_INVALID`: the project file at `path` does not read.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ProjectNotFound": {
+      "additionalProperties": false,
+      "description": "`PROJECT_NOT_FOUND`: no project in a folder (`dir`, `path`, or `fin`'s `cwd` it searched\nup from), no project of this id (`projectId`), or a folder that now holds another project\n(`reason: changed`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProjectOriginalUnreachable": {
+      "additionalProperties": false,
+      "description": "`PROJECT_ORIGINAL_UNREACHABLE`: the `original` of project `projectId` cannot be reached to\ntell whether `path` is a copy: whether its parent is reachable, and the unmounted mount it\nis under (`originalMount`, `originalMountNetwork`; null when none).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "original": {
+          "type": "string"
+        },
+        "originalMount": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "originalMountNetwork": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "originalParentReachable": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "path",
+        "original",
+        "originalParentReachable"
+      ],
+      "type": "object"
+    },
+    "ProjectReadOnly": {
+      "additionalProperties": false,
+      "description": "`PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by\n`holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP`, `REMOTE_OWNER`, a subtree's `scope`, a\nseed's `seedBranch` and the code its rebuild failed with as `seedRebuildFailed`); a write\nacross several names the `branches` refused. The server's hash and relink refusals name\nthe `asset` alone.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branches": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "holder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seedBranch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seedRebuildFailed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProtocolError": {
+      "additionalProperties": false,
+      "description": "`PROTOCOL_ERROR` (`fin`'s client): a frame `fin` cannot read (`frame`, any JSON), or a line\npast `max` bytes from the `endpoint`; a commit sent then names its `txId` (it may or may\nnot have landed).",
+      "properties": {
+        "endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame": true,
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "ProviderAccountChanged": {
@@ -8710,6 +13945,173 @@
       ],
       "type": "object"
     },
+    "Rational": {
+      "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+      "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+      "type": "string"
+    },
+    "RebuildDeferred": {
+      "additionalProperties": false,
+      "description": "`REBUILD_DEFERRED`: a damaged database (`projectId`'s at `path`, `problem`) or a seed that\ndiffers waits for the project folder to read in full; `importError` the import's error\n(any JSON: an error of its own).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "importError": true,
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "importError"
+      ],
+      "type": "object"
+    },
+    "RebuildWouldLose": {
+      "additionalProperties": false,
+      "description": "`REBUILD_WOULD_LOSE`: a rebuild from the folder would drop `missing` records this database\nexported (through `exportedThrough`; the folder rebuilds through `rebuiltThrough`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exportedThrough": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rebuiltThrough": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "missing",
+        "exportedThrough",
+        "rebuiltThrough"
+      ],
+      "type": "object"
+    },
+    "RecordTooLarge": {
+      "additionalProperties": false,
+      "description": "`RECORD_TOO_LARGE` (export): record `txId` at `seq` on `branch` is `bytes` long, past a\nsegment's `limit`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "txId",
+        "seq",
+        "bytes",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "RedoFailed": {
+      "additionalProperties": false,
+      "description": "A branch an agent's rollback could not restore (`redoFailed`): the code its redo failed with.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "code"
+      ],
+      "type": "object"
+    },
     "RegistryAmbiguous": {
       "additionalProperties": false,
       "description": "`REGISTRY_AMBIGUOUS`: several `registries` list plugin `id`, or the `registry` it was\ninstalled from has another root now (`reason: rootChanged`).",
@@ -8902,6 +14304,86 @@
       "required": [
         "expected",
         "got"
+      ],
+      "type": "object"
+    },
+    "ReplayFailed": {
+      "additionalProperties": false,
+      "description": "`REPLAY_FAILED`: committed tx `txId` does not replay (`cause`, the replay's error: any\nJSON, an error of its own), or a stored record is not the row it is stored as (`seq`,\n`branch` against the record's `recordSeq`, `recordTxId`, `recordBranch`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": true,
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "recordBranch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recordSeq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "recordTxId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "txId"
       ],
       "type": "object"
     },
@@ -9443,6 +14925,124 @@
       ],
       "type": "object"
     },
+    "SchemaVersion": {
+      "additionalProperties": false,
+      "description": "`SCHEMA_VERSION`: a document of a model schema this code cannot read or upgrade: a\n`kind` (`record`, `snapshot`, …) at `schemaVersion` with no step to `supported`, or one\nthat is a pre-release format (`txId` as stored: any JSON); a transaction or ops at\n`actual` where `expected` is read (`reason` `skewBreaking`, `assetLocation`,\n`newInSchema9`; the `op` and `opIndex` it fails at); a project file's (`path`); `fin`'s\nprobed `field`.",
+      "properties": {
+        "actual": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "op": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schemaVersion": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "supported": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": true
+      },
+      "type": "object"
+    },
     "SecretStoreUnavailable": {
       "additionalProperties": false,
       "description": "`SECRET_STORE_UNAVAILABLE`: the keychain or secrets folder cannot be used (`reason`; the\nfolder's `what` and I/O error `kind`; the server's `platform`).",
@@ -9472,6 +15072,179 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "SeedDiffers": {
+      "additionalProperties": false,
+      "description": "`SEED_DIFFERS`, a status warning: the folder snapshots this database was rebuilt from\ndiffer from the log's replay at `seqs` (branch → seq: any JSON); `readOnly` the branches\nthat wait; the rebuild is `rebuild` (`waiting`, `due`, with how many seeds it `discarded`)\nor `rebuildFailed` (its code).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "compactionWaits": {
+          "type": "boolean"
+        },
+        "discarded": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "readOnly": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rebuild": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rebuildFailed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seqs": true
+      },
+      "required": [
+        "seqs",
+        "compactionWaits",
+        "readOnly"
+      ],
+      "type": "object"
+    },
+    "SeedPartial": {
+      "additionalProperties": false,
+      "description": "`SEED_PARTIAL`, a status warning: seeds at `seqs` (branch → seq: any JSON) this Finisher\nreads only in part; their supersede waits.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seqs": true,
+        "supersedeWaits": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "seqs",
+        "supersedeWaits"
+      ],
+      "type": "object"
+    },
+    "SeedUncompared": {
+      "additionalProperties": false,
+      "description": "`SEED_UNCOMPARED`, a status warning: the replay comparing the seeds at `seqs` (branch →\nseq: any JSON) is pending, its last step on `branch` failed (`replayFailed`, its code).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "compactionWaits": {
+          "type": "boolean"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "replayFailed": {
+          "type": "string"
+        },
+        "seqs": true
+      },
+      "required": [
+        "seqs",
+        "branch",
+        "replayFailed",
+        "compactionWaits"
+      ],
+      "type": "object"
+    },
+    "SegmentCollision": {
+      "additionalProperties": false,
+      "description": "`SEGMENT_COLLISION` (export): the segment at `path` of `branch` is another one (`reason`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "branch",
+        "reason"
+      ],
       "type": "object"
     },
     "ServerTooOld": {
@@ -9712,6 +15485,153 @@
       ],
       "type": "object"
     },
+    "SlideBlocked": {
+      "additionalProperties": false,
+      "description": "`SLIDE_BLOCKED` (`item.slide`): no room to slide by `delta`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delta": {
+          "$ref": "#/$defs/Rational"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "delta",
+        "track"
+      ],
+      "type": "object"
+    },
+    "SlotUnknown": {
+      "additionalProperties": false,
+      "description": "`SLOT_UNKNOWN` (`params::item`): a graphic slot template `asset` lacks, or one of a `kind`\nthat cannot be set; `slots` the template's.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "slot": {
+          "type": "string"
+        },
+        "slots": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "asset",
+        "slot",
+        "slots"
+      ],
+      "type": "object"
+    },
     "SourceOutOfRange": {
       "additionalProperties": false,
       "description": "`SOURCE_OUT_OF_RANGE` (an export's warning, spec §10.2): `item`'s source `time` fell outside\nits original's frames at the timeline's `at`, so its first or last frame was drawn.",
@@ -9758,6 +15678,212 @@
         "item",
         "time",
         "at"
+      ],
+      "type": "object"
+    },
+    "SrtEmptyCue": {
+      "additionalProperties": false,
+      "description": "`SRT_EMPTY_CUE`, a warning of the SRT import: the cue at timing `line` holds only tags\nand was dropped.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
+    "SrtInvalid": {
+      "additionalProperties": false,
+      "description": "`SRT_INVALID`: an SRT file breaking the format at `line` (1-based), or one `fin caption`\ncannot read as UTF-8 (`path`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SrtOverlapTrimmed": {
+      "additionalProperties": false,
+      "description": "`SRT_OVERLAP_TRIMMED`, a warning of the SRT import: the cue at timing `line` ended after\nthe next started and now ends there.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
+    "SrtShortCue": {
+      "additionalProperties": false,
+      "description": "`SRT_SHORT_CUE`, a warning of the SRT import: the cue at timing `line` is shorter than a\nframe and was dropped.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
+    "StyleInUse": {
+      "additionalProperties": false,
+      "description": "`STYLE_IN_USE` (`style.remove`): the captions that use the style.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "style": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "style",
+        "items"
       ],
       "type": "object"
     },
@@ -10222,6 +16348,209 @@
       ],
       "type": "object"
     },
+    "TimeOverflow": {
+      "additionalProperties": false,
+      "description": "`TIME_OVERFLOW`: a rational time or a sample index past 64 bits; `input` the time as\nwritten when a parse overflowed (`fin` adds the flag's `field`), else `{}`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TimelineNested": {
+      "additionalProperties": false,
+      "description": "`TIMELINE_NESTED` (`timeline.remove`): the nested items that show it.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeline": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "timeline",
+        "items"
+      ],
+      "type": "object"
+    },
+    "TimelineNotEmpty": {
+      "additionalProperties": false,
+      "description": "`TIMELINE_NOT_EMPTY` (`timeline.set` of the rate): the items it holds.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeline": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "timeline",
+        "items"
+      ],
+      "type": "object"
+    },
     "TooManyPlans": {
       "additionalProperties": false,
       "description": "`TOO_MANY_PLANS` (8A Task 9b): the principal's kind may hold `limit` open plans.",
@@ -10287,6 +16616,224 @@
       ],
       "type": "object"
     },
+    "TrackKindMismatch": {
+      "additionalProperties": false,
+      "description": "`TRACK_KIND_MISMATCH`: an item, effect, mask, transition or asset stream that does not fit\nthe track's kind (`trackKind`); `kind` the item's, effect's or transition's kind;\n`reason: notYet` for a generator, whose track rule is the client's alone.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "type": "string"
+        },
+        "trackKind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "trackKind"
+      ],
+      "type": "object"
+    },
+    "TrackLocked": {
+      "additionalProperties": false,
+      "description": "`TRACK_LOCKED` (`ops::util::lock`): an item op on a locked track (`item` the item it\nnames, null for a track-wide op).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    },
+    "TrackNotEmpty": {
+      "additionalProperties": false,
+      "description": "`TRACK_NOT_EMPTY` (`track.remove` without `withItems`): the items it holds.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "items"
+      ],
+      "type": "object"
+    },
     "TransientTooLarge": {
       "additionalProperties": false,
       "description": "`TRANSIENT_TOO_LARGE` (arch D50, #321): a drag's transient overlay (`fin-wasm`\n`core::transient`) holds more than 16 ops or 16 KiB of op JSON. It never fits on a retry:\ndescribe the drag with fewer ops. Nothing changed.",
@@ -10322,6 +16869,219 @@
         "bytes"
       ],
       "type": "string"
+    },
+    "TransitionExists": {
+      "additionalProperties": false,
+      "description": "`TRANSITION_EXISTS` (`transition.set`): the cut `between` holds `transition` already.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "between": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "transition": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transition",
+        "between"
+      ],
+      "type": "object"
+    },
+    "TransitionInvalid": {
+      "additionalProperties": false,
+      "description": "`TRANSITION_INVALID` (`ops::util::prune`): a transition left invalid by the transaction.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "between": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "type": "string"
+        },
+        "transition": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transition",
+        "track",
+        "between"
+      ],
+      "type": "object"
+    },
+    "TransitionNoHandles": {
+      "additionalProperties": false,
+      "description": "`TRANSITION_NO_HANDLES` (`transition.set`): the item on `side` (`out` or `in`) has `have`\nseconds of source past the cut; the transition reads `need`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "have": {
+          "$ref": "#/$defs/Rational"
+        },
+        "item": {
+          "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "need": {
+          "$ref": "#/$defs/Rational"
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "side": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "need",
+        "have",
+        "side"
+      ],
+      "type": "object"
     },
     "TufDelegation": {
       "additionalProperties": false,
@@ -10497,6 +17257,175 @@
       "required": [
         "code",
         "message"
+      ],
+      "type": "object"
+    },
+    "TxSetAside": {
+      "additionalProperties": false,
+      "description": "`TX_SET_ASIDE` (`fin`'s retry): transaction `txId` committed once but was set aside on\n`branch` for `reason` (`origin` the set-aside's).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "txId",
+        "branch",
+        "reason",
+        "origin"
+      ],
+      "type": "object"
+    },
+    "TxTooLarge": {
+      "additionalProperties": false,
+      "description": "`TX_TOO_LARGE`: transaction `txId` is `bytes` long as a record, past `limit`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "txId",
+        "bytes",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "UnboundPlaceholder": {
+      "additionalProperties": false,
+      "description": "`UNBOUND_PLACEHOLDER`: a placeholder no earlier op of the transaction binds, or one a\nstored record has no binding for (replay, `record`, a migration: `opIndex` and `rev`);\nan item's parameter check names the `item`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "placeholder": {
+          "type": "string"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "placeholder"
       ],
       "type": "object"
     },
@@ -10839,6 +17768,131 @@
           ]
         },
         "projectionType": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "VerifyFailed": {
+      "additionalProperties": false,
+      "description": "`VERIFY_FAILED` (`fin project verify`): the checks that `failed` (by name) and the whole\n`report` (any JSON: `project.verify`'s answer).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "failed": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "report": true
+      },
+      "required": [
+        "report",
+        "failed"
+      ],
+      "type": "object"
+    },
+    "WaitChild": {
+      "additionalProperties": false,
+      "description": "One child of an agent's wait (`WAIT_TIMEOUT.children`): its session id, status, and whether it\nis still queued.",
+      "properties": {
+        "child": {
+          "type": "string"
+        },
+        "queued": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child",
+        "status"
+      ],
+      "type": "object"
+    },
+    "WaitTimeout": {
+      "additionalProperties": false,
+      "description": "`WAIT_TIMEOUT`: what was waited for did not end in `timeoutMs`: the `jobs` (`fin wait`,\n`jobs.wait`), a media request's `job` (its waiter adds it) or a probe's file `path`, an agent's\nchildren (`ids`, with each one's state as `children`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/WaitChild"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "jobs": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutMs": {
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -11354,8 +18408,7 @@
       "class": "validation",
       "code": "ALREADY_LINKED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/AlreadyLinked"
       },
       "feature": "core"
     },
@@ -11569,8 +18622,7 @@
       "class": "conflict",
       "code": "BASE_REV_AHEAD",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BaseRevAhead"
       },
       "feature": "store"
     },
@@ -11578,8 +18630,7 @@
       "class": "validation",
       "code": "BINDINGS_MISMATCH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BindingsMismatch"
       },
       "feature": "core"
     },
@@ -11587,8 +18638,7 @@
       "class": "validation",
       "code": "BIN_CYCLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BinCycle"
       },
       "feature": "core"
     },
@@ -11596,8 +18646,7 @@
       "class": "validation",
       "code": "BIN_NOT_EMPTY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BinNotEmpty"
       },
       "feature": "core"
     },
@@ -11605,8 +18654,7 @@
       "class": "validation",
       "code": "BRANCH_AMBIGUOUS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BranchAmbiguous"
       },
       "feature": "store"
     },
@@ -11614,8 +18662,7 @@
       "class": "validation",
       "code": "BRANCH_ARCHIVED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BranchArchived"
       },
       "feature": "store"
     },
@@ -11640,8 +18687,7 @@
       "class": "validation",
       "code": "BRANCH_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/BranchNotFound"
       },
       "feature": "store"
     },
@@ -11716,8 +18762,7 @@
       "class": "validation",
       "code": "CAPTION_OVERFLOW",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CaptionOverflow"
       },
       "feature": "core"
     },
@@ -11725,8 +18770,7 @@
       "class": "validation",
       "code": "CAPTION_TOO_LONG",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CaptionTooLong"
       },
       "feature": "core"
     },
@@ -11858,8 +18902,7 @@
       "class": "validation",
       "code": "CLIP_EMPTY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ClipEmpty"
       },
       "feature": "core"
     },
@@ -11867,8 +18910,7 @@
       "class": "validation",
       "code": "CLIP_NEGATIVE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ClipNegative"
       },
       "feature": "core"
     },
@@ -11876,8 +18918,7 @@
       "class": "validation",
       "code": "CLIP_OVERLAP",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ClipOverlap"
       },
       "feature": "core"
     },
@@ -11936,8 +18977,7 @@
       "class": "denied",
       "code": "CONFIRMATION_REQUIRED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ConfirmationRequired"
       },
       "feature": "cli"
     },
@@ -11945,8 +18985,7 @@
       "class": "conflict",
       "code": "CONFLICT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ConflictDetails"
       },
       "feature": "core"
     },
@@ -11963,8 +19002,7 @@
       "class": "denied",
       "code": "CONSOLE_NEEDS_TTY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ConsoleNeedsTty"
       },
       "feature": "cli"
     },
@@ -12043,8 +19081,7 @@
       "class": "validation",
       "code": "DB_CORRUPT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DbCorrupt"
       },
       "feature": "store"
     },
@@ -12052,8 +19089,7 @@
       "class": "internal",
       "code": "DB_ERROR",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DbError"
       },
       "feature": "store"
     },
@@ -12061,8 +19097,7 @@
       "class": "unavailable",
       "code": "DB_IN_USE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DbInUse"
       },
       "feature": "store"
     },
@@ -12079,8 +19114,7 @@
       "class": "validation",
       "code": "DB_TOO_NEW",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DbTooNew"
       },
       "feature": "store"
     },
@@ -12175,8 +19209,7 @@
       "class": "validation",
       "code": "DUPLICATE_ID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DuplicateId"
       },
       "feature": "core"
     },
@@ -12184,8 +19217,7 @@
       "class": "validation",
       "code": "DUPLICATE_PLACEHOLDER",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/DuplicatePlaceholder"
       },
       "feature": "core"
     },
@@ -12438,8 +19470,7 @@
       "class": "validation",
       "code": "FONT_CATALOG_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FontCatalogInvalid"
       },
       "feature": "core"
     },
@@ -12465,8 +19496,7 @@
       "class": "validation",
       "code": "FONT_IN_USE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FontInUse"
       },
       "feature": "core"
     },
@@ -12482,8 +19512,7 @@
       "class": "validation",
       "code": "FONT_NOT_IN_CATALOG",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FontNotInCatalog"
       },
       "feature": "core"
     },
@@ -12491,8 +19520,7 @@
       "class": "validation",
       "code": "FONT_PINNED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FontPinned"
       },
       "feature": "core"
     },
@@ -12534,8 +19562,7 @@
       "class": "validation",
       "code": "GENESIS_MISMATCH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/GenesisMismatch"
       },
       "feature": "store"
     },
@@ -12567,8 +19594,7 @@
       "class": "validation",
       "code": "GUIDE_TOPIC_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/GuideTopicUnknown"
       },
       "feature": "cli"
     },
@@ -12592,8 +19618,7 @@
       "class": "conflict",
       "code": "HISTORY_REWOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/HistoryRewound"
       },
       "feature": "store"
     },
@@ -12670,8 +19695,7 @@
       "class": "validation",
       "code": "INSERT_INSIDE_CLIP",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InsertInsideClip"
       },
       "feature": "core"
     },
@@ -12697,8 +19721,7 @@
       "class": "internal",
       "code": "INVALID_ARGUMENT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InvalidArgument"
       },
       "feature": "core"
     },
@@ -12706,8 +19729,7 @@
       "class": "validation",
       "code": "INVALID_FORMAT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InvalidFormat"
       },
       "feature": "store"
     },
@@ -12715,8 +19737,7 @@
       "class": "validation",
       "code": "INVALID_ID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InvalidId"
       },
       "feature": "core"
     },
@@ -12724,8 +19745,7 @@
       "class": "validation",
       "code": "INVALID_NAME",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InvalidName"
       },
       "feature": "core"
     },
@@ -12733,8 +19753,7 @@
       "class": "validation",
       "code": "INVALID_OP",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InvalidOp"
       },
       "feature": "core"
     },
@@ -12742,8 +19761,7 @@
       "class": "internal",
       "code": "INVALID_PATCH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InvalidPatch"
       },
       "feature": "core"
     },
@@ -12751,8 +19769,7 @@
       "class": "validation",
       "code": "INVALID_PATH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InvalidPath"
       },
       "feature": "core"
     },
@@ -12787,8 +19804,7 @@
       "class": "validation",
       "code": "INVALID_TIME",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/InvalidTime"
       },
       "feature": "core"
     },
@@ -12805,8 +19821,7 @@
       "class": "internal",
       "code": "IO_ERROR",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/IoError"
       },
       "feature": "core"
     },
@@ -12955,8 +19970,7 @@
       "class": "validation",
       "code": "KEYFRAME_EXISTS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/KeyframeExists"
       },
       "feature": "core"
     },
@@ -12990,8 +20004,7 @@
       "class": "conflict",
       "code": "LEASE_LOST",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LeaseLost"
       },
       "feature": "store"
     },
@@ -12999,8 +20012,7 @@
       "class": "conflict",
       "code": "LEASE_TAKEOVER_REFUSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LeaseTakeoverRefused"
       },
       "feature": "store"
     },
@@ -13115,8 +20127,7 @@
       "class": "validation",
       "code": "LINK_LEGS_OVERLAP",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LinkLegsOverlap"
       },
       "feature": "core"
     },
@@ -13335,8 +20346,7 @@
       "class": "validation",
       "code": "MOVE_INTO_ITSELF",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/MoveIntoItself"
       },
       "feature": "core"
     },
@@ -13362,8 +20372,7 @@
       "class": "validation",
       "code": "NAME_TAKEN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NameTaken"
       },
       "feature": "store"
     },
@@ -13380,8 +20389,7 @@
       "class": "validation",
       "code": "NESTED_CYCLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NestedCycle"
       },
       "feature": "core"
     },
@@ -13389,8 +20397,7 @@
       "class": "validation",
       "code": "NESTED_TOO_LARGE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NestedTooLarge"
       },
       "feature": "core"
     },
@@ -13398,8 +20405,7 @@
       "class": "validation",
       "code": "NEWER_FORMAT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NewerFormat"
       },
       "feature": "store"
     },
@@ -13407,8 +20413,7 @@
       "class": "validation",
       "code": "NOTHING_TO_REDO",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NothingToRedo"
       },
       "feature": "store"
     },
@@ -13416,8 +20421,7 @@
       "class": "validation",
       "code": "NOTHING_TO_UNDO",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NothingToUndo"
       },
       "feature": "store"
     },
@@ -13425,8 +20429,7 @@
       "class": "validation",
       "code": "NOT_ADJACENT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NotAdjacent"
       },
       "feature": "core"
     },
@@ -13434,8 +20437,7 @@
       "class": "validation",
       "code": "NOT_A_PROJECT_DB",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NotAProjectDb"
       },
       "feature": "store"
     },
@@ -13443,8 +20445,7 @@
       "class": "validation",
       "code": "NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/NotFoundDetails"
       },
       "feature": "core"
     },
@@ -13469,8 +20470,7 @@
       "class": "validation",
       "code": "OVERWRITE_SPLITS_ITEM",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/OverwriteSplitsItem"
       },
       "feature": "core"
     },
@@ -13530,8 +20530,7 @@
       "class": "validation",
       "code": "PARAM_ANIMATED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ParamAnimated"
       },
       "feature": "core"
     },
@@ -13539,8 +20538,7 @@
       "class": "validation",
       "code": "PARAM_NOT_ANIMATABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ParamNotAnimatable"
       },
       "feature": "core"
     },
@@ -13548,8 +20546,7 @@
       "class": "validation",
       "code": "PARAM_TYPE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ParamWrongType"
       },
       "feature": "core"
     },
@@ -13557,8 +20554,7 @@
       "class": "validation",
       "code": "PARAM_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ParamUnknown"
       },
       "feature": "core"
     },
@@ -13932,8 +20928,7 @@
       "class": "validation",
       "code": "PROJECT_COPY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectCopy"
       },
       "feature": "store"
     },
@@ -13941,8 +20936,7 @@
       "class": "validation",
       "code": "PROJECT_DB_MISMATCH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectDbMismatch"
       },
       "feature": "store"
     },
@@ -13950,8 +20944,7 @@
       "class": "validation",
       "code": "PROJECT_DB_MISSING",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectDbMissing"
       },
       "feature": "store"
     },
@@ -13959,8 +20952,7 @@
       "class": "validation",
       "code": "PROJECT_DIR_UNWRITABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectDirUnwritable"
       },
       "feature": "store"
     },
@@ -13968,8 +20960,7 @@
       "class": "validation",
       "code": "PROJECT_EXISTS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectExists"
       },
       "feature": "store"
     },
@@ -13994,8 +20985,7 @@
       "class": "validation",
       "code": "PROJECT_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectInvalid"
       },
       "feature": "store"
     },
@@ -14003,8 +20993,7 @@
       "class": "validation",
       "code": "PROJECT_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectNotFound"
       },
       "feature": "store"
     },
@@ -14012,8 +21001,7 @@
       "class": "validation",
       "code": "PROJECT_ORIGINAL_UNREACHABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectOriginalUnreachable"
       },
       "feature": "store"
     },
@@ -14021,8 +21009,7 @@
       "class": "conflict",
       "code": "PROJECT_READ_ONLY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProjectReadOnly"
       },
       "feature": "store"
     },
@@ -14030,8 +21017,7 @@
       "class": "internal",
       "code": "PROTOCOL_ERROR",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ProtocolError"
       },
       "feature": "cli"
     },
@@ -14138,8 +21124,7 @@
       "class": "unavailable",
       "code": "REBUILD_DEFERRED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RebuildDeferred"
       },
       "feature": "store"
     },
@@ -14147,8 +21132,7 @@
       "class": "validation",
       "code": "REBUILD_WOULD_LOSE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RebuildWouldLose"
       },
       "feature": "store"
     },
@@ -14156,8 +21140,7 @@
       "class": "validation",
       "code": "RECORD_TOO_LARGE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RecordTooLarge"
       },
       "feature": "store"
     },
@@ -14221,8 +21204,7 @@
       "class": "validation",
       "code": "REPLAY_FAILED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ReplayFailed"
       },
       "feature": "store"
     },
@@ -14469,8 +21451,7 @@
       "class": "validation",
       "code": "SCHEMA_VERSION",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SchemaVersion"
       },
       "feature": "store"
     },
@@ -14585,8 +21566,7 @@
       "class": "internal",
       "code": "SEED_DIFFERS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SeedDiffers"
       },
       "feature": "store"
     },
@@ -14594,8 +21574,7 @@
       "class": "internal",
       "code": "SEED_PARTIAL",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SeedPartial"
       },
       "feature": "store"
     },
@@ -14603,8 +21582,7 @@
       "class": "internal",
       "code": "SEED_UNCOMPARED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SeedUncompared"
       },
       "feature": "store"
     },
@@ -14621,8 +21599,7 @@
       "class": "conflict",
       "code": "SEGMENT_COLLISION",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SegmentCollision"
       },
       "feature": "store"
     },
@@ -14786,8 +21763,7 @@
       "class": "validation",
       "code": "SLIDE_BLOCKED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SlideBlocked"
       },
       "feature": "core"
     },
@@ -14795,8 +21771,7 @@
       "class": "validation",
       "code": "SLOT_UNKNOWN",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SlotUnknown"
       },
       "feature": "core"
     },
@@ -14830,8 +21805,7 @@
       "class": "internal",
       "code": "SRT_EMPTY_CUE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SrtEmptyCue"
       },
       "feature": "core"
     },
@@ -14839,8 +21813,7 @@
       "class": "validation",
       "code": "SRT_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SrtInvalid"
       },
       "feature": "core"
     },
@@ -14848,8 +21821,7 @@
       "class": "internal",
       "code": "SRT_OVERLAP_TRIMMED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SrtOverlapTrimmed"
       },
       "feature": "core"
     },
@@ -14857,8 +21829,7 @@
       "class": "internal",
       "code": "SRT_SHORT_CUE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/SrtShortCue"
       },
       "feature": "core"
     },
@@ -14875,8 +21846,7 @@
       "class": "validation",
       "code": "STYLE_IN_USE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/StyleInUse"
       },
       "feature": "core"
     },
@@ -14977,8 +21947,7 @@
       "class": "validation",
       "code": "TIMELINE_NESTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TimelineNested"
       },
       "feature": "core"
     },
@@ -14986,8 +21955,7 @@
       "class": "validation",
       "code": "TIMELINE_NOT_EMPTY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TimelineNotEmpty"
       },
       "feature": "core"
     },
@@ -14995,8 +21963,7 @@
       "class": "validation",
       "code": "TIME_OVERFLOW",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TimeOverflow"
       },
       "feature": "core"
     },
@@ -15081,8 +22048,7 @@
       "class": "validation",
       "code": "TRACK_KIND_MISMATCH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TrackKindMismatch"
       },
       "feature": "core"
     },
@@ -15090,8 +22056,7 @@
       "class": "validation",
       "code": "TRACK_LOCKED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TrackLocked"
       },
       "feature": "core"
     },
@@ -15099,8 +22064,7 @@
       "class": "validation",
       "code": "TRACK_NOT_EMPTY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TrackNotEmpty"
       },
       "feature": "core"
     },
@@ -15116,8 +22080,7 @@
       "class": "validation",
       "code": "TRANSITION_EXISTS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TransitionExists"
       },
       "feature": "core"
     },
@@ -15125,8 +22088,7 @@
       "class": "validation",
       "code": "TRANSITION_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TransitionInvalid"
       },
       "feature": "core"
     },
@@ -15134,8 +22096,7 @@
       "class": "validation",
       "code": "TRANSITION_NO_HANDLES",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TransitionNoHandles"
       },
       "feature": "core"
     },
@@ -15191,8 +22152,7 @@
       "class": "conflict",
       "code": "TX_SET_ASIDE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TxSetAside"
       },
       "feature": "store"
     },
@@ -15200,8 +22160,7 @@
       "class": "usage",
       "code": "TX_TOO_LARGE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TxTooLarge"
       },
       "feature": "store"
     },
@@ -15218,8 +22177,7 @@
       "class": "validation",
       "code": "UNBOUND_PLACEHOLDER",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/UnboundPlaceholder"
       },
       "feature": "core"
     },
@@ -15277,8 +22235,7 @@
       "class": "validation",
       "code": "VERIFY_FAILED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/VerifyFailed"
       },
       "feature": "store"
     },
@@ -15286,8 +22243,7 @@
       "class": "unavailable",
       "code": "WAIT_TIMEOUT",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/WaitTimeout"
       },
       "feature": "cli"
     },

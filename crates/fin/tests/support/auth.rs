@@ -151,7 +151,12 @@ pub fn handshake_answer_with(frame: &Value, key: &[u8], capabilities: &[&str]) -
 
 fn failing_answer(frame: &Value, key: &[u8], code: &str) -> Value {
     handshake_answer(frame, key).unwrap_or_else(|| {
-        let error = json!({ "_tag": "FinError", "code": code, "message": "denied", "details": {}, "fix": "ask the owner" });
+        // The details each code requires (its catalogue row): a confirmation names its `reason`.
+        let details = match code {
+            "CONFIRMATION_REQUIRED" => json!({ "reason": "missing" }),
+            _ => json!({}),
+        };
+        let error = json!({ "_tag": "FinError", "code": code, "message": "denied", "details": details, "fix": "ask the owner" });
         json!({ "_tag": "Exit", "requestId": frame["id"], "exit": { "_tag": "Failure", "cause": [{ "_tag": "Fail", "error": error }] } })
     })
 }

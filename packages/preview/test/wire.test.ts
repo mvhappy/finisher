@@ -57,8 +57,10 @@ describe("wire", () => {
         branch: "main",
         rev: 0,
         reason: "GENERATION",
-        generation: { incarnation: "01fixtureincarnation000000", n: 0 },
-        expected: { incarnation: "an-older-database", n: 0 },
+        generation: 0,
+        incarnation: "01fixtureincarnation000000",
+        expected: 0,
+        expectedIncarnation: "an-older-database",
       },
       fix: "read main again (snapshot.get) and subscribe from that rev",
       // The class the server stamped (#323 Task 3b).
