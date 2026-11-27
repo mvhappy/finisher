@@ -9,9 +9,12 @@
 import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCOPES } from "@finisher/contracts";
+import type { EntryMeta } from "@finisher/core-types";
+import { analysisArtifactRef, mediaVersions } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { ANALYZE_KIND } from "../src/jobs/kinds/analyze.ts";
+import { pcm16mEntryFor } from "../src/plugins/host/calls-analysis.ts";
 import { AGENT, analysisRig, LIBRARY, bigTranscript, CHUNK_FRAMES, closeAnalysisRigs, P1, P2, TEXT, tone, unavailable } from "./support/plugin-analysis-rig.ts";
 import { ID, PERSON, VERSION, writes } from "./support/plugin-cold-rig.ts";
 
@@ -401,6 +404,84 @@ describe("analysis.get and analysis.find", () => {
   });
 });
 
+describe("admitted inputs (8C Task 17-run, owner decision 2026-11-27)", () => {
+  // `analysis.run` admits the input of every job it starts after its own evidence check passed,
+  // the live check included, which a job cannot repeat: a project-wide branchless job reads it.
+  const FP_LIVE = `fp2:${"5".repeat(64)}`;
+
+  test("a project-wide run whose only evidence was the live check reads its pcm", async () => {
+    const r = await world();
+    await r.pcm(FP_LIVE, tone(1600));
+    const job = r.job({ id: "run-live" });
+    r.inDir(job);
+    r.cold.host.calls.analysis.admit(job.id, FP_LIVE);
+    expect(codeOf(await r.call(job, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ok");
+  });
+
+  test("a job not admitted, with no vetted row, still misses", async () => {
+    const r = await world();
+    await r.pcm(FP_LIVE, tone(1600));
+    const job = r.job({ id: "run-unadmitted" });
+    r.inDir(job);
+    expect(codeOf(await r.call(job, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+  });
+
+  test("an input admitted for job A does not reach job B, and goes at release", async () => {
+    const r = await world();
+    await r.pcm(FP_LIVE, tone(1600));
+    const a = r.job({ id: "run-a" });
+    const b = r.job({ id: "run-b" });
+    r.inDir(a);
+    r.inDir(b);
+    r.cold.host.calls.analysis.admit(a.id, FP_LIVE);
+    expect(codeOf(await r.call(b, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    expect(codeOf(await r.call(a, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ok");
+    // Another input is not reached by the admission of this one.
+    expect(codeOf(await r.call(a, "media.pcm", { fingerprint: FP2, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    r.cold.host.calls.release(a.id);
+    expect(codeOf(await r.call(a, "media.pcm", { fingerprint: FP_LIVE, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+  });
+});
+
+describe("media.pcm reads the entry its recipe names (review O4)", () => {
+  /** A current `pcm16m` entry's meta of `decoderClass`, made at `createdAt`. */
+  const meta = (key: string, decoderClass: string, createdAt: number, current = true) => {
+    const v = mediaVersions();
+    return { key, fingerprint: FP1, recipe: "pcm16m", recipeVersion: current ? v.recipes["pcm16m"] : 0, renderVersion: v.renderVersion, params: { audioVersion: v.audioVersion, rate: 16_000, layout: "mono" }, decoderClass, files: [{ name: "chunk-000000.f32", bytes: 4, blake3: "0".repeat(64) }], createdAt } as unknown as EntryMeta;
+  };
+
+  test("pcm16mEntryFor: the newest current entry, of the recipe's decoder class when one is named", () => {
+    const all = [meta("a", "software", 1), meta("b", "os", 2), meta("c", "os", 3, false)];
+    expect(pcm16mEntryFor(all)?.key).toBe("b");
+    expect(pcm16mEntryFor(all, "software")?.key).toBe("a");
+    expect(pcm16mEntryFor(all, "gpu")).toBeUndefined();
+    expect(pcm16mEntryFor([...all].reverse())?.key).toBe("b");
+  });
+
+  test("an analyze job reads the entry of its recipe's decoder class; another class is a miss", async () => {
+    const r = await world();
+    await r.pcm(FP1, tone(1600));
+    const made = r.lastDecoderClass()!;
+    const feed = (decoderClass: string) => ({ recipe: { input: { fingerprint: FP1, stream: 0, feed: { recipe: "pcm16m", recipeVersion: 1, renderVersion: 1, audioVersion: 1, decoderClass } } } });
+    const frames = async (id: string, params?: Record<string, unknown>) => {
+      const job = r.job({ id, branch: "main", ...(params === undefined ? {} : { params }) });
+      r.inDir(job);
+      const a = await r.call(job, "media.pcm", { fingerprint: FP1, ...PCM });
+      return a.ok ? a.value.frames : a.error;
+    };
+    expect(await frames("o4-same", feed(made))).toBe(1600);
+    expect(await frames("o4-other", feed(made === "os" ? "gpu" : "os"))).toMatchObject({ code: "ARTIFACT_NOT_FOUND", details: { reason: "feedMissing" } });
+    // A job whose params name no recipe reads the newest, as before.
+    expect(await frames("o4-plain")).toBe(1600);
+    // Another input the job reads is not its recipe's: no decoder class is asked of it (re-check 2).
+    await r.pcm(FP_NONE, tone(800));
+    const second = r.job({ id: "o4-second", branch: "main", params: feed(made === "os" ? "gpu" : "os") });
+    r.inDir(second);
+    const got = await r.call(second, "media.pcm", { fingerprint: FP_NONE, ...PCM });
+    expect(got.ok && got.value.frames).toBe(800);
+  });
+});
+
 describe("job.submit", () => {
   const submit = (r: Awaited<ReturnType<typeof world>>, job: ReturnType<Awaited<ReturnType<typeof world>>["job"]>, params: unknown, kind = ANALYZE_KIND) => r.call(job, "job.submit", { kind, params });
 
@@ -511,6 +592,16 @@ describe("job.submit", () => {
     expect(wrongRef.ok || wrongRef.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "artifact" } });
     const wrongInput = await submit(r, job, { ...run, input: { ...run.input, fingerprint: FP1 } });
     expect(wrongInput.ok || wrongInput.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
+    // A recipe of another plugin's analyzer (its qualified id), with the id that recipe makes:
+    // refused before a dedupe could join that plugin's live job (17-run, owner decision 2026-11-27).
+    for (const analyzer of ["@finisher/speech:transcribe", "transcribe"]) {
+      const recipe = { ...run.recipe, spec: { ...run.recipe.spec, analyzer } };
+      const forged = await submit(r, job, { ...run, recipe, artifact: analysisArtifactRef(recipe, "transcript") });
+      expect(forged.ok || forged.error, analyzer).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
+    }
+    // The forced language is the recipe's too.
+    const lang = await submit(r, job, { ...run, input: { ...run.input, language: "de" } });
+    expect(lang.ok || lang.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
     expect(r.cold.host.calls.submits.chains()).toBe(0);
   });
 

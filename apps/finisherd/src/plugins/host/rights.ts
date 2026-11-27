@@ -208,6 +208,24 @@ export function narrowRights(rights: JobRights, live: Invoker | undefined): JobR
   };
 }
 
+/**
+ * `rights` with library reach only (8C Task 17-run's `analysis.runLibrary`; Task 18's
+ * `StageSpec.job` reuses it, Decision 21, pl §3.7): no project, no branch, no project scope,
+ * the libraries (narrowed to `only` when given) and grants kept, hashed again at the same generation. A job with these rights
+ * reaches a library file by its catalogue row alone (`calls-analysis.ts`).
+ */
+export function libraryOnlyRights(rights: JobRights, only?: ReadonlyArray<string>): JobRights {
+  const libraries: Reach = rights.libraries === "all" ? (only === undefined ? "all" : [...only]) : rights.libraries.filter((l) => only === undefined || only.includes(l));
+  const hashed: HashedRights = {
+    class: rights.class,
+    scopes: rights.scopes.filter((s) => s !== "project.read" && s !== "project.write"),
+    projects: [],
+    libraries,
+    grants: rights.grants.map((g) => structuredClone(g)),
+  };
+  return { principal: { ...rights.principal }, ...hashed, rightsHash: rightsHash(hashed), generation: rights.generation };
+}
+
 export function permissionDenied(perm: string, missing: "grant" | "invoker"): FinError {
   return finError(
     "PLUGIN_PERMISSION_DENIED",

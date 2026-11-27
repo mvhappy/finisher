@@ -27,7 +27,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_TEXT_MAX, type ListedSavedPrompt, type ProjectRulesStatus, PROMPT_STRING_MAX, SavedPrompt, type SavedPromptParam, type SavedPromptSource } from "@finisher/contracts";
+import { AGENT_TEXT_MAX, type ErrorDetails, type ListedSavedPrompt, type ProjectRulesStatus, PROMPT_STRING_MAX, SavedPrompt, type SavedPromptParam, type SavedPromptSource } from "@finisher/contracts";
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
 import { readAgentSettings } from "./settings.ts";
@@ -124,7 +124,7 @@ function coerce(q: SavedPromptParam, value: unknown): string {
 
 /** The first prompt for a run: the template with each slot's typed value; `AGENT_ARGS` naming the field. */
 export function expand(p: SavedPrompt, given: Readonly<Record<string, unknown>>): string {
-  const args = (field: string, reason: string, extra: Record<string, unknown> = {}) =>
+  const args = (field: string, reason: string, extra: Partial<ErrorDetails["AGENT_ARGS"]> = {}) =>
     finError("AGENT_ARGS", `saved prompt ${p.name}: parameter ${field}: ${reason}`, { prompt: p.name, field, reason, ...extra }, `give ${field} as the prompt's parameter list says (finisherd agent prompts)`);
   const known = new Map(p.params.map((q) => [q.name, q]));
   for (const k of Object.keys(given)) if (!known.has(k)) throw args(k, "unknown", { params: [...known.keys()] });
@@ -135,7 +135,7 @@ export function expand(p: SavedPrompt, given: Readonly<Record<string, unknown>>)
     try {
       values.set(q.name, coerce(q, v));
     } catch (e) {
-      throw args(q.name, (e as Error).message, { ...(q.min === undefined ? {} : { min: q.min }), ...(q.max === undefined ? {} : { max: q.max }), ...(q.values === undefined ? {} : { values: q.values }) });
+      throw args(q.name, (e as Error).message, { ...(q.min === undefined ? {} : { min: q.min }), ...(q.max === undefined ? {} : { max: q.max }), ...(q.values === undefined ? {} : { values: [...q.values] }) });
     }
   }
   const text = p.template.replace(SLOT, (_, n: string) => values.get(n)!);

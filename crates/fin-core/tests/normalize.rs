@@ -191,22 +191,25 @@ fn normalize_makes_insert_values_canonical() {
 }
 
 /// CORE-3: an older schema is committed at the current one only when every step up is an
-/// identity for client txs. Since 8 → 9 (arch D40) no tx at 2 to 8 is: it is left at its
-/// schema and the apply refuses it `SCHEMA_VERSION` naming both, until `fin` and the WASM
-/// client adopt `upcast_client_tx` (sub-project 9). Newer and unknown versions likewise. A tx
-/// at 9 crosses only the additive 9 → 10 (#316) and is committed at 10 (at the synthetic
-/// schema past it under the test-only additive skew step, #317).
-// The breaking skew step (#317) refuses the tx at 9 too.
+/// identity for client txs. Since 12 → 13 (#728: a client's `caption.merge` at 12 kept a
+/// source) no older tx is: it is left at its schema and the apply refuses it `SCHEMA_VERSION`
+/// naming both, until `fin` and the WASM client adopt `upcast_client_tx` (sub-project 9), which
+/// refuses only the merge. Newer and unknown versions likewise. Under the test-only additive
+/// skew step (#317) a tx at the real schema is committed at the synthetic one past it.
+// The breaking skew step (#317) refuses the tx at the real schema too.
 #[cfg(not(feature = "test-skew-breaking"))]
 #[test]
 fn client_tx_at_an_older_schema_is_refused_by_the_apply() {
     let p = with_clips(&[5, 5]);
-    let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
-    t.schema_version = 9;
-    let n = normalize(t).unwrap();
-    assert_eq!(n.schema_version, SCHEMA_VERSION);
-    apply_tx_mode(&p, &n, &mut MemIds::after(&p), ApplyMode::Client).unwrap();
-    for v in (0..9).filter(|&v| v != 1).chain([SCHEMA_VERSION + 1]) {
+    let real = fin_core::REAL_SCHEMA_VERSION;
+    if real < SCHEMA_VERSION {
+        let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
+        t.schema_version = real;
+        let n = normalize(t).unwrap();
+        assert_eq!(n.schema_version, SCHEMA_VERSION);
+        apply_tx_mode(&p, &n, &mut MemIds::after(&p), ApplyMode::Client).unwrap();
+    }
+    for v in (0..real).filter(|&v| v != 1).chain([SCHEMA_VERSION + 1]) {
         let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
         t.schema_version = v;
         let n = normalize(t).unwrap();

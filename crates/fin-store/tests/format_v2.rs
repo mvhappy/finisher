@@ -448,16 +448,16 @@ fn migration_0002_from_4a_fixture() {
         .unwrap();
     // 0003 (4C's version bump), 0004 (5E's drops index), 0005 (the keyframe-ids bump), 0006
     // (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the model-v6 bump), 0009 (the
-    // model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's namespaces), 0012 (model v9), 0013 (U2 stage 2's version bump), 0014 (#639's present marks), 0015 (#724's model-v11 bump) and 0016 (U2 stage 3's lease floor) run after
+    // model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's namespaces), 0012 (model v9), 0013 (U2 stage 2's version bump), 0014 (#639's present marks), 0015 (#724's model-v11 bump), 0016 (U2 stage 3's lease floor) and 0017 (#728's model-v13 bump) run after
     // 0002.
-    assert_eq!((v, DB_VERSION), (16, 16));
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("16"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("16"));
+    assert_eq!((v, DB_VERSION), (17, 17));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("17"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("17"));
     assert_eq!(branch_rows(&conn), main_only());
     assert!(link_rows(&conn).is_empty());
     let names = backups(store.db_path());
     assert!(
-        names.iter().any(|n| n.starts_with("pre-migrate-1-16-")),
+        names.iter().any(|n| n.starts_with("pre-migrate-1-17-")),
         "{names:?}"
     );
     // The records 4A wrote are kept byte for byte.
@@ -494,16 +494,16 @@ fn sp2_fixture_migrates_through_0002() {
         .unwrap();
     // 0003 (4C's version bump), 0004 (5E's drops index), 0005 (the keyframe-ids bump), 0006
     // (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the model-v6 bump), 0009 (the
-    // model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's namespaces), 0012 (model v9), 0013 (U2 stage 2's version bump), 0014 (#639's present marks), 0015 (#724's model-v11 bump) and 0016 (U2 stage 3's lease floor) run after
+    // model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's namespaces), 0012 (model v9), 0013 (U2 stage 2's version bump), 0014 (#639's present marks), 0015 (#724's model-v11 bump), 0016 (U2 stage 3's lease floor) and 0017 (#728's model-v13 bump) run after
     // 0002.
-    assert_eq!(v, 16);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("16"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("16"));
+    assert_eq!(v, 17);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("17"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("17"));
     assert_eq!(branch_rows(&conn), main_only());
     assert!(link_rows(&conn).is_empty());
     let names = backups(&db);
     assert_eq!(names.len(), 1, "{names:?}");
-    assert!(names[0].starts_with("pre-migrate-0-16-"), "{names:?}");
+    assert!(names[0].starts_with("pre-migrate-0-17-"), "{names:?}");
 }
 
 #[test]
@@ -512,8 +512,8 @@ fn fresh_project_has_main_branch_row() {
     let a = e.create("a");
     let conn = read_only(a.db_path());
     assert_eq!(branch_rows(&conn), main_only());
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("16"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("16"));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("17"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("17"));
 }
 
 #[test]

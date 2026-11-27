@@ -19,6 +19,7 @@
  * (`stale`); it rejects only with an error the player acts on (`GPU_DEVICE_LOST`: remount once,
  * then the fallback).
  */
+import lottieClient from "./lottie/client.json" with { type: "json" };
 import type { CapTarget } from "./session/cap-urls.ts";
 import type { FinErrorLike, PreviewRpc } from "./session/rpc.ts";
 import type { FramePlanLike, PlanLayerLike } from "./notices.ts";
@@ -42,6 +43,11 @@ export interface DrawRequest {
   readonly dragging: boolean;
   /** Playback: answer at once with what is held, fetch ahead (rather than wait for this frame). */
   readonly playing: boolean;
+  /**
+   * The session's state the plan is of: a number the player bumps on every new state (a snapshot
+   * or an applied record). A provider that holds pictures keys them by it; absent: one state.
+   */
+  readonly state?: number;
 }
 
 /** One layer the picture left out, as `fin look` reports it (`LookSkipped`). */
@@ -115,6 +121,22 @@ export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;
 /** The first of [`PROVIDER_ORDER`] among `available` that has not `failed`. */
 export function chooseProvider(available: readonly ProviderName[], failed: ReadonlySet<ProviderName>): ProviderName | undefined {
   return PROVIDER_ORDER.find((n) => available.includes(n) && !failed.has(n));
+}
+
+// ---- Lottie: the client's dotlottie-web path, behind its switch (6F Decisions 19–21) ----
+
+/**
+ * Whether the client draws Lottie layers itself: `lottie/client.json` `{enabled}`, the data the
+ * pair-lock gate (`scripts/check-lottie-pair.mjs`) reads too. False until Task 18 records a passing
+ * T2 measurement; until then every Lottie layer is the server's raster (`media.previewFrames
+ * {layers}`, Decision 20 (4)) and the Lottie worker (`lottie/worker.ts`, `lottie/host.ts`) is never
+ * started.
+ */
+export const LOTTIE_CLIENT: boolean = (lottieClient as { enabled?: unknown }).enabled === true;
+
+/** Where a provider's Lottie layers come from (`ProviderReport.lottie`): the Lottie worker only when `enabled`. */
+export function lottieSource(enabled: boolean = LOTTIE_CLIENT): "client" | "server" {
+  return enabled ? "client" : "server";
 }
 
 /** No GPU adapter (the server-frames provider composites nothing here). */

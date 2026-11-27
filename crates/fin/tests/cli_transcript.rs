@@ -510,6 +510,47 @@ fn captions_from_a_transcript_cite_it_and_resync_from_a_newer_one() {
     }
 }
 
+/// A merged caption has no source (#728, owner decision 2026-11-27): a resync skips it
+/// (`outcome: noop`, `reason: noSource`), and a run that only skips is a noop.
+#[test]
+fn resync_skips_a_merged_caption() {
+    let Some(mut f) = Film::new("resync_skips_a_merged_caption") else {
+        return;
+    };
+    let (c1, cap) = (f.c1.clone(), f.cap.clone());
+    f.seed('a', &counting(), 1);
+    let made = ok(f.fin(&[
+        "caption",
+        "import",
+        "--track",
+        &cap,
+        "--from-transcript",
+        &c1,
+        "--style",
+        "preset:bold",
+    ]));
+    let cap_id = |i: usize| {
+        made["bindings"][made["resolved"]["items"][i].as_str().unwrap()]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    // One caption per word ("one", "two", ...: a pause after each).
+    let (first, right) = (cap_id(0), cap_id(1));
+    // Both cite the transcript: an untouched pair resyncs as a noop.
+    let same = ok(f.fin(&["caption", "resync", &first, &right]));
+    assert_eq!(same["kind"], "noop", "{same}");
+    let merged = ok(f.fin(&["caption", "merge", &first, &right]));
+    assert_eq!(merged["kind"], "committed", "{merged}");
+    let skipped = ok(f.fin(&["caption", "resync", &first]));
+    assert_eq!(skipped["kind"], "noop", "{skipped}");
+    assert_eq!(
+        skipped["resolved"]["captions"],
+        json!([{ "item": first, "outcome": "noop", "reason": "noSource" }]),
+        "{skipped}"
+    );
+}
+
 /// A caption citing a transcript the project cannot read (gone from the cache) is
 /// `ARTIFACT_STALE {artifact, item}`.
 #[test]

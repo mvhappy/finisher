@@ -13,6 +13,7 @@ mod pending_send;
 mod pending_tests;
 pub mod session;
 mod tolerant;
+pub mod transient;
 
 /// The crate's name as the wasm module's hosts report it.
 pub const NAME: &str = "fin-wasm";
@@ -27,6 +28,10 @@ pub mod fonts;
 pub mod frames;
 #[cfg(feature = "main")]
 pub mod gop;
+/// Lottie layers through dotlottie-web: the frame, the template and its slots (Task 17; the
+/// main build only: `fin-graphics`' pure `lottie-plan`).
+#[cfg(feature = "main")]
+pub mod lottie_frame;
 /// Image and SVG rasters in the client (Task 10; the main build only: `fin-graphics`).
 #[cfg(feature = "main")]
 pub mod rasters;

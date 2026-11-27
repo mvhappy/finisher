@@ -5,7 +5,9 @@
 // `{tx}`/`{data}` becomes the `CommandOut` result. A plugin with `hooks` also announces
 // `plugin.hook` v1 (7F Decision 20): its params are a `HookRun`, the handler named by
 // `handler` answers the `HookReply` result (`allow`, `block {reason}`, `context {text}`; no
-// `modify`, spec §9.1). After each job a process started with a
+// `modify`, spec §9.1). A plugin with `analyzers` also announces `plugin.analyze` v1 (8C Task
+// 26, `analyzer-io.ts`): its params are an `AnalyzeRun`, the analyzer it names answers the
+// `AnalyzeResult`; any job may send `progress` (`host.progress`). After each job a process started with a
 // trailing `--warm` sends `ready`; any other exits. `alive` goes out every `ALIVE_MS` from
 // `hello`, and every `limits.aliveMs` of the latest `start` from then on (as fin-jobs' worker).
 // `cancel` aborts the job's signal and fails its pending calls; the job ends `JOB_CANCELLED`
@@ -18,11 +20,12 @@
 // `PLUGIN_PROTOCOL {reason: badResult}`, one over the line cap `{reason: tooLarge, bytes}`; an
 // error line that does not fit (or serialise) is sent again with its message cut to 1 KiB and
 // no details, and failing that as a fixed `PLUGIN_PROTOCOL {reason: tooLarge, bytes}`.
-import type { CommandOut, CommandRun, HookReply, HookRun, HostMethod, JobError, Op, PluginContext, PluginHookRequest as HookRequest, PluginStart, WorkerMsg } from "@finisher/core-types";
+import type { AnalyzeResult, CommandOut, CommandRun, HookReply, HookRun, HostMethod, JobError, Op, PluginContext, PluginHookRequest as HookRequest, PluginStart, WorkerMsg } from "@finisher/core-types";
+import { ANALYZE_KIND, ANALYZE_KIND_VERSION, type AnalyzerCall, decodeAnalyzeRun, toAnalyzeOut, unknownAnalyzer } from "./analyzer-io.ts";
 import { EXIT_HOST_GONE, Envelope, type EnvelopeIo, type Incoming, LineTooLong } from "./envelope.ts";
 import { cancelledError, codes, fromJobError, type PluginError, protocolError, toPluginError } from "./errors.ts";
 import { MODEL_FLOOR, MODEL_SCHEMA } from "./generated/model.ts";
-import { Host } from "./host.ts";
+import { Host, type ProgressReport } from "./host.ts";
 import { JobFiles, PLUGIN_PROTOCOL, PLUGIN_WIRE_MINOR, PLUGIN_WIRE_V, readRoots } from "./roots.ts";
 // Types only: the bundle carries no core-types (`MODEL_SCHEMA` below).
 import type { SCHEMA_VERSION } from "@finisher/core-types";
@@ -52,11 +55,16 @@ export type HookResult = HookReply | undefined | void;
 /** A hook handler: `req` is the event's request (the project by id, no folder: #439); `block` refuses a blocking event's action. */
 export type HookHandler = (req: HookRequest, host: Host) => HookResult | Promise<HookResult>;
 
+/** An analyzer: the run the host built, and the job's host (`mediaPcm`, `readWhole`, `progress`, `writeOutput`). */
+export type AnalyzerHandler = (call: AnalyzerCall, host: Host) => AnalyzeResult | Promise<AnalyzeResult>;
+
 export interface PluginDefinition {
   /** Handlers by the command's name in the manifest. */
   readonly commands?: { readonly [name: string]: CommandHandler };
   /** Hook handlers by the manifest's `contributes.hooks[].handler` name (one may serve several events). */
   readonly hooks?: { readonly [handler: string]: HookHandler };
+  /** Analyzers by the manifest's `contributes.analyzers[].id`. */
+  readonly analyzers?: { readonly [id: string]: AnalyzerHandler };
 }
 
 // `MODEL_SCHEMA` (core-types' `SCHEMA_VERSION`) and `MODEL_FLOOR` (its floor, #720) are generated
@@ -139,8 +147,12 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
   const roots = readRoots(env);
   const commands = def.commands ?? {};
   const hooks = def.hooks ?? {};
+  const analyzers = def.analyzers ?? {};
   const kinds = [{ kind: COMMAND_KIND, version: COMMAND_KIND_VERSION }];
-  if (Object.keys(hooks).length > 0) kinds.push({ kind: HOOK_KIND, version: HOOK_KIND_VERSION });
+  const hasHooks = Object.keys(hooks).length > 0;
+  const hasAnalyzers = Object.keys(analyzers).length > 0;
+  if (hasHooks) kinds.push({ kind: HOOK_KIND, version: HOOK_KIND_VERSION });
+  if (hasAnalyzers) kinds.push({ kind: ANALYZE_KIND, version: ANALYZE_KIND_VERSION });
   const pending = new Map<number, Pending>();
   let nextCall = 0;
   let job: Running | undefined;
@@ -187,7 +199,7 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     protocolError("the command's outcome is too large for one envelope line", { reason: "tooLarge", bytes }).toJobError();
 
   /** Sends a job's result; one that does not serialise is `badResult`, one past the cap `tooLarge`. */
-  function sendResult(id: string, value: CommandOut | HookReply): void {
+  function sendResult(id: string, value: CommandOut | HookReply | AnalyzeResult): void {
     const sent = trySend({ t: "result", job: id, value });
     if (sent === undefined) return;
     if (sent.failure instanceof LineTooLong) return sendError(id, tooLarge(sent.failure.bytes));
@@ -220,8 +232,18 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     });
   }
 
+  /** `j`'s progress line, sent at once by the caller (never queued behind the job); none once it is cancelled or has ended. */
+  function report(j: Running, p: ProgressReport): void {
+    if (j.ended || j.cancelled) return;
+    trySend({ t: "progress", job: j.id, ...p });
+  }
+
+  /** The job's host. */
+  const hostOf = (j: Running, ctx: PluginContext, run: CommandRun | undefined, start: PluginStart): Host =>
+    new Host(ctx, run, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files), (p) => report(j, p));
+
   /** Ends `j` with `outcome` (a cancelled job always as `JOB_CANCELLED`); `ready` or exit next. */
-  function finish(j: Running, outcome: { readonly error: JobError } | { readonly value: CommandOut | HookReply }, exit = !warm): void {
+  function finish(j: Running, outcome: { readonly error: JobError } | { readonly value: CommandOut | HookReply | AnalyzeResult }, exit = !warm): void {
     if (j.ended) return;
     end(j);
     job = undefined;
@@ -234,12 +256,14 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
 
   async function serve(j: Running, start: PluginStart): Promise<void> {
     const sj = start.job;
-    const isHook = kinds.length > 1 && sj.kind === HOOK_KIND && sj.kindVersion === HOOK_KIND_VERSION;
-    if (!isHook && (sj.kind !== COMMAND_KIND || sj.kindVersion !== COMMAND_KIND_VERSION)) {
+    const isHook = hasHooks && sj.kind === HOOK_KIND && sj.kindVersion === HOOK_KIND_VERSION;
+    const isAnalyze = hasAnalyzers && sj.kind === ANALYZE_KIND && sj.kindVersion === ANALYZE_KIND_VERSION;
+    if (!isHook && !isAnalyze && (sj.kind !== COMMAND_KIND || sj.kindVersion !== COMMAND_KIND_VERSION)) {
       const serves = kinds.map((k) => `${k.kind} v${k.version}`).join(" and ");
       throw protocolError(`this plugin serves ${serves} only`, { reason: "kind", kind: sj.kind, version: sj.kindVersion });
     }
     if (isHook) return serveHook(j, sj.params as HookRun | null, sj.extra, start);
+    if (isAnalyze) return serveAnalyze(j, sj.params, sj.extra, start);
     const run = sj.params as CommandRun;
     if (typeof run !== "object" || run === null || typeof run.command !== "string" || typeof run.rev !== "number") {
       throw protocolError("a command job's params are not a command run", { reason: "params" });
@@ -247,7 +271,7 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const ctx = contextOf(sj.extra);
     const handler = Object.hasOwn(commands, run.command) ? commands[run.command] : undefined;
     if (handler === undefined) throw protocolError(`this plugin has no command ${JSON.stringify(run.command)}`, { reason: "unknownCommand", command: run.command });
-    const host = new Host(ctx, run, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files));
+    const host = hostOf(j, ctx, run, start);
     return void finish(j, { value: toCommandOut(await handler(run.args, host), host) });
   }
 
@@ -259,12 +283,20 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const ctx = contextOf(extra);
     const handler = Object.hasOwn(hooks, run.handler) ? hooks[run.handler] : undefined;
     if (handler === undefined) throw protocolError(`this plugin has no hook handler ${JSON.stringify(run.handler)}`, { reason: "unknownHook", handler: run.handler });
-    const host = new Host(ctx, undefined, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files));
+    const host = hostOf(j, ctx, undefined, start);
     // The project by id only, whatever the host sent: an older host's `project.dir` never
     // reaches a handler (#439).
     const { project, ...rest } = req as HookRequest & { project?: { id?: unknown } | null };
     const own: HookRequest = { ...rest, ...(project === undefined || project === null ? {} : { project: { id: String(project.id) } }) };
     return void finish(j, { value: toHookOut(await handler(own, host)) });
+  }
+
+  async function serveAnalyze(j: Running, params: unknown, extra: unknown, start: PluginStart): Promise<void> {
+    const c = decodeAnalyzeRun(params);
+    const ctx = contextOf(extra);
+    const handler = Object.hasOwn(analyzers, c.analyzer) ? analyzers[c.analyzer] : undefined;
+    if (handler === undefined) throw unknownAnalyzer(c.analyzer);
+    return void finish(j, { value: toAnalyzeOut(await handler(c, hostOf(j, ctx, undefined, start))) });
   }
 
   function onStart(start: PluginStart): void {

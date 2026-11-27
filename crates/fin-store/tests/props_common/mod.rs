@@ -752,6 +752,7 @@ pub fn realise(p: &Project, what: u8, k: usize, k2: usize, n: i64, tag: usize) -
             fin_core::CaptionMerge {
                 item: cap.id.clone(),
                 with: t.items.get(i + 1)?.id.clone(),
+                keep_source: false,
             }
             .into()
         }

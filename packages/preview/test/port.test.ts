@@ -24,8 +24,11 @@ describe("rpc over a port", () => {
       mediaPcm: async () => {
         throw finErr("NOT_FOUND", { asset: "a9" });
       },
+      // 6F Task 17: the Lottie verdict the compositor provider asks from the render worker.
+      mediaTemplateVerdict: async (p: { asset: string; side?: number }) => ({ state: "pass", blake3: p.asset, side: p.side ?? 256 }),
     });
     expect(await client.mediaUrl({ key: "k1", file: "proxy.mp4" })).toEqual({ url: "/media/k1", expiresAt: 5 });
+    expect(await client.mediaTemplateVerdict({ projectId: "p1", asset: "lt1", side: 1024 })).toEqual({ state: "pass", blake3: "lt1", side: 1024 });
     await expect(client.mediaPcm({ projectId: "p1", asset: "a9" })).rejects.toEqual({ code: "NOT_FOUND", message: "NOT_FOUND", details: { asset: "a9" } });
     // A method the main side lacks is a transport failure (no `code`), never a coded error.
     const e = await client.mediaProxy({ projectId: "p1", asset: "a1" } as never).catch((x: unknown) => x);

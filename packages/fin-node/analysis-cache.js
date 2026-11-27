@@ -19,6 +19,15 @@ export function analysisArtifactRef(recipe, kind) {
   }
 }
 
+/** `tag` in its canonical BCP 47 spelling (fin-core's `canonical_language`; 8C Task 17-run). */
+export function analysisLanguage(tag) {
+  try {
+    return native.analysisLanguage(tag);
+  } catch (e) {
+    throw toFinError(e);
+  }
+}
+
 /** An `analyze` job's answer decoded and checked by fin-plugin-api's `AnalyzeResult` (8C Task 15). */
 export function analyzeResultCheck(result) {
   try {

@@ -581,7 +581,7 @@ describe("decided again after a card's allow (#589 gap 3)", () => {
 describe("ruledWorkspaceTools waiting on a card", () => {
   const S = { id: "S1", projectId: "P1", mode: "draft", role: "editor" } as unknown as Session;
   const CALL: ToolCall = { sessionId: "S1", projectId: "P1", runId: "R1", callId: "C1", providerId: "p1", tool: "workspace_read", input: { path: "f.txt" }, cwd: "/w", env: {} };
-  const LIMIT = () => finError("APPROVAL_LIMIT", "too many", { limit: 4 }, "wait");
+  const LIMIT = () => finError("APPROVAL_LIMIT", "too many", { limit: 4, scope: "session" }, "wait");
 
   function rig(o: { wait?: () => Effect.Effect<WaitOutcome, FinError>; ask?: () => Effect.Effect<undefined | { id: string; approval: Approval; reused: boolean }, FinError>; status?: () => WaitOutcome; session?: Session; platform?: NodeJS.Platform; command?: string; first?: Partial<Explained>; again?: Partial<Explained> }) {
     const ran: ToolCall[] = [];

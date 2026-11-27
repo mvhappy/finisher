@@ -1287,6 +1287,7 @@ impl World {
             2 => CaptionMerge {
                 item,
                 with: self.key(&next?.id),
+                keep_source: false,
             }
             .into(),
             _ => {

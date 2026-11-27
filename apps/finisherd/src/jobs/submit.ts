@@ -151,7 +151,7 @@ export function waitJobs(e: Engine, ids: ReadonlyArray<string>, opts: { readonly
         cleanup();
         resume(
           Effect.fail(
-            finError("WAIT_TIMEOUT", `the jobs did not finish within ${opts.timeoutMs} ms`, { jobs: ids, timeoutMs: opts.timeoutMs }, "the jobs keep running: wait for them again, or cancel them"),
+            finError("WAIT_TIMEOUT", `the jobs did not finish within ${opts.timeoutMs} ms`, { jobs: [...ids], timeoutMs: opts.timeoutMs }, "the jobs keep running: wait for them again, or cancel them"),
           ),
         );
       });

@@ -20,5 +20,6 @@ export const MEDIA_PAYLOADS: { readonly [T in Extract<FinRpcTag, `media.${string
   "media.templates": {},
   "media.matte.encode": { ...W, source: "a1", branch: "main" },
   "media.svgVerdict": { projectId: P, asset: "a1" },
+  "media.templateVerdict": { projectId: P, asset: "a1" },
   "media.url": { key: "0".repeat(64), file: "proxy.mp4" },
 };

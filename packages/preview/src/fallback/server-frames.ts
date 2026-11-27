@@ -16,6 +16,12 @@
  *   held shows the latest held frame before it (`stale`) and asks the next batch in the background,
  *   so the audio clock is never waited for (frames are skipped instead).
  * - **Skips** are the server's (`LookSkipped`, the look's own codes) of the time drawn.
+ * - **A new state asks again.** A frame is held with the state its call was asked in
+ *   (`DrawRequest.state`) and, for the time the call was for, its plan (`planJson`). A held frame
+ *   answers a draw only when its plan is the draw's, or (a frame asked ahead, no plan of its own)
+ *   its state is the draw's; anything else is asked again. So an edit is never shown stale: not
+ *   at a time drawn before it, not at a time asked ahead before it (paused or playing), and not
+ *   by a call that was in flight when it came. Playback's stale stand-in is of the draw's state too.
  */
 import type { CapTarget } from "../session/cap-urls.ts";
 import { type FinErrorLike, isFinError } from "../session/rpc.ts";
@@ -85,6 +91,10 @@ interface Entry {
   readonly frame: number | null;
   readonly target: CapTarget;
   readonly skipped: Skipped[];
+  /** The plan it was asked for; undefined for a frame asked ahead (until a draw of its state takes it). */
+  plan: string | undefined;
+  /** The state its call was asked in. */
+  readonly state: number | undefined;
 }
 
 interface Waiting {
@@ -98,6 +108,9 @@ interface Answer {
   skipped?: Array<{ at?: unknown; item?: unknown; kind?: unknown; code?: unknown; details?: unknown; drawn?: unknown }>;
 }
 
+/** The file an answer names (its `media.url` target). */
+const fileOf = (e: Entry): string => JSON.stringify(e.target);
+
 const defaultDecode = (b: Uint8Array): Promise<unknown> => createImageBitmap(new Blob([b as BlobPart], { type: "image/webp" }));
 
 export class ServerFrames implements FrameProvider {
@@ -105,6 +118,7 @@ export class ServerFrames implements FrameProvider {
   readonly #o: ServerFramesOptions;
   readonly #answers = new Map<string, Entry>();
   readonly #byFrame = new Map<number, Entry>();
+  /** Decoded images by the file they were read from (`fileOf`): a re-answer naming it reuses it. */
   readonly #images = new Map<string, Promise<unknown>>();
   /** Shows in flight per image, and the evicted images whose close waits for them. */
   readonly #holds = new Map<Promise<unknown>, number>();
@@ -126,9 +140,14 @@ export class ServerFrames implements FrameProvider {
 
   async draw(r: DrawRequest): Promise<Drawn> {
     const hit = this.#answers.get(r.time);
-    if (hit !== undefined) return this.#show(r, hit, false);
+    if (hit !== undefined && this.#fits(hit, r)) {
+      hit.plan = r.planJson;
+      return this.#show(r, hit, false);
+    }
+    // Another state's answer (an edit since): asked again; its image stays for a re-answer naming the same file.
+    if (hit !== undefined) this.#forget(hit, true);
     if (r.playing) {
-      const near = this.#nearest(r.frame);
+      const near = this.#nearest(r.frame, r);
       if (near !== undefined) {
         if (!this.#pumping && this.#pending === undefined) this.#enqueue({ r, done: undefined });
         return this.#show(r, near, true);
@@ -215,13 +234,17 @@ export class ServerFrames implements FrameProvider {
         frame: frameTime(frame, o.fps) === time ? frame : null,
         target: { key: f.key, file: f.file },
         skipped: own.map((s) => ({ at: time, item: s.item as string, kind: String(s.kind), code: s.code as string, details: (s.details ?? {}) as Record<string, unknown>, ...(s.drawn === true ? { drawn: true } : {}) })),
+        plan: i === 0 ? r.planJson : undefined,
+        state: r.state,
       };
       this.#remember(entry);
     });
   }
 
   #remember(e: Entry): void {
-    this.#answers.delete(e.time);
+    // A new answer for a time replaces the old one; its image goes only when the file differs.
+    const old = this.#answers.get(e.time);
+    if (old !== undefined) this.#forget(old, fileOf(old) === fileOf(e));
     this.#answers.set(e.time, e);
     if (e.frame !== null) this.#byFrame.set(e.frame, e);
     while (this.#answers.size > KEPT_ANSWERS) {
@@ -230,11 +253,13 @@ export class ServerFrames implements FrameProvider {
     }
   }
 
-  #forget(e: Entry): void {
-    this.#answers.delete(e.time);
+  /** Drops `e`, and its image unless `keepImage` (the kept images' bound still applies). */
+  #forget(e: Entry, keepImage = false): void {
+    if (this.#answers.get(e.time) === e) this.#answers.delete(e.time);
     if (e.frame !== null && this.#byFrame.get(e.frame) === e) this.#byFrame.delete(e.frame);
-    const img = this.#images.get(e.time);
-    this.#images.delete(e.time);
+    if (keepImage) return;
+    const img = this.#images.get(fileOf(e));
+    this.#images.delete(fileOf(e));
     if (img !== undefined) this.#retire(img);
   }
 
@@ -251,19 +276,24 @@ export class ServerFrames implements FrameProvider {
     if (this.#retired.delete(img)) void img.then(close, () => undefined);
   }
 
-  /** The latest held frame at or before `frame`, not behind the one shown. */
-  #nearest(frame: number): Entry | undefined {
+  /** Whether held frame `e` is the picture `r` asks for: its plan, or (asked ahead) its state. */
+  #fits(e: Entry, r: DrawRequest): boolean {
+    return e.plan === undefined ? e.state === r.state : e.plan === r.planJson;
+  }
+
+  /** The latest held frame at or before `frame` of `r`'s state, not behind the one shown. */
+  #nearest(frame: number, r: DrawRequest): Entry | undefined {
     let best: Entry | undefined;
-    for (const [k, e] of this.#byFrame) if (k <= frame && (best === undefined || k > best.frame!)) best = e;
+    for (const [k, e] of this.#byFrame) if (k <= frame && e.state === r.state && (best === undefined || k > best.frame!)) best = e;
     const shown = this.#shown?.frame;
     return best !== undefined && shown !== null && shown !== undefined && best.frame! < shown ? undefined : best;
   }
 
   #image(e: Entry): Promise<unknown> {
-    let img = this.#images.get(e.time);
+    let img = this.#images.get(fileOf(e));
     if (img === undefined) {
       img = this.#o.bytes.readAll(e.target).then((b) => (this.#o.decode ?? defaultDecode)(b));
-      this.#images.set(e.time, img);
+      this.#images.set(fileOf(e), img);
       while (this.#images.size > KEPT_IMAGES) {
         const [t, old] = this.#images.entries().next().value!;
         this.#images.delete(t);

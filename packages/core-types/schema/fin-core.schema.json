@@ -3068,6 +3068,10 @@
         "item": {
           "type": "string"
         },
+        "keepSource": {
+          "description": "Internal, written only by the record step from schema 12 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 13 did. Absent when\nfalse.",
+          "type": "boolean"
+        },
         "with": {
           "type": "string"
         }
@@ -23112,6 +23116,10 @@
           "description": "The source's content fingerprint.",
           "type": "string"
         },
+        "language": {
+          "description": "The content language the analysis is forced to, in its canonical BCP 47 spelling\n([`canonical_language`]); absent: the analyzer detects it. Left out of the canonical\nJSON when absent, so an id made without one is the id made before this field existed\n(8C Task 17-run, owner decision 2026-11-27).",
+          "type": "string"
+        },
         "stream": {
           "description": "The stream index within the source.",
           "format": "uint32",
@@ -30366,6 +30374,6 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
-  "x-minReaderSchema": 11,
-  "x-schemaVersion": 12
+  "x-minReaderSchema": 13,
+  "x-schemaVersion": 13
 }

@@ -14,7 +14,7 @@ use crate::open;
 
 fn too_large(path: &Path, max: u64) -> CoreError {
     CoreError::new("FILE_TOO_LARGE", "the file is larger than the limit")
-        .with_details(json!({ "path": path.to_string_lossy(), "max": max }))
+        .with_details(json!({ "path": path.to_string_lossy(), "limit": max }))
 }
 
 /// The bytes of `path`, a regular file inside `root` (canonical) reached without a symlink, at

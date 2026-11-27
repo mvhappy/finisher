@@ -5,7 +5,8 @@
 //!
 //! - **Two states.** `committed` is the server's state at the session's rev; `speculative` is it
 //!   with the queue drawn. Frames and audio evaluate `speculative`; the state hash stays the
-//!   committed one. With nothing drawn the speculative state *is* the committed one.
+//!   committed one. With nothing drawn the speculative state *is* the committed one. A drag's
+//!   overlays are drawn over `speculative`, never in it ([`crate::core::transient`]).
 //! - **What a pending transaction is.** A client `Tx` with a client-made `txId`, normalized as
 //!   the store commits one ([`fin_core::normalize`]: a schema-1 shape upgraded) and applied as
 //!   the server applies a client's ([`fin_core::ApplyMode::Client`], ids from
@@ -64,7 +65,7 @@ use crate::core::pending_refs::{Drawn, Ref, decode, invalid, not_found, own_only
 use crate::core::pending_seen::Seen;
 use crate::core::session::Generation;
 
-/// How many txIds resolved this session are kept to refuse their reuse.
+/// How many txIds resolved this session are kept (with their real ids) to refuse their reuse.
 pub const RESOLVED_KEPT: usize = 1024;
 /// The most pending txs a session holds.
 pub const PENDING_MAX: usize = 64;
@@ -233,8 +234,8 @@ pub struct Pending {
     /// `None` while nothing is drawn: the speculative state is the committed one.
     pub(super) speculative: Option<Project>,
     pub(super) events: Vec<Event>,
-    /// The txIds resolved this session, the last [`RESOLVED_KEPT`].
-    resolved: VecDeque<String>,
+    /// The txIds resolved this session with their record's bindings, the last [`RESOLVED_KEPT`].
+    resolved: VecDeque<(String, BTreeMap<String, String>)>,
     /// The state the entries' forms are written over, while any is pending.
     pub(super) frame: Option<Frame>,
     /// The records applied after the frame's rev or the sent tx's `baseRev`, the older.
@@ -326,6 +327,14 @@ impl Pending {
         self.window = n;
     }
 
+    /// The real ids of `tx_id` if it resolved this session (the last [`RESOLVED_KEPT`]).
+    pub(super) fn resolution(&self, tx_id: &str) -> Option<&BTreeMap<String, String>> {
+        self.resolved
+            .iter()
+            .find(|(t, _)| t == tx_id)
+            .map(|(_, b)| b)
+    }
+
     pub(super) fn find(&self, tx_id: &str) -> Option<usize> {
         self.entries.iter().position(|e| e.tx_id == tx_id)
     }
@@ -345,7 +354,7 @@ impl Pending {
         }
         let ops_json = serde_json::to_string(&p.ops).map_err(invalid)?;
         let args_hash = format!("blake3:{}", blake3::hash(ops_json.as_bytes()).to_hex());
-        if self.resolved.contains(&p.tx_id) {
+        if self.resolution(&p.tx_id).is_some() {
             return Err(reused(&p.tx_id, "was already committed"));
         }
         if let Some(i) = self.find(&p.tx_id) {
@@ -566,7 +575,7 @@ impl Pending {
         if self.resolved.len() == RESOLVED_KEPT {
             self.resolved.pop_front();
         }
-        self.resolved.push_back(tx_id.to_string());
+        self.resolved.push_back((tx_id.to_string(), real.clone()));
         self.events.push(Event::Resolved {
             tx_id: tx_id.to_string(),
             rev,
