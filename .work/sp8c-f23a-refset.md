@@ -11,7 +11,7 @@ Reference set before any label: PROTOCOL.md, LABELLING.md, clips.json (seeded dr
 - uk, pt: owed until the owner imports Common Voice 27.0 (LABELLING.md).
 
 ## Next step
-- `pnpm regen` (no diff) and `node scripts/gates.mjs` under the heavy lock (both not yet run to completion: lock queue).
+- regen (no diff) and gates (58) green after merging integration 23e96b23d.
 - Land: merge integration, `merge: sp8c-f23a-refset (8C Task 23a, #684) into sp4c-edit-breadth` (Task: #815), comment SHA on #815/#684/#847; wt-done; rm target dir ~/.cache/tgt-l2-8c23.
 
 ## Blockers/questions
