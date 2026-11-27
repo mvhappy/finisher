@@ -161,6 +161,12 @@ pub const TRIGGER: usize = 200;
 pub(crate) const RETRY: Duration = Duration::from_secs(60);
 /// …and a branch above the trigger with nothing worth packing is planned again after this.
 pub(crate) const REPLAN: Duration = Duration::from_secs(10 * 60);
+/// A parked step ([`park`]) is retried with its leases at least this often, even when
+/// nothing it waits for changed: a plain I/O failure (a delete refused) changes nothing a park
+/// watches, so without it such a step could stay parked on an idle server for good. Longer than
+/// every idle window (ten minutes on a sync folder, `idle_after` in `crate::lease::params`), so the leases a retry
+/// takes are let go between two retries: each record is rewritten at most twice an hour.
+pub const PARKED_RETRY: Duration = Duration::from_secs(60 * 60);
 
 /// Why a run ended at a step that something else overtook (module docs, "Locking").
 pub(crate) const OVERTAKEN: &str =

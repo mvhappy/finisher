@@ -10,7 +10,10 @@
 //! - a lease whose ordering-rule gate is pending is not idle-released (D2, O-d);
 //! - round 4: a waiting phase 2 is not retried on a timer once its leases are released (B1);
 //!   a run whose lifting pass fails lets go of what it took (O3); a branch the run took and a
-//!   user wrote after a `CATCHING_UP` hold is kept when the run ends (O2).
+//!   user wrote after a `CATCHING_UP` hold is kept when the run ends (O2);
+//! - round 5: a kept orphan pack is not looked at again with leases once they are released,
+//!   and a parked step is retried with leases once per [`COMPACT_PARKED_RETRY`], so a folder
+//!   whose delete failed still converges.
 
 mod integration_support;
 
@@ -20,7 +23,9 @@ use std::time::Duration;
 
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
 use fin_store::lease::{LeaseState, MonoClock, names, record};
-use fin_store::{BranchCreate, CompactFail, MAIN, ReadOnlyReason, Store, TickOptions};
+use fin_store::{
+    BranchCreate, COMPACT_PARKED_RETRY, CompactFail, MAIN, ReadOnlyReason, Store, TickOptions,
+};
 use integration_support::{Env, asset, commit, edit_project_file, env};
 
 const OFF: TickOptions = TickOptions {
@@ -181,17 +186,29 @@ fn an_idle_server_takes_no_lease_for_a_step_it_cannot_run() {
 
 // K1 (b): a waiting phase-2 step keeps no lease alive across the idle window.
 
-#[test]
-fn a_waiting_phase_2_on_a_sync_folder_lets_main_and_its_branch_idle_release() {
-    let e = env();
-    released_project(&e);
+/// A sync folder (its idle window ten minutes) where `a` wrote a new branch past the trigger:
+/// its manifest is written, the grace period 30 s, `main` and the branch held. `(a, side)`.
+fn synced_side(e: &Env) -> (Store, String) {
+    released_project(e);
     edit_project_file(&e.dir, |f| {
         f.insert("storageOverride".into(), "sync:dropbox".into());
     });
     let mut a = e.open("a");
     a.set_compaction_grace_for_test(Duration::from_secs(30));
-    let side = side_with_manifest(&e, &mut a);
+    let side = side_with_manifest(e, &mut a);
     assert!(held(&a, MAIN).is_some() && held(&a, &side).is_some());
+    (a, side)
+}
+
+/// `branch`'s lease record, as a sync client would carry it.
+fn record(e: &Env, branch: &str) -> Vec<u8> {
+    fs::read(leases(e).join(names::branch_record(branch))).unwrap()
+}
+
+#[test]
+fn a_waiting_phase_2_on_a_sync_folder_lets_main_and_its_branch_idle_release() {
+    let e = env();
+    let (mut a, side) = synced_side(&e);
     // The pack has not arrived (as on a sync folder): phase 2 waits, retried every 60 s.
     let away = e.root.join("away");
     fs::create_dir_all(&away).unwrap();
@@ -221,7 +238,7 @@ fn a_waiting_phase_2_on_a_sync_folder_lets_main_and_its_branch_idle_release() {
     );
     // Released, the step is not retried on a timer: twelve more minutes with the pack still
     // missing leave both records as they are (B1, round 4).
-    let record = |b: &str| fs::read(leases(&e).join(names::branch_record(b))).unwrap();
+    let record = |b: &str| record(&e, b);
     let (main_rec, side_rec) = (record(MAIN), record(&side));
     let mut retried = 0;
     for _ in 0..72 {
@@ -440,4 +457,189 @@ fn a_run_whose_lifting_pass_fails_lets_go_of_what_it_took() {
         }
     }
     assert!(finished, "{:?}", t.compaction_status());
+}
+
+/// `dir` read-only while it lives: nothing in it can be deleted (a plain I/O failure).
+#[cfg(unix)]
+struct ReadOnlyDir(PathBuf);
+
+#[cfg(unix)]
+impl ReadOnlyDir {
+    fn new(dir: PathBuf) -> ReadOnlyDir {
+        set_mode(&dir, 0o555);
+        ReadOnlyDir(dir)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadOnlyDir {
+    fn drop(&mut self) {
+        set_mode(&self.0, 0o755);
+    }
+}
+
+#[cfg(unix)]
+fn set_mode(dir: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// The steps of `r` that waited because a delete failed.
+fn failed_deletes(r: &fin_store::TickReport) -> usize {
+    let w = &r.compact.waiting;
+    w.iter()
+        .filter(|(_, why)| why.contains("cannot delete"))
+        .count()
+}
+
+// Round 5 (1): a kept orphan pack is looked at again every 60 s, taking leases; once they
+// are released it is parked as a waiting phase 2 is.
+
+#[cfg(unix)]
+#[test]
+fn a_kept_orphan_pack_lets_main_and_its_branch_idle_release_and_stay_released() {
+    let e = env();
+    let (mut a, side) = synced_side(&e);
+    // As a crash between the packs and the manifest leaves it: no manifest names the pack.
+    for f in fs::read_dir(e.dir.join(".finisher/compaction")).unwrap() {
+        fs::remove_file(f.unwrap().path()).unwrap();
+    }
+    let dir = e.dir.join(".finisher/segments").join(&side);
+    let packs = || {
+        let files = fs::read_dir(&dir).unwrap().flatten();
+        files
+            .filter(|f| {
+                fin_store::segment::decode(&fs::read(f.path()).unwrap())
+                    .is_ok_and(|s| s.header.pack)
+            })
+            .count()
+    };
+    assert_eq!(packs(), 1);
+    // Its delete fails: the orphan is kept, and looked at again later.
+    let ro = ReadOnlyDir::new(dir.clone());
+    let mut looks = 0;
+    for _ in 0..72 {
+        e.advance(10);
+        looks += failed_deletes(&poll_with(&e, &mut a, TickOptions::default()));
+    }
+    assert!(
+        looks >= 5,
+        "the orphan was looked at: {:?}",
+        a.compaction_status()
+    );
+    assert!(released_within(&a, MAIN, 2), "{:?}", a.lease_state());
+    assert!(
+        released_within(&a, &side, 2),
+        "{:?}",
+        a.lease_state_of(&side)
+    );
+    // Released, it is not looked at with leases: twelve more minutes leave both records.
+    let (main_rec, side_rec) = (record(&e, MAIN), record(&e, &side));
+    let mut again = 0;
+    for _ in 0..72 {
+        e.advance(10);
+        again += failed_deletes(&poll_with(&e, &mut a, TickOptions::default()));
+        assert!(record(&e, MAIN) == main_rec, "main's record changed");
+        assert!(record(&e, &side) == side_rec, "{side}'s record changed");
+    }
+    assert_eq!(again, 0, "{:?}", a.compaction_status());
+    // The folder writable again, the long fallback looks once more and deletes it.
+    drop(ro);
+    let mut deleted = 0;
+    for _ in 0..(COMPACT_PARKED_RETRY.as_secs() / 30 + 4) {
+        e.advance(30);
+        deleted += poll_with(&e, &mut a, TickOptions::default())
+            .compact
+            .deleted;
+        if deleted > 0 {
+            break;
+        }
+    }
+    assert_eq!(deleted, 1, "{:?}", a.compaction_status());
+    assert_eq!(packs(), 0);
+}
+
+// Round 5 (2): a step parked after a plain I/O failure on an idle server is retried with
+// leases once per `COMPACT_PARKED_RETRY`, no more, so the folder still converges.
+
+#[cfg(unix)]
+#[test]
+fn a_phase_2_parked_after_a_failed_delete_is_retried_once_per_parked_retry() {
+    let e = env();
+    let (mut a, side) = synced_side(&e);
+    let ro = ReadOnlyDir::new(e.dir.join(".finisher/segments").join(&side));
+    // Phase 2 cannot delete the segments it replaces: it waits, retried every 60 s while
+    // `main` and the branch are held, and parked once they idle-release.
+    let (mut t, mut last) = (0, None);
+    for _ in 0..72 {
+        e.advance(10);
+        t += 10;
+        if failed_deletes(&poll_with(&e, &mut a, TickOptions::default())) > 0 {
+            last = Some(t);
+        }
+    }
+    let last = last.unwrap_or_else(|| panic!("phase 2 waited: {:?}", a.compaction_status()));
+    assert!(released_within(&a, MAIN, 2), "{:?}", a.lease_state());
+    assert!(
+        released_within(&a, &side, 2),
+        "{:?}",
+        a.lease_state_of(&side)
+    );
+    let quiet = |a: &mut Store, t: &mut u64, until: u64| {
+        let (main_rec, side_rec) = (record(&e, MAIN), record(&e, &side));
+        while *t + 30 < until {
+            e.advance(30);
+            *t += 30;
+            let r = poll_with(&e, a, TickOptions::default());
+            assert!(
+                r.compact.waiting.is_empty(),
+                "retried at {t} s: {:?}",
+                r.compact
+            );
+            assert!(
+                record(&e, MAIN) == main_rec,
+                "main's record changed at {t} s"
+            );
+            assert!(
+                record(&e, &side) == side_rec,
+                "the branch's record changed at {t} s"
+            );
+        }
+    };
+    let every = COMPACT_PARKED_RETRY.as_secs();
+    quiet(&mut a, &mut t, last + every);
+    // At the interval: one retry, with its leases, let go when the run ends.
+    let (main_rec, side_rec) = (record(&e, MAIN), record(&e, &side));
+    let (mut retries, mut at) = (0, 0);
+    for _ in 0..4 {
+        e.advance(30);
+        t += 30;
+        let n = failed_deletes(&poll_with(&e, &mut a, TickOptions::default()));
+        if n > 0 {
+            at = t;
+        }
+        retries += n;
+    }
+    assert_eq!(retries, 1, "{:?}", a.compaction_status());
+    assert!(record(&e, MAIN) != main_rec && record(&e, &side) != side_rec);
+    assert_eq!(held(&a, MAIN), None, "{:?}", a.lease_state());
+    assert_eq!(held(&a, &side), None, "{:?}", a.lease_state_of(&side));
+    // Parked again: quiet until the next interval.
+    quiet(&mut a, &mut t, at + every / 2);
+    // The folder writable again, the next retry finishes.
+    drop(ro);
+    let mut finished = false;
+    for _ in 0..(every / 60 + 4) {
+        e.advance(30);
+        if !poll_with(&e, &mut a, TickOptions::default())
+            .compact
+            .finished
+            .is_empty()
+        {
+            finished = true;
+            break;
+        }
+    }
+    assert!(finished, "{:?}", a.compaction_status());
+    assert_eq!(manifests(&e), 0);
 }

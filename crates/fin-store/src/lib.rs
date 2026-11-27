@@ -83,8 +83,8 @@ pub use commit::{CommitOpts, head_moved};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use compact::CompactFail;
 pub use compact::{
-    CompactReport, CompactionStatus, PendingCompaction, TRIGGER as COMPACT_TRIGGER,
-    grace as compaction_grace,
+    CompactReport, CompactionStatus, PARKED_RETRY as COMPACT_PARKED_RETRY, PendingCompaction,
+    TRIGGER as COMPACT_TRIGGER, grace as compaction_grace,
 };
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]

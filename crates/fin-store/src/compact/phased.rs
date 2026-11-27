@@ -146,7 +146,7 @@ fn ready(store: &Store, now: Instant) -> Vec<(ManifestName, Manifest)> {
                     now.saturating_duration_since(t) >= state::grace_of(store, Some(m))
                 })
                 && s.retry_at.is_none_or(|t| now >= t)
-                && !super::park::parked(store, s, &m.branch)
+                && !super::park::parked(store, s.parked.as_ref(), &m.branch, s.listing, now)
                 && takeable(store, &m.branch);
             ready.then(|| (n.clone(), m.clone()))
         })
@@ -184,6 +184,7 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
                 s.state = State::Grace;
             }
         }
+        cleanup::unpark(store);
     }
     let gate = store.ctl.gate();
     let want = work_leases(store, now, force);
@@ -377,13 +378,16 @@ fn run_started<A: StoreAccess>(
         let Some(step) = step else {
             return Ok(None);
         };
+        // What is left of the branch's orphans was kept: looked at again later, parked.
+        let kept = |s: &mut Store| {
+            cleanup::keep_until(s, &branch, now + RETRY);
+            let fresh = planned.fresh(s);
+            cleanup::park_orphans(s, &branch, fresh, now);
+        };
         match step {
-            // What is left of the branch's orphans was kept: looked at again later.
-            Step::Done(()) | Step::Gone | Step::Abandon(_) => {
-                with!(access, |s| cleanup::keep_until(s, &branch, now + RETRY));
-            }
+            Step::Done(()) | Step::Gone | Step::Abandon(_) => with!(access, kept),
             Step::Wait(why) => {
-                with!(access, |s| cleanup::keep_until(s, &branch, now + RETRY));
+                with!(access, kept);
                 report.waiting.push((branch.clone(), why));
             }
             Step::Stopped(why) => {
@@ -530,7 +534,8 @@ fn phase2_done(
                 s.state = State::Waiting(why.clone());
                 s.retry_at = Some(now + RETRY);
                 let branch = s.manifest.as_ref().map(|m| m.branch.clone());
-                super::park::park(store, &mut s, &branch.unwrap_or_default(), fresh);
+                let branch = branch.unwrap_or_default();
+                s.parked = super::park::park(store, &branch, s.listing, fresh, now);
                 store.compact.seen.insert(name, s);
             }
             report.waiting.push((label, why));
