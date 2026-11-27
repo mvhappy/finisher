@@ -115,7 +115,7 @@ export function changedOfJob(job: { readonly kind: string; readonly params: unkn
   const p = (job.params ?? {}) as { projectId?: unknown; branch?: unknown };
   if (typeof p.projectId !== "string") return undefined;
   const d = (job.error.details ?? {}) as { asset?: unknown; assets?: ReadonlyArray<{ asset?: unknown }> };
-  const assets = [...new Set([d.asset, ...(Array.isArray(d.assets) ? d.assets.map((a) => a.asset) : [])].filter((a): a is string => typeof a === "string"))];
+  const assets = [...new Set([d.asset, ...(Array.isArray(d.assets) ? d.assets.map((a) => a?.asset) : [])].filter((a): a is string => typeof a === "string"))];
   return assets.length === 0 ? undefined : { projectId: p.projectId, branch: typeof p.branch === "string" ? p.branch : OPEN_BRANCH, assets };
 }
 
@@ -143,9 +143,11 @@ export class AutoRefresh {
    * Considers `assets` on `branch` (module docs): each refreshed, unchanged or listed. Never fails:
    * an asset that could not be considered (a stalled volume, an unreadable file) is listed with
    * the error's code, and a project or branch that cannot be read is logged and answers nothing.
+   * `fileChanged`: only the assets whose file no longer holds the model's fingerprint (a job's
+   * `ASSET_CHANGED` may say the model moved under it, not the file: review of the fixes).
    */
-  consider(projectId: string, branch: string, assets: ReadonlyArray<string>): Promise<Considered[]> {
-    return this.#serial(projectId, () => this.#consider(projectId, branch, assets));
+  consider(projectId: string, branch: string, assets: ReadonlyArray<string>, opts: { readonly fileChanged?: boolean } = {}): Promise<Considered[]> {
+    return this.#serial(projectId, () => this.#consider(projectId, branch, assets, opts.fileChanged === true));
   }
 
   /** The open's sweep (module docs): every vetted row whose file no longer holds its fingerprint, considered on `main`. */
@@ -154,7 +156,7 @@ export class AutoRefresh {
       const changed: string[] = [];
       for (const row of this.#deps.vetted.list(projectId)) {
         try {
-          if (!(await this.#holds(row))) changed.push(row.asset);
+          if (!(await this.#holds(row.path, row.fingerprint))) changed.push(row.asset);
         } catch (e) {
           this.#log(`media: the refresh sweep could not read an original: ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -175,6 +177,7 @@ export class AutoRefresh {
       const snap = yield* deps.registry.snapshot(projectId, id);
       const records = ((snap.project ?? {}) as { assets?: Record<string, AssetRecord> }).assets ?? {};
       const branchHeld = yield* self.#branchHeld(projectId, id);
+      const roots = self.#rootsOnce();
       const out: Record<string, Refreshable> = {};
       for (const asset of assets) {
         const record = Object.hasOwn(records, asset) ? records[asset] : undefined;
@@ -184,7 +187,7 @@ export class AutoRefresh {
           out[asset] = "no";
           continue;
         }
-        const reasons = branchHeld.length > 0 ? branchHeld : yield* Effect.promise(() => self.#trust(projectId, asset, record).then((t) => ("held" in t ? t.held : []), () => [held("unreadable")]));
+        const reasons = branchHeld.length > 0 ? branchHeld : yield* Effect.promise(() => self.#trust(projectId, asset, record, roots).then((t) => ("held" in t ? t.held : []), () => [held("unreadable")]));
         out[asset] = reasons.length === 0 ? "auto" : "confirm";
       }
       return out;
@@ -202,7 +205,13 @@ export class AutoRefresh {
     return run;
   }
 
-  async #consider(projectId: string, branchRef: string, assets: ReadonlyArray<string>): Promise<Considered[]> {
+  /** The write places, read once for a run (each read resolves the CLI homes again). */
+  #rootsOnce(): () => Promise<ReadonlyArray<string>> {
+    let roots: Promise<ReadonlyArray<string>> | undefined;
+    return () => (roots ??= this.#deps.writeRoots());
+  }
+
+  async #consider(projectId: string, branchRef: string, assets: ReadonlyArray<string>, fileChanged = false): Promise<Considered[]> {
     const deps = this.#deps;
     const read = await Effect.runPromise(
       Effect.result(
@@ -218,18 +227,20 @@ export class AutoRefresh {
       return [];
     }
     const { branch, records, branchHeld } = read.success;
+    const roots = this.#rootsOnce();
     const out: Considered[] = [];
     for (const asset of assets) {
       const record = Object.hasOwn(records, asset) ? records[asset] : undefined;
       if (record === undefined || typeof record.fingerprint !== "string") continue;
-      const done = await this.#one(projectId, branch, asset, record, branchHeld);
+      if (fileChanged && (await this.#fileHolds(projectId, asset, record))) continue;
+      const done = await this.#one(projectId, branch, asset, record, branchHeld, roots);
       if (done !== undefined) out.push(done);
     }
     return out;
   }
 
   /** Conditions in order, cheapest first; one asset's outcome (`undefined`: another edit got there first). */
-  async #one(projectId: string, branch: string, asset: string, record: AssetRecord, branchHeld: ReadonlyArray<RefreshHeld>): Promise<Considered | undefined> {
+  async #one(projectId: string, branch: string, asset: string, record: AssetRecord, branchHeld: ReadonlyArray<RefreshHeld>, roots: () => Promise<ReadonlyArray<string>>): Promise<Considered | undefined> {
     const fingerprint = record.fingerprint as string;
     const list = (reasons: ReadonlyArray<RefreshHeld>): Considered => {
       this.#note(projectId, { asset, branch, fingerprint, reasons, at: this.#clock() });
@@ -238,7 +249,7 @@ export class AutoRefresh {
     if (branchHeld.length > 0) return list(branchHeld);
     let trust: Trust;
     try {
-      trust = await this.#trust(projectId, asset, record);
+      trust = await this.#trust(projectId, asset, record, roots);
     } catch (e) {
       return list([held("unreadable", { code: toFinError(e).code })]);
     }
@@ -289,7 +300,7 @@ export class AutoRefresh {
    * link inside a workspace may lead outside it). Throws when the file's place cannot be read now
    * (a stalled volume).
    */
-  async #trust(projectId: string, asset: string, record: AssetRecord): Promise<Trust> {
+  async #trust(projectId: string, asset: string, record: AssetRecord, writeRoots: () => Promise<ReadonlyArray<string>>): Promise<Trust> {
     const deps = this.#deps;
     const row = deps.vetted.get(projectId, asset);
     if (row === undefined || row.fingerprint !== record.fingerprint) return { held: [held("noVettedRow")] };
@@ -303,22 +314,28 @@ export class AutoRefresh {
     const ident = real === undefined ? undefined : await fileIdOf(real);
     if (real !== row.path || ident === undefined || ident.dev !== row.fileId.dev) return { held: [held("linkChanged")] };
     const out: RefreshHeld[] = [];
-    const roots = await deps.writeRoots();
+    const roots = await writeRoots();
     if (roots.some((r) => under(row.path, r, sep) || under(written, r, sep))) out.push(held("agentWriteRoot"));
     const last = deps.unconfined.lastAt();
     if (last !== undefined && last >= row.vettedAt) out.push(held("unconfinedSession"));
     return out.length > 0 ? { held: out } : { row, ident };
   }
 
-  /** Whether the row's file still holds the row's fingerprint (one sampled read, under the originals' limiter). */
-  async #holds(row: VettedRow): Promise<boolean> {
-    return ORIGINAL_FS.call(row.path, async () => {
-      const fh = await open(row.path, "r").catch(() => undefined);
+  /** Whether the file the record's location leads to holds its fingerprint (a file that cannot be read counts as holding it). */
+  async #fileHolds(projectId: string, asset: string, record: AssetRecord): Promise<boolean> {
+    const file = await Effect.runPromise(Effect.result(assetFile(this.#deps.registry, projectId, asset, record)));
+    return file._tag === "Failure" || (await this.#holds(file.success, record.fingerprint as string).catch(() => true));
+  }
+
+  /** Whether the file at `at` still holds `fingerprint` (one sampled read, under the originals' limiter). */
+  async #holds(at: string, fingerprint: string): Promise<boolean> {
+    return ORIGINAL_FS.call(at, async () => {
+      const fh = await open(at, "r").catch(() => undefined);
       // A file that is gone is not refreshed: its asset is offline, not changed.
       if (fh === undefined) return true;
       try {
         const s = await fh.stat({ bigint: true });
-        return !s.isFile() || (await fingerprintMatches(row.fingerprint, fh, s.size, s.mtimeNs));
+        return !s.isFile() || (await fingerprintMatches(fingerprint, fh, s.size, s.mtimeNs));
       } finally {
         await fh.close();
       }

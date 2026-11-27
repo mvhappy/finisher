@@ -363,6 +363,15 @@ describe("automatic refresh (6E Task 27)", () => {
     await listedWith(s, "agentSessionBranch", { branch: "main" });
   }, 60_000);
 
+  test("a job's ASSET_CHANGED considers only a file that changed (re-check)", async () => {
+    const s = await setup({ vet: false });
+    // The model moved under a job, the file did not: nothing listed.
+    expect(await s.auto.consider(s.pid, "main", [s.asset], { fileChanged: true })).toEqual([]);
+    expect(s.auto.listed(s.pid)).toEqual([]);
+    s.rewrite({ seconds: 5 });
+    expect(await s.auto.consider(s.pid, "main", [s.asset], { fileChanged: true })).toEqual([expect.objectContaining({ listed: [{ reason: "noVettedRow" }] })]);
+  }, 60_000);
+
   test("the open's sweep refreshes a vetted original that changed, and nothing else", async () => {
     const s = await setup();
     expect(await s.auto.sweep(s.pid)).toEqual([]);
@@ -405,6 +414,7 @@ describe("the refresh's server side (refresh-wiring.ts)", () => {
     expect(changedOfJob({ kind: "media.render", params: { projectId: "p" }, error: { code: "ASSET_CHANGED", details: { asset: "a1", assets: [{ asset: "a1" }, { asset: "a2" }] } } })).toEqual({ projectId: "p", branch: "main", assets: ["a1", "a2"] });
     expect(changedOfJob({ kind: "media.proxy", params: { projectId: "p" }, error: { code: "ORIGINALS_MISSING", details: { asset: "a1" } } })).toBeUndefined();
     expect(changedOfJob({ kind: "agent.turn", params: { projectId: "p" }, error: err })).toBeUndefined();
+    expect(changedOfJob({ kind: "media.render", params: { projectId: "p" }, error: { code: "ASSET_CHANGED", details: { assets: [null, { asset: "a3" }] } } })).toEqual({ projectId: "p", branch: "main", assets: ["a3"] });
   });
 
   test("an agent's write places: every project's workspace, the session folders, the sign-in stores", () => {
@@ -418,6 +428,8 @@ describe("the refresh's server side (refresh-wiring.ts)", () => {
     expect(linux.some((p) => p.includes("anthropic"))).toBe(true);
     const set = await cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: join(work, "cfg-claude"), CODEX_HOME: join(work, "cfg-codex") });
     expect(set).toEqual(expect.arrayContaining([join(work, "cfg-claude"), join(work, "cfg-codex")]));
+    // A relative home is refused: the check fails, and the refresh is held (fail closed).
+    await expect(cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: "rel/claude" })).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
   });
 
   test("without the session tree every branch is a live session's (fail closed)", async () => {

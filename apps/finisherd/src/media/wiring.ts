@@ -365,7 +365,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         hashFill?.jobDone(job);
         // 6E Task 27: a media job that met a changed original asks for its refresh.
         const changed = changedOfJob(job);
-        if (changed !== undefined) void autoRefresh?.consider(changed.projectId, changed.branch, changed.assets).catch(() => undefined);
+        if (changed !== undefined) void autoRefresh?.consider(changed.projectId, changed.branch, changed.assets, { fileChanged: true }).catch(() => undefined);
         if (job.kind === MEDIA_FRAMES) frames?.jobEnded(job);
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN || job.kind === MEDIA_PREVIEW_FRAMES) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_PREVIEW_FRAMES) templateJobs.ended(job.id);
