@@ -104,7 +104,7 @@ function refsOf(text) {
   const add = (kind, spec) => out.has(`${kind}:${spec}`) || out.set(`${kind}:${spec}`, { kind, spec });
   for (const m of src.matchAll(/\b(?:import|export)\b[^"'`;]*?\bfrom\s*["']([^"']+)["']/g)) add("import", m[1]);
   for (const m of src.matchAll(/\bimport\s*["']([^"']+)["']/g)) add("import", m[1]);
-  for (const m of src.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) add("import", m[1]);
+  for (const m of src.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) add("dynamic", m[1]);
   for (const m of src.matchAll(/new\s+URL\(\s*["']([^"']+)["']\s*,\s*import\.meta\.url/g)) add("url", m[1]);
   // Not an object key: wasm-bindgen's glue names the wasm module's import namespace that way (`"./x_bg.js": imports`).
   for (const m of src.matchAll(/["'](\.{1,2}\/[^"'\s]*\.(?:m?js|wasm|json))["'](?!\s*:)/g)) add("literal", m[1]);
@@ -124,7 +124,7 @@ function scripts(dir, base = dir) {
 
 /**
  * Checks the references of the dist file `rel`: `{ problems, targets }`, the targets being the
- * files (relative to `dist`) it needs.
+ * files (relative to `dist`) it needs, `eager` when loading the file fetches them (a static import).
  */
 function checkFile(dist, rel) {
   const problems = [];
@@ -132,12 +132,12 @@ function checkFile(dist, rel) {
   const text = readFileSync(join(dist, rel), "utf8");
   for (const m of withoutComments(text).matchAll(/["']([^"'\n]*node_modules[^"'\n]*)["']/g)) problems.push(`${rel}: string "${m[1]}" mentions node_modules`);
   for (const { kind, spec } of refsOf(text)) {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(spec) && kind !== "import") continue; // data: and blob: URLs
+    if (/^[a-z][a-z0-9+.-]*:/i.test(spec) && kind !== "import" && kind !== "dynamic") continue; // data: and blob: URLs
     if (spec.startsWith("/")) {
       problems.push(`${rel}: absolute specifier "${spec}"`);
       continue;
     }
-    const relative_ = spec.startsWith("./") || spec.startsWith("../") || kind !== "import";
+    const relative_ = spec.startsWith("./") || spec.startsWith("../") || (kind !== "import" && kind !== "dynamic");
     if (!relative_) {
       problems.push(`${rel}: bare specifier "${spec}"`);
       continue;
@@ -146,26 +146,33 @@ function checkFile(dist, rel) {
     const inside = relative(dist, target);
     if (inside.startsWith("..") || resolve(inside) === inside) problems.push(`${rel}: "${spec}" leaves dist/`);
     else if (!existsSync(target) || !statSync(target).isFile()) problems.push(`${rel}: "${spec}" does not exist in dist/`);
-    else targets.push(posix(inside));
+    else targets.push({ path: posix(inside), eager: kind === "import" });
   }
   return { problems, targets };
 }
 
-/** The module graph of `entry` (a path in `dist`): `{ files: Set, problems }`, wasm files included. */
+/**
+ * The module graph of `entry` (a path in `dist`): `files`, everything it names (wasm and the glue
+ * a worker imports when it starts included), `loaded`, what loading the module fetches by itself
+ * (its static imports, transitively), and the `problems` found on the way.
+ */
 export function moduleGraph(dist, entry) {
-  const files = new Set();
   const problems = [];
-  const todo = [entry];
-  while (todo.length > 0) {
-    const rel = todo.pop();
-    if (files.has(rel)) continue;
-    files.add(rel);
-    if (!/\.m?js$/.test(rel)) continue;
-    const found = checkFile(dist, rel);
-    problems.push(...found.problems);
-    todo.push(...found.targets);
-  }
-  return { files, problems };
+  const walk = (follow) => {
+    const seen = new Set();
+    const todo = [entry];
+    while (todo.length > 0) {
+      const path = todo.pop();
+      if (seen.has(path)) continue;
+      seen.add(path);
+      if (!/\.m?js$/.test(path)) continue;
+      const found = checkFile(dist, path);
+      if (follow === "all") problems.push(...found.problems);
+      todo.push(...found.targets.filter((t) => follow === "all" || t.eager).map((t) => t.path));
+    }
+    return seen;
+  };
+  return { files: walk("all"), loaded: walk("eager"), problems };
 }
 
 /** Every problem of every script in `dist`: nothing it loads may need `node_modules` or a server root. */
@@ -194,7 +201,7 @@ export function requestProblems(responses, origin, wanted) {
       out.push(`${url} is another origin`);
       continue;
     }
-    const path = url.slice(origin.length);
+    const path = url.slice(origin.length).replace(/^\/harness\/(?:[?#].*)?$/, "/harness/index.html");
     if (!path.startsWith("/harness/") && !path.startsWith("/media/")) {
       out.push(`${url} is not under /harness/ (nor a media URL)`);
       continue;

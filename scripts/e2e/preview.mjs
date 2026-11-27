@@ -212,7 +212,7 @@ export async function run() {
     for (const entry of [...entries.workers, ...entries.worklets]) {
       const graph = moduleGraph(site, entry);
       assertEqual(graph.problems, [], `the module graph of ${entry}`);
-      for (const file of graph.files) wanted.add(file);
+      for (const file of graph.loaded) wanted.add(file);
     }
     const loader = await openPage(gpu, origin, server, responses, tickets);
     const loaded = await loader.evaluate(async ({ workers, worklets }) => {

@@ -112,6 +112,8 @@ test("dist_loads_without_node_modules: the module graph of a worker is its relat
     const g = moduleGraph(dir, "render-worker.js");
     assert.deepEqual(g.problems, []);
     assert.deepEqual([...g.files].sort(), ["decode/frames.js", "render-worker.js", "util.js", "wasm/fin_wasm.js", "wasm/fin_wasm_bg.wasm"]);
+    // What loading the module fetches by itself: its static imports, transitively; the glue and the wasm come when it initialises.
+    assert.deepEqual([...g.loaded].sort(), ["decode/frames.js", "render-worker.js", "util.js"]);
     assert.deepEqual(distProblems(dir), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -159,6 +161,8 @@ test("dist_loads_without_node_modules: the requests of a page served from dist/ 
   const origin = "http://127.0.0.1:4000";
   const ok = (path, status = 200) => ({ url: `${origin}/harness/${path}`, status });
   const wanted = ["render-worker.js", "wasm/fin_wasm_bg.wasm"];
+  // The page itself: `/harness/` is `index.html`.
+  assert.deepEqual(requestProblems([{ url: `${origin}/harness/`, status: 200 }], origin, ["index.html"]), []);
   assert.deepEqual(requestProblems([ok("index.html"), ok("render-worker.js"), ok("wasm/fin_wasm_bg.wasm"), { url: `${origin}/media/abc/proxy.mp4`, status: 206 }], origin, wanted), []);
   assert.deepEqual(requestProblems([ok("render-worker.js"), ok("wasm/fin_wasm_bg.wasm", 404)], origin, wanted), [`${origin}/harness/wasm/fin_wasm_bg.wasm answered 404`, "wasm/fin_wasm_bg.wasm was never fetched with a 200"]);
   assert.deepEqual(requestProblems([ok("render-worker.js"), ok("wasm/fin_wasm_bg.wasm"), { url: `${origin}/node_modules/effect/index.js`, status: 200 }], origin, wanted), [`${origin}/node_modules/effect/index.js is not under /harness/ (nor a media URL)`]);
