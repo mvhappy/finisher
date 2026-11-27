@@ -186,6 +186,9 @@ impl Store {
     /// blocks are their own (a block a clean pass of this write lifted stays lifted).
     pub(super) fn release_taken(&mut self, taken: &[String], gate: Gate) {
         self.release_taken_by(taken, "released: the write that took it was refused", false);
+        // Every lease of `taken` is let go above (none kept busy), so `restore_gates` opens each
+        // one's entry (its `holds` filter only matters for a compaction run, which keeps some):
+        // no entry stays for a branch not held (review round 2, L1), by construction.
         self.restore_gates(taken, &gate);
     }
 

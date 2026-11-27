@@ -887,3 +887,77 @@ fn a_full_pass_applied_after_an_inline_pass_keeps_what_the_inline_pass_verified(
         "the full pass's older snapshot replaced nothing the inline pass verified"
     );
 }
+
+mod split_pass {
+    //! The phase's inline pass runs split (plan / read without the store / finish): a verdict
+    //! read before a change is not used after it (review round 3, S1).
+
+    use super::*;
+
+    #[test]
+    fn a_block_armed_again_while_the_pass_reads_is_not_lifted_by_it() {
+        let e = env();
+        let (shared, side) = released_side(&e);
+        let mut b = e.open("b");
+        let (go, reached) = hold(&mut shared.lock(), PhaseStep::Pass);
+        let writer = {
+            let (shared, side) = (shared.clone(), side.clone());
+            thread::spawn(move || phased_commit(&shared, "w1", &side, vec![asset("/m/w1.mov")]))
+        };
+        reached.recv_timeout(Duration::from_secs(10)).unwrap();
+        // While the pass reads: `side` goes, another server takes and releases it, and it is
+        // taken again, now with the directory-cache wait (another writer's record). No tick.
+        shared.lock().release_for_test(&side);
+        assert!(b.acquire_for_test(&side));
+        b.release_for_test(&side);
+        {
+            let mut s = shared.lock();
+            assert!(s.acquire_for_test(&side));
+            assert_eq!(
+                s.read_only_for(&side),
+                Some(fin_store::ReadOnlyReason::CatchingUp),
+                "armed with its wait"
+            );
+        }
+        drop(go);
+        let err = within(10, move || writer.join().unwrap()).unwrap_err();
+        assert_eq!(err.details["reason"], "CATCHING_UP", "{err:?}");
+        assert_eq!(err.details["branch"], side.as_str(), "{err:?}");
+        assert!(
+            err.details["retryAfterMs"].as_u64().unwrap() > 0,
+            "the wait is still due: {err:?}"
+        );
+    }
+
+    #[test]
+    fn a_pass_overtaken_while_it_reads_runs_again_and_lifts_the_block() {
+        let e = env();
+        let (shared, side) = released_side(&e);
+        let other = {
+            let mut s = shared.lock();
+            let o = branch(&mut s, "b1", "other");
+            s.release_for_test(&o);
+            o
+        };
+        let (go, reached) = hold(&mut shared.lock(), PhaseStep::Pass);
+        let start = shared.lock().inline_passes_for_test();
+        let writer = {
+            let (shared, side) = (shared.clone(), side.clone());
+            thread::spawn(move || phased_commit(&shared, "w1", &side, vec![asset("/m/w1.mov")]))
+        };
+        reached.recv_timeout(Duration::from_secs(10)).unwrap();
+        // While the pass reads, another acquisition (`other`, with its own inline pass) changes
+        // what it read against: its verdict is void. No tick.
+        let besides = {
+            let mut s = shared.lock();
+            let before = s.inline_passes_for_test();
+            assert!(s.acquire_for_test(&other));
+            s.inline_passes_for_test() - before
+        };
+        drop(go);
+        let w = within(10, move || writer.join().unwrap()).unwrap();
+        assert_eq!(w.rev, 3, "committed: the second pass lifted the block");
+        let phase = shared.lock().inline_passes_for_test() - start - besides;
+        assert_eq!(phase, 2, "the phase's pass ran twice");
+    }
+}

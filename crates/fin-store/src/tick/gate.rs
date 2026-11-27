@@ -49,12 +49,13 @@ impl Store {
     }
 
     /// Lifts the blocks of `clean` that an inline pass planned at `started` found caught up and
-    /// may lift: still held and blocked by an acquisition at or before `started` (one armed
+    /// may lift: still held, and lifted by a pass that started at `started` by the tick's own
+    /// rule (`Pending::lifted_by`: armed at or before it, its wait over by then; one armed
     /// since, a re-take's, waits for a pass of its own). A write's phased inline pass
     /// (`crate::write::phase`): its read ran without the store.
     pub(crate) fn lift_clean(&mut self, clean: BTreeSet<String>, started: Instant) {
         for b in clean {
-            if self.holds(&b) && self.ctl.gate_of(&b).is_some_and(|p| p.since <= started) {
+            if self.holds(&b) && self.ctl.gate_of(&b).is_some_and(|p| p.lifted_by(started)) {
                 self.ctl.open_gate(&b);
             }
         }
