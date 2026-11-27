@@ -63,6 +63,18 @@ export interface RefreshRequest {
   readonly principal?: Principal | undefined;
   /** The commit's call meta (its actor); the server's own when absent. */
   readonly meta?: CallMeta | undefined;
+  /**
+   * Task 27's own conditions on the new file, asked after the probe and before the commit, with
+   * the asset's record and the path probed: what it lists holds the refresh (`{held}`), and
+   * nothing is committed. Absent: every file `asset.update` takes.
+   */
+  readonly accept?: ((probed: Probe, record: AssetRecord, path: string) => ReadonlyArray<RefreshHeld>) | undefined;
+}
+
+/** Why a refresh was held before its commit (Task 27's conditions), with what differs. */
+export interface RefreshHeld {
+  readonly reason: string;
+  readonly details?: Readonly<Record<string, unknown>>;
 }
 
 export interface RefreshDeps {
@@ -76,14 +88,20 @@ export interface RefreshDeps {
 export type RefreshOutcome =
   | { readonly refreshed: true; readonly asset: string; readonly fingerprint: string; readonly rev: number; readonly txId: string }
   | { readonly unchanged: true; readonly asset: string; readonly rev: number }
-  | { readonly refused: FinError };
+  | { readonly refused: FinError }
+  | { readonly held: ReadonlyArray<RefreshHeld>; readonly fingerprint: string };
 
-interface AssetJson {
+/** An asset's record as a refresh reads it from the head. */
+export interface AssetRecord {
   readonly kind?: string;
   readonly location?: unknown;
   readonly fingerprint?: string;
   readonly contentHash?: string;
+  readonly duration?: string;
+  readonly video?: { readonly rate?: string; readonly width?: number; readonly height?: number };
+  readonly audio?: { readonly channels?: number; readonly sampleRate?: number };
 }
+type AssetJson = AssetRecord;
 
 interface Head {
   readonly rev: number;
@@ -150,6 +168,8 @@ export function refreshOp(deps: RefreshDeps, req: RefreshRequest): Effect.Effect
     const worker = deps.mediaProbes === undefined ? undefined : { probes: deps.mediaProbes };
     const probed: Probe = yield* probeFor(req.principal ?? REFRESH_PRINCIPAL, deps.projects, req.projectId, path, head.asset.kind === "matte" ? "matte" : undefined, undefined, worker);
     if (sameFile(head.asset, probed)) return { unchanged: true, asset: req.asset, rev: head.rev };
+    const held = req.accept?.(probed, head.asset, path) ?? [];
+    if (held.length > 0) return { held, fingerprint: probed.fingerprint };
     const op = refreshUpdate(req.asset, head.asset.location, probed);
     const meta: CallMeta = req.meta ?? { actor: { kind: "system" } };
     for (let attempt = 1; ; attempt++) {

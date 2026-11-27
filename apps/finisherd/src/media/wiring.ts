@@ -87,7 +87,9 @@ import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
 import { type MatteStagings, matteStagings } from "./matte-staging.ts";
 import { type MatteSweep, makeMatteSweep } from "./matte-sweep.ts";
-import { VettedOriginals } from "./vetted.ts";
+import { UnconfinedSessions, VettedOriginals } from "./vetted.ts";
+import { AutoRefresh } from "./refresh.ts";
+import type { RefreshPolicy } from "./refresh-wiring.ts";
 import { libraryCanonicalRoot } from "@finisher/fin-node";
 import type { VolumeIdentity } from "@finisher/core-types";
 import type { MediaHashKindDeps } from "../jobs/kinds/media.hash.ts";
@@ -136,12 +138,14 @@ export interface MediaWiring {
   readonly hashKindDeps: MediaHashKindDeps;
   /** `media.probe` of a file over the in-process sample limit (MEDIAIO-2 part 2; its engine bound by `start`). */
   readonly mediaProbes: MediaProbeWorker;
+  /** 6E Task 27: the automatic refresh's server side (`main.ts`); nothing refreshes on its own before it. */
+  readonly bindRefresh: (policy: RefreshPolicy) => void;
   /** Makes the cache and the service once the engine and the library service run. */
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches" | "locked">,
-  ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs };
+  ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs; readonly refresh: () => AutoRefresh | undefined };
 }
 
 /**
@@ -222,6 +226,22 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const early = new Set<string>();
   /** Projects opened before `start`: their files are looked at once it runs. */
   const opened = new Set<string>();
+  // 6E Task 27: the automatic refresh, made once `start` and `bindRefresh` have both run; the
+  // projects opened before it are swept then. The open's sweep follows the open's file work.
+  let autoRefresh: AutoRefresh | undefined;
+  let refreshPolicy: RefreshPolicy | undefined;
+  let refreshRegistry: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot" | "commit" | "dirOf" | "rootsOf"> | undefined;
+  const unrefreshed = new Set<string>();
+  const sweepAtOpen = (id: string): void => {
+    if (autoRefresh === undefined) unrefreshed.add(id);
+    else void (running.get(id) ?? Promise.resolve()).then(() => autoRefresh?.sweep(id)).catch((e: unknown) => log(`media: the refresh sweep failed: ${e instanceof Error ? e.message : String(e)}`));
+  };
+  const makeRefresh = (): void => {
+    if (autoRefresh !== undefined || refreshPolicy === undefined || refreshRegistry === undefined || vetted === undefined || control === undefined) return;
+    autoRefresh = new AutoRefresh({ ...refreshPolicy, registry: refreshRegistry, mediaProbes, vetted, unconfined: new UnconfinedSessions(control), log });
+    for (const id of unrefreshed) sweepAtOpen(id);
+    unrefreshed.clear();
+  };
   // #363: the orphan matte sweep (bound by `start`); projects opened before it, swept once it runs.
   let matteSweep: MatteSweep | undefined;
   const unswept = new Set<string>();
@@ -276,6 +296,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       void fileWorkOnce(id);
       if (matteSweep === undefined) unswept.add(id);
       else void matteSweep.atOpen(id);
+      sweepAtOpen(id);
     },
     onRebuilt: (id) => void fileWorkOnce(id),
     // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
@@ -307,6 +328,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     onPendingFolders: (changed) => vetted?.ledger.onPendingChange(changed) ?? (() => undefined),
     mediaProbes,
     hashKindDeps: { settle: (host, hash, job) => (hashFill === undefined ? Effect.succeed({}) : hashFill.settle(host, hash, job)) },
+    bindRefresh: (policy) => {
+      refreshPolicy = policy;
+      makeRefresh();
+    },
     start(engine, library, projects) {
       libraryDirs = () => library.registry.list();
       registry = projects;
@@ -397,8 +422,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
       // capability job of its own (the cache keeps its answer for the run; the frames service keeps
       // the probe's).
+      refreshRegistry = projects;
+      makeRefresh();
       frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
-      return { hashFill, legacyRelink, capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }), rootDirs };
+      return { hashFill, legacyRelink, capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }), rootDirs, refresh: () => autoRefresh };
     },
   };
 }

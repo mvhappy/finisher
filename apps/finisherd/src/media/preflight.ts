@@ -22,6 +22,7 @@ import { attempt, finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type ExportDestination, exportDestination } from "./destination.ts";
 import { freeBytes } from "./space.ts";
+import type { AutoRefresh } from "./refresh.ts";
 import { ORIGINAL_FS } from "./original-fs.ts";
 
 /**
@@ -107,6 +108,8 @@ export interface ExportPreflightDeps {
   readonly freeBytes?: (path: string) => Promise<number>;
   /** Which of `assets` (of `projectId` on `branch`) have a proxy in the media cache; absent: none known. */
   readonly proxies?: (projectId: string, branch: string, assets: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>, FinError>;
+  /** 6E Task 27: the automatic refresh, asked about the changed originals and started for them (never inline). */
+  readonly refresh?: Pick<AutoRefresh, "refreshable" | "consider">;
 }
 
 /** The assets the range reaches whose original cannot be read (or has no row): the ones an `ORIGINALS_MISSING` row names. */
@@ -115,6 +118,33 @@ export function goneAssets(render: RenderFacts): string[] {
   const gone = new Set(render.originals.filter((o) => o.state !== "ok").map((o) => o.asset));
   for (const a of render.refs.assets) if (!rows.has(a)) gone.add(a);
   return [...gone].sort();
+}
+
+/** The originals the range reaches whose file opened but is not the model's (`ASSET_CHANGED`). */
+export function changedAssets(render: RenderFacts): string[] {
+  return [...new Set(render.originals.filter((o) => o.state === "ok" && o.fingerprintMatches !== true).map((o) => o.asset))].sort();
+}
+
+/**
+ * 6E Task 27: each `ASSET_CHANGED` row says whether its asset refreshes on its own
+ * (`refreshable: auto | confirm | no`), and the refresh of the changed originals starts in the
+ * background: the preflight never refreshes inline (Decision 9's checked rev), the next render
+ * sees the new rev. A lookup that fails names nothing.
+ */
+function refreshableOf(refresh: ExportPreflightDeps["refresh"], projectId: string, branch: string, render: RenderFacts, report: PreflightReport): Effect.Effect<PreflightReport> {
+  return Effect.gen(function* () {
+    const changed = changedAssets(render);
+    if (refresh === undefined || changed.length === 0) return report;
+    const can = yield* refresh.refreshable(projectId, branch, changed).pipe(Effect.orElseSucceed(() => ({}) as Record<string, string>));
+    void refresh.consider(projectId, branch, changed).catch(() => undefined);
+    const refusals = report.refusals.map((r) => {
+      if (r.code !== "ASSET_CHANGED") return r;
+      const d = (r.details ?? {}) as { assets?: ReadonlyArray<{ asset: string }> };
+      const assets = (d.assets ?? []).map((a) => (can[a.asset] === undefined ? a : { ...a, refreshable: can[a.asset] }));
+      return { ...r, details: { ...d, assets } };
+    });
+    return { ...report, refusals };
+  });
 }
 
 export interface ExportPreflightRequest {
@@ -183,7 +213,8 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
     };
     const raw = yield* Effect.try({ try: () => exportPreflight(facts), catch: toFinError });
     const checking = deps.checking;
-    const report = checking === undefined ? raw : { ...raw, refusals: raw.refusals.map((r) => explainChecking(r, checking)) };
+    const explained = checking === undefined ? raw : { ...raw, refusals: raw.refusals.map((r) => explainChecking(r, checking)) };
+    const report = yield* refreshableOf(deps.refresh, req.projectId, req.branch, render, explained);
     return { facts, report, destination };
   });
 }
