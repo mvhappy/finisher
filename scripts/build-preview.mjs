@@ -3,10 +3,12 @@
 // and the data files next to the code are copied as they are. The wasm half is build-wasm.mjs
 // (dist/wasm/); Task 20 adds the harness page (index.html, harness.js, smoke/) at the root of dist/, which
 // `finisherd --preview-harness` serves at /harness/; Task 17 adds the vendored dotlottie-web
-// (dist/vendor/dotlottie-web/: its import-free `index.js`, its software renderer's wasm and its licence).
+// (dist/vendor/dotlottie-web/: its import-free `index.js`, its software renderer's wasm, its licence
+// and the notices of what its wasm bundles as NOTICES.md, `check-vendored-notices.mjs` `vendoredNotices`).
 import { pnpmSync } from "./run-pnpm.mjs";
+import { vendoredNotices } from "./check-vendored-notices.mjs";
 import { createRequire } from "node:module";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -36,7 +38,7 @@ export function buildPreview({ root = repoRoot() } = {}) {
     mkdirSync(dirname(to), { recursive: true });
     cpSync(file, to);
   }
-  vendorDotlottie({ pkg, dist });
+  vendorDotlottie({ root, pkg, dist });
   buildHarness({ root, pkg, dist });
   return dist;
 }
@@ -46,17 +48,22 @@ export const DOTLOTTIE_FILES = ["index.js", "dotlottie-player.wasm"];
 
 /**
  * dotlottie-web beside the compiled code (Decision 30: no bare specifier at run time): its
- * `dist/index.js` (no imports of its own) and `dotlottie-player.wasm`, and its LICENSE, into
- * `dist/vendor/dotlottie-web/`. The Lottie worker imports it there by a relative URL and sets the
+ * `dist/index.js` (no imports of its own) and `dotlottie-player.wasm`, its LICENSE, and the
+ * notices of everything its wasm bundles (THIRD_PARTY_NOTICES.md's dotlottie-web and thorvg
+ * sections and the Apache-2.0 text, which `check-vendored-notices.mjs` holds complete) as
+ * `NOTICES.md`, into `dist/vendor/dotlottie-web/`. The Lottie worker imports it there by a relative URL and sets the
  * wasm's URL itself, so the library never falls back to a CDN.
  */
-export function vendorDotlottie({ pkg, dist }) {
+export function vendorDotlottie({ root, pkg, dist }) {
   const main = createRequire(join(pkg, "package.json")).resolve("@lottiefiles/dotlottie-web");
   const from = dirname(main);
   const to = join(dist, "vendor/dotlottie-web");
   mkdirSync(to, { recursive: true });
   for (const f of DOTLOTTIE_FILES) cpSync(join(from, f), join(to, f));
   cpSync(join(from, "../LICENSE"), join(to, "LICENSE"));
+  const notices = vendoredNotices(readFileSync(join(root, "THIRD_PARTY_NOTICES.md"), "utf8"));
+  if (notices === "") throw new Error("THIRD_PARTY_NOTICES.md lacks the dotlottie-web or thorvg section or Apache-2.0's text to ship beside it");
+  writeFileSync(join(to, "NOTICES.md"), notices);
 }
 
 /**
