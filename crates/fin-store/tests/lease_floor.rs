@@ -604,3 +604,30 @@ fn a_busy_database_fails_a_raise_fast_and_the_next_write_raises_it() {
     assert_eq!(held(&a, &side), Some(epoch));
     assert_eq!(floor(&db, &side), Some(epoch));
 }
+
+/// Review round 2 (optional 1): a raise of its own puts the connection's busy wait back after
+/// its short one, so a later write still waits out another connection's write lock (here about
+/// 1 s, above the raise's 250 ms) and commits instead of failing busy.
+#[test]
+fn a_raise_of_its_own_puts_the_busy_wait_back_for_later_writes() {
+    let e = env();
+    let (mut a, side) = side_with_two_segments(&e);
+    let db = a.db_path().to_path_buf();
+    // A standalone raise (an acquisition no write follows), then a write to the held branch.
+    assert!(a.acquire_for_test(&side));
+    let epoch = held(&a, &side).unwrap();
+    assert_eq!(floor(&db, &side), Some(epoch), "raised on its own");
+    let (locked_tx, locked) = mpsc::channel();
+    let other = thread::spawn(move || {
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked_tx.send(()).unwrap();
+        thread::sleep(Duration::from_millis(1000));
+        c.execute_batch("ROLLBACK").unwrap();
+    });
+    locked.recv().unwrap();
+    try_once(&mut a, "s3", &side, vec![asset("/m/s3.mov")])
+        .expect("the write waits out the lock (the connection's own busy wait)");
+    other.join().unwrap();
+    assert_eq!(held(&a, &side), Some(epoch));
+}
