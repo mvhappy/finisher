@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SCHEMA_VERSION } from "@finisher/core-types";
-import type { FinError } from "@finisher/contracts";
+import { FinError, type Principal } from "@finisher/contracts";
 import { Engine, probe, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -69,14 +69,27 @@ async function setup(opts: { readonly recorded?: (p: Record<string, unknown>) =>
   const commits: unknown[] = [];
   /** Runs before each commit the refresh makes (a concurrent edit, in a test). */
   let before: (() => Promise<void>) | undefined;
+  /** Rewrites the head the refresh reads (a schema-8 record, in a test). */
+  let view: ((snap: { project: { assets: Record<string, Record<string, unknown>> } }) => void) | undefined;
+  /** Answers the refresh's commit instead of the engine (an error, in a test). */
+  let answer: FinError | undefined;
   const deps: RefreshDeps = {
     registry: {
       resolveBranch: (_: string, b: string) => Effect.succeed(b),
-      snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)), catch: toFinError }),
+      snapshot: (_: string, b: string) =>
+        Effect.tryPromise({
+          try: async () => {
+            const snap = JSON.parse(await engine.snapshot(b));
+            view?.(snap);
+            return snap;
+          },
+          catch: toFinError,
+        }),
       commit: (_: string, t: unknown, _g: unknown, meta: unknown) =>
         Effect.tryPromise({
           try: async () => {
             await before?.();
+            if (answer !== undefined) throw answer;
             commits.push(t);
             return JSON.parse(await engine.commit(JSON.stringify(t), undefined, meta === undefined ? undefined : JSON.stringify(meta)));
           },
@@ -98,7 +111,13 @@ async function setup(opts: { readonly recorded?: (p: Record<string, unknown>) =>
   const setBefore = (f: (() => Promise<void>) | undefined) => {
     before = f;
   };
-  return { engine, clip, asset, seen, read, snapshot, run, fail, rewrite, commits, setBefore };
+  const setView = (f: typeof view) => {
+    view = f;
+  };
+  const setAnswer = (e: FinError | undefined) => {
+    answer = e;
+  };
+  return { engine, clip, asset, seen, read, snapshot, run, fail, rewrite, commits, setBefore, setView, setAnswer };
 }
 
 /** A refusal: nothing committed, `ASSET_UPDATE_INVALID` with `reason`. */
@@ -237,6 +256,66 @@ describe("refreshOp (6E Task 26)", () => {
     const raced = await s.fail();
     expect(raced).toMatchObject({ code: "INVALID_REQUEST", details: { asset: s.asset, reason: "changed" } });
     expect((await s.read()).duration).toBe("6");
+  }, 60_000);
+
+  test("other_code_at_the_commit_is_not_a_fallback", async () => {
+    const s = await setup();
+    s.rewrite({ seconds: 5 });
+    // Another code, and asset.update's code with a reason no refresh knows: errors, never `refused`.
+    const other = new FinError({ code: "CONFLICT", message: "same param", details: { reason: "SAME_PARAM" } });
+    s.setAnswer(other);
+    expect(await s.fail()).toMatchObject({ code: "CONFLICT" });
+    const unknown = new FinError({ code: "ASSET_UPDATE_INVALID", message: "new", details: { asset: s.asset, reason: "somethingNew" } });
+    s.setAnswer(unknown);
+    expect(await s.fail()).toMatchObject({ code: "ASSET_UPDATE_INVALID", details: { reason: "somethingNew" } });
+  }, 60_000);
+
+  test("legacy_asset_is_refused_before_probing", async () => {
+    const s = await setup();
+    s.rewrite({ seconds: 5 });
+    // A schema-8 record upcast to a legacy location with its fp1: a client may not write that
+    // root (fin-core `legacyRoot`), so the refresh says how to point it at its file instead.
+    s.setView((snap) => {
+      const a = snap.project.assets[s.asset]!;
+      a.location = { root: { kind: "legacy" }, path: s.clip };
+      a.fingerprint = "fp1:00";
+    });
+    const e = await s.fail({ fingerprint: "fp1:00" });
+    expect(e).toMatchObject({ code: "ASSET_CHANGED", details: { asset: s.asset, reason: "legacy" } });
+    expect(e.fix).toContain("fin asset update");
+    expect(s.commits).toHaveLength(0);
+  }, 60_000);
+
+  test("a_moved_head_with_the_asset_unchanged_commits_on_the_new_head", async () => {
+    const s = await setup();
+    s.rewrite({ seconds: 5 });
+    s.setBefore(async () => {
+      s.setBefore(undefined);
+      const head = (await s.snapshot()) as unknown as { rev: number; project: { timelines: Array<{ id: string }> } };
+      await s.engine.commit(tx("t-unrelated", head.rev, [{ op: "track.add", id: "$t2", timeline: head.project.timelines[0]!.id, kind: "audio" }]));
+    });
+    expect(await s.run()).toMatchObject({ refreshed: true });
+    expect((await s.read()).duration).toBe("5");
+  }, 60_000);
+
+  test("a_blake3_record_of_the_same_file_is_unchanged", async () => {
+    const s = await setup();
+    const p = JSON.parse(await probe(s.clip)) as { contentHash?: string };
+    expect(p.contentHash).toMatch(/^blake3:/);
+    s.setView((snap) => {
+      snap.project.assets[s.asset]!.fingerprint = p.contentHash;
+    });
+    expect(await s.run({ fingerprint: p.contentHash! })).toMatchObject({ unchanged: true });
+    expect(s.commits).toHaveLength(0);
+  }, 60_000);
+
+  test("a_callers_principal_bounds_the_probe", async () => {
+    const s = await setup();
+    s.rewrite({ seconds: 5 });
+    // A credential limited to the project reaches its folder only, not the linked folder the file is in.
+    const limited = { kind: "agent", id: "a1", scopes: [], projects: [s.engine.projectId], branches: "*", human: false } as unknown as Principal;
+    expect(await s.fail({ principal: limited })).toMatchObject({ code: "PATH_NOT_ALLOWED" });
+    expect(s.commits).toHaveLength(0);
   }, 60_000);
 
   test("no_refresh_op_in_the_model", () => {
