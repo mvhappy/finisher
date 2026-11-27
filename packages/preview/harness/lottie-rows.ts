@@ -1,7 +1,7 @@
 // The Lottie rows' page side (6F Task 17, `specs/lottie.spec.ts`): the shipped Lottie worker
 // (`lottie/worker.js`, dotlottie-web vendored beside it, the main wasm build) driven through its
-// host (`lottie/host.ts`) with client Lottie forced on (`lottie/client.json` stays off until Task
-// 18). The template is generated here (a rectangle moving across a 200 × 120 composition, packed
+// host (`lottie/host.ts`) with client Lottie forced on (independent of `lottie/client.json`,
+// on since Task 18). The template is generated here (a rectangle moving across a 200 × 120 composition, packed
 // as a stored dotLottie 1 archive); nothing is downloaded. Test tooling, never shipped.
 import { LottieHost } from "./lottie/host.ts";
 import { compileMain } from "./raster-host.ts";

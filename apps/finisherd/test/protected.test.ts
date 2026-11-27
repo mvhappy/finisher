@@ -71,8 +71,11 @@ function writeInto(tag: string, ref: string): Record<string, unknown> {
   return p;
 }
 
-/** The write RPCs and the RPCs that act on a branch without a record (`targets`). */
-const CHECKED = [...WRITE_RPCS, ...TARGET_RPCS].sort();
+/**
+ * The write RPCs and the RPCs that act on a branch without a record (`targets`), less those whose
+ * targets are for branch limits only (`limitsOnly`: a lease takeover writes nothing into its branch).
+ */
+const CHECKED = [...WRITE_RPCS, ...TARGET_RPCS].filter((t) => ruleOf(t as never).limitsOnly !== true).sort();
 
 describe("the policy stage", () => {
   test("protected_branches_runs_after_agent_branch_limits", () => {
@@ -120,6 +123,23 @@ describe("the policy stage", () => {
     }
     expect(ok.seen).toHaveLength(CHECKED.length);
     for (const s of ok.seen) expect(chainOf(s.options)?.guard, s.tag).toEqual({ denyBranches: ["main"], credential: `agent:${AGENT_ID}` });
+  });
+
+  test("a lease takeover of main is not protection-checked; branch limits still apply (spec 4 §4.9.4)", async () => {
+    // A lease writes no records into its branch and is not authority: protection (Decision 16)
+    // guards records, so a minted `project.admin` credential without `branch.protected` takes
+    // `main`'s lease over, named or by default.
+    expect(ruleOf("project.takeover").limitsOnly).toBe(true);
+    const h = harness(agent());
+    for (const p of [{ projectId: A, confirm: false, branch: "main" }, { projectId: A, confirm: false }]) {
+      expect(codeOf(await h.call(1, "project.takeover", p)), JSON.stringify(p)).toBeUndefined();
+    }
+    expect(h.seen.filter((s) => s.tag === "project.takeover")).toHaveLength(2);
+    // A branch-limited credential stays within its limits.
+    const limited = harness(agent(WIDE, { branches: ["br5"] }));
+    expect(codeOf(await limited.call(1, "project.takeover", { projectId: A, confirm: false, branch: "main" }))).toBe("BRANCH_NOT_ALLOWED");
+    expect(codeOf(await limited.call(1, "project.takeover", { projectId: A, confirm: false }))).toBe("BRANCH_NOT_ALLOWED");
+    expect(codeOf(await limited.call(1, "project.takeover", { projectId: A, confirm: false, branch: "mine" }))).toBeUndefined();
   });
 
   test("an mcp credential is refused like an agent", async () => {

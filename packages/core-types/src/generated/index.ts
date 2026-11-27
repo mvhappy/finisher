@@ -7118,6 +7118,24 @@ export interface BackendRef {
   codec: VideoCodec;
 }
 /**
+ * This server's beat in the project (`beat` in spec 4 §4.9.3 "Status").
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BeatState".
+ */
+export interface BeatState {
+  /**
+   * Milliseconds since this server's last beat that passed (or the acquisition that started
+   * its beat), by the lease's clock; `None` while it holds nothing.
+   */
+  ageServerMs?: number | null;
+  /**
+   * The last fencing check failed only because `.finisher/` could not be listed (the leases
+   * stand).
+   */
+  check?: string | null;
+}
+/**
  * A file a worker opens, with what it looked like when it was bound.
  *
  * `path` may be absolute anywhere on the machine (a `legacy` asset's stored path) and the
@@ -8608,6 +8626,10 @@ export interface EncoderQualityResult {
  * via the `definition` "ProjectStatusView".
  */
 export interface ProjectStatusView {
+  /**
+   * This server's beat in the project: its age and the last fencing check's trouble.
+   */
+  beat: BeatState;
   branches: BranchStatus[];
   /**
    * `status()` only (absent elsewhere): the long call running now, `null` when none is. The
@@ -8641,18 +8663,32 @@ export interface ProjectStatusView {
    * Unix ms of the last export that wrote a segment (this process).
    */
   lastExportMs?: number | null;
-  lease: LeaseState;
   /**
-   * The last fencing check failed only because `.finisher/` could not be listed.
+   * The branch leases by branch id ([`Store::lease_states`]): `main` always, and every
+   * other branch this server holds, saw held or stale elsewhere, or lost (spec 4 §4.9.3
+   * "Status").
    */
-  leaseCheck?: string | null;
+  leases: {
+    [k: string]: LeaseState;
+  };
   /**
    * Segments neither imported nor set aside yet (beyond a fork, behind a gap).
    */
   pending: string[];
   projectId: string;
   quarantine: QuarantineSummary;
+  /**
+   * The project's reason (`NEWER_FORMAT`, `OLD_LAYOUT`, `IMPORT_ERROR`, a fork or a conflict
+   * copy scoped to `main`, …); a branch's own, its lease's included, is `branches[].readOnly`.
+   */
   readOnly?: ReadOnly | null;
+  /**
+   * By branch id: the device each lease held here as a relay is held for (`relayFor`, spec
+   * 4 §4.9.4); absent while no relay is held.
+   */
+  relays?: {
+    [k: string]: string;
+  };
   storage: StorageKind;
   storageWarning?: string | null;
   /**
@@ -13658,6 +13694,10 @@ export interface ProjectSnapshotPage {
  * via the `definition` "ProjectStatus".
  */
 export interface ProjectStatus {
+  /**
+   * This server's beat in the project: its age and the last fencing check's trouble.
+   */
+  beat: BeatState;
   branches: BranchStatus[];
   /**
    * Pending compaction manifests, the last run, its last problem.
@@ -13681,18 +13721,32 @@ export interface ProjectStatus {
    * Unix ms of the last export that wrote a segment (this process).
    */
   lastExportMs?: number | null;
-  lease: LeaseState;
   /**
-   * The last fencing check failed only because `.finisher/` could not be listed.
+   * The branch leases by branch id ([`Store::lease_states`]): `main` always, and every
+   * other branch this server holds, saw held or stale elsewhere, or lost (spec 4 §4.9.3
+   * "Status").
    */
-  leaseCheck?: string | null;
+  leases: {
+    [k: string]: LeaseState;
+  };
   /**
    * Segments neither imported nor set aside yet (beyond a fork, behind a gap).
    */
   pending: string[];
   projectId: string;
   quarantine: QuarantineSummary;
+  /**
+   * The project's reason (`NEWER_FORMAT`, `OLD_LAYOUT`, `IMPORT_ERROR`, a fork or a conflict
+   * copy scoped to `main`, …); a branch's own, its lease's included, is `branches[].readOnly`.
+   */
   readOnly?: ReadOnly | null;
+  /**
+   * By branch id: the device each lease held here as a relay is held for (`relayFor`, spec
+   * 4 §4.9.4); absent while no relay is held.
+   */
+  relays?: {
+    [k: string]: string;
+  };
   storage: StorageKind;
   storageWarning?: string | null;
   /**

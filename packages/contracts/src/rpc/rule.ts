@@ -101,6 +101,13 @@ export interface RuleFor<R extends Rpc.Any> {
    */
   readonly targets?: ReadonlyArray<string>;
   /**
+   * The call's `targets` are for agent branch limits only: it acts on its branch without
+   * writing records into it (`project.takeover`: a lease is not authority, spec 4 §4.9.4), so
+   * protected branches (5E Decision 16, which guard records) and the policy gate (Decision 18,
+   * which keeps a policy change out of a write) do not apply to it.
+   */
+  readonly limitsOnly?: true;
+  /**
    * The branch the handler reads when the call omits its optional `branch` (#501): command
    * rules resolve `where.branch` with it when the payload names a `projectId` and no `branch`.
    * Set exactly on the RPCs whose payload has an optional `branch` (`scopes.test.ts`).

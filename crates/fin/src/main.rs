@@ -441,13 +441,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             commands::inspect::effects(backend()?.as_ref(), g, &a)
         }
         Some(Cmd::Mask(MaskCmd::Ls(a))) => commands::inspect::masks(backend()?.as_ref(), g, &a),
-        Some(Cmd::Asset(AssetCmd::Reprobe(a))) => {
-            commands::asset::reprobe(backend()?.as_ref(), g, &a)
-        }
-        Some(Cmd::Asset(AssetCmd::Hash(a))) => commands::asset::hash(backend()?.as_ref(), g, &a),
-        Some(Cmd::Asset(AssetCmd::Relink(a))) => {
-            commands::asset::relink(backend()?.as_ref(), g, &a)
-        }
+        Some(Cmd::Asset(c)) if c.served() => commands::asset::served(backend()?.as_ref(), g, &c),
         Some(Cmd::Style(StyleCmd::Ls)) => commands::style::ls(backend()?.as_ref(), g),
         Some(Cmd::Eval(c)) => commands::eval::run(backend()?.as_ref(), g, &c),
         Some(Cmd::Look(a)) => commands::look::run(backend()?.as_ref(), g, &a),
