@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod analysis;
+pub mod analysis_run;
 pub mod apply;
 pub mod approval;
 pub mod asset;

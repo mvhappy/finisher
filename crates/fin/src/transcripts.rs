@@ -19,7 +19,7 @@
 //!
 //! No analysis is started here: with no cached transcript the answer is the server's
 //! `ARTIFACT_NOT_FOUND {asset, kind}` with [`NOT_ANALYZED_FIX`]. `fin transcript` starts one on
-//! that miss (`crate::analysis_run::transcript`, 8C Task 20b), then reads it here by ref; the
+//! that miss (`crate::commands::analysis_run::transcript`, 8C Task 20b), then reads it here by ref; the
 //! other readers (`fin caption import --from-transcript`, `fin caption resync`, `fin apply`'s
 //! paper edits) only read.
 

@@ -1,7 +1,7 @@
 //! `fin transcript show|cut|keep` (plan 8C Decisions 22, 23; Tasks 20a, 20b). A transcript is
 //! read from the server's analysis cache through [`crate::transcripts::fetch`] (every page,
 //! validated); with none cached, `analysis.run` makes one first and it is read by its ref
-//! ([`crate::analysis_run::transcript`]: fin's bounded wait, `WAIT_TIMEOUT` naming the job past
+//! ([`crate::commands::analysis_run::transcript`]: fin's bounded wait, `WAIT_TIMEOUT` naming the job past
 //! it, `MODELS_FETCHING` while the models download). `show --no-wait` answers the run's
 //! `making` answer (its `job`) instead of waiting; a paper edit always waits.
 //!
@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use super::Builder;
 use super::builder::rename_json;
 use crate::addr;
-use crate::analysis_run::{Got, Wait};
 use crate::backend::Backend;
+use crate::commands::analysis_run::{Got, Wait};
 use crate::output::usage;
 use crate::transcripts::Fetched;
 
@@ -137,7 +137,7 @@ pub(crate) fn clip_transcript(
     let wait = Wait::Bounded {
         no_wait_flag: false,
     };
-    match crate::analysis_run::transcript(b.backend, asset, b.branch(), wait)? {
+    match crate::commands::analysis_run::transcript(b.backend, asset, b.branch(), wait)? {
         Got::Read(f) => Ok(*f),
         Got::Making(_) => unreachable!("a waiting read answers the transcript or fails"),
     }
@@ -328,7 +328,7 @@ pub fn show(
     } else {
         Wait::Bounded { no_wait_flag: true }
     };
-    let fetched = match crate::analysis_run::transcript(backend, &asset, &branch, wait)? {
+    let fetched = match crate::commands::analysis_run::transcript(backend, &asset, &branch, wait)? {
         Got::Read(f) => f,
         // The analysis started (or the models it downloads first): nothing is shown yet.
         Got::Making(answer) => return Ok(answer),

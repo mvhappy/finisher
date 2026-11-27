@@ -6,7 +6,7 @@
 //! `marks` is `analysis.marks`; `status` is `analysis.status` for the project, or with `--cache`
 //! the cache's totals (`library.read`). `run` (8C Task 20b) is `analysis.run` for an asset's or
 //! a clip's artifact, or `analysis.runLibrary` for a library file, waited for as
-//! [`crate::analysis_run`] says (`--no-wait`: its answer at once). `fin models ls|fetch`
+//! [`crate::commands::analysis_run`] says (`--no-wait`: its answer at once). `fin models ls|fetch`
 //! (`models.rs`) is the model manager's surface; removing a model stays the console's
 //! (`finisherd models rm`, human-only).
 
@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Globals, target_branch};
-use crate::analysis_run::{Wait, call};
 use crate::backend::Backend;
+use crate::commands::analysis_run::{Wait, call};
 use crate::output::usage;
 use crate::transcripts::{check_page, read_failed};
 
