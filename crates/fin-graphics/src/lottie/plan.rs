@@ -25,6 +25,19 @@ pub const READ_LIMIT: u64 = 256 << 20;
 /// A text slot is drawn at this many times the template's raster scale (spec §11.1).
 pub const TEXT_OVERSAMPLE: f64 = 2.0;
 
+/// A dotLottie file of `size` bytes is read only up to [`READ_LIMIT`]: past it, `MEDIA_LIMIT
+/// {limit: lottieBytes, value, max}` naming that limit (not the frame budget's).
+pub fn check_read(size: u64) -> Result<(), CoreError> {
+    if size <= READ_LIMIT {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        "MEDIA_LIMIT",
+        format!("the dotLottie file is {size} bytes, past {READ_LIMIT}"),
+    )
+    .with_details(serde_json::json!({ "limit": "lottieBytes", "value": size, "max": READ_LIMIT })))
+}
+
 /// The frames a render may ask for of a template of `frames` (`op − ip`, thorvg's count):
 /// `0..frame_count(frames)` (a fractional last frame counts).
 pub fn frame_count(frames: f32) -> u32 {
@@ -63,6 +76,13 @@ pub fn plan_texts<'p>(p: &'p Prepared, g: &'p GraphicPlan) -> Vec<(&'p TextSlot,
         .collect()
 }
 
+/// The plan's slot values a frame of `p` depends on: those of the slots it binds and of its
+/// text slots. A declared slot nothing binds, animated or not, changes nothing drawn.
+pub fn keyed_slots<'a>(p: &Prepared, g: &'a GraphicPlan) -> BTreeMap<&'a String, &'a PlanValue> {
+    let drawn = |id: &String| p.bound.contains(id) || p.texts.iter().any(|t| &t.id == id);
+    g.slots.iter().filter(|(id, _)| drawn(id)).collect()
+}
+
 /// The plan's slot values a frame sets, before its images are decoded: the values of the slots
 /// the template binds (`Prepared::bound`; a declared slot nothing binds draws nothing and is
 /// left out, as `media.templateCheck` leaves it), and the image slots' `(slot, asset)` pairs.
@@ -90,4 +110,21 @@ pub fn plan_values(
     let values = bound_values(values, &p.bound);
     assets.retain(|(id, _)| p.bound.contains(id));
     (values, assets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_limit_names_its_own_max() {
+        assert!(check_read(READ_LIMIT).is_ok());
+        let e = check_read(READ_LIMIT + 1).unwrap_err();
+        assert_eq!(e.code, "MEDIA_LIMIT");
+        assert_eq!(
+            e.details,
+            serde_json::json!({ "limit": "lottieBytes", "value": READ_LIMIT + 1, "max": READ_LIMIT })
+        );
+        assert_ne!(READ_LIMIT, PLAN_LIMIT);
+    }
 }

@@ -11,7 +11,7 @@ use fin_core::eval::GraphicPlan;
 use fin_core::layout::{Measured, TextMeasurer};
 use fin_core::{CoreError, FontFormat, FontPin, FontSource, Fonts, Rational, font_key};
 use fin_graphics::lottie;
-use fin_graphics::lottie::budget::{self, Budget};
+use fin_graphics::lottie::frame;
 use fin_media::Size;
 use fin_wasm::core::fonts::FetchedFonts;
 use fin_wasm::core::lottie_frame::{self, LottieTemplate};
@@ -177,8 +177,8 @@ fn graphic(time: &str, slots: Value) -> GraphicPlan {
 }
 
 /// The slot document the look's worker builds for `g` (`fin-workers` `media/lotties.rs`
-/// `slot_document`: `plan::plan_values`, the images decoded within the frame's budget,
-/// `slots_json`), from the template's animation JSON.
+/// `picture`): its per-frame steps, `fin_graphics::lottie::frame::{begin, texts, slots}`, on one
+/// budget from a template just loaded (this one has no text slots, so nothing is drawn).
 fn native_slot_document(
     json: &[u8],
     g: &GraphicPlan,
@@ -186,29 +186,39 @@ fn native_slot_document(
     images: &BTreeMap<String, Vec<u8>>,
 ) -> Option<String> {
     let p = lottie::prepare(json).unwrap();
-    let mut b = Budget::new(lottie::plan::PLAN_LIMIT);
-    b.reserve(budget::canvas_cost(raster), "raster").unwrap();
-    b.reserve(
-        p.json.as_ref().map_or(json.len(), Vec::len) as u64,
-        "template",
+    let mut held = frame::Held::default();
+    let mut b = frame::begin(
+        lottie::plan::PLAN_LIMIT,
+        raster,
+        p.json.as_ref().map_or(json.len(), Vec::len),
     )
     .unwrap();
-    let (mut values, assets) = lottie::plan::plan_values(&p, g);
-    let items: Vec<(&str, &str)> = assets
-        .iter()
-        .map(|(id, a)| (id.as_str(), a.as_str()))
-        .collect();
-    let decoded = budget::decode_images(
-        &mut b,
-        &items,
-        |a, _| Ok::<_, CoreError>(images[a].clone()),
-        |e| e,
-    )
-    .unwrap();
-    for (id, img) in decoded {
-        values.insert(id.to_string(), lottie::SlotValue::Image(img));
-    }
-    lottie::slots_json(&values, &p.slots).unwrap()
+    let list = lottie::plan::plan_texts(&p, g);
+    let no_text = |_: &lottie::TextSlot, _: &str| -> Result<Option<_>, CoreError> {
+        unreachable!("no text slots")
+    };
+    let drawn =
+        |_: &lottie::TextSlot,
+         _: &str,
+         _: &fin_core::layout::TextLayout|
+         -> Result<Option<lottie::TextImage>, CoreError> { unreachable!("no text slots") };
+    frame::texts(&mut held, &mut b, "k", &p, json, &list, 1.0, no_text, drawn).unwrap();
+    let read = |a: &str, _| Ok::<_, CoreError>(images[a].clone());
+    frame::slots(&held, &mut b, "s", &p, g, read, |e| e)
+        .unwrap()
+        .expect("a fresh template applies a document")
+        .doc
+}
+
+/// One frame of `g` at `raster` on a fresh template: what the worker loads and applies.
+fn frame_of(
+    t: &mut LottieTemplate,
+    g: &GraphicPlan,
+    raster: Size,
+    images: &BTreeMap<String, Vec<u8>>,
+) -> lottie_frame::FrameWork {
+    t.prepare_frame(g, raster, &Fonts::default(), &FetchedFonts::new(), images)
+        .unwrap()
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -351,7 +361,11 @@ fn lottie_golden_is_the_look_workers() {
             "{}",
             c["name"]
         );
-        let doc = t.slot_document(&g, raster, &images).unwrap();
+        let mut fresh = LottieTemplate::open(&unbase64(want["archive"].as_str().unwrap())).unwrap();
+        let doc = frame_of(&mut fresh, &g, raster, &images)
+            .slots
+            .unwrap()
+            .expect("a fresh template applies a document");
         assert_eq!(json!(doc), c["slotDoc"], "{}", c["name"]);
         for f in c["frames"].as_array().unwrap() {
             assert_eq!(
@@ -372,8 +386,9 @@ fn lottie_golden_is_the_look_workers() {
     // An image slot whose asset was not fetched is the look's ORIGINALS_MISSING.
     let g: GraphicPlan =
         serde_json::from_str(want["cases"][0]["graphic"].as_str().unwrap()).unwrap();
-    let e = t
-        .slot_document(&g, Size::new(10, 10), &BTreeMap::new())
+    let mut fresh = LottieTemplate::open(&unbase64(want["archive"].as_str().unwrap())).unwrap();
+    let e = frame_of(&mut fresh, &g, Size::new(10, 10), &BTreeMap::new())
+        .slots
         .unwrap_err();
     assert_eq!(
         (e.code.as_ref(), e.details["reason"].as_str()),
@@ -456,7 +471,12 @@ fn text_slot_image_from_fin_captions() {
     let g = graphic("0", json!({ "title": "Hello there" }));
     // At 1.5× the raster is the ladder step; the text is drawn at twice its scale.
     let raster = t.raster_size(1.5);
-    let body = t.instantiate(&g, raster, &pins, &fonts).unwrap();
+    let mut t = t;
+    let body = t
+        .prepare_frame(&g, raster, &pins, &fonts, &BTreeMap::new())
+        .unwrap()
+        .load
+        .expect("a first frame loads");
     let v: Value = serde_json::from_slice(&body).unwrap();
     let asset = v["assets"]
         .as_array()
@@ -478,6 +498,7 @@ fn text_slot_image_from_fin_captions() {
         panic!("the font is present")
     };
     let shaped = fin_captions::shaped_text(m.shape(&req).unwrap()).unwrap();
+    let origin = lottie::layout_origin(&slot.doc, &layout);
     let plan = lottie::caption_plan(&slot.doc, &words, layout);
     let k = lottie::plan::text_scale(f64::from(raster.width) / 300.0, fin_captions::MAX_SCALE);
     assert_eq!(k, 2.0 * f64::from(raster.width) / 300.0);
@@ -491,6 +512,17 @@ fn text_slot_image_from_fin_captions() {
         got.rgba8_premultiplied, want.rgba8,
         "the injected image is fin-captions' raster, byte for byte"
     );
+    // Placed where the look places it: its top-left at the layout's origin plus the raster's own
+    // (in the text layer's space), at 1/k of the image's pixels per unit.
+    let layer = v["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["refId"] == lottie::image_sid("title"))
+        .expect("the text's image layer");
+    let at = [origin[0] + want.origin[0], origin[1] + want.origin[1]];
+    assert_eq!(layer["ks"]["p"]["k"], json!([at[0], at[1], 0.0]));
+    assert_eq!(layer["ks"]["s"]["k"], json!([100.0 / k, 100.0 / k, 100.0]));
     // The key the worker reloads by follows the text and the raster, as the look's.
     let k1 = t.texts_key(&g, raster, &pins);
     assert_ne!(
@@ -508,7 +540,7 @@ fn text_slot_image_from_fin_captions() {
     );
     // A family the project does not pin: the look's FONT_UNPINNED.
     let e = t
-        .instantiate(&g, raster, &Fonts::default(), &fonts)
+        .prepare_frame(&g, raster, &Fonts::default(), &fonts, &BTreeMap::new())
         .unwrap_err();
     assert_eq!(e.code, "FONT_UNPINNED");
 }
@@ -560,4 +592,88 @@ fn size_classes_gate_as_the_looks() {
     );
     let e = lottie_frame::size_gate(Size::new(2000, 100), &checked(1024, Some(4096))).unwrap_err();
     assert_eq!(e.details["side"], 2048);
+}
+
+// ---- One budget per frame (review B2) ----
+
+/// A template with a text slot (`title`) and an image slot (`logo`): what a frame holds is the
+/// texts' images and the slots' images together, as the look's one budget counts them.
+fn texts_and_images_template(family: &str) -> Value {
+    let mut t = text_template(family);
+    t["assets"] = json!([{ "id": "logo", "w": 8, "h": 8, "e": 1, "u": "", "p": png_url(8, 8, [0, 0, 255, 255]), "sid": "logo" }]);
+    let ks = json!({ "o": { "a": 0, "k": 100 }, "r": { "a": 0, "k": 0 }, "p": { "a": 0, "k": [0, 0, 0] },
+                     "a": { "a": 0, "k": [0, 0, 0] }, "s": { "a": 0, "k": [100, 100, 100] } });
+    t["layers"].as_array_mut().unwrap().push(json!({ "ty": 2, "ind": 2, "refId": "logo", "ip": 0, "op": 10, "st": 0, "sr": 1, "ks": ks }));
+    t["slots"]["logo"] = json!({ "p": { "id": "logo", "w": 8, "h": 8, "e": 1, "u": "", "p": png_url(8, 8, [0, 255, 0, 255]) } });
+    t
+}
+
+/// Whether one frame of `g` at `raster` fits a budget of `limit`: the template loaded with its
+/// texts, then its slot document, as the worker asks for them.
+fn frame_fits(
+    json: &Value,
+    g: &GraphicPlan,
+    raster: Size,
+    limit: u64,
+    pins: &Fonts,
+    fonts: &FetchedFonts,
+    images: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), CoreError> {
+    let t = LottieTemplate::open(&dotlottie(json))
+        .unwrap()
+        .with_limit(limit);
+    let mut t = t;
+    t.prepare_frame(g, raster, pins, fonts, images)?
+        .slots
+        .map(|_| ())
+}
+
+/// The least limit (by halving) at which `fits` holds.
+fn least_limit(fits: impl Fn(u64) -> bool) -> u64 {
+    let (mut lo, mut hi) = (0u64, plan_limit());
+    assert!(fits(hi));
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if fits(mid) { hi = mid } else { lo = mid }
+    }
+    hi
+}
+
+fn plan_limit() -> u64 {
+    lottie::plan::PLAN_LIMIT
+}
+
+#[test]
+fn texts_and_image_slots_share_one_frame_budget() {
+    let (fonts, pins, family) = pinned_sans();
+    let json = texts_and_images_template(&family);
+    let images: BTreeMap<String, Vec<u8>> =
+        [("img1".to_string(), png(512, 512, [9, 9, 9, 255]))].into();
+    let raster = Size::new(300, 100);
+    let texts_only = graphic("0", json!({ "title": "Hello there" }));
+    let images_only = graphic("0", json!({ "title": "", "logo": { "asset": "img1" } }));
+    let both = graphic(
+        "0",
+        json!({ "title": "Hello there", "logo": { "asset": "img1" } }),
+    );
+    let t = least_limit(|limit| {
+        frame_fits(&json, &texts_only, raster, limit, &pins, &fonts, &images).is_ok()
+    });
+    let i = least_limit(|limit| {
+        frame_fits(&json, &images_only, raster, limit, &pins, &fonts, &images).is_ok()
+    });
+    // Each alone fits a budget the two together do not: one frame holds both.
+    let b = least_limit(|limit| {
+        frame_fits(&json, &both, raster, limit, &pins, &fonts, &images).is_ok()
+    });
+    eprintln!("texts {t} images {i} both {b}");
+    assert!(b > t.max(i), "texts {t} images {i} both {b}");
+    let limit = t.max(i);
+    let e = frame_fits(&json, &both, raster, limit, &pins, &fonts, &images).unwrap_err();
+    assert_eq!(
+        (e.code.as_ref(), e.details["limit"].as_str()),
+        ("MEDIA_LIMIT", Some("lottieBytes")),
+        "{e:?}"
+    );
+    assert!(frame_fits(&json, &both, raster, plan_limit(), &pins, &fonts, &images).is_ok());
 }

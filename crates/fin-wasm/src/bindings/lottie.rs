@@ -120,46 +120,21 @@ impl LottieTemplate {
             .collect())
     }
 
-    /// What the template loaded for `graphic` at `raster` depends on.
-    #[wasm_bindgen(js_name = textsKey)]
-    pub fn texts_key(&self, graphic: &str, raster: JsValue, pins: &str) -> Result<String, JsValue> {
-        let g: GraphicPlan = parsed("graphic", graphic)?;
-        let pins: Fonts = parsed("pins", pins)?;
-        Ok(self.0.texts_key(&g, size_of(&raster)?, &pins))
-    }
-
-    /// The JSON to load: the template with its text slots drawn at `raster`.
-    pub fn instantiate(
-        &self,
+    /// One frame of `graphic` at `raster` within one budget (`core::lottie_frame::prepare_frame`):
+    /// `{load?: string, slots: "keep" | "clear" | {set: string}}`, or with `error` (the refusal,
+    /// as thrown elsewhere) in place of `slots` when the frame is refused after `load`. A refusal
+    /// before anything to load is thrown. `images` is a `Map` of asset id to bytes.
+    #[wasm_bindgen(js_name = prepareFrame)]
+    pub fn prepare_frame(
+        &mut self,
         graphic: &str,
         raster: JsValue,
         pins: &str,
         fonts: &FetchedFonts,
-    ) -> Result<String, JsValue> {
+        images: &js_sys::Map,
+    ) -> Result<JsValue, JsValue> {
         let g: GraphicPlan = parsed("graphic", graphic)?;
         let pins: Fonts = parsed("pins", pins)?;
-        let body = self
-            .0
-            .instantiate(&g, size_of(&raster)?, &pins, &fonts.0)
-            .map_err(|e| throw(&e))?;
-        String::from_utf8(body).map_err(|_| {
-            throw(&CoreError::new(
-                "INTERNAL",
-                "an instantiated template is not UTF-8",
-            ))
-        })
-    }
-
-    /// The slot document for `graphic` at `raster` (`undefined`: the template's own values),
-    /// its image slots decoded from `images` (a `Map` of asset id to bytes).
-    #[wasm_bindgen(js_name = slotDocument)]
-    pub fn slot_document(
-        &self,
-        graphic: &str,
-        raster: JsValue,
-        images: &js_sys::Map,
-    ) -> Result<Option<String>, JsValue> {
-        let g: GraphicPlan = parsed("graphic", graphic)?;
         let mut bytes = BTreeMap::new();
         for entry in images.entries() {
             let pair = Array::from(&entry?);
@@ -167,8 +142,35 @@ impl LottieTemplate {
                 bytes.insert(k, Uint8Array::new(&pair.get(1)).to_vec());
             }
         }
-        self.0
-            .slot_document(&g, size_of(&raster)?, &bytes)
-            .map_err(|e| throw(&e))
+        let w = self
+            .0
+            .prepare_frame(&g, size_of(&raster)?, &pins, &fonts.0, &bytes)
+            .map_err(|e| throw(&e))?;
+        let o = Object::new();
+        if let Some(body) = w.load {
+            let text = String::from_utf8(body).map_err(|_| {
+                throw(&CoreError::new(
+                    "INTERNAL",
+                    "an instantiated template is not UTF-8",
+                ))
+            })?;
+            Reflect::set(&o, &"load".into(), &text.into())?;
+        }
+        match w.slots {
+            Ok(None) => Reflect::set(&o, &"slots".into(), &"keep".into())?,
+            Ok(Some(None)) => Reflect::set(&o, &"slots".into(), &"clear".into())?,
+            Ok(Some(Some(doc))) => {
+                let set = Object::new();
+                Reflect::set(&set, &"set".into(), &doc.into())?;
+                Reflect::set(&o, &"slots".into(), &set)?
+            }
+            Err(e) => Reflect::set(&o, &"error".into(), &throw(&e))?,
+        };
+        Ok(o.into())
+    }
+
+    /// The template dotlottie-web holds is gone (its load failed): the next frame loads it again.
+    pub fn forget(&mut self) {
+        self.0.forget();
     }
 }

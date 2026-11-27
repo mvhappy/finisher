@@ -50,7 +50,6 @@
 //! that crashes thorvg takes this worker with it; `media.templateCheck` (Task 24) runs it in a
 //! throwaway worker first.
 
-use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
@@ -59,9 +58,10 @@ use fin_core::eval::{GraphicPlan, Layer, PlanValue};
 use fin_core::layout::TextLayout;
 use fin_core::layout::{Measured, TextMeasurer};
 use fin_core::{AssetKind, CoreError, Rational};
-use fin_graphics::lottie::budget::{self, Budget};
+use fin_graphics::lottie::budget::Budget;
+use fin_graphics::lottie::frame::{self, Held};
 use fin_graphics::lottie::{
-    self, Prepared, SlotImage, SlotValue, Template, TemplateInfo, TextImage, TextSlot,
+    self, Prepared, SlotImage, Template, TemplateInfo, TextImage, TextSlot,
 };
 use fin_media::Size;
 use fin_media::jobs::{ManifestAsset, RenderManifest, TemplateChecked};
@@ -91,14 +91,10 @@ struct Loaded {
     original: Vec<u8>,
     prepared: Prepared,
     rate: Rational,
-    /// The template with the texts of `texts`, and the slot key of the document applied.
+    /// The template loaded with the texts `held` names, and what it and its applied document
+    /// keep (`lottie::frame::Held`, reserved in every frame drawn with them).
     template: Option<(Template, TemplateInfo)>,
-    texts: Option<String>,
-    applied: Option<String>,
-    /// What thorvg keeps of the loaded template and of the applied document
-    /// (`budget::kept_cost`, `budget::kept_slots_cost`), reserved in every frame drawn.
-    kept: u64,
-    kept_slots: u64,
+    held: Held,
 }
 
 impl Loaded {
@@ -135,13 +131,6 @@ fn issue(e: CoreError) -> LayerIssue {
     }
 }
 
-fn limit(value: u64) -> LayerIssue {
-    LayerIssue {
-        code: "MEDIA_LIMIT".into(),
-        details: json!({ "limit": "lottieBytes", "value": value, "max": PLAN_LIMIT }),
-    }
-}
-
 fn hash(v: &serde_json::Value) -> String {
     blake3::hash(v.to_string().as_bytes()).to_hex().to_string()
 }
@@ -171,9 +160,7 @@ fn read(
         .inputs
         .file(&asset.input)
         .map_err(|_| missing(&asset.asset, "missing", None))?;
-    if o.facts.size > READ_LIMIT {
-        return Err(limit(o.facts.size));
-    }
+    lottie::plan::check_read(o.facts.size).map_err(issue)?;
     let f = o
         .open()
         .map_err(|r| missing(&asset.asset, r.reason, Some(&r.message)))?;
@@ -225,10 +212,7 @@ fn loaded<'s>(
             prepared,
             rate,
             template: None,
-            texts: None,
-            applied: None,
-            kept: 0,
-            kept_slots: 0,
+            held: Held::default(),
         },
     );
     Ok(&mut templates[0])
@@ -354,70 +338,39 @@ fn with_texts(
         "scale": k,
         "pins": &ctx.project.fonts,
     }));
-    if t.template.is_some() && t.texts.as_deref() == Some(key.as_str()) {
-        return b.reserve(t.kept + t.kept_slots, "template").map_err(issue);
+    if t.template.is_none() {
+        t.held.forget();
     }
-    // The template loaded before (and its applied document) is freed first.
-    t.template = None;
-    (t.kept, t.kept_slots, t.applied) = (0, 0, None);
+    // The template loaded before (and its applied document) is freed before new texts are drawn.
+    if t.held.texts() != Some(key.as_str()) {
+        t.template = None;
+    }
     let p = &t.prepared;
-    let images = budget::draw_texts(
+    let body = frame::texts(
+        &mut t.held,
         b,
+        &key,
+        p,
+        &t.original,
         &list,
         k,
         |slot, text| text_layout(slot, text, p, ctx),
         |slot, text, layout| text_image(slot, text, layout, k, p, ctx),
-    )
-    .map_err(issue)?;
-    let sizes: Vec<Size> = images.iter().map(|(_, i)| i.image.size).collect();
-    b.reserve(budget::instantiated_cost(t.json_len(), &sizes), "template")
-        .map_err(issue)?;
-    let refs: Vec<(&str, &TextImage)> = images.iter().map(|(id, i)| (*id, i)).collect();
-    let body = t.prepared.instantiate(&t.original, &refs).map_err(issue)?;
-    drop(refs);
-    drop(images);
-    let template = Template::load(&body).map_err(issue)?;
+    );
+    let Some(body) = body.map_err(issue)? else {
+        return Ok(());
+    };
+    let template = Template::load(&body).map_err(|e| {
+        t.held.forget();
+        issue(e)
+    })?;
     let info = template.info();
-    t.kept = budget::kept_cost(body.len(), &sizes);
     t.template = Some((template, info));
-    t.texts = Some(key);
     Ok(())
 }
 
-/// The layer's other slots as one document (`None`: the template's own values), within `b`,
-/// and what thorvg keeps of it once applied. Only the slots the template binds are set
-/// (`lottie::bound_values`): an unbound image slot is not even decoded.
-fn slot_document(
-    t: &Loaded,
-    g: &GraphicPlan,
-    b: &mut Budget,
-    ctx: &Ctx<'_>,
-) -> Result<(Option<String>, u64), LayerIssue> {
-    let (mut values, assets) = lottie::plan::plan_values(&t.prepared, g);
-    let items: Vec<(&str, &str)> = assets
-        .iter()
-        .map(|(id, a)| (id.as_str(), a.as_str()))
-        .collect();
-    let decoded = budget::decode_images(b, &items, |a, max| image_file(a, max, ctx), issue)?;
-    let sizes: Vec<Size> = decoded.iter().map(|(_, i)| i.size).collect();
-    for (id, img) in decoded {
-        values.insert(id.to_string(), SlotValue::Image(img));
-    }
-    b.reserve(budget::slot_doc_cost(&sizes), "slot document")
-        .map_err(issue)?;
-    let doc = lottie::slots_json(&values, &t.prepared.slots).map_err(issue)?;
-    Ok((doc, budget::kept_slots_cost(&sizes)))
-}
-
-/// The plan's slot values a frame of `p` depends on: those of the slots it binds and of its
-/// text slots. A declared slot nothing binds, animated or not, changes nothing drawn.
-fn keyed_slots<'a>(p: &Prepared, g: &'a GraphicPlan) -> BTreeMap<&'a String, &'a PlanValue> {
-    let drawn = |id: &String| p.bound.contains(id) || p.texts.iter().any(|t| &t.id == id);
-    g.slots.iter().filter(|(id, _)| drawn(id)).collect()
-}
-
 /// The slot key: what the frame depends on besides the template and its time: the values of
-/// [`keyed_slots`], the image slots' fingerprints (from `manifest`), the size and the `pins`.
+/// `lottie::plan::keyed_slots`, the image slots' fingerprints (from `manifest`), the size and the `pins`.
 fn slot_key(
     p: &Prepared,
     g: &GraphicPlan,
@@ -425,7 +378,7 @@ fn slot_key(
     manifest: &RenderManifest,
     pins: &impl Serialize,
 ) -> String {
-    let slots = keyed_slots(p, g);
+    let slots = lottie::plan::keyed_slots(p, g);
     let images: Vec<Option<&str>> = slots
         .values()
         .map(|v| match v {
@@ -460,10 +413,7 @@ pub(super) fn picture<'a>(
         lottie_sizes::size_gate(asset, check, size, ctx.template_sizes)?;
     }
     let raster_scale = f64::from(size.width) / f64::from(intrinsic.width);
-    let mut b = Budget::new(PLAN_LIMIT);
-    b.reserve(budget::canvas_cost(size), "raster")
-        .and_then(|()| b.reserve(t.json_len() as u64, "template"))
-        .map_err(issue)?;
+    let mut b = frame::begin(PLAN_LIMIT, size, t.json_len()).map_err(issue)?;
     with_texts(t, g, raster_scale, &mut b, ctx)?;
     let info = t.template.as_ref().expect("loaded above").1;
     let frame = lottie::frame_index(g.time, t.rate, 0, i64::from(info.count())) as u32;
@@ -476,18 +426,16 @@ pub(super) fn picture<'a>(
     let entry = match cached {
         Some(i) => s.frames.remove(i),
         None => {
-            if t.applied.as_deref() != Some(key.as_str()) {
-                // The document applied stays until this one replaces it (reserved in
-                // `with_texts`).
-                let (doc, kept) = slot_document(t, g, &mut b, ctx)?;
+            // The document applied stays until this one replaces it (reserved in `with_texts`).
+            let read = |a: &str, max: u64| image_file(a, max, ctx);
+            if let Some(d) = frame::slots(&t.held, &mut b, &key, &t.prepared, g, read, issue)? {
                 let (template, _) = t.template.as_mut().expect("loaded above");
-                t.applied = None;
-                match doc {
+                t.held.unapply();
+                match d.doc {
                     Some(doc) => template.set_slots(&doc).map_err(issue)?,
                     None => template.clear_slots().map_err(issue)?,
                 }
-                t.applied = Some(key.clone());
-                t.kept_slots = kept;
+                t.held.set_applied(&key, d.kept);
             }
             let (template, _) = t.template.as_mut().expect("loaded above");
             let rgba = template.render(frame, size).map_err(issue)?;

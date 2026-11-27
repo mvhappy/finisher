@@ -13,11 +13,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fin_container::dotlottie;
-use fin_core::eval::GraphicPlan;
+use fin_core::eval::{GraphicPlan, PlanValue};
 use fin_core::layout::{Measured, TextLayout, TextMeasurer, TextRequest};
 use fin_core::{CoreError, Fonts, Rational};
-use fin_graphics::lottie::budget::{self, Budget};
-use fin_graphics::lottie::{self, Prepared, SlotImage, SlotValue, TextImage, TextSlot, plan};
+use fin_graphics::lottie::frame::{self, Held};
+use fin_graphics::lottie::{self, Prepared, SlotImage, TextImage, TextSlot, plan};
 use fin_media::jobs::{SizeCover, TemplateChecked, template_size_class};
 use fin_media::{Size, graphic_time};
 use serde_json::json;
@@ -45,15 +45,22 @@ pub struct LottieTemplate {
     original: Vec<u8>,
     rate: Rational,
     intrinsic: Size,
+    /// The frame budget's limit ([`plan::PLAN_LIMIT`]; tests lower it).
+    limit: u64,
+    /// What the template dotlottie-web holds was loaded with, and its applied document.
+    held: Held,
 }
 
-/// What a frame of a template holds within its [`Budget`] ([`plan::PLAN_LIMIT`]), reserved in the
-/// order the look's worker reserves it: the raster and the canvas, the template's JSON.
-fn frame_budget(t: &LottieTemplate, raster: Size) -> Result<Budget, CoreError> {
-    let mut b = Budget::new(plan::PLAN_LIMIT);
-    b.reserve(budget::canvas_cost(raster), "raster")?;
-    b.reserve(t.json_len() as u64, "template")?;
-    Ok(b)
+/// What dotlottie-web does for one frame, as [`LottieTemplate::prepare_frame`] decided it within
+/// the frame's one budget.
+#[derive(Debug)]
+pub struct FrameWork {
+    /// The template to load first (its texts changed), else the loaded one stays.
+    pub load: Option<Vec<u8>>,
+    /// Then the slot document: `Ok(None)` keeps the applied one, `Ok(Some(None))` clears back to
+    /// the template's own values, `Ok(Some(Some(doc)))` applies `doc`; `Err`: the frame is
+    /// refused (after `load`, which the look's worker also keeps).
+    pub slots: Result<Option<Option<String>>, CoreError>,
 }
 
 impl LottieTemplate {
@@ -64,18 +71,7 @@ impl LottieTemplate {
     /// `MEDIA_LIMIT {limit: lottieBytes}` as the look's.
     pub fn open(bytes: &[u8]) -> Result<LottieTemplate, CoreError> {
         let size = bytes.len() as u64;
-        if size > plan::READ_LIMIT {
-            return Err(CoreError::new(
-                "MEDIA_LIMIT",
-                format!(
-                    "the dotLottie file is {size} bytes, past {}",
-                    plan::READ_LIMIT
-                ),
-            )
-            .with_details(
-                json!({ "limit": "lottieBytes", "value": size, "max": plan::PLAN_LIMIT }),
-            ));
-        }
+        plan::check_read(size)?;
         let (_, json) = dotlottie::first_animation_json(&mut std::io::Cursor::new(bytes), size)
             .map_err(|reason| {
                 CoreError::new(
@@ -106,7 +102,17 @@ impl LottieTemplate {
             original,
             rate,
             intrinsic,
+            limit: plan::PLAN_LIMIT,
+            held: Held::default(),
         })
+    }
+
+    /// The same template under a frame budget of `limit` bytes (tests; the look's is
+    /// [`plan::PLAN_LIMIT`]).
+    #[doc(hidden)]
+    pub fn with_limit(mut self, limit: u64) -> LottieTemplate {
+        self.limit = limit;
+        self
     }
 
     fn json_len(&self) -> usize {
@@ -151,76 +157,88 @@ impl LottieTemplate {
         .to_string()
     }
 
+    /// What the slot document of `g` at `raster` depends on: the values of the slots the
+    /// template binds and of its texts (`plan::keyed_slots`), the image slots' bytes (BLAKE3:
+    /// the browser has no fingerprints), the size and the pins (the look's `slot_key`).
+    pub fn slot_key(
+        &self,
+        g: &GraphicPlan,
+        raster: Size,
+        pins: &Fonts,
+        images: &BTreeMap<String, Vec<u8>>,
+    ) -> String {
+        let slots = plan::keyed_slots(&self.prepared, g);
+        let bytes: Vec<Option<String>> = slots
+            .values()
+            .map(|v| match v {
+                PlanValue::Asset { asset } => images
+                    .get(asset)
+                    .map(|b| blake3::hash(b).to_hex().to_string()),
+                _ => None,
+            })
+            .collect();
+        json!({ "slots": slots, "images": bytes, "size": [raster.width, raster.height], "pins": pins }).to_string()
+    }
+
     fn text_scale(&self, raster: Size) -> f64 {
         let raster_scale = f64::from(raster.width) / f64::from(self.intrinsic.width);
         plan::text_scale(raster_scale, fin_captions::MAX_SCALE)
     }
 
-    /// The JSON dotlottie-web loads for `g` at `raster`: the template itself, or with its text
-    /// slots drawn by `fin-captions` (laid out by `fin-text` over `fonts`, the project's `pins`)
-    /// and written in (`Prepared::instantiate`). A family the template names that the project
-    /// does not pin is `FONT_UNPINNED`; past the frame's budget, `MEDIA_LIMIT {limit:
-    /// lottieBytes}`.
-    pub fn instantiate(
-        &self,
+    /// One frame of `g` at `raster` within one budget, in the look's order
+    /// (`fin_graphics::lottie::frame`): the raster and canvas, the template's JSON, its texts (drawn
+    /// by `fin-captions` over `fonts` and written in when they changed: [`FrameWork::load`]; else
+    /// what the loaded template and its document keep), then its slot document when the slot key
+    /// changed, the image slots decoded from `images` (bytes by asset id). A family the template
+    /// names that the project does not pin is `FONT_UNPINNED`; past the budget, `MEDIA_LIMIT
+    /// {limit: lottieBytes}`; an image slot whose asset is not in `images`, `ORIGINALS_MISSING
+    /// {asset, reason: missing}`. The caller loads and applies what it is told, and calls
+    /// [`LottieTemplate::forget`] if a load fails.
+    pub fn prepare_frame(
+        &mut self,
         g: &GraphicPlan,
         raster: Size,
         pins: &Fonts,
         fonts: &FetchedFonts,
-    ) -> Result<Vec<u8>, CoreError> {
+        images: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<FrameWork, CoreError> {
         lottie::check_fonts(&self.prepared.fonts, pins)?;
-        let mut b = frame_budget(self, raster)?;
+        let mut b = frame::begin(self.limit, raster, self.json_len())?;
         let k = self.text_scale(raster);
         let list = plan::plan_texts(&self.prepared, g);
+        let key = self.texts_key(g, raster, pins);
         let m = fin_text::Measurer::new(Arc::new(fonts.clone()));
         let p = &self.prepared;
-        let images = budget::draw_texts(
+        let load = frame::texts(
+            &mut self.held,
             &mut b,
+            &key,
+            p,
+            &self.original,
             &list,
             k,
             |slot, text| text_layout(slot, text, p, pins, &m),
             |slot, text, layout| text_image(slot, text, layout, k, p, pins, &m, fonts),
         )?;
-        let sizes: Vec<Size> = images.iter().map(|(_, i)| i.image.size).collect();
-        b.reserve(
-            budget::instantiated_cost(self.json_len(), &sizes),
-            "template",
-        )?;
-        let refs: Vec<(&str, &TextImage)> = images.iter().map(|(id, i)| (*id, i)).collect();
-        Ok(self
-            .prepared
-            .instantiate(&self.original, &refs)?
-            .into_owned())
-    }
-
-    /// The slot document dotlottie-web applies for `g` (thorvg's slot JSON, `None`: the
-    /// template's own values), built as the look's worker builds it: the bound slots' values and
-    /// the image slots' assets decoded from `images` (bytes by asset id) by `fin-graphics::image`
-    /// within the frame's budget at `raster`. An image slot whose asset is not in `images` is
-    /// `ORIGINALS_MISSING {asset, reason: missing}`.
-    pub fn slot_document(
-        &self,
-        g: &GraphicPlan,
-        raster: Size,
-        images: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<Option<String>, CoreError> {
-        let mut b = frame_budget(self, raster)?;
-        let (mut values, assets) = plan::plan_values(&self.prepared, g);
-        let items: Vec<(&str, &str)> = assets
-            .iter()
-            .map(|(id, a)| (id.as_str(), a.as_str()))
-            .collect();
+        let skey = self.slot_key(g, raster, pins, images);
         let read = |a: &str, max: u64| -> Result<Vec<u8>, CoreError> {
             let bytes = images.get(a).ok_or_else(|| missing(a))?;
             Ok(bytes[..bytes.len().min(max.saturating_add(1) as usize)].to_vec())
         };
-        let decoded = budget::decode_images(&mut b, &items, read, |e| e)?;
-        let sizes: Vec<Size> = decoded.iter().map(|(_, i)| i.size).collect();
-        for (id, img) in decoded {
-            values.insert(id.to_string(), SlotValue::Image(img));
-        }
-        b.reserve(budget::slot_doc_cost(&sizes), "slot document")?;
-        lottie::slots_json(&values, &self.prepared.slots)
+        let slots = frame::slots(&self.held, &mut b, &skey, p, g, read, |e| e).map(|d| {
+            d.map(|d| {
+                // dotlottie-web's `setSlots` reports no refusal: applied once handed over.
+                self.held.set_applied(&skey, d.kept);
+                d.doc
+            })
+        });
+        Ok(FrameWork { load, slots })
+    }
+
+    /// The template dotlottie-web holds is gone (its load failed, or the player was dropped):
+    /// the next frame loads it again.
+    pub fn forget(&mut self) {
+        self.held.forget();
     }
 }
 

@@ -23,6 +23,7 @@
 
 pub mod budget;
 mod check;
+pub mod frame;
 pub mod plan;
 mod prepare;
 mod sids;
