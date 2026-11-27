@@ -7,8 +7,11 @@ Status:
   prep (wav + .lab + grapheme dict for MFA), select (speaker-disjoint subsets), refs (TextGrid -> refs.tsv),
   train (XGBoost, convex surrogate of the gate window, tree count by val hit rate), convert (FINGBT1).
   Smoke-tested end to end on synthetic references.
-- Corpora: LS train-clean-100/360, MLS de/es/fr/pt opus, MUSAN downloading; pt and es prepared; pt clean dumps running.
-Next step: MUSAN licence filter + list; prepare de/fr/en; dumps (clean + music share 0.4, 0-20 dB); MFA once allowed.
+- Corpora pinned in corpora.json (LS 100, MLS opus x4, MUSAN + its 327 filtered music files; gate aligned to PROTOCOL §1).
+  LS 360 still downloading (its sha256 owed). de/es/fr/pt prepared (90k train + ~10k val words each, speaker-disjoint).
+- Dumps: val clean+music done for de/es/fr/pt; train clean done for pt/es, de/fr finishing; train music shards running.
+  Dumps from different platforms differ slightly (ORT logits; ~4 % of words a frame apart); each is self-consistent.
+Next step: en (LS 100+360, 200k words) prep + dumps on a free host; MFA references once allowed; then train/convert.
 Blockers/questions:
 - MFA install needs the owner's conda-forge exception (asked). Pins: MFA 3.4.4 pyhd8ed1ab_0 MIT, kaldi 5.5.1172
   cpu_h5f874f2_5, kalpy 0.10.5, openfst 1.8.4, baumwelch 0.3.11, ngram 1.3.17, pynini 2.1.7 (Apache/MIT), python 3.12.16,
