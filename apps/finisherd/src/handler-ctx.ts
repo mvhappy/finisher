@@ -223,7 +223,7 @@ export const makeHandlerCtx = Effect.gen(function* () {
   const runsOf = (analyses: AnalysesService) =>
     pluginCommands === undefined
       ? undefined
-      : analysisRunsOf({ analyses, host: pluginCommands.host, engine: jobEngine, pcm: mediaProxy?.pcm, library, media: mediaCache, models: modelWiring.manager, project: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => s.project), reach: reachOf, sessionOf: (p) => agents.store.get(p.id), ort: () => locateOrt(), log: (m) => void process.stderr.write(`${m}\n`) });
+      : analysisRunsOf({ analyses, host: pluginCommands.host, engine: jobEngine, pcm: mediaProxy?.pcm, library, media: mediaCache, models: modelWiring.manager, project: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => s.project), reach: reachOf, sessionOf: (p) => agents.store.get(p.id), ort: () => locateOrt(), journal: diagnostics.journal, log: (m) => void process.stderr.write(`${m}\n`) });
   const analysis = yield* analysisRpcsLive({ guard, reach: reachOf, runsOf, assets: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => ((s.project as { assets?: Record<string, { fingerprint?: unknown }> } | null)?.assets ?? {})) });
   return {
     registry, fonts, diagnostics, connections, handshake, audit, plugins, engine, tickets, everyConnection, credentials, library, jobEngine, agents,
