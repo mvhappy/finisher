@@ -15,7 +15,7 @@
 //!    the original's nominal rate (Decision 7) into `out/<key>/proxy.mp4`; then
 //!    `out/<key>/table.bin` (the original's sample table) and `out/<key>/meta.json` (the
 //!    `EntryMeta` the host's cache commit checks). Progress every 1 % of frames; cancel
-//!    between frames.
+//!    between frames and in the encoder's waits (#113).
 //! 4. **The audio** (recipe v2, 6C plan Task 20): when the original has an audio track, it is
 //!    opened again and encoded as Opus before the frames (`proxy_audio`), then muxed beside
 //!    them (`encode_pipeline::encode_with_audio`); `ProxyResult.audio` says how. A source
@@ -492,6 +492,10 @@ impl Frames for Source<'_, '_> {
                 .render_stats
                 .record(RenderPhase::Encode, backend, micros);
         }
+    }
+
+    fn cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        Some(self.ctx.cancel_token().cancel_flag())
     }
 
     fn between(&mut self, done: u64) -> Result<(), CoreError> {

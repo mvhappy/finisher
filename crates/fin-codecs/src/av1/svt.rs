@@ -23,10 +23,16 @@ pub(crate) struct Av1EncoderConfig {
     pub rc: Av1Rc,
     /// Frames between keyframes.
     pub keyint: u32,
-    /// SVT-AV1's level of parallelism; 1 makes the output depend only on the input.
+    /// SVT-AV1's level of parallelism (`lp`), clamped to [`MAX_LP`]; 1 makes the output depend
+    /// only on the input.
     pub threads: u32,
     pub colour: ColourTags,
 }
+
+/// The highest `lp` SVT-AV1 takes: its levels of parallelism are 0 (its own choice) to 6, and
+/// it maps anything above to 6 with a warning (`enc_handle.c`, `PARALLEL_LEVEL_COUNT`). A
+/// request for more threads than that is level 6; 0 is 1 (callers ask for a count).
+pub(crate) const MAX_LP: u32 = 6;
 
 /// SVT-AV1's rate control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +87,7 @@ fn params_with(cfg: &Av1EncoderConfig, knobs: SvtKnobs) -> Vec<(&'static str, St
     }
     params.extend([
         ("keyint", cfg.keyint.max(1).to_string()),
-        ("lp", cfg.threads.max(1).to_string()),
+        ("lp", lp(cfg.threads).to_string()),
         ("color-primaries", p.to_string()),
         ("transfer-characteristics", t.to_string()),
         ("matrix-coefficients", m.to_string()),
@@ -94,6 +100,11 @@ fn params_with(cfg: &Av1EncoderConfig, knobs: SvtKnobs) -> Vec<(&'static str, St
         params.push(("enable-qm", "1".into()));
     }
     params
+}
+
+/// The `lp` for a request of `threads` (1 to [`MAX_LP`]).
+fn lp(threads: u32) -> u32 {
+    threads.clamp(1, MAX_LP)
 }
 
 fn failed(code: i32, what: &str) -> CoreError {
@@ -384,5 +395,24 @@ mod tests {
         assert!(p.contains(&"rc=1".into()) && p.contains(&"tbr=6000".into()));
         assert!(!p.iter().any(|k| k.starts_with("crf=")));
         assert_eq!(p.len(), 14);
+    }
+
+    /// #113: `lp` stays in SVT-AV1's range (it would clamp 7 and above to 6 with a warning).
+    #[test]
+    fn lp_is_clamped_to_svt_range() {
+        let lp_of = |threads| {
+            let c = Av1EncoderConfig {
+                threads,
+                ..cfg(Av1Rc::Crf(35))
+            };
+            params(&c)
+                .into_iter()
+                .find(|(k, _)| *k == "lp")
+                .map(|(_, v)| v)
+                .unwrap()
+        };
+        for (threads, want) in [(0, "1"), (1, "1"), (4, "4"), (6, "6"), (8, "6"), (64, "6")] {
+            assert_eq!(lp_of(threads), want, "threads {threads}");
+        }
     }
 }
