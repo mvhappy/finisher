@@ -2,8 +2,10 @@
 // tag `third_party/native.json` pins) draws the generated corpus (`fin-graphics`'
 // `lottie::t2`, made by the `t2_native` example: nothing is downloaded or committed); the shipped
 // dotlottie-web draws the same cases in the page (`t2-rows.ts`, its raw buffer, never a canvas
-// read); `t2_native compare` premultiplies the browser's straight buffers with one rounding and
-// measures PSNR over all four channels. The gate: **every frame ≥ 60 dB** (Owner question 2).
+// read); `t2_native compare` compares in straight RGBA (owner, 2026-11-27): the native frames
+// are un-premultiplied with thorvg's own rule, the browser's straight buffers are taken as they
+// are, PSNR over all four channels. The gate: **every frame ≥ 60 dB** (Owner question 2); the
+// report also records whether every frame is byte-identical.
 // Until it passes, client Lottie stays off (`lottie/client.json`) and preview draws Lottie layers
 // from server rasters. dotlottie-web's renderer is CPU wasm, so the browser side does not depend
 // on the shell or OS: the rows run in Chromium only.
@@ -38,6 +40,7 @@ interface Report {
   frames: number;
   minPsnrDb: number | null;
   identical: number;
+  pixelIdentical: boolean;
   pass: boolean;
   corpusVersion: number;
   features: Record<string, { minPsnrDb: number | null; maxDelta: number; failing: number }>;
@@ -105,7 +108,7 @@ test.describe("t2", () => {
       const compared = spawnSync("cargo", ["run", "-q", "--release", "-p", "fin-graphics", "--example", "t2_native", "--features", "testing,lottie", "--", "compare", NATIVE, WEB], { cwd: repo, encoding: "utf8", timeout: 1_800_000 });
       expect(compared.status, `t2_native compare:\n${compared.stdout}${compared.stderr}`).toBe(0);
       const report = JSON.parse(readFileSync(join(WEB, "report.json"), "utf8")) as Report;
-      const summary = { frames: report.frames, minPsnrDb: report.minPsnrDb, identical: report.identical, thorvg: manifest.thorvg, corpusVersion: report.corpusVersion, features: report.features, failing: report.failing };
+      const summary = { frames: report.frames, minPsnrDb: report.minPsnrDb, identical: report.identical, pixelIdentical: report.pixelIdentical, thorvg: manifest.thorvg, corpusVersion: report.corpusVersion, features: report.features, failing: report.failing };
       info.annotations.push({ type: "t2", description: JSON.stringify(summary) });
       console.log(`t2_parity: ${JSON.stringify(summary, null, 1)}`);
       expect(report.frames).toBe(manifest.cases.length);

@@ -2,7 +2,7 @@
 //! the T5 tests share, moved from `fin-workers`' test support with the same values.
 
 use fin_media::Size;
-use fin_media::quality::{premultiply_rgba8, psnr_nv12, psnr_rgb, psnr_rgba8, ssim_luma};
+use fin_media::quality::{psnr_nv12, psnr_rgb, psnr_rgba8, ssim_luma, unpremultiply_rgba8_thorvg};
 
 /// A fixed 16 × 16 RGBA8 pair (alpha differs too, and is ignored).
 fn pair() -> (Vec<u8>, Vec<u8>) {
@@ -102,37 +102,35 @@ fn psnr_rgba8_hand_computed() {
     assert!((psnr_rgba8(&a, &c) - one).abs() < 1e-12);
 }
 
-/// One rounding, `round(c · a / 255)` (no ties: 255 is odd), alpha kept; the browser's straight
-/// buffer and a straight native answer go through this one function (6F Decision 20 (2)).
+/// thorvg's `UNPREMULTIPLY`, hand-computed: alpha 0 and 255 keep the pixel as it is (colour too),
+/// otherwise `min(⌊p · 255 / a⌋, 255)`, rounded down, alpha kept. T2 turns native thorvg's
+/// premultiplied frames into dotlottie-web's straight buffer with it (6F Decision 20 (2)).
 #[test]
-fn premultiply_rounding_defined() {
+fn unpremultiply_matches_thorvg() {
     let mut px = [
         255u8, 128, 0, 255, // opaque: unchanged
-        255, 128, 1,
-        128, // 255·128/255 = 128; 128·128/255 = 64.25 → 64; 1·128/255 → 1 (0.502)
-        200, 100, 3, 1, // 200/255 → 1 (0.784); 100/255 → 0 (0.392); 3/255 → 0
-        77, 200, 9, 0, // transparent: colour to 0
-        51, 153, 255, 3, // 51·3/255 = 0.6 → 1; 153·3/255 = 1.8 → 2; 255·3/255 = 3
+        77, 200, 9, 0, // transparent: unchanged, colour kept (thorvg returns the pixel)
+        64, 128, 1, 128, // 64·255/128 = 127.5 → 127; 128 → 255; 1·255/128 = 1.99 → 1
+        1, 2, 0, 3, // 1·255/3 = 85; 2·255/3 = 170; 0 → 0
+        100, 99, 50, 100, // 100 → 255; 99·255/100 = 252.45 → 252; 50 → 127.5 → 127
+        200, 255, 101, 100, // above alpha (not a valid premultiplied pixel): clamped to 255
+        1, 1, 1, 254, // 255/254 = 1.004 → 1
     ];
-    premultiply_rgba8(&mut px);
+    unpremultiply_rgba8_thorvg(&mut px);
     assert_eq!(
         px,
         [
-            255, 128, 0, 255, 128, 64, 1, 128, 1, 0, 0, 1, 0, 0, 0, 0, 1, 2, 3, 3
+            255, 128, 0, 255, 77, 200, 9, 0, 127, 255, 1, 128, 85, 170, 0, 3, 255, 252, 127, 100,
+            255, 255, 255, 100, 1, 1, 1, 254
         ]
     );
-    // Exhaustively the nearest integer of c · a / 255.
-    for a in 0..=255u32 {
-        for c in 0..=255u32 {
-            let mut p = [c as u8, 0, 0, a as u8];
-            premultiply_rgba8(&mut p);
-            let exact = f64::from(c * a) / 255.0;
-            assert!(
-                (f64::from(p[0]) - exact).abs() < 0.5,
-                "c {c} a {a}: {}",
-                p[0]
-            );
-            assert_eq!(p[3], a as u8);
+    // Exhaustively the floor of p · 255 / a, clamped, for every alpha but 0 and 255.
+    for a in 1..=254u32 {
+        for p in 0..=255u32 {
+            let mut x = [p as u8, 0, 0, a as u8];
+            unpremultiply_rgba8_thorvg(&mut x);
+            assert_eq!(u32::from(x[0]), ((p * 255) / a).min(255), "p {p} a {a}");
+            assert_eq!(x[3], a as u8);
         }
     }
 }

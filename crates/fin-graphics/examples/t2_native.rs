@@ -10,19 +10,22 @@
 //! same cases with dotlottie-web and writes its raw buffers (straight RGBA8) to a folder of its
 //! own.
 //!
-//! `t2_native compare NATIVE WEB` premultiplies each web buffer (`quality::premultiply_rgba8`,
-//! the one rounding) and compares it with the native one: PSNR over all four channels
+//! `t2_native compare NATIVE WEB` compares in straight RGBA, as dotlottie-web hands its frames out
+//! (Decision 20 (2), owner 2026-11-27): each native frame is un-premultiplied with thorvg's own
+//! rule (`quality::unpremultiply_rgba8_thorvg`, the one behind dotlottie-web's straight buffer)
+//! and compared with the web buffer as it is: PSNR over all four channels
 //! (`quality::psnr_rgba8`), max |Δ|, the share of samples with |Δ| > 2, byte-identical or not.
-//! It writes `WEB/report.json` (every frame, the minimum, per-feature minima, the failing cases
-//! under 60 dB) and prints a summary; it exits 0 when every case was compared (the gate is the
-//! spec's), 2 when a file is missing or of the wrong size.
+//! It writes `WEB/report.json` (every frame, the minimum, the byte-identical count and whether
+//! every frame is, per-feature minima, the failing cases under 60 dB) and prints a summary; it
+//! exits 0 when every case was compared (the gate is the spec's), 2 when a file is missing or of
+//! the wrong size.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fin_graphics::lottie::Template;
 use fin_graphics::lottie::t2::{self, T2_CORPUS_VERSION};
-use fin_media::quality::{premultiply_rgba8, psnr_rgba8};
+use fin_media::quality::{psnr_rgba8, unpremultiply_rgba8_thorvg};
 use serde_json::{Value, json};
 
 /// Spec §13.2 T2: every frame at least this (Owner question 2).
@@ -130,14 +133,14 @@ fn compare(native: &Path, web: &Path) -> Result<Value, String> {
         .ok_or("manifest without cases")?
     {
         let name = c["name"].as_str().ok_or("a case without a name")?;
-        let a = std::fs::read(native.join(format!("{name}.rgba")))
+        let mut a = std::fs::read(native.join(format!("{name}.rgba")))
             .map_err(|e| format!("native {name}: {e}"))?;
-        let mut b = std::fs::read(web.join(format!("{name}.rgba")))
+        let b = std::fs::read(web.join(format!("{name}.rgba")))
             .map_err(|e| format!("web {name}: {e}"))?;
         if a.len() != b.len() {
             return Err(format!("{name}: native {} bytes, web {}", a.len(), b.len()));
         }
-        premultiply_rgba8(&mut b);
+        unpremultiply_rgba8_thorvg(&mut a);
         let db = psnr_rgba8(&a, &b);
         let max = a
             .iter()
@@ -184,7 +187,8 @@ fn compare(native: &Path, web: &Path) -> Result<Value, String> {
         .collect();
     let report = json!({
         "corpusVersion": manifest["corpusVersion"], "thorvg": manifest["thorvg"], "thresholdDb": THRESHOLD_DB,
-        "frames": rows.len(), "minPsnrDb": finite(min), "identical": identical, "pass": failing.is_empty(),
+        "compared": "straight", "frames": rows.len(), "minPsnrDb": finite(min), "identical": identical,
+        "pixelIdentical": identical == rows.len(), "pass": failing.is_empty(),
         "features": features, "failing": failing, "cases": rows,
     });
     write(
@@ -207,7 +211,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.as_slice() {
         [mode, native, web] if mode == "compare" => compare(Path::new(native), Path::new(web)).map(|r| {
-            let summary = json!({ "frames": r["frames"], "minPsnrDb": r["minPsnrDb"], "identical": r["identical"], "pass": r["pass"], "features": r["features"] });
+            let summary = json!({ "frames": r["frames"], "minPsnrDb": r["minPsnrDb"], "identical": r["identical"], "pixelIdentical": r["pixelIdentical"], "pass": r["pass"], "features": r["features"] });
             println!("{}", serde_json::to_string_pretty(&summary).unwrap());
         }),
         [] => render(&default_out()),

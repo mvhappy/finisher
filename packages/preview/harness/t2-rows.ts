@@ -6,8 +6,9 @@
 // `fin-wasm` would answer is fixed by the case here: the template is the pass's JSON, already
 // prepared as the look loads it, the raster is the case's size and the frame the case's frame.
 // Each frame's raw buffer (straight RGBA8, dotlottie-web's `buffer`) is posted gzipped to
-// `t2-out/<case>.rgba` as it is; the comparison (premultiplied with one rounding, PSNR) is
-// `t2_native compare`'s, natively. Test tooling, never shipped.
+// `t2-out/<case>.rgba` as it is; the comparison (straight, against the native frames
+// un-premultiplied by thorvg's own rule, PSNR) is `t2_native compare`'s, natively. Test tooling,
+// never shipped.
 import { LottieLayer, type LottieTemplateLike, type Size } from "./lottie/slots.ts";
 import { engineOf } from "./lottie/worker.ts";
 
