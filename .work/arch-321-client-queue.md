@@ -18,5 +18,5 @@ hooks, generated wire types, harness `pending` step. Decisions: plan Task 5 "Dec
 - None.
 
 ## Last verification
-- 2026-11-27 on the second merge: see the final report (preview suite, tsc x3, cargo tests, clippy,
-  regen fixpoint, harness client-path 3/3, gates).
+- 2026-11-27 on dbf96b4a4: preview suite 272/272, tsc x3, cargo test fin-wasm fin-errors,
+  fin-store integration_rewind, clippy x5, regen fixpoint, harness client-path 3/3, gates 59/59.
