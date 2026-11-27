@@ -6584,13 +6584,21 @@
           "type": "object"
         },
         "Resynced": {
-          "description": "A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),\nwhether its words were remapped by time and the words it now holds; `outcome: noop` when\nit did not change.",
+          "description": "A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),\nwhether its words were remapped by time and the words it now holds; `outcome: noop` when\nit did not change. A caption with no source (a merged one, #728) is skipped: only `item`,\n`outcome: noop` and `reason: noSource`.",
           "properties": {
             "artifact": {
-              "type": "string"
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "from": {
-              "type": "string"
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "item": {
               "type": "string"
@@ -6603,18 +6611,34 @@
               ]
             },
             "range": {
-              "$ref": "#/$defs/Words"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Words"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "reason": {
+              "default": null,
+              "description": "Why a caption was skipped: `noSource`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "remapped": {
-              "type": "boolean"
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
-            "item",
-            "artifact",
-            "from",
-            "remapped",
-            "range"
+            "item"
           ],
           "type": "object"
         },
@@ -15461,13 +15485,21 @@
           "type": "object"
         },
         "Resynced": {
-          "description": "A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),\nwhether its words were remapped by time and the words it now holds; `outcome: noop` when\nit did not change.",
+          "description": "A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),\nwhether its words were remapped by time and the words it now holds; `outcome: noop` when\nit did not change. A caption with no source (a merged one, #728) is skipped: only `item`,\n`outcome: noop` and `reason: noSource`.",
           "properties": {
             "artifact": {
-              "type": "string"
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "from": {
-              "type": "string"
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "item": {
               "type": "string"
@@ -15480,18 +15512,34 @@
               ]
             },
             "range": {
-              "$ref": "#/$defs/Words"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Words"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "reason": {
+              "default": null,
+              "description": "Why a caption was skipped: `noSource`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "remapped": {
-              "type": "boolean"
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
-            "item",
-            "artifact",
-            "from",
-            "remapped",
-            "range"
+            "item"
           ],
           "type": "object"
         },
@@ -19268,13 +19316,21 @@
           "type": "string"
         },
         "Resynced": {
-          "description": "A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),\nwhether its words were remapped by time and the words it now holds; `outcome: noop` when\nit did not change.",
+          "description": "A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),\nwhether its words were remapped by time and the words it now holds; `outcome: noop` when\nit did not change. A caption with no source (a merged one, #728) is skipped: only `item`,\n`outcome: noop` and `reason: noSource`.",
           "properties": {
             "artifact": {
-              "type": "string"
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "from": {
-              "type": "string"
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "item": {
               "type": "string"
@@ -19287,18 +19343,34 @@
               ]
             },
             "range": {
-              "$ref": "#/$defs/Words"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Words"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "reason": {
+              "default": null,
+              "description": "Why a caption was skipped: `noSource`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "remapped": {
-              "type": "boolean"
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
-            "item",
-            "artifact",
-            "from",
-            "remapped",
-            "range"
+            "item"
           ],
           "type": "object"
         },
@@ -23885,6 +23957,10 @@
           "properties": {
             "item": {
               "type": "string"
+            },
+            "keepSource": {
+              "description": "Internal, written only by the record step from schema 12 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 13 did. Absent when\nfalse.",
+              "type": "boolean"
             },
             "with": {
               "type": "string"
@@ -46985,6 +47061,10 @@
             "item": {
               "type": "string"
             },
+            "keepSource": {
+              "description": "Internal, written only by the record step from schema 12 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 13 did. Absent when\nfalse.",
+              "type": "boolean"
+            },
             "with": {
               "type": "string"
             }
@@ -68903,6 +68983,10 @@
           "properties": {
             "item": {
               "type": "string"
+            },
+            "keepSource": {
+              "description": "Internal, written only by the record step from schema 12 (a client may not send it):\nthe merge keeps one side's source, as a merge stored before schema 13 did. Absent when\nfalse.",
+              "type": "boolean"
             },
             "with": {
               "type": "string"

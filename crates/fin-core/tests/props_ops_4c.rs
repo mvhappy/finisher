@@ -379,6 +379,7 @@ impl AnyOp {
             15 => CaptionMerge {
                 item: id(0),
                 with: id(1),
+                keep_source: false,
             }
             .into(),
             16 => CaptionSetText {

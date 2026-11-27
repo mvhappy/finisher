@@ -284,7 +284,9 @@ fn remap(
 ///   is `current`'s words whose midpoints fall in it ([`remap`]: `WORD_RANGE_INVALID
 ///   {reason: remapEmpty | remapAmbiguous}`).
 ///
-/// No source is `INVALID_OP`; a source that is not an artifact ref is `ARTIFACT_STALE`. Times
+/// A caption with no source (a merged one, owner decision 2026-11-27, #728; or one typed) is
+/// skipped: no op, `echo {item, outcome: "noop", reason: "noSource"}`. A source that is not an
+/// artifact ref is `ARTIFACT_STALE`. Times
 /// map through the line from the old range's source span to the caption's word span (its first
 /// word's start to its last word's end, which a trim moves with the words): exact when the
 /// caption was made from the transcript. Words the caption would not show are left out (the
@@ -307,12 +309,10 @@ pub fn caption_resync(
             unreachable!("caption_at finds captions only");
         };
         let Some(src) = &block.source else {
-            return Err(CoreError::new(
-                "INVALID_OP",
-                format!("caption {item} has no transcript source"),
-            )
-            .with_details(json!({ "item": item }))
-            .with_fix("re-create the captions with fin caption import --from-transcript"));
+            return Ok(Composed {
+                ops: Vec::new(),
+                echo: no_source(item),
+            });
         };
         let cited =
             ArtifactRef::parse(&src.artifact).map_err(|_| stale(&src.artifact, current_ref))?;
@@ -421,6 +421,12 @@ pub fn caption_resync(
         })
     };
     run().map_err(|e| crate::apply::hint_not_found(e, project))
+}
+
+/// The echo of a caption a resync skips as it has no source: `{item, outcome: "noop", reason:
+/// "noSource"}`.
+fn no_source(item: &str) -> Value {
+    json!({ "item": item, "outcome": "noop", "reason": "noSource" })
 }
 
 /// `ARTIFACT_STALE {artifact, current, reason: wordsChanged}`: the caption's words no longer
