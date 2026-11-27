@@ -8,10 +8,14 @@
 //!   or more than [`MAX_NESTING`] timelines deep, is `NESTED_CYCLE`; more than
 //!   [`MAX_NESTED_LAYERS`] layers inside nested items in all is `NESTED_TOO_LARGE`). A nested
 //!   item whose timeline is missing draws nothing (the rest of the frame still does).
+//! - A mask list's track matte (arch D47) is planned once per evaluated timeline instance: the
+//!   layers of that track at the instance's time, over transparent, hidden or not, with their
+//!   own masks (whose track mattes join the same map), in `FramePlan.mattes` for the root
+//!   timeline and in each nested instance's `NestedPlan.mattes`.
 //! - Each track is indexed once per evaluated timeline ([`TrackIndex`]), so a frame costs the
 //!   items it meets plus one linear pass per track.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use serde_json::json;
@@ -21,6 +25,7 @@ use crate::eval::caption::caption_plan;
 use crate::eval::plan::{
     FramePlan, GraphicPlan, ItemKind, Layer, NestedPlan, PlanCrop, PlanTransform,
 };
+use crate::eval::plan_mask::MaskSourcePlan;
 use crate::eval::resolve::Resolver;
 use crate::eval::source::{clip_range, source_of, template_time};
 use crate::eval::transition::TrackIndex;
@@ -57,13 +62,14 @@ pub fn eval_frame(
         nested_layers: 0,
         index: HashMap::new(),
     };
-    let layers = ctx.layers(tl, t)?;
+    let (layers, mattes) = ctx.layers(tl, t)?;
     let plan = FramePlan {
         timeline: tl.id.clone(),
         t,
         resolution: tl.resolution,
         layers,
         text_engine: m.filter(|_| ctx.measured).map(|m| m.fingerprint()),
+        mattes,
     };
     check_frame(&plan)?;
     Ok(plan)
@@ -97,31 +103,74 @@ impl<'a> Ctx<'a> {
         Ok(built)
     }
 
-    fn layers(&mut self, tl: &'a Timeline, t: Rational) -> Result<Vec<Layer>, CoreError> {
+    /// The layers of `tl` at `t`, and the track mattes they read (module docs).
+    fn layers(&mut self, tl: &'a Timeline, t: Rational) -> Result<(Vec<Layer>, Mattes), CoreError> {
         if self.stack.contains(&tl.id.as_str()) || self.stack.len() >= MAX_NESTING {
             return Err(nested_cycle(&self.stack, &tl.id));
         }
-        let nested = !self.stack.is_empty();
         self.stack.push(&tl.id);
         let mut out = Vec::new();
         for index in self.tracks(tl)?.iter() {
-            for (item, transition) in index.active(t)? {
-                if nested {
-                    self.nested_layers += 1;
-                    if self.nested_layers > MAX_NESTED_LAYERS {
-                        return Err(nested_too_large(&self.stack));
-                    }
-                }
-                let local = t.checked_sub(item.start)?;
-                let Some(mut layer) = self.layer(item, &index.track.id, local, tl.resolution)?
-                else {
-                    continue;
-                };
-                layer.transition = transition;
-                out.push(layer);
-            }
+            out.extend(self.track_layers(index, tl, t)?);
         }
+        let mattes = self.mattes(tl, t, &out)?;
         self.stack.pop();
+        Ok((out, mattes))
+    }
+
+    /// The layers `index`'s track draws at `t` on `tl`.
+    fn track_layers(
+        &mut self,
+        index: &TrackIndex<'a>,
+        tl: &'a Timeline,
+        t: Rational,
+    ) -> Result<Vec<Layer>, CoreError> {
+        let nested = self.stack.len() > 1;
+        let mut out = Vec::new();
+        for (item, transition) in index.active(t)? {
+            if nested {
+                self.nested_layers += 1;
+                if self.nested_layers > MAX_NESTED_LAYERS {
+                    return Err(nested_too_large(&self.stack));
+                }
+            }
+            let local = t.checked_sub(item.start)?;
+            let Some(mut layer) = self.layer(item, &index.track.id, local, tl.resolution)? else {
+                continue;
+            };
+            layer.transition = transition;
+            out.push(layer);
+        }
+        Ok(out)
+    }
+
+    /// The track mattes `layers` (of `tl` at `t`) read, and those their matte layers read in
+    /// turn, each once. A track the graph rules out (missing, not video) plans nothing.
+    fn mattes(
+        &mut self,
+        tl: &'a Timeline,
+        t: Rational,
+        layers: &[Layer],
+    ) -> Result<Mattes, CoreError> {
+        let mut out = Mattes::new();
+        let mut want: Vec<String> = Vec::new();
+        reads(layers, &mut want);
+        while let Some(id) = want.pop() {
+            if out.contains_key(&id) {
+                continue;
+            }
+            let Some(track) = tl
+                .tracks
+                .iter()
+                .find(|x| x.id == id && x.kind == TrackKind::Video)
+            else {
+                continue;
+            };
+            let index = TrackIndex::new(track)?;
+            let drawn = self.track_layers(&index, tl, t)?;
+            reads(&drawn, &mut want);
+            out.insert(id, drawn);
+        }
         Ok(out)
     }
 
@@ -137,6 +186,7 @@ impl<'a> Ctx<'a> {
         let r = Resolver { item, local };
         let source = source_of(item, local)?;
         let mask = r.mask(source.as_ref());
+        let masks = r.masks(source.as_ref());
         let mut layer = Layer {
             item: item.id.clone(),
             kind: kind_of(&item.body),
@@ -155,6 +205,7 @@ impl<'a> Ctx<'a> {
             },
             effects: r.effects(),
             mask,
+            masks,
             transition: None,
             caption: None,
             graphic: None,
@@ -211,15 +262,32 @@ impl<'a> Ctx<'a> {
                     return Ok(None);
                 };
                 let time = source_in.checked_add(local)?;
-                layer.children = Some(self.layers(tl, time)?);
+                let (children, mattes) = self.layers(tl, time)?;
+                layer.children = Some(children);
                 layer.nested = Some(NestedPlan {
                     timeline: tl.id.clone(),
                     time,
                     resolution: tl.resolution,
+                    mattes,
                 });
             }
         }
         Ok(Some(layer))
+    }
+}
+
+/// The track mattes of one timeline instance, by track.
+type Mattes = BTreeMap<String, Vec<Layer>>;
+
+/// The tracks the enabled track mattes of `layers` read, added to `want` (a nested layer's
+/// children read their own instance's).
+fn reads(layers: &[Layer], want: &mut Vec<String>) {
+    for l in layers {
+        for m in &l.masks {
+            if let MaskSourcePlan::Track { track, .. } = &m.source {
+                want.push(track.clone());
+            }
+        }
     }
 }
 

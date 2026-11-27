@@ -18,7 +18,11 @@ fin-plugin-sdk = { path = "../../../crates/fin-plugin-sdk" }
 # includes `crates/fin-plugin-sdk/tests/support` by path) and validate the manifest.
 [dev-dependencies]
 base64 = "0.23"
+# The echo analyzer's row checks the artifact's hash and plays the host's in/ and out/ (both
+# already locked).
+blake3 = "1"
 fin-core = { path = "../../../crates/fin-core" }
 fin-jobs = { path = "../../../crates/fin-jobs" }
 fin-plugin-api = { path = "../../../crates/fin-plugin-api" }
 serde_json = "1"
+tempfile = "3"

@@ -49,6 +49,7 @@ fn kind_name(kind: IdKind) -> &'static str {
         IdKind::Style => "style",
         IdKind::Keyframe => "keyframe",
         IdKind::Generator => "generator",
+        IdKind::Mask => "mask",
     }
 }
 
@@ -351,7 +352,7 @@ mod tests {
             ID_KINDS.map(|x| k.next(x)),
             [
                 "a1", "t3", "c1", "tl2", "br1", "cap1", "g1", "img1", "adj1", "nst1", "m1", "tr1",
-                "b1", "fx1", "lk1", "st1", "kf1", "gen1"
+                "b1", "fx1", "lk1", "st1", "kf1", "gen1", "mk1"
             ]
             .map(|s| format!("{s}_7kq3"))
         );
@@ -407,7 +408,8 @@ mod tests {
                 "link",
                 "style",
                 "keyframe",
-                "generator"
+                "generator",
+                "mask"
             ]
         );
     }

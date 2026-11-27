@@ -162,6 +162,7 @@ fn library() -> Project {
         choke: 0.0,
         invert: false,
     });
+    c1.common.masks = vec![shape_mask()];
     p.timelines[0].markers.push(Marker {
         id: "m1".into(),
         at: secs(1),
@@ -170,6 +171,20 @@ fn library() -> Project {
         color: None,
     });
     p
+}
+
+/// A shape mask list entry `mk1` at its defaults (arch D47): every `masks.<id>.*` path has it.
+fn shape_mask() -> fin_core::MaskEntry {
+    serde_json::from_value(
+        json!({ "id": "mk1", "source": { "kind": "shape", "shape": "rect",
+                                    "center": [0.5, 0.5], "size": [1.0, 1.0] } }),
+    )
+    .unwrap()
+}
+
+/// A mask list spec's path on entry `mk1`.
+fn on_mk1(path: &str) -> String {
+    path.replace("masks.<id>.", "masks.mk1.")
 }
 
 /// A valid value of `spec`'s type other than its default.
@@ -217,7 +232,7 @@ fn default_value(spec: &ParamSpec) -> Option<ParamValue> {
 /// effect of that kind, a slot through `g1`.
 fn item_target(spec: &ParamSpec) -> Option<(&'static str, String)> {
     match spec.scope {
-        Scope::Item { kinds } if kinds.contains(&"clip") => Some(("c1", spec.path.to_string())),
+        Scope::Item { kinds } if kinds.contains(&"clip") => Some(("c1", on_mk1(spec.path))),
         Scope::Item { .. } => {
             let slot = match spec.ty {
                 ParamType::Text { .. } => "title",
@@ -333,6 +348,7 @@ fn defaults_match_model_defaults() {
         choke: 0.0,
         invert: false,
     });
+    clip.common.masks = vec![shape_mask()];
     let mut voiced = clip.clone();
     voiced.common.audio = Some(AudioParams::default());
     let track = Track::new("t1", TrackKind::Video, "V1");
@@ -353,7 +369,7 @@ fn defaults_match_model_defaults() {
                     assert_eq!(params::get(&clip, spec.path).unwrap(), None);
                     params::get(&voiced, spec.path).unwrap()
                 } else {
-                    params::get(&clip, spec.path).unwrap()
+                    params::get(&clip, &on_mk1(spec.path)).unwrap()
                 }
             }
             // A track's name is per track.

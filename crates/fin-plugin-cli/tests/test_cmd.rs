@@ -86,10 +86,13 @@ fn nothing_to_run_is_an_error_with_its_code() {
     let e: Value = serde_json::from_str(&err).unwrap();
     assert_eq!(e["code"], "PLUGIN_RUNTIME_UNAVAILABLE");
     assert!(e["fix"].as_str().unwrap().contains("--exec"));
-    // A later batch's profile, and a missing folder.
+    // A later batch's profile, a profile with nothing to test, and a missing folder.
+    let (code, _, err) = test(&[&path("examples/plugins/ts-tools"), "--profile", "provider"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("8G"));
     let (code, _, err) = test(&[&path("examples/plugins/ts-tools"), "--profile", "analyzer"]);
     assert_eq!(code, 2, "{err}");
-    assert!(err.contains("8C"));
+    assert!(err.contains("declares no analyzer"), "{err}");
     let (code, _, err) = test(&[&path("examples/plugins/no-such-plugin")]);
     assert_eq!(code, 5, "{err}");
     assert!(err.contains("IO_ERROR"));

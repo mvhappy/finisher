@@ -347,3 +347,107 @@ fn matte_cache_is_bounded_by_bytes() {
     s.put(key(99), big(9000));
     assert_eq!(s.len(), 1, "alone past the bound");
 }
+
+/// A list entry's matte that is missing names the entry (arch D47, #314):
+/// `MATTE_MISSING {item, mask, matte, reason}`.
+#[test]
+fn missing_matte_of_one_entry_reports_that_mask() {
+    let assets = vec![asset("nofile", AssetKind::Matte, None)];
+    with_sources(assets, |state, ctx, sources| {
+        let l = layer(ItemKind::Clip, "x", Rational::zero());
+        let e =
+            entry_matte(state, ctx, sources, &l, "mk3", "nofile", Rational::zero()).unwrap_err();
+        assert_eq!(e.code, "MATTE_MISSING");
+        assert_eq!(
+            (
+                &e.details["item"],
+                &e.details["mask"],
+                &e.details["matte"],
+                &e.details["reason"]
+            ),
+            (
+                &json!("c1"),
+                &json!("mk3"),
+                &json!("nofile"),
+                &json!("missing")
+            ),
+            "{}",
+            e.details
+        );
+    });
+}
+
+/// A layer of a matte track whose own matte is missing is reported on the layer the track
+/// masks, naming that layer's mask, the track and the source layer (a transitive failure).
+#[test]
+fn missing_matte_inside_a_matte_track_reports_the_user_and_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = matte_file(dir.path(), "v.mp4", Rotation::R0);
+    let assets = vec![
+        asset("v", AssetKind::Media, Some(clip)),
+        asset("nofile", AssetKind::Matte, None),
+    ];
+    let inputs = crate::media::bound::inputs_for(&assets);
+    let manifest = RenderManifest {
+        version: MANIFEST_VERSION,
+        assets: assets.into_iter().map(|(a, _)| a).collect(),
+        fonts: Default::default(),
+        pcm: Default::default(),
+    };
+    let fonts = Fonts::new();
+    let project = fin_core::new_project("p1".into(), "p".into(), fin_core::Rational::from_int(30))
+        .expect("a project");
+    let caps = ProbeResult::software_only();
+    let mut cache = OpenCache::default();
+    cache.set_inputs(inputs);
+    let mut states = crate::media::pictures::States::default();
+    let checks = crate::media::pictures::Checks::default();
+    let frame = Resolution {
+        width: 64,
+        height: 36,
+    };
+    let out = Size::new(64, 36);
+    let mut pics = crate::media::pictures::Pictures::new(
+        Sources::new(&manifest, &mut cache, &caps),
+        &fonts,
+        &project,
+        &mut states,
+        &checks,
+        out,
+        frame,
+    );
+    let mut user = layer(ItemKind::Clip, "x", Rational::zero());
+    user.mask = None;
+    user.masks = vec![
+        serde_json::from_value(json!({
+            "id": "mk1", "mode": "intersect", "feather": 0, "choke": 0, "invert": false,
+            "source": { "kind": "track", "track": "V9", "channel": "luma" }
+        }))
+        .unwrap(),
+    ];
+    let mut source = layer(ItemKind::Clip, "nofile", Rational::zero());
+    source.item = "m1".into();
+    source.track = "V9".into();
+    let mut plan: fin_core::eval::FramePlan = serde_json::from_value(json!({
+        "timeline": "tl1", "t": "0", "resolution": { "width": 64, "height": 36 }, "layers": []
+    }))
+    .unwrap();
+    plan.layers = vec![user];
+    plan.mattes.insert("V9".into(), vec![source]);
+    let r = fin_compositor::reference::render(&plan, &mut pics, out);
+    let s = r
+        .skipped
+        .iter()
+        .find(|s| s.code == "MATTE_MISSING")
+        .unwrap_or_else(|| panic!("{:?}", r.skipped));
+    assert_eq!((s.item.as_str(), s.drawn), ("c1", true), "{s:?}");
+    for (k, v) in [
+        ("mask", "mk1"),
+        ("track", "V9"),
+        ("source", "m1"),
+        ("matte", "nofile"),
+        ("reason", "missing"),
+    ] {
+        assert_eq!(s.details[k], v, "{k}: {}", s.details);
+    }
+}

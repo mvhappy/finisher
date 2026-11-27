@@ -1,15 +1,19 @@
 //! `fin-analyze`: the bundled analyzers' plugin binary (sub-project 8 spec §8.1). It speaks the
-//! `fin-jobs` envelope through the plugin SDK; the `speech` analyzer's `analyze` jobs are 8C
-//! Task 12's. Until then it answers every command as unknown.
+//! `fin-jobs` envelope through the plugin SDK and serves cold `plugin.analyze` v1 jobs of the
+//! `speech` analyzer ([`fin_analyze::host_io::serve`], 8C Task 26); it has no commands.
 
+use fin_analyze::host_io;
+use fin_analyze::speech::Options;
 use fin_plugin_sdk::prelude::*;
 
 #[derive(Default)]
 struct Analyze;
 
 impl Plugin for Analyze {
-    fn command(&mut self, _host: &Host, call: CommandCall) -> Result<CommandOut, PluginError> {
-        Err(call.unknown())
+    const ANALYZERS: bool = true;
+
+    fn analyzer(&mut self, host: &Host, call: AnalyzerCall) -> Result<AnalyzeResult, PluginError> {
+        host_io::serve(host, &call, Options::default())
     }
 }
 

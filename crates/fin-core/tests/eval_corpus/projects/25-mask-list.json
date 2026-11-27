@@ -1,0 +1,487 @@
+{
+  "what": "a mask list (arch D47, #314): on c1 after its legacy matte, a bézier-keyed rect (every animatable masks.<mk>.* path), a subtracted inverted matte, an added luma track matte of the hidden track t3 (whose clip has its own ellipse) and a disabled ellipse; tl2, nested twice at two times (n1, n2), each instance with its own matte plan of hidden t9",
+  "timeline": "tl1",
+  "frames": [
+    "0",
+    "1",
+    "5/2",
+    "4",
+    "59/10",
+    "6"
+  ],
+  "audio": [],
+  "project": {
+    "id": "p1",
+    "name": "Corpus",
+    "schemaVersion": 12,
+    "rate": "30",
+    "timelines": [
+      {
+        "id": "tl1",
+        "name": "tl1",
+        "rate": "30",
+        "resolution": {
+          "width": 1080,
+          "height": 1920
+        },
+        "tracks": [
+          {
+            "id": "t1",
+            "kind": "video",
+            "name": "T1",
+            "items": [
+              {
+                "id": "c1",
+                "start": "0",
+                "duration": "6",
+                "kind": "clip",
+                "asset": "a1",
+                "sourceIn": "30",
+                "mask": {
+                  "matte": "ar1",
+                  "feather": 2.0
+                },
+                "masks": [
+                  {
+                    "id": "mk1",
+                    "source": {
+                      "kind": "shape",
+                      "shape": "rect",
+                      "center": [
+                        0.5,
+                        0.5
+                      ],
+                      "size": [
+                        0.6,
+                        0.4
+                      ],
+                      "radius": 0.2
+                    },
+                    "feather": 6.0
+                  },
+                  {
+                    "id": "mk2",
+                    "source": {
+                      "kind": "matte",
+                      "matte": "ar2"
+                    },
+                    "mode": "subtract",
+                    "feather": 3.0,
+                    "invert": true
+                  },
+                  {
+                    "id": "mk3",
+                    "source": {
+                      "kind": "track",
+                      "track": "t3",
+                      "channel": "luma"
+                    },
+                    "mode": "add",
+                    "choke": -4.0
+                  },
+                  {
+                    "id": "mk4",
+                    "source": {
+                      "kind": "shape",
+                      "shape": "ellipse",
+                      "center": [
+                        0.2,
+                        0.2
+                      ],
+                      "size": [
+                        0.1,
+                        0.1
+                      ]
+                    },
+                    "enabled": false
+                  }
+                ],
+                "keyframes": {
+                  "masks.mk1.center": [
+                    {
+                      "id": "kf1",
+                      "at": "0",
+                      "value": [
+                        0.25,
+                        0.5
+                      ],
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.25,
+                        "y1": 0.1,
+                        "x2": 0.25,
+                        "y2": 1.0
+                      }
+                    },
+                    {
+                      "id": "kf2",
+                      "at": "4",
+                      "value": [
+                        0.75,
+                        0.4
+                      ],
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.25,
+                        "y1": 0.1,
+                        "x2": 0.25,
+                        "y2": 1.0
+                      }
+                    }
+                  ],
+                  "masks.mk1.size": [
+                    {
+                      "id": "kf3",
+                      "at": "1",
+                      "value": [
+                        0.6,
+                        0.4
+                      ],
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.68,
+                        "y1": -0.55,
+                        "x2": 0.265,
+                        "y2": 1.55
+                      }
+                    },
+                    {
+                      "id": "kf4",
+                      "at": "5",
+                      "value": [
+                        0.2,
+                        0.9
+                      ],
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.68,
+                        "y1": -0.55,
+                        "x2": 0.265,
+                        "y2": 1.55
+                      }
+                    }
+                  ],
+                  "masks.mk1.rotation": [
+                    {
+                      "id": "kf5",
+                      "at": "0",
+                      "value": 0.0,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.25,
+                        "y1": 0.1,
+                        "x2": 0.25,
+                        "y2": 1.0
+                      }
+                    },
+                    {
+                      "id": "kf6",
+                      "at": "6",
+                      "value": 90.0,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.25,
+                        "y1": 0.1,
+                        "x2": 0.25,
+                        "y2": 1.0
+                      }
+                    }
+                  ],
+                  "masks.mk1.radius": [
+                    {
+                      "id": "kf7",
+                      "at": "0",
+                      "value": 0.1,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.68,
+                        "y1": -0.55,
+                        "x2": 0.265,
+                        "y2": 1.55
+                      }
+                    },
+                    {
+                      "id": "kf8",
+                      "at": "3",
+                      "value": 1.0,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.68,
+                        "y1": -0.55,
+                        "x2": 0.265,
+                        "y2": 1.55
+                      }
+                    }
+                  ],
+                  "masks.mk1.feather": [
+                    {
+                      "id": "kf9",
+                      "at": "0",
+                      "value": 0.0,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.25,
+                        "y1": 0.1,
+                        "x2": 0.25,
+                        "y2": 1.0
+                      }
+                    },
+                    {
+                      "id": "kf10",
+                      "at": "3",
+                      "value": 40.0,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.25,
+                        "y1": 0.1,
+                        "x2": 0.25,
+                        "y2": 1.0
+                      }
+                    },
+                    {
+                      "id": "kf11",
+                      "at": "6",
+                      "value": 8.0,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.25,
+                        "y1": 0.1,
+                        "x2": 0.25,
+                        "y2": 1.0
+                      }
+                    }
+                  ],
+                  "masks.mk1.choke": [
+                    {
+                      "id": "kf12",
+                      "at": "1",
+                      "value": -30.0,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.68,
+                        "y1": -0.55,
+                        "x2": 0.265,
+                        "y2": 1.55
+                      }
+                    },
+                    {
+                      "id": "kf13",
+                      "at": "5",
+                      "value": 900.0,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.68,
+                        "y1": -0.55,
+                        "x2": 0.265,
+                        "y2": 1.55
+                      }
+                    }
+                  ],
+                  "masks.mk2.feather": [
+                    {
+                      "id": "kf14",
+                      "at": "2",
+                      "value": 3.0,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.25,
+                        "y1": 0.1,
+                        "x2": 0.25,
+                        "y2": 1.0
+                      }
+                    },
+                    {
+                      "id": "kf15",
+                      "at": "5",
+                      "value": 15.5,
+                      "interp": {
+                        "type": "bezier",
+                        "x1": 0.25,
+                        "y1": 0.1,
+                        "x2": 0.25,
+                        "y2": 1.0
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "id": "t2",
+            "kind": "video",
+            "name": "T2",
+            "items": [
+              {
+                "id": "n1",
+                "start": "0",
+                "duration": "10",
+                "kind": "nested",
+                "timeline": "tl2",
+                "sourceIn": "0"
+              }
+            ]
+          },
+          {
+            "id": "t3",
+            "kind": "video",
+            "name": "T3",
+            "mute": true,
+            "items": [
+              {
+                "id": "c3",
+                "start": "0",
+                "duration": "10",
+                "kind": "clip",
+                "asset": "a1",
+                "sourceIn": "100",
+                "masks": [
+                  {
+                    "id": "mk5",
+                    "source": {
+                      "kind": "shape",
+                      "shape": "ellipse",
+                      "center": [
+                        0.5,
+                        0.5
+                      ],
+                      "size": [
+                        0.8,
+                        0.8
+                      ]
+                    },
+                    "feather": 10.0
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "t4",
+            "kind": "video",
+            "name": "T4",
+            "items": [
+              {
+                "id": "n2",
+                "start": "0",
+                "duration": "10",
+                "kind": "nested",
+                "timeline": "tl2",
+                "sourceIn": "5/2"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "tl2",
+        "name": "tl2",
+        "rate": "30",
+        "resolution": {
+          "width": 640,
+          "height": 360
+        },
+        "tracks": [
+          {
+            "id": "t8",
+            "kind": "video",
+            "name": "T8",
+            "items": [
+              {
+                "id": "c8",
+                "start": "0",
+                "duration": "20",
+                "kind": "clip",
+                "asset": "a1",
+                "sourceIn": "0",
+                "masks": [
+                  {
+                    "id": "mk6",
+                    "source": {
+                      "kind": "track",
+                      "track": "t9",
+                      "channel": "alpha"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "t9",
+            "kind": "video",
+            "name": "T9",
+            "mute": true,
+            "items": [
+              {
+                "id": "c9",
+                "start": "0",
+                "duration": "20",
+                "kind": "clip",
+                "asset": "a1",
+                "sourceIn": "200"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "assets": {
+      "a1": {
+        "id": "a1",
+        "kind": "media",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a1.bin"
+        },
+        "fingerprint": "fp-a1",
+        "duration": "600",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": "30"
+        },
+        "audio": {
+          "sampleRate": 48000,
+          "channels": 2
+        }
+      },
+      "ar1": {
+        "id": "ar1",
+        "kind": "matte",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "ar1.mp4"
+        },
+        "fingerprint": "fp-ar1",
+        "duration": "600",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": "30"
+        }
+      },
+      "ar2": {
+        "id": "ar2",
+        "kind": "matte",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "ar2.mp4"
+        },
+        "fingerprint": "fp-ar2",
+        "duration": "10",
+        "video": {
+          "width": 800,
+          "height": 600,
+          "rate": "30"
+        }
+      }
+    }
+  }
+}

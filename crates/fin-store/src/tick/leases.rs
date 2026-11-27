@@ -8,8 +8,8 @@
 //! still to export, by a compaction run that starts, a sweep, a project-file write and a
 //! takeover (`super::acquire`). Reads never acquire. Each
 //! branch keeps its own contender (staleness needs observations over time), its last answer
-//! and its activity signal. Until Task 7 the ordering rule's gate is one for the store: any
-//! acquisition makes it pending, as the project lease's did.
+//! and its activity signal. The ordering rule's gate is per branch (Task 7): an acquisition
+//! makes its own branch's pending ([`Gate`]), and only that branch's commits and exports wait.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -24,14 +24,53 @@ use crate::lease::branch::BranchLease;
 use crate::lease::{LeaseLost, LeaseState, LostKind, Params};
 use crate::{Store, StoreError};
 
-/// Whether commits and exports wait for an import (module docs, "The ordering rule").
+/// A branch's ordering-rule block (`super` module docs, "The ordering rule"): its commits and
+/// exports wait until a clean import pass that started at or after `since` (its acquisition)
+/// and, when the directory-cache wait applies, at or after `wait_until`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Gate {
-    Open,
-    /// Blocked until a clean import pass that started at or after `wait_until`.
-    Pending {
-        wait_until: Option<Instant>,
-    },
+pub(crate) struct Pending {
+    pub(crate) since: Instant,
+    pub(crate) wait_until: Option<Instant>,
+    /// The database knew the branch at its acquisition: a pass that takes it out (orphans or
+    /// deletes it) lifts the block, which then guards nothing (`Store::after_pass`).
+    pub(crate) known: bool,
+}
+
+impl Pending {
+    /// Whether a pass that started at `started` may lift it.
+    pub(crate) fn lifted_by(&self, started: Instant) -> bool {
+        started >= self.since && self.wait_until.is_none_or(|t| started >= t)
+    }
+
+    /// Whether its directory-cache wait is over at `now` (or never applied).
+    pub(crate) fn waited(&self, now: Instant) -> bool {
+        self.wait_until.is_none_or(|t| now >= t)
+    }
+}
+
+/// The ordering rule's gates, by branch (U2 stage 3 Task 7): a branch with no entry is open.
+/// Only a held branch has one; it goes with its lease (a release, a loss, a let-go). A value is
+/// a snapshot ([`LeaseCtl::gate`]) that a refused write or run restores its branches from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Gate(BTreeMap<String, Pending>);
+
+impl Gate {
+    /// No branch is blocked.
+    #[expect(
+        non_upper_case_globals,
+        reason = "reads as the gate's state, as before"
+    )]
+    pub(crate) const Open: Gate = Gate(BTreeMap::new());
+
+    /// `branch`'s block, if it has one.
+    pub(crate) fn of(&self, branch: &str) -> Option<Pending> {
+        self.0.get(branch).copied()
+    }
+
+    /// The blocked branches, in map order.
+    pub(crate) fn branches(&self) -> Vec<String> {
+        self.0.keys().cloned().collect()
+    }
 }
 
 /// The leases as the store drives them. The leases in force (the fences) are
@@ -50,13 +89,10 @@ pub(crate) struct LeaseCtl {
     pub(super) observed_at: Option<Instant>,
     /// Per branch a poll's attempt was refused for: no attempt by a poll before then.
     pub(super) retry_at: BTreeMap<String, Instant>,
-    /// Set through [`LeaseCtl::set_gate`] only (it lets go of [`LeaseCtl::gate_on`]); read
-    /// with [`LeaseCtl::gate`].
+    /// Per held branch: its block, changed only through [`LeaseCtl::arm`],
+    /// [`LeaseCtl::open_gate`] and their kin, which keep each branch's `Activity` gate flag
+    /// with it (D2: a lease is not idle-released while its block is pending).
     gate: Gate,
-    /// The branches whose acquisition the pending gate waits on: each lease is kept from its
-    /// idle release until the gate opens (D2: `Activity::set_gate_pending`; one gate for the
-    /// store until Task 7).
-    gate_on: BTreeSet<String>,
     /// Per branch: the end of the directory-cache wait its last acquisition armed, kept after
     /// the lease goes (a refused write's release, an idle release): a pending wait survives
     /// release and re-acquisition in the process (D2), so a re-take of our own record inside
@@ -87,7 +123,6 @@ impl LeaseCtl {
             observed_at: None,
             retry_at: BTreeMap::new(),
             gate: Gate::Open,
-            gate_on: BTreeSet::new(),
             waits: BTreeMap::new(),
             check_error: None,
             last_poll: None,
@@ -189,32 +224,58 @@ impl LeaseCtl {
         self.fixed.is_some()
     }
 
-    /// The ordering rule's gate now.
+    /// The ordering rule's gates now (a snapshot).
     pub(crate) fn gate(&self) -> Gate {
-        self.gate
+        self.gate.clone()
     }
 
-    /// The ordering rule's gate is `gate` now; open, no lease is kept for it any more.
-    pub(crate) fn set_gate(&mut self, gate: Gate) {
-        self.gate = gate;
-        if gate == Gate::Open {
-            for b in std::mem::take(&mut self.gate_on) {
-                if let Some(a) = self.activities.get(&b) {
-                    a.set_gate_pending(false);
-                }
-            }
+    /// `branch`'s block, if it has one.
+    pub(crate) fn gate_of(&self, branch: &str) -> Option<Pending> {
+        self.gate.of(branch)
+    }
+
+    /// Whether `branch` is blocked by the ordering rule.
+    pub(crate) fn gated(&self, branch: &str) -> bool {
+        self.gate.0.contains_key(branch)
+    }
+
+    /// `branch`'s acquisition blocks it (`pending`); its lease is kept from its idle release
+    /// until the block lifts.
+    pub(crate) fn arm(&mut self, branch: &str, pending: Pending) {
+        self.activity(branch).set_gate_pending(true);
+        self.gate.0.insert(branch.to_string(), pending);
+    }
+
+    /// `branch`'s block lifts (or goes with its lease).
+    pub(crate) fn open_gate(&mut self, branch: &str) {
+        if self.gate.0.remove(branch).is_some()
+            && let Some(a) = self.activities.get(branch)
+        {
+            a.set_gate_pending(false);
         }
     }
 
-    /// `branch`'s acquisition made the gate pending (its lease is kept until it opens).
-    pub(crate) fn gate_pending_on(&mut self, branch: &str) {
-        self.activity(branch).set_gate_pending(true);
-        self.gate_on.insert(branch.to_string());
+    /// Every block lifts (every lease let go, a test lease).
+    pub(crate) fn open_all(&mut self) {
+        for b in self.gate.branches() {
+            self.open_gate(&b);
+        }
     }
 
-    /// The block can lift on the very next pass (no directory-cache wait).
-    pub(crate) fn gate_needs_no_wait(&self) -> bool {
-        matches!(self.gate, Gate::Pending { wait_until: None })
+    /// Each of `branches` is blocked as in `gate` (a snapshot from before a refused write or
+    /// run that took them) where `holds` (only a held branch has a block); open elsewhere.
+    pub(crate) fn restore_gates(
+        &mut self,
+        branches: &[String],
+        gate: &Gate,
+        holds: impl Fn(&str) -> bool,
+    ) {
+        for b in branches {
+            match gate.of(b).filter(|_| holds(b)) {
+                Some(p) => self.arm(b, p),
+                None => self.open_gate(b),
+            }
+        }
     }
 }
 
@@ -323,8 +384,9 @@ impl Store {
         let state = lease.state();
         self.ctl.set_seen(branch, state);
         self.export.leases.remove(branch);
+        // Its block goes with it; a wait it armed is kept for its next acquisition (D2).
+        self.ctl.open_gate(branch);
         if !self.holding() {
-            self.ctl.set_gate(Gate::Open);
             self.ctl.check_error = None;
         }
         self.phase.io_gen += 1;
@@ -343,7 +405,7 @@ impl Store {
         let branches: Vec<String> = gone.keys().cloned().collect();
         drop(gone);
         self.ctl.set_seen_all(&branches, why);
-        self.ctl.set_gate(Gate::Open);
+        self.ctl.open_all();
         self.ctl.check_error = None;
         self.ctl.contenders.clear();
         self.phase.io_gen += 1;
@@ -396,7 +458,7 @@ impl Store {
             self.ctl.set_seen(b, state);
         }
         self.phase.io_gen += 1;
-        self.ctl.set_gate(Gate::Open);
+        self.ctl.open_all();
         self.ctl.contenders.clear();
     }
 

@@ -145,7 +145,7 @@ fn plan(
             if leg.to != t {
                 let kinds = item.common.effects.iter().map(|e| e.kind.as_str());
                 check_effect_domains(leg.to.get(project), item, kinds, bindings)?;
-                if item.common.mask.is_some() {
+                if item.common.mask.is_some() || !item.common.masks.is_empty() {
                     check_mask_domain(leg.to.get(project), &item.id, bindings)?;
                 }
             }
@@ -174,10 +174,19 @@ pub(crate) fn apply(
 ) -> Result<Vec<Op>, CoreError> {
     let m = payload(op)?;
     let (legs, not_yet) = plan(project, m, bindings)?;
+    // Only the named item changes track: its track mattes are the graph it can change.
+    let named = bindings.resolve(&m.item)?;
+    let (ti, ci) = item_index(project, &named)?;
+    let graph = crate::ops::util::masks::has_track_mask(&ti.get(project).items[ci]);
+    let timeline = crate::ops::util::masks::timeline_id(project, ti);
     let inverse = match m.mode {
         InsertMode::Ripple => ripple_move(project, legs, bindings, diff),
         InsertMode::Overwrite => overwrite_move(project, legs, bindings, diff),
     }?;
+    // The track-matte graph after the move (arch D47): never onto its own matte track.
+    if graph {
+        crate::ops::util::masks::check_graph(project, [timeline.as_str()])?;
+    }
     // After the moves' own position checks (`INSERT_INSIDE_CLIP`, the carve), which need no
     // spec; a failed op's changes are discarded.
     match not_yet {

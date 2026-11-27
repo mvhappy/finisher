@@ -12,6 +12,8 @@
 //!   is in the matte's display orientation (a producer writes display-oriented frames, pl
 //!   §10.3); its pixel aspect is not (the compositor stretches the matte over the masked
 //!   picture's display box).
+//! - **Mask lists** (arch D47): a list entry's `matte` source is read the same way at its own
+//!   matte time ([`entry_matte`]), its failures naming the entry (`mask`).
 //! - **Failures** are `MATTE_MISSING {item, matte, reason}`: `notAMatte` for an id the manifest
 //!   does not hold (an old free string names no asset, so the manifest never lists it) or an
 //!   asset of another kind; `missing` without an original; the open cache's issue for one it
@@ -26,8 +28,8 @@
 use std::sync::Arc;
 
 use fin_compositor::{LayerIssue, MattePicture};
-use fin_core::AssetKind;
 use fin_core::eval::{Layer, MaskPlan};
+use fin_core::{AssetKind, Rational};
 use fin_media::{PixelFormat, Rotation, Size, frame_at};
 use serde_json::{Value, json};
 
@@ -81,9 +83,19 @@ impl State {
     }
 }
 
-/// `MATTE_MISSING {item, matte, reason}` with `extra`'s fields.
-fn matte_missing(l: &Layer, mask: &MaskPlan, reason: &str, extra: Value) -> LayerIssue {
+/// The matte a fetch reads: its asset, its matte time, and the mask list entry it is for.
+struct Want<'a> {
+    matte: &'a str,
+    time: Rational,
+    mask: Option<&'a str>,
+}
+
+/// `MATTE_MISSING {item, matte, reason}` (and `mask` for a list entry) with `extra`'s fields.
+fn matte_missing(l: &Layer, mask: &Want<'_>, reason: &str, extra: Value) -> LayerIssue {
     let mut details = json!({ "item": l.item, "matte": mask.matte, "reason": reason });
+    if let Some(id) = mask.mask {
+        details["mask"] = json!(id);
+    }
     if let Value::Object(m) = extra {
         for (k, v) in m {
             details[k] = v;
@@ -95,6 +107,7 @@ fn matte_missing(l: &Layer, mask: &MaskPlan, reason: &str, extra: Value) -> Laye
     }
 }
 
+/// The legacy mask's matte.
 pub(super) fn matte(
     state: &mut State,
     ctx: &Ctx<'_>,
@@ -102,10 +115,43 @@ pub(super) fn matte(
     l: &Layer,
     mask: &MaskPlan,
 ) -> Result<Arc<MattePicture>, LayerIssue> {
+    let want = Want {
+        matte: &mask.matte,
+        time: mask.time,
+        mask: None,
+    };
+    fetch(state, ctx, sources, l, &want)
+}
+
+/// The matte of mask list entry `mask` of `l`: asset `matte` at matte time `time`.
+pub(super) fn entry_matte(
+    state: &mut State,
+    ctx: &Ctx<'_>,
+    sources: &mut Sources<'_>,
+    l: &Layer,
+    mask: &str,
+    matte: &str,
+    time: Rational,
+) -> Result<Arc<MattePicture>, LayerIssue> {
+    let want = Want {
+        matte,
+        time,
+        mask: Some(mask),
+    };
+    fetch(state, ctx, sources, l, &want)
+}
+
+fn fetch(
+    state: &mut State,
+    ctx: &Ctx<'_>,
+    sources: &mut Sources<'_>,
+    l: &Layer,
+    mask: &Want<'_>,
+) -> Result<Arc<MattePicture>, LayerIssue> {
     let none = || json!({});
     let asset = ctx
         .manifest
-        .asset(&mask.matte)
+        .asset(mask.matte)
         .filter(|a| a.kind == AssetKind::Matte)
         .ok_or_else(|| matte_missing(l, mask, "notAMatte", none()))?;
     let original = sources

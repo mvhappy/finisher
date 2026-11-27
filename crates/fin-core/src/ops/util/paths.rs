@@ -1,6 +1,7 @@
-//! The effect ids inside parameter paths (plan 4C Decision 24): `effects.<fx>.<param>` names
-//! effect `fx`, in a `param.set`/`keyframe.*` path and in the keys of a keyframe map (an
-//! `effect.restore`'s, and a restored item's). [`crate::ops::Op::ids`] lists them and
+//! The effect and mask ids inside parameter paths (plan 4C Decision 24): `effects.<fx>.<param>`
+//! names effect `fx` and `masks.<mk>.<param>` mask list entry `mk` (arch D47), in a
+//! `param.set`/`keyframe.*` path and in the keys of a keyframe map (an `effect.restore`'s, a
+//! `mask.add`'s or `mask.update`'s, and a restored item's). [`crate::ops::Op::ids`] lists them and
 //! [`crate::ops::Op::try_for_each_ref`] rewrites them with the op's other ids, so a recovered
 //! record re-run under fresh ids follows the effect it named, and a placeholder bound by an
 //! earlier `effect.add` resolves (`effects.$b.radius`).
@@ -8,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use crate::error::CoreError;
+use crate::model::mask_path;
 use crate::model::{Keyframe, Track};
 use crate::ops::{Bindings, Op};
 use crate::params::effect_path;
@@ -29,6 +31,8 @@ pub(crate) fn paths_mut(op: &mut Op) -> Vec<PathsMut<'_>> {
         Op::KeyframeRemove(k) => vec![PathsMut::Path(&mut k.path)],
         Op::KeyframeRestore(k) => vec![PathsMut::Path(&mut k.path)],
         Op::EffectRestore(r) => vec![PathsMut::Keys(&mut r.keyframes)],
+        Op::MaskAdd(a) => vec![PathsMut::Keys(&mut a.keyframes)],
+        Op::MaskUpdate(u) => vec![PathsMut::Keys(&mut u.keyframes)],
         Op::ItemRestore(r) => vec![PathsMut::Keys(&mut r.item.common.keyframes)],
         Op::TrackRestore(r) => track_keys(&mut r.track),
         Op::TimelineRestore(r) => r.timeline.tracks.iter_mut().flat_map(track_keys).collect(),
@@ -52,6 +56,8 @@ pub(crate) fn path_ids(op: &Op) -> Vec<&str> {
         Op::KeyframeRemove(k) => vec![&k.path],
         Op::KeyframeRestore(k) => vec![&k.path],
         Op::EffectRestore(r) => r.keyframes.keys().map(String::as_str).collect(),
+        Op::MaskAdd(a) => a.keyframes.keys().map(String::as_str).collect(),
+        Op::MaskUpdate(u) => u.keyframes.keys().map(String::as_str).collect(),
         Op::ItemRestore(r) => r.item.common.keyframes.keys().map(String::as_str).collect(),
         Op::TrackRestore(r) => keys_of(std::slice::from_ref(&r.track)),
         Op::TimelineRestore(r) => keys_of(&r.timeline.tracks),
@@ -59,8 +65,16 @@ pub(crate) fn path_ids(op: &Op) -> Vec<&str> {
     };
     paths
         .into_iter()
-        .filter_map(|p| effect_path(p).map(|(fx, _)| fx))
+        .filter_map(|p| segment(p).map(|(_, id, _)| id))
         .collect()
+}
+
+/// The entity segment of an item path: `("effects", fx, param)` or `("masks", mk, param)`.
+fn segment(path: &str) -> Option<(&'static str, &str, &str)> {
+    if let Some((fx, rest)) = effect_path(path) {
+        return Some(("effects", fx, rest));
+    }
+    mask_path(path).map(|(mk, rest)| ("masks", mk, rest))
 }
 
 fn keys_of(tracks: &[Track]) -> Vec<&str> {
@@ -76,12 +90,12 @@ fn rewrite<E>(
     path: &str,
     f: &mut impl FnMut(&mut String) -> Result<(), E>,
 ) -> Result<Option<String>, E> {
-    let Some((fx, rest)) = effect_path(path) else {
+    let Some((group, id, rest)) = segment(path) else {
         return Ok(None);
     };
-    let mut seg = fx.to_string();
+    let mut seg = id.to_string();
     f(&mut seg)?;
-    Ok((seg != fx).then(|| format!("effects.{seg}.{rest}")))
+    Ok((seg != id).then(|| format!("{group}.{seg}.{rest}")))
 }
 
 impl PathsMut<'_> {
@@ -116,13 +130,13 @@ impl PathsMut<'_> {
     }
 }
 
-/// `path` with a `$placeholder` effect segment resolved through `bindings` (an effect an
+/// `path` with a `$placeholder` effect or mask segment resolved through `bindings` (an effect an
 /// earlier op of the transaction added: `effects.$b.radius`); `UNBOUND_PLACEHOLDER` when it is
 /// not bound. Other paths are returned as they are.
 pub(crate) fn resolve_path(bindings: &Bindings, path: &str) -> Result<String, CoreError> {
-    match effect_path(path) {
-        Some((fx, rest)) if fx.starts_with('$') => {
-            Ok(format!("effects.{}.{rest}", bindings.resolve(fx)?))
+    match segment(path) {
+        Some((group, id, rest)) if id.starts_with('$') => {
+            Ok(format!("{group}.{}.{rest}", bindings.resolve(id)?))
         }
         _ => Ok(path.to_string()),
     }

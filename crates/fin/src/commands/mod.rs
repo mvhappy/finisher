@@ -280,7 +280,7 @@ impl Write {
             C::Param(c) => Write::Edit(Edit::Param(c)),
             C::Keyframe(c) => Write::Edit(Edit::Keyframe(c)),
             C::Effect(c) if !matches!(c, effect::EffectCmd::Ls(_)) => Write::Edit(Edit::Effect(c)),
-            C::Mask(c) => Write::Edit(Edit::Mask(c)),
+            C::Mask(c) if !matches!(c, mask::MaskCmd::Ls(_)) => Write::Edit(Edit::Mask(c)),
             C::Caption(c) => Write::Edit(Edit::Caption(c)),
             C::Transcript(c) if c.is_edit() => Write::Edit(Edit::Transcript(c)),
             C::Style(c) if !matches!(c, style::StyleCmd::Ls) => Write::Edit(Edit::Style(c)),

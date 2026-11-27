@@ -5,7 +5,7 @@
 // its volume and on the server data's (`media/space.ts`), the capability answer **already
 // cached** (`media/caps.ts` `current`: asking would run a `media.capabilities` job, so with no
 // answer yet the preflight decides from the static tables), and the layer verdicts this build
-// can give before rendering (`layerFacts`).
+// can give before rendering (`layerFacts`, the mask list's included, arch D47).
 //
 // The template comes resolved: a bare name is a first-party template (`resolveTemplate` over
 // `templateFind`), `@pub/pack:name` a content pack's (`content.templateByRef`, Task 2b). Which
@@ -13,7 +13,7 @@
 // assets whose original is gone are asked of the media cache (`proxies`, Task 14), so their
 // `ORIGINALS_MISSING` rows say where a proxy exists: an export never uses one (owner answer 4).
 import type { FinError } from "@finisher/contracts";
-import type { FormatTemplate, ItemKind, LayerFact, MediaCapabilities, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose, TemplatePack } from "@finisher/core-types";
+import type { FormatTemplate, ItemKind, LayerFact, MediaCapabilities, OriginalFact, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose, TemplatePack } from "@finisher/core-types";
 import { exportPreflight, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { dirname } from "node:path";
@@ -43,17 +43,79 @@ import { ORIGINAL_FS } from "./original-fs.ts";
  */
 export const EXPORT_UNDRAWN_KINDS: ReadonlyArray<ItemKind> = ["caption", "graphic", "image", "nested", "generator"];
 
+/** The most enabled entries a mask list the compositor folds (fin-core `eval::range::MAX_MASKS`, `fin-compositor` `mask_combine`). */
+export const MAX_MASKS = 16;
+
+/** The most track matte composites one frame makes (`fin-compositor` `matte_track::MAX_MATTE_TRACKS`). */
+export const MAX_MATTE_TRACKS = 4;
+
+/** A layer a matte track holds that an export cannot draw, as its reader's compositor note says it (`source/mattes.rs` `note`). */
+interface MatteNote {
+  readonly mask: string;
+  readonly track: string;
+  readonly source: string;
+  /** The links through nested matte tracks, outermost first. */
+  readonly via: ReadonlyArray<{ readonly track: string; readonly source: string; readonly mask: string }>;
+}
+
 /**
  * The layer verdicts of a range, so the export is refused before it is submitted, as the worker
- * would refuse it on its first frame: each item of a kind in [`EXPORT_UNDRAWN_KINDS`]
- * (`RangeRefs.items`), and both sides of each transition this build does not draw or mix
- * (`RangeRefs.transitions`: a pack's, arch D47, until 8H; an audio track's included), with the
- * transition's id and kind.
+ * would refuse it on its first frame (or mid-job):
+ * - each item of a kind in [`EXPORT_UNDRAWN_KINDS`] (`RangeRefs.items`);
+ * - both sides of each transition this build does not draw or mix (`RangeRefs.transitions`: a
+ *   pack's, arch D47, until 8H; an audio track's included), with the transition's id and kind;
+ * - the mask list's (arch D47, #314), as the compositor reports them: on each layer whose
+ *   folded list reads a track (`RangeRefs.mattes`), every layer of that track an export cannot
+ *   draw, with the reader's `mask`, the `track` and the `source`, and through nested matte
+ *   tracks the deepest one with `via` (`{track, source, mask}`, outermost first); each entry
+ *   whose `matte` asset is unavailable (`originals`: no matte asset of the project,
+ *   `notAMatte`; its original unreadable, `missing`), `MATTE_MISSING {item, mask, matte,
+ *   reason}`; a list past [`MAX_MASKS`] entries, `MEDIA_LIMIT {limit: masks}` (its entries are
+ *   not folded, so not checked); and a range whose most composites at once
+ *   (`RangeRefs.composites`) pass [`MAX_MATTE_TRACKS`], `MEDIA_LIMIT {limit: matteTracks}`.
  */
-export function layerFacts(refs: RangeRefs): LayerFact[] {
-  const items: LayerFact[] = refs.items.filter((i) => EXPORT_UNDRAWN_KINDS.includes(i.kind)).map((i) => ({ code: "LAYER_UNAVAILABLE", item: i.item, details: { reason: "notYet", kind: i.kind } }));
+export function layerFacts(refs: RangeRefs, originals: ReadonlyArray<OriginalFact> = []): LayerFact[] {
+  const undrawn = new Set(refs.items.filter((i) => EXPORT_UNDRAWN_KINDS.includes(i.kind)).map((i) => i.item));
+  const items: LayerFact[] = refs.items.filter((i) => undrawn.has(i.item)).map((i) => ({ code: "LAYER_UNAVAILABLE", item: i.item, details: { reason: "notYet", kind: i.kind } }));
   const transitions: LayerFact[] = (refs.transitions ?? []).flatMap((t) => t.between.map((item) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", transition: t.id, transitionKind: t.kind } })));
-  return [...items, ...transitions];
+  const readers = refs.items.filter((i) => !undrawn.has(i.item) && (refs.mattes ?? []).some((m) => m.item === i.item));
+  const notes: LayerFact[] = readers.flatMap((r) => matteNotes(refs, undrawn, r.item, new Set([r.item])).map((n) => ({ code: "LAYER_UNAVAILABLE", item: r.item, details: { reason: "notYet", mask: n.mask, track: n.track, source: n.source, ...(n.via.length === 0 ? {} : { via: n.via }) } })));
+  const lists: LayerFact[] = [];
+  const limits: LayerFact[] = [];
+  for (const i of refs.items) {
+    const masks = i.masks ?? [];
+    if (masks.length > MAX_MASKS) {
+      limits.push({ code: "MEDIA_LIMIT", item: i.item, details: { limit: "masks", count: masks.length, max: MAX_MASKS } });
+      continue;
+    }
+    for (const m of masks) {
+      const reason = m.matte === undefined ? undefined : matteUnavailable(m.matte, originals);
+      if (reason !== undefined) lists.push({ code: "MATTE_MISSING", item: i.item, details: { matte: m.matte, mask: m.mask, reason } });
+    }
+  }
+  const composites = refs.composites ?? 0;
+  if (composites > MAX_MATTE_TRACKS) limits.push({ code: "MEDIA_LIMIT", details: { limit: "matteTracks", count: composites, max: MAX_MATTE_TRACKS } });
+  return [...items, ...transitions, ...notes, ...lists, ...limits];
+}
+
+/** Why a list entry's `matte` gives no frame, as the worker's `MATTE_MISSING` says it: none when it can. */
+function matteUnavailable(matte: string, originals: ReadonlyArray<OriginalFact>): string | undefined {
+  const row = originals.find((o) => o.asset === matte);
+  if (row?.kind !== "matte") return "notAMatte";
+  return row.state === "ok" ? undefined : "missing";
+}
+
+/** What the tracks `reader` reads leave out (layers an export cannot draw), through the tracks their layers read (`seen` ends a cycle). */
+function matteNotes(refs: RangeRefs, undrawn: ReadonlySet<string>, reader: string, seen: ReadonlySet<string>): MatteNote[] {
+  return (refs.mattes ?? [])
+    .filter((m) => m.item === reader)
+    .flatMap((m) =>
+      m.items.flatMap((source): MatteNote[] => {
+        if (undrawn.has(source)) return [{ mask: m.mask, track: m.track, source, via: [] }];
+        if (seen.has(source)) return [];
+        return matteNotes(refs, undrawn, source, new Set([...seen, source])).map((n) => ({ ...n, mask: m.mask, via: [{ track: m.track, source, mask: n.mask }, ...n.via] }));
+      }),
+    );
 }
 
 /** A content pack's template (`content.templateByRef`'s answer, Task 2b): the pack's id and version beside it. */
@@ -193,7 +255,7 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
     const measure = (path: string): Promise<number> => (deps.freeBytes ?? freeBytes)(path).catch(() => UNKNOWN_FREE_BYTES);
     const [free, serverDataFree] = yield* attempt(() => Promise.all([destination.problem === undefined ? measure(dirname(destination.path)) : Promise.resolve(UNKNOWN_FREE_BYTES), measure(deps.serverData)]));
     const caps = deps.caps?.();
-    const layers = layerFacts(render.refs);
+    const layers = layerFacts(render.refs, render.originals);
     // A proxy is only named in the refusal, never used; a lookup that fails names none.
     const gone = goneAssets(render);
     const proxies = gone.length === 0 || deps.proxies === undefined ? [] : yield* deps.proxies(req.projectId, req.branch, gone).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
