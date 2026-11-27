@@ -112,6 +112,29 @@ impl FrontEnd {
         self.log_mel_f64(&x)
     }
 
+    /// The boundary features' mel rows (`boundary::features::MelFrames`): `log10(max(power,
+    /// 1e-10))` of `samples` as given, **before** the per-window clamp and scaling, frame-major
+    /// (row `t` holds its [`N_MELS`] values; one row per 10 ms hop), each rounded to `f32` once.
+    #[must_use]
+    pub fn log_mel_rows(&self, samples: &[f32]) -> Vec<f32> {
+        let x: Vec<f64> = samples.iter().map(|s| f64::from(*s)).collect();
+        let n_frames = frames(x.len());
+        if n_frames == 0 {
+            return Vec::new();
+        }
+        let v = mel_energies(
+            &x,
+            n_frames,
+            HOP_LENGTH,
+            &self.window,
+            &self.dft,
+            &self.bank,
+        );
+        v.into_iter()
+            .map(|e| libm::log10(e.max(LOG_FLOOR)) as f32)
+            .collect()
+    }
+
     fn log_mel_f64(&self, x: &[f64]) -> LogMel {
         let n_frames = frames(x.len());
         if n_frames == 0 {

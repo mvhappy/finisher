@@ -228,7 +228,7 @@ test("every host call of a plugin job is counted, answered or refused", async ()
   await Effect.runPromiseExit(calls.onCall(ctx, "made.up", {}));
   // Params that do not serialise break the decoder (a defect): counted `INTERNAL`, the count itself never throws.
   await Effect.runPromiseExit(calls.onCall(ctx, "made.up", { n: 1n }));
-  await Effect.runPromiseExit(calls.onCall(ctx, "media.pcm", {}));
+  await Effect.runPromiseExit(calls.onCall(ctx, "media.frames", {}));
   await Effect.runPromiseExit(calls.onCall(ctx, "log", { level: "info" }));
   // A job of no plugin is not counted.
   const { via: _via, ...noPlugin } = ctx;

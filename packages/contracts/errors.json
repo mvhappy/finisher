@@ -108,7 +108,7 @@
     },
     "ArtifactNotFound": {
       "additionalProperties": false,
-      "description": "`ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches. By\nref, an artifact reaches a project once a commit or `serve` names it (`analysis.status`\nmarks those `served`); by an asset of the project, the newest artifact of the kind made\nfrom its fingerprint does, and then serves it. One out of reach answers the same.",
+      "description": "`ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches. By\nref, an artifact reaches a project once a commit or `serve` names it (`analysis.status`\nmarks those `served`); by an asset of the project, the newest artifact of the kind made\nfrom its fingerprint does, and then serves it. One out of reach answers the same. The\nplugin host's calls (8C Task 16) name the `fingerprint` asked for; `reason: feedMissing`\n(`media.pcm`, Decision 16): the input's `pcm16m` feed is not cached (`retryable`: the\nanalysis kind's next attempt may find it).",
       "properties": {
         "artifact": {
           "description": "The ref asked for (`ar:<kind>:<hex16>`).",
@@ -124,10 +124,30 @@
             "null"
           ]
         },
+        "fingerprint": {
+          "description": "The input's fingerprint asked for (a plugin's `media.pcm`, `analysis.find`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "description": "The kind asked for with an asset.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "`feedMissing`: the input is in reach but its PCM feed is not cached.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retryable": {
+          "type": [
+            "boolean",
             "null"
           ]
         }
@@ -6706,6 +6726,23 @@
       ],
       "type": "object"
     },
+    "PreviewUnsupported": {
+      "additionalProperties": false,
+      "description": "`PREVIEW_UNSUPPORTED` (6F Global Constraints, Decision 23): the browser preview engine refuses\nto mount on a page without every API it needs; the fix names the fallback player\n(server-rendered scrub frames and the `540` proxy in a `<video>` element).",
+      "properties": {
+        "missing": {
+          "description": "What is missing, in this order: `webgpu`, `webcodecs`, `crossOriginIsolated`,\n`audioWorklet`, `offscreenCanvas`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "missing"
+      ],
+      "type": "object"
+    },
     "ProxyUnavailable": {
       "additionalProperties": false,
       "description": "`PROXY_UNAVAILABLE` (6B-1 Task 14): the `tier` proxy of `asset` is being made, by `job` when\nthe caller may see it.",
@@ -11414,6 +11451,14 @@
       "code": "PREVIEW_STALLED",
       "details": {
         "$ref": "#/$defs/PreviewStalled"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "PREVIEW_UNSUPPORTED",
+      "details": {
+        "$ref": "#/$defs/PreviewUnsupported"
       },
       "feature": "media"
     },

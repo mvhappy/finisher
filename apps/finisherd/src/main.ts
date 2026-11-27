@@ -372,7 +372,7 @@ export const serve = ({
       // The outcome tracker (Task 11) emits 5E's `review.verdict` into this journal once the kind exists.
       const lineage = new BranchLineage();
       // Plugin host calls (sp8b Task 7) read live invokers, session branch reach and snapshots.
-      plugins.serve({ credentials, devices, sessions: agentStore, lineage, projects });
+      plugins.serve({ credentials, devices, sessions: agentStore, lineage, projects }, { engine, media: () => mediaCache.cache, library, vetted: mediaProxy.vetted });
       const outcomes = new OutcomeTracker({ store: agentStore, lineage, clock: agentClock.now, verdicts: journalVerdicts(diagnostics.journal) });
       // Its journal records metadata to the diagnostics journal and content to the trace store (D34).
       const agentJournal = new AgentJournal({
