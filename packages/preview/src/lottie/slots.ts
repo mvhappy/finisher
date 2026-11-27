@@ -8,8 +8,10 @@
  *   Decision 3), the dotlottie-web surface is set to exactly that, and the player never sizes
  *   from an element (no canvas: a plain render surface, `devicePixelRatio: 1`, no auto-resize),
  *   so a CSS size or bounding rect never reaches it (arch §27.10).
- * - **Template.** Loaded again only when its texts change (`textsKey`, the native worker's key:
- *   the texts, their scale and the pins), as `fin-workers`' `media/lotties.rs` reloads it.
+ * - **Template and budget.** `prepareFrame` takes the look's per-frame steps on one budget
+ *   (`fin_graphics::lottie::frame`): the template loaded again only when its texts change (the
+ *   texts, their scale and the pins), and the slot document rebuilt only when its slot key
+ *   changes, as `fin-workers`' `media/lotties.rs` does.
  * - **Slots.** The document `slotDocument` built is applied as it is (`setSlots` of its parsed
  *   JSON: the same values, the same ids); none clears back to the template's own (`clearSlots`),
  *   as the native worker's `clear_slots`. After a change the
@@ -36,17 +38,28 @@ export interface LottieTemplateLike {
   rasterSize(scale: number): Size;
   /** The frame to draw of `graphic` in a template of `total` frames (thorvg's count). */
   frame(graphic: string, total: number): number;
-  /** The image slots the plan sets: `[slot, asset]`, whose bytes `slotDocument` decodes. */
+  /** The image slots the plan sets: `[slot, asset]`, whose bytes `prepareFrame` decodes. */
   imageAssets(graphic: string): [string, string][];
-  /** The key of the texts drawn at `raster` with `pins` (the project's font pins as JSON). */
-  textsKey(graphic: string, raster: Size, pins: string): string;
-  /** The template to load: its text slots drawn by `fin-captions` at `raster`. */
-  instantiate(graphic: string, raster: Size, pins: string, fonts: unknown): string;
   /** Throws the look's `TEMPLATE_INVALID`/`TEMPLATE_UNCHECKED {sizeUnchecked}` unless the listed classes cover `raster`. */
   sizeGate(raster: Size, side: number, refusedSide?: number, refusedReason?: string): void;
-  /** The slot document (thorvg's slot JSON) at `raster`, `undefined` for the template's own values. */
-  slotDocument(graphic: string, raster: Size, images: Map<string, Uint8Array>): string | undefined;
+  /**
+   * One frame of `graphic` at `raster` within the look's one frame budget (`fin_graphics::lottie::frame`):
+   * the template to load when its texts changed (drawn by `fin-captions` over `fonts`, the pins
+   * `pins`), then the slot document to apply (`set`), the template's own values (`clear`) or the
+   * one applied (`keep`); or, after a `load`, the frame's refusal (`error`). Throws a refusal
+   * before anything is to load.
+   */
+  prepareFrame(graphic: string, raster: Size, pins: string, fonts: unknown, images: Map<string, Uint8Array>): FrameWork;
+  /** The loaded template is gone (its load failed): the next frame loads it again. */
+  forget(): void;
   free(): void;
+}
+
+/** What `prepareFrame` tells the player to do. */
+export interface FrameWork {
+  readonly load?: string;
+  readonly slots?: "keep" | "clear" | { readonly set: string };
+  readonly error?: unknown;
 }
 
 /** What one draw needs: the graphic plan (`Layer.graphic` as JSON), the scale, the fonts. */
@@ -127,8 +140,6 @@ export class LottieLayer {
   readonly #make: MakePlayer;
   readonly #surface = { width: 1, height: 1 };
   #player: PlayerLike | undefined;
-  #texts: string | undefined;
-  #slots: string | undefined | null = null;
 
   constructor(template: LottieTemplateLike, make: MakePlayer) {
     this.#t = template;
@@ -145,37 +156,38 @@ export class LottieLayer {
     const raster = this.#t.rasterSize(d.scale);
     // The look's size classes (#238): a raster its verdicts do not cover is not drawn.
     this.#t.sizeGate(raster, d.checked.side, d.checked.sizeRefusal?.side, d.checked.sizeRefusal?.reason);
-    const key = this.#t.textsKey(d.graphic, raster, d.pins);
-    if (this.#player === undefined || key !== this.#texts) {
-      const json = this.#t.instantiate(d.graphic, raster, d.pins, d.fonts);
+    const w = this.#t.prepareFrame(d.graphic, raster, d.pins, d.fonts, d.images);
+    if (w.load !== undefined) {
       this.#setSurface(raster);
-      const config = { ...PLAYER_CONFIG, data: json };
-      if (this.#player === undefined) {
-        const p = this.#make(this.#surface, config);
-        this.#player = p;
-        await loaded(p);
-      } else {
-        const done = loaded(this.#player);
-        this.#player.load(config);
-        await done;
+      const config = { ...PLAYER_CONFIG, data: w.load };
+      try {
+        if (this.#player === undefined) {
+          const p = this.#make(this.#surface, config);
+          this.#player = p;
+          await loaded(p);
+        } else {
+          const done = loaded(this.#player);
+          this.#player.load(config);
+          await done;
+        }
+      } catch (e) {
+        this.#t.forget();
+        throw e;
       }
-      this.#texts = key;
-      // A new load holds the template's own slot values.
-      this.#slots = undefined;
     }
     const p = this.#player;
+    if (p === undefined) throw err("INTERNAL", "no template is loaded for this frame", { where: "lottieWorker" });
     if (this.#surface.width !== raster.width || this.#surface.height !== raster.height) {
       this.#setSurface(raster);
       p.resize();
     }
-    const doc = this.#t.slotDocument(d.graphic, raster, d.images);
-    const changed = doc !== this.#slots;
-    if (changed) {
-      // As natively: a document replaces the one applied, none clears back to the template's own.
-      if (doc === undefined) p.clearSlots();
-      else p.setSlots(JSON.parse(doc) as Record<string, unknown>);
-      this.#slots = doc;
-    }
+    // Refused after its load (the look keeps the loaded template too).
+    if (w.error !== undefined) throw w.error;
+    const slots = w.slots ?? "keep";
+    // As natively: a document replaces the one applied, none clears back to the template's own.
+    if (slots === "clear") p.clearSlots();
+    else if (slots !== "keep") p.setSlots(JSON.parse(slots.set) as Record<string, unknown>);
+    const changed = w.load !== undefined || slots !== "keep";
     const total = p.totalFrames;
     const frame = this.#t.frame(d.graphic, total);
     if (changed) p.setFrame(frame + 0.5 < total ? frame + 0.5 : frame - 0.5);
@@ -183,6 +195,9 @@ export class LottieLayer {
     const buf = p.buffer;
     const n = raster.width * raster.height * 4;
     if (buf === null || buf.length !== n) throw err("TEMPLATE_INVALID", `dotlottie-web drew no ${raster.width} × ${raster.height} frame`, { reason: "renderFailed", frame });
+    // The one copy of the frame: dotlottie-web's buffer is a view of its wasm memory (the
+    // renderer's canvas), and this copy is the raster the frame budget's canvas cost already
+    // counts (`budget::canvas_cost`: raster and canvas); it is transferred, never copied again.
     return { width: raster.width, height: raster.height, display: this.#t.intrinsic(), frame, rgba: buf.slice() };
   }
 

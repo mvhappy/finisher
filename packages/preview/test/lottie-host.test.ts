@@ -90,3 +90,33 @@ describe("the Lottie host", () => {
     expect(log.filter((m) => typeof m === "object" && m !== null && "init" in m).map((m) => (m as unknown as { module: unknown }).module)).toEqual([MODULE, MODULE, MODULE]);
   });
 });
+
+describe("the Lottie host's owner", () => {
+  it("closed_host_refuses_draws", async () => {
+    const log: unknown[] = [];
+    let spawned = 0;
+    const h = new LottieHost({ enabled: true, module: MODULE, spawn: () => (spawned++, fakeWorker(log, () => "hang")) });
+    const fetched = { n: 0 };
+    // A draw in flight when the owner closes the host settles (never hangs), as closed.
+    const inFlight = h.draw(job(pass, fetched));
+    await new Promise((r) => setTimeout(r, 10));
+    h.close();
+    h.close();
+    expect(await inFlight).toMatchObject({ ok: false, error: { code: "INTERNAL", details: { reason: "closed", where: "lottieHost" } } });
+    // Closed for good: no worker starts again, and each later draw is refused at once.
+    expect(await h.draw(job(pass, fetched))).toMatchObject({ ok: false, error: { code: "INTERNAL", details: { reason: "closed" } } });
+    expect([spawned, log.filter((m) => m === "terminate").length]).toEqual([1, 1]);
+  });
+
+  it("template_bytes_failure_is_the_layers_answer", async () => {
+    const h = new LottieHost({ enabled: true, module: MODULE, spawn: () => fakeWorker([], (m) => ({ id: m.id, ok: true, frame })) });
+    const failing = (e: unknown): LottieJob => ({ ...job(pass, { n: 0 }), bytes: () => Promise.reject(e) });
+    // A refusal the fetch answered is passed on; anything else is the look's unreadable original.
+    const refusal = { code: "NOT_FOUND", message: "no such capability", details: {} };
+    expect(await h.draw(failing(refusal))).toMatchObject({ layer: "g1", ok: false, error: refusal });
+    expect(await h.draw(failing(new TypeError("network down")))).toMatchObject({ layer: "g1", ok: false, error: { code: "ORIGINALS_MISSING", details: { asset: "lt1", reason: "io" } } });
+    // The host goes on.
+    expect(await h.draw(job(pass, { n: 0 }))).toMatchObject({ ok: true });
+  });
+});
+

@@ -369,7 +369,8 @@ export const MediaTemplateVerdictPayload = Schema.Struct({
   projectId: Schema.String,
   asset: Schema.String,
   branch: Schema.optional(Schema.String),
-  side: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  // A sized check's class (fin-media's `TEMPLATE_SIZE_CLASSES`; the base check's 256 needs none).
+  side: Schema.optional(Schema.Literals([1024, 2048, 4096, 8192])),
 });
 export const MediaTemplateVerdictSuccess = Schema.Struct({
   state: Schema.Literals(["pass", "fail", "checking"]),

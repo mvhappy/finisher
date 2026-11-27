@@ -17,7 +17,7 @@
 //   drawn here (Decision 27 of 6D), as by a look.
 // finisherd never reads the template's bytes here (fin-node links no thorvg and the check stages
 // its own copy): the BLAKE3 comparison is the client's, against the bytes it fetched.
-import type { FinError } from "@finisher/contracts";
+import type { FinError, MediaTemplateVerdictPayload, MediaTemplateVerdictSuccess } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -31,22 +31,11 @@ export interface TemplateVerdictDeps {
   readonly checks?: Pick<TemplateChecks, "passing" | "refused" | "ensure"> | undefined;
 }
 
-export interface TemplateVerdictRequest {
-  readonly projectId: string;
-  readonly asset: string;
-  readonly branch?: string | undefined;
-  /** The size class of the raster the client needs (`template_size_class`). */
-  readonly side?: number | undefined;
-}
+/** `media.templateVerdict`'s request: `side` is the size class of the raster the client needs (`template_size_class`). */
+export type TemplateVerdictRequest = typeof MediaTemplateVerdictPayload.Type;
 
-/** What `media.templateVerdict` answers (`MediaTemplateVerdictSuccess`). */
-export interface TemplateVerdictAnswer {
-  readonly state: "pass" | "fail" | "checking";
-  readonly blake3?: string;
-  readonly side?: number;
-  readonly sizeRefusal?: { readonly side: number; readonly reason: string };
-  readonly code?: string;
-}
+/** What `media.templateVerdict` answers. */
+export type TemplateVerdictAnswer = typeof MediaTemplateVerdictSuccess.Type;
 
 export interface TemplateVerdicts {
   readonly answer: (req: TemplateVerdictRequest) => Effect.Effect<TemplateVerdictAnswer, FinError>;

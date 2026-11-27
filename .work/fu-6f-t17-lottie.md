@@ -5,22 +5,18 @@
 JSON and text-slot images shared with native (one definition); off until Task 18 (`enabled`).
 
 ## Status
-- Done and pushed; judge rulings (Q1–Q3, wasm budget) recorded in the plan's Task 17 "As built".
+- Review fixes in progress: B1 (Task 9 hand-off in the plan, host lifecycle, rpc method),
+  B2 (shared `lottie::frame` budget), B3 (vendored notices + gate), O1–O7 written.
 
 ## Next step
-- Landing: merge integration. Lane C (6F Tasks 8–9) edits `crates/fin-wasm/Cargo.toml`,
-  `crates/fin-wasm/src/bindings/mod.rs` and the export list in `scripts/build-wasm.test.mjs`
-  (integration added `schemaVersion` there in f4894a232): keep both sides' entries, never one list.
-- After the merge: `node scripts/build-wasm.mjs` (budget 14 MiB), then re-run the verification below.
+- Verify one heavy step at a time (CARGO_BUILD_JOBS=4): fin-graphics, fin-wasm, fin-workers
+  tests and clippy; build-wasm; full preview vitest; tsc x3; harness lottie; regen; gates.
+- Landing: Lane C edits `crates/fin-wasm/Cargo.toml`, `bindings/mod.rs` and the export list in
+  `scripts/build-wasm.test.mjs` (integration added `schemaVersion` in f4894a232): keep both sides.
 
 ## Blockers/questions
 - None.
 
-## Last verification (2026-11-27)
-- cargo test fin-wasm (153), fin-graphics --features lottie (131), fin-probe/container/media (534),
-  fin-workers --bin lotti (8) and --test media_lottie, media_template_check (27): pass.
-- clippy -D warnings, all targets: fin-graphics (lottie), fin-media, fin-probe, fin-container,
-  fin-wasm (host and wasm32), fin-workers: clean.
-- vitest: lottie-slots + lottie-host 7, template-verdict 3, contracts scopes/output: pass.
-- harness lottie 3/3 (chromium, electron, electron-open-codecs); harness smoke 17 pass, 1 skip.
-- tsc tsconfig/build/harness clean; check:npm-age clean; gates.mjs 57/57.
+## Last verification
+- texts_and_image_slots_share_one_frame_budget: fails with the split budget, passes with one.
+- check-vendored-notices: 6 tests pass; the real repo passes.

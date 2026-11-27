@@ -175,7 +175,7 @@ interface Glue {
   FetchedFonts: new () => FontsLike;
 }
 
-type DotLottieClass = { new (config: Record<string, unknown>): DotLottie; setWasmUrl(url: string): void };
+type DotLottieClass = { new (config: Record<string, unknown>): DotLottie; setWasmUrl(url: string): void; preload(): Promise<unknown> };
 
 /** The engine over loaded modules: the main build's glue and dotlottie-web's `DotLottie`. */
 export function engineOf(glue: Pick<Glue, "LottieTemplate" | "FetchedFonts" | "blake3Hex">, dotLottie: DotLottieClass): LottieEngine {
@@ -197,6 +197,8 @@ export async function loadLottieEngine(module?: WebAssembly.Module): Promise<Lot
   await glue.default({ module_or_path: module ?? new URL("../wasm/fin_wasm_bg.wasm", import.meta.url) });
   const dl = (await import(new URL("../vendor/dotlottie-web/index.js", import.meta.url).href)) as { DotLottie: DotLottieClass };
   dl.DotLottie.setWasmUrl(new URL("../vendor/dotlottie-web/dotlottie-player.wasm", import.meta.url).href);
+  // Fetched and compiled before the worker answers `ready`, so no draw's deadline pays for it.
+  await dl.DotLottie.preload();
   return engineOf(glue, dl.DotLottie);
 }
 

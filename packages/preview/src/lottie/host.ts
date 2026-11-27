@@ -20,20 +20,14 @@
  */
 import { LOTTIE_CLIENT } from "../provider.ts";
 import { RASTER_DEADLINE_MS, RASTER_LOAD_DEADLINE_MS, type RasterWorkerLike } from "../raster-host.ts";
+import type { MediaTemplateVerdictResult } from "../session/rpc.ts";
 import type { DrawMessage, FrameReply, LayerError, Reply } from "./worker.ts";
 
 /** Each draw's deadline in the Lottie worker (the raster worker's), from the worker's `ready`. */
 export const LOTTIE_DEADLINE_MS = RASTER_DEADLINE_MS;
 
-/** A `media.templateVerdict` answer (`@finisher/contracts` `MediaTemplateVerdictSuccess`). */
-export interface TemplateVerdict {
-  readonly state: "pass" | "fail" | "checking";
-  readonly blake3?: string;
-  /** A pass's largest size class with a kept pass, and its smallest kept refusal. */
-  readonly side?: number;
-  readonly sizeRefusal?: { readonly side: number; readonly reason: string };
-  readonly code?: string;
-}
+/** A `media.templateVerdict` answer (`PreviewRpc.mediaTemplateVerdict`). */
+export type TemplateVerdict = MediaTemplateVerdictResult;
 
 export interface LottieJob {
   /** The layer's item id. */
@@ -71,6 +65,17 @@ export function templateUnchecked(asset: string, v: TemplateVerdict | undefined)
   };
 }
 
+/** The host was closed by its owner (`INTERNAL {where: lottieHost, reason: closed}`, as the render worker's draw on a closed provider). */
+function closedError(layer: string): LayerError {
+  return { code: "INTERNAL", message: `the Lottie host was closed before layer ${layer} was drawn`, details: { where: "lottieHost", reason: "closed", layer } };
+}
+
+/** A template file that could not be fetched: the fetch's own refusal, else the look's unreadable original. */
+function unreadable(asset: string, e: unknown): LayerError {
+  if (isObj(e) && typeof e.code === "string" && typeof e.message === "string") return { code: e.code, message: e.message, details: isObj(e.details) ? (e.details as Record<string, unknown>) : {}, ...(typeof e.fix === "string" ? { fix: e.fix } : {}) };
+  return { code: "ORIGINALS_MISSING", message: `the template ${asset}'s file could not be fetched`, details: { asset, reason: "io", message: String((e as Error | undefined)?.message ?? e) } };
+}
+
 function crashed(layer: string, cause: "trap" | "timeout" | "load", detail?: string): LayerError {
   return {
     code: "LAYER_UNAVAILABLE",
@@ -88,6 +93,9 @@ export class LottieHost {
   #held = new Set<string>();
   #ids = 0;
   #queue: Promise<unknown> = Promise.resolve();
+  #closed = false;
+  /** Settles the exchange in flight, if any, as closed. */
+  #cancel: (() => void) | undefined;
 
   constructor(o: LottieHostOptions) {
     this.#o = o;
@@ -101,20 +109,28 @@ export class LottieHost {
   }
 
   async #draw(job: LottieJob): Promise<LottieResult> {
+    if (this.#closed) return { layer: job.layer, ok: false, error: closedError(job.layer) };
     // Off (T2 not yet passed): the layer is the server's raster's; nothing starts here.
     if (!(this.#o.enabled ?? LOTTIE_CLIENT)) return { layer: job.layer, ok: false, error: { code: "LAYER_UNAVAILABLE", message: "client Lottie is off until its parity is measured", details: { reason: "lottieUnmeasured", asset: job.asset } } };
     const v = job.verdict;
     if (v?.state !== "pass" || v.blake3 === undefined) return { layer: job.layer, ok: false, error: templateUnchecked(job.asset, v) };
-    if (!(await this.#start())) return { layer: job.layer, ok: false, error: crashed(job.layer, "load") };
+    if (!(await this.#start())) return { layer: job.layer, ok: false, error: this.#closed ? closedError(job.layer) : crashed(job.layer, "load") };
     const w = this.#worker as RasterWorkerLike;
     const key = v.blake3;
-    const bytes = this.#held.has(key) ? undefined : await job.bytes();
+    let bytes: Uint8Array | undefined;
+    try {
+      bytes = this.#held.has(key) ? undefined : await job.bytes();
+    } catch (e) {
+      return { layer: job.layer, ok: false, error: unreadable(job.asset, e) };
+    }
+    if (this.#closed) return { layer: job.layer, ok: false, error: closedError(job.layer) };
     const id = ++this.#ids;
     const checked = { side: v.side ?? 0, ...(v.sizeRefusal === undefined ? {} : { sizeRefusal: v.sizeRefusal }) };
     const msg = { id, template: { key, verdict: key, ...(bytes === undefined ? {} : { bytes }) }, draw: { ...job.draw, checked } };
     const answer = await this.#exchange(w, msg, this.#o.deadlineMs ?? LOTTIE_DEADLINE_MS, (d) => (isObj(d) && d.id === id ? (d as Reply) : undefined));
+    if ("closed" in answer) return { layer: job.layer, ok: false, error: closedError(job.layer) };
     if ("crash" in answer) {
-      this.close();
+      this.#drop();
       return { layer: job.layer, ok: false, error: crashed(job.layer, answer.crash, answer.detail) };
     }
     if (answer.ok) {
@@ -137,19 +153,21 @@ export class LottieHost {
     const init = { init: true, module: this.#o.module };
     this.#ready = this.#exchange(w, init, this.#o.loadDeadlineMs ?? RASTER_LOAD_DEADLINE_MS, (d) => (isObj(d) && d.ready === true ? true : undefined)).then((r) => {
       if (r === true) return true;
-      this.close();
+      this.#drop();
       return false;
     });
     return this.#ready;
   }
 
-  #exchange<T>(w: RasterWorkerLike, message: unknown, ms: number, pick: (d: unknown) => T | undefined): Promise<T | { crash: "trap" | "timeout"; detail?: string }> {
+  #exchange<T>(w: RasterWorkerLike, message: unknown, ms: number, pick: (d: unknown) => T | undefined): Promise<T | { crash: "trap" | "timeout"; detail?: string } | { closed: true }> {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve({ crash: "timeout" }), ms);
-      const done = (r: T | { crash: "trap" | "timeout"; detail?: string }) => {
+      const timer = setTimeout(() => done({ crash: "timeout" }), ms);
+      const done = (r: T | { crash: "trap" | "timeout"; detail?: string } | { closed: true }) => {
         clearTimeout(timer);
+        this.#cancel = undefined;
         resolve(r);
       };
+      this.#cancel = () => done({ closed: true });
       w.onmessage = (e) => {
         const got = pick(e.data);
         if (got !== undefined) done(got);
@@ -159,8 +177,19 @@ export class LottieHost {
     });
   }
 
-  /** Ends the worker (the next draw starts a fresh one). */
+  /**
+   * The owner's end (the compositor provider's unmount): the worker is ended, a draw in flight
+   * settles as closed, and every later draw is refused (`INTERNAL {reason: closed}`) without
+   * starting one. Idempotent.
+   */
   close(): void {
+    this.#closed = true;
+    this.#cancel?.();
+    this.#drop();
+  }
+
+  /** Ends the worker after a crash or a deadline (the next draw starts a fresh one). */
+  #drop(): void {
     const w = this.#worker;
     this.#worker = undefined;
     this.#ready = undefined;

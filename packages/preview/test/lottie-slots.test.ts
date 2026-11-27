@@ -104,17 +104,18 @@ describe("the Lottie worker", () => {
     expect(players).toHaveLength(1);
     // Each document applied is the one the look's worker builds, value for value, in order (each
     // case's scale is another raster, so the template was loaded again for it, as the look's key
-    // names the scale: a load starts from the template's own values).
+    // names the scale; after a load the document is applied again, or cleared when the plan binds
+    // nothing, as the look's worker does).
     const docs = golden.cases.map((c) => c.slotDoc).filter((d): d is string => d !== null);
     expect(seen?.slots).toEqual(docs.map((d) => JSON.parse(d)));
     expect(docs.length).toBe(golden.cases.length - 1);
-    expect([seen?.loads.length, seen?.clears]).toEqual([golden.cases.length, 0]);
+    expect([seen?.loads.length, seen?.clears]).toEqual([golden.cases.length, 1]);
     // At one raster, a plan that binds nothing after one that did clears back to the template's own.
     const last = golden.cases.at(-1) as GoldenCase;
     const before = { ...(golden.cases[0] as GoldenCase), scale: last.scale };
     expect((await draw(w, before)).ok).toBe(true);
     expect((await draw(w, last)).ok).toBe(true);
-    expect([seen?.loads.length, seen?.clears, seen?.slots.length]).toEqual([golden.cases.length, 1, docs.length + 1]);
+    expect([seen?.loads.length, seen?.clears, seen?.slots.length]).toEqual([golden.cases.length, 2, docs.length + 1]);
     // A changed document steps off the frame and back (thorvg skips the frame it is on).
     expect(seen?.frames.slice(0, 2)).toEqual([(golden.cases[0]?.frames[0]?.[1] ?? 0) + 0.5, golden.cases[0]?.frames[0]?.[1]]);
   });

@@ -3,7 +3,8 @@
 // classes, as `in/template-checks.json` lists it); a kept refusal is `fail`; else the look's own
 // background check starts and the answer is `checking`. finisherd never reads the bytes here.
 import type { TemplateChecked } from "@finisher/core-types";
-import { Effect } from "effect";
+import { MediaTemplateVerdictPayload } from "@finisher/contracts";
+import { Effect, Schema } from "effect";
 import { describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
 import { makeTemplateVerdicts, type TemplateVerdictDeps } from "../src/media/template-verdict.ts";
@@ -69,4 +70,12 @@ describe("media.templateVerdict", () => {
     const none = fixture({ checks: false });
     expect(await errOf(none.verdicts.answer({ projectId: P, asset: "lt1" }))).toMatchObject({ code: "TEMPLATE_UNCHECKED", details: { reason: "workerUnavailable", asset: "lt1", fingerprint: "fp1:a" } });
   });
+});
+
+test("template_verdict_side_is_a_size_class", () => {
+  // `side` asks for a sized check, so it is one of the classes a check draws (fin-media's
+  // `TEMPLATE_SIZE_CLASSES`); the base check's 256 needs no asking.
+  const decode = Schema.decodeUnknownSync(MediaTemplateVerdictPayload);
+  for (const side of [1024, 2048, 4096, 8192]) expect(decode({ projectId: P, asset: "lt1", side }).side).toBe(side);
+  for (const side of [256, 1, 300, 16384, 1024.5]) expect(() => decode({ projectId: P, asset: "lt1", side }), String(side)).toThrow();
 });
