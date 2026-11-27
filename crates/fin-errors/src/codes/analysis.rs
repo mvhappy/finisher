@@ -73,6 +73,10 @@ pub struct ArtifactNotFound {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retryable: Option<bool>,
+    /// `fin`'s batch relay (`builder.rs` `at_line`): the batch line whose transcript is missing
+    /// (a `transcript.cut|keep` line only reads, 8C Task 20b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 impl Details for ArtifactNotFound {

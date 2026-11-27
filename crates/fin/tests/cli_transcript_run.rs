@@ -414,3 +414,62 @@ fn analysis_status_lists_what_is_being_made() {
     assert_eq!(r.json["making"][0]["job"], "01job");
     assert_eq!(r.json["making"][1]["state"], "feed");
 }
+
+/// Review B1 (Decision 2, 7G D8): only the lone `fin transcript cut|keep` starts an analysis; a
+/// `fin batch` line and a `fin apply {cmd, args}` edit only read, `--dry-run` or not.
+#[test]
+fn batch_and_apply_lines_never_start_an_analysis() {
+    let fake = server(|_| Reply::Ok(reply("making", Some("01job"))));
+    let line = json!({ "cmd": "transcript.cut", "args": { "clip": "c1", "ranges": ["w:0"] } });
+    let spec = json!({ "version": 1, "edits": [line] });
+    std::fs::write(fake.project.join("spec.json"), spec.to_string()).unwrap();
+    for dry in [true, false] {
+        let flag: &[&str] = if dry { &["--dry-run"] } else { &[] };
+        fake.clear();
+        let mut cmd = fake.cmd(&[flag, &["batch"]].concat());
+        cmd.env("FIN_TEST_WAIT_MS", WAIT_MS)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        use std::io::Write as _;
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(format!("{line}\n").as_bytes()).unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        let b = finish(&["batch"], out);
+        assert_ne!(b.code, 0, "batch (dry {dry}): {}", b.stdout);
+        assert!(b.stdout.contains("ARTIFACT_NOT_FOUND"), "{}", b.stdout);
+        assert_eq!(runs(&fake).len(), 0, "batch (dry {dry}): {:?}", fake.tags());
+        fake.clear();
+        let a = run(&fake, &[flag, &["apply", "spec.json"]].concat());
+        assert_error(&a, 3, "APPLY_INVALID");
+        assert_eq!(
+            a.json["error"]["details"]["error"]["code"], "ARTIFACT_NOT_FOUND",
+            "{}",
+            a.stdout
+        );
+        assert_eq!(runs(&fake).len(), 0, "apply (dry {dry}): {:?}", fake.tags());
+        assert!(
+            fake.tags().iter().any(|t| t == "analysis.get"),
+            "{:?}",
+            fake.tags()
+        );
+    }
+}
+
+/// Review O1: a first call the server never answers names no `--no-wait` to a paper edit, which
+/// has none; `show` still offers it.
+#[test]
+fn an_unanswered_run_gives_each_command_a_fix_it_can_follow() {
+    let fake = server(|_| Reply::Never);
+    let r = run(&fake, &["transcript", "cut", "c1", "w:0"]);
+    assert_error(&r, 5, "WAIT_TIMEOUT");
+    assert_eq!(r.json["error"]["details"]["jobs"], json!([]));
+    let fix = r.json["error"]["fix"].as_str().unwrap();
+    assert!(!fix.contains("--no-wait"), "{fix}");
+    assert!(fix.contains("fin analysis status"), "{fix}");
+    let r = run(&fake, &["transcript", "show", "c1"]);
+    assert_error(&r, 5, "WAIT_TIMEOUT");
+    let fix = r.json["error"]["fix"].as_str().unwrap();
+    assert!(fix.contains("fin transcript show c1 --no-wait"), "{fix}");
+}

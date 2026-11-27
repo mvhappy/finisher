@@ -487,6 +487,15 @@
             "null"
           ]
         },
+        "line": {
+          "description": "`fin`'s batch relay (`builder.rs` `at_line`): the batch line whose transcript is missing\n(a `transcript.cut|keep` line only reads, 8C Task 20b).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "reason": {
           "description": "`feedMissing`: the input is in reach but its PCM feed is not cached; `unverified`: the\nserver cannot tell that the asset's file is the project's (`analysis.run`).",
           "type": [

@@ -936,6 +936,11 @@ export interface ArtifactNotFound {
    */
   kind?: string | null;
   /**
+   * `fin`'s batch relay (`builder.rs` `at_line`): the batch line whose transcript is missing
+   * (a `transcript.cut|keep` line only reads, 8C Task 20b).
+   */
+  line?: number | null;
+  /**
    * `feedMissing`: the input is in reach but its PCM feed is not cached; `unverified`: the
    * server cannot tell that the asset's file is the project's (`analysis.run`).
    */
@@ -8530,6 +8535,7 @@ export const ArtifactNotFoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   retryable: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });

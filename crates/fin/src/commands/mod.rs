@@ -425,6 +425,11 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
         Write::ClipInsert(a) => clip::plan_insert(b, a, &suffix),
         Write::ClipTrim(a) => clip::plan_trim(b, a),
         Write::ClipDelete(a) => clip::plan_delete(b, a),
+        // A batch or apply line only reads its transcript (Decision 2, 7G D8): only the lone
+        // `fin transcript cut|keep` starts an analysis (8C Task 20b review B1).
+        Write::Edit(Edit::Transcript(c)) if n.is_some() => {
+            transcript::plan_from(b, c, &suffix, false)
+        }
         Write::Edit(e) => e.plan(b, &suffix),
     }
     .map_err(fixes::for_cli);

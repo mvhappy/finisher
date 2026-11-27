@@ -17,7 +17,7 @@
 //! - The server's refusals (`ARTIFACT_NOT_FOUND {reason: unverified}`, `ANALYZER_NOT_FOUND`,
 //!   `ANALYSIS_LANGUAGE_UNSUPPORTED`, a failed job's error) come through as it sent them.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use fin_core::CoreError;
 use serde_json::{Value, json};
@@ -68,7 +68,7 @@ pub fn call(
     let mut learn = req.clone();
     learn["wait"] = json!(false);
     let first = match bounded::long(tag, learn, budget) {
-        Err(e) if e.code == "SERVER_TIMEOUT" => return Err(bounded::unlearned(ms, &rerun)),
+        Err(e) if e.code == "SERVER_TIMEOUT" => return Err(unlearned(ms, &rerun, no_wait_flag)),
         other => other?,
     };
     if settled(&first) {
@@ -77,7 +77,8 @@ pub fn call(
     let learned = bounded::job_id(&first);
     let out = |id: Option<String>| waited_out(id.or(learned.clone()), ms, &rerun, no_wait_flag);
     let left = budget.saturating_sub(start.elapsed());
-    match bounded::long(tag, req, left.max(Duration::from_millis(1))) {
+    // A spent wait asks nothing more (`bounded::long` answers `SERVER_TIMEOUT` for none left).
+    match bounded::long(tag, req, left) {
         Err(e) if e.code == "SERVER_TIMEOUT" || e.code == "WAIT_TIMEOUT" => Err(out(None)),
         Ok(a) if settled(&a) => Ok(a),
         Ok(a) => Err(out(bounded::job_id(&a))),
@@ -102,6 +103,21 @@ fn waited_out(id: Option<String>, ms: u64, rerun: &str, no_wait_flag: bool) -> C
         ),
     };
     e.with_fix(fix)
+}
+
+/// `WAIT_TIMEOUT` when the first call learned nothing: [`bounded::unlearned`]'s, whose fix asks
+/// with `--no-wait`; a command without that flag (a paper edit) is pointed at `fin analysis
+/// status`, which lists the analysis once the server started it (review O1).
+fn unlearned(ms: u64, rerun: &str, no_wait_flag: bool) -> CoreError {
+    let e = bounded::unlearned(ms, rerun);
+    if no_wait_flag {
+        return e;
+    }
+    e.with_fix(format!(
+        "the server did not say whether it started the analysis: fin analysis status lists it \
+         as making once it has (fin wait <job> then waits for it); run fin {rerun} again once \
+         it is no longer listed"
+    ))
 }
 
 /// A size in bytes for people: `640 MB`, `1.2 GB`, `12 KB`.

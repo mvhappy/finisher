@@ -3,7 +3,7 @@
 //! `index_gen.rs`.
 
 use crate::commands::analysis as an;
-use crate::registry::{Command, read, schema_of};
+use crate::registry::{Command, act, read, schema_of};
 use crate::registry_output::output_of;
 use crate::registry_rpcs::{NONE, P, Row, row, rpc};
 
@@ -50,7 +50,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<an::out::AnalysisRunOutput>(),
         sample: "analysis run --clip c1 --language en --no-wait",
-        ..read(
+        // It submits jobs and may start model downloads: it mutates (D4), as `models.fetch`.
+        ..act(
             959,
             "analysis.run",
             "analysis",

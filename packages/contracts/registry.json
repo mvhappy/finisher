@@ -2345,7 +2345,7 @@
         "fingerprint",
         "kind"
       ],
-      "mutates": false,
+      "mutates": true,
       "name": "analysis.run",
       "rpcs": [
         {
