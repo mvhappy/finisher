@@ -4,8 +4,9 @@ name: preview
 # `scripts/e2e/preview.mjs`): headless Chromium, SwiftShader WebGPU, `finisherd --preview-harness`
 # serving a copy of `packages/preview/dist/` alone. It is its own workflow so a change to the
 # main one never touches it; the main workflow's `pnpm e2e` runs the same scenario too, and skips
-# it with a notice where no Chromium is installed (macOS and Windows, here), so this is the job
-# that installs one and makes its absence a failure (`FIN_REQUIRE_BROWSER=1`).
+# it with a notice on every OS it runs on, its Linux job included (none installs a Playwright
+# browser), so this is the job that installs one and makes its absence a failure
+# (`FIN_REQUIRE_BROWSER=1`).
 #
 # The browser is Playwright's `chromium-headless-shell` at the revision of the locked
 # `@playwright/test` (third_party/preview-tools.json: `playwright`, `chromiumRevision`); the
@@ -25,6 +26,9 @@ permissions:
 jobs:
   preview:
     runs-on: ubuntu-24.04
+    # No cargo cache, as the main workflow has none: a cold build of fin, fin-node (twice, with and
+    # without its test hooks), the fixture writers and the wasm builds is the bulk of the run, so
+    # the 60 minutes stay.
     timeout-minutes: 60
     env:
       # Lavapipe is the software Vulkan adapter the look and the server frames render on.

@@ -11,7 +11,9 @@
 //      answers it from the cache and makes the `1080`;
 //   3. the harness plays 10 s of the reel (frame ids never go back), scrubs to the seven `look`
 //      times, and the frame id read from the canvas equals the one read from `fin look`'s still at
-//      each (`compareFrameIds`: the rule the in-browser compositor keeps too);
+//      each (`compareScrub`: the rule the in-browser compositor keeps too), and the look's ids
+//      equal the source frames the reel's clips put there (`reelFrame`); at the dissolve's 9.8 s,
+//      where no code reads, the pictures are compared;
 //   4. a no-WebGPU browser (`--disable-unsafe-webgpu`, no adapter) mounts the fallback: scrubs
 //      through `media.previewFrames` (the same ids) and plays the `540` proxy in a `<video>`;
 //   5. the journal (its files and its export) holds none of the run's paths, the tickets the page
@@ -29,7 +31,7 @@ import { writeFixtureOf } from "./fixture.mjs";
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
 import { readPng } from "./look-lib.mjs";
 import { WORDS } from "./reel.mjs";
-import { PREVIEW_TIMES, browserArgs, browserDecision, chromiumPinProblems, compareScrub, distProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
+import { PREVIEW_TIMES, REEL_CLIPS, browserArgs, browserDecision, chromiumPinProblems, capTokens, compareScrub, distProblems, expectedIdProblems, moduleGraph, previewNeedles, productionEntries, readIdAt, readPin, requestProblems } from "./preview-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
 import { FIXTURE_BUILDS } from "./scenarios.mjs";
@@ -44,13 +46,15 @@ const playwright = () => createRequire(join(ROOT, "packages", "preview", "packag
 
 const CANVAS = { width: 360, height: 640 };
 /**
- * The most the look's still and the canvas may differ where no id reads (mean absolute difference,
- * 0–255, `pictureDistance`). The same frame, a WebP at 360 px against a PNG at 844 px, differs by
- * about 0.3; frames 15 apart by 14 or more.
+ * The most the look's still and the canvas may differ where no id reads: the dissolve's 9.8 s
+ * (mean absolute difference, 0–255, `pictureDistance`). Measured there: the same frame, a WebP at
+ * 360 px against a PNG at 844 px, 0.3; a player 1 frame off 1.6, 2 off 2.6, 3 off 3.5, 5 off
+ * 5.2, 9 off 15.7. So it catches a frame or more off at a 50/50 blend, with about 3× to
+ * spare on one side and 1.6× on the other.
  */
-const PICTURE_TOLERANCE = 4;
-/** The reel shows the clip's code, uncovered, at 0, 0.5, 12, 20 and 29.9 s. */
-const MIN_IDS = 5;
+const PICTURE_TOLERANCE = 1;
+/** The clip's code reads at every look time but the dissolve's (9.8 s): 0, 0.5, 1.2, 12, 20 and 29.9 s. */
+const MIN_IDS = 6;
 const END_FRAME = 30 * 30 - 1;
 /** Frame 299 is the last of the first 10 s of the reel (30 fps). */
 const TEN_SECONDS = 10 * 30 - 1;
@@ -102,9 +106,9 @@ async function buildReel(server, tmp, footage, project) {
   await writeFixtureOf("dotlottie", join(project, "title.lottie"));
   writeMusic(join(project, "music.wav"), 30);
   for (const p of [join(footage, "shot.mp4"), "logo.png", "title.lottie", "music.wav"]) f(["asset", "add", p]);
-  for (const a of [["--at", "0", "--dur", "10s"], ["--at", "end", "--in", "2s", "--dur", "6s"], ["--at", "end", "--in", "1s", "--dur", "14s"]]) f(["clip", "insert", "--track", "t1", "--asset", id("a1"), ...a]);
-  f(["param", "set", id("c3"), "speed", "3/2"]);
-  f(["param", "set", id("c4"), "speed", "3/2"]);
+  for (const c of REEL_CLIPS) f(["clip", "insert", "--track", "t1", "--asset", id("a1"), "--at", `${c.at}s`, "--in", `${c.in}s`, "--dur", `${c.dur}s`]);
+  // The second clip's video and its linked audio (REEL_CLIPS[1].speed).
+  for (const clip of ["c3", "c4"]) f(["param", "set", id(clip), "speed", REEL_CLIPS[1].speed]);
   f(["image", "insert", "--track", id("t5"), "--at", "1s", "--asset", id("a2"), "--dur", "5s"]);
   f(["graphic", "insert", "--track", id("t5"), "--at", "8s", "--template", id("a3"), "--slot", "title=Reel"]);
   f(["clip", "insert", "--track", id("t3"), "--at", "0", "--asset", id("a4"), "--dur", "30s"]);
@@ -118,7 +122,7 @@ async function buildReel(server, tmp, footage, project) {
   const projectId = status.projectId ?? status.project?.id;
   if (typeof projectId !== "string") throw new Error("fin status names no project id");
   const snap = await socketCall(server, "snapshot.get", { projectId, branch: "main" });
-  return { projectId, timeline: snap.project.timelines[0].id, a1: id("a1"), a4: id("a4") };
+  return { projectId, timeline: snap.project.timelines[0].id, a1: id("a1"), a4: id("a4"), overlay: id("img1") };
 }
 
 /** `fin library show` of one file until its `proxy540` stage is done. */
@@ -209,11 +213,10 @@ export async function run() {
     for (const d of [sd, footage, shots]) mkdirSync(d, { recursive: true });
     writeFileSync(join(sd, "settings.json"), JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } })));
 
-    step(0, "the preview package's build, and a copy of dist/ for the server to serve alone");
-    if (!process.argv.includes("--skip-build")) build("pnpm", ["--filter", "@finisher/preview", "build"]);
-    const built = join(ROOT, "packages", "preview", "dist");
-    if (!existsSync(join(built, "harness.js"))) throw new Error(`${built}/harness.js is missing: run \`pnpm --filter @finisher/preview build\``);
-    cpSync(built, site, { recursive: true });
+    step(0, "the server (finisherd --preview-harness over a folder it serves on request), the GPU check, then the preview package's build copied into that folder");
+    // The folder exists before the server starts (it checks it then) and is filled after the GPU
+    // check, so a host with Chromium and no adapter skips without a wasm build.
+    mkdirSync(site, { recursive: true });
     server = await startServer(sd, {}, { args: ["--preview-harness", site] });
     const caps = fin(sd, tmp, ["media", "caps"]);
     if (!caps.gpu) {
@@ -221,6 +224,10 @@ export async function run() {
       log("SKIP preview: no GPU adapter (set FIN_GPU, or FIN_REQUIRE_GPU=1 to fail)");
       return;
     }
+    if (!process.argv.includes("--skip-build")) build("pnpm", ["--filter", "@finisher/preview", "build"]);
+    const built = join(ROOT, "packages", "preview", "dist");
+    if (!existsSync(join(built, "harness.js"))) throw new Error(`${built}/harness.js is missing: run \`pnpm --filter @finisher/preview build\``);
+    cpSync(built, site, { recursive: true });
     const origin = `http://127.0.0.1:${server.info.wsPort}`;
     const ws = `${origin.replace(/^http/, "ws")}/rpc`;
     const gpu = await chromium.launch({ headless: true, args: browserArgs({ webgpu: true }) });
@@ -291,6 +298,11 @@ export async function run() {
     look.stills.forEach((still, i) => copyFileSync(still.path, join(shots, `look-${i}.png`)));
     const lookPictures = look.stills.map((s) => readPng(s.path));
     const lookShown = { ids: lookPictures.map(readIdAt), pictures: lookPictures };
+    // The look is held to the frames the reel's clips put at these times (a frame both it and the player got wrong would pass the comparison below).
+    assertEqual(expectedIdProblems(PREVIEW_TIMES, lookShown.ids), [], "the look's frame ids against the reel's clips");
+    // The overlay is faint at 1.2 s: the clip, and its code, show through it.
+    const overlay = f(["eval", "frame", "--at", "6/5"]).plan.layers.find((l) => l.item === reel.overlay);
+    if (!(overlay?.opacity < 0.15)) throw new Error(`the PNG overlay is not faint at 1.2 s: opacity ${overlay?.opacity}`);
     const expected = codes(look.skipped ?? []);
     log(`look frame ids: ${lookShown.ids.map((id) => id ?? "covered").join(", ")}; skipped codes: ${expected.join(", ") || "none"}`);
 
@@ -355,6 +367,8 @@ export async function run() {
     const journal = [...filesUnder(join(sd, "events")), ["journal export", Buffer.from(JSON.stringify(entriesStored))]];
     assertEqual(leaks(journal, [...needles.paths, ...needles.tokens]), [], "paths, tickets or capability tokens in the journal");
     assertEqual(leaks([["finisherd stderr", Buffer.from(server.stderr())]], [...needles.tokens]).filter((l) => l.needle !== "blake3:"), [], "tickets or capability tokens in finisherd's stderr");
+    // A grep with nothing to find passes for nothing: the page connected with tickets and fetched media through capability URLs.
+    assertEqual([tickets.length > 0, capTokens(responses.map((r) => r.url)).size > 0], [true, true], "the leak grep has tickets and capability tokens to look for");
     log(`leak grep: ${needles.paths.size} paths and ${needles.tokens.size} tokens (${tickets.length} tickets), ${entriesStored.length} journal entries, no hit`);
 
     log(`PASS preview in ${((Date.now() - started) / 1000).toFixed(1)}s`);
