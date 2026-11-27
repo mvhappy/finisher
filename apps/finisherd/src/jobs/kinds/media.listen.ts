@@ -24,7 +24,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import type { MediaKindRegister } from "./media.look.ts";
-import { generationKey } from "../../media/head-host.ts";
+import { generationKey, preparedRev } from "../../media/head-host.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 import { memoryCheck } from "../../media/table-memory.ts";
@@ -107,7 +107,8 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
         const tables = yield* Effect.tryPromise({ try: () => listenTables(inDir, p.timeline, String(p.from), String(p.to)), catch: toFinError });
         return { extra: { planSamples: done.planSamples, rev: done.rev, ...tables } };
       }),
-    onSucceeded: (ctx) => Effect.succeed(ctx.result),
+    // The rev measured: the snapshot `prepare` wrote, never the worker's word (#688).
+    onSucceeded: (ctx) => Effect.try({ try: () => ({ ...ctx.result, rev: preparedRev(ctx.extra) }), catch: toFinError }),
   };
 }
 

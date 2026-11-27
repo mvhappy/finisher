@@ -34,7 +34,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
 import { inside, LOOK_DIR, lookDestination } from "../../media/destination.ts";
 import { heldFramesDir, heldLookDestination, heldOutRefused, isAgentOut, sweepHeldFrames } from "../../media/held-frames.ts";
-import { generationKey } from "../../media/head-host.ts";
+import { generationKey, preparedRev } from "../../media/head-host.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import type { ShaderCache } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
@@ -371,7 +371,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         try: async (): Promise<LookResult> => {
           const p = ctx.job.params;
           // The rev drawn: the snapshot `prepare` wrote when the job ran, never the worker's (#688).
-          const rev = revOf(ctx.extra);
+          const rev = preparedRev(ctx.extra);
           const dir = p.projectId == null ? undefined : deps.projects.dirOf(p.projectId);
           if (dir === undefined) throw finError("PROJECT_NOT_FOUND", `project ${p.projectId ?? ""} is not open`, { projectId: p.projectId ?? null }, "open the project and look again");
           // `agents.frames` as it is now (#365): withheld, the server-only folder, and no folder an agent names.
@@ -443,13 +443,6 @@ export const register: MediaKindRegister = (registry, deps) => registry.register
 export function lookWorkerParams(p: LookJobParams): Omit<LookJobParams, "outDir"> {
   const { outDir: _outDir, ...rest } = p;
   return rest;
-}
-
-/** The rev of the snapshot `prepare` wrote (`extra.rev`). */
-function revOf(extra: unknown): number {
-  const rev = (extra as { rev?: unknown } | null | undefined)?.rev;
-  if (typeof rev !== "number" || !Number.isSafeInteger(rev) || rev < 0) throw finError("JOB_FAILED", "the job lost the rev its prepare drew", {});
-  return rev;
 }
 
 /** The plan hashes `prepare` computed, in `at` order (`extra.planSamples`). */

@@ -96,6 +96,16 @@ describe("the kind", () => {
     expect(validateJobParams(MEDIA_LISTEN, 1, { ...base, planSamples: [{ at: "0", blake3: "0".repeat(64) }] })).toMatchObject({ ok: false });
   });
 
+  // #688 re-check: the rev a listen answers, which `fin listen` marks as read, is the snapshot
+  // its `prepare` wrote (`extra.rev`), never the worker's word.
+  test("the result names the rev prepare read, not the worker's", async () => {
+    const k = mediaListenKind({ serverData: "/sd", projects: { onBranch: () => Effect.die(0) }, cache: () => undefined });
+    const ctx = (extra: object, rev: number) => ({ job: { id: "j1", params: base }, result: { rev, stats: {} }, extra, items: new Map(), rerun: false, attempt: 1 });
+    const ok = (c: object) => Effect.runPromise(k.onSucceeded!(c as never) as Effect.Effect<ListenResult, FinError>);
+    expect((await ok(ctx({ rev: 3 }, 9))).rev).toBe(3);
+    expect(await Effect.runPromise(Effect.flip(k.onSucceeded!(ctx({}, 9) as never) as Effect.Effect<ListenResult, FinError>))).toMatchObject({ code: "JOB_FAILED" });
+  });
+
   test("registers with the media kinds when the cache deps are given", () => {
     const r = makeKindRegistry();
     registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: () => Effect.die(0), dirOf: () => undefined, onBranch: () => Effect.die(0) }, proxy: { cache: () => undefined, report: () => undefined } });
