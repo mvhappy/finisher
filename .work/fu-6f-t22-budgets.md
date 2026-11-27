@@ -5,14 +5,15 @@ Harness rows that measure and record (JSON test output) drops at the headless rA
 quantum cost and the in-page A/V offset; §14 bounds gated only under FIN_STRICT_TIMING=1.
 
 ## Status
-- Implemented; `harness budgets av-sync` 15/15 on Chromium and both Electron shells; As-built note written.
-- Awaiting coordinator review; not merged into sp4c-edit-breadth.
+- Review of c07c822ed fixed (B1 due-time screen time, B2 late-fraction gate, optional 1–7);
+  integration merged; awaiting the coordinator's re-review; not merged into sp4c-edit-breadth.
 
 ## Next step
-- Review findings, if any; the coordinator lands it.
+- Re-review; the coordinator lands it.
 
 ## Blockers/questions
-- Chromium's on-time A/V p95 was 29 ms against the 33.3 ms CI bound on a loaded host: little headroom.
+- none
 
 ## Last verification
-- 2026-11-27: harness budgets av-sync 15/15 (3 shells, Chromium re-run after the last edit); vitest player.test.ts 13/13; tsc clean; gates 57/57.
+- 2026-11-27, after merging home/sp4c-edit-breadth and rebuilding dist/wasm: harness budgets av-sync
+  15/15 (3 shells); pnpm --filter @finisher/preview test 206/206; tsc clean; gates 57/57.

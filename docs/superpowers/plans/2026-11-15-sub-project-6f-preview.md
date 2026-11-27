@@ -470,18 +470,25 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 - **Not available: composite GPU time.** It is recorded as "not available (provider serverFrames)" until Task 9's compositor provider exists.
 - **Quantum cost** is timed on the page, because Chromium's worklet scope has no clock. The scene is 8 items with the `05-chain` effects, unstretched and all stretched.
 - **Glass capture** procedures are in `harness/av-capture/README.md`: macOS and Windows as arch §27.2 measured; Linux PipeWire is owed (Task 26).
-- **Measured on the Linux CI-class host** (loaded, load 30–55), in Chromium / Electron / Electron open-codecs:
+- **Measured on the Linux CI-class host** (loaded, load 30–55; re-measured after the review fixes, 2026-11-27), in Chromium / Electron / Electron open-codecs:
 
   | Row | Chromium | Electron | Electron open-codecs |
   |---|---|---|---|
   | rAF drop fraction | 0 | 0 | 0 |
-  | Frames drawn late (10 s) | 45 | 17 | 10 |
-  | Scrub p50 / p95 | 4.9 / 168 ms | 5.6 / 164 ms | 5.1 / 179 ms |
-  | Quantum p99, 0 / 8 stretched | 160 / 3,755 µs | 200 / 3,665 µs | 130 / 3,665 µs |
-  | A/V p95 \|offset\|, on-time frames (all frames) | 29.1 (114.8) ms | 19.2 (53.7) ms | 19.0 (53.2) ms |
-  | Beep clock spread | 0.09 ms | 0.02 ms | 0.04 ms |
+  | Frames drawn late in 10 s (drops row) | 10 | 13 | 8 |
+  | Scrub: cold first / p50 / p95 of 40 | 8.1 / 4.5 / 125.5 ms | 117.3 / 4.6 / 122.3 ms | 9.8 / 5.3 / 146.8 ms |
+  | Quantum p99, 0 / 8 stretched (1,500 quanta) | 155 / 2,965 µs | 165 / 2,945 µs | 190 / 4,015 µs |
+  | A/V p95 \|offset\|, on-time frames at their due time (all frames) | 23.4 (61.4) ms | 13.6 (72.5) ms | 22.7 (62.9) ms |
+  | A/V frames measured / late fraction | 155 / 0.20 | 122 / 0.22 | 137 / 0.23 |
+  | Beep clock spread | 0.01 ms | 0.21 ms | 0.04 ms |
 
-  Under `FIN_STRICT_TIMING=1` this host would fail scrub p95 (bound 120 ms) and quantum p99 (bound 1,500 µs).
+  Under `FIN_STRICT_TIMING=1` this host would fail scrub p95 (bound 120 ms) and quantum p99 (bound 1,500 µs). With `FIN_STRICT_TIMING=1`, the glass row, which has a §14 bound but no value here, prints "not measured"; it never fails.
+- **Review fixes.**
+  - An on-time frame is timed at the scheduler's `displayAtMs`, which the player's frame event now carries as `due`; before, it was timed by when its draw landed, which biased every offset by the provider's round trip.
+  - The late fraction is gated (CI ≤ 0.8).
+  - Quantum cost is timed over the plan's 4 s (1,500 quanta, all mixing), not 10 s, of which 6 s mixed nothing.
+  - Scrub takes 41 seeks: the cold first seek is a row of its own and the p95 is over the other 40.
+  - The flash threshold is 127.5 (full-range RGB), deliberately not Rust's 125.5 (video-range Y).
 - **What the scrub row measures.** The flash/beep timeline is mostly empty frames, so the scrub row measures the server-frames round trip, not compositing load. The p95 is the first, cold call.
 
 ### Task 23: The e2e `preview` scenario and CI — tier: sonnet — G
