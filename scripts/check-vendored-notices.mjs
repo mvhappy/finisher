@@ -59,22 +59,31 @@ export function vendoredNotices(notices) {
   return parts.every((p) => p !== "") ? `${parts.map((p) => p.trimEnd()).join("\n\n")}\n` : "";
 }
 
-/** Whether `text` has a heading starting with `heading` with a non-empty fenced block under it (before the next heading). */
+/**
+ * Whether `text` has `heading` (whole, or followed by a space: `### thorvg: MIT (src)`, never
+ * `### thorvg: MITx`) with at least one fenced block under it before the next heading, and every
+ * such block non-empty: a heading may hold a file's notice and then the licence, and an emptied
+ * licence under a kept notice fails.
+ */
 export function hasText(text, heading) {
   const lines = text.split("\n");
-  const at = lines.findIndex((l) => l.startsWith(heading));
+  const at = lines.findIndex((l) => l === heading || l.startsWith(`${heading} `));
   if (at < 0) return false;
   let fenced = false;
   let body = 0;
+  let blocks = 0;
   for (const l of lines.slice(at + 1)) {
     if (!fenced && /^#{1,3} /.test(l)) break;
     if (l.startsWith("```")) {
-      if (fenced && body > 0) return true;
+      if (fenced) {
+        if (body === 0) return false;
+        blocks++;
+      }
       fenced = !fenced;
       body = 0;
     } else if (fenced && l.trim() !== "") body++;
   }
-  return false;
+  return blocks > 0 && !fenced;
 }
 
 /** `\`name\` version` as a whole token (11.1.5 is not 11.1.50). */

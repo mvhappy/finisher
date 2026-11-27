@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
-import { check, checkRoot, dotlottieSection, vendoredNotices } from "./check-vendored-notices.mjs";
+import { check, checkRoot, dotlottieSection, hasText, vendoredNotices } from "./check-vendored-notices.mjs";
 
 // The vendored dotlottie-web's notices (6F Task 17 review B3 and its re-check): every component its
 // wasm bundles, as third_party/preview-tools.json lists it, is named in THIRD_PARTY_NOTICES.md's
@@ -113,4 +113,24 @@ test("the real repository's dotlottie-web notices are complete, and the re-check
   assert.match(out, /`### thorvg: the FreeType License` text/);
   assert.match(out, /`### thorvg: MPL-2\.0` text/);
   assert.ok(root.length > 0);
+});
+
+test("every block under a text heading must hold its text, and headings match whole", () => {
+  // The MPL heading has the file's notice, then the full licence: emptying the licence alone fails.
+  const two = "### thorvg: MPL-2.0 (`a.cpp`)\nThe file's notice:\n```text\nnotice\n```\nThe licence:\n```text\n```\n";
+  assert.equal(hasText(two, "### thorvg: MPL-2.0"), false);
+  assert.equal(hasText(two.replace("```text\n```", "```text\nterms\n```"), "### thorvg: MPL-2.0"), true);
+  // A heading is matched whole, or followed by a space: `MITx` is not `MIT`.
+  assert.equal(hasText("### thorvg: MITx\n```text\nterms\n```\n", "### thorvg: MIT"), false);
+  assert.equal(hasText("### thorvg: MIT (src)\n```text\nterms\n```\n", "### thorvg: MIT"), true);
+});
+
+test("the real file's MPL licence emptied under its notice fails", () => {
+  const real = readFileSync(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+  const at = real.indexOf("### thorvg: MPL-2.0");
+  const first = real.indexOf("```\n", real.indexOf("```text", at) + 7);
+  const open = real.indexOf("```text\n", first) + "```text\n".length;
+  const close = real.indexOf("\n```", open);
+  const probe = fixtureRoot({ "third_party/preview-tools.json": readFileSync(new URL("../third_party/preview-tools.json", import.meta.url), "utf8"), "THIRD_PARTY_NOTICES.md": real.slice(0, open) + real.slice(close + 1) });
+  assert.match(checkRoot(probe).join("\n"), /`### thorvg: MPL-2\.0` text/);
 });

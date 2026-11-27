@@ -356,6 +356,9 @@ export const MediaSvgVerdictSuccess = Schema.Struct({
   code: Schema.optional(Schema.String),
 });
 
+/** A sized template check's classes (fin-media's `TEMPLATE_SIZE_CLASSES`; the base check's 256 is no class): the one TS copy, finisherd's `template-size-check.ts` reads it. */
+export const TEMPLATE_SIZE_CLASSES = [1024, 2048, 4096, 8192] as const;
+
 /**
  * 6F Task 17: the look's listing of a Lottie template asset, for a client that draws Lottie itself
  * (the preview's Lottie worker): the kept pass of the bytes `media.templateCheck` last passed for
@@ -365,8 +368,6 @@ export const MediaSvgVerdictSuccess = Schema.Struct({
  * of the asset's file (of the class `side` when given and the pass does not cover it). The client
  * loads only bytes whose BLAKE3 is the pass's, and only rasters of a class it covers.
  */
-/** A sized template check's classes (fin-media's `TEMPLATE_SIZE_CLASSES`; the base check's 256 is no class): the one TS copy, finisherd's `template-size-check.ts` reads it. */
-export const TEMPLATE_SIZE_CLASSES = [1024, 2048, 4096, 8192] as const;
 export const MediaTemplateVerdictPayload = Schema.Struct({
   projectId: Schema.String,
   asset: Schema.String,
