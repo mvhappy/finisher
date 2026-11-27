@@ -365,3 +365,20 @@ test("a .js seam finds getters and statics without running them; a .ts seam keep
   });
   assert.deepEqual(missing, ["bad.js: X (import failed: boom)", "i.ts: Missing", "gone.js: Y (file missing)"]);
 });
+
+test("the old tree's build keeps a caller's WASM_BINDGEN only at its own locked version", async () => {
+  const { oldTreeEnv } = await import("./build-skew-client.mjs");
+  const env = { WASM_BINDGEN: "/tools/wb", FIN_WASM_DIR: "/x", RUSTUP_TOOLCHAIN: "stable", GIT_DIR: "/g", KEEP: "1" };
+  const versionOf = (p) => (p === "/tools/wb" ? "0.2.129" : null);
+  const same = oldTreeEnv(env, { target: "/t", tools: "/tr", locked: "0.2.129", versionOf });
+  assert.equal(same.WASM_BINDGEN, "/tools/wb");
+  assert.equal(same.CARGO_TARGET_DIR, "/t");
+  assert.equal(same.FIN_TOOLS_ROOT, "/tr");
+  for (const k of ["FIN_WASM_DIR", "RUSTUP_TOOLCHAIN", "GIT_DIR"]) assert.equal(same[k], undefined, k);
+  assert.equal(same.KEEP, "1");
+  // Another version (HEAD's, after a wasm-bindgen bump): the old tree finds its own in its tools root.
+  assert.equal(oldTreeEnv(env, { target: "/t", tools: "/tr", locked: "0.2.120", versionOf }).WASM_BINDGEN, undefined);
+  // Nothing locked there, or an unreadable binary: dropped too.
+  assert.equal(oldTreeEnv(env, { target: "/t", locked: undefined, versionOf }).WASM_BINDGEN, undefined);
+  assert.equal(oldTreeEnv({ WASM_BINDGEN: "/gone" }, { target: "/t", locked: "0.2.129", versionOf }).WASM_BINDGEN, undefined);
+});
