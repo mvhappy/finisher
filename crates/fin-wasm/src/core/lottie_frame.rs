@@ -9,6 +9,7 @@
 //!   prepared, instantiated with its text slots and given its slot document by `fin-graphics`'
 //!   pure `lottie-plan`, as `fin-workers`' `media/lotties.rs` does.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -54,13 +55,15 @@ pub struct LottieTemplate {
 /// What dotlottie-web does for one frame, as [`LottieTemplate::prepare_frame`] decided it within
 /// the frame's one budget.
 #[derive(Debug)]
-pub struct FrameWork {
+pub struct FrameWork<'a> {
     /// The template to load first (its texts changed), else the loaded one stays.
-    pub load: Option<Vec<u8>>,
+    pub load: Option<Cow<'a, [u8]>>,
     /// Then the slot document: `Ok(None)` keeps the applied one, `Ok(Some(None))` clears back to
     /// the template's own values, `Ok(Some(Some(doc)))` applies `doc`; `Err`: the frame is
     /// refused (after `load`, which the look's worker also keeps).
     pub slots: Result<Option<Option<String>>, CoreError>,
+    /// What the frame's budget held at its end (the look's per-frame sum; diagnostics and tests).
+    pub used: u64,
 }
 
 impl LottieTemplate {
@@ -201,7 +204,7 @@ impl LottieTemplate {
         pins: &Fonts,
         fonts: &FetchedFonts,
         images: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<FrameWork, CoreError> {
+    ) -> Result<FrameWork<'_>, CoreError> {
         lottie::check_fonts(&self.prepared.fonts, pins)?;
         let mut b = frame::begin(self.limit, raster, self.json_len())?;
         let k = self.text_scale(raster);
@@ -232,7 +235,11 @@ impl LottieTemplate {
                 d.doc
             })
         });
-        Ok(FrameWork { load, slots })
+        Ok(FrameWork {
+            load,
+            slots,
+            used: b.used(),
+        })
     }
 
     /// The template dotlottie-web holds is gone (its load failed, or the player was dropped):

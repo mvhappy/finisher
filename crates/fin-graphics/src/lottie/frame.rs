@@ -13,6 +13,8 @@
 //! Past the budget at any step the frame is `MEDIA_LIMIT {limit: lottieBytes, value, max}`. Pure;
 //! drawing a text and reading an image are the caller's (`fin-captions`, its files).
 
+use std::borrow::Cow;
+
 use fin_core::CoreError;
 use fin_core::eval::GraphicPlan;
 use fin_core::layout::TextLayout;
@@ -77,17 +79,17 @@ pub fn begin(limit: u64, raster: Size, json_len: usize) -> Result<Budget, CoreEr
 /// reserved, and returned to load: `held` records it as loaded (the caller calls
 /// [`Held::forget`] if its load fails).
 #[allow(clippy::too_many_arguments)]
-pub fn texts(
+pub fn texts<'a>(
     held: &mut Held,
     b: &mut Budget,
     key: &str,
-    p: &Prepared,
-    original: &[u8],
+    p: &'a Prepared,
+    original: &'a [u8],
     list: &[(&TextSlot, &str)],
     k: f64,
     layout: impl FnMut(&TextSlot, &str) -> Result<Option<TextLayout>, CoreError>,
     draw: impl FnMut(&TextSlot, &str, &TextLayout) -> Result<Option<TextImage>, CoreError>,
-) -> Result<Option<Vec<u8>>, CoreError> {
+) -> Result<Option<Cow<'a, [u8]>>, CoreError> {
     if held.texts.as_deref() == Some(key) {
         b.reserve(held.kept.saturating_add(held.kept_slots), "template")?;
         return Ok(None);
@@ -98,7 +100,8 @@ pub fn texts(
     let sizes: Vec<Size> = images.iter().map(|(_, i)| i.image.size).collect();
     b.reserve(budget::instantiated_cost(json_len, &sizes), "template")?;
     let refs: Vec<(&str, &TextImage)> = images.iter().map(|(id, i)| (*id, i)).collect();
-    let body = p.instantiate(original, &refs)?.into_owned();
+    // Borrowed when the template has no text slots: loading it copies nothing here.
+    let body = p.instantiate(original, &refs)?;
     held.kept = budget::kept_cost(body.len(), &sizes);
     held.texts = Some(key.to_string());
     Ok(Some(body))

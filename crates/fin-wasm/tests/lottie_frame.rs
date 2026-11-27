@@ -211,12 +211,12 @@ fn native_slot_document(
 }
 
 /// One frame of `g` at `raster` on a fresh template: what the worker loads and applies.
-fn frame_of(
-    t: &mut LottieTemplate,
+fn frame_of<'t>(
+    t: &'t mut LottieTemplate,
     g: &GraphicPlan,
     raster: Size,
     images: &BTreeMap<String, Vec<u8>>,
-) -> lottie_frame::FrameWork {
+) -> lottie_frame::FrameWork<'t> {
     t.prepare_frame(g, raster, &Fonts::default(), &FetchedFonts::new(), images)
         .unwrap()
 }
@@ -676,4 +676,67 @@ fn texts_and_image_slots_share_one_frame_budget() {
         "{e:?}"
     );
     assert!(frame_fits(&json, &both, raster, plan_limit(), &pins, &fonts, &images).is_ok());
+}
+
+/// The other half of one budget per frame (review B2, re-check 4): a second frame with the same
+/// texts and a new slot document holds what the loaded template keeps and what the document
+/// applied before keeps (it stays until the new one replaces it), as the look's `with_texts`.
+#[test]
+fn second_frame_reserves_what_the_loaded_template_keeps() {
+    let (fonts, pins, family) = pinned_sans();
+    let json = texts_and_images_template(&family);
+    let archive = dotlottie(&json);
+    let a = png(256, 128, [9, 9, 9, 255]);
+    let images: BTreeMap<String, Vec<u8>> = [
+        ("a".to_string(), a),
+        ("b".to_string(), png(64, 64, [1, 2, 3, 255])),
+    ]
+    .into();
+    let raster = Size::new(300, 100);
+    let text = "Hello there";
+    let with = |logo: Option<&str>| {
+        graphic(
+            "0",
+            match logo {
+                Some(asset) => json!({ "title": text, "logo": { "asset": asset } }),
+                None => json!({ "title": text }),
+            },
+        )
+    };
+    let second = |first: &GraphicPlan| {
+        let mut t = LottieTemplate::open(&archive).unwrap();
+        let w = t
+            .prepare_frame(first, raster, &pins, &fonts, &images)
+            .unwrap();
+        assert!(w.load.is_some() && w.slots.is_ok());
+        let w = t
+            .prepare_frame(&with(Some("b")), raster, &pins, &fonts, &images)
+            .unwrap();
+        assert!(w.load.is_none(), "the same texts load nothing");
+        assert!(
+            matches!(w.slots, Ok(Some(Some(_)))),
+            "a new document is applied"
+        );
+        w.used
+    };
+    // After a document with image `a`, the second frame also holds what that document keeps:
+    // exactly `a`'s kept slots cost more than after a frame that applied no image.
+    let after_a = second(&with(Some("a")));
+    let after_none = second(&with(None));
+    let kept_a = fin_graphics::lottie::budget::kept_slots_cost(&[Size::new(256, 128)]);
+    assert_eq!(after_a - after_none, kept_a);
+    // And what the loaded template keeps: its texts' image (in its JSON, `kept_cost`), beyond the
+    // same frames with no text drawn (both after a document with image `a`).
+    let mut t = LottieTemplate::open(&archive).unwrap();
+    let blank = |logo: &str| graphic("0", json!({ "title": "", "logo": { "asset": logo } }));
+    t.prepare_frame(&blank("a"), raster, &pins, &fonts, &images)
+        .unwrap();
+    let no_texts = t
+        .prepare_frame(&blank("b"), raster, &pins, &fonts, &images)
+        .unwrap()
+        .used;
+    assert!(
+        after_a > no_texts,
+        "the drawn text's kept image is held too: {after_a} vs {no_texts}"
+    );
 }

@@ -148,7 +148,7 @@ impl LottieTemplate {
             .map_err(|e| throw(&e))?;
         let o = Object::new();
         if let Some(body) = w.load {
-            let text = String::from_utf8(body).map_err(|_| {
+            let text = std::str::from_utf8(&body).map_err(|_| {
                 throw(&CoreError::new(
                     "INTERNAL",
                     "an instantiated template is not UTF-8",

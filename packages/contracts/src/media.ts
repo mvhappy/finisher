@@ -365,12 +365,14 @@ export const MediaSvgVerdictSuccess = Schema.Struct({
  * of the asset's file (of the class `side` when given and the pass does not cover it). The client
  * loads only bytes whose BLAKE3 is the pass's, and only rasters of a class it covers.
  */
+/** A sized template check's classes (fin-media's `TEMPLATE_SIZE_CLASSES`; the base check's 256 is no class): the one TS copy, finisherd's `template-size-check.ts` reads it. */
+export const TEMPLATE_SIZE_CLASSES = [1024, 2048, 4096, 8192] as const;
 export const MediaTemplateVerdictPayload = Schema.Struct({
   projectId: Schema.String,
   asset: Schema.String,
   branch: Schema.optional(Schema.String),
-  // A sized check's class (fin-media's `TEMPLATE_SIZE_CLASSES`; the base check's 256 needs none).
-  side: Schema.optional(Schema.Literals([1024, 2048, 4096, 8192])),
+  // A sized check's class (the base check's 256 needs none).
+  side: Schema.optional(Schema.Literals(TEMPLATE_SIZE_CLASSES)),
 });
 export const MediaTemplateVerdictSuccess = Schema.Struct({
   state: Schema.Literals(["pass", "fail", "checking"]),
