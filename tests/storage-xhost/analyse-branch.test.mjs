@@ -123,10 +123,70 @@ test("branch-deleted: the holder must lose the lease after its record is deleted
 
 test("re-taking a record its holder released on a clean close is not a takeover", () => {
   const [c, a, , v] = two();
-  a.events.splice(5, 0, { t: 9.5, ev: "closed", mono: 9.5 * S, wall: 9.5 * S, label: "a", server: "A", lease: "held", epoch: 1, leaseBranch: "bx" });
+  a.events.splice(5, 0, { t: 9.5, ev: "closed", mono: 9.5 * S, wall: 9.5 * S, label: "a", server: "A", lease: "held", epoch: 1, leaseBranch: "bx", released: ["bx"] });
   const b = proc("b", "contender", "B", "bx", [held(10, 2, { previous: { record: "dev-A" } })]);
   const r = analyseRound([c, a, b, v]);
   assert.equal(r.counts.unsafeTakeovers, 0);
   assert.equal(r.counts.takeovers, 0);
   assert.equal(r.counts.releasedRetakes, 1);
+});
+
+/** A's process closing at `t`, logging `released`, on host `host`. */
+const closedAt = (t, released) => ({ t, ev: "closed", mono: t * S, wall: t * S, label: "a", server: "A", lease: "held", epoch: 1, leaseBranch: "bx", released });
+
+test("a close that did not log the record released is no release", () => {
+  const [c, a, , v] = two();
+  a.events.splice(5, 0, closedAt(9.5, []));
+  const b = proc("b", "contender", "B", "bx", [held(10, 2, { previous: { record: "dev-A" } })]);
+  const r = analyseRound([c, a, b, v]);
+  assert.equal(r.counts.releasedRetakes, 0);
+  assert.equal(r.counts.unsafeTakeovers, 1, "9 s after A's last stamp");
+});
+
+test("a takeover up to the tolerance before the close is judged as a takeover", () => {
+  const [c, a, , v] = two();
+  a.events.splice(5, 0, closedAt(9.5, ["bx"]));
+  // B on another host gains at 9.2 s by share time: within 1 s of A's close, either side.
+  const b = proc("b", "contender", "B", "bx", [held(9.2, 2, { previous: { record: "dev-A" } })], "h2");
+  const r = analyseRound([c, a, b, v], { tolMs: 1000 });
+  assert.equal(r.counts.releasedRetakes, 0);
+  assert.equal(r.counts.takeovers, 1);
+});
+
+test("a later process of the same server holding the branch again is no release", () => {
+  const [c, a, , v] = two();
+  a.events.splice(5, 0, closedAt(9.5, ["bx"]));
+  // A's next process (same server) takes x again at 20 s and stops beating; B gains at 30 s.
+  const a2 = proc("a2", "holder", "A", "bx", [held(20, 3)]);
+  const b = proc("b", "contender", "B", "bx", [held(30, 4, { previous: { record: "dev-A" } })]);
+  const r = analyseRound([c, a, a2, b, v]);
+  assert.equal(r.counts.releasedRetakes, 0);
+  assert.equal(r.counts.unsafeTakeovers, 1, "10 s after A's second process took x");
+});
+
+test("branch-deleted: the contender's gain is judged against the claim's owner", () => {
+  const [c, a, , v] = two();
+  // No record (deleted): the newest claim below the new epoch is A's.
+  const b = proc("b", "contender", "B", "bx", [held(12, 2, { previous: { record: null, claims: [[1, "dev-A"]] } })]);
+  const r = analyseRound([c, a, b, v], { scenario: "branch-deleted" });
+  assert.equal(r.detail.takeovers.length, 1);
+  assert.equal(r.detail.takeovers[0].from, "A");
+  assert.equal(r.counts.unsafeTakeovers, 1, "11 s after A's gain");
+});
+
+test("branch-deleted: a loss later than one beat, or a write at the old epoch after it, is critical", () => {
+  const ev = (t, e) => ({ mono: t * S, wall: t * S, label: "a", server: "A", leaseBranch: "bx", ...e });
+  const mk = (extra) => {
+    const [c, a, , v] = two();
+    a.events.splice(4, 0, ev(5, { ev: "recordDeleted", lease: "held", epoch: 1 }), ...extra);
+    a.events.find((e) => e.ev === "alive").lease = "lost";
+    return analyseRound([c, a, v], { scenario: "branch-deleted" });
+  };
+  const late = mk([ev(12, { ev: "lease", lease: "lost", epoch: null })]);
+  assert.equal(late.counts.deletedHolderKept, 1, "7 s > one beat (5 s) + 1 s");
+  assert.equal(late.critical, true);
+  const stale = mk([ev(6, { ev: "lease", lease: "lost", epoch: null }), ev(7, { ev: "commit", ok: true, branch: "bx", txId: "a9", seq: 2, txHash: "h-a9", rowEpoch: 1, lease: "lost", epoch: null, ids: [] })]);
+  assert.equal(stale.counts.deletedHolderLost, 1);
+  assert.equal(stale.counts.deletedStaleCommits, 1);
+  assert.equal(stale.critical, true);
 });

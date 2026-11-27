@@ -319,8 +319,10 @@ fn create(a: &Args, em: &mut Emitter) -> Result<(), String> {
         }
         std::mem::forget(s);
     } else {
+        let hash = fin_store::devices::device_hash(s.project_id(), s.server_id());
         s.close().map_err(|e| e.to_string())?;
-        em.emit("closed", Some(&lease), json!({}));
+        let released = branch_node::released_records(&a.dir, &hash);
+        em.emit("closed", Some(&lease), json!({ "released": released }));
     }
     if a.free {
         let fin = a.dir.join(".finisher");

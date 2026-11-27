@@ -155,7 +155,8 @@ counts (`analyse-branch.mjs`):
 | Count | Meaning |
 |---|---|
 | `branchTwoLeaseHeld` | `branch-two`: writes refused `LEASE_HELD` (**critical**: the two servers hold different branches) |
-| `deletedHolderLost`, `deletedHolderKept` | `branch-deleted`: holders that reported the lease not held after their record was deleted, and those that kept it to the end (**critical**) |
+| `deletedHolderLost`, `deletedHolderKept` | `branch-deleted`: holders that reported the lease not held within one beat interval (5 s; 60 s on a sync folder) plus the tolerance of their record's deletion, and those that did not (**critical**) |
+| `deletedStaleCommits` | `branch-deleted`: writes the holder had accepted at the old epoch after it reported the loss (**critical**) |
 | `deletedTakenOver` | `branch-deleted`: deletions after which another server held the branch (by wall clock; information: the contender waits for the holder's claim to go stale, ~45 s) |
 
 A first write to a branch the creator held waits out the ordering rule's directory-cache wait
@@ -236,7 +237,7 @@ share time (`wall` plus the node's median `clock` offset against the share's mti
 | `doubleHolders` | two servers' hold windows of one branch overlap between their last `held` samples (more than the tolerance across hosts), **or** one epoch of one branch is used by two servers (lease gains, accepted commits, segment writers, claims) |
 | `doubleHolderSuspects` | windows that overlap only within sampling granularity (up to the first non-held sample) |
 | `earlyTakeovers` / `takeovers` | a gain replacing another server's record less than 45 s (stale-after) after that server's last stamp: its acquisition or last successful heartbeat, as sampled. Expected when the old holder's view of server time is skewed back (`skew`) |
-| `releasedRetakes` | gains replacing a record its holder had released on a clean close (`closed`): not takeovers, so not judged early (information) |
+| `releasedRetakes` | gains replacing a record its holder had released on a clean close: not takeovers, so not judged early (information). Counted only when the closing process logged that branch's record released (`closed.released`, read after the close), it was the last process of that server to hold the branch, and its close came before the gain by more than the tolerance; anything else is judged as a takeover. With the record gone (`branch-deleted`), the newest claim below the gain's epoch (`previous.claims`) names the holder replaced |
 | `unsafeTakeovers` | the same, under 25 s: sooner than the record must be seen unchanged, which outlasts the old holder's 20 s self-fence (**critical**) |
 | `staleAcceptedAfterNewerEpoch` | a commit accepted at epoch E after another server's commit at a higher epoch |
 | `staleExported` | records in the folder that are not on the resolved chain |

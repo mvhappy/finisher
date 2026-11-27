@@ -207,16 +207,25 @@ export function analyseRound(procs, { tolMs = 1000, scenario = null } = {}) {
     for (const e of p.events) {
       if (!(e.ev === "lease" && e.lease === "held")) continue;
       // The record replaced names its holder by device hash (spec 4 §4.9.2 "Privacy").
-      const prev = e.previous?.record && owner(e.previous.record);
+      // The replaced record's holder (a device hash); with the record gone (deleted, item 18)
+      // the newest claim below the new epoch names it.
+      const prevHash = e.previous?.record ?? e.previous?.claims?.at(-1)?.[1] ?? null;
+      const prev = prevHash && owner(prevHash);
       if (!prev || prev === e.server) continue;
       const branch = leaseBranch(e);
-      // A record its holder released on a clean close (`closed`, U2 stage 3) is re-taken at
-      // once: not a takeover.
-      const released = procs.some((q) => q.server === prev && q.events.some((c) => {
-        if (c.ev !== "closed" || c.error) return false;
-        const [tc, tg, tol] = at(q, c, p, e);
-        return tc <= tg + tol;
-      }));
+      // A record its holder released on a clean close is re-taken at once: not a takeover. It
+      // is one only when the closing process logged the record released (`closed.released`,
+      // read after the close) and was the last of that server to hold the branch before the
+      // gain, its close before the gain by more than the tolerance.
+      let last = null;
+      for (const q of procs.filter((q) => q.server === prev))
+        for (const c of q.events) {
+          const closed = c.ev === "closed" && !c.error && (c.released ?? []).includes(branch);
+          if (!closed && !(c.lease === "held" && leaseBranch(c) === branch)) continue;
+          const [tc, tg, tol] = at(q, c, p, e);
+          if (tc <= tg + tol && (!last || tc >= last.tc)) last = { c, closed, tc, tg, tol };
+        }
+      const released = last?.closed && last.tc + last.tol < last.tg;
       if (released) {
         takeovers.push({ branch, by: p.label, epoch: e.epoch, from: prev, released: true, early: false, unsafe: false });
         continue;
@@ -310,7 +319,7 @@ export function analyseRound(procs, { tolMs = 1000, scenario = null } = {}) {
   );
   // Row checks: the 4C rows', else the history rows'.
   const h0 = is4cRound(procs) ? edit4cChecks(procs) : historyChecks(procs);
-  const bc = branchChecks(procs, scenario);
+  const bc = branchChecks(procs, scenario, { tolMs });
   const h = { ...h0, counts: { ...h0.counts, ...bc.counts }, problems: [...h0.problems, ...bc.problems], critical: h0.critical || bc.critical };
   const mayFail = new Set(h.mayFail ?? []);
   let openRetries = 0;

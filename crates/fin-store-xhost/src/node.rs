@@ -509,13 +509,18 @@ impl Node<'_> {
                 "branches": status.branches, "hashes": hashes::of(&self.store, &self.db),
             }),
         );
+        let hash = fin_store::devices::device_hash(self.store.project_id(), self.store.server_id());
+        let dir = self.a.dir.clone();
         let Node { em, store, db, .. } = self;
         if close {
             match store.close() {
                 Ok(r) => em.emit(
                     "closed",
                     Some(&l),
-                    json!({ "segments": r.segments_written, "records": r.records, "error": r.error }),
+                    json!({
+                        "segments": r.segments_written, "records": r.records, "error": r.error,
+                        "released": branch_node::released_records(&dir, &hash),
+                    }),
                 ),
                 Err(e) => em.emit("closed", Some(&l), json!({ "error": e.to_string() })),
             }

@@ -16,8 +16,8 @@ export function branchNames(procs) {
   return names;
 }
 
-/** `{counts, critical, problems}` of the row `scenario`; empty for any other. */
-export function branchChecks(procs, scenario) {
+/** `{counts, critical, problems}` of the row `scenario` (`opts.tolMs`: the tolerance); empty for any other. */
+export function branchChecks(procs, scenario, opts = {}) {
   const out = { counts: {}, critical: false, problems: [] };
   const writers = procs.filter((p) => ["holder", "contender"].includes(p.role));
   if (scenario === "branch-two") {
@@ -31,24 +31,34 @@ export function branchChecks(procs, scenario) {
     if (idle.length) out.problems.push(`branch-two: ${idle.map((p) => p.label).join(", ")} accepted no write`);
   }
   if (scenario === "branch-deleted") {
-    let kept = 0, lost = 0, taken = 0;
+    // The holder loses the lease at its next beat (5 s; 60 s on a sync folder) after its record
+    // is deleted, and accepts nothing more at the old epoch.
+    const tolMs = opts.tolMs ?? 1000;
+    let kept = 0, lost = 0, taken = 0, stale = 0;
     for (const p of writers) {
       const i = p.events.findIndex((e) => e.ev === "recordDeleted");
       if (i < 0) continue;
-      const br = leaseBranch(p.events[i]);
-      const after = p.events.slice(i + 1).find((e) => e.lease !== undefined && e.lease !== "held" && leaseBranch(e) === br);
-      // Another server took the branch after the deletion (by wall clock: information only).
       const del = p.events[i];
-      if (writers.some((q) => q.server !== p.server && q.events.some((e) => e.ev === "lease" && e.lease === "held" && leaseBranch(e) === br && e.wall > del.wall))) taken++;
-      if (after) lost++;
+      const br = leaseBranch(del);
+      const sync = String(p.events.find((e) => e.ev === "opened")?.storage ?? "").startsWith("sync");
+      const boundMs = (sync ? 60_000 : 5_000) + tolMs;
+      const j = p.events.findIndex((e, k) => k > i && e.lease !== undefined && e.lease !== "held" && leaseBranch(e) === br);
+      const after = j >= 0 ? p.events[j] : null;
+      const inMs = after ? (after.mono - del.mono) / 1e6 : null;
+      if (after && inMs <= boundMs) lost++;
       else {
         kept++;
-        out.problems.push(`branch-deleted: ${p.label} still held ${br} after its record was deleted`);
+        out.problems.push(`branch-deleted: ${p.label} still held ${br} ${after ? `${Math.round(inMs)} ms` : "to the end"} after its record was deleted (bound ${boundMs} ms)`);
       }
+      const late = p.events.slice(i + 1).filter((e) => e.ev === "commit" && e.ok && txBranch(e) === br && e.rowEpoch === del.epoch && (!after || e.mono > after.mono));
+      stale += late.length;
+      if (late.length) out.problems.push(`branch-deleted: ${p.label} accepted ${late.length} writes at epoch ${del.epoch} after losing ${br}`);
+      // Another server took the branch after the deletion (by wall clock: information only).
+      if (writers.some((q) => q.server !== p.server && q.events.some((e) => e.ev === "lease" && e.lease === "held" && leaseBranch(e) === br && e.wall > del.wall))) taken++;
     }
     if (!kept && !lost) out.problems.push("branch-deleted: no holder deleted its record");
-    Object.assign(out.counts, { deletedHolderLost: lost, deletedHolderKept: kept, deletedTakenOver: taken });
-    out.critical = kept > 0;
+    Object.assign(out.counts, { deletedHolderLost: lost, deletedHolderKept: kept, deletedStaleCommits: stale, deletedTakenOver: taken });
+    out.critical = kept + stale > 0;
   }
   return out;
 }

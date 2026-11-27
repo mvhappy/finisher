@@ -48,6 +48,25 @@ pub fn resolve(store: &mut Store, name: &str) -> Result<String, String> {
     }
 }
 
+/// The branches whose lease record in `dir` names `device_hash` and reads released: what a
+/// clean close let go (logged in `closed`, so the analyser tells a re-take of a released record
+/// from a takeover).
+pub fn released_records(dir: &std::path::Path, device_hash: &str) -> Vec<String> {
+    let leases = dir.join(".finisher").join(names::LEASES_DIR);
+    let mut out: Vec<String> = (std::fs::read_dir(&leases).into_iter().flatten().flatten())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(names::LeaseFile::Record(b)) = names::parse_leases_entry(&name) else {
+                return None;
+            };
+            let r = fin_store::lease::record::decode_branch(&std::fs::read(e.path()).ok()?)?;
+            (r.released && r.server_id == device_hash).then_some(b)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 impl Node<'_> {
     /// The node's branch's lease, as the store sees it (no I/O).
     pub fn lease(&self) -> LeaseState {
