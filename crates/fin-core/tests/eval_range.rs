@@ -1177,7 +1177,10 @@ fn references_bound_a_graphics_scale() {
     let g1 = keyed(
         graphic("g1", secs(0), secs(4)),
         "transform.scale",
-        vec![kf(secs(0), vec2(1.0), ease), kf(secs(2), vec2(2.0), Interp::Linear)],
+        vec![
+            kf(secs(0), vec2(1.0), ease),
+            kf(secs(2), vec2(2.0), Interp::Linear),
+        ],
     );
     let mut inner = timeline("tl2", vec![track("w1", TrackKind::Video, vec![g1])]);
     inner.resolution = fin_core::Resolution {
@@ -1190,9 +1193,21 @@ fn references_bound_a_graphics_scale() {
         timeline(
             "tl1",
             vec![
-                track("v1", TrackKind::Video, vec![nested("n1", "tl2", secs(0), secs(3), secs(1))]),
-                track("v2", TrackKind::Video, vec![static_g, clip("c1", secs(0), secs(0), secs(4))]),
-                track("v3", TrackKind::Video, vec![nested("n2", "tl2", secs(0), secs(0), secs(4))]),
+                track(
+                    "v1",
+                    TrackKind::Video,
+                    vec![nested("n1", "tl2", secs(0), secs(3), secs(1))],
+                ),
+                track(
+                    "v2",
+                    TrackKind::Video,
+                    vec![static_g, clip("c1", secs(0), secs(0), secs(4))],
+                ),
+                track(
+                    "v3",
+                    TrackKind::Video,
+                    vec![nested("n2", "tl2", secs(0), secs(0), secs(4))],
+                ),
             ],
         ),
         inner,
@@ -1206,9 +1221,17 @@ fn references_bound_a_graphics_scale() {
     assert_eq!(raster("g2").unwrap().scale, 3_000_000);
     assert!(raster("c1").is_none() && raster("n1").is_none());
     // Ranges without a graphic keep their bytes: no `raster` key.
-    let plain = refs(&project_with(vec![timeline(
-        "tl1",
-        vec![track("v1", TrackKind::Video, vec![clip("c1", secs(0), secs(0), secs(4))])],
-    )]), secs(0), secs(4));
+    let plain = refs(
+        &project_with(vec![timeline(
+            "tl1",
+            vec![track(
+                "v1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(4))],
+            )],
+        )]),
+        secs(0),
+        secs(4),
+    );
     assert!(!serde_json::to_string(&plain).unwrap().contains("raster"));
 }

@@ -32,10 +32,10 @@ use fin_compositor::letterbox;
 use fin_core::eval::eval_frame;
 use fin_core::{
     Asset, AssetKind, AssetLocation, Effect, ImageInfo, Item, ItemBody, LottieInfo, LutInfo, Mask,
-    ParamValue, Project, Rational, Resolution, Timeline, Track, TrackKind, VideoInfo,
-    new_project,
+    ParamValue, Project, Rational, Resolution, Timeline, Track, TrackKind, VideoInfo, new_project,
 };
 use fin_jobs::{HostMsg, JobError};
+use fin_media::Size;
 use fin_media::export::fit::{fit_inside, output_size};
 use fin_media::jobs::render::RenderResult;
 use fin_media::jobs::{
@@ -46,7 +46,6 @@ use fin_media::jobs::{
 };
 use fin_media::quality::{psnr_nv12, ssim_luma};
 use fin_media::testing::Yuv420;
-use fin_media::Size;
 use media_support::{gpu_or_skip, plan_hash, read_png, worker_env};
 use render_support::{KIND, av1_clip, each_frame, params, q, range};
 use serde_json::{Value, json};
@@ -123,7 +122,9 @@ fn ramp(i: u32) -> Yuv420 {
     let (w, h) = (SIZE.width as usize, SIZE.height as usize);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let y = (0..h)
-        .flat_map(|r| (0..w).map(move |c| (32 + (c * 160 / w) + r / 4 + i as usize * 2).min(235) as u8))
+        .flat_map(|r| {
+            (0..w).map(move |c| (32 + (c * 160 / w) + r / 4 + i as usize * 2).min(235) as u8)
+        })
         .collect();
     Yuv420 {
         width: SIZE.width,
@@ -219,13 +220,40 @@ impl Fx {
         std::fs::write(at("icon.svg"), SVG).unwrap();
         fin_probe::fixtures::write_dotlottie(&at("title.lottie"), &template(), true);
         let one = Rational::from_int(1);
-        let video = Some(VideoInfo::coded(SIZE.width, SIZE.height, Rational::from_int(30)));
+        let video = Some(VideoInfo::coded(
+            SIZE.width,
+            SIZE.height,
+            Rational::from_int(30),
+        ));
         let mut assets = vec![
-            Asset { duration: Some(one), video: video.clone(), ..asset("a1", AssetKind::Media, &at("clip.mp4")) },
-            Asset { duration: Some(one), video, ..asset("m1", AssetKind::Matte, &at("matte.mp4")) },
-            Asset { image: Some(ImageInfo { width: 64, height: 48 }), ..asset("i1", AssetKind::Image, &at("logo.png")) },
-            Asset { lut: Some(LutInfo { size: 4 }), ..asset("l1", AssetKind::Lut, &at("warm.cube")) },
-            Asset { image: Some(ImageInfo { width: 64, height: 32 }), ..asset("s1", AssetKind::Svg, &at("icon.svg")) },
+            Asset {
+                duration: Some(one),
+                video: video.clone(),
+                ..asset("a1", AssetKind::Media, &at("clip.mp4"))
+            },
+            Asset {
+                duration: Some(one),
+                video,
+                ..asset("m1", AssetKind::Matte, &at("matte.mp4"))
+            },
+            Asset {
+                image: Some(ImageInfo {
+                    width: 64,
+                    height: 48,
+                }),
+                ..asset("i1", AssetKind::Image, &at("logo.png"))
+            },
+            Asset {
+                lut: Some(LutInfo { size: 4 }),
+                ..asset("l1", AssetKind::Lut, &at("warm.cube"))
+            },
+            Asset {
+                image: Some(ImageInfo {
+                    width: 64,
+                    height: 32,
+                }),
+                ..asset("s1", AssetKind::Svg, &at("icon.svg"))
+            },
         ];
         assets.push(Asset {
             duration: Some(one),
@@ -240,28 +268,88 @@ impl Fx {
             ..asset("g1", AssetKind::LottieTemplate, &at("title.lottie"))
         });
         let zero = Rational::zero();
-        let mut clip = Item::new("c1", zero, one, ItemBody::Clip { asset: "a1".into(), source_in: zero, speed: one });
-        clip.common.effects = vec![effect("fx1", "lut", &[("asset", ParamValue::Asset { asset: "l1".into() })])];
+        let mut clip = Item::new(
+            "c1",
+            zero,
+            one,
+            ItemBody::Clip {
+                asset: "a1".into(),
+                source_in: zero,
+                speed: one,
+            },
+        );
+        clip.common.effects = vec![effect(
+            "fx1",
+            "lut",
+            &[("asset", ParamValue::Asset { asset: "l1".into() })],
+        )];
         let mut logo = Item::new("im1", zero, one, ItemBody::Image { asset: "i1".into() });
         logo.common.transform.scale = [2.0, 2.0];
-        logo.common.mask = Some(Mask { matte: "m1".into(), feather: 0.0, choke: 0.0, invert: false });
-        let mut graphic = Item::new("gr1", zero, one, ItemBody::Graphic { asset: "g1".into(), slots: BTreeMap::new(), source_in: zero });
+        logo.common.mask = Some(Mask {
+            matte: "m1".into(),
+            feather: 0.0,
+            choke: 0.0,
+            invert: false,
+        });
+        let mut graphic = Item::new(
+            "gr1",
+            zero,
+            one,
+            ItemBody::Graphic {
+                asset: "g1".into(),
+                slots: BTreeMap::new(),
+                source_in: zero,
+            },
+        );
         graphic.common.transform.scale = [graphic_scale, graphic_scale];
         graphic.common.transform.position = [0.0, -40.0];
         let mut svg = Item::new("sv1", zero, one, ItemBody::Image { asset: "s1".into() });
         svg.common.transform.scale = [0.4, 0.4];
         svg.common.transform.position = [0.0, 50.0];
-        let nested = Item::new("n1", zero, one, ItemBody::Nested { timeline: "tl2".into(), source_in: zero });
+        let nested = Item::new(
+            "n1",
+            zero,
+            one,
+            ItemBody::Nested {
+                timeline: "tl2".into(),
+                source_in: zero,
+            },
+        );
         let mut adjust = Item::new("adj1", zero, one, ItemBody::Adjustment {});
-        adjust.common.effects = vec![effect("fx2", "colorAdjust", &[("saturation", ParamValue::Number(1.4)), ("exposure", ParamValue::Number(0.2))])];
+        adjust.common.effects = vec![effect(
+            "fx2",
+            "colorAdjust",
+            &[
+                ("saturation", ParamValue::Number(1.4)),
+                ("exposure", ParamValue::Number(0.2)),
+            ],
+        )];
         let mut p = new_project("p1".into(), "Layers".into(), Rational::from_int(30)).unwrap();
         p.timelines = vec![
-            timeline("tl1", vec![track("v1", vec![clip]), track("v2", vec![logo]), track("v3", vec![nested]), track("v4", vec![adjust])]),
-            timeline("tl2", vec![track("w1", vec![graphic]), track("w2", vec![svg])]),
+            timeline(
+                "tl1",
+                vec![
+                    track("v1", vec![clip]),
+                    track("v2", vec![logo]),
+                    track("v3", vec![nested]),
+                    track("v4", vec![adjust]),
+                ],
+            ),
+            timeline(
+                "tl2",
+                vec![track("w1", vec![graphic]), track("w2", vec![svg])],
+            ),
         ];
-        let files = assets.iter().map(|a| (a.id.clone(), PathBuf::from(&a.location.path))).collect();
+        let files = assets
+            .iter()
+            .map(|a| (a.id.clone(), PathBuf::from(&a.location.path)))
+            .collect();
         p.assets = assets.into_iter().map(|a| (a.id.clone(), a)).collect();
-        Fx { _dir: dir, p, files }
+        Fx {
+            _dir: dir,
+            p,
+            files,
+        }
     }
 
     /// A job directory over the project: the snapshot, the manifest (each asset of its kind,
@@ -269,8 +357,16 @@ impl Fx {
     /// listed: the SVG's, and the template's up to the class `template_side`.
     fn job(&self, unbound: &[&str], template_side: u32) -> Job {
         let job = Job::new();
-        let snapshot = JobSnapshot { branch: "main".into(), rev: 1, project: self.p.clone() };
-        std::fs::write(job.path("in/snapshot.json"), serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        let snapshot = JobSnapshot {
+            branch: "main".into(),
+            rev: 1,
+            project: self.p.clone(),
+        };
+        std::fs::write(
+            job.path("in/snapshot.json"),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )
+        .unwrap();
         let assets = self
             .p
             .assets
@@ -283,7 +379,12 @@ impl Fx {
                 proxies: Vec::new(),
             })
             .collect();
-        let manifest = RenderManifest { version: MANIFEST_VERSION, assets, fonts: ManifestFonts::default(), pcm: Default::default() };
+        let manifest = RenderManifest {
+            version: MANIFEST_VERSION,
+            assets,
+            fonts: ManifestFonts::default(),
+            pcm: Default::default(),
+        };
         // An unbound asset's original is gone (`absent`, as the materialiser binds a missing file).
         let b = binding(self.files.iter().map(|(id, f)| {
             let bound = if unbound.contains(&id.as_str()) {
@@ -294,7 +395,11 @@ impl Fx {
             (InputName::asset(id).unwrap(), bound)
         }));
         write_manifest(&job, &manifest, &b);
-        let blake3 = |id: &str| blake3::hash(&std::fs::read(&self.files[id]).unwrap()).to_hex().to_string();
+        let blake3 = |id: &str| {
+            blake3::hash(&std::fs::read(&self.files[id]).unwrap())
+                .to_hex()
+                .to_string()
+        };
         let svgs = SvgChecks {
             version: SVG_CHECKS_VERSION,
             checks: vec![SvgChecked {
@@ -305,12 +410,25 @@ impl Fx {
                 faces_refused: None,
             }],
         };
-        std::fs::write(job.path(SVG_CHECKS_FILE), serde_json::to_vec(&svgs).unwrap()).unwrap();
+        std::fs::write(
+            job.path(SVG_CHECKS_FILE),
+            serde_json::to_vec(&svgs).unwrap(),
+        )
+        .unwrap();
         let templates = TemplateChecks {
             version: TEMPLATE_CHECKS_VERSION,
-            checks: vec![TemplateChecked { fingerprint: "fp-g1".into(), blake3: blake3("g1"), side: template_side, refused: None }],
+            checks: vec![TemplateChecked {
+                fingerprint: "fp-g1".into(),
+                blake3: blake3("g1"),
+                side: template_side,
+                refused: None,
+            }],
         };
-        std::fs::write(job.path(TEMPLATE_CHECKS_FILE), serde_json::to_vec(&templates).unwrap()).unwrap();
+        std::fs::write(
+            job.path(TEMPLATE_CHECKS_FILE),
+            serde_json::to_vec(&templates).unwrap(),
+        )
+        .unwrap();
         job
     }
 
@@ -319,13 +437,27 @@ impl Fx {
     }
 }
 
-const GRANTS: [&str; 5] = ["in/snapshot.json", "in/manifest.json", SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE, "out/"];
+const GRANTS: [&str; 5] = [
+    "in/snapshot.json",
+    "in/manifest.json",
+    SVG_CHECKS_FILE,
+    TEMPLATE_CHECKS_FILE,
+    "out/",
+];
 
 /// `media.render` once on a fresh worker, its host calls answered by `reply`.
-fn render(job: &Job, p: &RenderParams, reply: impl FnMut(&str, &Value) -> Result<Value, JobError>) -> Run {
+fn render(
+    job: &Job,
+    p: &RenderParams,
+    reply: impl FnMut(&str, &Value) -> Result<Value, JobError>,
+) -> Run {
     let mut w = spawn_with(&["media"], &worker_env());
     w.hello();
-    w.send(&HostMsg::Start(job.start(KIND, serde_json::to_value(p).unwrap(), &GRANTS)));
+    w.send(&HostMsg::Start(job.start(
+        KIND,
+        serde_json::to_value(p).unwrap(),
+        &GRANTS,
+    )));
     w.drive(reply)
 }
 
@@ -339,7 +471,10 @@ fn reference_frames(fx: &Fx, times: &[Rational]) -> (LookResult, Vec<Vec<u8>>) {
         size: Some(SIZE),
         plan_samples: times
             .iter()
-            .map(|&at| PlanSample { at, blake3: plan_hash(&eval_frame(&fx.p, "tl1", at, None).unwrap()) })
+            .map(|&at| PlanSample {
+                at,
+                blake3: plan_hash(&eval_frame(&fx.p, "tl1", at, None).unwrap()),
+            })
             .collect(),
         out_name: "look".into(),
         project_id: None,
@@ -348,7 +483,11 @@ fn reference_frames(fx: &Fx, times: &[Rational]) -> (LookResult, Vec<Vec<u8>>) {
         out_dir: None,
         originals: true,
     };
-    std::fs::write(job.path("in/params.json"), serde_json::to_vec(&params).unwrap()).unwrap();
+    std::fs::write(
+        job.path("in/params.json"),
+        serde_json::to_vec(&params).unwrap(),
+    )
+    .unwrap();
     let out = std::process::Command::new(support::BIN)
         .args(["media", "--replay", job.dir.path().to_str().unwrap()])
         .args(["--originals-anywhere", "--reference", "--trust-checks"])
@@ -356,10 +495,19 @@ fn reference_frames(fx: &Fx, times: &[Rational]) -> (LookResult, Vec<Vec<u8>>) {
         .envs(worker_env())
         .output()
         .unwrap();
-    assert!(out.status.success(), "{} {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
     let res: LookResult = serde_json::from_value(answer["result"].clone()).unwrap();
-    let frames = res.frames.iter().map(|f| read_png(&job.path(&format!("out/{}", f.file))).1).collect();
+    let frames = res
+        .frames
+        .iter()
+        .map(|f| read_png(&job.path(&format!("out/{}", f.file))).1)
+        .collect();
     (res, frames)
 }
 
@@ -378,12 +526,22 @@ fn t5_layers_corpus() {
     let run = render(&job, &p, no_calls);
     let r: RenderResult = serde_json::from_value(run.result().clone()).unwrap();
     // Nothing skipped or warned: every kind was drawn (the project has no audio: silence).
-    let warned: Vec<&str> = r.report.warnings.iter().map(|w| w.code.as_str()).filter(|c| *c != "LOUDNESS_TARGET_UNREACHABLE").collect();
+    let warned: Vec<&str> = r
+        .report
+        .warnings
+        .iter()
+        .map(|w| w.code.as_str())
+        .filter(|c| *c != "LOUDNESS_TARGET_UNREACHABLE")
+        .collect();
     assert!(warned.is_empty(), "{:?}", r.report.warnings);
     let rg = range(&fx.p, p.from, p.to);
     let times: Vec<Rational> = (0..rg.frames).map(|n| rg.frame_time(n).unwrap()).collect();
     let (look, refs) = reference_frames(&fx, &times);
-    assert!(look.skipped.is_empty(), "the reference look skipped {:?}", look.skipped);
+    assert!(
+        look.skipped.is_empty(),
+        "the reference look skipped {:?}",
+        look.skipped
+    );
     let timeline = SIZE;
     let vp = fit_inside(timeline, output_size(&p.template, timeline).unwrap());
     let (mut worst_psnr, mut worst_ssim) = (f64::INFINITY, f64::INFINITY);
@@ -391,7 +549,10 @@ fn t5_layers_corpus() {
         let want = letterbox::frame_nv12(&refs[i], vp.picture(), &vp);
         let psnr = psnr_nv12(got.size, &got.y, &got.uv, &want.y, &want.uv);
         let ssim = ssim_luma(&grey(&got.y), &grey(&want.y), got.size.width);
-        assert!(psnr >= T5_PSNR && ssim >= T5_SSIM, "frame {i}: PSNR {psnr:.2} dB, SSIM {ssim:.4}");
+        assert!(
+            psnr >= T5_PSNR && ssim >= T5_SSIM,
+            "frame {i}: PSNR {psnr:.2} dB, SSIM {ssim:.4}"
+        );
         worst_psnr = worst_psnr.min(psnr);
         worst_ssim = worst_ssim.min(ssim);
     });
@@ -413,7 +574,10 @@ fn matte_missing_refuses_export() {
             timeline: "tl1".into(),
             at: vec![at],
             size: Some(SIZE),
-            plan_samples: vec![PlanSample { at, blake3: plan_hash(&eval_frame(&fx.p, "tl1", at, None).unwrap()) }],
+            plan_samples: vec![PlanSample {
+                at,
+                blake3: plan_hash(&eval_frame(&fx.p, "tl1", at, None).unwrap()),
+            }],
             out_name: "look".into(),
             project_id: None,
             branch: None,
@@ -423,17 +587,29 @@ fn matte_missing_refuses_export() {
         };
         let mut w = spawn_with(&["media"], &worker_env());
         w.hello();
-        w.send(&HostMsg::Start(job.start("media.look", serde_json::to_value(&params).unwrap(), &GRANTS)));
+        w.send(&HostMsg::Start(job.start(
+            "media.look",
+            serde_json::to_value(&params).unwrap(),
+            &GRANTS,
+        )));
         let res: LookResult = serde_json::from_value(w.drive(no_calls).result().clone()).unwrap();
         res
     };
-    let skip = look.skipped.iter().find(|s| s.code == "MATTE_MISSING").expect("the look reports the matte");
+    let skip = look
+        .skipped
+        .iter()
+        .find(|s| s.code == "MATTE_MISSING")
+        .expect("the look reports the matte");
     assert!(skip.drawn, "a look draws the layer unmasked");
     // The export refuses it.
     let run = render(&fx.job(&["m1"], 8192), &fx.render_params(), no_calls);
     let e = run.error();
     assert_eq!(e.code, "MATTE_MISSING", "{e:?}");
-    assert_eq!((&e.details["item"], &e.details["matte"]), (&json!("im1"), &json!("m1")), "{e:?}");
+    assert_eq!(
+        (&e.details["item"], &e.details["matte"]),
+        (&json!("im1"), &json!("m1")),
+        "{e:?}"
+    );
 }
 
 #[test]
@@ -457,29 +633,57 @@ fn template_size_class_asked_of_the_host() {
     // ×3 in a 320 × 180 frame: 300 × 16/15 × 3 = 960, on the ladder 1.1¹³ → 1036 px wide, class
     // 2048; the listed verdicts stop at 256.
     let fx = Fx::new(3.0);
-    let blake3 = blake3::hash(&std::fs::read(&fx.files["g1"]).unwrap()).to_hex().to_string();
+    let blake3 = blake3::hash(&std::fs::read(&fx.files["g1"]).unwrap())
+        .to_hex()
+        .to_string();
     for refused in [false, true] {
         let mut asked = Vec::new();
         let run = render(&fx.job(&[], 256), &fx.render_params(), |method, params| {
             asked.push((method.to_string(), params.clone()));
             let checked = if refused {
-                TemplateChecked { fingerprint: "fp-g1".into(), blake3: blake3.clone(), side: 256, refused: Some(TemplateSizeRefusal { side: 2048, reason: "crashed".into() }) }
+                TemplateChecked {
+                    fingerprint: "fp-g1".into(),
+                    blake3: blake3.clone(),
+                    side: 256,
+                    refused: Some(TemplateSizeRefusal {
+                        side: 2048,
+                        reason: "crashed".into(),
+                    }),
+                }
             } else {
-                TemplateChecked { fingerprint: "fp-g1".into(), blake3: blake3.clone(), side: 2048, refused: None }
+                TemplateChecked {
+                    fingerprint: "fp-g1".into(),
+                    blake3: blake3.clone(),
+                    side: 2048,
+                    refused: None,
+                }
             };
             Ok(json!({ "checked": checked }))
         });
         // Asked once for the job, whatever its frames.
         assert_eq!(asked.len(), 1, "{asked:?}");
         assert_eq!(asked[0].0, "media.templateSizeCheck");
-        assert_eq!(asked[0].1, json!({ "fingerprint": "fp-g1", "blake3": blake3, "side": 2048 }));
+        assert_eq!(
+            asked[0].1,
+            json!({ "fingerprint": "fp-g1", "blake3": blake3, "side": 2048 })
+        );
         if refused {
             let e = run.error();
             assert_eq!(e.code, "TEMPLATE_INVALID", "{e:?}");
-            assert_eq!((&e.details["side"], &e.details["reason"]), (&json!(2048), &json!("crashed")), "{e:?}");
+            assert_eq!(
+                (&e.details["side"], &e.details["reason"]),
+                (&json!(2048), &json!("crashed")),
+                "{e:?}"
+            );
         } else {
             let r: RenderResult = serde_json::from_value(run.result().clone()).unwrap();
-            let warned: Vec<&str> = r.report.warnings.iter().map(|w| w.code.as_str()).filter(|c| *c != "LOUDNESS_TARGET_UNREACHABLE").collect();
+            let warned: Vec<&str> = r
+                .report
+                .warnings
+                .iter()
+                .map(|w| w.code.as_str())
+                .filter(|c| *c != "LOUDNESS_TARGET_UNREACHABLE")
+                .collect();
             assert!(warned.is_empty(), "{:?}", r.report.warnings);
         }
     }
@@ -501,10 +705,24 @@ fn captions_unmeasured_refuses_with_keys() {
     }))
     .unwrap();
     fx.p.fonts.pins.insert("Inter|700|normal".into(), pin);
-    let word = |text: &str, s: i64| fin_core::Word { text: text.into(), start: Rational::new(s, 2).unwrap(), end: Rational::new(s + 1, 2).unwrap() };
-    let block = fin_core::CaptionBlock { words: vec![word("one", 0), word("two", 1)], style: "preset:bold".into(), overrides: BTreeMap::new(), source: None };
+    let word = |text: &str, s: i64| fin_core::Word {
+        text: text.into(),
+        start: Rational::new(s, 2).unwrap(),
+        end: Rational::new(s + 1, 2).unwrap(),
+    };
+    let block = fin_core::CaptionBlock {
+        words: vec![word("one", 0), word("two", 1)],
+        style: "preset:bold".into(),
+        overrides: BTreeMap::new(),
+        source: None,
+    };
     let mut captions = Track::new("tc", TrackKind::Caption, "TC");
-    captions.items = vec![Item::new("cap1", Rational::zero(), Rational::from_int(1), ItemBody::Caption { block })];
+    captions.items = vec![Item::new(
+        "cap1",
+        Rational::zero(),
+        Rational::from_int(1),
+        ItemBody::Caption { block },
+    )];
     fx.p.timelines[0].tracks.push(captions);
     // The host's plans with a measurer that has no font bytes, as the worker's has none here.
     struct NoBytes;
@@ -522,6 +740,14 @@ fn captions_unmeasured_refuses_with_keys() {
     let e = run.error();
     assert_eq!(e.code, "CAPTIONS_UNMEASURED", "{e:?}");
     let skip = &e.details["items"][0];
-    assert_eq!((&skip["item"], &skip["code"]), (&json!("cap1"), &json!("CAPTIONS_UNMEASURED")), "{e:?}");
-    assert_eq!(skip["details"]["keys"], json!(["Inter|700|normal"]), "{e:?}");
+    assert_eq!(
+        (&skip["item"], &skip["code"]),
+        (&json!("cap1"), &json!("CAPTIONS_UNMEASURED")),
+        "{e:?}"
+    );
+    assert_eq!(
+        skip["details"]["keys"],
+        json!(["Inter|700|normal"]),
+        "{e:?}"
+    );
 }

@@ -332,4 +332,3 @@ impl<'a> RenderFrames<'a> {
         Ok(())
     }
 }
-

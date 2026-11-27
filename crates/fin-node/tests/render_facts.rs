@@ -904,10 +904,18 @@ fn keyed_graphic(id: String, asset: &str, start: Rational, d: Rational) -> Item 
         value: fin_core::ParamValue::Vec2([v, v]),
         interp,
     };
-    let ease = fin_core::Interp::Bezier { x1: 0.3, y1: 3.0, x2: 0.7, y2: 1.0 };
+    let ease = fin_core::Interp::Bezier {
+        x1: 0.3,
+        y1: 3.0,
+        x2: 0.7,
+        y2: 1.0,
+    };
     g.common.keyframes.insert(
         "transform.scale".into(),
-        vec![kf(secs(0), 0.5, ease), kf(secs(1), 1.0, fin_core::Interp::Linear)],
+        vec![
+            kf(secs(0), 0.5, ease),
+            kf(secs(1), 1.0, fin_core::Interp::Linear),
+        ],
     );
     g
 }
@@ -928,14 +936,28 @@ fn large_project_facts_time_with_keyframed_graphics() {
         .collect();
     let p = project(assets, vec![track("v1", TrackKind::Video, items)]);
     let t = Instant::now();
-    let f = facts(&at(p, tmp.path()), "tl1", None, None, Some(&FakeMeasurer::default())).unwrap();
+    let f = facts(
+        &at(p, tmp.path()),
+        "tl1",
+        None,
+        None,
+        Some(&FakeMeasurer::default()),
+    )
+    .unwrap();
     let took = t.elapsed();
     assert_eq!(f.templates.len(), 2000);
     let b = &f.templates[0];
     // fit: 512² contained in 1080p = 1080/512; S = 0.5 + 0.5 × 81/49 (the peak at s = 3/7).
     let want = 1080.0 / 512.0 * (0.5 + 0.5 * 81.0 / 49.0);
-    assert_eq!((b.item.as_str(), b.asset.as_str(), b.width, b.height), ("g0", "t1", 512, 512));
-    assert!((b.scale as f64 / 1e6 - want).abs() < 1e-5, "{} for {want}", b.scale);
+    assert_eq!(
+        (b.item.as_str(), b.asset.as_str(), b.width, b.height),
+        ("g0", "t1", 512, 512)
+    );
+    assert!(
+        (b.scale as f64 / 1e6 - want).abs() < 1e-5,
+        "{} for {want}",
+        b.scale
+    );
     assert!(took < Duration::from_secs(2), "facts took {took:?}");
 }
 

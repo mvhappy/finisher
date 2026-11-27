@@ -39,7 +39,15 @@ fn sides(templates: Value) -> Vec<TemplateSide> {
 fn template_side_is_the_class_of_the_largest_raster() {
     // A 512² template contained in 1080p (fit 1080/512), S 0.4: 0.84 → ladder 466 px → 1024.
     let fit = 1080.0 / 512.0;
-    let at = |s: f64| sides(json!([bound("g1", "t1", (512, 512), fit * s, (1920, 1080))]));
+    let at = |s: f64| {
+        sides(json!([bound(
+            "g1",
+            "t1",
+            (512, 512),
+            fit * s,
+            (1920, 1080)
+        )]))
+    };
     assert_eq!(at(0.4)[0].side, 1024);
     // The same scale peaking at 130/49 × 0.4 (a `bezier:0.3,3,0.7,1` overshoot, `S` from the
     // range walk) crosses into 2048: 2.24 → 1.1⁹ → 1208 px.
@@ -63,13 +71,27 @@ fn template_side_takes_a_nested_group_target_and_the_max_per_asset() {
     assert_eq!(
         got,
         vec![
-            TemplateSide { asset: "t1".into(), items: vec!["g2".into(), "g3".into()], side: 1024 },
-            TemplateSide { asset: "t2".into(), items: vec!["g9".into()], side: 256 },
+            TemplateSide {
+                asset: "t1".into(),
+                items: vec!["g2".into(), "g3".into()],
+                side: 1024
+            },
+            TemplateSide {
+                asset: "t2".into(),
+                items: vec!["g9".into()],
+                side: 256
+            },
         ]
     );
     // At 4K (`master-16x9-2160p`, out 3840 × 2160) the same group's target doubles: 2048.
     let t4k = template::find("master-16x9-2160p").unwrap();
-    let f = facts(json!([bound("g2", "t1", (256, 256), fit * 2.0, (640, 360))]));
+    let f = facts(json!([bound(
+        "g2",
+        "t1",
+        (256, 256),
+        fit * 2.0,
+        (640, 360)
+    )]));
     assert_eq!(template_sides(&f, t4k)[0].side, 2048);
     // A range without templates has none, and its facts keep their bytes.
     assert!(sides(json!([])).is_empty());

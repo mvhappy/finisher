@@ -144,7 +144,9 @@ fn template_bounds(p: &Project, refs: &RangeRefs) -> Vec<TemplateBound> {
                 .and(asset.lottie.as_ref())
                 .map(|l| (a, l))
         });
-        let Some((asset, lottie)) = found else { continue };
+        let Some((asset, lottie)) = found else {
+            continue;
+        };
         let intrinsic = fin_media::Size::new(lottie.width.max(1), lottie.height.max(1));
         let fit = fit_scale(intrinsic, raster.resolution, raster.fit);
         out.push(TemplateBound {

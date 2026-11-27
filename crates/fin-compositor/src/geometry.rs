@@ -9,8 +9,8 @@
 //!   defaults (anchor ½, ½) leave the base box where it is.
 //! - **Matrices** are row-major 3×3 affine, frame pixels with the origin top-left, y down.
 
-use fin_core::eval::{PlanCrop, PlanTransform};
 use fin_core::Resolution;
+use fin_core::eval::{PlanCrop, PlanTransform};
 use fin_media::Rotation;
 
 /// The base box and its rectangle: one definition in `fin_media::layer_box` (6E Task 19: the

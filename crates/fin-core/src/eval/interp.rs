@@ -211,7 +211,12 @@ pub(crate) fn bezier_y_extremes(y1: f64, y2: f64) -> Vec<f64> {
             roots.push((-qb - r) / (2.0 * qa));
         }
     }
-    out.extend(roots.into_iter().filter(|s| *s > 0.0 && *s < 1.0).map(|s| y.at(s)));
+    out.extend(
+        roots
+            .into_iter()
+            .filter(|s| *s > 0.0 && *s < 1.0)
+            .map(|s| y.at(s)),
+    );
     out
 }
 

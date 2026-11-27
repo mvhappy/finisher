@@ -106,7 +106,9 @@ fn severity_covers_every_6d_code() {
     let unclassed: Vec<&String> = codes
         .iter()
         .filter(|c| !NOT_SKIPS.contains(&c.as_str()))
-        .filter(|c| !severity::WARN.contains(&c.as_str()) && !severity::REFUSE.contains(&c.as_str()))
+        .filter(|c| {
+            !severity::WARN.contains(&c.as_str()) && !severity::REFUSE.contains(&c.as_str())
+        })
         .collect();
     assert!(
         unclassed.is_empty(),

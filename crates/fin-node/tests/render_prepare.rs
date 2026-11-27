@@ -600,9 +600,22 @@ fn matte_original_granted() {
     });
     let p = params(&rd, secs(0), secs(25));
     let dir = job_in(&tmp);
-    let got = prepare(&rd, &p, &dir, true, None, Some(&FakeMeasurer::default()), true).unwrap();
+    let got = prepare(
+        &rd,
+        &p,
+        &dir,
+        true,
+        None,
+        Some(&FakeMeasurer::default()),
+        true,
+    )
+    .unwrap();
     let m = manifest(&dir);
-    let listed: Vec<(&str, AssetKind)> = m.assets.iter().map(|a| (a.asset.as_str(), a.kind)).collect();
+    let listed: Vec<(&str, AssetKind)> = m
+        .assets
+        .iter()
+        .map(|a| (a.asset.as_str(), a.kind))
+        .collect();
     assert_eq!(listed, [("a1", AssetKind::Media), ("m1", AssetKind::Matte)]);
     let fonts = tmp.path().join("fonts");
     fs::create_dir_all(&fonts).unwrap();
@@ -615,7 +628,12 @@ fn matte_original_granted() {
     let answer: Value =
         serde_json::from_str(&materialise::materialise_dir(&dir, req).unwrap()).unwrap();
     let matte_file = tmp.path().join("media").join("m1.mkv");
-    let reads: Vec<&str> = answer["reads"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    let reads: Vec<&str> = answer["reads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
     assert!(reads.contains(&matte_file.to_str().unwrap()), "{answer}");
     assert_eq!(answer["absent"], json!([]), "{answer}");
 }

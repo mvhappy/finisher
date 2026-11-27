@@ -39,15 +39,24 @@ pub fn run(args: &[String]) {
     let n = decoded.table().len();
     let mut frames = Vec::new();
     for pair in rest.chunks(2) {
-        let i: usize = pair[0].parse().unwrap_or_else(|_| fail(&format!("frame {:?}", pair[0])));
+        let i: usize = pair[0]
+            .parse()
+            .unwrap_or_else(|_| fail(&format!("frame {:?}", pair[0])));
         if i >= n {
             fail(&format!("frame {i} of {n}"));
         }
-        let got = nv12_of(decoded.frame(i).unwrap_or_else(|e| fail(&format!("frame {i}: {}", e.code))));
+        let got = nv12_of(
+            decoded
+                .frame(i)
+                .unwrap_or_else(|e| fail(&format!("frame {i}: {}", e.code))),
+        );
         let (size, rgba) = read_png(&PathBuf::from(&pair[1]));
         let vp = fit_inside(size, got.size);
         if vp.picture() != size {
-            fail(&format!("the reference {size:?} does not fill the frame {:?}'s picture", got.size));
+            fail(&format!(
+                "the reference {size:?} does not fill the frame {:?}'s picture",
+                got.size
+            ));
         }
         let want = letterbox::frame_nv12(&rgba, size, &vp);
         let psnr = psnr_nv12(got.size, &got.y, &got.uv, &want.y, &want.uv);
