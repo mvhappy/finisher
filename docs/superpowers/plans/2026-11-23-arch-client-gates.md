@@ -685,7 +685,16 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   miss the old lockfile's packages are fetched into the store first (`pnpm fetch`), as
   `build-skew-client.mjs` expects. The servers one step ahead by `Cargo.lock` **and** the Rust
   sources they build from: keyed by `Cargo.lock` alone a Rust change would be served a stale
-  server. Each build's own `target/` is removed once built.
+  server (and `pnpm-lock.yaml`, which pins the addon's builder). Each build's own `target/` is
+  removed once built. Restore and save are apart (`actions/cache/restore`, `/save`): a build is
+  saved right after it succeeds, so a red run later in the job still keeps it. The old tree's
+  build keeps a caller's `WASM_BINDGEN` only at its own locked version (`build-skew-client.mjs`
+  `oldTreeEnv`; else its tools root), so HEAD's binary is never bound into a pin's build, in CI
+  or locally.
+- *Review fixes (Opus, 2026-11-27):* a flaky result (passed on a retry) is a finding, and the
+  static half refuses retries (`retries` in the config, `--retries` in the job); a job or step
+  switched off (`if: false`, `continue-on-error: true`) is no gate; the config's projects must
+  equal the checker's `REQUIRED_SHELLS`; rows are matched by file and title.
 - *A defect fixed on the way:* Task 23's job set `PLAYWRIGHT_BROWSERS_PATH` from `runner.temp`
   in the job's `env`, where the `runner` context is not available; both jobs now set such paths
   through `$GITHUB_ENV`.

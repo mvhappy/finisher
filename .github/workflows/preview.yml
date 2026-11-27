@@ -144,7 +144,8 @@ jobs:
         run: echo "commit=$(node -p 'require("./third_party/skew-client.json").commit')" >> "$GITHUB_OUTPUT"
       - name: Restore the previous client build (keyed by its pinned commit)
         id: skew-client
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # restore and save apart: a build is saved as soon as it succeeds, even when the run goes red later.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # What the harness and the script's re-check read: the marker, the seam's sources and the dist.
           path: |
@@ -153,6 +154,7 @@ jobs:
             ${{ runner.temp }}/target/skew-client/${{ steps.pin.outputs.commit }}/src/packages/preview/dist
           key: skew-client-${{ runner.os }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('scripts/build-skew-client.mjs') }}
       - name: Build the previous client from its pinned commit
+        id: build-skew-client
         if: steps.skew-client.outputs.cache-hit != 'true'
         # The old tree installs offline: its lockfile's packages are fetched into the store first.
         run: |
@@ -164,25 +166,47 @@ jobs:
           (cd "$lock" && pnpm fetch)
           node scripts/build-skew-client.mjs
           rm -rf "$CARGO_TARGET_DIR/skew-client/$commit/target"
+      - name: Save the previous client build
+        if: always() && steps.build-skew-client.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/target/skew-client/${{ steps.pin.outputs.commit }}/built.json
+            ${{ runner.temp }}/target/skew-client/${{ steps.pin.outputs.commit }}/src/packages/preview/src
+            ${{ runner.temp }}/target/skew-client/${{ steps.pin.outputs.commit }}/src/packages/preview/dist
+          key: ${{ steps.skew-client.outputs.cache-primary-key }}
       - name: Restore the servers one synthetic step ahead (keyed by Cargo.lock and the Rust sources)
         id: skew-next
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Built from this tree with a test-only feature: Cargo.lock alone would serve a stale server
-          # after a Rust change, so the sources it builds from are part of the key.
+          # after a Rust change, so the sources it builds from are part of the key; pnpm-lock.yaml
+          # pins the addon's builder (@napi-rs/cli).
           path: |
             ${{ runner.temp }}/target/skew-next/additive/addon
             ${{ runner.temp }}/target/skew-next/additive/client
             ${{ runner.temp }}/target/skew-next/breaking/addon
             ${{ runner.temp }}/target/skew-next/breaking/client
-          key: skew-next-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'packages/fin-node/package.json', 'packages/fin-node/scripts/**', 'scripts/build-skew-next.mjs', 'scripts/build-wasm.mjs') }}
+          key: skew-next-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'pnpm-lock.yaml', 'rust-toolchain.toml', 'crates/**', 'packages/fin-node/package.json', 'packages/fin-node/scripts/**', 'scripts/build-skew-next.mjs', 'scripts/build-wasm.mjs') }}
       - name: Build the servers one synthetic step ahead
+        id: build-skew-next
         if: steps.skew-next.outputs.cache-hit != 'true'
         run: |
           for cls in additive breaking; do
             node scripts/build-skew-next.mjs --class "$cls"
             rm -rf "$CARGO_TARGET_DIR/skew-next/$cls/target"
           done
+      - name: Save the servers one synthetic step ahead
+        # Only once both classes built: a partial save would be a cache hit that skips the build.
+        if: always() && steps.build-skew-next.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/target/skew-next/additive/addon
+            ${{ runner.temp }}/target/skew-next/additive/client
+            ${{ runner.temp }}/target/skew-next/breaking/addon
+            ${{ runner.temp }}/target/skew-next/breaking/client
+          key: ${{ steps.skew-next.outputs.cache-primary-key }}
       - name: The client-path run and the skew rows, in Chromium and both Electron shells
         # No `--` before the filters: pnpm hands them to Playwright, which then runs these two specs.
         run: pnpm --filter @finisher/preview harness client-path skew --reporter=list,json

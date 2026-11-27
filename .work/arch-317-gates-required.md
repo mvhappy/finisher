@@ -23,4 +23,5 @@ fails on a skip, a missing step or row, or a job that does not run them so.
   mutation with empty findings: all five named tests fail).
 - Harness client-path + skew, 3 shells, REQUIRE vars: 36 passed; `--report` on its JSON: 0
   findings (mutated report: 4 findings, exit 1).
-- `pnpm test:gates`: 1004 pass, 0 fail, 1 skip. `node scripts/gates.mjs`: all 59 passed.
+- Review fixes (2026-11-27): checker tests 11 pass; `pnpm test:gates` 1009 pass, 0 fail, 1 skip;
+  `node scripts/gates.mjs` all 59 passed; `--report` on the earlier JSON: 0 findings.
