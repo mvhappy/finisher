@@ -6032,7 +6032,7 @@
           "type": "string"
         },
         "LeftBehind": {
-          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, whose timing no longer matches the clip's. The edit never moves\nthem.",
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
           "properties": {
             "captions": {
               "items": {
@@ -10815,7 +10815,7 @@
           "type": "string"
         },
         "LeftBehind": {
-          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, whose timing no longer matches the clip's. The edit never moves\nthem.",
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
           "properties": {
             "captions": {
               "items": {
@@ -76120,7 +76120,7 @@
           "type": "string"
         },
         "LeftBehind": {
-          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, whose timing no longer matches the clip's. The edit never moves\nthem.",
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
           "properties": {
             "captions": {
               "items": {
@@ -76656,7 +76656,7 @@
           "type": "string"
         },
         "LeftBehind": {
-          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, whose timing no longer matches the clip's. The edit never moves\nthem.",
+          "description": "A caption track the paper edit left behind (#728 O4): no member of the edit is on it and\nit holds captions citing the transcript read; `captions` are those ending after the first\nremoved piece starts, which may no longer match (by the artifact they cite, not by clip:\nfin-core `compose::paper_edit`). The edit never moves them.",
           "properties": {
             "captions": {
               "items": {

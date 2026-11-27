@@ -152,3 +152,47 @@ fn captions_all_before_the_cut_are_not_left_behind() {
         "{echo}"
     );
 }
+
+#[test]
+fn keep_from_the_clip_start_leaves_every_caption_behind() {
+    // Keeping w2..w3 removes from the clip's start: every caption of the track is named, w0's
+    // too (it now stands over removed words).
+    let (p, caps) = captioned(&one_clip(), &four(), &art('a'), "t3");
+    let echo = paper_edit(
+        &p,
+        "c1",
+        &four(),
+        &art('a'),
+        &[WordRange { first: 2, last: 3 }],
+        PaperMode::Keep,
+        false,
+    )
+    .unwrap()
+    .echo;
+    assert_eq!(echo["removed"][0]["timeline"][0], "0", "{echo}");
+    assert_eq!(
+        echo["leftBehind"],
+        json!([{ "track": "t3", "captions": caps }]),
+        "{echo}"
+    );
+}
+
+#[test]
+fn a_caption_track_on_another_timeline_is_not_listed() {
+    // A second timeline holding a copy of t3 (renamed): only the clip's timeline is read.
+    let (mut p, caps) = captioned(&one_clip(), &four(), &art('a'), "t3");
+    let mut other = p.timelines[0].clone();
+    other.id = "tl9".into();
+    other.tracks.retain(|t| t.id == "t3");
+    other.tracks[0].id = "t9".into();
+    for it in &mut other.tracks[0].items {
+        it.id = format!("{}_9", it.id);
+    }
+    p.timelines.push(other);
+    let echo = cut_w1(&p);
+    assert_eq!(
+        echo["leftBehind"],
+        json!([{ "track": "t3", "captions": caps[1..] }]),
+        "{echo}"
+    );
+}

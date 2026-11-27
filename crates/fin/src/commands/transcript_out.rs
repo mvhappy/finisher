@@ -102,8 +102,8 @@ resolved! {
 
     /// A caption track the paper edit left behind (#728 O4): no member of the edit is on it and
     /// it holds captions citing the transcript read; `captions` are those ending after the first
-    /// removed piece starts, whose timing no longer matches the clip's. The edit never moves
-    /// them.
+    /// removed piece starts, which may no longer match (by the artifact they cite, not by clip:
+    /// fin-core `compose::paper_edit`). The edit never moves them.
     LeftBehind {
         pub track: String,
         pub captions: Vec<String>,

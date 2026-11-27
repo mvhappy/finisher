@@ -26,10 +26,13 @@
 //! caption names no clip, and one caption track may serve clips on several tracks. Its echo
 //! names instead each caption track it leaves behind (`leftBehind`): a track of the clip's
 //! timeline no member is on, holding captions whose `source` cites the transcript read (`art`),
-//! with those of them ending after the first removed piece starts (their timing no longer
-//! matches the clip's). Captions citing another artifact (another clip's transcript, or an
-//! older transcript of the same asset: fin-core has no artifact index) are not named; nor is a
-//! music bed on a track no member is on, which nothing ties to the clip.
+//! with those of them ending after the first removed piece starts (they may no longer match).
+//! The rule is the artifact's, not the clip's: a caption names no clip, so captions of another
+//! clip of the same asset are named even where that clip did not move, and captions of a clip
+//! of another asset are not, even where the edit shifted it (a later clip on a followed
+//! track). Captions citing an older transcript of the same asset are not named either (fin-core
+//! has no artifact index); nor is a music bed on a track no member is on, which nothing ties to
+//! the clip.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -209,11 +212,12 @@ fn left_behind(
     Ok(out)
 }
 
-/// Ops removing words of clip `clip` by its transcript `t` (artifact `art`; module docs): `Cut` removes the
-/// words `ranges` name, `Keep` every shown word they do not; `no_fillers` also removes every
-/// filler word the clip shows. Each range is checked against the words the clip shows
-/// (`WORD_RANGE_INVALID`, [`crate::analysis::check_range`]); `Keep` with no range is `INVALID_REQUEST`. Nothing
-/// to remove is no op, `echo.outcome` `noop` (owner question 8 (a)). `echo` is
+/// Ops removing words of clip `clip` by its transcript `t` (artifact `art`; module docs): `Cut`
+/// removes the words `ranges` name, `Keep` every shown word they do not; `no_fillers` also
+/// removes every filler word the clip shows. Each range is checked against the words the clip
+/// shows (`WORD_RANGE_INVALID`, [`crate::analysis::check_range`]); `Keep` with no range is
+/// `INVALID_REQUEST`. Nothing to remove is no op, `echo.outcome` `noop` (owner question 8 (a)).
+/// `echo` is
 /// `{clip, mode, ranges, removed, tracks, leftBehind, outcome?}`: each range's [`echo`], each
 /// removed piece's `{words: [first, last], timeline: [from, to]}`, the tracks the pieces are
 /// closed on and the caption tracks left behind, `{track, captions}` (none of either for a
