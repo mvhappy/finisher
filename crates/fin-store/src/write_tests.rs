@@ -150,7 +150,9 @@ fn store() -> (tempfile::TempDir, Store) {
 fn write_dry_run_on_follower_plans_and_rolls_back() {
     let (tmp, mut a) = store();
     let mut b = Store::open(&tmp.path().join("data"), &tmp.path().join("p")).unwrap();
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    // Leases are acquired on demand (U2 stage 3 Task 6): an attempt finds `main` held.
+    assert!(!b.acquire_for_test(MAIN));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     let before = rows(&b);
     let (a1, c2) = (tg(&b, "a1"), tg(&b, "c2"));
     let stale = tx("dry", 1, vec![insert(&a1, "$y", 0, 2)]);
@@ -174,9 +176,9 @@ fn write_dry_run_on_follower_plans_and_rolls_back() {
 
     // `write` itself: no epoch, the link comes back, several records stage on one head.
     let out = b
-        .write("dry-cp", true, |ctx| {
+        .write("dry-cp", true, &[], |ctx| {
             assert!(ctx.dry_run);
-            assert_eq!(ctx.epoch, None);
+            assert!(!ctx.leased);
             let d = edit(ctx, "dry-cp", vec![insert(&a1, "$z", 0, 1)])?;
             let first = ctx.append(d)?;
             let d = checkpoint(ctx, "dry-cp-2", "before")?;
@@ -203,7 +205,7 @@ fn write_dry_run_on_follower_plans_and_rolls_back() {
     assert_eq!(real.bindings["$z"], c2);
     // A dry run of a committed tx id is deduped without running.
     assert!(
-        b.write("real", true, |_| -> Result<(), StoreError> {
+        b.write("real", true, &[], |_| -> Result<(), StoreError> {
             panic!("deduped")
         })
         .unwrap()
@@ -221,7 +223,7 @@ fn write_failure_after_apply_rolls_back() {
     s.commit_in(tx("dry", 2, vec![insert(&a1, "$x", 5, 1)]), None, true)
         .unwrap();
     let err = s
-        .write("pair-1", false, |ctx| {
+        .write("pair-1", false, &[MAIN], |ctx| {
             let d = edit(ctx, "pair-1", vec![insert(&a1, "$x", 5, 1)])?;
             ctx.append(d)?;
             let d = checkpoint(ctx, "pair-2", "cp")?;
@@ -235,8 +237,8 @@ fn write_failure_after_apply_rolls_back() {
     // Without the fault both land, chained, and the staged head is adopted.
     let epoch = s.lease().unwrap().epoch();
     let (first, second) = s
-        .write("pair-1", false, |ctx| {
-            assert_eq!(ctx.epoch, Some(epoch));
+        .write("pair-1", false, &[MAIN], |ctx| {
+            assert_eq!(ctx.epoch_of(MAIN)?, epoch);
             let d = edit(ctx, "pair-1", vec![insert(&a1, "$x", 5, 1)])?;
             let first = ctx.append(d)?;
             assert_eq!(ctx.head(MAIN)?.rev, 3);
@@ -266,7 +268,7 @@ fn write_failure_after_apply_rolls_back() {
     assert_eq!(read, vec![second]);
     // A retry of the first tx id is deduped.
     assert!(
-        s.write("pair-1", false, |_| -> Result<(), StoreError> {
+        s.write("pair-1", false, &[], |_| -> Result<(), StoreError> {
             panic!("deduped")
         })
         .unwrap()
@@ -284,7 +286,7 @@ fn dry_run_holds_the_write_lock_from_the_start() {
     let other = rusqlite::Connection::open(&path).unwrap();
     other.busy_timeout(std::time::Duration::ZERO).unwrap();
     let planned = s
-        .write("dry", true, |ctx| {
+        .write("dry", true, &[], |ctx| {
             let _ = ctx.head(MAIN)?;
             // Another connection cannot start a write while the dry run plans.
             let err = other.execute_batch("BEGIN IMMEDIATE").unwrap_err();
@@ -307,7 +309,7 @@ fn heads_after_uncommitted_rows_stay_out_of_the_cache() {
     let main_before = s.heads.borrow()[MAIN].clone();
     let (_, at_head) = s.snapshot(MAIN).unwrap();
     let head = s
-        .write("dry-branch", true, |ctx| {
+        .write("dry-branch", true, &[], |ctx| {
             ctx.txn.execute(
                 "INSERT INTO branches VALUES ('br1', 'br1', 'main', 2, NULL, NULL, 't', 0, NULL, 0, 0, 0)",
                 [],
@@ -340,7 +342,7 @@ fn db_snapshot(
 fn retry_loop_reports_last_write() {
     use crate::WriteOutcome;
     let (_tmp, mut s) = store();
-    let deduped = s.write("m2", false, |_| -> Result<(), StoreError> {
+    let deduped = s.write("m2", false, &[], |_| -> Result<(), StoreError> {
         panic!("deduped")
     });
     assert!(deduped.unwrap().is_none());
@@ -348,9 +350,9 @@ fn retry_loop_reports_last_write() {
     s.conn
         .execute("DELETE FROM txs WHERE tx_id = 'm2'", [])
         .unwrap();
-    s.write("m2", false, |_| Ok(())).unwrap().unwrap();
+    s.write("m2", false, &[], |_| Ok(())).unwrap().unwrap();
     assert_eq!(s.take_write_outcome(), Some(WriteOutcome::Written));
-    let err = s.write("t9", false, |_| -> Result<(), StoreError> {
+    let err = s.write("t9", false, &[], |_| -> Result<(), StoreError> {
         Err(fin_core::CoreError::new("TEST_FAULT", "x").into())
     });
     assert!(err.is_err());
@@ -363,7 +365,7 @@ fn a_dry_run_edit_under_a_checkpoints_key_is_idem_key_reused() {
     // kind's record as its commit.
     let (_tmp, mut s) = store();
     let a1 = tg(&s, "a1");
-    s.write("cp-key", false, |ctx| {
+    s.write("cp-key", false, &[], |ctx| {
         let d = checkpoint(ctx, "cp-key", "cp")?;
         ctx.append(d)
     })
@@ -412,7 +414,7 @@ fn a_write_past_its_first_append_sees_another_connections_mark() {
     let a1 = tg(&s, "a1");
     let head = s.head(MAIN);
     let err = s
-        .write("w1", false, |ctx| {
+        .write("w1", false, &[], |ctx| {
             let d = edit(ctx, "w1", vec![insert(&a1, "$x", 5, 1)])?;
             ctx.append(d)?;
             ctx.refuse_partial(&br)
@@ -526,24 +528,18 @@ fn a_snapshot_rows_kind_is_read_from_the_index() {
     assert_eq!(kind(0), (None, None));
 }
 
-/// A write whose lease refusal was held back for a subtree reason (spec 4 §4.9.3) and whose
-/// `f` caught it is still refused, never a silent planned success.
+/// A write whose `f` met its branch's lease refusal (spec 4 §4.9.3) and caught it is still
+/// refused, never a silent success.
 #[test]
 fn a_caught_held_back_refusal_still_refuses() {
     let (tmp, _a) = store();
     let mut b = Store::open(&tmp.path().join("data"), &tmp.path().join("p")).unwrap();
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
-    // Some other branch is read-only by its subtree, so the lease's refusal is held back.
-    b.import.scopes.insert(
-        "elsewhere".into(),
-        crate::BranchReadOnly {
-            reason: ReadOnlyReason::ChainFork,
-            scope: "elsewhere".into(),
-        },
-    );
+    // Leases are acquired on demand (U2 stage 3 Task 6): an attempt finds `main` held.
+    assert!(!b.acquire_for_test(MAIN));
+    assert_eq!(b.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     let err = b
-        .write("caught", false, |ctx| {
-            assert!(ctx.refuse_scoped(MAIN).is_err(), "the held-back refusal");
+        .write("caught", false, &[MAIN], |ctx| {
+            assert!(ctx.refuse_lease(MAIN).is_err(), "the lease's refusal");
             Ok(())
         })
         .unwrap_err();

@@ -42,7 +42,7 @@ fn a_seq_whose_snapshots_disagree_seeds_nothing() {
     write_snapshot(&e.dir, &id, (MAIN, 6, &h6), &wrong(at6), "z");
     let mut c = e.open("c");
     assert_eq!(c.last_rebuild().unwrap().seeded_from_snapshot, Some(4));
-    e.poll(&mut c);
+    e.poll_try(&mut c);
     assert!(!seed_differs(&c), "{:?}", c.status().warnings);
     assert_eq!(c.project_at(MAIN, 6).unwrap().name, "Demo");
 }
@@ -112,7 +112,7 @@ fn phase_2_waits_on_a_seed() {
     let before = segments(&e.dir).len();
     set_meta(&a, "seedDiffers.main", Some("2"));
     e.advance(GRACE.as_secs() + 1);
-    let r = e.poll(&mut a).compact;
+    let r = e.poll_try(&mut a).compact;
     assert!(r.finished.is_empty(), "{r:?}");
     let p = &a.compaction_status().pending;
     assert_eq!(p.len(), 1, "{p:?}");
@@ -123,7 +123,7 @@ fn phase_2_waits_on_a_seed() {
     assert_eq!(segments(&e.dir).len(), before, "nothing deleted");
     set_meta(&a, "seedDiffers.main", None);
     e.advance_held(&a, 61);
-    let r = e.poll(&mut a).compact;
+    let r = e.poll_try(&mut a).compact;
     assert_eq!(r.finished.len(), 1, "{r:?}");
 }
 
@@ -229,7 +229,7 @@ fn a_child_branch_never_seeds_from_a_snapshot() {
         Some("2".to_string()),
         "main seeds at its snapshot"
     );
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(b.project_at(&br, head).unwrap(), want);
     assert!(!seed_differs(&b), "{:?}", b.status().warnings);
 }
@@ -242,7 +242,7 @@ fn the_holder_supersedes_a_differing_snapshot_above_it() {
     let e = env();
     let (mut s, lie) = rebuilt_after_a_lie(&e, 6, 4);
     let lie_bytes = fs::read(snap_dir(&e.dir, MAIN).join(&lie)).unwrap();
-    e.poll(&mut s);
+    e.poll_try(&mut s);
     let all = snapshots(&e.dir, MAIN);
     assert_eq!(all.len(), 2, "{all:?}");
     assert!(
@@ -255,12 +255,12 @@ fn the_holder_supersedes_a_differing_snapshot_above_it() {
         "the differing snapshot is never modified"
     );
     for _ in 0..3 {
-        e.poll(&mut s);
+        e.poll_try(&mut s);
     }
     assert_eq!(snapshots(&e.dir, MAIN).len(), 2, "written once");
     let mut c = e.open("c");
     assert_eq!(c.last_rebuild().unwrap().seeded_from_snapshot, Some(6));
-    e.poll(&mut c);
+    e.poll_try(&mut c);
     assert!(!seed_differs(&c), "{:?}", c.status().warnings);
 }
 
@@ -270,7 +270,7 @@ fn the_holder_supersedes_a_differing_snapshot_above_it() {
 fn at_the_differing_seq_the_second_file_waits_for_the_head_to_move() {
     let e = env();
     let (mut s, _) = rebuilt_after_a_lie(&e, 6, 6);
-    e.poll(&mut s);
+    e.poll_try(&mut s);
     let at6: Vec<_> = snapshots(&e.dir, MAIN);
     assert_eq!(at6.len(), 2, "{at6:?}");
     assert!(
@@ -283,7 +283,7 @@ fn at_the_differing_seq_the_second_file_waits_for_the_head_to_move() {
     commit(&mut s, "late", vec![asset("/m/late.mov")]);
     e.flush(&mut s);
     for _ in 0..3 {
-        e.poll(&mut s);
+        e.poll_try(&mut s);
     }
     let all = snapshots(&e.dir, MAIN);
     assert_eq!(all.len(), 3, "{all:?}");
@@ -293,12 +293,12 @@ fn at_the_differing_seq_the_second_file_waits_for_the_head_to_move() {
     );
     let mut d = e.open("d");
     assert_eq!(d.last_rebuild().unwrap().seeded_from_snapshot, Some(7));
-    e.poll(&mut d);
+    e.poll_try(&mut d);
     assert!(!seed_differs(&d), "{:?}", d.status().warnings);
     commit(&mut s, "later", vec![asset("/m/later.mov")]);
     e.flush(&mut s);
     for _ in 0..3 {
-        e.poll(&mut s);
+        e.poll_try(&mut s);
     }
     assert_eq!(snapshots(&e.dir, MAIN).len(), 3, "at most two files");
 }
@@ -317,7 +317,7 @@ fn a_matching_snapshot_is_not_superseded() {
     let mut b = e.open("b");
     poll_until_held(&e, &mut b);
     for _ in 0..3 {
-        e.poll(&mut b);
+        e.poll_try(&mut b);
     }
     assert!(!seed_differs(&b));
     assert_eq!(snapshots(&e.dir, MAIN).len(), 1);
@@ -330,7 +330,7 @@ fn a_server_without_the_lease_repairs_nothing() {
     let (mut s, _) = rebuilt_after_a_lie(&e, 6, 4);
     s.set_test_lease(0, false);
     for _ in 0..3 {
-        e.poll(&mut s);
+        e.poll_try(&mut s);
     }
     assert_eq!(snapshots(&e.dir, MAIN).len(), 1);
 }
@@ -365,7 +365,7 @@ fn phase_1_writes_its_own_snapshot_beside_a_differing_one() {
         }
         assert_eq!(snapshots(&e.dir, MAIN).len(), 2, "{with_good}");
         e.advance(GRACE.as_secs() + 1);
-        let r = e.poll(&mut a).compact;
+        let r = e.poll_try(&mut a).compact;
         assert_eq!(r.finished.len(), 1, "{with_good}: {r:?}");
     }
 }
@@ -396,7 +396,7 @@ fn failing_replay(e: &Env) -> (Store, String) {
         [],
     )
     .unwrap();
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(meta(&b, "diffsPending.main"), Some("4".into()));
     (b, rev0)
 }
@@ -438,7 +438,7 @@ fn a_replay_that_keeps_failing_is_warned() {
             [rev0],
         )
         .unwrap();
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert!(uncompared(&b).is_none(), "{:?}", uncompared(&b));
     assert_eq!(meta(&b, "diffsPending.main"), None);
 }
@@ -454,7 +454,7 @@ fn a_manual_rebuild_of_an_uncompared_seed_replays_the_log() {
     assert_eq!(r.seeded_from_snapshot, None);
     assert!(uncompared(&b).is_none(), "{:?}", uncompared(&b));
     assert_eq!(meta(&b, "diffsPending.main"), None);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert!(uncompared(&b).is_none());
     assert!(b.verify().ok);
 }
@@ -558,6 +558,6 @@ fn a_rewind_clears_a_partial_replay_seed() {
     let mut f = s.f;
     assert_eq!(f.head(MAIN), 2, "F applied A's late record");
     set_meta(&f, "seedPartial.main", Some("2"));
-    e.poll(&mut f);
+    e.poll_try(&mut f);
     assert_eq!(meta(&f, "seedPartial.main"), None);
 }

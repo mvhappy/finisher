@@ -388,7 +388,7 @@ pub(super) fn write<A: StoreAccess>(
     let folder = plan.ctx.folder.clone();
     let folder = folder.as_ref();
     let to_wait = |e: crate::folder::KeyError| Ok(Some(Step::Wait(e.to_string())));
-    let mut lease_epoch = match planned.check(0) {
+    let mut lease_epoch = match planned.check_in(branch, 0) {
         Fence::Held(e) => e,
         Fence::Lost(why) => return Ok(Some(Step::Stopped(why))),
     };
@@ -405,7 +405,7 @@ pub(super) fn write<A: StoreAccess>(
     with!(access, |s| hit(s, super::CompactFail::AfterSnapshot))?;
     for p in &plan.packs {
         planned.at(Point::CompactWrite);
-        lease_epoch = match planned.check(p.header.epoch) {
+        lease_epoch = match planned.check_in(branch, p.header.epoch) {
             Fence::Held(e) => e,
             Fence::Lost(why) => return Ok(Some(Step::Stopped(why))),
         };

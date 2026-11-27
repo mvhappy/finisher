@@ -102,7 +102,10 @@ impl BranchContender {
         let Some(stamp) = self.clock.now_server_ms(stamped) else {
             return back_off(lost("no server time: the probe file cannot be read".into()));
         };
-        let mine = BranchRecord::new(&self.own, &self.run, epoch, &self.own, stamp);
+        let mine = BranchRecord {
+            relay_for: self.relay_for.clone(),
+            ..BranchRecord::new(&self.own, &self.run, epoch, &self.own, stamp)
+        };
         let bytes = record::encode_branch(&mine);
         let path = self.record_path();
         if let Err(e) = crate::reserved::no_links(&self.dir) {

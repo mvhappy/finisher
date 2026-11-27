@@ -182,7 +182,7 @@ impl Store {
         check_key(c.tx_id)?;
         check_args_hash(c.args_hash, c.tx_id)?;
         loop {
-            let wrote = self.write(c.tx_id, c.dry_run, |ctx| {
+            let wrote = self.write(c.tx_id, c.dry_run, &[c.branch], |ctx| {
                 super::merge_id_taken(ctx.txn, c.tx_id)?;
                 let (branch, p) = match plan(ctx)? {
                     Ok(planned) => planned,

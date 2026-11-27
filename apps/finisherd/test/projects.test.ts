@@ -372,9 +372,9 @@ describe("ProjectRegistry", () => {
     const failed = await failure(r.open(dir));
     expect(failed).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
     expect(lease(dir)).toEqual(copied); // The copy's record is not the failed engine's to release.
-    // Released through the folder's handle on Linux and macOS; on Windows the record stays held (no `released` key, #710).
-    expect(lease(original)).toMatchObject({ epoch: copied!.epoch + 1 });
-    expect(lease(original)?.released).toBe(releasedThroughHandle ? true : undefined);
+    // The failed engine took no lease (leases are taken on demand, U2 stage 3 Task 6): the
+    // original's record is as the close left it.
+    expect(lease(original)).toEqual(copied);
     expect(r.isOpen(projectId)).toBe(false);
     expect(r.engineOf(projectId)).toBeUndefined();
     renameSync(dir, copy);

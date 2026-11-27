@@ -67,3 +67,25 @@ pub fn a0_parakeet_mel_speechlike() -> Vec<u8> {
     }
     parakeet::FrontEnd::new().log_mel(&x).to_le_bytes()
 }
+
+/// The boundary features' mel rows (plan 8C Task 12): the sweep of
+/// [`a0_whisper_mel_tone_sweep`] without the 30 s padding, through `log_mel_rows` (whisper's
+/// log10 mel power before the clamp, frame-major), as little-endian `f32`.
+pub fn a0_whisper_boundary_rows() -> Vec<u8> {
+    let (f0, f1, secs) = (50.0f64, 7_500.0f64, 4.0f64);
+    let k = libm::log(f1 / f0);
+    let n = (secs * SR) as usize;
+    let mut x: Vec<f32> = (0..n)
+        .map(|i| {
+            let t = i as f64 / SR;
+            let phase = core::f64::consts::TAU * f0 * secs / k * (libm::exp(k * t / secs) - 1.0);
+            (0.4 * libm::sin(phase)) as f32
+        })
+        .collect();
+    x.resize(n + 8_000, 0.0);
+    whisper::FrontEnd::new()
+        .log_mel_rows(&x)
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect()
+}

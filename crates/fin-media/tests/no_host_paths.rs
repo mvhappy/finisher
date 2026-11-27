@@ -415,6 +415,7 @@ const MODULES: &[(&str, &str)] = &[
     ("matte", include_str!("../src/jobs/matte.rs")),
     ("media_probe", include_str!("../src/jobs/media_probe.rs")),
     ("pcm", include_str!("../src/jobs/pcm.rs")),
+    ("pcm_read", include_str!("../src/jobs/pcm_read.rs")),
     (
         "preview_frames",
         include_str!("../src/jobs/preview_frames.rs"),

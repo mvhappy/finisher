@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, five fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
+    // Six kinds, five fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -188,6 +188,10 @@ fn the_host_announces_the_built_rows() {
             "call:net.fetch",
             "call:net.read",
             "call:log",
+            "call:media.pcm",
+            "call:analysis.get",
+            "call:analysis.find",
+            "call:job.submit",
             "model:asset.update",
             "model:asset.location",
             "model:asset.contentHash",
@@ -211,37 +215,26 @@ fn the_host_announces_the_built_rows() {
 }
 
 #[test]
-fn typed_but_unserved_methods_are_pending_not_hosted() {
-    // The 8C methods `fin-plugin-api` types are not served until 8C Task 16: they are kept as
-    // ids with their batch, outside what the host validates against and announces.
-    let pending: Vec<(String, &str)> = PENDING_FEATURES
-        .iter()
-        .map(|(f, b)| (f.id().to_string(), *b))
-        .collect();
-    assert_eq!(
-        pending,
-        [
-            ("call:media.pcm".to_string(), "8C Task 16"),
-            ("call:analysis.get".to_string(), "8C Task 16"),
-            ("call:analysis.find".to_string(), "8C Task 16"),
-            ("call:job.submit".to_string(), "8C Task 16"),
-        ]
-    );
-    for (f, _) in PENDING_FEATURES {
-        assert!(!host_features().contains(&f.id()), "{f:?}");
+fn the_analysis_methods_are_hosted_not_pending() {
+    // 8C Task 16 serves the methods `fin-plugin-api` types for analysis: they moved out of
+    // `PENDING_FEATURES` into the host's table, announced and validated against.
+    assert!(PENDING_FEATURES.is_empty());
+    for m in [
+        "call:media.pcm",
+        "call:analysis.get",
+        "call:analysis.find",
+        "call:job.submit",
+    ] {
+        assert!(host_features().contains(&id(m)), "{m}");
     }
 }
 
 #[test]
 fn requiring_an_unserved_method_is_host_api() {
-    // A pack that requires a typed but unserved method is refused at validation (install,
-    // enable, `fin-plugin validate`), as the host would answer the call `featureMissing`.
-    for m in [
-        "call:job.submit",
-        "call:media.pcm",
-        "call:analysis.get",
-        "call:analysis.find",
-    ] {
+    // A pack that requires a method the host does not serve (a reserved one) is refused at
+    // validation (install, enable, `fin-plugin validate`), as the host would answer the call
+    // `featureMissing`.
+    for m in ["call:media.frames", "call:media.file", "call:secret.grant"] {
         let v = requiring(commands(), &["kind:commands", m]);
         let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
         assert_eq!(errs.len(), 1, "{m}: {errs:?}");

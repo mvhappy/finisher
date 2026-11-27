@@ -18,6 +18,10 @@ use crate::snapfile::Snapshot;
 use crate::storage_kind::StorageKind;
 use crate::{Store, StoreAccess, StoreError};
 
+/// How a wait for a file the manifest names (a pack, its snapshot) ends: it waits for that file
+/// alone (`super::park::Waits::Files`).
+pub(super) const NOT_IN_FOLDER: &str = "is not in the folder";
+
 /// What checking a manifest against the folder decided.
 enum Checked {
     /// Delete these files (the replaced segments still present), in order.
@@ -54,7 +58,7 @@ pub(super) fn run<A: StoreAccess>(
     let dir = FolderKey::compaction();
     // Without the store: the fence (a manifest written at an epoch above ours: someone holds
     // a newer lease), the manifest again, the branch afresh, the snapshot it names.
-    if let Fence::Lost(why) = planned.check(m.epoch) {
+    if let Fence::Lost(why) = planned.check_in(&m.branch, m.epoch) {
         return Ok(Some(Step::Stopped(why)));
     }
     let key = dir.child(&name.to_string())?;
@@ -87,7 +91,7 @@ pub(super) fn run<A: StoreAccess>(
     for file in &files {
         planned.at(Point::CompactDelete);
         // The fence, right before every delete: the folder belongs to whoever holds the lease.
-        if let Fence::Lost(why) = planned.check(m.epoch) {
+        if let Fence::Lost(why) = planned.check_in(&m.branch, m.epoch) {
             return Ok(Some(Step::Stopped(why)));
         }
         let file = v.seg_dir.child(file)?;
@@ -108,12 +112,15 @@ pub(super) fn run<A: StoreAccess>(
         ))));
     }
     with!(access, |s| hit(s, super::CompactFail::BeforeManifestDelete))?;
-    if let Fence::Lost(why) = planned.check(m.epoch) {
+    if let Fence::Lost(why) = planned.check_in(&m.branch, m.epoch) {
         return Ok(Some(Step::Stopped(why)));
     }
-    if let Err(step) = with!(access, |s| delete_now(
-        s, planned, m.epoch, &dir, &key, false
-    ))? {
+    // The manifest is the project's own file, under `main`'s lease (until U2 stage 3 Task 7):
+    // `main`'s epochs are its own, so the manifest's (its branch's) is no bound on them.
+    if let Fence::Lost(why) = planned.check(0) {
+        return Ok(Some(Step::Stopped(why)));
+    }
+    if let Err(step) = with!(access, |s| delete_now(s, planned, 0, &dir, &key, false))? {
         return Ok(Some(step));
     }
     let _ = folder.sync_dir(&dir);
@@ -163,7 +170,7 @@ pub(super) fn delete_now(
     if !planned.fresh(store) {
         return Ok(Err(Step::Overtaken));
     }
-    if let Fence::Lost(why) = planned.held(store, min_epoch) {
+    if let Fence::Lost(why) = planned.held_at(store, dir, min_epoch) {
         return Ok(Err(Step::Stopped(why)));
     }
     if let Err(e) = folder.validate(std::slice::from_ref(dir)) {
@@ -219,7 +226,7 @@ fn check(
             )));
         }
         let Some(s) = v.by_name.get(p) else {
-            return Ok(Checked::Wait(format!("pack {p} is not in the folder")));
+            return Ok(Checked::Wait(format!("pack {p} {NOT_IN_FOLDER}")));
         };
         if !s.header().pack {
             return Ok(Checked::Abandon(format!("{p} is not a pack")));
@@ -250,9 +257,7 @@ fn check(
     }
     if let Some(snap) = &m.snapshot {
         let Some(s) = v.snaps.iter().find(|s| s.name.to_string() == *snap) else {
-            return Ok(Checked::Wait(format!(
-                "snapshot {snap} is not in the folder"
-            )));
+            return Ok(Checked::Wait(format!("snapshot {snap} {NOT_IN_FOLDER}")));
         };
         if s.header.project_id != store.project_id
             || v.chain.get(&s.header.seq) != Some(&s.header.tx_hash)

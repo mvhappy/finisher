@@ -1,15 +1,25 @@
-//! The store's lease control ([`LeaseCtl`]): acquiring `main`'s lease, its fencing re-check
-//! and what follows a loss, a takeover and the test lease (`super` module docs, steps 3 and 4,
-//! and "The ordering rule").
+//! The store's lease control ([`LeaseCtl`]): a lease per branch, acquired on demand (spec 4
+//! §4.9.3 "Acquisition on demand"; U2 stage 3 Task 6), its fencing re-check and what follows a
+//! loss, a takeover and the test lease (`super` module docs, steps 3 and 4, and "The ordering
+//! rule").
+//!
+//! A branch's lease is acquired by the first write to it (`crate::write`), by the restart
+//! shortcut at open (rows an earlier run left unexported), by a poll for a branch with rows
+//! still to export, by a compaction run that starts, a sweep, a project-file write and a
+//! takeover (`super::acquire`). Reads never acquire. Each
+//! branch keeps its own contender (staleness needs observations over time), its last answer
+//! and its activity signal. Until Task 7 the ordering rule's gate is one for the store: any
+//! acquisition makes it pending, as the project lease's did.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
 use fin_core::CoreError;
+use fin_core::branch::MAIN;
 
-use crate::export::StoreLease;
-use crate::lease::activity::{Activity, Binding};
-use crate::lease::authority::{HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope};
+use crate::lease::activity::Activity;
+use crate::lease::authority::{LeaseAuthority, LeaseContender};
 use crate::lease::branch::BranchLease;
 use crate::lease::{LeaseLost, LeaseState, LostKind, Params};
 use crate::{Store, StoreError};
@@ -24,44 +34,67 @@ pub(crate) enum Gate {
     },
 }
 
-/// The lease as the store drives it. The lease in force (the fence) is
-/// `ExportState::lease`.
+/// The leases as the store drives them. The leases in force (the fences) are
+/// `ExportState::leases`.
 pub(crate) struct LeaseCtl {
     pub(crate) params: Params,
-    /// Kept between attempts while not holding: staleness needs observations over time.
-    contender: Option<Box<dyn LeaseContender>>,
-    /// The last attempt's answer while not holding.
-    pub(crate) seen: LeaseState,
-    pub(crate) gate: Gate,
+    /// Per branch, kept between attempts while not holding: staleness needs observations over
+    /// time.
+    pub(super) contenders: BTreeMap<String, Box<dyn LeaseContender>>,
+    /// Per branch: the last attempt's answer, or why its lease went, while not holding.
+    seen: BTreeMap<String, LeaseState>,
+    /// Per branch not held: another server its record names, as the last observation found
+    /// ([`Store::observe_main`]; no attempt made).
+    pub(super) observed: BTreeMap<String, LeaseState>,
+    /// When `main`'s holder was last observed (a poll looks at most once a beat).
+    pub(super) observed_at: Option<Instant>,
+    /// Per branch a poll's attempt was refused for: no attempt by a poll before then.
+    pub(super) retry_at: BTreeMap<String, Instant>,
+    /// Set through [`LeaseCtl::set_gate`] only (it lets go of [`LeaseCtl::gate_on`]); read
+    /// with [`LeaseCtl::gate`].
+    gate: Gate,
+    /// The branches whose acquisition the pending gate waits on: each lease is kept from its
+    /// idle release until the gate opens (D2: `Activity::set_gate_pending`; one gate for the
+    /// store until Task 7).
+    gate_on: BTreeSet<String>,
+    /// Per branch: the end of the directory-cache wait its last acquisition armed, kept after
+    /// the lease goes (a refused write's release, an idle release): a pending wait survives
+    /// release and re-acquisition in the process (D2), so a re-take of our own record inside
+    /// it (no foreign writer named any more) still waits for the folder.
+    pub(super) waits: BTreeMap<String, Instant>,
     /// The last fencing check that failed only because the folder could not be listed.
     pub(crate) check_error: Option<String>,
     pub(super) last_poll: Option<Instant>,
-    /// A test lease is in force: no acquisition, no re-check.
-    pub(super) fixed: bool,
+    /// A test lease is in force (`Store::set_test_lease`): every branch is held at this epoch
+    /// (or lost), with no acquisition and no re-check.
+    pub(super) fixed: Option<(u64, bool)>,
     /// Where leases come from (`folder::Backends::authority`; the folder's own by default).
-    authority: Arc<dyn LeaseAuthority>,
-    /// `main`'s activity, handed to every lease of it at its acquisition (U2 stage 3 Task 5a:
-    /// the store takes `main`'s lease, under which every branch writes until Task 6).
-    pub(crate) activity: Activity,
-    /// The store binds `main` for its life, so its lease is never idle-released under a live
-    /// store (today's behaviour; Task 6 replaces it with acquisition on demand).
-    _bound: Binding,
+    pub(super) authority: Arc<dyn LeaseAuthority>,
+    /// Per branch: its activity, handed to every lease of it at its acquisition (spec 4
+    /// §4.9.3 "Idle release"; one signal per branch for the store's life).
+    activities: BTreeMap<String, Activity>,
+    /// Folder looks so far: holder observations, contender attempts (a test hook reads them).
+    pub(super) looks: (u64, u64),
 }
 
 impl LeaseCtl {
     pub(crate) fn new(params: Params, authority: Arc<dyn LeaseAuthority>) -> LeaseCtl {
-        let activity = Activity::new();
         LeaseCtl {
-            _bound: activity.bind(),
-            activity,
             params,
-            contender: None,
-            seen: LeaseState::lost(LostKind::Unavailable, "not acquired yet"),
+            contenders: BTreeMap::new(),
+            seen: BTreeMap::new(),
+            observed: BTreeMap::new(),
+            observed_at: None,
+            retry_at: BTreeMap::new(),
             gate: Gate::Open,
+            gate_on: BTreeSet::new(),
+            waits: BTreeMap::new(),
             check_error: None,
             last_poll: None,
-            fixed: false,
+            fixed: None,
             authority,
+            activities: BTreeMap::new(),
+            looks: (0, 0),
         }
     }
 
@@ -70,36 +103,163 @@ impl LeaseCtl {
         self.params.clock.now()
     }
 
-    /// A commit landed: `main`'s idle window starts again, and it has rows to export until an
-    /// export finds none ([`LeaseCtl::note_exported`]).
-    pub(crate) fn note_committed(&self) {
-        self.activity.committed();
-        self.activity.set_unexported(true);
+    /// `branch`'s activity signal (made on first use).
+    pub(crate) fn activity(&mut self, branch: &str) -> Activity {
+        self.activities
+            .entry(branch.to_string())
+            .or_default()
+            .clone()
     }
 
-    /// An export pass found nothing left to export.
-    pub(crate) fn note_exported(&self) {
-        self.activity.set_unexported(false);
+    /// A commit landed on `branch`: its idle window starts again, and it has rows to export
+    /// until an export finds none ([`LeaseCtl::note_exported`]).
+    pub(crate) fn note_committed(&mut self, branch: &str) {
+        let a = self.activity(branch);
+        a.committed();
+        a.set_unexported(true);
+    }
+
+    /// An export pass found nothing left to export on `branch`.
+    pub(crate) fn note_exported(&self, branch: &str) {
+        if let Some(a) = self.activities.get(branch) {
+            a.set_unexported(false);
+        }
+    }
+
+    /// Why `branch` is not held, while it is not: the last attempt's answer, or why its lease
+    /// went; never taken: [`LostKind::NotTaken`].
+    pub(crate) fn seen(&self, branch: &str) -> LeaseState {
+        match (self.seen.get(branch), self.observed.get(branch)) {
+            (Some(s), Some(o)) if quiet(s) => o.clone(),
+            (Some(s), _) => s.clone(),
+            (None, Some(o)) => o.clone(),
+            (None, None) => {
+                LeaseState::lost(LostKind::NotTaken, "not taken: the next write takes it")
+            }
+        }
+    }
+
+    /// The branches with a note of why they are not held (an attempt's answer, a loss, a look
+    /// at the holder), sorted by id.
+    pub(crate) fn noted_branches(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .seen
+            .keys()
+            .chain(self.observed.keys())
+            .cloned()
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// Notes why `branch` is not held.
+    pub(crate) fn set_seen(&mut self, branch: &str, state: LeaseState) {
+        self.observed.remove(branch);
+        self.seen.insert(branch.to_string(), state);
+    }
+
+    /// Notes `state` (a newer format, a twin) for the branches let go (`let_go`), and for
+    /// `main` and every other branch this store has met that has no reason of its own: another
+    /// server holding one (`HeldElsewhere`, `Stale`) or a loss by evidence is kept.
+    pub(crate) fn set_seen_all(&mut self, let_go: &[String], state: &LeaseState) {
+        for b in let_go {
+            self.seen.insert(b.clone(), state.clone());
+        }
+        self.seen
+            .entry(MAIN.to_string())
+            .or_insert_with(|| state.clone());
+        for s in self.seen.values_mut() {
+            if quiet(s) || matches!(s, LeaseState::Held { .. }) {
+                *s = state.clone();
+            }
+        }
+    }
+
+    /// Forgets every branch's note whose reason is one of `reasons` (a newer format that is
+    /// not any more): the branch reads as not taken again.
+    pub(crate) fn forget_seen(&mut self, reasons: &[&str]) {
+        self.seen.retain(|_, s| {
+            !matches!(s, LeaseState::Lost { reason, .. } if reasons.contains(&reason.as_str()))
+        });
+    }
+
+    /// Whether a test lease is in force.
+    pub(crate) fn is_fixed(&self) -> bool {
+        self.fixed.is_some()
+    }
+
+    /// The ordering rule's gate now.
+    pub(crate) fn gate(&self) -> Gate {
+        self.gate
+    }
+
+    /// The ordering rule's gate is `gate` now; open, no lease is kept for it any more.
+    pub(crate) fn set_gate(&mut self, gate: Gate) {
+        self.gate = gate;
+        if gate == Gate::Open {
+            for b in std::mem::take(&mut self.gate_on) {
+                if let Some(a) = self.activities.get(&b) {
+                    a.set_gate_pending(false);
+                }
+            }
+        }
+    }
+
+    /// `branch`'s acquisition made the gate pending (its lease is kept until it opens).
+    pub(crate) fn gate_pending_on(&mut self, branch: &str) {
+        self.activity(branch).set_gate_pending(true);
+        self.gate_on.insert(branch.to_string());
+    }
+
+    /// The block can lift on the very next pass (no directory-cache wait).
+    pub(crate) fn gate_needs_no_wait(&self) -> bool {
+        matches!(self.gate, Gate::Pending { wait_until: None })
     }
 }
 
-impl Store {
-    /// `main` has rows to export while the database holds any unexported, from any run: rows
-    /// an earlier run left behind keep its record unreleased when the lease is let go, as this
-    /// run's commits do (at open and at every acquisition).
-    pub(crate) fn note_unexported_at_rest(&self) {
-        let unexported = crate::export::any_unexported(&self.conn);
-        self.ctl.activity.set_unexported(unexported);
-    }
+/// A state that gives no reason of its own: never taken, or let go by this server.
+fn quiet(s: &LeaseState) -> bool {
+    matches!(
+        s,
+        LeaseState::Lost {
+            kind: LostKind::NotTaken | LostKind::Released | LostKind::IdleReleased,
+            ..
+        }
+    )
 }
 
 impl Store {
-    /// Takes `main`'s lease over (`fin project takeover [--confirm]`, spec §3.5): see
-    /// [`BranchContender::takeover`](crate::lease::branch::BranchContender::takeover) for what `confirm` allows and the `LEASE_TAKEOVER_REFUSED`
-    /// reasons. On success an import pass runs before this returns, and the ordering rule
-    /// applies as after any acquisition. Holding already: the status, unchanged. A project
-    /// that needs a newer Finisher is refused (`NEWER_FORMAT`, `crate::newer`).
+    /// Seeds every branch's activity from the database (at open): rows an earlier run left
+    /// unexported keep that branch's record unreleased when its lease is let go, as this run's
+    /// commits do.
+    pub(crate) fn note_unexported_at_rest(&mut self) {
+        let pending = crate::export::unexported_branches(&self.conn);
+        let mut known: BTreeSet<String> = self.ctl.activities.keys().cloned().collect();
+        known.extend(pending.iter().flatten().cloned());
+        for b in known {
+            let unexported = pending.as_ref().is_none_or(|p| p.contains(&b));
+            self.ctl.activity(&b).set_unexported(unexported);
+        }
+    }
+
+    /// Takes `main`'s lease over: [`Store::takeover_branch`] of `main`.
     pub fn takeover(&mut self, confirm: bool) -> Result<crate::ProjectStatus, StoreError> {
+        self.takeover_branch(MAIN, confirm)
+    }
+
+    /// Takes branch `branch`'s lease over (`fin project takeover [--confirm]`, spec §3.5 and
+    /// §4.9.3 "Takeover"; an id or a name): see
+    /// [`BranchContender::takeover`](crate::lease::branch::BranchContender::takeover) for what
+    /// `confirm` allows and the `LEASE_TAKEOVER_REFUSED` reasons. On success an import pass runs
+    /// before this returns, and the ordering rule applies as after any acquisition. Holding
+    /// already: the status, unchanged. A project that needs a newer Finisher is refused
+    /// (`NEWER_FORMAT`, `crate::newer`).
+    pub fn takeover_branch(
+        &mut self,
+        branch: &str,
+        confirm: bool,
+    ) -> Result<crate::ProjectStatus, StoreError> {
         self.reread_project_file();
         if self.follow_if_newer() {
             return Err(self.newer_takeover_refused());
@@ -108,7 +268,8 @@ impl Store {
         if let Some(e) = self.shared_refusal() {
             return Err(e);
         }
-        if !self.holding() {
+        let branch = self.branch_or_raw(branch);
+        if !self.holds(&branch) {
             if !self.folder.dot_is_dir() {
                 return Err(CoreError::new(
                     "LEASE_TAKEOVER_REFUSED",
@@ -122,173 +283,166 @@ impl Store {
                     .with_details(serde_json::json!({ "reason": "UNAVAILABLE" }))
                     .into());
             }
-            self.ctl.fixed = false;
-            let mut floor = self.segment_floor();
-            let lease = self.contender().takeover(confirm, &mut floor)?;
-            self.acquired(lease);
+            self.clear_test_lease();
+            let mut floor = self.segment_floor(&branch);
+            let lease = self.contender(&branch).takeover(confirm, &mut floor)?;
+            self.acquired(&branch, lease);
             self.import_pass()?;
         }
         Ok(self.status())
     }
 
-    /// Whether this store holds the lease now (in memory, no folder I/O).
+    /// Whether this store holds any lease now (in memory, no folder I/O).
     pub(crate) fn holding(&self) -> bool {
-        self.export.lease.quick_check().is_ok()
+        self.export.leases.any_held()
     }
 
-    fn contender(&mut self) -> &mut dyn LeaseContender {
-        let LeaseCtl {
-            contender,
-            authority,
-            activity,
-            ..
-        } = &mut self.ctl;
-        let who = Holder::new(self.server_id.clone())
-            .in_project(&self.project_id)
-            .with_activity(activity);
-        let main = LeaseScope::Branch(fin_core::branch::MAIN.to_string());
-        contender
-            .get_or_insert_with(|| authority.contender(&main, &who))
-            .as_mut()
+    /// Whether this store holds `branch`'s lease now (in memory, no folder I/O).
+    pub(crate) fn holds(&self, branch: &str) -> bool {
+        self.export.leases.holds(branch)
     }
 
-    /// The highest epoch in a segment name under `.finisher/segments/*/` (0 if none; a listing
-    /// cut short refuses the claim), asked by an acquisition right before its claim: with every
-    /// lease file gone, the segments still carry the epochs used, so none is repeated.
-    fn segment_floor(&self) -> impl FnMut() -> Result<u64, LeaseLost> + use<> {
-        let folder = self.folder.clone();
-        move || folder.highest_segment_epoch()
-    }
-
-    /// One acquisition attempt. Never creates `.finisher/`: a project folder that vanished
-    /// must not come back empty.
-    pub(crate) fn try_acquire(&mut self) -> bool {
-        if self.follow_if_newer() || self.shared_refusal().is_some() {
-            return false;
-        }
-        if !self.folder.dot_is_dir() {
-            self.ctl.seen = LeaseState::lost(
-                LostKind::Unavailable,
-                format!("{} cannot be reached", self.project_dir.display()),
-            );
-            return false;
-        }
-        if let Some(why) = self.not_ours_here(false) {
-            self.release_lost();
-            self.ctl.seen = LeaseState::lost(LostKind::Unavailable, why);
-            return false;
-        }
-        let mut floor = self.segment_floor();
-        match self.contender().try_acquire(&mut floor) {
-            Ok(lease) => {
-                self.acquired(lease);
-                true
-            }
-            Err(state) => {
-                self.ctl.seen = state;
-                false
-            }
-        }
-    }
-
-    /// A new lease is in force: block until caught up (module docs).
-    fn acquired(&mut self, lease: Box<dyn HeldLease>) {
-        self.note_unexported_at_rest();
-        // A database that cannot say counts as knowing nothing: wait.
-        let known = crate::db::max_epoch(&self.conn).unwrap_or(0);
-        let previous = lease.previous();
-        let missing = previous.record.is_none() && !previous.damaged;
-        // A branch lease's files name servers by their device hash.
-        let own = crate::lease::names::own_id(&self.project_id, &self.server_id);
-        let wait = previous.other_writer_since(&own, known)
-            || (missing && self.folder_has_other_writes(known));
-        self.note_acquired(previous, lease.epoch(), wait);
-        let now = self.ctl.now();
-        let window = self.dir_cache().window;
-        self.ctl.gate = Gate::Pending {
-            wait_until: wait.then(|| now + window),
-        };
-        self.ctl.contender = None;
-        self.ctl.check_error = None;
-        self.ctl.seen = lease.state();
-        self.export.lease = StoreLease::held(lease);
-        self.phase.io_gen += 1;
-    }
-
-    /// The lease record was missing (deleted, or not synced yet): whether the folder still shows
-    /// another server's writes (a segment by another writer, or above the epochs we know).
-    /// A folder that cannot be listed counts as yes.
-    fn folder_has_other_writes(&mut self, known: u64) -> bool {
-        let own = crate::devices::own_hashes(&self.conn, &self.project_id, &self.server_id)
-            .unwrap_or_default();
-        match self
-            .import
-            .scanner
-            .scan_folder_for(self.folder.as_ref(), self.dir_cache())
-        {
-            Ok(entries) => entries.iter().any(|e| {
-                matches!(e, crate::scan::Entry::Segment { seg, .. }
-                    if !own.contains(&seg.header.writer_id) || seg.header.epoch > known)
-            }),
-            Err(_) => true,
-        }
-    }
-
-    /// What the fencing re-check of a poll found (module docs, step 3).
-    pub(super) fn recheck_result(&mut self, checked: Result<u64, LeaseLost>) {
+    /// What the fencing re-check of a poll found for `branch` (module docs, step 3).
+    pub(super) fn recheck_result(&mut self, branch: &str, checked: Result<u64, LeaseLost>) {
         match checked {
             Ok(_) => self.ctl.check_error = None,
             Err(l) if l.transient => self.ctl.check_error = Some(l.reason),
-            Err(_) => self.release_lost(),
+            Err(_) => self.release_lost(branch),
         }
     }
 
-    /// A lease that is no longer held (lost, self-fenced) is dropped: `LEASE_LOST` until the
-    /// next acquisition.
-    pub(super) fn release_lost(&mut self) {
-        if let Some(lease) = self.export.lease.real() {
-            self.ctl.seen = lease.state();
+    /// `branch`'s lease, no longer held (lost, self-fenced, idle-released), is dropped: not
+    /// held until the next acquisition.
+    pub(crate) fn release_lost(&mut self, branch: &str) {
+        let Some(lease) = self.export.leases.get(branch) else {
+            return;
+        };
+        if lease.quick_check().is_ok() {
+            return;
+        }
+        let state = lease.state();
+        self.ctl.set_seen(branch, state);
+        self.export.leases.remove(branch);
+        if !self.holding() {
+            self.ctl.set_gate(Gate::Open);
             self.ctl.check_error = None;
-            self.ctl.gate = Gate::Open;
-            self.export.lease = StoreLease::default();
-            self.phase.io_gen += 1;
+        }
+        self.phase.io_gen += 1;
+    }
+
+    /// [`Store::release_lost`] of every branch.
+    pub(crate) fn release_lost_all(&mut self) {
+        for b in self.export.leases.branches() {
+            self.release_lost(&b);
         }
     }
 
-    /// The lease state as status reports it.
+    /// Lets go of every lease (a newer format, a twin): nothing is released; each reads `why`.
+    pub(crate) fn let_go_all(&mut self, why: &LeaseState) {
+        let gone = self.export.leases.take_all();
+        let branches: Vec<String> = gone.keys().cloned().collect();
+        drop(gone);
+        self.ctl.set_seen_all(&branches, why);
+        self.ctl.set_gate(Gate::Open);
+        self.ctl.check_error = None;
+        self.ctl.contenders.clear();
+        self.phase.io_gen += 1;
+    }
+
+    /// `main`'s lease state (`status.lease` until the wire change, U2 stage 3 Task 12).
     pub fn lease_state(&self) -> LeaseState {
-        match &self.export.lease.0 {
+        self.lease_state_of(MAIN)
+    }
+
+    /// `branch`'s lease state: its lease's while one is here, else why there is none.
+    pub fn lease_state_of(&self, branch: &str) -> LeaseState {
+        match self.export.leases.get(branch) {
             Some(l) => l.state(),
-            None => self.ctl.seen.clone(),
+            #[cfg(any(test, feature = "test-hooks"))]
+            None if self.ctl.fixed.is_some() => {
+                let (epoch, held) = self.ctl.fixed.unwrap_or_default();
+                let lease = crate::lease::authority::FixedLease::new(epoch, held);
+                crate::lease::authority::HeldLease::state(&lease)
+            }
+            None => self.ctl.seen(branch),
         }
     }
 
     /// The local lease of `main` ([`crate::lease::authority::FolderLeaseAuthority`]'s), while
     /// one is in force.
     pub fn lease(&self) -> Option<&BranchLease> {
-        self.export.lease.0.as_ref()?.as_any().downcast_ref()
+        self.lease_of(MAIN)
     }
 
-    /// Test hook: this store holds (or has lost) a lease at `epoch`, replacing the real one.
-    /// Commits and export write only while `held`, at `epoch`; `tick` no longer acquires or
-    /// re-checks, and the ordering rule does not apply.
+    /// The local lease of `branch`, while one is in force.
+    pub fn lease_of(&self, branch: &str) -> Option<&BranchLease> {
+        self.export.leases.get(branch)?.as_any().downcast_ref()
+    }
+
+    /// Test hook: this store holds (or has lost) every branch's lease at `epoch`, replacing the
+    /// real ones. Commits and export write only while `held`, at `epoch`; `tick` no longer
+    /// acquires or re-checks, and the ordering rule does not apply.
     #[cfg(any(test, feature = "test-hooks"))]
     #[doc(hidden)]
     pub fn set_test_lease(&mut self, epoch: u64, held: bool) {
-        self.export.lease = StoreLease::held(Box::new(crate::lease::authority::FixedLease::new(
-            epoch, held,
-        )));
+        self.ctl.fixed = Some((epoch, held));
+        let mut branches: BTreeSet<String> = self.export.leases.branches().into_iter().collect();
+        branches.extend(crate::db::branches(&self.conn).unwrap_or_default());
+        branches.insert(MAIN.to_string());
+        for b in &branches {
+            let lease = crate::lease::authority::FixedLease::new(epoch, held);
+            self.export.leases.insert(b, Box::new(lease));
+            let state = self.lease_state_of(b);
+            self.ctl.set_seen(b, state);
+        }
         self.phase.io_gen += 1;
-        self.ctl.seen = self.lease_state();
-        self.ctl.fixed = true;
-        self.ctl.gate = Gate::Open;
-        self.ctl.contender = None;
+        self.ctl.set_gate(Gate::Open);
+        self.ctl.contenders.clear();
     }
-}
 
-impl LeaseCtl {
-    /// The block can lift on the very next pass (no directory-cache wait).
-    pub(super) fn gate_needs_no_wait(&self) -> bool {
-        matches!(self.gate, Gate::Pending { wait_until: None })
+    /// Test hook: the test lease ([`Store::set_test_lease`]) is gone; the next write acquires
+    /// real leases again.
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn clear_test_lease_for_test(&mut self) {
+        self.clear_test_lease();
+    }
+
+    /// Lets go of a test lease in force, if any (a takeover takes a real one).
+    fn clear_test_lease(&mut self) {
+        if self.ctl.fixed.take().is_some() {
+            for b in self.export.leases.branches() {
+                if self.export.leases.real(&b).is_none() {
+                    self.export.leases.remove(&b);
+                    self.ctl.seen.remove(&b);
+                }
+            }
+            self.phase.io_gen += 1;
+        }
+    }
+
+    /// Test hook: the lease's folder looks so far: `main`'s holder observed, acquisition
+    /// attempts (each reads the folder).
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn lease_looks_for_test(&self) -> (u64, u64) {
+        self.ctl.looks
+    }
+
+    /// Test hook: the branches whose lease this store holds now, in id order.
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn held_branches_for_test(&self) -> Vec<String> {
+        self.export.leases.held()
+    }
+
+    /// Test hook: one acquisition attempt of `branch`'s lease (as a write's), with the import
+    /// pass a write would run after it when no wait is due; whether it is held after.
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn acquire_for_test(&mut self, branch: &str) -> bool {
+        let id = self.branch_or_raw(branch);
+        let _ = self.acquire_lifting(std::slice::from_ref(&id), false);
+        self.holds(&id)
     }
 }

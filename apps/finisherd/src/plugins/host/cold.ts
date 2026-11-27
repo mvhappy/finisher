@@ -82,6 +82,11 @@ const COLD_KINDS = new Set<string>();
 /** Each running cold job's extra handle roots, from its last `prepare` (`forgetColdJob` at its end). */
 const preparedRoots = new Map<string, Readonly<Record<string, string>>>();
 
+/** Whether `kind` is a cold plugin kind (its jobs have an `in/` a host call may deliver files into). */
+export function isColdKind(kind: string): boolean {
+  return COLD_KINDS.has(kind);
+}
+
 /** What the `plugin` family needs for a cold spawn of `job`, or `undefined` for any other spawn. */
 export function coldSpawnOf(job: Pick<JobView, "id" | "kind">): { readonly roots: Readonly<Record<string, string>> } | undefined {
   if (!COLD_KINDS.has(job.kind)) return undefined;

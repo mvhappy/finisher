@@ -108,6 +108,15 @@ pub(crate) fn read(
     read_bytes(gpu, buffer, width, height, 4)
 }
 
+/// Waits for the work submitted so far to finish.
+pub(crate) fn wait(gpu: &Gpu) -> Result<(), CoreError> {
+    if let Err(e) = gpu.device().poll(wgpu::PollType::wait_indefinitely()) {
+        gpu.check_lost()?;
+        return Err(device_lost(&e.to_string()));
+    }
+    Ok(())
+}
+
 /// [`read`] of texels of `bpp` bytes.
 pub(crate) fn read_bytes(
     gpu: &Gpu,
@@ -120,10 +129,7 @@ pub(crate) fn read_bytes(
     buffer.map_async(wgpu::MapMode::Read, .., move |r| {
         let _ = tx.send(r);
     });
-    if let Err(e) = gpu.device().poll(wgpu::PollType::wait_indefinitely()) {
-        gpu.check_lost()?;
-        return Err(device_lost(&e.to_string()));
-    }
+    wait(gpu)?;
     match rx.recv() {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {

@@ -23,6 +23,9 @@
     },
     "12-assemble-fixture": {
       "hash": "afc90605164369ba9c9f7fa18e778b583f68981ba1ac9c652e55913a096a9031"
+    },
+    "13-features-whisper-boundary-rows": {
+      "hash": "30ac99406762e1036a956848bf4a5f29d2b7ba93ce87c2872c4ab76023419c5e"
     }
   },
   "speechVersion": 5

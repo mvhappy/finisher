@@ -14,6 +14,7 @@ use super::prepare::{Prep, adoptable};
 use super::{Attempt, MAX_FAILED_READS, READBACK_DELAY, READBACK_RETRIES, Row};
 use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::reserved::is_linked;
+use crate::tick::StoreAccess;
 use crate::{StoreError, segment};
 
 /// A planned step: the next unexported rows of `branch` and what writing them needs.
@@ -250,4 +251,27 @@ fn folder_error(path: &Path, branch: &str, e: &io::Error) -> CoreError {
     } else {
         "make the project folder writable or free space; export retries automatically and nothing is lost"
     })
+}
+
+/// An export pass that writes nothing (the lease not held or lost, the project read-only):
+/// the rows it leaves are still refused for a link in place of a directory they would go
+/// to (`crate::reserved`), as a write would be, not left in silence. `None`: `access` lost
+/// the store.
+pub(super) fn linked<A: StoreAccess>(
+    access: &mut A,
+    mut report: super::ExportReport,
+) -> Option<super::ExportReport> {
+    let (folder, pending) = access.with(|s| {
+        let pending = super::rows::pending_branches(&s.conn).unwrap_or_default();
+        (s.folder.clone(), pending)
+    })?;
+    report.error = pending.iter().find_map(|b| {
+        let dir = FolderKey::segments(b).ok()?;
+        let e = folder
+            .validate(std::slice::from_ref(&dir))
+            .err()
+            .filter(is_linked)?;
+        Some(folder_error(&folder.describe(&dir), b, &e))
+    });
+    Some(report)
 }

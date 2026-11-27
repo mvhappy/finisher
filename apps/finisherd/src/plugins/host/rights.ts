@@ -32,24 +32,37 @@ export type ScopedPermission = keyof typeof SCOPE_OF_PERMISSION;
 export const PLUGIN_SCOPES: ReadonlyArray<PluginScope> = Object.values(SCOPE_OF_PERMISSION);
 
 /**
- * Host methods `fin-plugin-api` types whose host side is 8C's (plan 8C Task 16): until it lands,
- * `calls.ts` answers them `INVALID_REQUEST {method, feature: "call:<method>", reason:
- * featureMissing}` before decoding, their ids are `fin-plugin-api`'s `PENDING_FEATURES` (not
- * announced or validated against, arch D39; `plugins-calls.test.ts` checks none is announced), and they
- * have no permission row, so nothing can authorize them by accident.
+ * Host methods `fin-plugin-api` types whose host side a later batch serves: `calls.ts` answers
+ * them `INVALID_REQUEST {method, feature: "call:<method>", reason: featureMissing}` before
+ * decoding, their ids are `fin-plugin-api`'s `PENDING_FEATURES` (not announced or validated
+ * against, arch D39), and they have no permission row. None since 8C Task 16 served the
+ * analysis calls (`media.pcm`, `analysis.get|find`, `job.submit`).
  */
-export const PENDING_METHODS = ["media.pcm", "analysis.get", "analysis.find", "job.submit"] as const satisfies ReadonlyArray<HostMethod>;
+export const PENDING_METHODS = [] as const satisfies ReadonlyArray<HostMethod>;
 
 /** The host methods this host serves. */
 export type ServedMethod = Exclude<HostMethod, (typeof PENDING_METHODS)[number]>;
 
-/** The permission each served host method needs (`log` needs none). */
+/**
+ * The permission each served host method needs (`log` needs none). A method of
+ * `EITHER_PERMISSION` takes any one of its row there instead (this row is its first).
+ */
 export const METHOD_PERMISSION: Readonly<Record<ServedMethod, Permission["perm"] | undefined>> = {
   "project.snapshot": "project:read",
   "project.view": "project:read",
   "net.fetch": "net",
   "net.read": "net",
   log: undefined,
+  "media.pcm": "media:read",
+  "analysis.get": "project:read",
+  "analysis.find": "project:read",
+  "job.submit": "jobs:submit",
+};
+
+/** Methods either of whose permissions is enough (spec 8 §3.6: `project:read` or `media:read`). */
+export const EITHER_PERMISSION: Readonly<Partial<Record<ServedMethod, ReadonlyArray<Permission["perm"]>>>> = {
+  "analysis.get": ["project:read", "media:read"],
+  "analysis.find": ["project:read", "media:read"],
 };
 
 /** The invoker as rights read it: a principal's kind, id, scopes and project reach. */
@@ -215,6 +228,18 @@ export function requirePermission(rights: JobRights, perm: Permission["perm"]): 
   const scope = (SCOPE_OF_PERMISSION as Record<string, PluginScope | undefined>)[perm];
   if (scope !== undefined && !rights.scopes.includes(scope)) return permissionDenied(perm, "invoker");
   return undefined;
+}
+
+/**
+ * Whether `rights` hold any one of `perms` (8C Task 16 design decision 2): the first one held is
+ * enough. A refusal names `missing: invoker` for a permission that is granted but whose scope the
+ * invoker lacks, else the first permission with `missing: grant`.
+ */
+export function requireAnyPermission(rights: JobRights, perms: ReadonlyArray<Permission["perm"]>): FinError | undefined {
+  const refusals = perms.map((p) => requirePermission(rights, p));
+  if (refusals.some((r) => r === undefined)) return undefined;
+  const invoker = refusals.find((r) => (r?.details as { missing?: unknown } | undefined)?.missing === "invoker");
+  return invoker ?? permissionDenied(perms[0] ?? "", "grant");
 }
 
 /** The principal of a job's owner as it is now, or `undefined` when it has ended. */

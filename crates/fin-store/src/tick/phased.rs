@@ -204,6 +204,9 @@ fn pass<A: StoreAccess>(access: &mut A) -> Result<Option<Option<ImportReport>>, 
     access.with(|s| s.pass_apply(p.started, read)).transpose()
 }
 
+/// One lease's fencing re-check, as a poll's folder I/O found it.
+type LeaseCheck = Result<u64, LeaseLost>;
+
 /// The tick (module docs, "One tick"), one step at a time through `access`.
 fn run<A: StoreAccess>(
     access: &mut A,
@@ -235,14 +238,17 @@ fn run<A: StoreAccess>(
         access.with(|s| s.follow.last_export_ms = Some(crate::commit::now_ms()));
     }
     if due {
-        // The fencing re-check's folder I/O, of the lease in force now (if a real one).
-        let Some(fence) = access.with(|s| s.recheck_fence()) else {
+        // The fencing re-check's folder I/O, of the leases in force now (the real ones).
+        let Some(fences) = access.with(|s| s.recheck_fences()) else {
             return Ok(None);
         };
-        let checked = fence.map(|f| {
-            let r = f.check();
-            (f, r)
-        });
+        let checked: Vec<_> = fences
+            .into_iter()
+            .map(|(b, f)| {
+                let r = f.check();
+                (b, f, r)
+            })
+            .collect();
         let Some(again) = access.with(|s| s.lease_steps(checked)) else {
             return Ok(None);
         };
@@ -302,45 +308,53 @@ impl Store {
         due
     }
 
-    /// The lease a poll re-checks: the real one in force while holding (not a test lease).
-    fn recheck_fence(&self) -> Option<Arc<dyn LeaseFence>> {
-        match self.export.lease.real() {
-            Some(l) if !self.ctl.fixed && self.holding() => Some(l.fence()),
-            _ => None,
+    /// The leases a poll re-checks: the real ones held (not a test lease), by branch.
+    fn recheck_fences(&self) -> Vec<(String, Arc<dyn LeaseFence>)> {
+        if self.ctl.is_fixed() {
+            return Vec::new();
         }
+        self.export
+            .leases
+            .held()
+            .into_iter()
+            .filter_map(|b| {
+                let f = self.export.leases.real(&b)?.fence();
+                Some((b, f))
+            })
+            .collect()
     }
 
-    /// Steps 3–4 of a poll, under the lock: the re-check's verdict (`checked`, taken without
-    /// it, applied only to the lease it checked), then the retry. Whether an import pass is to
-    /// run at once (an acquisition whose block needs no wait).
-    fn lease_steps(
-        &mut self,
-        checked: Option<(Arc<dyn LeaseFence>, Result<u64, LeaseLost>)>,
-    ) -> bool {
-        if self.ctl.fixed {
+    /// Steps 3–4 of a poll, under the lock: the re-check's verdicts (`checked`, taken without
+    /// it, each applied only to the lease it checked), lost leases dropped, then the
+    /// acquisition of each branch that has rows to export and no lease (spec 4 §4.9.3: an
+    /// export is a write; reads, idle branches and compaction acquire nothing here: a
+    /// compaction run takes its leases when it starts). Whether an import pass is to run at
+    /// once (an acquisition whose block needs no wait).
+    fn lease_steps(&mut self, checked: Vec<(String, Arc<dyn LeaseFence>, LeaseCheck)>) -> bool {
+        if self.ctl.is_fixed() {
             return false;
         }
-        if let Some((fence, r)) = checked
-            && self.export.lease.real().is_some_and(|l| fence.is(l))
-        {
-            self.recheck_result(r);
+        for (b, fence, r) in checked {
+            if self.export.leases.real(&b).is_some_and(|l| fence.is(l)) {
+                self.recheck_result(&b, r);
+            }
         }
         // A twin found by another project of this server id (spec 4 §4.9.1).
         if self.holding() && self.shared_refusal().is_some() {
             self.drop_shared();
             return false;
         }
-        if self.holding() {
-            return false;
-        }
-        self.release_lost();
-        // Acquiring stays under the lock: a takeover (a long call) must not race it.
-        self.try_acquire() && self.ctl.gate_needs_no_wait()
+        self.release_lost_all();
+        self.observe_main();
+        // Acquiring stays under the lock: a takeover (a long call) must not race it. Each
+        // attempt reads the folder, so a refused branch is tried again only after a beat.
+        let acquired = self.acquire_unexported();
+        acquired && self.ctl.gate_needs_no_wait()
     }
 
     /// Step 5 of a poll: the daily backup, or noting it due.
     fn backup_step(&mut self, opts: TickOptions) {
-        if self.ctl.fixed {
+        if self.ctl.is_fixed() {
             return;
         }
         let now_ms = crate::commit::now_ms();

@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 
 use fin_analyze::onnx_sessions::Models;
 use fin_plugin_api::protocol::handles::{Handle, HandleInfo, root_env_name};
-use fin_plugin_api::protocol::{ModelPath, PluginContext};
+use fin_plugin_api::protocol::{ModelPath, PluginContext, PluginError};
 use fin_plugin_sdk::onnx::{self, Onnx};
 use fin_plugin_sdk::roots::Roots;
 use serde_json::{Value, json};
@@ -219,4 +219,86 @@ fn decode_flac(path: &Path) -> Vec<f32> {
         out.extend(v);
     }
     out
+}
+
+/// The reference text of each clip [`clips`] gives, by id.
+pub fn texts() -> BTreeMap<String, String> {
+    let list = read_json(&repo().join("testdata/speech-fixtures.json"));
+    list["fixtures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| Some((f["id"].as_str()?.to_owned(), f["text"].as_str()?.to_owned())))
+        .collect()
+}
+
+/// The job's host side over an input held in memory and the model store (the analyzer's
+/// `model:<id>` reads go to the store's files; `media.pcm` copies are kept in memory).
+pub struct StoreIo<'a> {
+    pub env: &'a Env,
+    pub samples: Vec<f32>,
+    pub outputs: BTreeMap<String, Vec<u8>>,
+    pub ranges: Vec<(u64, u64)>,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+impl<'a> StoreIo<'a> {
+    pub fn new(env: &'a Env, samples: Vec<f32>) -> StoreIo<'a> {
+        StoreIo {
+            env,
+            samples,
+            outputs: BTreeMap::new(),
+            ranges: Vec::new(),
+            files: BTreeMap::new(),
+        }
+    }
+}
+
+impl fin_analyze::speech::JobIo for StoreIo<'_> {
+    fn pcm(
+        &mut self,
+        req: &fin_plugin_api::protocol::calls_analysis::MediaPcm,
+    ) -> Result<fin_plugin_api::protocol::calls_analysis::MediaPcmReply, PluginError> {
+        let r = req.range.unwrap();
+        self.ranges.push((r.from_ms, r.to_ms));
+        let n = self.samples.len();
+        let (a, b) = (
+            ((r.from_ms * 16) as usize).min(n),
+            ((r.to_ms * 16) as usize).min(n),
+        );
+        let file = format!("pcm-{}.f32", self.ranges.len());
+        let bytes = self.samples[a..b]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        self.files.insert(file.clone(), bytes);
+        Ok(fin_plugin_api::protocol::calls_analysis::MediaPcmReply {
+            file,
+            rate: 16_000,
+            channels: 1,
+            frames: (b - a) as u64,
+            start_sample: a as u64,
+        })
+    }
+
+    fn read(&mut self, handle: &str, path: &str, _cap: u64) -> Result<Vec<u8>, PluginError> {
+        if handle == "in" {
+            return Ok(self.files.remove(path).unwrap());
+        }
+        let id = handle.strip_prefix("model:").unwrap();
+        Ok(self.env.read(id, path))
+    }
+
+    fn output(&mut self, name: &str, bytes: &[u8]) -> Result<(), PluginError> {
+        self.outputs.insert(name.into(), bytes.to_vec());
+        Ok(())
+    }
+
+    fn cancelled(&self) -> bool {
+        false
+    }
+
+    fn progress(&self) -> fin_analyze::progress::Sink {
+        std::sync::Arc::new(|_| {})
+    }
 }

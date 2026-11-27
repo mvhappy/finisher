@@ -391,6 +391,10 @@ impl HeldLease for BranchLease {
         BranchLease::release(*self)
     }
 
+    fn relay_for(&self) -> Option<&str> {
+        self.inner.ours.mine.relay_for.as_deref()
+    }
+
     fn fence(&self) -> Arc<dyn LeaseFence> {
         Arc::new(BranchFence(self.inner.clone()))
     }

@@ -93,8 +93,10 @@ pub struct Compositor {
     shader_blends: bool,
     /// Whether `scale_nv12` may take the CPU path on a software adapter (`scale::cpu`).
     cpu_scale: bool,
-    /// The last render's readback (map and copy out), for diagnostics.
-    last_readback_micros: u64,
+    /// The last render's or GPU `scale_nv12`'s readback (map and copy out), for diagnostics.
+    pub(crate) last_readback_micros: u64,
+    /// The last `scale_nv12` took the CPU path (`scale::cpu`), for diagnostics.
+    pub(crate) last_scale_on_cpu: bool,
 }
 
 impl Compositor {
@@ -119,13 +121,22 @@ impl Compositor {
             shader_blends: false,
             cpu_scale: true,
             last_readback_micros: 0,
+            last_scale_on_cpu: false,
         }
     }
 
-    /// Microseconds the last successful [`Compositor::render`] spent reading the picture
-    /// back from the GPU (`render.stats`' `readback` phase).
+    /// Microseconds the last successful [`Compositor::render`] or [`Compositor::scale_nv12`]
+    /// spent mapping and copying its output out of the GPU once the GPU had finished the work
+    /// (`render.stats`' `readback` phase; the GPU's execution is the caller's `composite`). 0
+    /// after a scale on the CPU path, which reads nothing back.
     pub fn last_readback_micros(&self) -> u64 {
         self.last_readback_micros
+    }
+
+    /// Whether the last [`Compositor::scale_nv12`] was computed on the CPU
+    /// ([`Compositor::scales_on_cpu`]): its time is the CPU's, and nothing was read back.
+    pub fn last_scale_on_cpu(&self) -> bool {
+        self.last_scale_on_cpu
     }
 
     /// Sends every blend mode through `blend.wgsl`, never a fixed-function blend (to check the
@@ -197,6 +208,9 @@ impl Compositor {
             });
         }
         let (skipped, buffer) = self.scoped(gpu, out, |c| c.encode(gpu, plan, src, out, start))?;
+        // The render is waited for first, so the readback time is the map and copy out alone,
+        // as `scale_nv12`'s is (#113).
+        readback::wait(gpu)?;
         let started = std::time::Instant::now();
         let rgba8 = readback::read(gpu, &buffer, out.width, out.height)?;
         self.last_readback_micros =

@@ -481,7 +481,8 @@ fn a_supersede_fenced_out_before_its_write_writes_nothing() {
     let hash = seed_support::tx_hash_at(a.db_path(), MAIN, 4);
     let at = seed_support::wrong(a.project_at(MAIN, 4).unwrap());
     seed_support::write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
-    // The names are listed again.
+    // The names are listed again; `main` stays held throughout (bound: no idle release).
+    let _bound = integration_support::bind_main(&a);
     e.advance_held(&a, 61);
     let server = a.server_id().to_string();
     let a = Shared::new(a);

@@ -436,16 +436,13 @@ describe("engine events in the registry", () => {
     expect(r.isOpen(projectId)).toBe(true);
     expect(r.dirOf(projectId)).toBe(join(tmp, "p"));
     expect(r.openDirs()).toEqual([join(tmp, "p")]);
-    // Closed means released (the close wrote a released lease record): the reopened engine
-    // takes it at once, not after the ~60 s staleness wait.
-    const end = Date.now() + 10_000;
-    while (((await run(r.status(projectId))) as Status).lease.state !== "held") {
-      if (Date.now() > end) throw new Error("the reopened engine never took the lease");
-      await new Promise((res) => setTimeout(res, 100));
-    }
-    expect(r.engineOf(projectId)).not.toBe(first);
+    // Closed means released (the close wrote a released lease record): the reopened engine's
+    // first commit takes it at once, not after the ~60 s staleness wait (leases are taken on
+    // demand, U2 stage 3 Task 6).
     expect(((await run(r.snapshot(projectId, "main"))) as { rev: number }).rev).toBe(1);
+    expect(r.engineOf(projectId)).not.toBe(first);
     await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
+    expect(((await run(r.status(projectId))) as Status).lease.state).toBe("held");
   });
 
   test("a subscriber, or a long call, keeps an engine from closing idle", async () => {

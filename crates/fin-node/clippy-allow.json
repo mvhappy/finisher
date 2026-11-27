@@ -172,6 +172,10 @@
     "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
   },
   {
+    "path": "tests/pcm_copy.rs",
+    "reason": "Tests build and inspect temporary cache entries and job inputs by path; none is a library reader."
+  },
+  {
     "path": "src/models",
     "reason": "The model store's own directories under server data (plugins/models/), never a library path."
   },

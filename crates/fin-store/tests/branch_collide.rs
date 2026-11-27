@@ -204,6 +204,8 @@ fn poll_until_held(e: &Env, s: &mut Store, max: u64) {
         e.advance(2);
         waited += 2;
         e.poll(s);
+        // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
+        s.acquire_for_test(fin_store::MAIN);
     }
 }
 
@@ -377,7 +379,7 @@ fn late_same_id_seen_first_converges() {
     assert_eq!(names(&f), names(&b));
     assert_eq!(f.head("y-side"), 2, "nothing of A's on B's br1");
     assert_eq!(aside(&f), aside(&b));
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
     // B edits its br1; F follows.
     on(&mut b, "y1", &br1, vec![insert(3, &a1)]);
     e.flush(&mut b);

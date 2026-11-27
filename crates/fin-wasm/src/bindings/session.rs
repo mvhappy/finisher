@@ -101,6 +101,13 @@ impl Session {
         Ok(plan_hash(&plan))
     }
 
+    /// `{rate, end, resolution}` of `timeline`, as JSON (the player's clock and end, 6F Task 16).
+    #[wasm_bindgen(js_name = timelineJson)]
+    pub fn timeline_json(&self, timeline: &str) -> Result<String, JsValue> {
+        let info = self.0.timeline(timeline).map_err(|e| throw(&e))?;
+        Ok(json_of(&info))
+    }
+
     /// The audio plan of `timeline` over `[from, to)`, as JSON.
     #[wasm_bindgen(js_name = audioJson)]
     pub fn audio_json(&self, timeline: &str, from: &str, to: &str) -> Result<String, JsValue> {

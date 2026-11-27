@@ -311,6 +311,7 @@ export class VettedOriginals {
   readonly #list: StatementSync;
   readonly #put: StatementSync;
   readonly #drop: StatementSync;
+  readonly #holds: StatementSync;
 
   constructor(db: DatabaseSync, opts: VettedOptions = {}) {
     this.#clock = opts.clock ?? Date.now;
@@ -327,6 +328,12 @@ export class VettedOriginals {
          fingerprint = excluded.fingerprint, vettedAt = excluded.vettedAt, vettedBy = excluded.vettedBy, how = excluded.how, declined = excluded.declined`,
     );
     this.#drop = db.prepare("DELETE FROM vetted_originals WHERE projectId = ? AND asset = ?");
+    this.#holds = db.prepare("SELECT 1 FROM vetted_originals WHERE projectId = ? AND fingerprint = ? LIMIT 1");
+  }
+
+  /** Whether a probe this server ran recorded `fingerprint` for any asset of `projectId` (one project's rows). */
+  holds(projectId: string, fingerprint: string): boolean {
+    return this.#holds.get(projectId, fingerprint) !== undefined;
   }
 
   get(projectId: string, asset: string): VettedRow | undefined {

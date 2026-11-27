@@ -247,11 +247,13 @@ fn a_collision_leaves_the_smaller_device_hash() {
 /// Polls `s` (the clock moving) until it holds the lease.
 fn take_lease(e: &Env, s: &mut Store) {
     for _ in 0..60 {
-        if held_epoch(s).is_some() && s.read_only().is_none() {
+        if held_epoch(s).is_some() && s.read_only_for(MAIN).is_none() {
             return;
         }
         e.advance(2);
         e.poll(s);
+        // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
+        s.acquire_for_test(fin_store::MAIN);
     }
     panic!("never took the lease: {:?}", s.lease_state());
 }
@@ -350,6 +352,8 @@ fn a_twin_refuses_every_write_until_reopened() {
     fs::write(&path, serde_json::to_vec(&claim).unwrap()).unwrap();
     a.close().unwrap();
     let mut a = e.open("a");
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    a.acquire_for_test(MAIN);
     assert!(
         held_epoch(&a).is_some(),
         "the reopened server holds the lease"

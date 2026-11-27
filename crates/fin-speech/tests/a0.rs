@@ -59,6 +59,10 @@ fn cases() -> Vec<Case> {
             features::a0_parakeet_mel_speechlike(),
         ),
         ("12-assemble-fixture", assemble_case::a0_assemble_fixture()),
+        (
+            "13-features-whisper-boundary-rows",
+            features::a0_whisper_boundary_rows(),
+        ),
     ]
 }
 

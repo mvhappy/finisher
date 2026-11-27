@@ -397,7 +397,7 @@ describe("approval", () => {
 
   test("enable_content_pack_validates_its_required_features", async () => {
     // A pack an older or other build installed, whose stored manifest requires an id this host
-    // does not serve (`call:job.submit` is typed but pending), re-enables nowhere: not even on a
+    // does not serve (`call:media.frames` is reserved, not served), re-enables nowhere: not even on a
     // server without a code-plugin host.
     const s = await setup({ packages: ["@acme/pack@1.0.0"] });
     await install(s, "@acme/pack");
@@ -407,10 +407,10 @@ describe("approval", () => {
     const manifest = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     // The store is read-only as installed.
     chmodSync(file, 0o644);
-    writeFileSync(file, JSON.stringify({ ...manifest, requires: ["kind:captionStyles", "call:job.submit"] }));
+    writeFileSync(file, JSON.stringify({ ...manifest, requires: ["kind:captionStyles", "call:media.frames"] }));
     const e = await failure(s.h["plugin.enable"]({ id: "@acme/pack" }, as(CONSOLE)));
     expect(e?.code).toBe("PLUGIN_HOST_API");
-    expect(e?.details).toMatchObject({ missing: ["call:job.submit"], plugin: "@acme/pack" });
+    expect(e?.details).toMatchObject({ missing: ["call:media.frames"], plugin: "@acme/pack" });
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false, state: "disabled" });
     // A manifest this host cannot read (a newer `manifestVersion`) is refused too.
     writeFileSync(file, JSON.stringify({ ...manifest, manifestVersion: 2 }));

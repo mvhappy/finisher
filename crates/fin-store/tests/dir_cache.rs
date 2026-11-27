@@ -34,17 +34,23 @@ fn on_a_linux_nfs_share_the_ordering_rule_waits_out_the_directory_attribute_cach
     let window = if on_mac { 65 } else { 35 };
     assert_eq!(b.dir_cache().window, Duration::from_secs(window));
     a.close().unwrap();
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(held_epoch(&b), Some(2), "taken at once (released)");
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(
+        b.read_only_for(fin_store::MAIN),
+        Some(ReadOnlyReason::CatchingUp)
+    );
     // The 10 s a Windows share waits is not enough here.
     e.advance(10);
     e.poll(&mut b);
-    assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
+    assert_eq!(
+        b.read_only_for(fin_store::MAIN),
+        Some(ReadOnlyReason::CatchingUp)
+    );
     e.advance(window - 10);
     e.poll(&mut b);
     assert_eq!(
-        b.read_only(),
+        b.read_only_for(fin_store::MAIN),
         None,
         "30 s of cached attributes plus 5 s waited out"
     );

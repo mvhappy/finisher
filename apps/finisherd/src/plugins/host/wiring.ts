@@ -14,7 +14,7 @@ import type { ControlStore } from "../../control/db.ts";
 import type { Credentials } from "../../auth/credentials.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry, KindSpec } from "../../jobs/kinds.ts";
-import { analyzeKind } from "../../jobs/kinds/analyze.ts";
+import { analyzeKind, installedAnalyzers } from "../../jobs/kinds/analyze.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { layerPlugins, type PluginsOptions } from "../registries.ts";
 import { PluginTables } from "../tables.ts";
@@ -24,7 +24,7 @@ import type { EgressTestHooks } from "./egress.ts";
 import { makePluginHost } from "./processes.ts";
 import type { RootDirs } from "../../media/roots.ts";
 import { type rootsSignal, serverRootDirs } from "./roots.ts";
-import { pluginCallDeps, type ServeSources } from "./serve.ts";
+import { type AnalysisSources, pluginCallDeps, type ServeSources } from "./serve.ts";
 
 export interface PluginWiringDeps {
   /** Links resolved. */
@@ -68,8 +68,19 @@ export const pluginWiring = (d: PluginWiringDeps) =>
       },
       /** The started engine: stops go to it, its job ends feed the crash loop. */
       bind: (engine: JobEngine): void => host.bind(engine),
-      /** Plugin host calls (Task 7) read live invokers, session branch reach and snapshots. */
-      serve: (s: ServeSources): void => host.serve(pluginCallDeps(s)),
+      /**
+       * Plugin host calls (Task 7) read live invokers, session branch reach and snapshots; the
+       * analysis calls and `job.submit` (8C Task 16) the caches, the reach evidence and `engine`.
+       */
+      serve: (s: Omit<ServeSources, "analysis">, a?: Pick<AnalysisSources, "engine" | "media" | "library" | "vetted">): void =>
+        host.serve(
+          pluginCallDeps({
+            ...s,
+            ...(a === undefined
+              ? {}
+              : { analysis: { ...a, analyses: () => d.analyses, analyzersOf: (via) => installedAnalyzers({ serverData: d.serverData, tables }, via), generation: (cls) => host.generations.of(cls) } }),
+          }),
+        ),
       /** The plugin registries' service and the commands' RPC service (they need the control store, audit and fonts). */
       served: (engine: JobEngine, suggestions: NonNullable<PluginsOptions["suggestions"]>) =>
         Layer.mergeAll(layerPlugins(d.serverData, { host: host.hooks, suggestions }), Layer.succeed(PluginCommandsTag, commands.service(engine))),

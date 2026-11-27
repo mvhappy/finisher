@@ -122,6 +122,31 @@ impl Film {
         self.server.restart();
         artifact
     }
+
+    /// Imports clip `clip`'s captions from its transcript onto `track`; the captions made.
+    fn import(&self, clip: &str, track: &str) -> Vec<String> {
+        let made = ok(self.fin(&[
+            "caption",
+            "import",
+            "--track",
+            track,
+            "--from-transcript",
+            clip,
+            "--style",
+            "preset:bold",
+        ]));
+        made["resolved"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                made["bindings"][c.as_str().unwrap()]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect()
+    }
 }
 
 /// "one two three … " words 1 s apart from 0.5 s.
@@ -306,6 +331,51 @@ fn transcript_cut_by_quote_dry_runs_then_commits_one_tx() {
         (Some(1), Some(2))
     );
     assert_eq!(cut["span"], json!(["6/5", "16/5"]));
+    // The caption track holds no caption: none is left behind (#728 O4).
+    assert!(done["resolved"].get("leftBehind").is_none(), "{done}");
+}
+
+/// #728 O4: the edit names each caption track holding captions of the clip's transcript that no
+/// member is on (with its captions ending after the first cut), never one of another
+/// transcript's captions, and none once a member is on it.
+#[test]
+fn a_paper_edit_names_the_caption_tracks_it_left_behind() {
+    let Some(mut f) = Film::new("a_paper_edit_names_the_caption_tracks_it_left_behind") else {
+        return;
+    };
+    let (c1, c2, cap) = (f.c1.clone(), f.c2.clone(), f.cap.clone());
+    f.seed('a', &counting(), 1);
+    f.seed(
+        'b',
+        &transcript(&[("alpha", 500, 900), ("beta", 1500, 1900)]),
+        1,
+    );
+    let mine = f.import(&c1, &cap);
+    assert_eq!(mine.len(), 4, "one block per word: {mine:?}");
+    let other = ok(f.fin(&["track", "add", "--kind", "caption"]));
+    let other = other["bindings"]["$track"].as_str().unwrap().to_string();
+    f.import(&c2, &other);
+    let cut = |f: &Film| {
+        ok(f.fin(&[
+            "transcript",
+            "cut",
+            &c1,
+            "--quote",
+            "two three",
+            "--dry-run",
+        ]))
+    };
+    // The cut starts at 1.2 s: "one" (0.5–0.9 s) still matches; c2's captions cite B's.
+    let plan = cut(&f);
+    assert_eq!(
+        plan["resolved"]["leftBehind"],
+        json!([{ "track": cap, "captions": mine[1..] }]),
+        "{plan}"
+    );
+    // "one" linked with c1: its track follows the edit, so none is left behind.
+    ok(f.fin(&["item", "link", &c1, &mine[0]]));
+    let plan = cut(&f);
+    assert!(plan["resolved"].get("leftBehind").is_none(), "{plan}");
 }
 
 /// Review focus: a quote is matched in the clip's own transcript, never another clip's.

@@ -14,7 +14,7 @@ import { Effect } from "effect";
 import type { BranchReach, SessionSource } from "../../agent/reach.ts";
 import { branchNotAllowed, branchNotReadable, outOfReach } from "../../chain/fixes.ts";
 import { finError } from "../../errors.ts";
-import { METHOD_PERMISSION, reaches, requirePermission, type ServedMethod } from "./rights.ts";
+import { EITHER_PERMISSION, METHOD_PERMISSION, reaches, requireAnyPermission, requirePermission, type ServedMethod } from "./rights.ts";
 
 /** The tag reach errors name. */
 const TAG = "plugin.call";
@@ -126,7 +126,10 @@ export function authorizeCall(rights: JobRights, perm: Permission["perm"] | unde
 /** The host methods that read a branch of the call's project (`project.snapshot`, `project.view`). */
 export const BRANCH_READS: ReadonlySet<HostMethod> = new Set<HostMethod>(["project.snapshot", "project.view"]);
 
-/** `authorizeCall` for a host method this host serves. */
+/** `authorizeCall` for a host method this host serves (a method of `EITHER_PERMISSION`: any one of its permissions). */
 export function authorizeMethod(rights: JobRights, method: ServedMethod, target: CallTarget, deps: ReachDeps): Effect.Effect<string | undefined, FinError> {
-  return authorizeCall(rights, METHOD_PERMISSION[method], target, deps, BRANCH_READS.has(method));
+  const either = EITHER_PERMISSION[method];
+  if (either === undefined) return authorizeCall(rights, METHOD_PERMISSION[method], target, deps, BRANCH_READS.has(method));
+  const denied = requireAnyPermission(rights, either);
+  return denied === undefined ? authorizeCall(rights, undefined, target, deps, BRANCH_READS.has(method)) : Effect.fail(denied);
 }

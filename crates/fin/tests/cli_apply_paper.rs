@@ -192,6 +192,8 @@ fn paper_quote_cut_echoes_words() {
         (&json!(40), &json!(52)),
         "{r}"
     );
+    // No caption track: none is left behind (#728 O4).
+    assert!(resolved.get("leftBehind").is_none(), "{r}");
     // The words are gone from the timeline: c1 ends before them, the right piece after.
     let right = r["bindings"]["$cut1_0"].as_str().unwrap().to_string();
     assert!(not_shown(sd, &dir, &c1, &quote(45, 46)));
@@ -448,6 +450,66 @@ fn paper_that_removes_nothing_is_noop() {
     let marker = json!({ "cmd": "marker.add", "args": { "at": "1s", "label": "m" } });
     let r = ok(apply(sd, &dir, &[], vec![all, marker]));
     assert_eq!(r["rev"], head + 1, "{r}");
+}
+
+/// #728 O4: a paper edit's `resolved` names the caption track of c1's transcript it left behind,
+/// as `transcript.cut`'s does.
+#[test]
+fn paper_names_the_caption_track_left_behind() {
+    let Some(mut server) = Server::start("paper_names_the_caption_track_left_behind") else {
+        return;
+    };
+    let (dir, t) = project(&mut server);
+    let sd = &server.sd;
+    let c1 = t.id("c1");
+    let track = ok(fin(sd, &dir, &["track", "add", "--kind", "caption"]));
+    let track = track["bindings"]["$track"].as_str().unwrap().to_string();
+    let args = [
+        "caption",
+        "import",
+        "--track",
+        &track,
+        "--from-transcript",
+        &c1,
+        "--style",
+        "preset:bold",
+    ];
+    let made = ok(fin(sd, &dir, &args));
+    let caps: Vec<String> = made["resolved"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            made["bindings"][c.as_str().unwrap()]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let resolved = try_quote(sd, &dir, &c1, &quote(40, 52)).unwrap();
+    let behind = resolved["leftBehind"].as_array().expect("leftBehind");
+    assert_eq!(behind.len(), 1, "{resolved}");
+    assert_eq!(behind[0]["track"], track, "{resolved}");
+    let named: Vec<&str> = behind[0]["captions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+    // The captions from the cut on: some, not the first, each one of the import.
+    assert!(
+        !named.is_empty() && !named.contains(&caps[0].as_str()),
+        "{resolved}"
+    );
+    assert!(
+        named.iter().all(|c| caps.iter().any(|x| x == c)),
+        "{resolved}"
+    );
+    assert_eq!(
+        named.last().copied(),
+        caps.last().map(String::as_str),
+        "{resolved}"
+    );
 }
 
 #[test]

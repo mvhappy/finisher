@@ -309,6 +309,7 @@ export const ERROR_CLASS = {
   POLICY_BUSY: "unavailable",
   PREVIEW_SESSION_CLOSED: "internal",
   PREVIEW_STALLED: "unavailable",
+  PREVIEW_UNSUPPORTED: "unavailable",
   PRICING_UNKNOWN: "unavailable",
   PRIVATE_FILE_UNSAFE: "internal",
   PROJECT_COPY: "validation",

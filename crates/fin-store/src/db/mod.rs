@@ -524,9 +524,14 @@ pub(crate) fn decode_snapshot(json: &str) -> Result<Option<Project>, StoreError>
     }
 }
 
-/// The highest commit (or import) epoch of any record, 0 for none.
-pub(crate) fn max_epoch(conn: &Connection) -> Result<u64, StoreError> {
-    let e: Option<i64> = conn.query_row("SELECT MAX(epoch) FROM txs", [], |r| r.get(0))?;
+/// The highest epoch of any record of `branch`, 0 for none (epochs are per branch, spec 4
+/// §4.9.3).
+pub(crate) fn max_epoch_of(conn: &Connection, branch: &str) -> Result<u64, StoreError> {
+    let e: Option<i64> = conn.query_row(
+        "SELECT MAX(epoch) FROM txs WHERE branch = ?1",
+        [branch],
+        |r| r.get(0),
+    )?;
     e.map_or(Ok(0), to_u64)
 }
 

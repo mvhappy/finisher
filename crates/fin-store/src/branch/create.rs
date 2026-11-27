@@ -114,7 +114,7 @@ impl Store {
             validate_branch_name(name)?;
         }
         loop {
-            if let Some(c) = self.write(&r.tx_id, r.dry_run, |ctx| plan_create(ctx, &r))? {
+            if let Some(c) = self.write(&r.tx_id, r.dry_run, &[], |ctx| plan_create(ctx, &r))? {
                 return Ok(c);
             }
             // Deduped; gone again (an import rewound it since): the create runs again.
@@ -158,7 +158,9 @@ impl Store {
             validate_branch_name(name)?;
         }
         loop {
-            if let Some(c) = self.write(&r.tx_id, r.dry_run, |ctx| plan_set(ctx, &r))? {
+            if let Some(c) =
+                self.write(&r.tx_id, r.dry_run, &[&r.branch], |ctx| plan_set(ctx, &r))?
+            {
                 return Ok(c);
             }
             if let Some(existing) = db::find_tx(&self.conn, &r.tx_id)? {
@@ -362,9 +364,9 @@ pub(crate) fn plan_create_with(
         );
         return Err(name_taken(&name, &ix, holder, fix));
     }
-    // The fence epoch (0 in a dry run, which keeps nothing): it orders an id collision with
-    // another server's record (Decision 33).
-    let epoch = ctx.epoch.unwrap_or(0);
+    // The child's own first lease epoch (spec 4 §4.9.3 "New branches"; 0 in a dry run, which
+    // keeps nothing): it orders an id collision with another server's record (Decision 33).
+    let epoch = ctx.epoch_of(&id)?;
     // The child is staged first, its index row and its fork state, so its head (`forkSeq`,
     // tip `forkHash`) is where its first record goes; the record's fold then replaces the
     // staged row (`index::absorb`).

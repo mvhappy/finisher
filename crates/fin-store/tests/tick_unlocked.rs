@@ -135,7 +135,7 @@ fn a_commit_during_an_unlocked_export_goes_into_the_next_segment() {
     );
     let f = e.open("f");
     assert_eq!(f.head(MAIN), 2);
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::LeaseHeld));
 }
 
 #[test]
@@ -211,7 +211,10 @@ fn an_import_applied_meanwhile_discards_the_paused_pass() {
     assert!(!rewound(&r), "a stale folder view must not rewind: {r:?}");
     assert_eq!(applied(&r), 0);
     assert_eq!(b.call(|s| s.head(MAIN)), 3);
-    assert_eq!(b.call(|s| s.read_only()), Some(ReadOnlyReason::LeaseHeld));
+    assert_eq!(
+        b.call(|s| s.read_only_for(MAIN)),
+        Some(ReadOnlyReason::LeaseHeld)
+    );
     let r = b.call(|s| e.poll(s));
     assert!(!rewound(&r) && applied(&r) == 0, "{r:?}");
     assert_eq!(b.call(|s| s.head(MAIN)), 3);
@@ -238,7 +241,7 @@ fn a_rebuild_during_an_unlocked_export_leaves_no_error() {
     assert_eq!(a.call(|s| s.export_error().cloned()), None);
     let r = a.call(|s| e.poll(s));
     assert_eq!(r.export.segments_written, 0);
-    assert_eq!(a.call(|s| s.read_only()), None);
+    assert_eq!(a.call(|s| s.read_only_for(MAIN)), None);
 }
 
 #[test]

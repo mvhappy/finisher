@@ -6,8 +6,8 @@
 //! Every row needs `FIN_MODELS_DIR` and the runtime ([`support`]); the A1 rows also the fixture
 //! clips. `FIN_A1_BLESS=1` rewrites the reference, on Linux x64 only.
 //!
-//! The decode glue of [`a1_outputs`] is test-only: Task 12 builds the analyzer's pipeline and
-//! points this row at it, against the same reference.
+//! [`a1_outputs`] runs the analyzer's own engines (`fin_analyze::engines`, Task 12), stage by
+//! stage, against the same reference.
 
 // The committed reference by path (crates/fin-analyze/clippy-allow.json).
 #![allow(clippy::disallowed_methods)]
@@ -16,9 +16,10 @@ mod support;
 
 use std::collections::BTreeMap;
 
+use fin_analyze::engines::{self, OnnxEngines};
 use fin_analyze::onnx_sessions::{Aligner, Parakeet, Vad, Whisper};
-use fin_core::CoreError;
-use fin_plugin_api::protocol::PluginError;
+use fin_analyze::speech::Engines;
+use fin_plugin_api::protocol::ModelPath;
 use fin_speech::features::{parakeet, whisper as wfeat};
 use fin_speech::verbalise::Lang;
 use fin_speech::{ctc, normalise, tdt, vad, whisper};
@@ -34,10 +35,6 @@ fn tone(seconds: usize) -> Vec<f32> {
     (0..16_000 * seconds)
         .map(|i| 0.5 * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / 16_000.0).sin() as f32)
         .collect()
-}
-
-fn core(e: PluginError) -> CoreError {
-    CoreError::new("ANALYSIS_FAILED", format!("{}: {}", e.code, e.message))
 }
 
 #[test]
@@ -59,6 +56,35 @@ fn silero_probs_on_tone_and_silence() {
         let s = v.probs(&clips[0].1).unwrap();
         assert!(s.iter().any(|&x| x > 0.9), "speech never above 0.9");
     }
+}
+
+/// Silero's state and context carry across calls (pass 1 pages the input): the probabilities
+/// of a clip streamed in pieces of whole windows, split at odd places, are bit-equal to one
+/// call over the whole clip.
+#[test]
+fn silero_stream_carries_state_across_calls() {
+    let Some(env) = support::env() else { return };
+    let Some(clips) = support::clips() else {
+        return;
+    };
+    let mut v = Vad::open(&env.models(), env.model(SILERO)).unwrap();
+    let samples = &clips[0].1;
+    let whole = v.probs(samples).unwrap();
+    let mut pieces = Vec::new();
+    let mut at = 0usize;
+    for (k, windows) in [37usize, 1, 120, 5].iter().cycle().enumerate() {
+        let end = (at + windows * 512).min(samples.len());
+        if samples.len() - end < 512 {
+            pieces.extend(v.stream(&samples[at..], k == 0).unwrap());
+            break;
+        }
+        pieces.extend(v.stream(&samples[at..end], k == 0).unwrap());
+        at = end;
+    }
+    assert_eq!(bits(&pieces), bits(&whole));
+    // A fresh start does reset it: the first piece again equals the whole's start.
+    let again = v.stream(&samples[..37 * 512], true).unwrap();
+    assert_eq!(bits(&again), bits(&whole[..37]));
 }
 
 #[test]
@@ -169,27 +195,15 @@ fn bits(v: &[f32]) -> Vec<u32> {
 }
 
 fn tdt_vocab(env: &Env) -> tdt::Vocab {
-    let text = String::from_utf8(env.read(PARAKEET, "tokenizer.vocab")).unwrap();
-    let pieces: Vec<&str> = text
-        .lines()
-        .map(|l| l.split('\t').next().unwrap())
-        .collect();
-    tdt::Vocab::new(&pieces)
+    engines::tdt_vocab(&env.read(PARAKEET, "tokenizer.vocab")).unwrap()
 }
 
 fn whisper_vocab(env: &Env) -> whisper::Vocab {
-    let ids = |file: &str| -> Vec<String> {
-        let map: BTreeMap<String, u32> = serde_json::from_slice(&env.read(WHISPER, file)).unwrap();
-        let mut v: Vec<(u32, String)> = map.into_iter().map(|(k, i)| (i, k)).collect();
-        v.sort();
-        v.into_iter().map(|(_, k)| k).collect()
-    };
-    let normal = ids("vocab.json");
-    let specials: Vec<String> = ids("added_tokens.json")
-        .into_iter()
-        .filter(|k| !normal.contains(k))
-        .collect();
-    whisper::Vocab::new(&normal, &specials).unwrap()
+    engines::whisper_vocab(
+        &env.read(WHISPER, "vocab.json"),
+        &env.read(WHISPER, "added_tokens.json"),
+    )
+    .unwrap()
 }
 
 // --- A1 ---
@@ -217,32 +231,16 @@ struct Reference {
 }
 
 fn a1_outputs(env: &Env, samples: &[f32]) -> ClipOut {
-    let m = env.models();
     let n = samples.len() as u64;
+    let models: Vec<ModelPath> = env.models.values().cloned().collect();
+    let mut io = support::StoreIo::new(env, Vec::new());
+    let mut e = OnnxEngines::new(env.models(), &models);
+    e.load_vocabularies(&mut io).unwrap();
     // VAD.
-    let probs = Vad::open(&m, env.model(SILERO))
-        .unwrap()
-        .probs(samples)
-        .unwrap();
+    let probs = e.vad(samples, true).unwrap();
     let regions = vad::regions(&probs, n, &vad::VadParams::default()).unwrap();
     // Parakeet: the whole clip (each fixture is under 30 s, one chunk).
-    let mut p = Parakeet::open(&m, env.model(PARAKEET)).unwrap();
-    let enc = p
-        .encode(&parakeet::FrontEnd::new().log_mel(samples))
-        .unwrap();
-    let vocab = tdt_vocab(env);
-    let blank = vocab.blank();
-    let config = tdt::TdtConfig {
-        blank,
-        durations: &tdt::DURATIONS,
-        max_symbols: tdt::MAX_SYMBOLS,
-    };
-    let mut joint = |frame: usize, last: u32, state: &_| {
-        p.joint(&enc, frame, last, state, blank, tdt::DURATIONS.len())
-            .map_err(core)
-    };
-    let tokens = tdt::greedy(enc.frames, Parakeet::initial_state(), &config, &mut joint).unwrap();
-    let words = tdt::words(&tokens, &vocab, 0).unwrap();
+    let words = e.parakeet_words(samples, 0).unwrap();
     let parakeet_text = words
         .iter()
         .map(|w| w.text.as_str())
@@ -253,14 +251,9 @@ fn a1_outputs(env: &Env, samples: &[f32]) -> ClipOut {
         .map(|w| w.time.map(|t| [t.start_ms, t.end_ms]).unwrap())
         .collect();
     // Whisper over the first 30 s, English forced.
-    let mut w = Whisper::open(&m, env.model(WHISPER)).unwrap();
-    w.encode(&wfeat::FrontEnd::new().log_mel_chunk(samples))
-        .unwrap();
-    let wv = whisper_vocab(env);
-    let prompt = wv.prompt(Lang::En).unwrap();
-    let mut decoder = |seq: &[u32]| w.logits(seq).map_err(core);
-    let decoded = whisper::greedy(&wv, &prompt, &mut decoder).unwrap();
-    let whisper_text = whisper::words(&wv, &decoded)
+    let whisper_text = e
+        .whisper_words(Lang::En, samples)
+        .unwrap()
         .iter()
         .map(|w| w.text.as_str())
         .collect::<Vec<_>>()
@@ -274,10 +267,7 @@ fn a1_outputs(env: &Env, samples: &[f32]) -> ClipOut {
     };
     let window = ctc::windows(&[chunk], n).unwrap()[0];
     let feed = &samples[window.start_sample() as usize..window.end_sample() as usize];
-    let (logits, frames) = Aligner::open(&m, env.model(WAV2VEC2))
-        .unwrap()
-        .logits(feed)
-        .unwrap();
+    let (logits, frames) = e.align(feed).unwrap();
     let lp = ctc::LogProbs::from_logits(&logits, frames).unwrap();
     let letters: Vec<&str> = spoken.iter().map(|w| w.text.as_str()).collect();
     let aligned = ctc::align_chunk(&window, &lp, &letters).unwrap();

@@ -279,7 +279,9 @@ fn a_fork_on_a_branch_makes_only_its_subtree_read_only() {
     drop(e);
 }
 
-/// Precedence (spec 4 §4.9.3): the project's reason, else the subtree's, else the lease's.
+/// Precedence (spec 4 §4.9.3): the project's reason, else the subtree's, else the lease's. The
+/// lease's reason is a branch's (U2 stage 3 Task 8): never the project's, and in
+/// `branches[].readOnly` under the subtree's.
 #[test]
 fn a_writes_reason_is_the_projects_then_its_subtrees_then_the_leases() {
     let Setup { e, mut f, br, .. } = setup(true);
@@ -288,9 +290,20 @@ fn a_writes_reason_is_the_projects_then_its_subtrees_then_the_leases() {
     let a1 = a1(&f);
     // The lease lost: the subtree's reason still outranks it; elsewhere the lease answers.
     f.set_test_lease(1, false);
-    let lease = f.read_only().expect("a lease reason");
+    assert_eq!(f.read_only(), None, "a lease reason is no project reason");
+    let lease = f.read_only_for(MAIN).expect("a lease reason");
+    assert_eq!(lease, ReadOnlyReason::LeaseLost);
     assert_eq!(f.read_only_for(one), Some(ReadOnlyReason::ChainFork));
     assert_eq!(f.read_only_for(two), Some(lease));
+    let rows: std::collections::BTreeMap<String, Option<BranchReadOnly>> = f
+        .status()
+        .branches
+        .into_iter()
+        .map(|b| (b.branch, b.read_only))
+        .collect();
+    assert_eq!(rows[one.as_str()], ro(ReadOnlyReason::ChainFork, one));
+    assert_eq!(rows[two.as_str()], ro(lease, two), "{rows:?}");
+    assert_eq!(rows[MAIN], ro(lease, MAIN), "{rows:?}");
     let err = refused(&mut f, "w1", one, vec![insert(1, &a1)]);
     assert_eq!(err.details["reason"], "CHAIN_FORK", "{err:?}");
     let err = refused(&mut f, "w2", two, vec![insert(1, &a1)]);
