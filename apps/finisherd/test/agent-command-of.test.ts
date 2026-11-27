@@ -35,7 +35,10 @@ function sample(rpc: RegistryRpc): unknown {
   return root;
 }
 
-/** Commands whose RPC and conditions another, earlier command repeats: the first one is named. */
+/**
+ * Commands whose RPC and conditions another, earlier command repeats: the first one is named.
+ * `<command>@<op>` is one `tx.commit` row of a command, by the op it matches.
+ */
 const SHARED: Record<string, string> = {
   status: "project.status",
   try: "branch.new",
@@ -44,7 +47,20 @@ const SHARED: Record<string, string> = {
   "item.trim": "clip.trim",
   "item.delete": "clip.delete",
   search: "library.search",
+  // A paper edit's transaction holds `item.split`s and `track.closeRange`s (8C Task 20a, #724).
+  "transcript.cut@item.split": "item.split",
+  "transcript.keep@item.split": "item.split",
+  "transcript.keep@track.closeRange": "transcript.cut",
 };
+
+/** The shared name `SHARED` gives one RPC row of `c`, if any. */
+function sharedName(c: RegistryCommand, rpc: RegistryRpc): string | undefined {
+  const op = rpc.match?.["tx.ops.*.op"];
+  return (typeof op === "string" ? SHARED[`${c.name}@${op}`] : undefined) ?? SHARED[c.name];
+}
+
+/** What a transaction of `item.split` alone is named besides `item.split`: the paper edits. */
+const SPLIT_ALSO = ["transcript.cut", "transcript.keep"];
 
 const dyn = (c: RegistryCommand) => c.dynamic === true;
 const tx = (...ops: object[]) => ({ projectId: "p", tx: { branch: "main", ops } });
@@ -58,7 +74,7 @@ describe("commandOf", () => {
         const payload = sample(rpc);
         const all = commandsOf(rpc.method, payload);
         expect(all, `${c.name} sample ${JSON.stringify(payload)}`).toContain(c.name);
-        expect(commandOf(rpc.method, payload), c.name).toBe(SHARED[c.name] ?? c.name);
+        expect(commandOf(rpc.method, payload), c.name).toBe(sharedName(c, rpc) ?? c.name);
         checked++;
       }
     }
@@ -90,7 +106,7 @@ describe("commandOf", () => {
     // A command that composes ops names the most specific one it holds, and `commandsOf` all,
     // with `batch` for a transaction of several ops.
     const composed = tx({ op: "item.split", item: "c1" }, { op: "item.link", items: [] });
-    expect(commandsOf("tx.commit", composed)).toEqual(["item.split", "item.link", "batch", "rpc:tx.commit"]);
+    expect(commandsOf("tx.commit", composed)).toEqual(["item.split", "item.link", ...SPLIT_ALSO, "batch", "rpc:tx.commit"]);
     expect(commandOf("tx.commit", tx({ op: "style.add" }, { op: "weird.op" }))).toBe("style.add");
     expect(commandsOf("tx.commit", tx({ op: "style.add" }, { op: "weird.op" }))).toContain("batch");
     // No row singles the transaction out: it is a `batch`.
@@ -100,11 +116,11 @@ describe("commandOf", () => {
     expect(commandsOf("tx.commit", { ...tx({ op: "weird.op" }), expectRev: 3 })).toEqual(["apply", "rpc:tx.commit"]);
     expect(commandsOf("tx.commit", { ...tx({ op: "a.b" }, { op: "c.d" }), expectRev: 3 })).toEqual(["apply", "batch", "rpc:tx.commit"]);
     // One known op is not a batch.
-    expect(commandsOf("tx.commit", tx({ op: "item.split" }))).toEqual(["item.split", "rpc:tx.commit"]);
+    expect(commandsOf("tx.commit", tx({ op: "item.split" }))).toEqual(["item.split", ...SPLIT_ALSO, "rpc:tx.commit"]);
     // A one-edit `apply` of a known op (pinned): named by its op, with `apply` among its names.
     const oneEdit = { ...tx({ op: "item.split", item: "c1" }), expectRev: 3 };
     expect(commandOf("tx.commit", oneEdit)).toBe("item.split");
-    expect(commandsOf("tx.commit", oneEdit)).toEqual(["item.split", "apply", "rpc:tx.commit"]);
+    expect(commandsOf("tx.commit", oneEdit)).toEqual(["item.split", ...SPLIT_ALSO, "apply", "rpc:tx.commit"]);
     // An update's plan is `plugin.update`; any other plan (and the approval step) `plugin.install`.
     expect(commandOf("plugin.plan", { id: "x", update: true })).toBe("plugin.update");
     expect(commandOf("plugin.plan", { id: "x" })).toBe("plugin.install");
@@ -137,7 +153,7 @@ describe("commandOf", () => {
     const host = (plugin: string, command: string) => ({ via: { plugin, command } });
     expect(commandOf("tx.commit", body, host("@acme/tools@1.2.0", "trim-silence"))).toBe("plugin:@acme/tools/trim-silence");
     expect(commandOf("tx.commit", body, host("plain@3.0.0", "go"))).toBe("plugin:plain/go");
-    expect(commandsOf("tx.commit", body, host("plain@3.0.0", "go"))).toEqual(["plugin:plain/go", "item.split", "rpc:tx.commit"]);
+    expect(commandsOf("tx.commit", body, host("plain@3.0.0", "go"))).toEqual(["plugin:plain/go", "item.split", ...SPLIT_ALSO, "rpc:tx.commit"]);
     expect(REGISTRY.commands.some((c) => c.name === "plugin:<id>/<command>" && c.dynamic === true)).toBe(true);
     // A payload's own `via` is the caller's claim: it names nothing.
     const claimed = { tx: { ops: [{ op: "item.split" }], via: { plugin: "trusted@1.0.0", command: "go" } } };
@@ -170,7 +186,7 @@ describe("commandOf", () => {
     // `plugin` must be `<id>@<version>` and `command` non-empty, else the via is absent.
     for (const [plugin, command] of [["plain", "go"], ["@acme/tools", "go"], ["plain@", "go"], ["@1.0.0", "go"], ["", "go"], ["plain@1.0.0", ""]]) {
       const names = commandsOf("tx.commit", body, { via: { plugin: plugin!, command: command! } });
-      expect(names, `${plugin} ${command}`).toEqual(["item.split", "rpc:tx.commit"]);
+      expect(names, `${plugin} ${command}`).toEqual(["item.split", ...SPLIT_ALSO, "rpc:tx.commit"]);
     }
   });
 
@@ -262,7 +278,7 @@ describe("command aliases", () => {
     expect(naming.commandsOf("tx.commit", put, { via: { plugin: "@acme/tools@1.0.0", command: "tidy" } })[0]).toBe("plugin:@acme/tools/tidy");
     expect(naming.commandsOf("plugin.command.run", { name: "plugin:@acme/tools/tidy" })).toEqual(["plugin:@acme/tools/tidy", "rpc:plugin.command.run"]);
     // The exported registry has no alias: the names are unchanged.
-    expect(commandsOf("tx.commit", aliasTx({ op: "item.split", item: "c1" }))).toEqual(["item.split", "rpc:tx.commit"]);
+    expect(commandsOf("tx.commit", aliasTx({ op: "item.split", item: "c1" }))).toEqual(["item.split", ...SPLIT_ALSO, "rpc:tx.commit"]);
   });
 
   test("the_journal_names_a_fin_call_by_its_command_id", () => {
