@@ -36,9 +36,9 @@ export interface AnalysisSources {
   /** The libraries' catalogues (`fingerprintReach`'s evidence 2), where the server has them. */
   readonly library?: Pick<LibraryService, "registry" | "deps"> | undefined;
   /** The vetted-originals record (evidence 1), where media runs. */
-  readonly vetted?: Pick<VettedOriginals, "get"> | undefined;
+  readonly vetted?: Pick<VettedOriginals, "get" | "holds"> | undefined;
   /** The analyzer ids of an installed plugin version's manifest. */
-  readonly analyzersOf: (via: string) => ReadonlyArray<string>;
+  readonly analyzersOf: (via: string) => ReadonlyArray<{ readonly id: string; readonly artifact: string }>;
   /** A class's authority generation now. */
   readonly generation: (cls: string) => number;
 }
@@ -72,6 +72,7 @@ export function pluginCallDeps(s: ServeSources): CallDeps {
             media: s.analysis.media,
             evidence: { vetted: s.analysis.vetted, catalogued: s.analysis.library === undefined ? undefined : cataloguedIn(s.analysis.library), liveMatch: liveMatchIn(p) },
             ort: () => (ort ??= locateOrt()),
+            ...(s.analysis.vetted === undefined ? {} : { vettedHolds: (project: string, fingerprint: string) => s.analysis!.vetted!.holds(project, fingerprint) }),
           },
           jobs: { submit: (owner, spec) => s.analysis!.engine.submit(owner, spec), analyzersOf: s.analysis.analyzersOf, generation: s.analysis.generation },
         }),

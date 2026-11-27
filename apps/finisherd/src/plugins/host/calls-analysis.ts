@@ -56,6 +56,11 @@ export interface AnalysisCallDeps {
   readonly evidence: FingerprintReachDeps;
   /** This host's ONNX Runtime (`locateOrt`), whose version is the runtime class `analysis.find` asks for. */
   readonly ort: () => OrtRuntime | FinError;
+  /**
+   * Whether a vetted row (evidence 1) of `projectId` holds `fingerprint`, for any of its assets:
+   * a job with a project and no branch (`plugin.analyze`) reaches its project's input this way.
+   */
+  readonly vettedHolds?: (projectId: string, fingerprint: string) => boolean;
   /** Tests: a lower `in/` budget per job. */
   readonly inputBytes?: number;
 }
@@ -165,6 +170,9 @@ export function makeAnalysisCalls() {
         assets = Object.entries(all).flatMap(([asset, record]) => (record.fingerprint === fingerprint ? [{ asset, record, fingerprint }] : []));
       }
       const own = assets.length > 0;
+      // A job with a project and no branch: the project's vetted row of the fingerprint (#684
+      // evidence 1 is keyed by project and asset, never by branch, so this widens nothing).
+      if (!own && project !== undefined && c.branch === undefined && deps.vettedHolds?.(project, fingerprint) === true) return true;
       // No asset of the project holds it: only a library row can (no vetted probe, no file).
       const ask = { ...askOf(c.rights), projectId: project ?? "", assets: own ? assets : [{ asset: "", record: null, fingerprint }], live: live && own };
       return (yield* fingerprintReach(own ? deps.evidence : { catalogued: deps.evidence.catalogued }, ask)).has(fingerprint);

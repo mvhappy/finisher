@@ -34,6 +34,8 @@ export interface World {
   assets: Record<string, Record<string, Record<string, Record<string, unknown>>>>;
   /** Fingerprints library `LIBRARY`'s catalogue holds (a caller with `library.read` reaches them). */
   catalogue: Set<string>;
+  /** `<project>\0<fingerprint>` of files that match their fingerprint now (the live check). */
+  files: Set<string>;
   /** The library lists each catalogue check was limited to (`undefined`: every library). */
   asked: Array<ReadonlyArray<string> | undefined>;
   /** `<project>\0<asset>` → the fingerprint a server-side probe recorded. */
@@ -106,12 +108,13 @@ export async function analysisRig(o: { manifest?: Record<string, unknown> } = {}
   opened.push(media);
   const analyses = analysesOver(cold.cache, cold.serverData, () => {});
   const everyone = (owner: JobOwner): Invoker => ({ ...owner, scopes: [...SCOPES] as never, projects: "*" });
-  const world: World = { assets: {}, catalogue: new Set(), asked: [], vetted: new Map(), live: everyone };
+  const world: World = { assets: {}, catalogue: new Set(), files: new Set(), asked: [], vetted: new Map(), live: everyone };
   const analysis: AnalysisCallDeps = {
     analyses: () => analyses,
     media: () => media,
     evidence: {
       vetted: { get: (project, asset) => (world.vetted.has(`${project}\u0000${asset}`) ? ({ fingerprint: world.vetted.get(`${project}\u0000${asset}`) } as never) : undefined) },
+      liveMatch: (project, _record, fingerprint) => Effect.succeed(world.files.has(`${project}\u0000${fingerprint}`)),
       catalogued: (principal, fps, only) => {
         world.asked.push(only);
         const reads = (principal.scopes as ReadonlyArray<string>).includes("library.read") && (only === undefined || only.includes(LIBRARY));
@@ -119,6 +122,7 @@ export async function analysisRig(o: { manifest?: Record<string, unknown> } = {}
       },
     },
     ort: () => ({ dir: cold.ortDir, version: "1.31.0" }),
+    vettedHolds: (project, fingerprint) => [...world.vetted].some(([k, fp]) => k.startsWith(`${project}\u0000`) && fp === fingerprint),
   };
   const deps: { -readonly [K in keyof CallDeps]: CallDeps[K] } = {
     live: (owner) => world.live(owner),

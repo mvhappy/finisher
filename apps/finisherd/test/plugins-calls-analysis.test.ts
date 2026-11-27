@@ -9,9 +9,10 @@
 import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCOPES } from "@finisher/contracts";
+import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { ANALYZE_KIND } from "../src/jobs/kinds/analyze.ts";
-import { AGENT, analysisRig, bigTranscript, CHUNK_FRAMES, closeAnalysisRigs, P1, P2, TEXT, tone, unavailable } from "./support/plugin-analysis-rig.ts";
+import { AGENT, analysisRig, LIBRARY, bigTranscript, CHUNK_FRAMES, closeAnalysisRigs, P1, P2, TEXT, tone, unavailable } from "./support/plugin-analysis-rig.ts";
 import { ID, PERSON, VERSION, writes } from "./support/plugin-cold-rig.ts";
 
 afterEach(closeAnalysisRigs);
@@ -30,11 +31,12 @@ async function world() {
   r.world.assets[P1] = { main: { a1: { kind: "media", fingerprint: FP1 }, a3: { kind: "media", fingerprint: FP_NONE } }, other: { a1: { kind: "media", fingerprint: FP1 } } };
   r.world.assets[P2] = { main: { a2: { kind: "media", fingerprint: FP2 } } };
   r.world.catalogue.add(FP_LIB);
-  // The server's own evidence that P1 holds a1's and a3's files (a vetted probe of each), and
-  // that the cold rig's analysis input `fp1` is a library file.
+  // The server's own evidence that P1 holds a1's, a3's and a6's files (a vetted probe of each);
+  // a6 is the cold rig's default analysis input `fp1`, a project file (no catalogue holds it).
+  r.world.assets[P1]!.main!.a6 = { kind: "media", fingerprint: "fp1" };
   r.world.vetted.set(`${P1}\u0000a1`, FP1);
   r.world.vetted.set(`${P1}\u0000a3`, FP_NONE);
-  r.world.catalogue.add("fp1");
+  r.world.vetted.set(`${P1}\u0000a6`, "fp1");
   return r;
 }
 
@@ -99,6 +101,10 @@ describe("media.pcm", () => {
     r.inDir(listed);
     expect(codeOf(await r.call(listed, "media.pcm", { fingerprint: FP_LIB, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
     expect(r.world.asked.at(-1)).toEqual(["01libraryzzzzzzzzzzzzzzzzz"]);
+    // Rights that list the library holding the file reach it.
+    const holding = r.job({ branch: "main", rights: { ...(job.rights as object), libraries: [LIBRARY] } as never });
+    r.inDir(holding);
+    expect(codeOf(await r.call(holding, "media.pcm", { fingerprint: FP_LIB, ...PCM }))).toBe("ok");
     // A job without a project or branch reaches a library file only (not even under `system`).
     const system = r.job({ owner: { kind: "system", id: "analysis" }, project: null });
     r.inDir(system);
@@ -207,14 +213,38 @@ test("media_pcm_pins_per_call: overlapping copies of one entry hold their own pi
   const key = await r.pcm(FP1, tone(64_000));
   const job = r.job({ branch: "main" });
   r.inDir(job);
-  const held: string[][] = [];
   const media = r.media;
-  r.serve({ media: () => ({ entriesFor: (q: { fingerprint: string }) => media.entriesFor(q), entryDir: (k: string) => media.entryDir(k), unpin: (k: string, h: string) => media.unpin(k, h), pin: async (k: string, h: string) => { const ok = await media.pin(k, h); held.push(await media.pinsOf(k)); return ok; } }) as never });
+  // The first copy holds its pin until the second has pinned: both are in flight at once.
+  let second: () => void = () => {};
+  const secondPinned = new Promise<void>((res) => (second = res));
+  let pins = 0;
+  let during: string[] = [];
+  const pin = async (k: string, h: string) => {
+    const ok = await media.pin(k, h);
+    if (++pins === 1) await secondPinned;
+    else {
+      during = (await media.pinsOf(k)).filter((x) => x.startsWith(`job:${job.id}`));
+      second();
+    }
+    return ok;
+  };
+  r.serve({ media: () => ({ entriesFor: (q: { fingerprint: string }) => media.entriesFor(q), entryDir: (k: string) => media.entryDir(k), unpin: (k: string, h: string) => media.unpin(k, h), pin }) as never });
   const both = await Promise.all([1, 2].map(() => r.call(job, "media.pcm", { asset: "a1", range: { fromMs: 0, toMs: 2000 }, ...PCM })));
   expect(both.map(codeOf)).toEqual(["ok", "ok"]);
-  const holders = new Set(held.flat().filter((h) => h.startsWith(`job:${job.id}`)));
-  expect(holders.size).toBe(2);
+  expect(new Set(during).size).toBe(2);
   expect((await media.pinsOf(key)).filter((h) => h.startsWith(`job:${job.id}`))).toEqual([]);
+});
+
+test("media_pcm_by_asset_on_the_live_check", async () => {
+  // Evidence 3: the asset's file matches its fingerprint now (no probe recorded, no catalogue).
+  const r = await world();
+  await r.pcm(FP2, tone(1600));
+  r.world.assets[P1]!.main!.a8 = { kind: "media", fingerprint: FP2 };
+  const job = r.job({ branch: "main" });
+  r.inDir(job);
+  expect(codeOf(await r.call(job, "media.pcm", { asset: "a8", ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+  r.world.files.add(`${P1}\u0000${FP2}`);
+  expect(codeOf(await r.call(job, "media.pcm", { asset: "a8", ...PCM }))).toBe("ok");
 });
 
 describe("analysis.get and analysis.find", () => {
@@ -398,6 +428,51 @@ describe("job.submit", () => {
     const own = await submit(r, job, r.cold.run(writes(), { fingerprint: FP1 }));
     expect(codeOf(own)).toBe("ok");
     expect(r.cold.host.calls.submits.chains()).toBe(1);
+  });
+
+  test("submitted_job_reads_own_project_input", async () => {
+    // Re-review of b529611d5 (#684): a `plugin.analyze` job has a project and no branch. Its
+    // input, a vetted (uncatalogued) file of its project, is reached by that project's vetted row.
+    const r = await world();
+    const FP7 = `fp2:${"7".repeat(64)}`;
+    r.world.assets[P1]!.main!.a7 = { kind: "media", fingerprint: FP7 };
+    r.world.vetted.set(`${P1}\u0000a7`, FP7);
+    await r.pcm(FP7, tone(1600));
+    const ref = await r.artifact(FP7);
+    const a = await submit(r, r.job({ branch: "main" }), r.cold.run({ sleepMs: 2000, ...writes() }, { fingerprint: FP7, n: 70 }));
+    if (!a.ok) throw new Error(JSON.stringify(a.error));
+    const view = await Effect.runPromise(r.cold.engine.get(a.value.job as string));
+    expect(view.project).toBe(P1);
+    r.inDir(view);
+    expect(codeOf(await r.call(view, "media.pcm", { fingerprint: FP7, ...PCM }))).toBe("ok");
+    expect(await r.call(view, "analysis.find", { fingerprint: FP7, kind: "transcript" })).toEqual({ ok: true, value: { ref } });
+    // Without a vetted row of the project: refused at submit, and a missed read for a branchless job.
+    const FP8 = `fp2:${"8".repeat(64)}`;
+    r.world.assets[P1]!.main!.a9 = { kind: "media", fingerprint: FP8 };
+    await r.pcm(FP8, tone(1600));
+    const refused = await submit(r, r.job({ branch: "main" }), r.cold.run(writes(), { fingerprint: FP8, n: 71 }));
+    expect(refused.ok || refused.error).toMatchObject({ code: "ARTIFACT_NOT_FOUND", details: { fingerprint: FP8 } });
+    const branchless = r.job({ id: "branchless" });
+    r.inDir(branchless);
+    expect(codeOf(await r.call(branchless, "media.pcm", { fingerprint: FP8, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    // Another project's vetted row is no evidence for this one.
+    r.world.vetted.set(`${P2}\u0000a2`, FP8);
+    expect(codeOf(await r.call(branchless, "media.pcm", { fingerprint: FP8, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    await r.cold.wait(a.value.job as string);
+  });
+
+  test("job_submit_mismatched_artifact_refused", async () => {
+    // A run whose artifact is not its recipe's id (or whose recipe is of another input) is refused
+    // before it is submitted: a dedupe on it could join another project's live job.
+    const r = await world();
+    const job = r.job({ branch: "main" });
+    const run = r.cold.run(writes(), { n: 72 });
+    const other = r.cold.run(writes(), { n: 73 });
+    const wrongRef = await submit(r, job, { ...run, artifact: other.artifact });
+    expect(wrongRef.ok || wrongRef.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "artifact" } });
+    const wrongInput = await submit(r, job, { ...run, input: { ...run.input, fingerprint: FP1 } });
+    expect(wrongInput.ok || wrongInput.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
+    expect(r.cold.host.calls.submits.chains()).toBe(0);
   });
 
   test("job_submit_owned_by_invoker_with_narrowed_rights", async () => {

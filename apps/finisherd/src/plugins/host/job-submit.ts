@@ -18,7 +18,8 @@
 // - **The cap:** 16 submits per root job: a submitted job's own submits count against the job
 //   that started the chain. Counted in memory, dropped once every job of the chain ended.
 import type { FinError, JobOwner, JobView, Priority } from "@finisher/contracts";
-import type { JobRights, JobSubmit } from "@finisher/core-types";
+import type { JobRights, JobSubmit, Recipe } from "@finisher/core-types";
+import { analysisArtifactRef } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../../errors.ts";
 import type { SubmitSpec } from "../../jobs/api.ts";
@@ -30,13 +31,15 @@ export const MAX_JOB_SUBMITS = 16;
 
 export interface JobSubmitDeps {
   readonly submit: (owner: JobOwner, spec: SubmitSpec) => Effect.Effect<JobView, FinError>;
-  /** The analyzer ids the installed manifest of `via` (`<id>@<version>`) declares; none when it is gone. */
-  readonly analyzersOf: (via: string) => ReadonlyArray<string>;
+  /** The analyzers (id, artifact kind) the installed manifest of `via` (`<id>@<version>`) declares; none when it is gone. */
+  readonly analyzersOf: (via: string) => ReadonlyArray<{ readonly id: string; readonly artifact: string }>;
   /** The class's authority generation now. */
   readonly generation: (cls: string) => number;
 }
 
 const RANK: Readonly<Record<Priority, number>> = { background: 0, normal: 1, interactive: 2 };
+
+const paramsInvalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field });
 
 const denied = (why: string, details: Record<string, unknown>): FinError =>
   finError("PLUGIN_PERMISSION_DENIED", `a plugin submits only its own analyses: ${why}`, { perm: "jobs:submit", ...details }, "submit plugin.analyze naming one of this plugin's own analyzers");
@@ -65,12 +68,20 @@ export function makeJobSubmits() {
       if (deps === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not take plugin submits", { method: "job.submit" }));
       const via = job.via?.plugin ?? "";
       if (p.kind !== ANALYZE_KIND) return yield* Effect.fail(denied(`${p.kind} is not a kind it may submit`, { kind: p.kind, reason: "kind" }));
-      const analyzer = (p.params as { analyzer?: unknown } | null)?.analyzer;
-      if (typeof analyzer !== "string" || !deps.analyzersOf(via).includes(analyzer)) {
+      const run = (p.params ?? {}) as { analyzer?: unknown; artifact?: unknown; recipe?: unknown; input?: { fingerprint?: unknown } };
+      const analyzer = run.analyzer;
+      const own = typeof analyzer === "string" ? deps.analyzersOf(via).find((a) => a.id === analyzer) : undefined;
+      if (own === undefined) {
         return yield* Effect.fail(denied("the analyzer is not one of its own", { kind: p.kind, reason: "analyzer", ...(typeof analyzer === "string" ? { analyzer } : {}) }));
       }
-      // A run without a string fingerprint is the engine's `JOB_PARAMS_INVALID`.
-      const fingerprint = (p.params as { input?: { fingerprint?: unknown } } | null)?.input?.fingerprint;
+      // The artifact is its recipe's, of the run's input, before it can dedupe onto a live job
+      // (another project's); the kind's `prepare` checks the rest. Malformed params are the engine's.
+      const fingerprint = run.input?.fingerprint;
+      if (run.recipe !== null && typeof run.recipe === "object") {
+        const made = yield* Effect.orElseSucceed(Effect.try(() => analysisArtifactRef(run.recipe as Recipe, own.artifact)), () => undefined);
+        if (made !== run.artifact) return yield* Effect.fail(paramsInvalid("artifact", "is not the id its recipe makes for the analyzer's kind"));
+        if ((run.recipe as { input?: { fingerprint?: unknown } }).input?.fingerprint !== fingerprint) return yield* Effect.fail(paramsInvalid("recipe", "is of another input than the run reads"));
+      }
       if (typeof fingerprint === "string" && !(yield* reached(fingerprint))) {
         return yield* Effect.fail(finError("ARTIFACT_NOT_FOUND", "nothing in this job's reach answers that", { fingerprint }, "analyze an input of the job's own project, or of a library it may read"));
       }
