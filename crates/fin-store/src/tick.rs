@@ -384,7 +384,7 @@ mod relay;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use acquire::in_id_order;
+pub(crate) use acquire::{Attempt, Begin, in_id_order};
 #[cfg(test)]
 pub(crate) use leases::Pending;
 pub(crate) use leases::{Gate, LeaseCtl};

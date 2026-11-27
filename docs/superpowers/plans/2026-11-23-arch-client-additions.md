@@ -528,13 +528,16 @@ would pass 500 lines), `src/bindings/session.rs`, `crates/fin-wasm/tests/pending
   everyone watching. Rejected: a separate "ghost geometry" message (a second, lossy description
   of the same edit).
 
-- [ ] **6.1 Failing tests:** `transient_draws_and_leaves_no_trace` (frames change; `pending()`,
+- [x] **6.1 Failing tests:** `transient_draws_and_leaves_no_trace` (frames change; `pending()`,
   `takeEvents()`, both hashes of state unchanged after `clear_transient`),
   `transient_replaced_not_stacked`, `invalid_transient_is_not_drawn`,
   `transient_bounds_refused` → FAIL. **6.2** implement. **6.3 Spec:** media §12: "Design
   (2026-11-23, #321): a drag is a transient overlay of ops in the core, drawn and never sent."
   **6.4 Verify:** `rtk cargo test -p fin-wasm`, `rtk pnpm --filter @finisher/preview test`,
   `rtk pnpm gates`. **Commit** `feat(fin-wasm): transient overlays for drags (#321)`.
+  Done for the Rust half (`crates/fin-wasm/src/core/transient.rs`, `tests/transient.rs`; the
+  bindings `setTransient`, `clearTransient`). Deferred to Task 5: the TypeScript half in
+  `packages/preview/src/session/pending.ts`, which does not exist before it.
 
 ## Task 7 (#321, arch D50): the presence contract, hub and RPCs
 

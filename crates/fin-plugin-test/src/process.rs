@@ -1,7 +1,8 @@
 //! A plugin process started as the real host starts it (sp8b Task 4's family): the runtime's
 //! program with a trailing `--warm` for a warm process, the environment allow-list plus
 //! `FIN_PLUGIN_PROTOCOL=1.0`, `ORT_DISABLE_TELEMETRY=1` (#157), the roots of its handles
-//! (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, arch D46, as `family.ts` sets them) and the private temp as
+//! (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, and a cold job's `IN|OUT`; arch D46, as `family.ts` and
+//! `cold.ts` set them) and the private temp as
 //! `TMPDIR`/`TEMP`/`TMP` and working directory, and stdio only. Its stdout is decoded strictly as
 //! the envelope's worker side (a plugin whose `hello` names a newer plugin protocol minor gets
 //! unknown types dropped, Decision 21); its stderr is kept. Its `start` is the plugin-facing
@@ -41,6 +42,15 @@ pub struct RunDirs {
     pub tmp: PathBuf,
     /// `pluginData` (when `fs pluginData` is declared) and whether it is writable.
     pub data: Option<(PathBuf, bool)>,
+    /// A cold job's halves (the `analyzer` profile), for processes started while set.
+    pub job: Option<JobDirs>,
+}
+
+/// A cold job's directories: `in/` (read) and `out/` (write), the handles `in` and `out`.
+#[derive(Debug, Clone)]
+pub struct JobDirs {
+    pub input: PathBuf,
+    pub output: PathBuf,
 }
 
 /// Variables copied from the harness's environment when present (`childEnv`'s allow-list).
@@ -64,6 +74,10 @@ pub fn roots(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(Handle, PathBuf)> {
     ];
     if let Some((d, _)) = &dirs.data {
         r.push((Handle::Data, d.clone()));
+    }
+    if let Some(j) = &dirs.job {
+        r.push((Handle::In, j.input.clone()));
+        r.push((Handle::Out, j.output.clone()));
     }
     r
 }
@@ -107,6 +121,9 @@ pub fn node_args(
     if let Some((d, _)) = &dirs.data {
         paths.push(d);
     }
+    if let Some(j) = &dirs.job {
+        paths.extend([j.input.as_path(), j.output.as_path()]);
+    }
     if paths
         .iter()
         .any(|p| p.to_string_lossy().contains(['*', ',']))
@@ -132,6 +149,11 @@ pub fn node_args(
     }
     args.push(flag("read", &dirs.tmp));
     args.push(flag("write", &dirs.tmp));
+    if let Some(j) = &dirs.job {
+        args.push(flag("read", &j.input));
+        args.push(flag("read", &j.output));
+        args.push(flag("write", &j.output));
+    }
     args.push(main.into());
     Ok(args)
 }
@@ -368,6 +390,7 @@ mod tests {
         let dirs = RunDirs {
             tmp: PathBuf::from("/run/tmp"),
             data: Some((PathBuf::from("/run/data"), false)),
+            job: None,
         };
         let env: Vec<(String, String)> = child_env(Path::new("/pkg"), &dirs)
             .into_iter()
@@ -408,6 +431,7 @@ mod tests {
         let none = RunDirs {
             tmp: PathBuf::from("/run/tmp"),
             data: None,
+            job: None,
         };
         let env = child_env(Path::new("/pkg"), &none);
         assert!(!env.iter().any(|(k, _)| k == "FIN_PLUGIN_ROOT_DATA"));

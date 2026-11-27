@@ -42,8 +42,10 @@ test("main_build_instantiates", async (t) => {
   const LOADERS = ["default", "initSync"];
   assert.deepEqual(
     Object.keys(wasm).filter((k) => !LOADERS.includes(k)).sort(),
-    ["FetchedFonts", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "version"],
+    ["FetchedFonts", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "schemaVersion", "version"],
   );
+  // #720: the model schema the build reads and writes its edits at (the skew harness reads it).
+  assert.ok(Number.isInteger(wasm.schemaVersion()) && wasm.schemaVersion() > 0, String(wasm.schemaVersion()));
   for (const k of LOADERS) assert.equal(typeof wasm[k], "function", k);
 });
 

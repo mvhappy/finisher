@@ -12,7 +12,14 @@
 //! - `fetch-title` (read-only): `GET https://api.example.org<path>` (default `/`) through the
 //!   host's broker and returns `{status, title}`, `title` being the trimmed text of the first
 //!   `<title>` element, or `null`.
+//! - `echo` (an analyzer, plan 8C Task 26): reads the input's audio through `media.pcm` (the
+//!   first 30 minutes at most) and writes a one-word transcript, `echo` over the audio it
+//!   heard, to `out/artifact.json` with its declared size; progress after the read and before
+//!   the write; a cancel between them is honoured.
 
+use fin_plugin_sdk::fin_plugin_api::protocol::calls_analysis::{
+    MAX_PCM_RANGE_MS, MediaPcm, MsRange,
+};
 use fin_plugin_sdk::model::{DeleteMode, ItemDelete, Op, Project, Rational, TrackKind};
 use fin_plugin_sdk::prelude::*;
 
@@ -23,6 +30,48 @@ const ORIGIN: &str = "https://api.example.org";
 struct RustTools;
 
 impl Plugin for RustTools {
+    const ANALYZERS: bool = true;
+
+    fn analyzer(&mut self, host: &Host, call: AnalyzerCall) -> Result<AnalyzeResult, PluginError> {
+        if call.analyzer() != "echo" {
+            return Err(call.unknown());
+        }
+        let input = &call.run.input;
+        let req = MediaPcm {
+            fingerprint: Some(input.fingerprint.clone()),
+            asset: None,
+            range: Some(MsRange {
+                from_ms: 0,
+                to_ms: input.duration_ms.clamp(1, MAX_PCM_RANGE_MS),
+            }),
+            rate: 16_000,
+            channels: 1,
+        };
+        let reply = host.media_pcm(&req)?;
+        // The whole file is read, as an analyzer reads its input (its size is the reply's).
+        host.read_whole("in", &reply.file, reply.frames * 4)?;
+        host.progress(1.0, Some(2.0), ProgressUnit::Items, Some("read"));
+        if host.cancelled() {
+            return Err(cancelled());
+        }
+        let end_ms = (reply.frames / 16).clamp(1, input.duration_ms.max(1));
+        let transcript = json!({
+            "language": "en",
+            "models": { "asr": "echo", "aligner": "none", "corrector": "none" },
+            "words": [{
+                "text": "echo", "startMs": 0, "endMs": end_ms, "conf": 1.0,
+                "timing": "asr", "filler": false
+            }],
+            "segments": [{ "startMs": 0, "endMs": end_ms, "words": [0, 1] }],
+            "silences": []
+        });
+        host.progress(2.0, Some(2.0), ProgressUnit::Items, Some("write"));
+        let artifact = call.artifact(host, "artifact.json", transcript.to_string().as_bytes())?;
+        Ok(AnalyzeResult {
+            artifacts: vec![artifact],
+        })
+    }
+
     fn command(&mut self, host: &Host, call: CommandCall) -> Result<CommandOut, PluginError> {
         match call.name.as_str() {
             "trim-silence" => {

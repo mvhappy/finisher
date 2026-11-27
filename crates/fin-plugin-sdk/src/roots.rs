@@ -437,6 +437,11 @@ impl HandleFile {
         self.read_at(0, usize::try_from(size).unwrap_or(usize::MAX))
     }
 
+    /// Flushes it to disk.
+    pub(crate) fn sync(&self) -> Result<(), PluginError> {
+        self.file.sync_all().map_err(|e| self.at().io("written", e))
+    }
+
     /// Writes all of `bytes` at `offset` (the file grows as needed).
     pub fn write_at(&mut self, offset: u64, bytes: &[u8]) -> Result<(), PluginError> {
         if self.mode == FileMode::Read {

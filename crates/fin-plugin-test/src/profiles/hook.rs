@@ -308,6 +308,7 @@ pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError>
         fixture: json!({ "source": snapshot.source, "rev": snapshot.rev }),
         commands: Vec::new(),
         hooks: hooks.into_iter().map(|h| h.report).collect(),
+        analyzers: Vec::new(),
         calls: std::mem::take(&mut runner.host.records),
         findings,
     })

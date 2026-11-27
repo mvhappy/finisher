@@ -56,6 +56,10 @@ pub struct Env {
     pub roots: Roots,
     pub handles: BTreeMap<String, HandleInfo>,
     pub models: BTreeMap<String, ModelPath>,
+    /// Each handle's root (`runtime:onnxruntime`, `model:<id>`), as a spawned process gets it.
+    pub root_dirs: Vec<(String, PathBuf)>,
+    /// The pinned ONNX Runtime version (`PluginContext.runtimes.onnxruntime.version`).
+    pub version: String,
     dirs: BTreeMap<String, PathBuf>,
 }
 
@@ -145,6 +149,8 @@ fn build() -> Option<Env> {
         roots,
         handles: ctx.handles,
         models,
+        root_dirs: env_roots,
+        version,
         dirs,
     })
 }

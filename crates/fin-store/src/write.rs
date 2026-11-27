@@ -34,6 +34,7 @@ use crate::db::{self, SNAPSHOT_EVERY};
 use crate::{Head, ReadOnlyReason, Store, StoreError, branch_not_found, refresh};
 
 mod leases;
+pub(crate) mod phase;
 mod refuse;
 pub(crate) use leases::refusal as lease_refusal;
 pub(crate) use refuse::writable;
@@ -322,8 +323,9 @@ impl Store {
         } else {
             self.resolve_targets(targets)
         };
-        // Every lease this write acquires, in any round: all let go if it is refused.
-        let (gate, mut taken) = (self.ctl.gate(), Vec::new());
+        // Every lease this write acquires, in any round (and in its folder phase,
+        // [`phase`]): all let go if it is refused.
+        let (gate, mut taken) = self.take_prepared(dry_run);
         let out = self.write_rounds(first_tx_id, dry_run, want, &mut taken, &mut f);
         if let Err(e) = &out
             && leases::lets_go(e)
