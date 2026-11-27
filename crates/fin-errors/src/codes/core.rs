@@ -174,6 +174,14 @@ pub struct MaskCycle {
     /// The op of the transaction that closed the loop (every op error carries it).
     #[serde(rename = "opIndex", default, skip_serializing_if = "Option::is_none")]
     pub op_index: Option<u64>,
+    /// A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code
+    /// counts as one a job can end with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for MaskCycle {
@@ -194,6 +202,14 @@ pub struct MaskSourceInUse {
     /// The `track.remove` op of the transaction (every op error carries it).
     #[serde(rename = "opIndex", default, skip_serializing_if = "Option::is_none")]
     pub op_index: Option<u64>,
+    /// A job's relays (`job`, `asset`, `fix`): fin-core's ops link into the worker, so the code
+    /// counts as one a job can end with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for MaskSourceInUse {

@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import { type FormatTemplate, type RangeRefs, SCHEMA_VERSION } from "@finisher/core-types";
+import { type FormatTemplate, type OriginalFact, type RangeRefs, SCHEMA_VERSION } from "@finisher/core-types";
 import { blake3Hex, Engine, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -351,6 +351,69 @@ describe("layer verdicts before export moves onto Pictures (Task 19)", () => {
   });
 });
 
+describe("the mask list's verdicts (arch D47, #314)", () => {
+  const ok = (asset: string, kind: OriginalFact["kind"] = "matte"): OriginalFact => ({ asset, kind, state: "ok" });
+  const refsOf = (items: RangeRefs["items"], more: Partial<RangeRefs> = {}): RangeRefs => ({ assets: [], fonts: [], unmeasured: [], items, ...more });
+
+  test("each list entry whose matte is unavailable is MATTE_MISSING {item, mask, matte, reason}; a legacy mask's stays the worker's", () => {
+    const masks = [
+      { mask: "mk1", matte: "m1" },
+      { mask: "mk2", matte: "m2" },
+      { mask: "mk3", matte: "m3" },
+      { mask: "mk4", matte: "m4" },
+      { mask: "mk5" },
+      { mask: "mk6", track: "t9" },
+    ];
+    const refs = refsOf([
+      { item: "c1", kind: "clip", assets: [], masks },
+      { item: "c2", kind: "clip", assets: ["m2"] },
+    ]);
+    const originals = [ok("m1"), { asset: "m2", kind: "matte", state: "missing" }, ok("m3", "media"), { asset: "m4", state: "missing" }] satisfies OriginalFact[];
+    const missing = (mask: string, matte: string, reason: string) => ({ code: "MATTE_MISSING", item: "c1", details: { matte, mask, reason } });
+    expect(layerFacts(refs, originals)).toEqual([missing("mk2", "m2", "missing"), missing("mk3", "m3", "notAMatte"), missing("mk4", "m4", "notAMatte")]);
+  });
+
+  test("a list past 16 entries is MEDIA_LIMIT {limit: masks} and no entry of it is checked; a frame past 4 composites is MEDIA_LIMIT {limit: matteTracks}", () => {
+    const over = Array.from({ length: 17 }, (_, i) => ({ mask: `mk${i}`, matte: "gone" }));
+    const refs = refsOf([{ item: "c1", kind: "clip", assets: [], masks: over }], { composites: 5 });
+    expect(layerFacts(refs, [])).toEqual([
+      { code: "MEDIA_LIMIT", item: "c1", details: { limit: "masks", count: 17, max: 16 } },
+      { code: "MEDIA_LIMIT", details: { limit: "matteTracks", count: 5, max: 4 } },
+    ]);
+    expect(layerFacts(refsOf([], { composites: 4 }), [])).toEqual([]);
+  });
+
+  test("a layer a matte track holds that an export cannot draw is reported on each reader, through nested tracks with via", () => {
+    const refs = refsOf(
+      [
+        { item: "c1", kind: "clip", assets: [], masks: [{ mask: "mk1", track: "t3" }] },
+        { item: "g1", kind: "graphic", assets: [] },
+        { item: "c3", kind: "clip", assets: [], masks: [{ mask: "mk2", track: "t4" }] },
+        { item: "i4", kind: "image", assets: [] },
+        { item: "c5", kind: "clip", assets: [], masks: [{ mask: "mk5", track: "t3" }] },
+      ],
+      {
+        mattes: [
+          { item: "c1", mask: "mk1", track: "t3", items: ["g1", "c3"] },
+          { item: "c3", mask: "mk2", track: "t4", items: ["i4"] },
+          { item: "c5", mask: "mk5", track: "t3", items: ["c3"] },
+        ],
+      },
+    );
+    const own = (item: string, kind: string) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", kind } });
+    const on = (item: string, details: object) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", ...details } });
+    const via = [{ track: "t3", source: "c3", mask: "mk2" }];
+    expect(layerFacts(refs, [])).toEqual([
+      own("g1", "graphic"),
+      own("i4", "image"),
+      on("c1", { mask: "mk1", track: "t3", source: "g1" }),
+      on("c1", { mask: "mk1", track: "t4", source: "i4", via }),
+      on("c3", { mask: "mk2", track: "t4", source: "i4" }),
+      on("c5", { mask: "mk5", track: "t4", source: "i4", via }),
+    ]);
+  });
+});
+
 describe("templates", () => {
   test("a bare name is first-party; a pack reference goes to the registry", async () => {
     expect((await Effect.runPromise(resolveTemplate("av1-web"))).name).toBe("av1-web");
@@ -536,6 +599,40 @@ describe("the facts gathered (Decision 9)", () => {
     expect(r.report.refusals.map((e) => e.code)).toEqual(["ORIGINALS_MISSING", "LAYER_UNAVAILABLE"]);
     const past = await Effect.runPromise(Effect.flip(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", from: "0", to: "9", template: av1Web(), purpose: "export" })));
     expect(past.code).toBe("INVALID_RANGE");
+  });
+
+  test("a matte track holding a layer an export cannot draw refuses the export up front, on the reader too (arch D47 plan step 7.1)", async () => {
+    const s = await setup();
+    const snap = JSON.parse(await s.engine.snapshot("main")) as { rev: number };
+    // A hidden video track holding an image (not drawn on the export path), read by an
+    // adjustment layer's track mask.
+    await s.engine.commit(
+      tx("t3", snap.rev, [
+        { op: "track.add", id: "$v2", timeline: "tl1", kind: "video" },
+        { op: "track.set", track: "$v2", path: "mute", value: true },
+        { op: "asset.add", id: "$img", kind: "image", location: inWork("gone.png"), fingerprint: `fp2:${"0".repeat(64)}`, image: { width: 4, height: 3 } },
+        { op: "item.insert", id: "$im", track: "$v2", at: "0", duration: "1/2", mode: "overwrite", kind: "image", asset: "$img" },
+        { op: "item.insert", id: "$adj", track: "t1", at: "0", duration: "1/2", mode: "overwrite", kind: "adjustment" },
+        { op: "mask.add", item: "$adj", id: "$mk", mask: { source: { kind: "track", track: "$v2", channel: "alpha" } } },
+      ]),
+    );
+    const deps = { serverData: s.serverData, projects: s.projects, freeBytes: async () => 1e12 };
+    const r = await run(exportPreflightOf(deps, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1Web(), purpose: "export" }));
+    const items = r.facts.render.refs.items;
+    const image = items.find((i) => i.kind === "image")?.item;
+    const reader = items.find((i) => i.kind === "adjustment");
+    const track = reader?.masks?.[0]?.track;
+    expect(reader?.masks).toEqual([{ mask: expect.stringMatching(/^mk/), track: expect.any(String) }]);
+    expect(r.facts.layers).toEqual([
+      { code: "LAYER_UNAVAILABLE", item: image, details: { reason: "notYet", kind: "image" } },
+      { code: "LAYER_UNAVAILABLE", item: reader?.item, details: { reason: "notYet", mask: reader?.masks?.[0]?.mask, track, source: image } },
+    ]);
+    expect(r.report.refusals.map((e) => e.code)).toEqual(["ORIGINALS_MISSING", "LAYER_UNAVAILABLE"]);
+    const rows = (r.report.refusals[1]?.details as { items: Array<{ item: string; source?: string }> }).items;
+    expect(rows.map((row) => [row.item, row.source])).toEqual([
+      [image, undefined],
+      [reader?.item, image],
+    ]);
   });
 });
 

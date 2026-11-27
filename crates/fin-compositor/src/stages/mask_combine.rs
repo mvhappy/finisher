@@ -35,8 +35,9 @@ use crate::picture::not_yet;
 use crate::placement::{frame_matte_mapping, matte_mapping};
 use crate::source::LayerIssue;
 
-/// The most enabled masks an item's list folds (arch D47 point 3 of Task 7).
-pub const MAX_MASKS: usize = 16;
+/// The most enabled masks an item's list folds (arch D47 point 3 of Task 7): fin-core's, which
+/// an export preflight's range facts count against too.
+pub const MAX_MASKS: usize = fin_core::eval::range::MAX_MASKS;
 
 /// Where the stage runs: on a layer's picture in its source space, or on an adjustment layer's
 /// accumulation (`frame` timeline px at `target` px), where the masks are in frame space.

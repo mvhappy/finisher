@@ -22669,12 +22669,64 @@
         },
         "kind": {
           "$ref": "#/$defs/ItemKind"
+        },
+        "masks": {
+          "description": "Its enabled mask list entries, in order (arch D47); omitted when none.",
+          "items": {
+            "$ref": "#/$defs/RangeMask"
+          },
+          "type": "array"
         }
       },
       "required": [
         "item",
         "kind",
         "assets"
+      ],
+      "type": "object"
+    },
+    "RangeMask": {
+      "description": "One enabled entry of an item's mask list: its id, and the `matte` asset or the `track` it\nreads (neither for a shape, or a kind this build does not know).",
+      "properties": {
+        "mask": {
+          "type": "string"
+        },
+        "matte": {
+          "type": "string"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mask"
+      ],
+      "type": "object"
+    },
+    "RangeMatte": {
+      "description": "A track a folded mask list reads: the reading `item`, its entry (`mask`), the `track`, and\nthe items that track holds over the reader's part of the range, once each, in the order met.",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mask": {
+          "type": "string"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "mask",
+        "track",
+        "items"
       ],
       "type": "object"
     },
@@ -22689,6 +22741,12 @@
           "type": "array",
           "uniqueItems": true
         },
+        "composites": {
+          "description": "The most track matte composites one instant of the range makes; omitted when 0.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "fonts": {
           "description": "The sha256s of the faces the range's caption blocks are measured and drawn with.",
           "items": {
@@ -22700,6 +22758,13 @@
         "items": {
           "items": {
             "$ref": "#/$defs/RangeItem"
+          },
+          "type": "array"
+        },
+        "mattes": {
+          "description": "Each track a folded mask list reads, with the items it holds under the reader (arch\nD47); omitted when empty.",
+          "items": {
+            "$ref": "#/$defs/RangeMatte"
           },
           "type": "array"
         },
