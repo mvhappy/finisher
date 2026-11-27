@@ -127,4 +127,23 @@ mod tests {
         assert_eq!(order(&mattes, &[layer("V1", &["C"])]), ["B", "C"]);
         assert!(order(&mattes, &[]).is_empty());
     }
+
+    /// #314 review: finisherd's export preflight declares the limits as literals; they are the
+    /// compositor's.
+    #[test]
+    fn preflight_limits_match_finisherd() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../apps/finisherd/src/media/preflight.ts");
+        let text = std::fs::read_to_string(path).unwrap();
+        let export = |name: &str| -> usize {
+            let prefix = format!("export const {name} = ");
+            let line = text
+                .lines()
+                .find_map(|l| l.strip_prefix(prefix.as_str()))
+                .unwrap_or_else(|| panic!("preflight.ts exports {name}"));
+            line.trim_end_matches(';').parse().unwrap()
+        };
+        assert_eq!(export("MAX_MASKS"), MAX_MASKS);
+        assert_eq!(export("MAX_MATTE_TRACKS"), MAX_MATTE_TRACKS);
+    }
 }

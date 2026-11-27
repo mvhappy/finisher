@@ -11,11 +11,17 @@
 //!   layer reading it, and through nested matte tracks. A list past [`MAX_MASKS`] entries is
 //!   not folded, so it reads no track (the compositor makes no composite of it); neither does a
 //!   layer only such a list's track holds.
-//! - The most track matte composites one instant of the range makes (`composites`), counted as
-//!   the compositor counts a frame's (`fin-compositor` `matte_track`): one a track a timeline
+//! - The most track matte composites one instant of the range makes (`composites`), modelled on
+//!   the compositor's count of a frame's (`fin-compositor` `matte_track`): one a track a timeline
 //!   instance reads (two readers of one instance share it; a nested item's timeline is an
-//!   instance of its own), the tracks a matte track's layers read too. An overlap shorter than a
-//!   frame counts as well: the walk knows no frame rate.
+//!   instance of its own), the tracks a matte track's layers read too. It is counted over time
+//!   spans, not frames (the walk knows no frame rate), so an overlap shorter than a frame
+//!   counts as well: an upper bound. It equals the compositor's count except for a nested item
+//!   drawn inside a composite: the compositor gives a nested group a new instance each time it
+//!   is entered (`source/enter.rs`), so a nested item on a drawn track that is also read as a
+//!   matte is entered twice (as a layer and inside the composite) and the compositor counts its
+//!   own track mattes twice, this walk once. Exports do not draw nested items yet
+//!   (`EXPORT_UNDRAWN_KINDS`), so no verdict differs today.
 
 use std::collections::HashMap;
 use std::rc::Rc;
