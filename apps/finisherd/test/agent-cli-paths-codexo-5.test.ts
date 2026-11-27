@@ -172,7 +172,7 @@ for (const mode of [false, true]) {
     console.log(JSON.stringify({ mode, links: 2000, readMs: elapsed, calls, total }));
     expect(total).toBeLessThanOrEqual(3 * 2000 + CALL_CONSTANT);
     // The 1 s deadline holds on Linux; on macOS and Windows only with FIN_STRICT_TIMING=1 (measured on
-    // one Mac, 136-433 ms at load 20, and on the Windows PC, 681-745 ms; never on a hosted runner),
+    // one Mac, 136-433 ms at load 20, and on the Windows PC, 452-554 ms when quiet; never on a hosted runner),
     // the repository's pattern for timing bounds.
     if (process.platform === "linux" || process.env.FIN_STRICT_TIMING === "1") expect(elapsed).toBeLessThan(GUARD_DEADLINE_MS);
     // No alias identities: recursive workspace symlinks aren't followed by scanForAlias.
