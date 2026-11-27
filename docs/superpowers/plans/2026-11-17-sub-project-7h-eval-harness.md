@@ -328,6 +328,13 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 - [ ] **Failing tests** (`fake-codex`): `codex_variant_runs`, `api_key_sign_in_refused`, `account_change_is_infra` (`PROVIDER_ACCOUNT_CHANGED` stops the CLI; the runner never confirms an account), `plan_limit_stops_cli`.
 - [ ] Implement; gates, e2e → PASS. **Commit** `feat(eval): Codex runner`.
 
+*As-built notes (2026-11-27, branch `sp7h-t10-codex`; not landed, see the blocker):*
+- **The model is named** (judge ruling): `--cli codex:<model>` or `--cli codex --model <model>`; a bare `--cli codex` and `codex:default` are usage errors. Deviation from "default unless named": every run is the first on fresh server data, where the planner knows no `model/list` until a session's probe or instance ran, so an unnamed model is refused `MODEL_UNKNOWN {reason: noDefault}` (`planner.ts` `codexModel`).
+- **Tests run `fake-codex`** through `--codex-bin` (only a fake install, its `fake-codex.json` beside it), passed to the server as `FIN_CODEX_BIN` on the test-hooks build; `checkCliSwitches` treats it as a fake, anything else needs the run's permit.
+- **An account change** is the server's refused start (`PROVIDER_ACCOUNT_CHANGED`, infra); the guard stops the CLI `accountChanged`, no retry, and nothing confirms the account.
+- **The token budget** bounds a Codex session (the gate runs once per Codex turn); a budget stop is scored as it stands.
+- **Blocker:** 7E Task 13 (Codex usage, cost basis) is not built: Codex usage carries no `costBasis` (`codex/map.ts` `TotalDeltaUsage`), so a ChatGPT session records `unknown` and the guard's cost check stops the run after the first session. `codex_variant_runs`, the mid-run sign-in and account-change tests wait for it.
+
 ---
 
 ## Batch D: tasks
