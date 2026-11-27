@@ -230,6 +230,30 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     }
   });
 
+  test("transient_json_contract", () => {
+    // #321 Task 6: a drag's overlay is drawn only, in neither hash, never queued or reported.
+    const { golden, project } = sessionGolden();
+    const s = wasm.Session.fromSnapshot(project, 7, undefined);
+    const marker = { op: "marker.add", id: "$m", timeline: golden.timeline, at: "1", label: "x" };
+    try {
+      const hashes = () => [s.stateHash(), s.speculativeHash()];
+      const before = hashes();
+      assert.equal(s.setTransient("self", JSON.stringify([marker])), undefined);
+      assert.deepEqual(hashes(), before);
+      assert.deepEqual(JSON.parse(s.pending()), []);
+      assert.deepEqual(JSON.parse(s.takeEvents()), []);
+      const full = thrown(() => s.setTransient("self", JSON.stringify(Array(17).fill(marker))));
+      assert.equal(full.code, "PENDING_FULL");
+      assert.deepEqual(full.details, { limit: 16, have: 17, what: "overlayOps" });
+      assert.equal(thrown(() => s.setTransient("self", "{")).code, "INVALID_FORMAT");
+      assert.equal(s.clearTransient("self"), undefined);
+      assert.equal(s.clearTransient("nobody"), undefined);
+      assert.deepEqual(hashes(), before);
+    } finally {
+      s.free();
+    }
+  });
+
   test("revisions_stay_safe_integers", () => {
     const { project, schemaVersion } = sessionGolden();
     const MAX = Number.MAX_SAFE_INTEGER;

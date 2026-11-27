@@ -116,7 +116,8 @@ pub const CODES: &[Entry] = &[
 /// `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
 /// pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
 /// of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
-/// dropped behind a sent one held past 4,096 records (#586).
+/// dropped behind a sent one held past 4,096 records (#586), and why a drag's transient overlay
+/// is refused (`core::transient`: 8 overlays, each 16 ops and 16 KiB of op JSON; nothing changes).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PendingFull {
@@ -125,7 +126,8 @@ pub struct PendingFull {
     /// What the queue would hold with the proposal.
     pub have: u64,
     /// What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied
-    /// since the frame of a held queue.
+    /// since the frame of a held queue; for an overlay, `overlays`, its `overlayOps` or its
+    /// `overlayBytes` of op JSON.
     pub what: PendingFullWhat,
 }
 
@@ -136,6 +138,9 @@ pub enum PendingFullWhat {
     Transactions,
     Bytes,
     Records,
+    Overlays,
+    OverlayOps,
+    OverlayBytes,
 }
 
 impl Details for PendingFull {

@@ -50,7 +50,7 @@ export type NetworkUnfilteredReason = "filterMissing" | "statusUnreadable";
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PendingFullWhat".
  */
-export type PendingFullWhat = "transactions" | "bytes" | "records";
+export type PendingFullWhat = "transactions" | "bytes" | "records" | "overlays" | "overlayOps" | "overlayBytes";
 
 /**
  * Each code's details, by code (an untyped code's are any object).
@@ -2999,7 +2999,8 @@ export interface PackageUnsafe {
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
  * pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
  * of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
- * dropped behind a sent one held past 4,096 records (#586).
+ * dropped behind a sent one held past 4,096 records (#586), and why a drag's transient overlay
+ * is refused (`core::transient`: 8 overlays, each 16 ops and 16 KiB of op JSON; nothing changes).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PendingFull".
@@ -3015,9 +3016,10 @@ export interface PendingFull {
   limit: number;
   /**
    * What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied
-   * since the frame of a held queue.
+   * since the frame of a held queue; for an overlay, `overlays`, its `overlayOps` or its
+   * `overlayBytes` of op JSON.
    */
-  what: "transactions" | "bytes" | "records";
+  what: "transactions" | "bytes" | "records" | "overlays" | "overlayOps" | "overlayBytes";
 }
 /**
  * `PLAN_EXPIRED` (8A Task 9b): `reason` `missing` (gone, used or never made), `expired` (at
@@ -5411,7 +5413,7 @@ export const PackageUnsafeSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const packageUnsafeMatches: Same<typeof PackageUnsafeSchema.Type, PackageUnsafe> = true;
-export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records"]);
+export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records", "overlays", "overlayOps", "overlayBytes"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),

@@ -5241,7 +5241,7 @@
     },
     "PendingFull": {
       "additionalProperties": false,
-      "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then. Also why a queued tx is\ndropped behind a sent one held past 4,096 records (#586).",
+      "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then. Also why a queued tx is\ndropped behind a sent one held past 4,096 records (#586), and why a drag's transient overlay\nis refused (`core::transient`: 8 overlays, each 16 ops and 16 KiB of op JSON; nothing changes).",
       "properties": {
         "have": {
           "description": "What the queue would hold with the proposal.",
@@ -5257,7 +5257,7 @@
         },
         "what": {
           "$ref": "#/$defs/PendingFullWhat",
-          "description": "What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied\nsince the frame of a held queue."
+          "description": "What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied\nsince the frame of a held queue; for an overlay, `overlays`, its `overlayOps` or its\n`overlayBytes` of op JSON."
         }
       },
       "required": [
@@ -5272,7 +5272,10 @@
       "enum": [
         "transactions",
         "bytes",
-        "records"
+        "records",
+        "overlays",
+        "overlayOps",
+        "overlayBytes"
       ],
       "type": "string"
     },

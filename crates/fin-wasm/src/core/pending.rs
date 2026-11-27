@@ -5,7 +5,8 @@
 //!
 //! - **Two states.** `committed` is the server's state at the session's rev; `speculative` is it
 //!   with the queue drawn. Frames and audio evaluate `speculative`; the state hash stays the
-//!   committed one. With nothing drawn the speculative state *is* the committed one.
+//!   committed one. With nothing drawn the speculative state *is* the committed one. A drag's
+//!   overlays are drawn over `speculative`, never in it ([`crate::core::transient`]).
 //! - **What a pending transaction is.** A client `Tx` with a client-made `txId`, normalized as
 //!   the store commits one ([`fin_core::normalize`]: a schema-1 shape upgraded) and applied as
 //!   the server applies a client's ([`fin_core::ApplyMode::Client`], ids from
