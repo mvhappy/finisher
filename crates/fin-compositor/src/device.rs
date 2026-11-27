@@ -150,6 +150,8 @@ pub struct Gpu {
     summary: AdapterSummary,
     /// The adapter's LUID on D3D12 ([`Gpu::luid`]); never in the summary or any report.
     luid: Option<u64>,
+    /// The canvas format of a browser device (`device_web.rs`).
+    canvas: Option<wgpu::TextureFormat>,
     lost: Arc<Mutex<Option<String>>>,
     uncaptured: Arc<Mutex<Option<CoreError>>>,
 }
@@ -187,19 +189,73 @@ fn no_device(
     }))
 }
 
-/// The adapter's device and queue.
-fn request_device(
-    adapter: &wgpu::Adapter,
-) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
+/// `GPU_UNAVAILABLE {choice: webgpu, reason}` from `Gpu::open_web`: the row's `noAdapter` when
+/// the browser gives no WebGPU adapter, `noDevice` (never `pinned`: the browser picks) when the
+/// adapter gives no device.
+#[cfg_attr(
+    not(all(target_arch = "wasm32", not(target_os = "wasi"))),
+    allow(dead_code)
+)]
+pub(crate) fn web_unavailable(no_device: bool, e: &dyn std::fmt::Display) -> CoreError {
+    let (what, details) = if no_device {
+        (
+            "device",
+            json!({ "choice": "webgpu", "reason": "noDevice", "pinned": false }),
+        )
+    } else {
+        (
+            "adapter",
+            json!({ "choice": "webgpu", "reason": "noAdapter" }),
+        )
+    };
+    CoreError::new("GPU_UNAVAILABLE", format!("WebGPU gave no {what}: {e}"))
+        .with_details(details)
+        .with_fix("use a browser with WebGPU enabled, or the server-rendered preview")
+}
+
+/// What every device is asked for, natively and in the browser (`device_web.rs`): no features,
+/// the downlevel limits raised to the adapter's resolution limits.
+pub(crate) fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
     let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+    wgpu::DeviceDescriptor {
         label: Some("fin-compositor"),
         required_features: wgpu::Features::empty(),
         required_limits: limits,
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::MemoryUsage,
         trace: wgpu::Trace::Off,
-    }))
+    }
+}
+
+/// The adapter's device and queue.
+fn request_device(
+    adapter: &wgpu::Adapter,
+) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
+    pollster::block_on(adapter.request_device(&device_descriptor(adapter)))
+}
+
+/// What `info` says of an adapter, with how it was chosen.
+pub(crate) fn summary_of(
+    info: &wgpu::AdapterInfo,
+    seen: u32,
+    pick: AdapterPick,
+    source: AdapterPinSource,
+) -> AdapterSummary {
+    AdapterSummary {
+        backend: backend_name(info.backend),
+        device_type: format!("{:?}", info.device_type),
+        name: info.name.clone(),
+        vendor: info.vendor,
+        device: info.device,
+        driver_major: driver_major(&info.driver_info),
+        software: info.device_type == wgpu::DeviceType::Cpu,
+        adapters_seen: seen,
+        pick,
+        pinned: source != AdapterPinSource::None,
+        pin_source: source,
+        driver_id: driver_id(&info.driver, &info.driver_info),
+        mesa: is_mesa(&info.driver_info),
+    }
 }
 
 impl Gpu {
@@ -252,9 +308,25 @@ impl Gpu {
             );
         }
         let adapter = found.adapter;
-        let info = adapter.get_info();
-        let luid = crate::luid::of(&adapter);
-        let software = info.device_type == wgpu::DeviceType::Cpu;
+        let summary = summary_of(&adapter.get_info(), found.seen, found.pick, found.source);
+        Ok(Gpu::assemble(
+            device,
+            queue,
+            summary,
+            crate::luid::of(&adapter),
+            None,
+        ))
+    }
+
+    /// A `Gpu` over `device`, with the device-lost and uncaptured-error hooks every device
+    /// gets (native and browser alike).
+    pub(crate) fn assemble(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        summary: AdapterSummary,
+        luid: Option<u64>,
+        canvas: Option<wgpu::TextureFormat>,
+    ) -> Gpu {
         let lost = Arc::new(Mutex::new(None));
         let sink = Arc::clone(&lost);
         device.set_device_lost_callback(move |reason, message| {
@@ -268,28 +340,19 @@ impl Gpu {
                 .unwrap_or_else(PoisonError::into_inner)
                 .get_or_insert(map_error(&e));
         }));
-        let summary = AdapterSummary {
-            backend: backend_name(info.backend),
-            device_type: format!("{:?}", info.device_type),
-            name: info.name.clone(),
-            vendor: info.vendor,
-            device: info.device,
-            driver_major: driver_major(&info.driver_info),
-            software,
-            adapters_seen: found.seen,
-            pick: found.pick,
-            pinned: found.source != AdapterPinSource::None,
-            pin_source: found.source,
-            driver_id: driver_id(&info.driver, &info.driver_info),
-            mesa: is_mesa(&info.driver_info),
-        };
-        Ok(Gpu {
+        Gpu {
             held: Some((device, queue)),
             summary,
             luid,
+            canvas,
             lost,
             uncaptured,
-        })
+        }
+    }
+
+    /// The canvas format a browser device was opened for (`Gpu::open_web`); `None` natively.
+    pub fn canvas_format(&self) -> Option<wgpu::TextureFormat> {
+        self.canvas
     }
 
     pub fn info(&self) -> AdapterSummary {
@@ -410,6 +473,22 @@ mod tests {
             let e = no_device(AdapterChoice::Auto, source, &"lost");
             assert_eq!(e.details["pinned"], json!(false), "{source:?}");
         }
+    }
+
+    #[test]
+    fn webgpu_refusals_use_the_rows_reasons() {
+        let adapter = web_unavailable(false, &"none");
+        assert_eq!(adapter.code, "GPU_UNAVAILABLE");
+        assert_eq!(
+            adapter.details,
+            json!({ "choice": "webgpu", "reason": "noAdapter" })
+        );
+        // Never pinned in a browser, so a worker would never retry it (`job_error`).
+        let device = web_unavailable(true, &"lost");
+        assert_eq!(
+            device.details,
+            json!({ "choice": "webgpu", "reason": "noDevice", "pinned": false })
+        );
     }
 
     #[test]

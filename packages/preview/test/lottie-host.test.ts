@@ -41,12 +41,13 @@ const MODULE = {} as WebAssembly.Module;
 const pass = { state: "pass" as const, blake3: "b".repeat(64), side: 1024 };
 
 describe("the Lottie host", () => {
-  it("lottie_client_off_until_t2", async () => {
-    // `lottie/client.json` stays off until Task 18 records a passing pair.
-    expect(LOTTIE_CLIENT).toBe(false);
-    expect([lottieSource(), lottieSource(true)]).toEqual(["server", "client"]);
+  it("lottie_client_follows_the_pair_lock", async () => {
+    // `lottie/client.json` is on since Task 18 recorded a passing pair (`third_party/lottie-pair.json`,
+    // `check-lottie-pair.mjs`); switched off, no worker starts and the layer is the server's raster.
+    expect(LOTTIE_CLIENT).toBe(true);
+    expect([lottieSource(), lottieSource(false), lottieSource(true)]).toEqual(["client", "server", "client"]);
     let spawned = 0;
-    const h = new LottieHost({ module: MODULE, spawn: () => (spawned++, fakeWorker([], () => "hang")) });
+    const h = new LottieHost({ enabled: false, module: MODULE, spawn: () => (spawned++, fakeWorker([], () => "hang")) });
     const r = await h.draw(job(pass, { n: 0 }));
     expect(r).toMatchObject({ ok: false, error: { code: "LAYER_UNAVAILABLE", details: { reason: "lottieUnmeasured", asset: "lt1" } } });
     expect(spawned).toBe(0);

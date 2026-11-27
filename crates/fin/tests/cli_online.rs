@@ -713,7 +713,14 @@ fn project_status_prints_json() {
     ok(run(&["asset", "add", "clip.mp4"]));
     let status = ok(run(&["project", "status"]));
     let st = &status["projectStatus"];
-    assert_eq!(st["lease"]["state"], "held", "{status}");
+    // Per branch (U2 stage 3 Task 12): `leases` by branch id and the server's `beat`.
+    assert_eq!(st["leases"]["main"]["state"], "held", "{status}");
+    assert!(
+        st.get("lease").is_none() && st.get("leaseCheck").is_none(),
+        "{status}"
+    );
+    assert!(st["beat"]["ageServerMs"].is_i64(), "{status}");
+    assert_eq!(st["beat"]["check"], Value::Null);
     assert_eq!(st["readOnly"], Value::Null);
     assert_eq!(st["busy"], Value::Null);
     assert_eq!(st["storage"], "local");
@@ -728,7 +735,20 @@ fn project_status_prints_json() {
     assert_eq!(outside["projectStatus"]["projectId"], st["projectId"]);
 
     let held = ok(run(&["project", "takeover"]));
-    assert_eq!(held["projectStatus"]["lease"]["state"], "held");
+    assert_eq!(held["projectStatus"]["leases"]["main"]["state"], "held");
+    // `--branch` names the lease taken over (default `main`), resolved to its id first.
+    let side = ok(run(&["branch", "new", "side"]))["branchInfo"]["id"].clone();
+    let side = side.as_str().unwrap().to_string();
+    let took = ok(run(&["project", "takeover", "--branch", "side"]));
+    assert_eq!(
+        took["projectStatus"]["leases"][&side]["state"], "held",
+        "{took}"
+    );
+    assert_error(
+        &run(&["project", "takeover", "--branch", "nope"]),
+        3,
+        "BRANCH_NOT_FOUND",
+    );
     let verify = ok(run(&["project", "verify"]));
     assert_eq!(verify["report"]["ok"], true, "{verify}");
     assert!(ok(run(&["project", "compact"]))["report"].is_object());
@@ -759,17 +779,31 @@ fn read_only_commit_exits_4() {
     };
     let run = |args: &[&str]| fin(&follower.sd, &dir, args);
     let status = ok(run(&["project", "status"]));
+    // `main`'s lease is held elsewhere: `main`'s reason, not the project's (U2 stage 3 Task 12).
+    let st = &status["projectStatus"];
+    assert_eq!(st["leases"]["main"]["state"], "heldElsewhere", "{status}");
+    assert_eq!(st["readOnly"], Value::Null, "{status}");
+    assert_eq!(st["branches"][0]["branch"], "main");
     assert_eq!(
-        status["projectStatus"]["lease"]["state"], "heldElsewhere",
+        st["branches"][0]["readOnly"]["reason"], "LEASE_HELD",
         "{status}"
     );
-    assert_eq!(status["projectStatus"]["readOnly"]["reason"], "LEASE_HELD");
     // It imports the writer's edit once exported (2 s), then refuses edits of its own.
     let deadline = Instant::now() + Duration::from_secs(20);
     while ok(run(&["status"]))["assets"] != json!([a1]) {
         assert!(Instant::now() < deadline, "the follower never imported a1");
         std::thread::sleep(Duration::from_millis(200));
     }
+    // `fin status` shows `main`'s own reason, with its fix.
+    let summary = ok(run(&["status"]));
+    assert_eq!(summary["readOnly"]["reason"], "LEASE_HELD", "{summary}");
+    assert_eq!(summary["readOnly"]["scope"], "main", "{summary}");
+    assert!(
+        summary["readOnly"]["fix"]
+            .as_str()
+            .is_some_and(|f| !f.is_empty())
+    );
+    assert_eq!(summary["leaseTable"][0]["lease"]["state"], "heldElsewhere");
     let refused = run(&[
         "clip",
         "insert",

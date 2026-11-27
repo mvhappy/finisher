@@ -13,7 +13,9 @@
 // Microsoft's H.264 MFT and Media Foundation's AAC; 6E Tasks 20–21) a `social-9x16-1080p`
 // export whose report names those encoders and the level, T5 on every decoded frame of it and
 // its `job.done` encoder; elsewhere refused (`EXPORT_TEMPLATE_UNSUPPORTED`). Then
-// the refusals: `--out` into
+// the reel export (`render-reel.mjs`, 6E Task 19: decodable clips, a caption, the Lottie graphic
+// and music; frame ids exact, −14 LUFS ± 0.1 LU; it needs the warmed font cache, `FIN_FONT_CACHE`).
+// Then the refusals: `--out` into
 // `.finisher/`, a trusted project `PreRender` hook that blocks (`HOOK_BLOCKED`); a long render
 // cancelled with `fin job cancel` (no file at the destination); a proxied clip's original moved
 // away (`ORIGINALS_MISSING` from `--check` and from `fin render`, exit 3, while `fin look` still
@@ -32,6 +34,8 @@ import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, check
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged, untag } from "./ids.mjs";
 import { digest, planGolden } from "./reel-lib.mjs";
+import { realCache, seedFonts } from "./reel-real.mjs";
+import { reelExport } from "./render-reel.mjs";
 import { FIXTURE_BUILDS } from "./scenarios.mjs";
 
 const HOOK = join(ROOT, "scripts", "e2e", "fixtures", "hooks", "hook.mjs");
@@ -98,6 +102,12 @@ const assetsOf = (e) => [...(e.details?.assets ?? []), ...(e.details?.refusals ?
 function oracle(jobDir, file, audioOut) {
   const out = cargo(["run", "-q", "--release", "-p", "fin-workers", "--example", "reference_render", "--", jobDir, "--export", file, "--audio-out", audioOut]);
   return JSON.parse(out.trim().split("\n").pop()).export;
+}
+
+/** `reference_render --regions`: the mean Y, U and V of each `<n>:<x>,<y>,<w>,<h>` of the export at `file`. */
+function regions(file, specs) {
+  const out = cargo(["run", "-q", "--release", "-p", "fin-workers", "--example", "reference_render", "--", "--regions", file, ...specs]);
+  return JSON.parse(out.trim().split("\n").pop()).regions;
 }
 
 /**
@@ -215,6 +225,9 @@ export async function run() {
   try {
     mkdirSync(sd, { recursive: true });
     writeFileSync(join(sd, "settings.json"), JSON.stringify(withAgentsOff({ fonts: { autoFetch: false } })));
+    // The reel export's caption face (step 4b, 6E Task 19) comes from the warmed font cache.
+    const fonts = realCache();
+    if (fonts) log(`seeded ${seedFonts(fonts, join(sd, "fonts"))} font cache files from ${fonts}`);
     server = await startServer(sd);
     const caps = fin(sd, tmp, ["media", "caps"]);
     if (!caps.gpu) {
@@ -322,6 +335,12 @@ export async function run() {
       for (const p of pairs) need(Math.abs(p.offset) <= AV_MAX_S, `A/V offset at frame ${p.frame}: ${(p.offset * 1e3).toFixed(4)} ms (≤ 1 ms)`);
       log(`A/V offsets: ${pairs.map((p) => `${(p.offset * 1e3).toFixed(4)} ms`).join(", ")}`);
     });
+
+    if (fonts) {
+      await timed("4b", "the reel export (6E Task 19): clips with frame ids, a caption, the Lottie graphic and music exported; ids exact, −14 LUFS ± 0.1 LU", () =>
+        reelExport({ sd, tmp, jobs, fin, finRaw, renderAside, oracle, regions, makeFixture, waitFor, need }),
+      );
+    } else log("step 4b: the reel export skipped (no warmed font cache: FIN_FONT_CACHE; FIN_REQUIRE_FONTS=1 fails instead)");
 
     const h264 = await timed(5, "fin render --template social-9x16-1080p: the H.264 export on macOS, supported on Windows (#234), else refused", async () => {
       const mode = platformTemplateMode(process.platform);

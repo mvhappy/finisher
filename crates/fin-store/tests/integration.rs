@@ -38,7 +38,7 @@ fn writer_and_follower_converge() {
         (2, 2)
     );
     assert!(matches!(
-        st.lease,
+        st.leases[MAIN],
         LeaseState::HeldElsewhere { epoch: 1, .. }
     ));
 
@@ -65,13 +65,19 @@ fn follower_commit_is_read_only_lease_held() {
     assert_eq!(again, t1);
     // Nothing of B's reaches the folder.
     assert_eq!(e.flush(&mut b), 0);
+    // `main`'s reason, not the project's (U2 stage 3 Task 12: `status.readOnly` is the
+    // project's alone, `branches[].readOnly` each branch's).
     let st = b.status();
-    let ro = st.read_only.unwrap();
-    assert_eq!(ro.reason, ReadOnlyReason::LeaseHeld);
-    assert!(!ro.fix.is_empty());
+    assert_eq!(st.read_only, None);
+    let ro = st.branches[0].read_only.clone().unwrap();
+    assert_eq!(
+        (ro.reason, ro.scope.as_str()),
+        (ReadOnlyReason::LeaseHeld, MAIN)
+    );
     let json = serde_json::to_value(b.status()).unwrap();
-    assert_eq!(json["readOnly"]["reason"], "LEASE_HELD");
-    assert_eq!(json["lease"]["state"], "heldElsewhere");
+    assert_eq!(json["readOnly"], serde_json::Value::Null);
+    assert_eq!(json["branches"][0]["readOnly"]["reason"], "LEASE_HELD");
+    assert_eq!(json["leases"]["main"]["state"], "heldElsewhere");
     assert_eq!(json["storage"], "local");
 }
 
@@ -248,7 +254,7 @@ fn status_events_only_on_change() {
         [StoreEvent::Status(st)] => st.clone(),
         other => panic!("{other:?}"),
     };
-    assert_eq!(st.lease, LeaseState::Held { epoch: 1 });
+    assert_eq!(st.leases[MAIN], LeaseState::Held { epoch: 1 });
     assert_eq!(st.read_only, None);
     assert_eq!(st.warnings, [], "{:?}", st.warnings);
     assert!(e.poll(&mut a).events.is_empty(), "unchanged: no event");

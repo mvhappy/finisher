@@ -20,7 +20,8 @@ use super::SkipOfFrame;
 use crate::Details;
 
 /// `GPU_UNAVAILABLE`: no GPU to draw or decode on. `reason`: the compositor's (`fin-compositor`)
-/// `noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`), `unknownChoice`
+/// `noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`; the browser's `Gpu::open_web`
+/// sends `choice: webgpu`, and `noDevice` from it is never `pinned`), `unknownChoice`
 /// and `badAdapterPin` (the `env` variable and its `value`: `FIN_GPU`; `FIN_GPU_ADAPTER` or D3D11VA's `FIN_D3D11VA_ADAPTER`),
 /// `pinOutsideChoice` (`wanted`), `adapterMissing` (`wanted`, the last enumeration's pins
 /// `seen`, `attempts`; D3D11VA's names its `backend`), `noDevice` (`choice`, `pinned`); a

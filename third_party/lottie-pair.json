@@ -1,0 +1,16 @@
+{
+  "native": { "tag": "v1.1.3", "commit": "589bc4120f2097fb1b135e552c2ef39f6581612b" },
+  "dotlottieWeb": {
+    "version": "0.82.1",
+    "thorvgCommit": "ce12cdd0e2d1329cb1482f2893cff8df75de6b04",
+    "dotlottieRsCommit": "e09b1967b6077294ad09a275f2899d6b8b4c542b"
+  },
+  "measured": {
+    "minPsnrDb": null,
+    "frames": 504,
+    "identical": 504,
+    "date": "2026-11-27 17:42 CET",
+    "corpusVersion": 1
+  },
+  "note": "6F Task 18, Decision 20 (2) as amended by the owner on 2026-11-27: compared in straight RGBA, the native frames un-premultiplied with thorvg's own UNPREMULTIPLY rule. Every frame byte-identical (pixel-identical), so minPsnrDb is null (infinite). Linux x86_64, headless Chromium."
+}

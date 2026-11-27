@@ -18,6 +18,8 @@
 // ended with.
 import type { CommittedTx, PatchRecord, Project } from "@finisher/core-types";
 import { drawAt, type DrawnReport, type MountedReport, mountOnRun, unmount } from "./client-frame.ts";
+import { holdable, pendingClose, pendingPage, type PendingPage } from "./client-pending.ts";
+import { presenceClose, presencePage, type PresencePage } from "./client-presence.ts";
 import { connect, type WebSocketConstructor, type WebSocketLike, type WireClient } from "./rpc/ws-client.ts";
 import type { SnapshotGetResult } from "./session/rpc.ts";
 import { PreviewSession, type SessionEvent, type SessionHandle } from "./session/snapshot.ts";
@@ -147,7 +149,8 @@ export interface ProbeReport {
 /** A raw `tx.commit`'s answer: the record, or the coded refusal. */
 export type SendReport = { readonly record: CommittedTx } | { readonly error: Failure };
 
-export interface ClientPath {
+/** `PendingPage`, `PresencePage`: the `pending` and `presence` steps' functions (`client-pending.ts`, `client-presence.ts`, #321). */
+export interface ClientPath extends PendingPage, PresencePage {
   /** `protocol`: the versions offered (default the client's whole range). */
   connect(url: string, o?: { protocol?: { min: number; max: number } }): Promise<ConnectReport>;
   /** Creates a project named `name` and opens it; `projectId` opens that one instead. */
@@ -345,7 +348,7 @@ async function subscribeStep(projectId: string, o?: { modules?: string }): Promi
       r.last = snap;
       return snap;
     },
-    opsSubscribe: (p: Parameters<WireClient["opsSubscribe"]>[0], signal: AbortSignal) => r.client.opsSubscribe(p, signal),
+    opsSubscribe: (p: Parameters<WireClient["opsSubscribe"]>[0], signal: AbortSignal) => holdable(r.client.opsSubscribe(p, signal)),
   };
   const session = Preview.start({ rpc, projectId, branch: BRANCH, fromSnapshot: (json, rev, generation) => wasm.Session.fromSnapshot(json, rev, generation) });
   session.on((e) => events.push(e));
@@ -502,6 +505,8 @@ async function mountStep(size: { width: number; height: number }): Promise<Mount
 async function closeStep(): Promise<CloseReport> {
   const r = need(run, "connection");
   await unmount();
+  pendingClose();
+  await presenceClose();
   await r.session?.close();
   r.patchAbort?.abort();
   await r.patchLoop;
@@ -573,4 +578,6 @@ export const clientPath: ClientPath = readable({
   },
   resnapshot: (epoch: number) => waitFor(`a snapshot after epoch ${epoch}`, () => events.find((e) => e.type === "snapshot" && e.epoch > epoch)),
   close: closeStep,
+  ...pendingPage(() => run),
+  ...presencePage(() => run),
 } satisfies ClientPath);

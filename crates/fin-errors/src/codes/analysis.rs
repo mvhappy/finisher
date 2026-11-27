@@ -31,6 +31,10 @@ pub const CODES: &[Entry] = &[
     // `details.stage` (a library stage, `analyze:<plugin>:<analyzer>`); of a model being
     // fetched or checked: `details.reason` (`fetching` or `verifying`) instead.
     Entry::typed::<ModelInUse>(F, Unavailable),
+    // The models an analysis needs are still downloading (8C Decision 11, Task 20b): `fin
+    // transcript`'s waiting read, from `analysis.run`'s `making` answer naming them; run it
+    // again once they are ready (`fin models ls` shows them).
+    Entry::typed::<ModelsFetching>(F, Unavailable),
     Entry::typed::<ArtifactNotFound>(F, Validation),
     Entry::typed::<ArtifactStale>(F, Conflict),
     Entry::typed::<WordRangeInvalid>(F, Validation),
@@ -69,6 +73,9 @@ pub struct ArtifactNotFound {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retryable: Option<bool>,
+    /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 impl Details for ArtifactNotFound {
@@ -106,6 +113,9 @@ pub struct ArtifactStale {
     pub asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 impl Details for ArtifactStale {
@@ -145,6 +155,9 @@ pub struct WordRangeInvalid {
     pub asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 impl Details for WordRangeInvalid {
@@ -211,6 +224,9 @@ pub struct AnalysisFailed {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact: Option<String>,
+    /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 impl Details for AnalysisFailed {

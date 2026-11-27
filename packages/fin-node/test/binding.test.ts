@@ -75,13 +75,15 @@ describe("engine.bind", () => {
   test("a binding acquires no lease", async () => {
     const { e } = await project();
     e.releaseLeaseForTest("main");
-    const before = JSON.parse(await e.status()).lease.state;
-    expect(before).not.toBe("held");
+    // `main`'s lease as status lists it (`leases.main`, U2 stage 3 Task 12): let go, not held.
+    const mainLease = async () => JSON.parse(await e.status()).leases.main.state as string;
+    const before = await mainLease();
+    expect(before).toBe("lost");
     const bound = await e.bind("main");
-    expect(JSON.parse(await e.status()).lease.state).toBe(before);
+    expect(await mainLease()).toBe(before);
     // The next write takes it, as any write does.
     await e.commit(tx("t1", "main", await e.head("main")));
-    expect(JSON.parse(await e.status()).lease.state).toBe("held");
+    expect(await mainLease()).toBe("held");
     bound.release();
   });
 

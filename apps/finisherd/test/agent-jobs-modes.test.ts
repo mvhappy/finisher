@@ -9,11 +9,11 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FinError, JobOwner, JobView, Mode, Session } from "@finisher/contracts";
+import type { FinError, JobOwner, JobView, Mode, Principal, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { MODE_SCOPES } from "../src/agent/credentials.ts";
-import { agentJobPolicy, PLAN_JOB_KINDS } from "../src/agent/job-policy.ts";
+import { agentJobPolicy, PLAN_JOB_KINDS, planRefusal } from "../src/agent/job-policy.ts";
 import { BUDGET_KINDS } from "../src/agent/ledger.ts";
 import type { KindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
@@ -24,7 +24,9 @@ import { commit, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-c
 import { fastFingerprint, inProject, projectLocation } from "./support/media.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
-const READ_KINDS = ["media.look", "media.listen", "media.thumbs", "media.waveform", "media.proxy", "media.pcm", "media.probeDeep"];
+// `plugin.analyze`: transcription is plan-mode perception (owner, 2026-11-27); its job reads only
+// `ready` models, so a plan session's analysis never downloads one.
+const READ_KINDS = ["media.look", "media.listen", "media.thumbs", "media.waveform", "media.proxy", "media.pcm", "media.probeDeep", "plugin.analyze"];
 
 let work: string;
 let tone: string;
@@ -84,6 +86,12 @@ describe("the policy (units)", () => {
     expect(admit(as("plan"), { kind: MEDIA_RENDER })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });
     expect(admit(as("plan"), { kind: "media.matteEncode" })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "media.matteEncode" } });
     expect(admit(as("plan"), { kind: "library.scan" })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "library.scan" } });
+    // A model download is never a plan session's (owner, 2026-11-27): `models.fetch` is the mode's refusal.
+    const principal = (mode: Mode) => ({ ...as(mode), scopes: [], projects: "*", branches: "*", human: false }) as unknown as Principal;
+    const fetched = planRefusal("models.fetch", principal("plan"), { models: ["vad"] }, (p) => sessions.get(p.id));
+    expect(fetched).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "models.fetch" } });
+    expect(fetched?.fix).toMatch(/draft or auto session/);
+    for (const mode of ["draft", "auto"] as const) expect(planRefusal("models.fetch", principal(mode), { models: ["vad"] }, (p) => sessions.get(p.id)), mode).toBeUndefined();
     for (const mode of ["draft", "auto"] as const) expect(admit(as(mode), { kind: MEDIA_RENDER }), mode).toBeUndefined();
     // Not a session's: a person, the server, a session-less agent credential (its scopes bound it).
     for (const owner of [{ kind: "local", id: "local" }, { kind: "system", id: "finisherd" }, { kind: "agent", id: "01MINTED" }, { kind: "mcp", id: session("plan").id }]) {

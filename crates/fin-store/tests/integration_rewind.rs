@@ -203,6 +203,9 @@ fn follower_that_applied_a_late_line_rewinds_and_converges() {
         TxStatus::SetAside { ref reason, .. } if reason == "SUPERSEDED"
     ));
     assert!(matches!(f.tx_status("u1").unwrap(), TxStatus::Committed(_)));
+    // A record below the rewind point survives it: `tx.get` on the new history says committed,
+    // which is how a client's carried edit learns it was kept (arch D50, #321).
+    assert!(matches!(f.tx_status("t0-0").unwrap(), TxStatus::Committed(ref c) if c.rev == 1));
     assert!(matches!(f.tx_status("nope").unwrap(), TxStatus::Unknown));
 
     // Acknowledged, the warning goes; the records stay set aside.

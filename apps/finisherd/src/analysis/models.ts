@@ -262,9 +262,10 @@ export class ModelManager {
    * What an analysis of `plugin` needs before it runs (Decision 11): `ready`; or, with
    * `autoFetch` on, the fetch starts and the answer names what downloads; off, `MODEL_MISSING`
    * with the fetch command. A model fetched or checked now is waited for (`making`), whatever
-   * `autoFetch` says.
+   * `autoFetch` says. `fetch: false` (a plan session's run, owner 2026-11-27) starts nothing:
+   * any model not ready is `MODEL_MISSING {models}`.
    */
-  need(plugin: string, ids: ReadonlyArray<string>): Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> {
+  need(plugin: string, ids: ReadonlyArray<string>, opts: { readonly fetch?: boolean } = {}): Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> {
     type Need = { readonly state: "ready" } | MakingModels;
     if (this.#closed) return Effect.fail(closedError());
     return Effect.flatMap(this.#resolve(ids, plugin), (ks): Effect.Effect<Need, FinError> => {
@@ -272,6 +273,10 @@ export class ModelManager {
       const missing = ks.filter((k) => this.#row(k.spec.sha256)?.state !== "ready" || this.#inFlight(k.spec.sha256) !== undefined);
       // A row left `fetching` by a restart restarts here (fin-node resumes from part.json).
       if (missing.length === 0) return Effect.succeed({ state: "ready" as const });
+      if (opts.fetch === false) {
+        const ids = missing.map((k) => k.spec.id);
+        return Effect.fail(finError("MODEL_MISSING", `models ${ids.join(", ")} are not ready on this server`, { models: ids }, `fetch them: finisherd models fetch ${ids.join(" ")}`));
+      }
       const absent = missing.filter((k) => this.#inFlight(k.spec.sha256) === undefined);
       const names = absent.map((k) => k.spec.id);
       if (absent.length > 0 && !this.#deps.autoFetch()) {

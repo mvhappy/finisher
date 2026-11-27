@@ -30,6 +30,10 @@ import type {
   MediaUrlPayload,
   MediaUrlSuccess,
   OpsSubscribePayload,
+  PresenceItem,
+  PresenceSubscribePayload,
+  PresenceUpdatePayload,
+  PresenceUpdateSuccess,
   ProjectCreatePayload,
   ProjectListPayload,
   ProjectListSuccess,
@@ -40,6 +44,8 @@ import type {
   SnapshotGetPayload,
   SnapshotGetSuccess,
   TxCommitPayload,
+  TxGetPayload,
+  TxGetSuccess,
 } from "@finisher/contracts";
 
 export type SnapshotGetParams = typeof SnapshotGetPayload.Type;
@@ -56,6 +62,9 @@ export type ProjectCreateParams = typeof ProjectCreatePayload.Type;
 export type ProjectRefResult = typeof ProjectRefSuccess.Type;
 /** `generation` is required: the one read with the snapshot the tx was made against. */
 export type TxCommitParams = typeof TxCommitPayload.Type;
+export type TxGetParams = typeof TxGetPayload.Type;
+/** `tx.get`'s answer as the wire carries it (#571): `{kind: "committed", record}`, `{kind: "setAside", setAside}` or `{kind: "unseen"}`. */
+export type TxGetWire = typeof TxGetSuccess.Encoded;
 export type MediaPreviewFramesParams = typeof MediaPreviewFramesPayload.Type;
 export type MediaProxyParams = typeof MediaProxyPayload.Type;
 /**
@@ -119,6 +128,8 @@ export interface PreviewRpc {
   mediaPreviewFrames(params: MediaPreviewFramesParams): Promise<MediaPreviewFramesResult>;
   /** `media.templateVerdict`: the look's listing of a Lottie template, before the Lottie worker draws it (6F Task 17; `side` starts a sized check). */
   mediaTemplateVerdict(params: MediaTemplateVerdictParams): Promise<MediaTemplateVerdictResult>;
+  /** `fonts.url`: a capability URL for a font file the project pins (6F Task 5; the Lottie worker's text slots, Task 9). */
+  fontsUrl(params: { readonly projectId: string; readonly sha256: string; readonly branch?: string }): Promise<MediaUrlResult>;
 }
 
 /**
@@ -132,5 +143,11 @@ export interface ClientRpc extends PreviewRpc {
   projectOpen(params: ProjectOpenParams): Promise<ProjectRefResult>;
   projectCreate(params: ProjectCreateParams): Promise<ProjectRefResult>;
   txCommit(params: TxCommitParams): Promise<CommittedTx>;
+  /** What became of a tx on its branch's current history (`PendingQueue`, a sent edit across a rewind). */
+  txGet(params: TxGetParams): Promise<TxGetWire>;
   patchesSubscribe(params: OpsSubscribeParams, signal: AbortSignal): AsyncIterable<PatchRecord>;
+  /** `presence.subscribe` (arch D50, #321): the project's senders, as `opsSubscribe` streams; `Presence` (`presence.ts`) reads it. */
+  presenceSubscribe(params: typeof PresenceSubscribePayload.Type, signal: AbortSignal): AsyncIterable<typeof PresenceItem.Encoded>;
+  /** `presence.update`: the caller's state on a branch (an empty one clears it); never queued by the server. */
+  presenceUpdate(params: typeof PresenceUpdatePayload.Encoded): Promise<typeof PresenceUpdateSuccess.Type>;
 }

@@ -39,8 +39,8 @@
 //   (`rpc.ts` `UNSTABLE_NOTIFICATIONS`). `autoApprovalReview/strictReviewRequired` → `notice
 //   {strictReview}`; `guardianWarning` → `notice {guardianWarning}`, its message capped. Codex's
 //   Windows sandbox notifications → `notice {codexWindowsSandbox}` (`notices.ts`, Q-W).
-// - `thread/tokenUsage/updated` → `usage` through `UsageSource` (Task 13's `usage.ts` replaces
-//   `TotalDeltaUsage`); `turn/plan/updated` → `plan`; `error {willRetry: true}` → `notice
+// - `thread/tokenUsage/updated` → `usage` through `UsageSource` (Task 13's `usage.ts`: deltas of
+//   `total`, the resume offset, money per account); `turn/plan/updated` → `plan`; `error {willRetry: true}` → `notice
 //   {retry}` (a final `error` is the turn's, in `turn/completed`); `warning`, `configWarning`,
 //   `deprecationNotice`, `model/rerouted`, `account/updated` → notices. Thread and turn
 //   housekeeping, `remoteControl/status/changed` (it names the host, Task 0) and
@@ -51,6 +51,7 @@ import * as P from "./generated/protocol.ts";
 import { codexSandboxNotices } from "./notices.ts";
 import { plainChanges } from "./permissions.ts";
 import type { KnownNotification, ServerNotification } from "./rpc.ts";
+import { CodexUsage } from "./usage.ts";
 
 type Event = ProviderEvent;
 type Params<M extends KnownNotification["method"]> = Extract<KnownNotification, { method: M }>["params"];
@@ -74,29 +75,9 @@ export interface Mapped {
   readonly kill?: FinError;
 }
 
-/** Where `thread/tokenUsage/updated` becomes `usage` (Task 13's `usage.ts` replaces the default). */
+/** Where `thread/tokenUsage/updated` becomes `usage` (`usage.ts` `CodexUsage`). */
 export interface UsageSource {
   usage(u: Params<"thread/tokenUsage/updated">): Event[];
-}
-
-/**
- * Each update charged as the delta of `total` over the last `total` this instance saw
- * (Decision 15's rule, without Task 13's resume baseline or money): input less its cached part,
- * cached input as `cacheRead`, `reasoningOutputTokens` as `reasoning`. Nothing new is no event.
- */
-export class TotalDeltaUsage implements UsageSource {
-  #last: P.TokenUsageBreakdown | null = null;
-
-  usage(u: Params<"thread/tokenUsage/updated">): Event[] {
-    const t = u.tokenUsage.total;
-    const l = this.#last ?? { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 0, cacheWriteInputTokens: 0 };
-    this.#last = t;
-    const d = (a: number | undefined, b: number | undefined) => Math.max(0, (a ?? 0) - (b ?? 0));
-    const cacheRead = d(t.cachedInputTokens, l.cachedInputTokens);
-    const input = Math.max(0, d(t.inputTokens, l.inputTokens) - cacheRead);
-    const e = { type: "usage" as const, input, output: d(t.outputTokens, l.outputTokens), cacheRead, cacheWrite: d(t.cacheWriteInputTokens, l.cacheWriteInputTokens), reasoning: d(t.reasoningOutputTokens, l.reasoningOutputTokens) };
-    return e.input + e.output + e.cacheRead + e.cacheWrite + e.reasoning === 0 ? [] : [e];
-  }
 }
 
 /** The most characters of a command's output its tool result keeps (Codex caps what it runs itself). */
@@ -225,7 +206,7 @@ export class CodexMapper {
   #retries = 0;
   #compacted = false;
 
-  constructor(usage: UsageSource = new TotalDeltaUsage()) {
+  constructor(usage: UsageSource = new CodexUsage({ cost: () => ({}) })) {
     this.#usage = usage;
   }
 

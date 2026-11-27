@@ -4,7 +4,7 @@
 // killing the worker and copying a job directory aside.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
@@ -264,9 +264,31 @@ export function pngsBelow(dir) {
  * the snapshot, the manifest, the params and the inputs with their binding, written last (#327):
  * the files `--replay` and `reference_render` read;
  * the layers scenario adds the SVG and template checks): `dest/in/…`. Resolves with the job
- * directory's path, or `undefined` when none showed up before `stop()`.
+ * directory's path, or `undefined` when none showed up before `stop()`. `follow` names files of
+ * `in/` the host rewrites while the job runs (a look's `template-checks.json`: the size classes it
+ * checked mid-job, 6E Task 19): they are copied again, whole, until `stop()`, and the call resolves
+ * then, so the copy says what the job drew with.
  */
-export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json", "manifest.json", "params.json", "inputs.json", "inputs.local.json"]) {
+export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json", "manifest.json", "params.json", "inputs.json", "inputs.local.json"], { follow = [] } = {}) {
+  const found = await copyOnce(jobsRoot, dest, stop, files);
+  if (found === undefined || follow.length === 0) return found;
+  while (!stop()) {
+    for (const f of follow) {
+      try {
+        const text = readFileSync(join(found, "in", f), "utf8");
+        JSON.parse(text);
+        writeFileSync(join(dest, "in", f), text);
+      } catch {
+        // Mid-write, or the job directory went away: the last whole copy stands.
+      }
+    }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  return found;
+}
+
+/** [`copyJobAside`]'s first copy. */
+async function copyOnce(jobsRoot, dest, stop, files) {
   while (!stop()) {
     for (const name of safeList(jobsRoot)) {
       const inDir = join(jobsRoot, name, "in");

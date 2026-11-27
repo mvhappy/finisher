@@ -28,6 +28,9 @@ pub mod plan;
 mod prepare;
 mod sids;
 pub mod slots;
+// The T2 corpus (6F Task 18): native thorvg against the shipped dotlottie-web.
+#[cfg(feature = "testing")]
+pub mod t2;
 mod text;
 #[cfg(feature = "lottie")]
 mod tvg;

@@ -4,9 +4,12 @@
 
 pub mod agent;
 pub mod analysis;
+pub mod analysis_run;
 pub mod apply;
 pub mod approval;
 pub mod asset;
+pub mod asset_refresh;
+pub mod asset_refresh_out;
 pub mod asset_update;
 pub mod bin;
 pub mod bounded;
@@ -413,6 +416,17 @@ pub(crate) fn hashed_input(step: &Write, timeline: Option<&str>, branch: Option<
 /// Plans one write step; `n` numbers placeholders in batch/apply (`$clip3`), `None` for a single
 /// command (`$clip`). Returns the step's resolved values.
 pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value, CoreError> {
+    plan_as(b, step, n, n.is_none())
+}
+
+/// [`plan`]; `starts`: a lone `fin transcript cut|keep` that may start an analysis (not a line,
+/// not a dry run: 8C Task 20b re-check 2).
+fn plan_as(
+    b: &mut Builder<'_>,
+    step: &Write,
+    n: Option<usize>,
+    starts: bool,
+) -> Result<Value, CoreError> {
     let hashed = hashed_input(step, b.timeline.as_deref(), b.explicit_branch.as_deref());
     crate::diag::note_input(&hashed);
     b.inputs.push(hashed);
@@ -424,6 +438,18 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
         Write::ClipInsert(a) => clip::plan_insert(b, a, &suffix),
         Write::ClipTrim(a) => clip::plan_trim(b, a),
         Write::ClipDelete(a) => clip::plan_delete(b, a),
+        // A batch or apply line, and a dry run, only read the transcript (Decision 2, 7G D8):
+        // only the lone `fin transcript cut|keep` starts an analysis (8C Task 20b review B1).
+        Write::Edit(Edit::Transcript(c)) if !starts => {
+            let planned = transcript::plan_from(b, c, &suffix, false);
+            planned.map_err(|e| {
+                if n.is_none() {
+                    transcript::dry_miss(e)
+                } else {
+                    e
+                }
+            })
+        }
         Write::Edit(e) => e.plan(b, &suffix),
     }
     .map_err(fixes::for_cli);
@@ -458,7 +484,8 @@ pub fn write(backend: &dyn Backend, globals: &Globals, step: Write) -> Result<Va
         globals.branch.as_deref(),
     );
     b.look_up(globals, &[hashed])?;
-    let resolved = plan(&mut b, &step, None)?;
+    let dry = globals.dry_run || backend.dry_run_only();
+    let resolved = plan_as(&mut b, &step, None, !dry)?;
     b.finish(globals, resolved)
 }
 

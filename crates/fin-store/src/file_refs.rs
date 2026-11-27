@@ -84,7 +84,7 @@ impl Store {
         // block the acquisition armed.
         self.acquire_lifting(&[crate::MAIN.to_string()], false)?;
         let status = self.status();
-        if status.read_only.is_some() {
+        if self.main_read_only().is_some() {
             doubts.push("readOnly");
         }
         let epoch = self.export.leases.check(crate::MAIN).ok();

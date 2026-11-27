@@ -1144,3 +1144,96 @@ fn references_count_a_nested_instances_composites() {
     p.timelines[0].tracks[1].items[0] = nested("n1", "tl2", secs(3), secs(10), secs(2));
     assert_eq!(refs(&p, secs(0), secs(5)).composites, 1);
 }
+
+fn graphic(id: &str, start: Rational, duration: Rational) -> Item {
+    Item::new(
+        id,
+        start,
+        duration,
+        ItemBody::Graphic {
+            asset: "t1".into(),
+            slots: Default::default(),
+            source_in: Rational::zero(),
+        },
+    )
+}
+
+fn vec2(v: f64) -> ParamValue {
+    ParamValue::Vec2([v, -v])
+}
+
+/// 6E Task 19: a Lottie graphic's raster bound is the supremum of its larger `|scale|` over the
+/// span the range shows, a bézier overshoot included, the largest over its nested visits, in
+/// its own timeline's resolution; no other item has one.
+#[test]
+fn references_bound_a_graphics_scale() {
+    let ease = Interp::Bezier {
+        x1: 0.3,
+        y1: 3.0,
+        x2: 0.7,
+        y2: 1.0,
+    };
+    // `g1` 0–4 s: scale 1 → 2 over 0–2 s with an overshoot to 130/49, then 2 held.
+    let g1 = keyed(
+        graphic("g1", secs(0), secs(4)),
+        "transform.scale",
+        vec![
+            kf(secs(0), vec2(1.0), ease),
+            kf(secs(2), vec2(2.0), Interp::Linear),
+        ],
+    );
+    let mut inner = timeline("tl2", vec![track("w1", TrackKind::Video, vec![g1])]);
+    inner.resolution = fin_core::Resolution {
+        width: 640,
+        height: 360,
+    };
+    let mut static_g = graphic("g2", secs(0), secs(4));
+    static_g.common.transform.scale = [0.5, -3.0];
+    let p = project_with(vec![
+        timeline(
+            "tl1",
+            vec![
+                track(
+                    "v1",
+                    TrackKind::Video,
+                    vec![nested("n1", "tl2", secs(0), secs(3), secs(1))],
+                ),
+                track(
+                    "v2",
+                    TrackKind::Video,
+                    vec![static_g, clip("c1", secs(0), secs(0), secs(4))],
+                ),
+                track(
+                    "v3",
+                    TrackKind::Video,
+                    vec![nested("n2", "tl2", secs(0), secs(0), secs(4))],
+                ),
+            ],
+        ),
+        inner,
+    ]);
+    let r = refs(&p, secs(0), secs(4));
+    let raster = |id: &str| r.items.iter().find(|i| i.item == id).unwrap().raster;
+    let g1 = raster("g1").expect("a graphic has a bound");
+    // `n1` shows only the held 2 (inner 3–4 s); `n2` the overshoot: the larger is kept.
+    assert_eq!(g1.scale, (130.0f64 / 49.0 * 1e6).ceil() as u64);
+    assert_eq!((g1.resolution.width, g1.resolution.height), (640, 360));
+    // On the nested timeline; `g2` on the root.
+    assert!(g1.nested && !raster("g2").unwrap().nested);
+    assert_eq!(raster("g2").unwrap().scale, 3_000_000);
+    assert!(raster("c1").is_none() && raster("n1").is_none());
+    // Ranges without a graphic keep their bytes: no `raster` key.
+    let plain = refs(
+        &project_with(vec![timeline(
+            "tl1",
+            vec![track(
+                "v1",
+                TrackKind::Video,
+                vec![clip("c1", secs(0), secs(0), secs(4))],
+            )],
+        )]),
+        secs(0),
+        secs(4),
+    );
+    assert!(!serde_json::to_string(&plain).unwrap().contains("raster"));
+}

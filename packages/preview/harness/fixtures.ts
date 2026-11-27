@@ -13,11 +13,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
 import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
+import { agentSettings, fakeAgentScripts } from "./presence-agent.ts";
 import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, makeRunRoot, removeRunDirs } from "./run-env.ts";
 
 export type Shell = "chromium" | "electron" | "electron-open-codecs";
 export interface HarnessOptions {
   shell: Shell;
+  /** The server runs the scripted agent (`StartOptions.fakeAgent`); the client-path spec's `presence` step needs it. */
+  fakeAgent: boolean;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -38,10 +41,16 @@ export interface RunningHarness {
   fin(args: readonly string[], opts?: { cwd?: string }): unknown;
 }
 
-/** The flags that give WebGPU on a box with no GPU: the SwiftShader adapter of Task 2's findings. */
+/**
+ * The flags that give WebGPU on a box with no GPU: the SwiftShader adapter of Task 2's findings.
+ * A WebGPU canvas also needs Vulkan and ANGLE on SwiftShader there (6F Task 9, measured on the
+ * pinned headless shell): without both, `getCurrentTexture()` on a WebGPU `OffscreenCanvas` throws
+ * "A valid external Instance reference no longer exists" (and the device is lost); without
+ * `--use-vulkan=swiftshader` the page never shows it (a screenshot or `drawImage` reads nothing).
+ */
 export function gpuArgs(platform = process.platform, env = process.env): string[] {
   const args = ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"];
-  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader");
+  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
   return args;
 }
 
@@ -60,7 +69,16 @@ export function displayArgs(platform = process.platform, env = process.env): str
 export interface StartOptions {
   readonly dist?: string;
   readonly binaryDir?: string;
+  /**
+   * The scripted `fake` agent harness (#321, plan Task 9, `presence-agent.ts`): the test-hooks
+   * fin-node (`pnpm --filter @finisher/fin-node build:test`, unless `binaryDir` names one),
+   * `FIN_TEST_HOOKS=1`, its script in `FIN_TEST_FAKE_SCRIPTS`, and `fin` for its sessions.
+   */
+  readonly fakeAgent?: boolean;
 }
+
+/** The test-hooks fin-node build `build:test` makes. */
+export const TEST_NATIVE_DIR = resolve(repo, "packages/fin-node/test/native");
 
 export interface Started extends RunningHarness {
   stop(): Promise<void>;
@@ -73,8 +91,19 @@ export async function startHarness(o: StartOptions = {}): Promise<Started> {
   const { root, serverData, projectRoot } = makeRunRoot(process.env.FIN_PREVIEW_TARGET ?? tmpdir());
   try {
     // The server's settings: its first (only) project root is the run's own folder.
-    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [projectRoot] } }));
-    return await launchServer({ root, serverData, projectRoot, dist, binaryDir: o.binaryDir });
+    const fin = finBinary(repo);
+    const agents = o.fakeAgent === true ? { agents: agentSettings(fin) } : {};
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [projectRoot] }, ...agents }));
+    let env: Record<string, string> = {};
+    let binaryDir = o.binaryDir;
+    if (o.fakeAgent === true) {
+      binaryDir ??= TEST_NATIVE_DIR;
+      if (!existsSync(binaryDir)) throw new Error(`${binaryDir} is missing: run \`pnpm --filter @finisher/fin-node build:test\` (the presence step's scripted agent needs the test-hooks build)`);
+      const scripts = join(root, "fake-scripts.json");
+      writeFileSync(scripts, JSON.stringify(fakeAgentScripts(fin)));
+      env = { FIN_TEST_HOOKS: "1", FIN_TEST_FAKE_SCRIPTS: scripts };
+    }
+    return await launchServer({ root, serverData, projectRoot, dist, binaryDir, env });
   } catch (e) {
     failAfterRemoving(e, [root, serverData]);
   }
@@ -96,11 +125,13 @@ interface Launch {
   readonly projectRoot: string;
   readonly dist: string;
   readonly binaryDir: string | undefined;
+  /** Variables beside the runner's. */
+  readonly env: Readonly<Record<string, string>>;
 }
 
-async function launchServer({ root, serverData, projectRoot, dist, binaryDir }: Launch): Promise<Started> {
+async function launchServer({ root, serverData, projectRoot, dist, binaryDir, env: extra }: Launch): Promise<Started> {
   if (binaryDir !== undefined && !existsSync(binaryDir)) throw new Error(`the fin-node build ${binaryDir} is missing`);
-  const env = binaryDir === undefined ? process.env : { ...process.env, FIN_NODE_BINARY_DIR: binaryDir };
+  const env = { ...process.env, ...extra, ...(binaryDir === undefined ? {} : { FIN_NODE_BINARY_DIR: binaryDir }) };
   const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env });
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
@@ -233,9 +264,10 @@ export async function openHarness(shell: Shell, origin: string): Promise<{ opene
 
 export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: RunningHarness }>({
   shell: ["chromium", { option: true, scope: "worker" }],
+  fakeAgent: [false, { option: true, scope: "worker" }],
   harness: [
-    async ({}, use) => {
-      const started = await startHarness();
+    async ({ fakeAgent }, use) => {
+      const started = await startHarness({ fakeAgent });
       try {
         await use(started);
       } finally {

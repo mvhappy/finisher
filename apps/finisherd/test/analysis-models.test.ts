@@ -247,6 +247,20 @@ describe("models", () => {
     expect(await run(manager.need("@finisher/speech", ["vad", "asr"]))).toEqual({ state: "ready" });
   });
 
+  // A plan session's run (owner, 2026-11-27): `fetch: false` starts nothing, whatever autoFetch says.
+  test("need_without_fetching_starts_none_and_names_the_models", async () => {
+    manager.register("@finisher/speech", "bundled", [model("vad", 10_000), model("asr", 20_000)]);
+    const e = await failure(manager.need("@finisher/speech", ["vad", "asr"], { fetch: false }));
+    expect(e.code).toBe("MODEL_MISSING");
+    expect(e.details).toEqual({ models: ["vad", "asr"] });
+    expect(hits.get("/vad.onnx") ?? 0).toBe(0);
+    expect([stateOf("vad"), stateOf("asr")]).toEqual([undefined, undefined]);
+    // Ready models: the same ask answers ready, with nothing fetched for it.
+    await run(manager.fetch(["vad", "asr"]));
+    await until(() => stateOf("vad") === "ready" && stateOf("asr") === "ready");
+    expect(await run(manager.need("@finisher/speech", ["vad", "asr"], { fetch: false }))).toEqual({ state: "ready" });
+  });
+
   test("a fetch interrupted by a restart starts again, and rm waits for it", async () => {
     const vad = model("vad", 200_000);
     manager.register("@finisher/speech", "bundled", [vad]);

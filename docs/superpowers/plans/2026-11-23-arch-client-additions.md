@@ -488,7 +488,45 @@ through `packages/core-types`' generator, never hand-written (#599 item 3).
   (needs gates-plan Task 3): the canvas readback changes before the record is released. (7) The
   step name `pending` is added to `gate-steps.json`, not to the checker.
 
-- [ ] **5.1 Failing tests** (`pending.test.ts`, with `FakeRpc` and a fake handle):
+- **Decided (Fable judge, 2026-11-27), the points the list above left open.**
+  1. *The error of a queued edit a forced re-snapshot drops:* a new catalogue code
+     `PENDING_DROPPED {reason: "resync" | "historyChanged", cause?}` (class conflict; `cause` the
+     code that forced the read). It promises that the edit never reached the server, so
+     proposing it again is safe, which the forcing codes (a stream's or a handle's) cannot say.
+     Queued edits only: a sent one settles with the server's own answer. A reader takes an
+     unknown `reason` as a drop. (Implementer: `withdrawn` is a third reason, for `withdraw`, the
+     same promise.)
+  2. *`HISTORY_REWOUND {reason: EVENTS_LAGGED}` while pending:* resubscribe on the kept handle.
+     A lag may hide a rewind, but the resubscribe tests that itself: the first page is read at
+     `fromRev`, and a generation mismatch ends it with `HISTORY_REWOUND {reason: GENERATION}`, a
+     refusal (`apps/finisherd/src/op-stream.ts`). A resubscribe emits no `snapshot` event.
+  3. *`REV_UNAVAILABLE`:* a re-snapshot reason (`revUnavailable`), pending or not, from the stream
+     only (from `snapshot.get` it stays final, so it cannot loop); `BASE_REV_AHEAD` the same on a
+     kept handle's resubscribe.
+  4. *Resends:* no code, `SERVER_TIMEOUT` (the client's own timeout: the stream may be healthy, so
+     never wait only for a reopen), `ENGINE_CLOSED`, `ENGINE_BUSY`, and an unknown code stamped
+     `unavailable` are transport; every other coded answer is definitive. Backoff 250 ms doubling
+     to 5 s, no cap; a reopen sends at once and resets it; once the record is in, a late answer
+     is ignored.
+  5. *The sent tx across a re-snapshot* is tracked by the TS queue, not adopted by the core (its
+     form sits at the old handle's base, and the core would have no steps to rebase it through):
+     not drawn, it keeps the in-flight slot (new edits queue behind it and its record rebases
+     them as another author's), its row's state is `carried`. An answer of another generation
+     drops it with `HISTORY_REWOUND {reason: "GENERATION"}` (implementer: the store's own refusal
+     of a commit on a history that is gone; not `PENDING_DROPPED`, which is for unsent edits).
+  6. *(Fable judge, 2026-11-27, on the review of the branch: point 5's drop was a false
+     "dropped" when the commit survived the rewind.)* Point 5's drop is judged by `tx.get` on
+     the new history, not by the old answer: committed resolves, set aside or unseen drops with
+     `HISTORY_REWOUND {reason: GENERATION, status}` (`setAside {reason, origin}` when set aside;
+     `status: "unknown", cause` when `tx.get` is refused; no `rev`, as a rev of the lost history
+     means nothing). A carried tx of another generation is never resent: the store commits a
+     retry whose `baseRev` is below the fork. Review fix (2)'s fence holds only at or above the
+     fork. A definitive refusal still drops it with the server's error (the dedupe runs first); a
+     lost `tx.get` asks again with the send backoff; a new handle while it is out asks afresh.
+     Accepted residual: a send lost in transport that the server commits after `tx.get` said
+     `unseen` is a false drop.
+
+- [x] **5.1 Failing tests** (`pending.test.ts`, with `FakeRpc` and a fake handle):
   `one_in_flight`, `settles_on_stream_not_on_answer`, `refusal_rejects_and_sends_next`,
   `transport_error_resends_same_tx_id`, `resnapshot_resolves_acknowledged`,
   `resnapshot_reproposes_queued_same_generation`, `rewind_drops_queued`,
@@ -496,14 +534,44 @@ through `packages/core-types`' generator, never hand-written (#599 item 3).
   (an edit shows in `frameHash` before its record arrives, with the server's answer delayed by
   the harness; a foreign `fin` edit lands in between; after both the state equals a fresh
   snapshot) → FAIL.
-- [ ] **5.2 Implement.** **5.3 Spec:** media §12: "Design (2026-11-23, #321): the client
+- [x] **5.2 Implement.** **5.3 Spec:** media §12: "Design (2026-11-23, #321): the client
   settles a pending transaction when its record arrives; resends are idempotent by `txId`;
   queued ones survive a re-snapshot of the same generation." `harness/README.md`; the
   `pending` step is added to `packages/preview/harness/gate-steps.json`.
-- [ ] **5.4 Verify.** `rtk pnpm --filter @finisher/preview test`,
+- [x] **5.4 Verify.** `rtk pnpm --filter @finisher/preview test`,
   `rtk pnpm --filter @finisher/preview harness client-path`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit**
   `feat(preview): a pending queue that sends, resends and survives a re-snapshot (#321, arch D50)`.
+
+**As built** (Task 5):
+- `PendingQueue` and `PendingHandle` live in `session/pending.ts` (its errors and generation
+  checks in `session/pending-errors.ts`): the handle's pending surface is its own interface, not
+  optional `SessionHandle` members. `PreviewSession` keeps the handle on a lost stream while
+  anything is pending, asked before each read (an edit made while a snapshot is out holds it,
+  and that snapshot is set aside), re-snapshots only on a refused resubscribe, and emits a
+  `speculative` event that redraws the player; edits and drags redraw without sending. Its
+  `close()` tells the queue (`closed` hook): every `settled` rejects `PREVIEW_SESSION_CLOSED`,
+  the queued txs and drags leave the core, no backoff survives. A final refusal
+  (`SERVER_TOO_OLD`: the core's `reject` returns) drops the queued txs at once and redraws.
+- The 5.1 list was replaced by review fix 5, the Fable rulings and the branch review: tests in
+  `pending.test.ts` (24), `pending-lifecycle.test.ts` (15: re-reads, close, final refusals
+  including an old server's `SCHEMA_VERSION`, withdraw, the carried tx's other answers, a
+  rebase-conflict drop, a `markSent` trap), `pending-crossed.test.ts` (12: ruling 6) and 3 in `snapshot.test.ts`
+  (`rev_unavailable_resnapshots`, `rev_unavailable_from_snapshot_is_final`,
+  `base_rev_ahead_resnapshots_only_a_kept_handle`); fin-store's `integration_rewind.rs` checks
+  that a record below a rewind reads `committed` from `tx_status`.
+- `PENDING_DROPPED {reason, cause?}` (class conflict; `reason` an open string: `resync`,
+  `historyChanged`, `withdrawn`) is in `fin-errors`' core codes; `HISTORY_REWOUND` gains the
+  optional `status`, `setAside` and `cause` of ruling 6. The wire shapes come from `schemars`
+  derives behind `fin-wasm`'s `schema` feature, exported by `fin-store`'s `export_schema` example
+  (a dev-dependency). `ClientRpc` gains `txGet` (`tx.get`, its tagged wire form).
+- The harness `pending` step is `harness/client-pending.ts`. It runs after `frame` on the edit
+  step's player mount: the session's `ops.subscribe` goes through `holdable`, and the queue's
+  `txCommit` holds the reply. A second edit queued behind the first is rebased by the real core
+  over the foreign `fin` commit that lands in between. The step passes in Chromium and both
+  Electron shells (2026-11-27, SwiftShader/lavapipe, about 0.5 s each).
+- Media §12 follows review fix 1, not 5.3's quoted text: a lost stream keeps the handle and
+  resubscribes, and only a refused resubscribe re-snapshots, which drops the queued edits.
 
 ---
 
@@ -730,7 +798,7 @@ drawn half of the `presence` step.
 - Decided (design review, 2026-11-23): `Presence.start({rpc, projectId, session})` publishes
   the local `"self"` transient as `state.drag` (throttled to 20 a second, cleared on drop,
   refreshed every 4 s while set), and applies every other sender's `drag.ops` on the same
-  branch as a transient overlay keyed by `connection` (Task 6), removing it on `left`, on an
+  branch as a transient overlay (Task 6; keyed by rank, ruling below), removing it on `left`, on an
   empty state and on expiry. Senders on other branches and `focus` states are exposed as a
   list (`presence.others()`), not drawn by the engine. A sender's ops are data: they are
   applied only inside the core's client-mode apply, bounded by Task 6, and a failure draws
@@ -761,7 +829,19 @@ drawn half of the `presence` step.
   reverts. The step name goes into `gate-steps.json`; the Files line's
   `scripts/check-client-gates.mjs` edit is dropped. The agent row uses Task 8's fixture.
 
-- [ ] **9.1 Failing tests:** `publishes_self_transient_throttled`, `clears_on_drop`,
+- **Decided (Fable judge, 2026-11-27): the overlay order after Q18.** Items carry `age`, not a
+  server time, so review fix (3)'s `at` is when the sender's current drag **began**: anchored once
+  on the receiver's monotonic clock (`performance.now() - age`) by the first item carrying it,
+  held while it moves, ended by a state without a drag or `left`; ties by `connection`. Stacking
+  changes only when a drag starts or ends. One of the core's 8 overlays is always kept for the
+  local drag, so **at most 7** others are drawn, the newest-started, whether or not the user drags
+  (no `PENDING_FULL` race at pointer-down); a drag waiting on the rev gate keeps its start, and
+  only drawable ones compete for the 7. Overlays are keyed by rank with a prefix `Presence` owns
+  (`p0`…`p6`), so no clock value or connection id becomes a core key; only the keys whose ops
+  changed are set again, synchronously. After a resubscribe the start times re-anchor (the hub's
+  `age` is the latest state's), so drags may restack once: within "deterministic for one
+  receiver". `ninth_overlay_not_drawn` counts the local drag as the ninth overlay.
+- [x] **9.1 Failing tests:** `publishes_self_transient_throttled`, `clears_on_drop`,
   `foreign_drag_becomes_overlay`, `left_removes_overlay`, `other_branch_listed_not_drawn`,
   `unknown_item_type_skipped`, `playhead_sent_on_seek_not_per_frame`,
   `playing_playhead_extrapolated`, `selection_listed_not_drawn`; harness `presence` step (two pages on one project: a transient
@@ -775,6 +855,13 @@ drawn half of the `presence` step.
   `rtk pnpm gates`. **Commit**
   `feat(preview): presence in the client: drags of others as overlays; agents, playheads and selections listed (#321)`.
   Close #321 citing the merge commit.
+  Done (2026-11-27, branch `arch-321-presence-client`): `session/presence.ts` and
+  `presence-read.ts`, the `presence` step (`harness/client-presence.ts`, `presence-agent.ts`;
+  the server runs the test-hooks fin-node, which the CI preview job now builds). The step's drawn
+  half asserts the drag on the canvas when the player's provider is the compositor; with the
+  server-frames provider (all this tree has until 6F Task 9 lands) it asserts the canvas keeps the
+  committed picture and records an annotation, so #321 stays open until the compositor lands and
+  the half runs.
 
 ---
 

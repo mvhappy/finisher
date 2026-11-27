@@ -5,7 +5,8 @@
 // its volume and on the server data's (`media/space.ts`), the capability answer **already
 // cached** (`media/caps.ts` `current`: asking would run a `media.capabilities` job, so with no
 // answer yet the preflight decides from the static tables), and the layer verdicts this build
-// can give before rendering (`layerFacts`, the mask list's included, arch D47).
+// can give before rendering (`layerFacts`, the mask list's included, arch D47), and the template
+// and SVG checks run before the job (`preflight-graphics.ts`, Task 19).
 //
 // The template comes resolved: a bare name is a first-party template (`resolveTemplate` over
 // `templateFind`), `@pub/pack:name` a content pack's (`content.templateByRef`, Task 2b). Which
@@ -24,24 +25,18 @@ import { type ExportDestination, exportDestination } from "./destination.ts";
 import { freeBytes } from "./space.ts";
 import type { AutoRefresh } from "./refresh.ts";
 import { ORIGINAL_FS } from "./original-fs.ts";
+import { type PreflightGraphicsDeps, graphicFacts } from "./preflight-graphics.ts";
 
 /**
- * The item kinds the export path cannot draw yet: an export renders through `fin-workers`'
- * `Sources` (`SourceMode::Render`, originals only), a clips-only `SourceProvider`, not 6D's
- * `Pictures` that looks use. Through it `fin-compositor`'s layer walk (`source.rs` `walk`) draws
- * - `clip`: its frame from the original;
- * - `adjustment`: its effects whose stage has landed (`adjust::build` asks the provider for
- *   nothing else);
- * and leaves out, `LAYER_UNAVAILABLE {reason: notYet}` on every frame they are in:
- * - `image`: the `SourceProvider` adapter has no picture but a clip's (`picture.rs`);
- * - `caption`, `graphic`: not drawable kinds in the walk;
- * - `nested`: a group layer (`children`), not drawn by the walk;
+ * The item kinds the export path cannot draw: an export renders through `fin-workers`' `Pictures`
+ * (`SourceMode::Render`, originals only), the provider looks use (6E Task 19), so clips, images,
+ * SVGs, Lottie templates, captions, nested groups and adjustment layers are drawn, each through
+ * its 6D module, and what one of them cannot show is refused by the worker's backstop
+ * (`export::severity` on every frame's skips) or, for templates and SVGs, up front
+ * (`preflight-graphics.ts`). Left out, `LAYER_UNAVAILABLE {reason: notYet}` on every frame it is in:
  * - `generator`: no source until 8H's pins (arch D47).
- * What the kinds cannot show (a LUT, a matte, or an effect whose stage has not landed, on a
- * drawn clip or adjustment layer) is left to the worker's backstop (`export::severity` on every
- * frame's skips). **Task 19 replaces this list** when export moves onto `Pictures` after 6D.
  */
-export const EXPORT_UNDRAWN_KINDS: ReadonlyArray<ItemKind> = ["caption", "graphic", "image", "nested", "generator"];
+export const EXPORT_UNDRAWN_KINDS: ReadonlyArray<ItemKind> = ["generator"];
 
 /** The most enabled entries a mask list the compositor folds (fin-core `eval::range::MAX_MASKS`, `fin-compositor` `mask_combine`). */
 export const MAX_MASKS = 16;
@@ -161,7 +156,7 @@ export const UNKNOWN_FREE_BYTES = Number.MAX_SAFE_INTEGER;
 export interface ExportPreflightDeps {
   /** `<server-data>`: protected from every destination, and the job's `out/` volume. */
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf">;
+  readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf" | "rootsOf">;
   /** The capability answer cached so far (`CapabilitiesCache.current`); never asked for here. */
   readonly caps?: () => MediaCapabilities | undefined;
   /** The encoders of a codec whose check is running or about to, when only hardware ones encode it (`CapabilitiesCache.checking`): a `notQualified` refusal says so. */
@@ -172,6 +167,8 @@ export interface ExportPreflightDeps {
   readonly proxies?: (projectId: string, branch: string, assets: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>, FinError>;
   /** 6E Task 27: the automatic refresh, asked about the changed originals and started for them (never inline). */
   readonly refresh?: Pick<AutoRefresh, "refreshable" | "consider">;
+  /** 6E Task 19: the template and SVG checks run before an export (`preflight-graphics.ts`); absent: each such original is refused unchecked. */
+  readonly graphics?: PreflightGraphicsDeps;
 }
 
 /** The assets the range reaches whose original cannot be read (or has no row): the ones an `ORIGINALS_MISSING` row names. */
@@ -227,6 +224,8 @@ export interface ExportPreflightRequest {
   readonly overwrite?: boolean | undefined;
   /** An agent's or an MCP principal's export: the destination's real folder must lie inside the project's (review B1). */
   readonly confine?: boolean | undefined;
+  /** The project's asset records at `rev` (the snapshot the RPC read): the templates and SVGs are checked from their originals (Task 19); absent, they are left to the worker. */
+  readonly assets?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export interface ExportPreflight {
@@ -255,7 +254,8 @@ export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPrefligh
     const measure = (path: string): Promise<number> => (deps.freeBytes ?? freeBytes)(path).catch(() => UNKNOWN_FREE_BYTES);
     const [free, serverDataFree] = yield* attempt(() => Promise.all([destination.problem === undefined ? measure(dirname(destination.path)) : Promise.resolve(UNKNOWN_FREE_BYTES), measure(deps.serverData)]));
     const caps = deps.caps?.();
-    const layers = layerFacts(render.refs, render.originals);
+    const graphics = req.assets === undefined ? [] : yield* graphicFacts(deps.graphics ?? {}, deps.projects, { projectId: req.projectId, assets: req.assets, render, template: req.template });
+    const layers = [...layerFacts(render.refs, render.originals), ...graphics];
     // A proxy is only named in the refusal, never used; a lookup that fails names none.
     const gone = goneAssets(render);
     const proxies = gone.length === 0 || deps.proxies === undefined ? [] : yield* deps.proxies(req.projectId, req.branch, gone).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
