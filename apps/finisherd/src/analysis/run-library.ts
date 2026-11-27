@@ -29,7 +29,7 @@ import type { Making } from "./making.ts";
 import { resolveAnalyzerParams } from "./params.ts";
 import type { ReachAsk } from "./reach.ts";
 import { ANALYSIS_FEED, analyzeRunOf, canonicalLanguage, feedOf, recipeOf, runtimeClassOf } from "./recipe.ts";
-import { type AnalysisRun, type AnalysisRunReply, jobError, type RunDeps, RUN_WAIT_MS } from "./run.ts";
+import { type AnalysisRun, type AnalysisRunReply, jobError, needModels, type RunDeps, RUN_WAIT_MS } from "./run.ts";
 
 /** How often a run polls for the library's `pcm16m` entry while its stage makes it. */
 export const FEED_POLL_MS = 250;
@@ -47,7 +47,7 @@ export interface AnalysisRunLibraryRequest {
 /** As `analysis.run`'s, with the library; no `artifact` yet while the file's feed is made (`wait: false`). */
 export type AnalysisRunLibraryReply = Omit<AnalysisRunReply, "asset" | "artifact"> & { readonly library: string; readonly artifact?: string };
 
-export interface RunLibraryDeps extends Pick<RunDeps, "reach" | "rightsOf" | "ort" | "models" | "making" | "waitMs" | "log"> {
+export interface RunLibraryDeps extends Pick<RunDeps, "reach" | "rightsOf" | "ort" | "models" | "planSession" | "making" | "waitMs" | "log"> {
   readonly analyses: AnalysesService;
   readonly engine: Pick<JobEngine, "submit" | "wait">;
   /** The library `ref` names in `principal`'s reach (`library/reach.ts` `libraryOf`). */
@@ -121,8 +121,7 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
       const hit = yield* deps.analyses.get(made.artifact);
       if (hit !== undefined) return { ...base, artifact: made.artifact, state: "ready", cached: true, job: null } satisfies AnalysisRunLibraryReply;
       if (row.models.length > 0) {
-        if (deps.models === undefined) return yield* Effect.fail(finError("MODEL_MISSING", "this server has no model store", { models: row.models.map((m) => m.id) }));
-        const need = yield* deps.models.need(row.plugin.id, row.models.map((m) => m.id));
+        const need = yield* needModels(deps, principal, row);
         if (need.state === "making") return { ...base, artifact: made.artifact, state: "making", cached: false, job: null, models: need.models } satisfies AnalysisRunLibraryReply;
       }
       const frames = meta.files.reduce((n, f) => n + f.bytes, 0) / 4;

@@ -212,6 +212,15 @@
             "null"
           ]
         },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "model": {
           "type": [
             "string",
@@ -487,6 +496,15 @@
             "null"
           ]
         },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "reason": {
           "description": "`feedMissing`: the input is in reach but its PCM feed is not cached; `unverified`: the\nserver cannot tell that the asset's file is the project's (`analysis.run`).",
           "type": [
@@ -549,6 +567,15 @@
         "job": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -5919,6 +5946,35 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "FetchingModel": {
+      "additionalProperties": false,
+      "description": "A model `analysis.run` fetches before the analysis runs: its size in bytes, licence and\nattribution (`AnalysisRunModelSchema`).",
+      "properties": {
+        "attribution": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "licence": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "bytes",
+        "licence"
+      ],
       "type": "object"
     },
     "FileChanged": {
@@ -11749,6 +11805,34 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ModelsFetching": {
+      "additionalProperties": false,
+      "description": "`MODELS_FETCHING` (8C Decision 11, Task 20b): `fin transcript` asked `analysis.run` for the\n`artifact` of `asset` by `analyzer`, which answered `making` with the `models` it downloads\nfirst; nothing else starts until they are ready. Raised by `fin` alone, from that answer\n(the server keeps answering `making`): each model as the answer names it.",
+      "properties": {
+        "analyzer": {
+          "type": "string"
+        },
+        "artifact": {
+          "type": "string"
+        },
+        "asset": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/FetchingModel"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "asset",
+        "artifact",
+        "analyzer",
+        "models"
+      ],
       "type": "object"
     },
     "MountCacheUnsafe": {
@@ -21898,6 +21982,15 @@
             "null"
           ]
         },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "reason": {
           "type": "string"
         },
@@ -24143,6 +24236,14 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "MODELS_FETCHING",
+      "details": {
+        "$ref": "#/$defs/ModelsFetching"
+      },
+      "feature": "analysis"
     },
     {
       "class": "unavailable",

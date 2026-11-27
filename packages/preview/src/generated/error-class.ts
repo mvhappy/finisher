@@ -232,6 +232,7 @@ export const ERROR_CLASS = {
   MEDIA_FETCH_FAILED: "internal",
   MEDIA_LIMIT: "validation",
   MISSING_FROM_FOLDER: "internal",
+  MODELS_FETCHING: "unavailable",
   MODEL_CONTEXT_EXCEEDED: "unavailable",
   MODEL_DOWNLOAD_FAILED: "unavailable",
   MODEL_HASH_MISMATCH: "conflict",
