@@ -25,7 +25,7 @@ Two runs that must pass before sub-project 9 starts, and the machinery that keep
 | 4 | #317 | D49, D39 | `arch-317-skew-next` | code (test-only feature): a server one synthetic step ahead |
 | 5 | #317 | D49, D39 | `arch-317-skew-pin` | tooling: the pinned N−1 client build and its gate |
 | 6 | #317 | D49, D39 | `arch-317-skew-rows` | test: the skew rows, additive and breaking |
-| 7 | #317 | D49 | `arch-317-gates` | CI, static gate, specs |
+| 7 | #317 | D49 | `arch-317-gates-required` | CI, static gate, specs |
 
 Not here: pending ops, presence and `ClientContext` delivery (the D50 plan; each adds its own row
 to Task 2's spec file when it lands). The remaining 6F tasks (#148) are 6F's.
@@ -620,8 +620,9 @@ Chromium unless `FIN_REQUIRE_BROWSER=1` (6F Task 23), and `scripts/gates.mjs` ca
 **Depends on:** Tasks 2, 3, 6; **6F through its Task 23** (the Linux CI job; owner question 3, answered 2 on 2026-11-23: the host rows
 follow in #148 and do not block this task).
 
-**Files.** `.github/workflows/ci.yml` (the 6F browser job runs `client-path` and `skew` with
-`FIN_REQUIRE_BROWSER=1` and `FIN_REQUIRE_BROWSER_GPU=1`; a step fetches the pinned commit and
+**Files.** `.github/workflows/preview.yml` (as built: not `ci.yml`, see below; a job beside the
+6F browser job runs `client-path` and `skew` with `FIN_REQUIRE_BROWSER=1` and
+`FIN_REQUIRE_BROWSER_GPU=1`; a step fetches the pinned commit and
 runs `build-skew-client.mjs` and `build-skew-next.mjs`, cached by commit and by `Cargo.lock`),
 new `scripts/check-client-gates.mjs` and its test (registered in `scripts/gates.mjs`; extends
 what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
@@ -648,14 +649,48 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
 
 - **Lane D (6F Task 9):** once the compositor provider lands, the client-path run must show
   `provider === "compositor"` (the spec's provider assertion narrows from either provider).
-- [ ] **7.1 Failing test:** `check-client-gates.test.mjs` `skipped_row_fails`,
-  `missing_step_fails`, `workflow_without_require_fails` → FAIL. **7.2** implement, wire CI.
-- [ ] **7.3 Spec.** Arch §24 D49 paragraph, control-plane §9 and §11, media §12, §21: "Built
-  (2026-11-23, #317)" with the two spec files and the gate; media spec §12 line on where the
+- [x] **7.1 Failing test:** `check-client-gates.test.mjs` `skipped_row_fails`,
+  `missing_step_fails`, `workflow_without_require_fails`, `runtime_skip_in_report_fails`,
+  `row_missing_from_report_fails` → FAIL. **7.2** implement, wire CI.
+- [x] **7.3 Spec.** Arch §24 D49 paragraph, control-plane §9 and §11, media §12, §21: "Built
+  (2026-11-27, #317)" with the two spec files and the gate; media spec §12 line on where the
   design lives corrected (Spec corrections 1).
 - [ ] **7.4 Verify.** `rtk pnpm test:gates`, `rtk pnpm gates`, the CI job green on the branch.
   **Commit** `ci: the client-path and skew runs are gates (#317, arch D49)`. Close #317 citing
   the merge commit.
+
+**As built (`arch-317-gates-required`, 2026-11-27):**
+- *`preview.yml`, not `ci.yml`:* another open branch edits `ci.yml`, and the 6F browser job this
+  task extends is `preview.yml`'s. The gate is that workflow's second job, `client-gates`, beside
+  `preview` (6F Task 23): same triggers (every push to the integration branch, every pull
+  request), its own 120 minutes for three trees. The checker looks for the job in every file of
+  `.github/workflows/`, so a later move needs no change there. The two required checks are
+  `preview` and `client-gates`.
+- *The variables:* the plan's pair is the right one. `FIN_REQUIRE_BROWSER` is the e2e scenario's
+  (`scripts/e2e/preview-lib.mjs`) and `FIN_REQUIRE_BROWSER_GPU` the harness's
+  (`specs/smoke.spec.ts`); `FIN_REQUIRE_GPU` is the server-side tests' (lavapipe), which the job
+  sets too, as Task 23's does. The two harness specs read none of them (they never skip); the
+  checker requires both on the job or on the step that runs the specs.
+- *Shells:* Electron's binary is installed by its own `install.js` (pnpm runs no postinstall),
+  the open-codecs library by `fetch-electron-ffmpeg.mjs`, both checked against their records.
+- *Executed, not named:* Playwright's JSON report (`--reporter=list,json`,
+  `PLAYWRIGHT_JSON_OUTPUT_NAME`) is read by `check-client-gates.mjs --report`: every result
+  passed and none skipped, each row test (S1 `s1_real_previous_client`; S2
+  `s2_additive_keeps_working`, `s2_partial_after_unknown_op`; S3
+  `s3_breaking_is_update_needed_once`, `s3_server_unharmed`; S4 `s4_protocol_outside_range`) and
+  each `gate-steps.json` step present and passed in `chromium`, `electron` and
+  `electron-open-codecs`. The static half also keeps Task 2's eight names in `gate-steps.json`.
+- *Caches:* the previous client by its pinned commit (and its build script), restoring only what
+  the harness and the script's re-check read (`built.json`, the seam's sources, the dist); on a
+  miss the old lockfile's packages are fetched into the store first (`pnpm fetch`), as
+  `build-skew-client.mjs` expects. The servers one step ahead by `Cargo.lock` **and** the Rust
+  sources they build from: keyed by `Cargo.lock` alone a Rust change would be served a stale
+  server. Each build's own `target/` is removed once built.
+- *A defect fixed on the way:* Task 23's job set `PLAYWRIGHT_BROWSERS_PATH` from `runner.temp`
+  in the job's `env`, where the `runner` context is not available; both jobs now set such paths
+  through `$GITHUB_ENV`.
+- *Not here:* the `provider === "compositor"` assertion waits for 6F Task 9 (Lane D, above).
+  Branch protection and the first green run are the owner's (GitHub).
 
 ---
 
@@ -669,7 +704,7 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
 | 4 | `crates/fin-core/src/ops/skew_probe.rs`, `scripts/{build-skew-next,check-skew-features}.mjs` (+ tests) | `crates/fin-core/{Cargo.toml, src/model/mod.rs, src/upgrade/steps.rs, src/upgrade/client_ops.rs, src/ops/{mod,defs,dispatch}.rs}`, `crates/fin-node/Cargo.toml`, `scripts/gates.mjs` |
 | 5 | `third_party/skew-client.json`, `scripts/{build-skew-client,check-skew-pin}.mjs` (+ tests) | `scripts/gates.mjs` |
 | 6 | `harness/{skew.ts, skew-writer.ts, skew-edits.json, specs/skew.spec.ts}`, `packages/preview/src/session/write.ts` | `harness/{fixtures.ts, client-path.ts}`, `crates/fin-wasm/src/{core,bindings}/session.rs` |
-| 7 | `scripts/check-client-gates.mjs` (+ test) | `.github/workflows/ci.yml`, `scripts/gates.mjs` |
+| 7 | `scripts/check-client-gates.mjs` (+ test) | `.github/workflows/preview.yml`, `scripts/gates.mjs`, `docs/specs` |
 
 ## Collisions
 
