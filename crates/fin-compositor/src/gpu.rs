@@ -92,8 +92,8 @@ pub struct Compositor {
     shader_blends: bool,
     /// Whether `scale_nv12` may take the CPU path on a software adapter (`scale::cpu`).
     cpu_scale: bool,
-    /// The last render's readback (map and copy out), for diagnostics.
-    last_readback_micros: u64,
+    /// The last render's or GPU `scale_nv12`'s readback (map and copy out), for diagnostics.
+    pub(crate) last_readback_micros: u64,
 }
 
 impl Compositor {
@@ -122,7 +122,9 @@ impl Compositor {
     }
 
     /// Microseconds the last successful [`Compositor::render`] spent reading the picture
-    /// back from the GPU (`render.stats`' `readback` phase).
+    /// back from the GPU (`render.stats`' `readback` phase), or the last
+    /// [`Compositor::scale_nv12`] spent mapping and copying out its planes once the GPU had
+    /// finished the scale (0 on the CPU path, which reads nothing back).
     pub fn last_readback_micros(&self) -> u64 {
         self.last_readback_micros
     }

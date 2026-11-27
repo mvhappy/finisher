@@ -67,13 +67,20 @@ impl Compositor {
     ) -> Result<Nv12Frame, CoreError> {
         self.check_scale(gpu, src, out)?;
         // `check_scale` has checked `readable` and the 2 × 2 floor: the rest of the shape is left.
+        self.last_readback_micros = 0;
         if self.cpu_path(gpu, src, out) {
             return Ok(cpu::halve(src, out, cpu::threads()));
         }
         let buffers = self.scoped(gpu, out, |c| c.encode_scale(gpu, src, out, Planes::Nv12))?;
         let (cw, ch) = (out.width.div_ceil(2), out.height.div_ceil(2));
+        // The scale is waited for first, so the readback time is the planes' map and copy out
+        // alone (#113: the proxy's `render.stats` tell the two apart).
+        readback::wait(gpu)?;
+        let started = std::time::Instant::now();
         let y = readback::read_bytes(gpu, &buffers[0], out.width, out.height, 1)?;
         let uv = readback::read_bytes(gpu, &buffers[1], cw, ch, 2)?;
+        self.last_readback_micros =
+            u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
         Ok(Nv12Frame { size: out, y, uv })
     }
 
