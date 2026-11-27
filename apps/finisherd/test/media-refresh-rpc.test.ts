@@ -65,6 +65,10 @@ describe("media.refresh (6E Task 28)", () => {
     expect(s.vetted.get(s.pid, s.asset)).toMatchObject({ fingerprint: to, how: "refresh", by: "person" });
     // Nothing is changed any more.
     expect((await call(s, { asset: undefined, all: true, dryRun: true })).assets).toEqual([]);
+    // A real `all` refreshes what was confirmed: with nothing confirmed, nothing.
+    s.rewrite({ seconds: 6 });
+    expect((await call(s, { asset: undefined, all: true, expect: [] })).assets).toEqual([]);
+    expect(s.commits).toHaveLength(1);
   }, 60_000);
 
   test("agent_refresh_refused_with_fix", async () => {

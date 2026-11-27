@@ -169,6 +169,11 @@ function assetsOf(deps: MediaRefreshDeps, req: MediaRefreshRequest, branch: stri
     return Effect.succeed([req.asset]);
   }
   if (req.all !== true) return Effect.fail(finError("INVALID_REQUEST", "name an asset, or ask for all of them", { field: "asset", reason: "missing" }, "pass `asset`, or `all: true`"));
+  // A real call of `all` refreshes what the person confirmed (`expect`): an asset that changed
+  // only since the dry run was not shown, and one whose dry run failed has no `to` to confirm.
+  if (req.dryRun !== true && req.action !== "keep" && req.expect !== undefined) {
+    return Effect.succeed([...new Set(req.expect.map((e) => e.asset))].filter((a) => Object.hasOwn(records, a) && typeof records[a]!.fingerprint === "string"));
+  }
   const auto = deps.auto;
   if (auto === undefined) return Effect.fail(finError("SERVER_UNAVAILABLE", "the refresh is not served here", { feature: "mediaRefresh" }));
   return Effect.tryPromise({ try: () => auto.changedOn(req.projectId, branch), catch: (e) => finError("INTERNAL", `the changed assets could not be listed: ${e instanceof Error ? e.message : String(e)}`, {}) });
