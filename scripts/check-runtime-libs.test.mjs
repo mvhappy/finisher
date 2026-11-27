@@ -73,3 +73,15 @@ test("ort_init_from_only_in_sdk_and_analyze: ONNX Runtime is loaded by path thro
   assert.equal(violations("crates/fin-plugin-sdk/src/lib.rs", "use ort::init_from as go;\nfn a(l: &str) { go(l); }\n", []).length, 1);
   assert.deepEqual(violations("crates/x/src/lib.rs", "// ort::init_from(lib)\nlet s = \"init_from(\";\n", []), []);
 });
+
+test("ort_path_load_only_in_sdk_onnx: the SDK's onnx module may map the library the context names by path, nowhere else (8C Task 11)", () => {
+  const src = "fn a(p: &Path) { unsafe { Library::open(Some(p), 2) }; unsafe { Library::load_with_flags(p, 8) }; }\n";
+  assert.deepEqual(violations("crates/fin-plugin-sdk/src/onnx/library.rs", src, []), []);
+  for (const where of ["crates/fin-analyze/src/main.rs", "crates/fin-plugin-sdk/src/roots.rs", "crates/fin-plugin-sdk/src/onnx.rs", "crates/fin-plugin-sdk/src/onnx/mod.rs"]) {
+    const out = violations(where, src, []);
+    assert.equal(out.length, 2, `${where}: ${out.join("\n")}`);
+    assert.ok(out.every((o) => o.startsWith("RUNTIME_LIB_UNLISTED")), out.join("\n"));
+  }
+  // A literal name is still checked against the list there.
+  assert.match(violations("crates/fin-plugin-sdk/src/onnx/library.rs", 'fn a() { Library::new("libfoo.so"); }\n', []).join("\n"), /libfoo\.so/);
+});

@@ -21,6 +21,7 @@ default-members = [
     "crates/fin",
     "crates/fin-agent-fakes",
     "crates/fin-aacenc-sys",
+    "crates/fin-analyze",
     "crates/fin-audio",
     "crates/fin-captions",
     "crates/fin-codecs",

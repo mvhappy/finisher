@@ -42,7 +42,8 @@ import { claudeAutoMode, claudeBashSandbox, claudeCodeSettings, framesPolicy } f
 import { heldFramesRoots } from "../../media/held-frames.ts";
 import { CLAUDE_CAPABILITIES, type ClaudeDetection, detectClaude, noAccount } from "./detect.ts";
 import { launchPlan, sessionUuid, writeLaunchFiles } from "./launch.ts";
-import { instanceSandbox, probeServer, sandboxKeys, underFinisherProfile } from "./bash-sandbox.ts";
+import { instanceSandbox, probeServer, sandboxKeys, sandboxNotice, settleSandbox, underFinisherProfile } from "./bash-sandbox.ts";
+import { classifyPosture, parseSandboxDialog, readSettingsSources, settingsSources } from "./sandbox-posture.ts";
 import { startNotices } from "./auto.ts";
 import { gitBashMissing } from "./git-bash.ts";
 import { labelOf } from "./account.ts";
@@ -112,8 +113,12 @@ export interface ClaudeDeps {
    * Absent: none is given.
    */
   readonly toolRules?: (sessionId: string) => Promise<number> | number;
-  /** The Bash sandbox's confinement proof (`ProbeDeps.bashSandboxProof`; none on 2.1.321). */
+  /** The Bash sandbox's confinement proof (`ProbeDeps.bashSandboxProof`; default `bash-proof.ts`). */
   readonly bashSandboxProof?: import("./probe.ts").ProbeDeps["bashSandboxProof"];
+  /** The managed Claude settings files the session's own sandbox check reads (default `settingsSources`, never under the CLI home; tests). */
+  readonly claudeSettingsFiles?: () => readonly string[];
+  /** How long `get_sandbox_dialog`'s answer may take (default `DIALOG_TIMEOUT_MS`). */
+  readonly sandboxDialogTimeoutMs?: number;
   /** Where CLI requests go (default: `claudePermissions()`, through the runtime; tests). */
   readonly requests?: () => RequestPort;
   /** A session's nodes, oldest first: what a resumed instance is told and refused (Task 10, `resume.ts`). */
@@ -122,6 +127,9 @@ export interface ClaudeDeps {
   readonly idleCloseMs?: number;
   readonly log?: (message: string, details: Record<string, unknown>) => void;
 }
+
+/** How long the session's `get_sandbox_dialog` may take (#296): it is answered at once, unsigned. */
+const DIALOG_TIMEOUT_MS = 10_000;
 
 const asDetection = (d: ClaudeDetection): Detection => ({ installed: true, version: d.version, supported: `>= ${d.floor}`, signedIn: d.signedIn === true, capabilities: CLAUDE_CAPABILITIES });
 
@@ -267,7 +275,8 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.cliTotals(), offset: usage.offset, charged }), () => usage.lastIsError());
         pid = child.pid;
         const notices: ProviderEvent[] = [
-          ...startNotices(mode, sb, toolRules),
+          // With keys written, the `bashSandbox` notice waits for the instance's own check (below).
+          ...startNotices(mode, sb.keys === undefined ? sb : undefined, toolRules),
           ...(frames.send ? [] : [{ type: "notice", name: "framesWithheld", details: { harness: "claudeCode", reason: frames.reason } } satisfies ProviderEvent]),
           ...plan.dropped.map((tool): ProviderEvent => ({ type: "notice", name: "toolDropped", details: { harness: "claudeCode", tool } })),
         ];
@@ -345,6 +354,15 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
           } catch (e) {
             log("claude initialize without models", { sessionId: s.id, error: String(e).slice(0, 200) });
           }
+        }
+        // #296 (owner Q3, Q6): the instance's own CLI says what its sandbox enforces, the user's
+        // settings merged in (free); the notice tells the truth, and never refuses the session.
+        if (sb.keys !== undefined) {
+          const keys = sb.keys;
+          const dialog = parseSandboxDialog(yield* Effect.promise(() => i.ask({ subtype: "get_sandbox_dialog" }, deps.sandboxDialogTimeoutMs ?? DIALOG_TIMEOUT_MS)));
+          const files = deps.claudeSettingsFiles?.() ?? settingsSources(os);
+          const posture = dialog === undefined ? undefined : classifyPosture(dialog, keys, yield* Effect.promise(() => readSettingsSources(files)));
+          i.notice(sandboxNotice(settleSandbox(sb, posture)));
         }
         return i;
       });

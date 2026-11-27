@@ -90,6 +90,8 @@ pub struct Compositor {
     pub(crate) sampler: wgpu::Sampler,
     readback: Readback,
     shader_blends: bool,
+    /// Whether `scale_nv12` may take the CPU path on a software adapter (`scale::cpu`).
+    cpu_scale: bool,
     /// The last render's readback (map and copy out), for diagnostics.
     last_readback_micros: u64,
 }
@@ -114,6 +116,7 @@ impl Compositor {
             sampler,
             readback: Readback::default(),
             shader_blends: false,
+            cpu_scale: true,
             last_readback_micros: 0,
         }
     }
@@ -128,6 +131,17 @@ impl Compositor {
     /// two agree; renders stay within T1 of the reference either way).
     pub fn set_shader_blends(&mut self, on: bool) {
         self.shader_blends = on;
+    }
+
+    /// Lets [`Compositor::scale_nv12`] take the CPU path on a software adapter (the default),
+    /// or keeps every scale on the GPU (to check and time the GPU path there).
+    pub fn set_cpu_scale(&mut self, on: bool) {
+        self.cpu_scale = on;
+    }
+
+    /// Whether the CPU path is allowed ([`Compositor::set_cpu_scale`]).
+    pub(crate) fn cpu_scale(&self) -> bool {
+        self.cpu_scale
     }
 
     /// How many pipelines were created, and for which stages.

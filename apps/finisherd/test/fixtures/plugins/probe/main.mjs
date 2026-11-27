@@ -8,6 +8,8 @@
 // handler got in its job). `crashOn`: the process exits (a crash) when the request's JSON holds
 // that text, as a handler an agent's crafted input breaks would. `lineHolds`: a context of
 // whether the job's raw `start` line (what the plugin read on stdin) holds each text, in order.
+// Cold jobs (8C Task 15): an `analyze` job (and a `test.echo` whose op is `cold`) is served by
+// `cold()`, driven by `params.params.probe` (an analyze run) or `params.value` (`test.echo`).
 import { existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -80,8 +82,49 @@ async function hook(job) {
   return h.reply ?? { reply: "allow" };
 }
 
+/**
+ * A cold job (8C Task 15). `observe`: writes `observed-<job>.json` into the key's temp (the `tmp`
+ * handle's root, read back by the test) with the argv, the handles the context lists, every
+ * `FIN_PLUGIN_ROOT_*` variable's name and value, the raw `start` line and, for each of `read` and
+ * `write` (`{handle, path}` or an absolute host path), what one attempt did. `sleepMs`: waits.
+ * `crash`: exits 3. Otherwise writes
+ * `text` to `out/<writeAs ?? file>`, answers `AnalyzeResult {artifacts}` declaring `file`,
+ * `bytes` and `blake3` (and `extra` artifacts as given), then writes `rewrite` there before it exits.
+ */
+async function cold(job, v) {
+  const fs = await import("node:fs");
+  const { join } = await import("node:path");
+  const root = (h) => process.env[h === "in" ? "FIN_PLUGIN_ROOT_IN" : h === "out" ? "FIN_PLUGIN_ROOT_OUT" : h === "tmp" ? "FIN_PLUGIN_ROOT_TMP" : `FIN_PLUGIN_ROOT_${h.split(":")[0].toUpperCase()}_${Buffer.from(h.slice(h.indexOf(":") + 1)).toString("hex").toUpperCase()}`];
+  const at = (f) => (typeof f === "string" ? f : join(root(f.handle) ?? "/nonexistent-root", f.path));
+  const name = (f) => (typeof f === "string" ? f : `${f.handle}/${f.path}`);
+  if (v.observe) {
+    const reads = {};
+    for (const f of v.read ?? []) reads[name(f)] = await attempt(() => fs.readFileSync(at(f)));
+    const writes = {};
+    for (const f of v.write ?? []) writes[name(f)] = await attempt(() => fs.writeFileSync(at(f), "x"));
+    const roots = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("FIN_PLUGIN_ROOT_")));
+    const seen = { pid: process.pid, argv: process.argv, handles: job.extra?.handles ?? null, runtimes: job.extra?.runtimes ?? null, roots, reads, writes, startLine };
+    fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
+  }
+  if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
+  if (v.crash) {
+    process.exitCode = 3;
+    process.exit(3);
+  }
+  if (v.text === undefined) return job.kind.endsWith("analyze") ? { artifacts: [] } : { pid: process.pid };
+  const out = process.env.FIN_PLUGIN_ROOT_OUT;
+  const file = v.file ?? "artifact.json";
+  fs.writeFileSync(join(out, v.writeAs ?? file), v.text);
+  return { [AFTER]: v.rewrite === undefined ? undefined : () => fs.writeFileSync(join(out, v.writeAs ?? file), v.rewrite), value: { artifacts: [{ kind: v.kind ?? "transcript", file, bytes: v.bytes ?? Buffer.byteLength(v.text), contentBlake3: v.blake3 }, ...(v.extra ?? [])] } };
+}
+
+/** Marks a cold answer: `value`, then `[AFTER]()` once it is sent. */
+const AFTER = Symbol("after");
+
 async function run(job) {
   if (job.kind === "plugin.hook") return hook(job);
+  if (job.kind.endsWith("analyze")) return cold(job, job.params?.params?.probe ?? {});
+  if (job.params?.value?.op === "cold") return cold(job, job.params.value);
   // `test.echo` carries the op in `value`, a `plugin.command` in its `args`.
   const v = job.params?.value ?? job.params?.args ?? {};
   switch (v.op) {
@@ -215,9 +258,12 @@ rl.on("line", async (line) => {
   }
   if (m.t !== "start") return;
   startLine = line;
-  const value = await run(m.job);
+  let value = await run(m.job);
+  let after;
+  if (value !== null && typeof value === "object" && AFTER in value) ({ [AFTER]: after, value } = value);
   if (value?.[FAIL] !== undefined) send({ t: "error", job: m.job.id, error: value[FAIL] });
   else send({ t: "result", job: m.job.id, value });
+  after?.();
   if (warm) send({ t: "ready" });
   else stop();
 });
