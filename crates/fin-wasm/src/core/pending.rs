@@ -55,6 +55,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use fin_core::{CommittedTx, CoreError, Op, Project, TextMeasurer, Tx};
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -75,11 +77,8 @@ pub const PENDING_MAX_BYTES: usize = 1 << 20;
 pub const PREDICTION_WINDOW: usize = 4096;
 
 /// Where a pending transaction is.
-#[cfg_attr(
-    feature = "schema",
-    derive(schemars::JsonSchema),
-    schemars(rename = "PendingState")
-)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "PendingState"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum State {
@@ -100,11 +99,8 @@ impl State {
 }
 
 /// One row of [`Pending::rows`], in queue order.
-#[cfg_attr(
-    feature = "schema",
-    derive(schemars::JsonSchema),
-    schemars(rename = "PendingRow")
-)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "PendingRow"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
@@ -117,11 +113,8 @@ pub struct Row {
 
 /// What `propose` answers: the tx's id and its speculative bindings (placeholder to bare id;
 /// none for a retried one not drawn now).
-#[cfg_attr(
-    feature = "schema",
-    derive(schemars::JsonSchema),
-    schemars(rename = "PendingProposed")
-)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "PendingProposed"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Proposed {
@@ -141,11 +134,8 @@ pub struct SentPrediction<'a> {
 }
 
 /// What happened since the last drain; an open union for its readers (arch D39).
-#[cfg_attr(
-    feature = "schema",
-    derive(schemars::JsonSchema),
-    schemars(rename = "PendingEvent")
-)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "PendingEvent"))]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
     tag = "type",
