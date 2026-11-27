@@ -99,7 +99,7 @@ enum Steps {
     Run,
     /// Nothing to do: the listing only observes the manifests.
     Nothing,
-    /// Work to do, but `main`'s lease could not be taken: why.
+    /// Work to do, but `main`'s lease could not be taken (or a floor raised, Task 13b): why.
     Cannot(String),
 }
 
@@ -227,8 +227,20 @@ fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), Stri
         },
     };
     // Snapshots and manifests carry the lease epoch: each floor is raised before the run
-    // plans under it (a phased write's acquisition waits for its transaction otherwise).
-    store.raise_floors();
+    // plans under it (a phased write's acquisition waits for its transaction otherwise), and a
+    // run that cannot raise it writes nothing (a new process could claim that epoch again).
+    let (steps, holds) = match store.raise_floors() {
+        Err(e) if matches!(steps, Steps::Run) => {
+            drop(holds);
+            let_go(store, &gate);
+            let why = format!(
+                "the lease floor could not be raised: {}",
+                fin_core::CoreError::from(e).message
+            );
+            (Steps::Cannot(why), Vec::new())
+        }
+        _ => (steps, holds),
+    };
     let started = (Planned::new(store), ObservePlan::new(store), now, holds);
     Ok(Ok((started, steps)))
 }

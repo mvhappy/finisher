@@ -31,12 +31,32 @@ pub(crate) struct Restart<'a> {
     pub keep: Option<Keep>,
 }
 
+/// What the restart shortcut asks of its caller (U2 stage 3 Task 13b): each branch's floor and
+/// each re-take's epoch, kept or released at once alike, so the caller raises its own floor
+/// across restarts for every epoch the shortcut claimed.
+pub trait RestartFloor {
+    /// The floor of `branch`'s claim (above the branch's segments too); an error claims nothing.
+    fn floor(&mut self, branch: &str) -> Result<u64, LeaseLost>;
+    /// `branch` was re-taken at `epoch`.
+    fn taken(&mut self, branch: &str, epoch: u64);
+}
+
+/// No floor beyond the segments, and nothing to note.
+pub struct NoFloor;
+
+impl RestartFloor for NoFloor {
+    fn floor(&mut self, _branch: &str) -> Result<u64, LeaseLost> {
+        Ok(0)
+    }
+    fn taken(&mut self, _branch: &str, _epoch: u64) {}
+}
+
 /// The restart shortcut over every branch (module docs): the leases kept, with their branch.
 pub(crate) fn restart(
     r: &Restart<'_>,
     unexported: &mut dyn FnMut(&str) -> bool,
     activity: &mut dyn FnMut(&str) -> Activity,
-    floor: &mut dyn FnMut(&str) -> Result<u64, LeaseLost>,
+    floor: &mut dyn RestartFloor,
 ) -> Vec<(String, BranchLease)> {
     let own = names::own_id(r.project_id, r.server_id);
     let dir = r.dot.join(names::LEASES_DIR);
@@ -72,10 +92,11 @@ pub(crate) fn restart(
             c = c.keeping_table(k.clone());
         }
         // Above the segments and the caller's floor (the store's `lease_branches` row).
-        let mut above = || Ok(floor(&b)?.max(super::segment_floor(r.dot, &b)?));
+        let mut above = || Ok(floor.floor(&b)?.max(super::segment_floor(r.dot, &b)?));
         let Ok(lease) = c.try_acquire_with(&mut above) else {
             continue;
         };
+        floor.taken(&b, lease.epoch());
         if unexported(&b) {
             kept.push((b, lease));
         } else {

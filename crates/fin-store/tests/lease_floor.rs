@@ -11,7 +11,9 @@
 //! - an acquisition no write follows (the restart shortcut, a takeover, a poll's) is raised in
 //!   a small transaction of its own;
 //! - a phased write's acquisition (the floor read in its folder phase, outside the store) is
-//!   raised in its transaction, and a compaction run that starts under the epoch first raises it.
+//!   raised in its transaction, and a compaction run that starts under the epoch first raises it;
+//! - the restart shortcut raises a branch it re-takes and releases at once, as one it keeps;
+//! - a compaction run whose raise fails (an asked-for run or a tick's) writes nothing.
 
 mod integration_support;
 
@@ -19,10 +21,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
-use fin_store::lease::{LeaseState, names};
-use fin_store::{BranchCreate, MAIN, PhaseStep, Store, StoreAccess};
+use fin_store::lease::{LeaseState, MonoClock, names, record};
+use fin_store::{BranchCreate, MAIN, PhaseStep, Store, StoreAccess, TickOptions};
 use integration_support::{Env, asset, commit, env};
 use rusqlite::Connection;
 
@@ -428,5 +431,176 @@ fn a_compaction_run_under_a_new_epoch_raises_the_row_first() {
     );
     drop(go);
     writer.join().unwrap().unwrap();
+    assert_eq!(floor(&db, &side), Some(epoch));
+}
+
+fn record_of(e: &Env, branch: &str) -> Option<record::BranchRecord> {
+    let path = dot(e)
+        .join(names::LEASES_DIR)
+        .join(names::branch_record(branch));
+    record::decode_branch(&fs::read(path).ok()?)
+}
+
+/// Files in `compaction/` (manifests).
+fn manifests(e: &Env) -> usize {
+    fs::read_dir(dot(e).join("compaction")).map_or(0, |rd| rd.count())
+}
+
+/// Review round 1, B1: the restart shortcut re-takes our own record of a branch with nothing
+/// unexported at a fresh epoch and releases it at once; that epoch is raised too, so a new
+/// process whose folder lost the files never writes a second record of ours at it.
+#[test]
+fn the_restart_shortcut_raises_the_row_for_a_branch_it_re_takes_and_releases() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+    let side = branch(&mut a, "b0", "side");
+    on(&e, &mut a, "s1", &side, vec![asset("/m/s1.mov")]);
+    let first = held(&a, &side).unwrap();
+    e.flush(&mut a);
+    let db = a.db_path().to_path_buf();
+    // The process dies (no close): its record of `side` stays live, everything exported.
+    drop(a);
+    new_process(&e);
+    let a = e.open("a");
+    assert_eq!(
+        held(&a, &side),
+        None,
+        "released at the open: nothing unexported"
+    );
+    let rec = record_of(&e, &side).unwrap();
+    assert_eq!((rec.epoch, rec.released), (first + 1, true));
+    assert_eq!(
+        floor(&db, &side),
+        Some(first + 1),
+        "the released re-take's epoch"
+    );
+    drop(a);
+
+    forget_lease_files(&e);
+    new_process(&e);
+    let mut a = e.open("a");
+    on(&e, &mut a, "s2", &side, vec![asset("/m/s2.mov")]);
+    assert_eq!(
+        held(&a, &side),
+        Some(first + 2),
+        "never the re-take's epoch again"
+    );
+}
+
+/// A store holding `main` and branch `side` with two segments, `side`'s lease let go.
+fn side_with_two_segments(e: &Env) -> (Store, String) {
+    let mut a = e.create("a");
+    commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+    let side = branch(&mut a, "b0", "side");
+    e.flush(&mut a);
+    for i in 1..=2 {
+        on(
+            e,
+            &mut a,
+            &format!("s{i}"),
+            &side,
+            vec![asset(&format!("/m/s{i}.mov"))],
+        );
+        assert_eq!(e.flush(&mut a), 1);
+    }
+    a.release_for_test(&side);
+    (a, side)
+}
+
+/// Review round 1, B2: an asked-for run whose raise fails writes nothing (no pack, snapshot or
+/// manifest at an epoch the row does not cover) and says why; the next run compacts.
+#[test]
+fn a_compaction_run_whose_raise_fails_writes_nothing() {
+    let e = env();
+    let (mut a, side) = side_with_two_segments(&e);
+    let db = a.db_path().to_path_buf();
+    let before = floor(&db, &side).unwrap();
+    a.fail_floor_raises_for_test(true);
+    let r = a.compact(true).unwrap();
+    assert!(r.skipped.is_some(), "{r:?}");
+    assert!(r.manifests.is_empty(), "{r:?}");
+    assert_eq!(manifests(&e), 0);
+    assert_eq!(floor(&db, &side), Some(before));
+
+    a.fail_floor_raises_for_test(false);
+    let r = a.compact(true).unwrap();
+    assert_eq!(r.manifests.len(), 1, "{r:?}");
+    let epoch = held(&a, &side).unwrap();
+    assert!(epoch > before);
+    assert_eq!(floor(&db, &side), Some(epoch));
+}
+
+/// The same for a run a tick starts (`Store::tick_phased`, phase 2 of a manifest past its
+/// grace): refused while the raise fails, and raising the row first when it does not.
+#[test]
+fn a_ticks_compaction_run_raises_the_row_first_and_writes_nothing_without_it() {
+    let e = env();
+    let mut a = e.create("a");
+    a.set_compaction_grace_for_test(Duration::from_secs(5));
+    for i in 0..3 {
+        commit(
+            &mut a,
+            &format!("t{i}"),
+            vec![asset(&format!("/m/{i}.mov"))],
+        );
+        assert_eq!(e.flush(&mut a), 1);
+    }
+    let r = a.compact(true).unwrap();
+    assert_eq!(r.manifests.len(), 1, "{r:?}");
+    e.advance(6);
+    // `main` at a new epoch whose raise failed: noted, not raised.
+    let db = a.db_path().to_path_buf();
+    a.release_for_test(MAIN);
+    a.fail_floor_raises_for_test(true);
+    assert!(a.acquire_for_test(MAIN));
+    let epoch = held(&a, MAIN).unwrap();
+    assert!(floor(&db, MAIN).unwrap() < epoch);
+    let shared = Shared(Arc::new(Mutex::new(a)));
+    let tick = |shared: &Shared| {
+        shared.0.lock().unwrap().poll_now_for_test();
+        let mut access = shared.clone();
+        Store::tick_phased(&mut access, e.clock.now(), TickOptions::default())
+            .unwrap()
+            .expect("the tick ran")
+            .compact
+    };
+    let r = tick(&shared);
+    assert!(
+        r.skipped.is_some() && r.finished.is_empty() && r.deleted == 0,
+        "{r:?}"
+    );
+    assert_eq!(manifests(&e), 1);
+    assert!(floor(&db, MAIN).unwrap() < epoch);
+
+    shared.0.lock().unwrap().fail_floor_raises_for_test(false);
+    let r = tick(&shared);
+    assert_eq!(r.finished.len(), 1, "{r:?}");
+    assert_eq!(floor(&db, MAIN), Some(epoch));
+}
+
+/// Review round 1 (optional): a raise in a transaction of its own runs under the store, so a
+/// busy database fails it fast (not the store's 5 s wait); its note waits, and the next write
+/// at that epoch raises it in its transaction.
+#[test]
+fn a_busy_database_fails_a_raise_fast_and_the_next_write_raises_it() {
+    let e = env();
+    let (mut a, side) = side_with_two_segments(&e);
+    let db = a.db_path().to_path_buf();
+    let before = floor(&db, &side).unwrap();
+    let other = Connection::open(&db).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = std::time::Instant::now();
+    assert!(a.acquire_for_test(&side));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    let epoch = held(&a, &side).unwrap();
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(floor(&db, &side), Some(before), "the busy raise failed");
+    on(&e, &mut a, "s3", &side, vec![asset("/m/s3.mov")]);
+    assert_eq!(held(&a, &side), Some(epoch));
     assert_eq!(floor(&db, &side), Some(epoch));
 }

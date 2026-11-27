@@ -115,6 +115,9 @@ pub(crate) struct LeaseCtl {
     pub(crate) unraised: BTreeMap<String, u64>,
     /// A write's acquisitions run: their raises wait for its transaction (`super::floor`).
     pub(super) defer_floor: bool,
+    /// Test hook: every raise of the floor fails (`Store::fail_floor_raises_for_test`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(super) fail_raises: bool,
 }
 
 impl LeaseCtl {
@@ -136,6 +139,8 @@ impl LeaseCtl {
             looks: (0, 0),
             unraised: BTreeMap::new(),
             defer_floor: false,
+            #[cfg(any(test, feature = "test-hooks"))]
+            fail_raises: false,
         }
     }
 

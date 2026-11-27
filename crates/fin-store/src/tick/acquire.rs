@@ -436,22 +436,21 @@ impl Store {
         let pending = crate::export::unexported_branches(&self.conn);
         let who = Holder::new(self.server_id.clone()).in_project(&self.project_id);
         let authority = self.ctl.authority.clone();
-        let conn = &self.conn;
-        let mut floor = |b: &str| {
-            super::floor::read(conn, b)
-                .map_err(|e| LeaseLost::unsure(format!("cannot read the lease floor of {b}: {e}")))
-        };
+        let mut floors = super::floor::DbFloors::new(&self.conn);
         let activities = &mut self.ctl;
         let mut activity = |b: &str| activities.activity(b);
         let kept = authority.restart(
             &who,
             &mut |b| pending.as_ref().is_none_or(|p| p.contains(b)),
             &mut activity,
-            &mut floor,
+            &mut floors,
         );
+        // Every re-take's epoch, the ones released at once too (review round 1, B1).
+        let taken = floors.taken;
         for (b, lease) in kept {
             self.acquired(&b, lease);
         }
+        self.note_floors(taken);
     }
 
     /// An attempt at the lease of each branch with rows to export that this store does not

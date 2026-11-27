@@ -17,10 +17,12 @@
 //!   write rolled back or refused after its acquisition (a `CATCHING_UP` refusal keeps the
 //!   lease) leaves the note to the next write at that epoch;
 //! - any other acquisition (the restart shortcut, a takeover, a poll's, a compaction run's, a
-//!   sweep's) is raised at once in a small transaction of its own ([`Store::raise_floors`]);
+//!   sweep's) is raised at once in a small transaction of its own ([`Store::raise_floors`]),
+//!   and so is an epoch the restart shortcut re-takes and releases at once (`taken`);
 //! - a compaction run (snapshots and manifests carry its lease epoch, not a commit's) raises
 //!   every note first, so a run that starts between a phased write's acquisition and its
-//!   transaction cannot write under an epoch the row does not cover. Export needs nothing: a
+//!   transaction cannot write under an epoch the row does not cover; a run whose raise fails is
+//!   refused (it writes nothing). Export needs nothing: a
 //!   segment carries its records' commit epochs, each raised with its commit.
 //!
 //! So a crash between an acquisition and its raise leaves nothing durable at that epoch: a new
@@ -30,7 +32,12 @@
 use rusqlite::Connection;
 
 use crate::lease::LeaseLost;
+use crate::lease::branch::RestartFloor;
 use crate::{Store, StoreError};
+
+/// How long a raise in a transaction of its own waits for a busy database (it runs under the
+/// store, so a tick's step would wait for it; the store's own wait is 5 s).
+const RAISE_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
 
 const RAISE: &str = "INSERT INTO lease_branches (branch, epoch) VALUES (?1, ?2)
      ON CONFLICT (branch) DO UPDATE SET epoch = MAX(epoch, excluded.epoch)";
@@ -75,12 +82,51 @@ pub(crate) fn raise_in<'a>(
     Ok(raised)
 }
 
+/// The rows as the restart shortcut's floors (`crate::lease::branch::RestartFloor`), and the
+/// epochs it re-took, kept or released at once.
+pub(super) struct DbFloors<'a> {
+    conn: &'a Connection,
+    pub(super) taken: Vec<(String, u64)>,
+}
+
+impl<'a> DbFloors<'a> {
+    pub(super) fn new(conn: &'a Connection) -> DbFloors<'a> {
+        DbFloors {
+            conn,
+            taken: Vec::new(),
+        }
+    }
+}
+
+impl RestartFloor for DbFloors<'_> {
+    fn floor(&mut self, branch: &str) -> Result<u64, LeaseLost> {
+        read(self.conn, branch).map_err(|e| unsure(branch, &e))
+    }
+
+    fn taken(&mut self, branch: &str, epoch: u64) {
+        self.taken.push((branch.to_string(), epoch));
+    }
+}
+
+fn unsure(branch: &str, e: &StoreError) -> LeaseLost {
+    LeaseLost::unsure(format!("cannot read the lease floor of {branch}: {e}"))
+}
+
 impl Store {
     /// The row of `branch` as an acquisition's floor: a database that cannot say refuses the
     /// claim (as a cut-short segment listing does), never claims from 0.
     pub(super) fn db_floor(&self, branch: &str) -> Result<u64, LeaseLost> {
-        read(&self.conn, branch)
-            .map_err(|e| LeaseLost::unsure(format!("cannot read the lease floor of {branch}: {e}")))
+        read(&self.conn, branch).map_err(|e| unsure(branch, &e))
+    }
+
+    /// Epochs acquired outside `Store::acquired` (the restart shortcut's re-takes it released
+    /// at once): noted, and raised at once in a transaction of their own.
+    pub(super) fn note_floors(&mut self, taken: Vec<(String, u64)>) {
+        for (b, e) in taken {
+            let noted = self.ctl.unraised.entry(b).or_insert(e);
+            *noted = (*noted).max(e);
+        }
+        let _ = self.raise_floors();
     }
 
     /// A lease of `branch` at `epoch` is in force: noted unraised, and raised at once unless a
@@ -88,7 +134,8 @@ impl Store {
     pub(super) fn note_floor(&mut self, branch: &str, epoch: u64) {
         self.ctl.unraised.insert(branch.to_string(), epoch);
         if !self.ctl.defer_floor {
-            self.raise_floors();
+            // A failure keeps the note: the next raise, or the write or run that needs it.
+            let _ = self.raise_floors();
         }
     }
 
@@ -100,11 +147,19 @@ impl Store {
         out
     }
 
-    /// Raises every noted epoch in one small transaction of its own; a failure keeps the notes.
-    pub(crate) fn raise_floors(&mut self) {
+    /// Raises every noted epoch in one small transaction of its own; a failure keeps the notes
+    /// and is the answer (a compaction run is refused on it, `crate::compact::phased`).
+    pub(crate) fn raise_floors(&mut self) -> Result<(), StoreError> {
         if self.ctl.unraised.is_empty() {
-            return;
+            return Ok(());
         }
+        #[cfg(any(test, feature = "test-hooks"))]
+        if self.ctl.fail_raises {
+            let e = fin_core::CoreError::new("TEST_FAULT", "injected failure of a floor raise");
+            return Err(e.into());
+        }
+        // Under the store (a tick's step): a busy database fails it fast, the note kept.
+        self.conn.busy_timeout(RAISE_BUSY_TIMEOUT)?;
         let raised = (|| -> Result<(), StoreError> {
             let txn = self.conn.transaction()?;
             for (b, e) in &self.ctl.unraised {
@@ -113,9 +168,10 @@ impl Store {
             txn.commit()?;
             Ok(())
         })();
-        if raised.is_ok() {
-            self.ctl.unraised.clear();
-        }
+        self.conn.busy_timeout(crate::db::BUSY_TIMEOUT)?;
+        raised?;
+        self.ctl.unraised.clear();
+        Ok(())
     }
 
     /// A write's transaction committed `raised` ([`raise_in`]): those notes are done (one
@@ -126,6 +182,15 @@ impl Store {
                 self.ctl.unraised.remove(b);
             }
         }
+    }
+}
+
+impl Store {
+    /// Test hook: while `fail`, every raise of the floor fails as a busy or full database's
+    /// would (the notes are kept).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn fail_floor_raises_for_test(&mut self, fail: bool) {
+        self.ctl.fail_raises = fail;
     }
 }
 
