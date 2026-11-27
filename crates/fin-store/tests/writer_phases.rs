@@ -723,3 +723,51 @@ fn the_tick_does_not_attempt_a_branch_a_phase_is_acquiring() {
     );
     assert!(held(&s, &side).is_some());
 }
+
+#[test]
+fn a_lease_lost_at_the_phases_fence_is_acquired_again_in_the_phase_not_under_the_store() {
+    let e = env();
+    let (shared, side) = released_side(&e);
+    // The phase acquires `side`; at its fence another server has taken the record over.
+    let dot = e.dir.join(".finisher");
+    let (b, sh) = (side.clone(), shared.clone());
+    shared
+        .lock()
+        .on_next_write_phase_for_test(PhaseStep::Fence, move || {
+            let fence = {
+                let s = sh.lock();
+                fin_store::lease::authority::HeldLease::fence(s.lease_of(&b).unwrap())
+            };
+            fin_store::lease::take_over_branch_record_for_test(&dot, &b);
+            let _ = fence.check();
+        });
+    let mut access = shared.clone();
+    let before = shared.lock().lease_looks_for_test().1;
+    let phase = Store::write_phase(&mut access, &[side.as_str()])
+        .unwrap()
+        .unwrap();
+    let mut s = shared.lock();
+    let attempts = s.lease_looks_for_test().1;
+    assert_eq!(
+        attempts,
+        before + 2,
+        "the acquisition and, after the loss, one more"
+    );
+    let base = s.head(&side);
+    let err = s
+        .write_in_phase(phase, |s| {
+            s.commit(tx("w1", &side, base, vec![asset("/m/w1.mov")]))
+        })
+        .map(|_| ())
+        .map_err(CoreError::from)
+        .unwrap_err();
+    // Held by the server that took it over: answered from the phase's attempt.
+    assert_eq!(err.details["reason"], "LEASE_HELD", "{err:?}");
+    assert_eq!(err.details["branch"], side.as_str(), "{err:?}");
+    assert_eq!(
+        s.lease_looks_for_test().1,
+        attempts,
+        "no attempt under the store"
+    );
+    assert_eq!(s.head(&side), base);
+}
