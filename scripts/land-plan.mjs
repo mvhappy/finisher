@@ -24,7 +24,8 @@
 // - Lines: the selected default members as one `cargo test --release` (all of them: no `-p`), then
 //   CI's separate lines for the crates whose features must not unify (SEPARATE_LINES); the
 //   cross-host harness stays out, as in CI. fin-wasm selected (or its build script changed): the
-//   browser builds, the Node T0 checks and the preview tests with FIN_REQUIRE_WASM=1.
+//   browser builds, the Node T0 checks and the preview tests with FIN_REQUIRE_WASM=1. A change
+//   under scripts/ or .github/ (or a root package file) runs the gates' own tests too.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -35,6 +36,9 @@ export const RUST_GLOBAL_DIRS = [".cargo/"];
 export const TS_GLOBAL_FILES = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vitest.config.ts", "tsconfig.base.json", "tsconfig.json", ".node-version", ".npmrc"]);
 /** Files whose change rebuilds the browser wasm (besides fin-wasm and its dependencies). */
 export const WASM_FILES = new Set(["scripts/build-wasm.mjs", "scripts/build-wasm.test.mjs", "scripts/cache-root.mjs"]);
+/** The gates' own tests (`node --test scripts/**`, ci.yml "Gate tests") run when these change: the
+ * scripts, and the workflow some of them read. */
+export const GATE_TEST_DIRS = ["scripts/", ".github/"];
 /** Crates whose builds the TypeScript tests load or run, and the packages whose tests do. */
 export const RUST_TO_TS = {
   // The test-hooks addon (packages/fin-node/test/native) with fin-workers and fin-sandbox-exec
@@ -121,6 +125,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
   const namedBy = new Map(); // "crate x" → the first changed file its sources name
   let wasm = false;
   let plugins = false;
+  let gateTests = false;
   let allRust = false;
   let allTs = false;
   for (const f of changed) {
@@ -133,6 +138,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       why.push(`${f}: every package`);
     }
     if (WASM_FILES.has(f)) wasm = true;
+    if (GATE_TEST_DIRS.some((d) => under(f, d)) || TS_GLOBAL_FILES.has(f)) gateTests = true;
     if (under(f, PLUGIN_TS_DIR)) {
       plugins = true;
       ts.add(PLUGIN_TS_PACKAGE);
@@ -185,6 +191,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
     packages: [...tsClosed].filter((n) => pkgDeps.has(n)).sort(),
     wasm,
     plugins,
+    gateTests,
     allCrates: rustClosed.size === crates.length,
     allPackages: tsClosed.size === packages.length,
     why,
@@ -211,16 +218,16 @@ export function steps(sel, { crates, packages }) {
   const picked = new Set(sel.crates);
   const defaults = crates.filter((c) => c.isDefault && !UNTESTED.has(c.name)).map((c) => c.name);
   const defaultPicked = defaults.filter((n) => picked.has(n));
-  const rustTests = defaultPicked.length > 0 || Object.keys(SEPARATE_LINES).some((n) => picked.has(n)) || sel.plugins;
   const tsTests = sel.packages.length > 0;
   add("golden-schema", "node scripts/check-golden-schema.mjs");
+  if (sel.gateTests) add("gate tests", "pnpm test:gates");
   add("gates", "pnpm gates");
   // fin's online tests start finisherd on packages/fin-node's production addon (crates/fin/tests/support/mod.rs).
   if (picked.has(SERVER_CRATE)) add("fin-node build", "pnpm --filter @finisher/fin-node build");
   // The test-hooks addon: fin's font, plugin and registry tests and every vitest suite load it.
   if (picked.has(SERVER_CRATE) || tsTests) add("fin-node build:test", "pnpm --filter @finisher/fin-node build:test");
-  if (rustTests) add("font cache", "land_font_cache");
   if (defaultPicked.length > 0) {
+    add("font cache", "land_font_cache");
     const sel2 = defaultPicked.length === defaults.length ? "" : ` ${defaultPicked.map((n) => `-p ${n}`).join(" ")}`;
     add("rust tests", `${RUST_ENV} cargo test --release${sel2}`);
   }

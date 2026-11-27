@@ -53,7 +53,8 @@ test("docs- and scripts-only ranges select no crate or package: gates and the go
   const p = run(["docs/specs/x.md", "scripts/gates.mjs", ".github/workflows/ci.yml", "README.md", "third_party/runtime.json"]);
   assert.deepEqual(p.crates, []);
   assert.deepEqual(p.packages, []);
-  assert.deepEqual(names(p), ["golden-schema", "gates"]);
+  assert.deepEqual(names(p), ["golden-schema", "gate tests", "gates"]);
+  assert.deepEqual(names(run(["docs/specs/x.md"])), ["golden-schema", "gates"]);
 });
 
 test("a fin-core change selects its reverse dependencies over every edge kind, and the TS edges", () => {
@@ -125,7 +126,7 @@ test("vendored sources: a submodule selects the crate that builds it; a patched 
 });
 
 test("CI's separate lines and the plugin tooling run only when selected", () => {
-  assert.deepEqual(names(run(["crates/fin-fetch/src/lib.rs"])), ["golden-schema", "gates", "font cache", "rust fin-fetch"]);
+  assert.deepEqual(names(run(["crates/fin-fetch/src/lib.rs"])), ["golden-schema", "gates", "rust fin-fetch"]);
   const reg = run(["crates/fin-registry/src/atomic.rs"]);
   assert.deepEqual(names(reg).slice(-2), ["rust tests", "rust fin-registry"]);
   for (const f of ["crates/fin-plugin-sdk/src/lib.rs", "examples/plugins/rust-tools/src/main.rs", "examples/plugins/ts-tools/src/plugin.ts", "packages/plugin-sdk/src/index.ts"]) {

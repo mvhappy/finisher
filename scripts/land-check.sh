@@ -6,8 +6,8 @@
 #
 # Inputs (exported by land-runner): LAND_BASE (the target before), LAND_HEAD (the merged commit,
 # HEAD), LAND_CHANGED_FILES (a file listing `git diff --name-only base head`). By hand, in any
-# checkout: LAND_BASE defaults to the merge base of HEAD and its upstream branch, LAND_HEAD to HEAD,
-# the changed files to that diff:
+# checkout: LAND_BASE defaults to the merge base of HEAD and the first remote's copy of LAND_TARGET
+# (default sp4c-edit-breadth), LAND_HEAD to HEAD, the changed files to that diff:
 #   LAND_CHECK_PLAN=1 bash scripts/land-check.sh               # print the plan and exit
 #   LAND_BASE=<rev> bash scripts/land-check.sh                 # run it
 # Settings: LAND_CARGO_TARGET_DIR (default ~/.cache/fin-targets/land-check: kept between landings,
@@ -25,7 +25,12 @@ fmt() { local s=$1; if [ "$s" -lt 60 ]; then echo "${s}s"; else printf '%dm%02ds
 
 LAND_HEAD=${LAND_HEAD:-$(git rev-parse HEAD)}
 if [ -z "${LAND_BASE:-}" ]; then
-  LAND_BASE=$(git merge-base HEAD '@{upstream}' 2>/dev/null) || die "LAND_BASE is not set and HEAD has no upstream: set LAND_BASE=<rev>"
+  # The newest merge base with any remote's copy of the target (remotes can lag behind each other).
+  for ref in $(git for-each-ref --format='%(refname)' "refs/remotes/*/${LAND_TARGET:-sp4c-edit-breadth}"); do
+    mb=$(git merge-base HEAD "$ref") || continue
+    if [ -z "${LAND_BASE:-}" ] || git merge-base --is-ancestor "$LAND_BASE" "$mb"; then LAND_BASE=$mb; fi
+  done
+  [ -n "${LAND_BASE:-}" ] || die "LAND_BASE is not set and no remote has ${LAND_TARGET:-sp4c-edit-breadth}: set LAND_BASE=<rev>"
 fi
 export LAND_BASE LAND_HEAD
 cache=${LAND_CACHE_DIR:-$HOME/.cache/fin-land}
