@@ -22,6 +22,8 @@ export interface VideoElementLike {
   readonly style: { display: string };
   play(): Promise<void>;
   pause(): void;
+  removeAttribute(name: string): void;
+  load(): void;
 }
 
 export interface VideoPlaybackOptions {
@@ -79,6 +81,8 @@ export class VideoPlayback {
   #t = 0;
   #playing = false;
   #entering = false;
+  /** Bumped by every `#enter`, `stop` and `close`: an older `#enter` back from its awaits gives up. */
+  #gen = 0;
 
   constructor(o: VideoPlaybackOptions) {
     this.#o = o;
@@ -124,14 +128,15 @@ export class VideoPlayback {
     return u;
   }
 
-  /** Shows what is on screen at timeline second `t`. */
+  /** Shows what is on screen at timeline second `t`, unless a newer start, cut or stop came first. */
   async #enter(t: number): Promise<void> {
+    const gen = ++this.#gen;
     this.#entering = true;
     try {
       this.#t = t;
       const top = this.#topClip(t);
       const url = top === undefined ? undefined : await this.#url(top.layer.source!.asset);
-      if (!this.#playing) return;
+      if (gen !== this.#gen || !this.#playing) return;
       const v = this.#o.video;
       if (top === undefined || url === undefined) {
         this.#seg = undefined;
@@ -152,7 +157,7 @@ export class VideoPlayback {
       if (this.#o.canvas !== undefined) this.#o.canvas.style.display = "none";
       await v.play().catch((e: unknown) => this.#o.onNotice?.({ code: "MEDIA_FETCH_FAILED", message: `the <video> did not play: ${String((e as Error)?.message ?? e)}`, details: { what: "videoElement", asset: top.layer.source!.asset } }));
     } finally {
-      this.#entering = false;
+      if (gen === this.#gen) this.#entering = false;
     }
   }
 
@@ -173,6 +178,8 @@ export class VideoPlayback {
 
   stop(): string {
     const at = this.tick(this.#now()).time;
+    this.#gen++;
+    this.#entering = false;
     this.#playing = false;
     this.#o.video.pause();
     this.#o.video.style.display = "none";
@@ -181,8 +188,11 @@ export class VideoPlayback {
   }
 
   close(): void {
+    this.#gen++;
     this.#playing = false;
     this.#o.video.pause();
-    this.#o.video.src = "";
+    // Not `src = ""`: that makes the element load the page's own URL.
+    this.#o.video.removeAttribute("src");
+    this.#o.video.load();
   }
 }
