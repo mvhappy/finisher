@@ -169,11 +169,13 @@ class WorkerAudio {
   readonly #port: PortLike;
   #sources: SourceRing[] = [];
   #ahead: MixAhead | undefined;
+  readonly #closed = new AbortController();
 
   constructor(port: PortLike, rpc: PreviewRpc, caps: CapUrls, target: AudioTarget, onNotice: (n: FinErrorLike) => void) {
     this.#port = port;
     const decoding = typeof AudioDecoder === "function" ? { decoder: (init: unknown) => new AudioDecoder(init as AudioDecoderInit) as never, chunk: (c: unknown) => new EncodedAudioChunk(c as EncodedAudioChunkInit) } : undefined;
-    const open = sourcesFor({ rpc, caps, projectId: target.projectId, branch: target.branch, assets: target.assets, ...(decoding === undefined ? {} : { decoding }), onNotice, proxyAudio: (asset) => proxyAudio(rpc, caps, target, asset) });
+    const closed = this.#closed.signal;
+    const open = sourcesFor({ rpc, caps, projectId: target.projectId, branch: target.branch, assets: target.assets, ...(decoding === undefined ? {} : { decoding }), onNotice, proxyAudio: (asset) => proxyAudio(rpc, caps, target, asset, closed) });
     this.#feeder = new AudioFeeder({
       open: (asset, signal) => open(asset, signal),
       onNotice,
@@ -218,6 +220,7 @@ class WorkerAudio {
   }
 
   close(): void {
+    this.#closed.abort();
     this.#feeder.close();
   }
 }
@@ -236,8 +239,9 @@ function wasm(): Promise<Glue> {
 }
 
 /** A video asset's Opus track: its `540` proxy (`media.proxy`, `wait: false`), demuxed by `fin-wasm`. */
-async function proxyAudio(rpc: PreviewRpc, caps: CapUrls, t: AudioTarget, asset: string) {
+async function proxyAudio(rpc: PreviewRpc, caps: CapUrls, t: AudioTarget, asset: string, signal: AbortSignal) {
   for (;;) {
+    signal.throwIfAborted();
     const p = await rpc.mediaProxy({ projectId: t.projectId, asset, branch: t.branch, tier: "540", codec: "av1", wait: false });
     if (p.state === "ready") {
       const target = { key: p.key, file: "proxy.mp4" };
