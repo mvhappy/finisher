@@ -58,6 +58,8 @@ pub struct FakeIo {
     pub progress: Arc<Mutex<Vec<(Instant, Progress)>>>,
     /// Rewrites a reply (a host's bug).
     pub tamper: Option<fn(&mut MediaPcmReply)>,
+    /// From this call on (1-based), copy only half the range (a host's bug).
+    pub short_from: Option<usize>,
 }
 
 impl FakeIo {
@@ -72,6 +74,7 @@ impl FakeIo {
             cancel: Arc::new(AtomicBool::new(false)),
             progress: Arc::new(Mutex::new(Vec::new())),
             tamper: None,
+            short_from: None,
         }
     }
 
@@ -90,7 +93,10 @@ impl JobIo for FakeIo {
         assert!(r.to_ms - r.from_ms <= 30 * MIN, "a page over 30 minutes");
         self.ranges.push((r.from_ms, r.to_ms));
         let start = (r.from_ms * PER_MS).min(self.signal.samples);
-        let end = (r.to_ms * PER_MS).min(self.signal.samples);
+        let mut end = (r.to_ms * PER_MS).min(self.signal.samples);
+        if self.short_from.is_some_and(|k| self.ranges.len() >= k) {
+            end = start + (end - start) / 2;
+        }
         let mut bytes = Vec::with_capacity(((end - start) * 4) as usize);
         for i in start..end {
             bytes.extend_from_slice(&self.signal.sample(i).to_le_bytes());

@@ -160,6 +160,16 @@ fn unsupported(tag: &str) -> PluginError {
     .with("supported", supported)
 }
 
+/// The tag rule `Transcript::validate` applies (a lower-case primary subtag of 2–3 letters,
+/// then subtags of 1–8 letters or digits), checked before any work.
+fn bcp47(s: &str) -> bool {
+    let mut parts = s.split('-');
+    let primary = parts.next().unwrap_or("");
+    (2..=3).contains(&primary.len())
+        && primary.bytes().all(|b| b.is_ascii_lowercase())
+        && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 fn boundary_failed(message: impl Into<String>) -> PluginError {
     PluginError::new(ANALYSIS_FAILED, message)
         .with("stage", "boundary")
@@ -194,13 +204,30 @@ fn start_model(
     }
 }
 
+/// The params' `endRules` keys must be the six languages' tags exactly (`en`, `pt` …), so one
+/// rule has one spelling and one recipe.
+fn check_params(params: &Params) -> Result<(), PluginError> {
+    if let Some(k) = params
+        .end_rules
+        .keys()
+        .find(|k| !Lang::ALL.iter().any(|l| l.tag() == k.as_str()))
+    {
+        return Err(PluginError::new(
+            "INVALID_REQUEST",
+            format!("the speech params: endRules has no language {k:?}"),
+        )
+        .with("reason", "params"));
+    }
+    Ok(())
+}
+
 /// The end rule for `lang`: a corrector rule is refused (no end model ships before Task 24).
 fn end_rule(params: &Params, lang: Lang) -> Result<EndRule, PluginError> {
     let rule = params
         .end_rules
-        .iter()
-        .find(|(k, _)| Lang::from_tag(k) == Some(lang))
-        .map_or(EndRule::RawCtc, |(_, r)| *r);
+        .get(lang.tag())
+        .copied()
+        .unwrap_or(EndRule::RawCtc);
     if rule.needs_corrector() {
         return Err(boundary_failed(format!(
             "end rule {rule} needs the end corrector, which this package does not ship"
@@ -230,7 +257,15 @@ pub fn run(
                 .with("reason", "params")
         })?,
     };
+    check_params(&params)?;
     let requested = match &job.input.language {
+        Some(tag) if !bcp47(tag) => {
+            return Err(PluginError::new(
+                "INVALID_REQUEST",
+                format!("{tag:?} is not a BCP 47 language tag"),
+            )
+            .with("reason", "language"));
+        }
         Some(tag) => Some((
             tag.clone(),
             Lang::from_tag(tag).ok_or_else(|| unsupported(tag))?,
@@ -335,7 +370,14 @@ pub fn run(
         models,
         duration_ms,
     };
-    let t = assemble::transcript(&meta, &out).map_err(plugin_error)?;
+    let mut t = assemble::transcript(&meta, &out).map_err(plugin_error)?;
+    if out.iter().all(|c| c.words.is_empty()) {
+        // No chunk had words: neither model placed any.
+        t.models.aligner = NONE.into();
+        if chunks.is_empty() {
+            t.models.asr = NONE.into();
+        }
+    }
     finish(io, &ticker, t, duration_ms)
 }
 
@@ -360,6 +402,21 @@ fn pass1(
         let mut samples = pcm::fetch(io, fp, from_ms, to_ms)?;
         let short = (samples.len() as u64) < (to_ms - from_ms) * PER_MS;
         total += samples.len() as u64;
+        // Only the input's end may come short of its stated duration, and by at most
+        // `pcm::SHORT_END_MS` (rounding of the feed's length); else a page came up short.
+        if short
+            && (to_ms < duration_ms || total + pcm::SHORT_END_MS * PER_MS < duration_ms * PER_MS)
+        {
+            return Err(PluginError::new(
+                ANALYSIS_FAILED,
+                format!(
+                    "media.pcm {from_ms}..{to_ms} ms gave {} samples of an input of {duration_ms} ms",
+                    samples.len()
+                ),
+            )
+            .with("stage", "pcm")
+            .with("reason", "short"));
+        }
         if !carry.is_empty() {
             carry.append(&mut samples);
             samples = std::mem::take(&mut carry);
@@ -373,7 +430,6 @@ fn pass1(
         carry = samples[whole..].to_vec();
         ticker.set(Phase::Vad, to_ms, duration_ms);
         if short {
-            // The input ends before its stated duration.
             break;
         }
     }

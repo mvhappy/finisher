@@ -147,7 +147,7 @@ fn progress_every_10s_under_slow_asr() {
     assert!(progress::INTERVAL <= Duration::from_secs(10));
     let mut io = FakeIo::new(Signal::new(30_000, &bursts(1_000, 9_000, 3_000, 3)));
     let mut e = Synthetic {
-        asr_delay: Duration::from_millis(300),
+        asr_delay: Duration::from_millis(600),
         ..Synthetic::default()
     };
     let o = Options {
@@ -156,9 +156,10 @@ fn progress_every_10s_under_slow_asr() {
     };
     run_with(&mut io, &mut e, 30_000, Some("en"), json!({}), o).unwrap();
     let reports = io.reports();
-    // One asr call sleeps far longer than the interval; the ticker filled every gap.
+    // One asr call sleeps 15 intervals; the ticker filled every gap (with room for a loaded
+    // host: any gap under the sleep proves it).
     let gap = reports.windows(2).map(|w| w[1].0 - w[0].0).max().unwrap();
-    assert!(gap < Duration::from_millis(200), "a gap of {gap:?}");
+    assert!(gap < Duration::from_millis(400), "a gap of {gap:?}");
     let during_asr = reports
         .iter()
         .filter(|(_, p)| p.phase == Phase::Asr)
@@ -224,6 +225,20 @@ fn unsupported_language_refused() {
 }
 
 #[test]
+fn malformed_language_tag_refused_up_front() {
+    for tag in ["EN", "en_US", "en-", "e", "en--GB"] {
+        let (io, e, r) = run(5_000, &[(1_000, 3_000)], Some(tag));
+        let err = r.unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.details["reason"].as_str()),
+            ("INVALID_REQUEST", Some("language")),
+            "{tag}"
+        );
+        assert!(io.ranges.is_empty() && e.vad_calls.is_empty(), "{tag}");
+    }
+}
+
+#[test]
 fn detection_over_first_30s_of_speech() {
     // 10 bursts of 5 s, 5 s apart: 50 s of speech from 2 s on.
     let speech = bursts(2_000, 10_000, 5_000, 10);
@@ -279,6 +294,10 @@ fn empty_audio_gives_empty_valid_transcript() {
     t.validate(0).unwrap();
     assert!(t.words.is_empty() && t.segments.is_empty() && t.silences.is_empty());
     assert_eq!(t.language, "en");
+    assert_eq!(
+        (t.models.asr.as_str(), t.models.aligner.as_str()),
+        (NONE, NONE)
+    );
     // Silence with no language: nothing to detect, the language undetermined.
     let (io, e, r) = run(8_000, &[], None);
     r.unwrap();
@@ -415,13 +434,25 @@ fn end_rule_from_the_params() {
     assert_eq!(err.code, "INVALID_REQUEST");
     let err = ends(json!({ "endRule": "raw" })).unwrap_err();
     assert_eq!(err.code, "INVALID_REQUEST");
+    // Keys are the six languages' tags exactly: one spelling per rule, so one recipe.
+    for key in ["ja", "pt-BR", "EN"] {
+        let err = ends(json!({ "endRules": { key: "raw" } })).unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.details["reason"].as_str()),
+            ("INVALID_REQUEST", Some("params")),
+            "{key}"
+        );
+    }
 }
 
 #[test]
 fn in_budget_refused_up_front() {
-    // About 9 h 15 min of input fits the 4 GiB of in/ a job may copy.
-    let fits = 9 * 60 * MIN;
+    // 33,235,432 ms (9 h 13 min 55 s) of input is the most that fits the 4 GiB of in/ a job
+    // may copy: 2 × 33,235,432 + 19 pages × 32 s + 30 s = 2³² / 64 bytes a millisecond.
+    let fits = 33_235_432;
+    assert_eq!(pcm::worst_bytes(fits, pcm::PAGE_MS), pcm::IN_BYTES_CAP);
     pcm::check_budget(fits, pcm::PAGE_MS).unwrap();
+    pcm::check_budget(fits + 1, pcm::PAGE_MS).unwrap_err();
     let over = 9 * 60 * MIN + 20 * MIN;
     let err = pcm::check_budget(over, pcm::PAGE_MS).unwrap_err();
     assert_eq!(
@@ -481,8 +512,8 @@ fn another_analyzer_is_not_found() {
 
 #[test]
 fn input_shorter_than_its_duration() {
-    // The feed holds 4 s of a stated 6 s: the transcript is of what is there, inside 6 s.
-    let mut io = FakeIo::new(Signal::new(4_000, &[(1_000, 3_000)]));
+    // The feed ends 50 ms before the stated 6 s (its rounding): transcribed as far as it goes.
+    let mut io = FakeIo::new(Signal::new(5_950, &[(1_000, 3_000)]));
     run_with(
         &mut io,
         &mut Synthetic::default(),
@@ -495,5 +526,65 @@ fn input_shorter_than_its_duration() {
     let t = transcript(&io);
     t.validate(6_000).unwrap();
     assert!(!t.words.is_empty());
-    assert!(t.words.iter().all(|w| w.end_ms <= 4_000));
+    assert!(t.words.iter().all(|w| w.end_ms <= 5_950));
+    // Two seconds short is a host's fault, not an input's end.
+    let mut io = FakeIo::new(Signal::new(4_000, &[(1_000, 3_000)]));
+    let err = run_with(
+        &mut io,
+        &mut Synthetic::default(),
+        6_000,
+        Some("en"),
+        json!({}),
+        opts(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        (
+            err.details["stage"].as_str(),
+            err.details["reason"].as_str()
+        ),
+        (Some("pcm"), Some("short"))
+    );
+    // So is a short page in the middle.
+    let mut io = FakeIo::new(Signal::new(3_000, &[(1_000, 2_500)]));
+    let small = Options {
+        page_ms: 2_000,
+        ..opts()
+    };
+    let err = run_with(
+        &mut io,
+        &mut Synthetic::default(),
+        6_000,
+        Some("en"),
+        json!({}),
+        small,
+    )
+    .unwrap_err();
+    assert_eq!(err.details["reason"], "short");
+    assert!(io.outputs.is_empty());
+}
+
+#[test]
+fn a_short_pass_2_page_fails_the_pcm_stage() {
+    // Pass 1 (one page) is whole; every later copy comes up short.
+    let mut io = FakeIo::new(Signal::new(10_000, &[(2_000, 6_000)]));
+    io.short_from = Some(2);
+    let err = run_with(
+        &mut io,
+        &mut Synthetic::default(),
+        10_000,
+        Some("en"),
+        json!({}),
+        opts(),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "ANALYSIS_FAILED");
+    assert_eq!(
+        (
+            err.details["stage"].as_str(),
+            err.details["reason"].as_str()
+        ),
+        (Some("pcm"), Some("short"))
+    );
+    assert!(io.outputs.is_empty());
 }

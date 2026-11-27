@@ -58,6 +58,35 @@ fn silero_probs_on_tone_and_silence() {
     }
 }
 
+/// Silero's state and context carry across calls (pass 1 pages the input): the probabilities
+/// of a clip streamed in pieces of whole windows, split at odd places, are bit-equal to one
+/// call over the whole clip.
+#[test]
+fn silero_stream_carries_state_across_calls() {
+    let Some(env) = support::env() else { return };
+    let Some(clips) = support::clips() else {
+        return;
+    };
+    let mut v = Vad::open(&env.models(), env.model(SILERO)).unwrap();
+    let samples = &clips[0].1;
+    let whole = v.probs(samples).unwrap();
+    let mut pieces = Vec::new();
+    let mut at = 0usize;
+    for (k, windows) in [37usize, 1, 120, 5].iter().cycle().enumerate() {
+        let end = (at + windows * 512).min(samples.len());
+        if samples.len() - end < 512 {
+            pieces.extend(v.stream(&samples[at..], k == 0).unwrap());
+            break;
+        }
+        pieces.extend(v.stream(&samples[at..end], k == 0).unwrap());
+        at = end;
+    }
+    assert_eq!(bits(&pieces), bits(&whole));
+    // A fresh start does reset it: the first piece again equals the whole's start.
+    let again = v.stream(&samples[..37 * 512], true).unwrap();
+    assert_eq!(bits(&again), bits(&whole[..37]));
+}
+
 #[test]
 fn parakeet_encoder_shapes() {
     let Some(env) = support::env() else { return };

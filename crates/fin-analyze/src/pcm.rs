@@ -10,7 +10,7 @@
 //! **The `in/` budget.** Every copy counts towards the host's 4 GiB of `in/` per job
 //! (`MEDIA_LIMIT {limit: inputBytes}`), so [`check_budget`] refuses an input whose worst case
 //! (both passes in full, one window's re-read per page, the detection's 30 s) passes it before
-//! any work: about 9 h 15 min of input.
+//! any work: at most 33,235,432 ms (9 h 13 min 55 s) of input.
 
 use fin_plugin_api::protocol::PluginError;
 use fin_plugin_api::protocol::calls_analysis::{MediaPcm, MediaPcmReply, MsRange};
@@ -30,6 +30,8 @@ pub const SAMPLE_BYTES: u64 = 4;
 pub const PAGE_MS: u64 = 30 * 60 * 1_000;
 /// The host's `in/` cap per job.
 pub const IN_BYTES_CAP: u64 = 4 << 30;
+/// How far the feed's end may fall short of the input's stated duration (its rounding).
+pub const SHORT_END_MS: u64 = 100;
 /// The speech the language detection hears.
 pub const DETECT_MS: u64 = 30_000;
 

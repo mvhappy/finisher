@@ -42,7 +42,10 @@ pub struct Progress {
     pub total: u64,
 }
 
-/// Where reports go (the host's `progress` message); called from the ticker's thread too.
+/// Where reports go (the host's `progress` message). **Contract:** it is called from the
+/// ticker's thread as well as the job's, under the ticker's lock, so it must be safe from any
+/// thread and must never wait on the job's thread (the SDK's reporter writes the message
+/// itself); a sink that waited for the job's thread to drain it would deadlock `set` and drop.
 pub type Sink = Arc<dyn Fn(Progress) + Send + Sync>;
 
 struct State {

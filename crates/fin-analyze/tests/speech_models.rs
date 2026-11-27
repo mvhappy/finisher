@@ -12,18 +12,33 @@ use fin_core::analysis::{Transcript, WordTiming};
 use fin_plugin_api::protocol::{AnalyzeRun, ModelPath};
 use serde_json::json;
 
-/// The clips joined with 1.5 s of silence between them, and their reference words in order.
-fn input() -> Option<(Vec<f32>, Vec<String>)> {
+/// The clips joined with 1.5 s of silence between them.
+struct Input {
+    samples: Vec<f32>,
+    /// The reference words, in order.
+    words: Vec<String>,
+    /// Each clip's span, ms.
+    spans: Vec<(u64, u64)>,
+}
+
+fn input() -> Option<Input> {
     let clips = support::clips()?;
     let texts = support::texts();
     let mut samples = vec![0f32; 8_000];
     let mut words = Vec::new();
+    let mut spans = Vec::new();
     for (id, s) in clips {
+        let at = samples.len() as u64 / 16;
+        spans.push((at, at + (s.len() as u64).div_ceil(16)));
         samples.extend(s);
         samples.extend(vec![0f32; 24_000]);
         words.extend(texts[&id].split_whitespace().map(str::to_owned));
     }
-    Some((samples, words))
+    Some(Input {
+        samples,
+        words,
+        spans,
+    })
 }
 
 fn job(duration_ms: u64, language: Option<&str>, models: Vec<ModelPath>) -> AnalyzeRun {
@@ -82,7 +97,12 @@ fn wer(hyp: &[String], reference: &[String]) -> f64 {
 #[test]
 fn speech_end_to_end_on_fixture_clip() {
     let Some(env) = support::env() else { return };
-    let Some((samples, reference)) = input() else {
+    let Some(Input {
+        samples,
+        words: reference,
+        spans,
+    }) = input()
+    else {
         return;
     };
     let duration_ms = (samples.len() as u64).div_ceil(16);
@@ -115,7 +135,7 @@ fn speech_end_to_end_on_fixture_clip() {
             e * 100.0
         );
         assert!(e <= 0.05, "WER {:.2} %: {hyp:?}", e * 100.0);
-        // Every word timed by the aligner, inside its clip's speech.
+        // Every word timed by the aligner, inside one clip (never in the silence between).
         let aligned = t
             .words
             .iter()
@@ -129,6 +149,15 @@ fn speech_end_to_end_on_fixture_clip() {
             t.words.len()
         );
         assert!(t.words.iter().all(|w| w.start_ms < w.end_ms));
+        for w in &t.words {
+            assert!(
+                spans.iter().any(|&(a, b)| a <= w.start_ms && w.end_ms <= b),
+                "{} at {}..{} ms is outside every clip {spans:?}",
+                w.text,
+                w.start_ms,
+                w.end_ms
+            );
+        }
         assert!(!t.segments.is_empty());
     }
 }
