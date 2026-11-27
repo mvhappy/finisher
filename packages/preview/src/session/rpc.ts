@@ -40,6 +40,8 @@ import type {
   SnapshotGetPayload,
   SnapshotGetSuccess,
   TxCommitPayload,
+  TxGetPayload,
+  TxGetSuccess,
 } from "@finisher/contracts";
 
 export type SnapshotGetParams = typeof SnapshotGetPayload.Type;
@@ -56,6 +58,9 @@ export type ProjectCreateParams = typeof ProjectCreatePayload.Type;
 export type ProjectRefResult = typeof ProjectRefSuccess.Type;
 /** `generation` is required: the one read with the snapshot the tx was made against. */
 export type TxCommitParams = typeof TxCommitPayload.Type;
+export type TxGetParams = typeof TxGetPayload.Type;
+/** `tx.get`'s answer as the wire carries it (#571): `{kind: "committed", record}`, `{kind: "setAside", setAside}` or `{kind: "unseen"}`. */
+export type TxGetWire = typeof TxGetSuccess.Encoded;
 export type MediaPreviewFramesParams = typeof MediaPreviewFramesPayload.Type;
 export type MediaProxyParams = typeof MediaProxyPayload.Type;
 /**
@@ -134,5 +139,7 @@ export interface ClientRpc extends PreviewRpc {
   projectOpen(params: ProjectOpenParams): Promise<ProjectRefResult>;
   projectCreate(params: ProjectCreateParams): Promise<ProjectRefResult>;
   txCommit(params: TxCommitParams): Promise<CommittedTx>;
+  /** What became of a tx on its branch's current history (`PendingQueue`, a sent edit across a rewind). */
+  txGet(params: TxGetParams): Promise<TxGetWire>;
   patchesSubscribe(params: OpsSubscribeParams, signal: AbortSignal): AsyncIterable<PatchRecord>;
 }

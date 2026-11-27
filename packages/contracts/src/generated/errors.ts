@@ -435,6 +435,7 @@ export interface ErrorDetails {
   PARAM_UNKNOWN: ParamUnknown;
   PATH_AMBIGUOUS: PathAmbiguous;
   PATH_NOT_ALLOWED: PathNotAllowed;
+  PENDING_DROPPED: PendingDropped;
   PENDING_FULL: PendingFull;
   PIPE_BUSY: {
     [k: string]: unknown;
@@ -3213,6 +3214,10 @@ export interface HelperFailed {
  * (`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its
  * `generation` now and the `expected` one, the database's `incarnation` (and the
  * `expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).
+ * A client queue's sent edit that crossed a rewind or rebuild (`@finisher/preview`
+ * `PendingQueue`, arch D50) adds what `tx.get` said of it on the new history: `status`
+ * (`setAside`, `unseen`, or `unknown` with the `cause` code `tx.get` failed with) and, when
+ * set aside, its `setAside` reason and origin.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HistoryRewound".
@@ -3221,6 +3226,7 @@ export interface HistoryRewound {
   asset?: string | null;
   baseRev?: number | null;
   branch?: string | null;
+  cause?: string | null;
   expected?: number | null;
   expectedIncarnation?: string | null;
   fix?: string | null;
@@ -3232,6 +3238,18 @@ export interface HistoryRewound {
   reason?: string | null;
   rev?: number | null;
   seenRev?: number | null;
+  setAside?: RewoundSetAside | null;
+  status?: string | null;
+}
+/**
+ * `HISTORY_REWOUND.setAside`: why `tx.get` says the edit was set aside, and where it came from.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RewoundSetAside".
+ */
+export interface RewoundSetAside {
+  origin: string;
+  reason: string;
 }
 /**
  * `HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`
@@ -5260,6 +5278,29 @@ export interface PathNotAllowed {
   tag?: string | null;
   tried?: number | null;
   why?: string | null;
+}
+/**
+ * `PENDING_DROPPED` (arch D50, #321): a pending edit of the client's queue
+ * (`@finisher/preview`'s `PendingQueue`) was dropped **before it was sent**, so the server never
+ * saw it and proposing it again is safe: the branch was read again (`resync`; `cause` the code
+ * that forced it), its history changed (`historyChanged`), or the user withdrew it
+ * (`withdrawn`). Never a sent edit's: that one settles with the server's own answer. A reader
+ * takes a `reason` it does not know as a drop of either kind.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PendingDropped".
+ */
+export interface PendingDropped {
+  /**
+   * The code that forced the new read (`REPLAY_FAILED`, `REV_GAP`, `HISTORY_REWOUND`,
+   * `REV_UNAVAILABLE`, …), when one did.
+   */
+  cause?: string | null;
+  /**
+   * Why it was dropped: `resync`, `historyChanged` or `withdrawn` so far. An open string, so
+   * a reader keeps a newer reason (and takes it as a drop) rather than refusing the details.
+   */
+  reason: string;
 }
 /**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
@@ -9810,10 +9851,16 @@ export const HelperFailedSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const helperFailedMatches: Same<typeof HelperFailedSchema.Type, HelperFailed> = true;
+export const RewoundSetAsideSchema = Schema.Struct({
+  origin: Schema.String,
+  reason: Schema.String,
+});
+export const rewoundSetAsideMatches: Same<typeof RewoundSetAsideSchema.Type, RewoundSetAside> = true;
 export const HistoryRewoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   expectedIncarnation: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9825,6 +9872,8 @@ export const HistoryRewoundSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   seenRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  setAside: Schema.optionalKey(Schema.NullOr(RewoundSetAsideSchema)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const historyRewoundMatches: Same<typeof HistoryRewoundSchema.Type, HistoryRewound> = true;
 export const HookBlockedSchema = Schema.Struct({
@@ -11022,6 +11071,11 @@ export const PathNotAllowedSchema = Schema.Struct({
   why: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pathNotAllowedMatches: Same<typeof PathNotAllowedSchema.Type, PathNotAllowed> = true;
+export const PendingDroppedSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const pendingDroppedMatches: Same<typeof PendingDroppedSchema.Type, PendingDropped> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records", "overlays"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
@@ -12912,6 +12966,7 @@ export const ERROR_DETAILS_SCHEMA = {
   PARAM_UNKNOWN: ParamUnknownSchema,
   PATH_AMBIGUOUS: PathAmbiguousSchema,
   PATH_NOT_ALLOWED: PathNotAllowedSchema,
+  PENDING_DROPPED: PendingDroppedSchema,
   PENDING_FULL: PendingFullSchema,
   PIPE_SQUATTED: PipeSquattedSchema,
   PIPE_UNSUPPORTED: PipeUnsupportedSchema,

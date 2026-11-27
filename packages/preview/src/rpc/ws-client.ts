@@ -413,6 +413,7 @@ export function connect(opts: ConnectOptions): WireClient {
     projectCreate: (params) => call("project.create", params),
     snapshotGet: (params) => call("snapshot.get", params),
     txCommit: (params) => call("tx.commit", params),
+    txGet: (params) => call("tx.get", params),
     mediaUrl: (params) => call("media.url", params),
     mediaPreviewFrames: (params) => call("media.previewFrames", params),
     mediaTemplateVerdict: (params) => call("media.templateVerdict", params),
