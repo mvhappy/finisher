@@ -498,6 +498,7 @@ export interface ErrorDetails {
   MISSING_FROM_FOLDER: {
     [k: string]: unknown;
   };
+  MODELS_FETCHING: ModelsFetching;
   MODEL_CONTEXT_EXCEEDED: ModelContextExceeded;
   MODEL_DOWNLOAD_FAILED: ModelDownloadFailed;
   MODEL_HASH_MISMATCH: ModelHashMismatch;
@@ -3886,6 +3887,34 @@ export interface MediaLimit {
   warnings?: ReportError[] | null;
   what?: string | null;
   width?: number | null;
+}
+/**
+ * `MODELS_FETCHING` (8C Decision 11, Task 20b): `fin transcript` asked `analysis.run` for the
+ * `artifact` of `asset` by `analyzer`, which answered `making` with the `models` it downloads
+ * first; nothing else starts until they are ready. Raised by `fin` alone, from that answer
+ * (the server keeps answering `making`): each model as the answer names it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelsFetching".
+ */
+export interface ModelsFetching {
+  analyzer: string;
+  artifact: string;
+  asset: string;
+  models: FetchingModel[];
+}
+/**
+ * A model `analysis.run` fetches before the analysis runs: its size in bytes, licence and
+ * attribution (`AnalysisRunModelSchema`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FetchingModel".
+ */
+export interface FetchingModel {
+  attribution?: string | null;
+  bytes: number;
+  id: string;
+  licence: string;
 }
 /**
  * `MODEL_CONTEXT_EXCEEDED`: the conversation's `tokens` fill the model's `window` (a skipped
@@ -7956,6 +7985,13 @@ export const FetchTargetSchema = Schema.Struct({
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fetchTargetMatches: Same<typeof FetchTargetSchema.Type, FetchTarget> = true;
+export const FetchingModelSchema = Schema.Struct({
+  attribution: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bytes: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  id: Schema.String,
+  licence: Schema.String,
+});
+export const fetchingModelMatches: Same<typeof FetchingModelSchema.Type, FetchingModel> = true;
 export const FileTooLargeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -8853,6 +8889,13 @@ export const ModelUnknownSchema = Schema.Struct({
   status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const modelUnknownMatches: Same<typeof ModelUnknownSchema.Type, ModelUnknown> = true;
+export const ModelsFetchingSchema = Schema.Struct({
+  analyzer: Schema.String,
+  artifact: Schema.String,
+  asset: Schema.String,
+  models: Schema.mutable(Schema.Array(FetchingModelSchema)),
+});
+export const modelsFetchingMatches: Same<typeof ModelsFetchingSchema.Type, ModelsFetching> = true;
 export const MountCacheUnsafeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -10654,6 +10697,7 @@ export const ERROR_DETAILS_SCHEMA = {
   MEDIA_CORRUPT: MediaCorruptSchema,
   MEDIA_FETCH_FAILED: MediaFetchFailedSchema,
   MEDIA_LIMIT: MediaLimitSchema,
+  MODELS_FETCHING: ModelsFetchingSchema,
   MODEL_CONTEXT_EXCEEDED: ModelContextExceededSchema,
   MODEL_DOWNLOAD_FAILED: ModelDownloadFailedSchema,
   MODEL_HASH_MISMATCH: ModelHashMismatchSchema,

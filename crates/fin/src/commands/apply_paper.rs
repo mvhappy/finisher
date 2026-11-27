@@ -23,7 +23,7 @@ use crate::commands::Builder;
 use crate::commands::builder::with_detail;
 use crate::commands::fixes;
 use crate::commands::transcript::{self, PaperArgs, TranscriptCmd};
-use crate::transcripts::NO_ANALYZER_FIX;
+use crate::transcripts::NOT_ANALYZED_FIX;
 
 /// A paper edit's `argsHash` input: `{cmd: "paper", args}`, with `--branch` when given.
 pub fn hashed(p: &Paper, branch: Option<&str>) -> Value {
@@ -84,7 +84,7 @@ fn missing(mut e: CoreError, clip: &str) -> CoreError {
     }
     e.message = format!("clip {clip} has no transcript: {}", e.message);
     e.with_fix(format!(
-        "{NO_ANALYZER_FIX}; once the asset has a transcript, fin transcript show {clip} prints \
+        "{NOT_ANALYZED_FIX}; once the asset has a transcript, fin transcript show {clip} prints \
          its words and fin apply can cut them"
     ))
 }

@@ -4,7 +4,9 @@
 //! `firstSilence`, `transcript`), its transcript slice checked by `fin` first
 //! ([`crate::transcripts::check_page`]: an adopted artifact is not validated by the host);
 //! `marks` is `analysis.marks`; `status` is `analysis.status` for the project, or with `--cache`
-//! the cache's totals (`library.read`). `run` comes with 8C's run half. `fin models ls|fetch`
+//! the cache's totals (`library.read`). `run` (8C Task 20b) is `analysis.run` for an asset's or
+//! a clip's artifact, or `analysis.runLibrary` for a library file, waited for as
+//! [`crate::analysis_run`] says (`--no-wait`: its answer at once). `fin models ls|fetch`
 //! (`models.rs`) is the model manager's surface; removing a model stays the console's
 //! (`finisherd models rm`, human-only).
 
@@ -16,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Globals, target_branch};
+use crate::analysis_run::{Wait, call};
 use crate::backend::Backend;
 use crate::output::usage;
 use crate::transcripts::{check_page, read_failed};
@@ -28,6 +31,8 @@ pub enum AnalysisCmd {
     Marks(MarksArgs),
     /// What the project can read from the analysis cache, or with --cache its totals.
     Status(StatusArgs),
+    /// Make (or find) an artifact: an asset's or a clip's, or a library file's.
+    Run(RunArgs),
 }
 
 /// An artifact by ref, or the newest of a kind made from an asset's file.
@@ -84,6 +89,105 @@ pub struct StatusArgs {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cache: bool,
+}
+
+/// An asset's or a clip's artifact (`analysis.run`), or a library file's by its fingerprint
+/// (`analysis.runLibrary`).
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RunArgs {
+    #[arg(long, value_name = "a", conflicts_with_all = ["clip", "library"])]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[arg(long, value_name = "c", conflicts_with = "library")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    /// A library the file is in (with --fingerprint).
+    #[arg(long, value_name = "l", requires = "fingerprint")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
+    /// The library file's fingerprint (its catalogue row's).
+    #[arg(long, value_name = "fp", requires = "library")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// The artifact's kind (default `transcript`).
+    #[arg(long, value_name = "kind")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The content's language (BCP 47); default the project's, else detected.
+    #[arg(long, value_name = "tag")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// The analyzer (`<plugin>:<analyzer>`, or a bundled one's id); default the bundled one.
+    #[arg(long, value_name = "id")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analyzer: Option<String>,
+    /// The analyzer's params, a JSON object over its defaults.
+    #[arg(long, value_name = "json")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<String>,
+    /// Answer at once (`state: making` and the job) instead of waiting.
+    #[arg(long = "no-wait")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wait: bool,
+}
+
+/// `fin analysis run` (module docs).
+fn run_one(backend: &dyn Backend, g: &Globals, a: &RunArgs) -> Result<Value, CoreError> {
+    let mut req = json!({ "kind": a.kind.as_deref().unwrap_or("transcript") });
+    let library = match (&a.asset, &a.clip, &a.library, &a.fingerprint) {
+        (Some(asset), None, None, None) => {
+            req["asset"] = json!(asset);
+            false
+        }
+        (None, Some(clip), None, None) => {
+            req["clip"] = json!(clip);
+            false
+        }
+        (None, None, Some(l), Some(fp)) => {
+            req["library"] = json!(l);
+            req["fingerprint"] = json!(fp);
+            true
+        }
+        _ => {
+            return Err(usage(
+                "analysis run needs one of --asset, --clip and --library with --fingerprint",
+                json!({ "alternatives": ["asset", "clip", "library"] }),
+                "pass --asset <a>, --clip <c> or --library <l> --fingerprint <fp>",
+            ));
+        }
+    };
+    if !library {
+        req["branch"] = json!(target_branch(backend, g)?);
+    }
+    for (key, v) in [("language", &a.language), ("analyzer", &a.analyzer)] {
+        if let Some(v) = v {
+            req[key] = json!(v);
+        }
+    }
+    if let Some(p) = &a.params {
+        match serde_json::from_str::<Value>(p) {
+            Ok(v @ Value::Object(_)) => req["params"] = v,
+            _ => {
+                return Err(usage(
+                    "--params is not a JSON object",
+                    json!({ "field": "params" }),
+                    "pass the analyzer's params as an object, e.g. --params '{\"beam\":4}'",
+                ));
+            }
+        }
+    }
+    let wait = if a.no_wait {
+        Wait::No
+    } else {
+        Wait::Bounded { no_wait_flag: true }
+    };
+    let tag = if library {
+        "analysis.runLibrary"
+    } else {
+        "analysis.run"
+    };
+    call(backend, tag, req, library, wait)
 }
 
 /// One page as `analysis.get` sent it, its transcript slice checked.
@@ -147,6 +251,7 @@ pub fn run(backend: &dyn Backend, g: &Globals, cmd: &AnalysisCmd) -> Result<Valu
             "analysis.status",
             json!({ "branch": target_branch(backend, g)? }),
         ),
+        AnalysisCmd::Run(a) => run_one(backend, g, a),
     }
 }
 

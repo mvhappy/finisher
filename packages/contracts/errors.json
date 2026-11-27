@@ -4600,6 +4600,35 @@
       },
       "type": "object"
     },
+    "FetchingModel": {
+      "additionalProperties": false,
+      "description": "A model `analysis.run` fetches before the analysis runs: its size in bytes, licence and\nattribution (`AnalysisRunModelSchema`).",
+      "properties": {
+        "attribution": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "licence": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "bytes",
+        "licence"
+      ],
+      "type": "object"
+    },
     "FileTooLarge": {
       "additionalProperties": false,
       "description": "`FILE_TOO_LARGE`: the file at `path` passes its `limit` (bytes); `size`, its size when known.\n`fin-probe`'s read is linked by the workers, so the job relays' `job`, `asset` and `fix` too.",
@@ -9499,6 +9528,34 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ModelsFetching": {
+      "additionalProperties": false,
+      "description": "`MODELS_FETCHING` (8C Decision 11, Task 20b): `fin transcript` asked `analysis.run` for the\n`artifact` of `asset` by `analyzer`, which answered `making` with the `models` it downloads\nfirst; nothing else starts until they are ready. Raised by `fin` alone, from that answer\n(the server keeps answering `making`): each model as the answer names it.",
+      "properties": {
+        "analyzer": {
+          "type": "string"
+        },
+        "artifact": {
+          "type": "string"
+        },
+        "asset": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/FetchingModel"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "asset",
+        "artifact",
+        "analyzer",
+        "models"
+      ],
       "type": "object"
     },
     "MountCacheUnsafe": {
@@ -20261,6 +20318,14 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "MODELS_FETCHING",
+      "details": {
+        "$ref": "#/$defs/ModelsFetching"
+      },
+      "feature": "analysis"
     },
     {
       "class": "unavailable",

@@ -1,6 +1,7 @@
 //! `fin transcript show|cut|keep`, `fin caption import --from-transcript`, `fin caption resync`
-//! and `fin analysis get|marks|status` against a real server (plan 8C Task 20a). Nothing on
-//! integration produces a transcript yet, so each test seeds one into the server's analysis
+//! and `fin analysis get|marks|status` against a real server (plan 8C Task 20a; starting an
+//! analysis, 20b, is `cli_transcript_run.rs`'s). Nothing on integration produces a transcript
+//! yet (no analyzer is enabled), so each test seeds one into the server's analysis
 //! cache the way a commit leaves it (`support::analysis`), for an asset of the test's own project
 //! added through `fin asset add` (the server probed it: its evidence that the project holds the
 //! file, Gitea #684's fingerprint trust), then restarts the server so the cache adopts it.
@@ -15,8 +16,8 @@ use support::analysis::{recipe, seed_transcript_text};
 use support::scripted::Reply;
 use support::{Run, Server, assert_error, fin, media, ok};
 
-/// The fix of a missing transcript (`crate::transcripts::NO_ANALYZER_FIX`).
-const NO_ANALYZER: &str = "no analyzer is enabled on this server";
+/// The fix of a transcript a read-only command misses (`crate::transcripts::NOT_ANALYZED_FIX`).
+const NOT_ANALYZED: &str = "no transcript of this asset is cached";
 
 fn word(text: &str, start_ms: u64, end_ms: u64) -> TWord {
     TWord {
@@ -243,43 +244,44 @@ fn transcript_pages_at_2000_words_over_several_analysis_pages() {
     );
 }
 
-/// Gitea #684 decision 2: with no cached transcript, `fin transcript` answers the miss with a
-/// fix saying no analyzer is enabled, and starts nothing (`making` stays empty, no job).
+/// With no cached transcript, `fin transcript show|cut` ask the server to make one (8C Task
+/// 20b), which integration refuses as no analyzer is enabled; `fin caption import
+/// --from-transcript` only reads, so it answers the miss with a fix naming `fin transcript`.
+/// Either way nothing starts (`making` stays empty, no job).
 #[test]
-fn a_missing_transcript_starts_no_analysis() {
-    let Some(f) = Film::new("a_missing_transcript_starts_no_analysis") else {
+fn a_missing_transcript_with_no_analyzer_starts_nothing() {
+    let Some(f) = Film::new("a_missing_transcript_with_no_analyzer_starts_nothing") else {
         return;
     };
     let (c1, cap) = (f.c1.clone(), f.cap.clone());
-    for args in [
-        &["transcript", "show", &c1][..],
-        &["transcript", "cut", &c1, "w:0"],
-        &[
-            "caption",
-            "import",
-            "--track",
-            &cap,
-            "--from-transcript",
-            &c1,
-            "--style",
-            "preset:bold",
-        ],
-    ] {
+    for args in [&["transcript", "show", &c1][..], &["transcript", "cut", &c1, "w:0"]] {
         let r = f.fin(args);
-        assert_error(&r, 3, "ARTIFACT_NOT_FOUND");
-        assert_eq!(
-            r.json["error"]["details"],
-            json!({ "asset": f.a.0, "kind": "transcript" })
-        );
-        assert!(
-            r.json["error"]["fix"]
-                .as_str()
-                .unwrap()
-                .starts_with(NO_ANALYZER),
-            "{}",
-            r.stdout
-        );
+        assert_error(&r, 3, "ANALYZER_NOT_FOUND");
+        assert_eq!(r.json["error"]["details"]["kind"], "transcript", "{}", r.stdout);
     }
+    let r = f.fin(&[
+        "caption",
+        "import",
+        "--track",
+        &cap,
+        "--from-transcript",
+        &c1,
+        "--style",
+        "preset:bold",
+    ]);
+    assert_error(&r, 3, "ARTIFACT_NOT_FOUND");
+    assert_eq!(
+        r.json["error"]["details"],
+        json!({ "asset": f.a.0, "kind": "transcript" })
+    );
+    assert!(
+        r.json["error"]["fix"]
+            .as_str()
+            .unwrap()
+            .starts_with(NOT_ANALYZED),
+        "{}",
+        r.stdout
+    );
     let status = ok(f.fin(&["analysis", "status"]));
     assert_eq!(status["making"], json!([]));
     // No job was started: the only ones are the server's own media probes (owner
@@ -642,11 +644,12 @@ fn models_ls_and_fetch_answer_the_model_manager() {
     );
 }
 
-/// `fin transcript` (and the builders over it) only read: against a scripted server answering
-/// the miss, every request is a read, and none starts an analysis, a job or a model fetch
-/// (Gitea #684 decision 2; 20b starts one).
+/// `fin transcript` reads, and starts an analysis only when the read misses (8C Task 20b; 20a's
+/// `fin_transcript_sends_reads_only`, changed on purpose): against a scripted server answering
+/// the miss, every request is a read but exactly one `analysis.run` per command, which this
+/// server refuses as integration's does (no analyzer is enabled), so nothing more is sent.
 #[test]
-fn fin_transcript_sends_reads_only() {
+fn fin_transcript_sends_reads_and_one_run_on_a_miss() {
     let mut snap = support::scripted::empty_snapshot();
     snap["project"]["assets"]["a1"] = json!({
         "id": "a1", "kind": "media", "location": { "root": { "kind": "project" }, "path": "a.mp4" },
@@ -661,6 +664,7 @@ fn fin_transcript_sends_reads_only() {
             "ARTIFACT_NOT_FOUND",
             json!({ "asset": "a1", "kind": "transcript" }),
         ),
+        "analysis.run" => Reply::fail("ANALYZER_NOT_FOUND", json!({ "kind": "transcript" })),
         t => support::scripted::basics(t).unwrap_or_else(|| Reply::fail("INTERNAL", json!({}))),
     });
     for args in [
@@ -668,15 +672,7 @@ fn fin_transcript_sends_reads_only() {
         &["transcript", "cut", "c1", "w:0"],
     ] {
         let r = fake.run(args);
-        assert_error(&r, 3, "ARTIFACT_NOT_FOUND");
-        assert!(
-            r.json["error"]["fix"]
-                .as_str()
-                .unwrap()
-                .starts_with(NO_ANALYZER),
-            "{}",
-            r.stdout
-        );
+        assert_error(&r, 3, "ANALYZER_NOT_FOUND");
     }
     let reads = [
         "project.open",
@@ -684,13 +680,24 @@ fn fin_transcript_sends_reads_only() {
         "tx.get",
         "branch.list",
         "analysis.get",
+        "analysis.run",
     ];
     let tags = fake.tags();
     assert!(tags.iter().all(|t| reads.contains(&t.as_str())), "{tags:?}");
+    let count = |tag: &str| tags.iter().filter(|t| *t == tag).count();
     assert_eq!(
-        tags.iter().filter(|t| *t == "analysis.get").count(),
-        2,
+        (count("analysis.get"), count("analysis.run")),
+        (2, 2),
         "{tags:?}"
+    );
+    let run = fake
+        .requests()
+        .into_iter()
+        .find(|r| r["tag"] == "analysis.run")
+        .unwrap();
+    assert_eq!(
+        (&run["payload"]["asset"], &run["payload"]["kind"]),
+        (&json!("a1"), &json!("transcript"))
     );
 }
 

@@ -31,6 +31,10 @@ pub const CODES: &[Entry] = &[
     // `details.stage` (a library stage, `analyze:<plugin>:<analyzer>`); of a model being
     // fetched or checked: `details.reason` (`fetching` or `verifying`) instead.
     Entry::typed::<ModelInUse>(F, Unavailable),
+    // The models an analysis needs are still downloading (8C Decision 11, Task 20b): `fin
+    // transcript`'s waiting read, from `analysis.run`'s `making` answer naming them; run it
+    // again once they are ready (`fin models ls` shows them).
+    Entry::typed::<ModelsFetching>(F, Unavailable),
     Entry::typed::<ArtifactNotFound>(F, Validation),
     Entry::typed::<ArtifactStale>(F, Conflict),
     Entry::typed::<WordRangeInvalid>(F, Validation),

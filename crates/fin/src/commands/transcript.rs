@@ -1,7 +1,9 @@
-//! `fin transcript show|cut|keep` (plan 8C Decisions 22, 23; Task 20a). A transcript is read
-//! from the server's analysis cache through [`crate::transcripts::fetch`] (every page, validated);
-//! nothing here starts an analysis: with none cached the answer is `ARTIFACT_NOT_FOUND {asset,
-//! kind}` (Gitea #684 decision 2; 20b starts one).
+//! `fin transcript show|cut|keep` (plan 8C Decisions 22, 23; Tasks 20a, 20b). A transcript is
+//! read from the server's analysis cache through [`crate::transcripts::fetch`] (every page,
+//! validated); with none cached, `analysis.run` makes one first and it is read by its ref
+//! ([`crate::analysis_run::transcript`]: fin's bounded wait, `WAIT_TIMEOUT` naming the job past
+//! it, `MODELS_FETCHING` while the models download). `show --no-wait` answers the run's
+//! `making` answer (its `job`) instead of waiting; a paper edit always waits.
 //!
 //! - `show <clip | asset>`: the words with their global `w:<n>` index, text and source times
 //!   (and, for a clip, timeline times), the analyzer and models in the header, at most
@@ -29,9 +31,10 @@ use serde_json::{Value, json};
 use super::Builder;
 use super::builder::rename_json;
 use crate::addr;
+use crate::analysis_run::{Got, Wait};
 use crate::backend::Backend;
 use crate::output::usage;
-use crate::transcripts::{Fetched, TranscriptOf, fetch};
+use crate::transcripts::Fetched;
 
 /// The most words one `fin transcript show` prints (Decision 23; fc §6.3's page cap).
 pub const PAGE_WORDS: u32 = 2000;
@@ -63,6 +66,11 @@ pub struct ShowArgs {
     #[arg(long, value_name = "time")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+    /// With no cached transcript, answer the analysis started (`state: making`, its `job`)
+    /// instead of waiting for it.
+    #[arg(long = "no-wait")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wait: bool,
 }
 
 /// Remove (`cut`) or keep (`keep`) words of a clip by its transcript, in one transaction.
@@ -109,17 +117,30 @@ fn clip_asset(item: &Item) -> Result<&str, CoreError> {
     }
 }
 
-/// The transcript of clip `clip`'s asset on the builder's branch (`clip` a working id).
-pub(crate) fn clip_transcript(b: &Builder<'_>, clip: &str) -> Result<Fetched, CoreError> {
+/// The transcript of clip `clip`'s asset on the builder's branch (`clip` a working id); `start`:
+/// made first when none is cached (`fin transcript cut|keep`, waiting: they have no
+/// `--no-wait`), else only read (`fin caption import --from-transcript`).
+pub(crate) fn clip_transcript(
+    b: &Builder<'_>,
+    clip: &str,
+    start: bool,
+) -> Result<Fetched, CoreError> {
     let (_, _, item) = addr::item(&b.work, clip)?;
     let asset = clip_asset(item)?;
-    fetch(
-        b.backend,
-        TranscriptOf::Asset {
-            asset,
-            branch: b.branch(),
-        },
-    )
+    if !start {
+        let branch = b.branch();
+        return crate::transcripts::fetch(
+            b.backend,
+            crate::transcripts::TranscriptOf::Asset { asset, branch },
+        );
+    }
+    let wait = Wait::Bounded {
+        no_wait_flag: false,
+    };
+    match crate::analysis_run::transcript(b.backend, asset, b.branch(), wait)? {
+        Got::Read(f) => Ok(*f),
+        Got::Making(_) => unreachable!("a waiting read answers the transcript or fails"),
+    }
 }
 
 /// `cut` or `keep` (module docs).
@@ -138,7 +159,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TranscriptCmd, suffix: &str) -> Result<Va
         ));
     }
     let clip = b.id(&a.clip);
-    let fetched = clip_transcript(b, &clip)?;
+    let fetched = clip_transcript(b, &clip, true)?;
     let t = &fetched.transcript;
     let (_, _, item) = addr::item(&b.work, &clip)?;
     let window = clip_span(item)?;
@@ -291,13 +312,16 @@ pub fn show(
         Err(_) if project.assets.contains_key(&a.of) => (None, a.of.clone(), project.rate),
         Err(e) => return Err(e),
     };
-    let fetched = fetch(
-        backend,
-        TranscriptOf::Asset {
-            asset: &asset,
-            branch: &branch,
-        },
-    )?;
+    let wait = if a.no_wait {
+        Wait::No
+    } else {
+        Wait::Bounded { no_wait_flag: true }
+    };
+    let fetched = match crate::analysis_run::transcript(backend, &asset, &branch, wait)? {
+        Got::Read(f) => f,
+        // The analysis started (or the models it downloads first): nothing is shown yet.
+        Got::Making(answer) => return Ok(answer),
+    };
     let t = &fetched.transcript;
     let range = shown(t, item, a, rate)?;
     let ctx = scrub_ctx();
@@ -329,6 +353,7 @@ pub fn show(
     }
     let shown = range.map(|r| r.to_string());
     Ok(json!({
+        "state": "ready",
         "rev": snap.rev,
         "artifact": fetched.artifact.to_string(),
         "analyzer": fetched.head["analyzer"],
