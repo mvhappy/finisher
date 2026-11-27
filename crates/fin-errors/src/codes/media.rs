@@ -115,6 +115,8 @@ pub const CODES: &[Entry] = &[
     Entry::typed::<FontMissing>(F, Internal),
     // 6F Global Constraints: the browser preview stalled (a notice, never thrown).
     Entry::typed::<PreviewStalled>(F, Unavailable),
+    // 6F Global Constraints: the browser lacks what the preview engine needs (`mount` refuses).
+    Entry::typed::<PreviewUnsupported>(F, Unavailable),
     // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
     // (exit 6), details `Open`; another class is a listed break (D39).
     Entry::typed::<AudioNonFinite>(F, Internal),
@@ -226,4 +228,19 @@ pub struct PreviewStalled {
 
 impl Details for PreviewStalled {
     const CODE: &'static str = "PREVIEW_STALLED";
+}
+
+/// `PREVIEW_UNSUPPORTED` (6F Global Constraints, Decision 23): the browser preview engine refuses
+/// to mount on a page without every API it needs; the fix names the fallback player
+/// (server-rendered scrub frames and the `540` proxy in a `<video>` element).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewUnsupported {
+    /// What is missing, in this order: `webgpu`, `webcodecs`, `crossOriginIsolated`,
+    /// `audioWorklet`, `offscreenCanvas`.
+    pub missing: Vec<String>,
+}
+
+impl Details for PreviewUnsupported {
+    const CODE: &'static str = "PREVIEW_UNSUPPORTED";
 }
