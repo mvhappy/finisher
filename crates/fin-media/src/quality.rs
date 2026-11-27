@@ -3,6 +3,10 @@
 //! encoder was given) and the T5 tests (spec §13.2), so both use one definition. Moved from
 //! `fin-workers`' test support (`tests/media_support/mod.rs`), which re-exports them.
 //!
+//! 6F Task 18 adds T2's measure (6F Decision 20 (2), spec §13.2): [`psnr_rgba8`] over all four
+//! channels of premultiplied RGBA8, and [`premultiply_rgba8`], the one rounding a straight
+//! buffer (dotlottie-web's) is premultiplied with before it is compared.
+//!
 //! Not a hashed render module: these measure, they never feed a plan or a picture.
 
 use crate::Size;
@@ -19,6 +23,32 @@ pub fn psnr_rgb(a: &[u8], b: &[u8]) -> f64 {
         }
     }
     psnr_of(sq, n)
+}
+
+/// PSNR in dB over every sample, alpha included, of two RGBA8 images (T2: both premultiplied, of
+/// one size); infinite when equal. Panics on buffers of different lengths or not whole pixels.
+pub fn psnr_rgba8(a: &[u8], b: &[u8]) -> f64 {
+    assert_eq!(a.len(), b.len(), "two RGBA8 images of one size");
+    assert_eq!(a.len() % 4, 0, "whole RGBA8 pixels");
+    let sq: f64 = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (f64::from(*x) - f64::from(*y)).powi(2))
+        .sum();
+    psnr_of(sq, a.len() as f64)
+}
+
+/// Premultiplies straight RGBA8 in place: each colour sample `c` of a pixel of alpha `a` becomes
+/// `round(c · a / 255)`, computed exactly as `(c · a + 127) / 255` (255 is odd, so there is no
+/// tie); alpha is kept. Panics on a buffer that is not whole pixels.
+pub fn premultiply_rgba8(rgba: &mut [u8]) {
+    assert_eq!(rgba.len() % 4, 0, "whole RGBA8 pixels");
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        for c in &mut px[..3] {
+            *c = ((u32::from(*c) * a + 127) / 255) as u8;
+        }
+    }
 }
 
 /// PSNR in dB over every sample of two NV12 frames of `size`, luma and chroma pooled (each sample
