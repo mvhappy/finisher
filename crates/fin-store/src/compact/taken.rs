@@ -3,7 +3,8 @@
 //! catching up, D2). A run lets go only of a lease nobody used since it took it: no use of
 //! its activity since ([`Activity::uses`]; a hold is none, nor the gate opening), none a
 //! session binds, none with rows unexported. One used meanwhile is the user's now: it is
-//! idle-released as any.
+//! idle-released as any. While any lease a run took stays held, the ordering rule's block
+//! stays pending (D2): only a run that let go of all it took puts the gate back as it was.
 //!
 //! [`Activity::uses`]: crate::lease::activity::Activity::uses
 

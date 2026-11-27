@@ -162,8 +162,9 @@ type Started = (Planned, ObservePlan, Instant, Vec<Hold>);
 /// what its steps may do. With work to do, the run takes the branches its steps need
 /// ([`work_leases`]; a run is a write, spec 4 §4.9.3), each attempt backed off after a refusal
 /// as a poll's are, and then `main`, only when a step can run with what it holds; nothing is
-/// acquired for a run with nothing to do. A run that cannot run lets go of what runs took (as
-/// before, the ordering rule's block included), except while catching up: they stay for the
+/// acquired for a run with nothing to do. A run that cannot run lets go of what runs took
+/// ([`let_go`]: the ordering rule's block is put back only when all of it went, a kept lease
+/// keeps it pending), except while catching up: they stay for the
 /// next run, as a write's stay for its retry (D2), and it lets go of them ([`end`]). Without
 /// `main` the run only observes the manifests.
 fn start(store: &mut Store, force: bool) -> Result<Result<(Started, Steps), String>, StoreError> {
