@@ -559,8 +559,8 @@ fn sources_are_originals_and_fonts_only() {
         Some(fin_media::jobs::InputName::fonts())
     );
     assert_eq!(m.assets[0].input.as_str(), "asset:a1");
-    // Bound by the materialiser without a font cache (an export draws no caption yet, as its
-    // kind binds it): the grants are the original alone, never a cache entry.
+    // Bound by the materialiser without a font cache: the grants are the original alone, never a
+    // cache entry (the kind binds the font cache too since 6E Task 19: `matte_original_granted`).
     let req = materialise::LocalRequest {
         roots: Some(Roots::project_only(tmp.path())),
         legacy: got.legacy.clone(),
@@ -579,6 +579,63 @@ fn sources_are_originals_and_fonts_only() {
         panic!("{binding:?}")
     };
     assert_eq!(f.path, original.to_str().unwrap());
+}
+
+/// 6E Task 19: a clip's legacy mask names a `matte` asset; the render's manifest lists the matte
+/// and the materialiser grants its original (the font cache bound too, as the kind binds it now
+/// that an export draws captions), so the worker can read it.
+#[test]
+fn matte_original_granted() {
+    let tmp = TempDir::new().unwrap();
+    let mut rd = one_clip(tmp.path(), secs(30), secs(25));
+    let fp = write(tmp.path(), "media/m1.mkv", 2);
+    let mut matte = media("m1", "media/m1.mkv", &fp);
+    matte.kind = AssetKind::Matte;
+    rd.project.assets.insert("m1".into(), matte);
+    rd.project.timelines[0].tracks[0].items[0].common.mask = Some(fin_core::Mask {
+        matte: "m1".into(),
+        feather: 0.0,
+        choke: 0.0,
+        invert: false,
+    });
+    let p = params(&rd, secs(0), secs(25));
+    let dir = job_in(&tmp);
+    let got = prepare(
+        &rd,
+        &p,
+        &dir,
+        true,
+        None,
+        Some(&FakeMeasurer::default()),
+        true,
+    )
+    .unwrap();
+    let m = manifest(&dir);
+    let listed: Vec<(&str, AssetKind)> = m
+        .assets
+        .iter()
+        .map(|a| (a.asset.as_str(), a.kind))
+        .collect();
+    assert_eq!(listed, [("a1", AssetKind::Media), ("m1", AssetKind::Matte)]);
+    let fonts = tmp.path().join("fonts");
+    fs::create_dir_all(&fonts).unwrap();
+    let req = materialise::LocalRequest {
+        roots: Some(Roots::project_only(tmp.path())),
+        legacy: got.legacy.clone(),
+        font_cache: Some(fonts.clone()),
+        ..Default::default()
+    };
+    let answer: Value =
+        serde_json::from_str(&materialise::materialise_dir(&dir, req).unwrap()).unwrap();
+    let matte_file = tmp.path().join("media").join("m1.mkv");
+    let reads: Vec<&str> = answer["reads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(reads.contains(&matte_file.to_str().unwrap()), "{answer}");
+    assert_eq!(answer["absent"], json!([]), "{answer}");
 }
 
 // ---- the facts at the checked rev -----------------------------------------------------------

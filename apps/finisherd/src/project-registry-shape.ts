@@ -63,7 +63,8 @@ export interface ProjectRegistryShape {
   /** The status now, then every status change and rewind/rebuild/background error. */
   readonly events: (projectId: string) => Stream.Stream<ProjectEvent, FinError>;
   readonly status: (projectId: string) => Effect.Effect<ProjectStatusView, FinError>;
-  readonly takeover: (projectId: string, confirm: boolean) => Effect.Effect<ProjectStatusView, FinError>;
+  /** Takes `branch`'s lease over (an id, an active name or `<name>#<id>`; `BRANCH_NOT_FOUND` for none). */
+  readonly takeover: (projectId: string, confirm: boolean, branch: string) => Effect.Effect<ProjectStatusView, FinError>;
   /**
    * A session's binding of `branch` (U2 stage 3 Task 11): while any lives the project is not
    * idle-closed and, on each engine it opens on, the branch's lease is kept from its idle

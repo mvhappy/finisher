@@ -3,6 +3,11 @@
 //! encoder was given) and the T5 tests (spec §13.2), so both use one definition. Moved from
 //! `fin-workers`' test support (`tests/media_support/mod.rs`), which re-exports them.
 //!
+//! 6F Task 18 adds T2's measure (6F Decision 20 (2), spec §13.2): [`psnr_rgba8`] over all four
+//! channels of two straight RGBA8 images, and [`unpremultiply_rgba8_thorvg`], thorvg's own
+//! un-premultiplying rule, which turns native thorvg's premultiplied answer into the straight
+//! buffer dotlottie-web hands out, so the two are compared as dotlottie-web gives them.
+//!
 //! Not a hashed render module: these measure, they never feed a plan or a picture.
 
 use crate::Size;
@@ -19,6 +24,37 @@ pub fn psnr_rgb(a: &[u8], b: &[u8]) -> f64 {
         }
     }
     psnr_of(sq, n)
+}
+
+/// PSNR in dB over every sample, alpha included, of two RGBA8 images (T2: both straight, of one
+/// size); infinite when equal. Panics on buffers of different lengths or not whole pixels.
+pub fn psnr_rgba8(a: &[u8], b: &[u8]) -> f64 {
+    assert_eq!(a.len(), b.len(), "two RGBA8 images of one size");
+    assert_eq!(a.len() % 4, 0, "whole RGBA8 pixels");
+    let sq: f64 = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (f64::from(*x) - f64::from(*y)).powi(2))
+        .sum();
+    psnr_of(sq, a.len() as f64)
+}
+
+/// Un-premultiplies RGBA8 in place exactly as thorvg's `UNPREMULTIPLY` does
+/// (`src/renderer/cpu_engine/tvgSwCommon.h` at v1.1.3, the rule behind dotlottie-web's straight
+/// `ABGR8888S` buffer): a pixel of alpha 0 or 255 is kept as it is (colour included); otherwise
+/// each colour sample `p` becomes `min(⌊p · 255 / a⌋, 255)`, rounded down. Alpha is kept. Panics
+/// on a buffer that is not whole pixels.
+pub fn unpremultiply_rgba8_thorvg(rgba: &mut [u8]) {
+    assert_eq!(rgba.len() % 4, 0, "whole RGBA8 pixels");
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        if a == 0 || a == 255 {
+            continue;
+        }
+        for c in &mut px[..3] {
+            *c = (u32::from(*c) * 255 / a).min(255) as u8;
+        }
+    }
 }
 
 /// PSNR in dB over every sample of two NV12 frames of `size`, luma and chroma pooled (each sample

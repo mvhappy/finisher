@@ -1597,6 +1597,26 @@
     },
     {
       "argKinds": {},
+      "composable": false,
+      "group": "asset",
+      "id": "asset.refresh",
+      "identity": [
+        "projectId",
+        "branch",
+        "asset"
+      ],
+      "mutates": true,
+      "name": "asset.refresh",
+      "rpcs": [
+        {
+          "method": "media.refresh"
+        }
+      ],
+      "toolName": "asset_refresh",
+      "write": false
+    },
+    {
+      "argKinds": {},
       "composable": true,
       "group": "param",
       "id": "param.set",

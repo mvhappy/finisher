@@ -19,6 +19,7 @@ mod plan;
 mod plan_mask;
 pub mod range;
 mod range_mattes;
+pub mod range_raster;
 mod resolve;
 mod segments;
 mod source;

@@ -53,6 +53,8 @@ export interface Opts {
   /** The job's rights throw (a host that cannot compute them). */
   readonly rightsThrow?: boolean;
   readonly waitMs?: number;
+  /** The diagnostics journal a cache hit is recorded in (8C Task 21). */
+  readonly journal?: RunDeps["journal"];
   /** The library run's sources (default: no file located, no feed, no stage rows). */
   readonly library?: Partial<Pick<RunLibraryDeps, "libraries" | "entriesFor">>;
 }
@@ -108,6 +110,7 @@ export async function runRig(o: Opts = {}) {
     ...(o.contentLanguage === undefined ? {} : { contentLanguageOf: () => o.contentLanguage }),
     making,
     ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }),
+    ...(o.journal === undefined ? {} : { journal: o.journal }),
   };
   const runs = makeAnalysisRun(deps);
   const run = (req: Partial<AnalysisRunRequest>, principal: Principal = LOCAL) => Effect.runPromise(Effect.result(runs.run(principal, { projectId: P1, asset: "a1", kind: "transcript", ...req }))).then(strict);

@@ -560,6 +560,22 @@ describe("other sources", () => {
     expect(await states()).toHaveLength(2);
   }, 40_000);
 
+  test("read_only_of_mains_lease_is_storage_state", async () => {
+    // The journal records the project's reason, else `main`'s lease reason (U2 stage 3 Task 12:
+    // `status.readOnly` is the project's alone, `main`'s lease reason is `branches[].readOnly`).
+    const j = open();
+    const e = await project();
+    const states = async () =>
+      (await entries(j, { kinds: ["storage.state"] })).map((x) => (x.payload as { state: string; reason: string }));
+    // `main`'s lease record disappears: the next beat's fence pass (≤ 5 s) loses the lease.
+    rmSync(join(projectDir, ".finisher", "leases", "main.json"));
+    const lost = await waitFor(async () => (await states()).find((s) => s.state === "readOnly"), 15_000, "readOnly");
+    expect(lost).toEqual({ state: "readOnly", reason: "LEASE_LOST" });
+    const st = JSON.parse(await e.status());
+    expect(st.readOnly).toBeNull();
+    expect(st.branches[0].readOnly.reason).toBe("LEASE_LOST");
+  }, 30_000);
+
   test("eval_stats_keys", async () => {
     const j = open(null, serverData, { statsEveryMs: 200 });
     const e = await project();

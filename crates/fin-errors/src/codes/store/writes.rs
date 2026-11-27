@@ -3,6 +3,8 @@
 //! `line` where a batch can meet it.
 
 use fin_core::details_type;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 details_type! {
     /// `BRANCH_NOT_FOUND`: no branch `branch` (with the active ones as `alternatives`, `fin`), or
@@ -52,9 +54,10 @@ details_type! {
 
 details_type! {
     /// `PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by
-    /// `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP`, `REMOTE_OWNER`, a subtree's `scope`, a
-    /// seed's `seedBranch` and the code its rebuild failed with as `seedRebuildFailed`); a write
-    /// across several names the `branches` refused. The server's hash and relink refusals name
+    /// `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP` with the ordering rule's remaining
+    /// wait as `retryAfterMs`, `REMOTE_OWNER`, a subtree's `scope`, a seed's `seedBranch` and the
+    /// code its rebuild failed with as `seedRebuildFailed`); a write across several names the
+    /// `branches` refused. The server's hash and relink refusals name
     /// the `asset` alone.
     "PROJECT_READ_ONLY" ProjectReadOnly {} ? {
         reason: String,
@@ -66,6 +69,7 @@ details_type! {
         seed_branch: String,
         seed_rebuild_failed: String,
         branches: Vec<String>,
+        retry_after_ms: u64,
         line: u64, job: String, asset: String, fix: String,
     }
 }
@@ -96,6 +100,10 @@ details_type! {
     /// (`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its
     /// `generation` now and the `expected` one, the database's `incarnation` (and the
     /// `expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).
+    /// A client queue's sent edit that crossed a rewind or rebuild (`@finisher/preview`
+    /// `PendingQueue`, arch D50) adds what `tx.get` said of it on the new history: `status`
+    /// (`setAside`, `unseen`, or `unknown` with the `cause` code `tx.get` failed with) and, when
+    /// set aside, its `setAside` reason and origin.
     "HISTORY_REWOUND" HistoryRewound {} ? {
         rev: u64,
         branch: String,
@@ -107,8 +115,19 @@ details_type! {
         base_rev: u64,
         seen_rev: u64,
         project_id: String,
+        status: String,
+        set_aside: RewoundSetAside,
+        cause: String,
         line: u64, job: String, asset: String, fix: String,
     }
+}
+
+/// `HISTORY_REWOUND.setAside`: why `tx.get` says the edit was set aside, and where it came from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RewoundSetAside {
+    pub reason: String,
+    pub origin: String,
 }
 
 details_type! {

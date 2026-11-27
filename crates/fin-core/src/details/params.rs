@@ -20,7 +20,8 @@ details_type! {
         effects: Vec<String>,
         reason: String,
         spec_only: bool,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
     }
 }
 
@@ -38,7 +39,8 @@ details_type! {
         kinds: Vec<String>,
         item: String,
         spec_only: bool,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, fix: String,
     }
 }
 
@@ -48,7 +50,10 @@ details_type! {
         item: String,
         path: String,
         keyframes: u64,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -56,7 +61,10 @@ details_type! {
     "PARAM_NOT_ANIMATABLE" ParamNotAnimatable {
         item: String,
         path: String,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -66,7 +74,10 @@ details_type! {
         asset: String,
         slot: String,
         slots: Vec<String>,
-    } ? { kind: String, item: String, op_index: u64, line: u64, seq: u64, segment: String, job: String, fix: String }
+    } ? {
+        kind: String, item: String, op_index: u64, base_rev: u64, tx_id: String, line: u64,
+        seq: u64, segment: String, job: String, fix: String,
+    }
 }
 
 details_type! {
@@ -78,5 +89,8 @@ details_type! {
         key: String,
         at: Rational,
         existing: String,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }

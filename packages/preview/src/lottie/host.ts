@@ -1,8 +1,9 @@
 /**
  * The Lottie worker's host (6F Decisions 6, 19; Task 17): one Lottie worker per player, used by
  * the compositor provider (6F Task 9) for each graphic layer **only while `lottie/client.json`
- * says `enabled`** (`provider.ts` `LOTTIE_CLIENT`; Decision 21). Until then the player's Lottie
- * layers are the server's rasters (`media.previewFrames {layers}`, Decision 20 (4)).
+ * says `enabled`** (`provider.ts` `LOTTIE_CLIENT`; Decision 21, on since Task 18's T2 pass).
+ * Off, the player's Lottie layers are the server's rasters (`media.previewFrames {layers}`,
+ * Decision 20 (4)).
  *
  * - **Checked bytes only.** A template is handed to the worker only with a passing
  *   `media.templateVerdict` of its current bytes (the look's rule: a template loads only behind a
@@ -111,7 +112,7 @@ export class LottieHost {
   async #draw(job: LottieJob): Promise<LottieResult> {
     if (this.#closed) return { layer: job.layer, ok: false, error: closedError(job.layer) };
     // Off (T2 not yet passed): the layer is the server's raster's; nothing starts here.
-    if (!(this.#o.enabled ?? LOTTIE_CLIENT)) return { layer: job.layer, ok: false, error: { code: "LAYER_UNAVAILABLE", message: "client Lottie is off until its parity is measured", details: { reason: "lottieUnmeasured", asset: job.asset } } };
+    if (!(this.#o.enabled ?? LOTTIE_CLIENT)) return { layer: job.layer, ok: false, error: { code: "LAYER_UNAVAILABLE", message: "client Lottie is off (lottie/client.json)", details: { reason: "lottieUnmeasured", asset: job.asset } } };
     const v = job.verdict;
     if (v?.state !== "pass" || v.blake3 === undefined) return { layer: job.layer, ok: false, error: templateUnchecked(job.asset, v) };
     if (!(await this.#start())) return { layer: job.layer, ok: false, error: this.#closed ? closedError(job.layer) : crashed(job.layer, "load") };

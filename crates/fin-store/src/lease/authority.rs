@@ -47,7 +47,7 @@ use std::time::Duration;
 use fin_core::CoreError;
 
 use super::activity::{Activity, WriteFence};
-use super::branch::{self, BranchContender, Keep};
+use super::branch::{self, BranchContender, Keep, NoFloor, RestartFloor};
 use super::clock::lock;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use super::fixed::FixedLease;
@@ -199,13 +199,15 @@ pub trait LeaseAuthority: Send + Sync + Debug {
 
     /// The restart shortcut at open, per branch (spec 4 §4.9.3 "Liveness"): our own records of
     /// another run are re-taken at a fresh epoch, then kept when `unexported(branch)` and
-    /// released otherwise, each handed `activity(branch)`. The leases kept, by branch. An
-    /// authority without the shortcut keeps none.
+    /// released otherwise, each handed `activity(branch)`; each claim is above `floor`'s and
+    /// each re-take reported to it (the store's `lease_branches` row, Task 13b). The leases
+    /// kept, by branch. An authority without the shortcut keeps none.
     fn restart(
         &self,
         _who: &Holder,
         _unexported: &mut dyn FnMut(&str) -> bool,
         _activity: &mut dyn FnMut(&str) -> Activity,
+        _floor: &mut dyn RestartFloor,
     ) -> Vec<(String, Box<dyn HeldLease>)> {
         Vec::new()
     }
@@ -394,6 +396,17 @@ impl FolderLeaseAuthority {
         unexported: &mut dyn FnMut(&str) -> bool,
         activity: &mut dyn FnMut(&str) -> Activity,
     ) -> Vec<(String, Box<dyn HeldLease>)> {
+        self.restart_above(who, unexported, activity, &mut NoFloor)
+    }
+
+    /// [`FolderLeaseAuthority::restart_with`], each claim above `floor`'s, each re-take told.
+    pub fn restart_above(
+        &self,
+        who: &Holder,
+        unexported: &mut dyn FnMut(&str) -> bool,
+        activity: &mut dyn FnMut(&str) -> Activity,
+        floor: &mut dyn RestartFloor,
+    ) -> Vec<(String, Box<dyn HeldLease>)> {
         let Some(project_id) = &self.project_id else {
             return Vec::new();
         };
@@ -406,7 +419,7 @@ impl FolderLeaseAuthority {
             lock: self.beat_lock.as_ref(),
             keep: Some(self.table.clone()),
         };
-        branch::restart(&r, unexported, activity)
+        branch::restart(&r, unexported, activity, floor)
             .into_iter()
             .map(|(b, l)| (b, Box::new(l) as Box<dyn HeldLease>))
             .collect()
@@ -426,8 +439,9 @@ impl LeaseAuthority for FolderLeaseAuthority {
         who: &Holder,
         unexported: &mut dyn FnMut(&str) -> bool,
         activity: &mut dyn FnMut(&str) -> Activity,
+        floor: &mut dyn RestartFloor,
     ) -> Vec<(String, Box<dyn HeldLease>)> {
-        self.restart_with(who, unexported, activity)
+        self.restart_above(who, unexported, activity, floor)
     }
 
     fn contender(&self, scope: &LeaseScope, who: &Holder) -> Box<dyn LeaseContender> {

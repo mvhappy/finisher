@@ -508,6 +508,13 @@ impl Store {
         // In memory only, under the lock: still the same leases, not lost since (a beat or
         // another check may have seen a newer claim) and not past their self-fence deadline.
         leases::recheck_set(&self.export.leases, &self.project_id, &fenced)?;
+        // The floor across restarts of each epoch this write is the first to commit under,
+        // beside its rows (`crate::tick::floor`): committed with them or not at all.
+        let raised = crate::tick::raise_in(
+            &txn,
+            &self.ctl.unraised,
+            fenced.fences.iter().map(|(b, _)| b),
+        )?;
         #[cfg(any(test, feature = "test-hooks"))]
         if std::mem::take(&mut self.fail_after_apply) {
             // Dropping `txn` rolls back, exactly as a crash before the commit would.
@@ -524,6 +531,7 @@ impl Store {
             f();
         }
         txn.commit()?;
+        self.floors_committed(&raised);
         for b in staged.keys() {
             self.ctl.note_committed(b);
         }

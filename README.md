@@ -182,8 +182,8 @@ Every write takes `--dry-run` (it works on a follower too) and `--idem-key <key>
 **Project storage** (run in the project folder, like the other commands):
 
 ```bash
-fin project status                   # lease, read-only reason, branches, export, warnings
-fin project takeover                 # take the lease from a stopped server (a sync folder needs the console's --confirm)
+fin project status                   # leases per branch, read-only reasons, branches, export, warnings
+fin project takeover [--branch <b>]  # take a branch's lease (default main) from a stopped server (a sync folder needs the console's --confirm)
 fin project verify                   # check database and folder, change nothing (VERIFY_FAILED, exit 3)
 fin project rebuild                  # rebuild the database from the folder (works with no server running)
 fin project compact                  # pack old segment files now (history is kept)
@@ -195,9 +195,10 @@ fin project acknowledge --salvage project.fdb.corrupt-<ts>   # clear SALVAGE_INC
 ```
 
 A second server (its own server data, e.g. another machine on the same NAS share) that opens the
-same folder follows read-only (`readOnly.reason` `LEASE_HELD`) and takes over automatically once
-the first one has been stopped for about a minute; on a sync folder only a confirmed takeover
-does, which is yours to make from the server's console (`finisherd project takeover <dir> --confirm`).
+same folder follows read-only (`fin project status` shows `leases.main` `heldElsewhere` and
+`main`'s `branches[].readOnly` `LEASE_HELD`) and takes over automatically once the first one has
+been stopped for about a minute; on a sync folder only a confirmed takeover
+does, which is yours to make from the server's console (`finisherd project takeover <dir> [--branch <b>] --confirm`).
 Likewise a project whose old folder cannot be reached is reopened from its new folder with
 `finisherd project open <dir> --relocate`. `fin project status` explains any read-only state and its fix.
 

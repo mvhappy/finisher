@@ -171,8 +171,8 @@ describe("plugin search", () => {
       "@acme/pack 1.0.0  content  MIT  registry team",
       "  not installable here: needs host API ^2.0 (this host 1.6.0)",
     ]);
-    const lines = listingLines({ ...base, incompatible: { wanted: "^1.0", host: "1.6.0", missing: ["call:media.pcm", "call:x\u001b[2J"] } });
-    expect(lines[1]).toBe("  not installable here: requires call:media.pcm, call:x[2J, which this host lacks (host API ^1.0, this host 1.6.0)");
+    const lines = listingLines({ ...base, incompatible: { wanted: "^1.0", host: "1.6.0", missing: ["call:media.frames", "call:x\u001b[2J"] } });
+    expect(lines[1]).toBe("  not installable here: requires call:media.frames, call:x[2J, which this host lacks (host API ^1.0, this host 1.6.0)");
   });
 
   // #481: a platform the plan refuses (`platformExcluded`, the `PLUGIN_PLATFORM` details): its
@@ -237,7 +237,9 @@ describe("plugin search", () => {
     const reg = registry({
       packages: [
         "@acme/pack@1.0.0",
-        { id: "@acme/needs", version: "1.0.0", signed: { requires: ["call:media.pcm", "kind:captionStyles"] } },
+        // `media.frames` is unserved (8D's); `media.pcm` is served since 8C Task 16, so requiring it is fine.
+        { id: "@acme/needs", version: "1.0.0", signed: { requires: ["call:media.frames", "kind:captionStyles"] } },
+        { id: "@acme/served", version: "1.0.0", signed: { requires: ["call:media.pcm", "kind:captionStyles"] } },
         { id: "@acme/later", version: "1.0.0", signed: { hostApi: "^2.0" } },
         // #481: a code plugin for a platform other than this host's, whatever host runs this.
         { id: "@acme/elsewhere", version: "1.0.0", signed: { kind: "code", platforms: [elsewhere] } },
@@ -252,11 +254,13 @@ describe("plugin search", () => {
     const by = (id: string) => hits.find((h) => h.id === id);
     const host = expect.stringMatching(/^\d+\.\d+\.\d+$/);
     expect(by("@acme/pack")?.incompatible).toBeUndefined();
-    expect(by("@acme/needs")?.incompatible).toEqual({ wanted: "^1.0", host, missing: ["call:media.pcm"] });
+    expect(by("@acme/needs")?.incompatible).toEqual({ wanted: "^1.0", host, missing: ["call:media.frames"] });
+    expect(by("@acme/served")).toBeDefined();
+    expect(by("@acme/served")?.incompatible).toBeUndefined();
     expect(by("@acme/later")?.incompatible).toEqual({ wanted: "^2.0", host });
     const plain = await run(["plugin", "search", "acme"], NOT_A_TERMINAL);
     expect(plain.out).toMatch(/@acme\/later 1\.0\.0 .*\n  not installable here: needs host API \^2\.0 \(this host \d+\.\d+\.\d+\)\n/);
-    expect(plain.out).toContain("  not installable here: requires call:media.pcm, which this host lacks (host API ^1.0, this host ");
+    expect(plain.out).toContain("  not installable here: requires call:media.frames, which this host lacks (host API ^1.0, this host ");
     const marked = (hits as Array<{ id: string; platformExcluded?: { platforms: string[]; platform: string } }>).find((h) => h.id === "@acme/elsewhere");
     expect(marked?.platformExcluded).toEqual({ platforms: [elsewhere], platform: here });
     expect(by("@acme/pack")).not.toHaveProperty("platformExcluded");

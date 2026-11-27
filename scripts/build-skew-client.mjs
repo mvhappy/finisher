@@ -202,6 +202,25 @@ function step(cwd, env, cmd, args) {
   if (r.status !== 0) throw new Error(`SKEW_BUILD_FAILED: ${cmd} ${args.join(" ")} failed${r.error ? ` (${r.error.message})` : ` (exit ${r.status})`}`);
 }
 
+/** A wasm-bindgen binary's version, or null when it does not run. */
+function bindgenVersion(path) {
+  const r = spawnSync(path, ["--version"], { encoding: "utf8" });
+  return /wasm-bindgen\s+(\S+)/.exec(r.stdout ?? "")?.[1] ?? null;
+}
+
+/**
+ * The old tree's build environment: no GIT_*, its own target, its own tools root, no caller's
+ * FIN_WASM_DIR or RUSTUP_TOOLCHAIN, and a caller's WASM_BINDGEN (HEAD's, which build-wasm.mjs
+ * would take over any tools root) only when it is the old tree's locked version.
+ */
+export function oldTreeEnv(env, { target, tools, locked, versionOf = bindgenVersion }) {
+  const child = { ...withoutGitVars(env), CARGO_TARGET_DIR: target, ...(tools ? { FIN_TOOLS_ROOT: tools } : {}) };
+  delete child.FIN_WASM_DIR; // the old tree's dist/wasm, never a caller's override
+  delete child.RUSTUP_TOOLCHAIN; // the old tree's rust-toolchain.toml decides
+  if (child.WASM_BINDGEN && (locked === undefined || versionOf(child.WASM_BINDGEN) !== locked)) delete child.WASM_BINDGEN;
+  return child;
+}
+
 /** Builds (or re-checks) the pinned client; returns the dist path, or null for a null pin. */
 export async function buildSkewClient({ root, env = process.env, log = console.log }) {
   const findings = check(root);
@@ -239,14 +258,14 @@ export async function buildSkewClient({ root, env = process.env, log = console.l
     // No GIT_* (e.g. from a hook): the old tree's git calls work on its own worktree.
     // The old tree's own locked wasm-bindgen, from the shared versioned tools root.
     let tools;
+    let locked;
     try {
-      tools = wasmBindgenRoot({ root, env, version: lockedVersion(src, "wasm-bindgen") });
+      locked = lockedVersion(src, "wasm-bindgen");
+      tools = wasmBindgenRoot({ root, env, version: locked });
     } catch {
       tools = env.FIN_TOOLS_ROOT; // no wasm-bindgen locked there: its build says what it needs
     }
-    const child = { ...withoutGitVars(env), CARGO_TARGET_DIR: join(out, "target"), ...(tools ? { FIN_TOOLS_ROOT: tools } : {}) };
-    delete child.FIN_WASM_DIR; // the old tree's dist/wasm, never a caller's override
-    delete child.RUSTUP_TOOLCHAIN; // the old tree's rust-toolchain.toml decides
+    const child = oldTreeEnv(env, { target: join(out, "target"), tools, locked });
     step(src, child, "pnpm", ["install", "--frozen-lockfile", "--offline"]);
     step(src, child, process.execPath, ["scripts/build-wasm.mjs"]);
     step(src, child, process.execPath, ["scripts/build-preview.mjs"]);
