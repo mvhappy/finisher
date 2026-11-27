@@ -1,7 +1,9 @@
 //! The cold `media` kinds' diagnostics (6B-1 plan Task 19): `media.proxy`, `media.thumbs` and
 //! `media.probeDeep` put `job.done`'s `media` object in their result with `start.diagnostics` on
 //! (and nothing with it off), and their stage timings go out as `render.stats`, the proxy's
-//! encoder in `encode` rows. Every payload decodes as its registered kind and holds no path.
+//! encoder in `encode` rows and its GPU scale's NV12 readback in `readback` rows (a CPU scale's
+//! composite is `cpu`, with no readback). Every payload decodes as its registered kind and
+//! holds no path.
 //! The proxy and thumbnail runs need a GPU adapter (`FIN_GPU`; skipped with a notice without one,
 //! failed with `FIN_REQUIRE_GPU=1`).
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
@@ -186,8 +188,39 @@ fn a_proxy_reports_its_media_object_and_encode_stats() {
     assert_eq!(count(&s, "decode", av1_decoder().0), 12, "{s:?}");
     // One row per frame and one for the end of the stream, per encoder backend.
     assert_eq!(count(&s, "encode", "svt-av1"), 13, "{s:?}");
-    assert!(s.iter().any(|(p, _, _)| p == "composite"), "{s:?}");
+    // 1280×720 → 960×540 is not 2:1, so the scale runs on the GPU and each frame's NV12
+    // readback is its own row (#113), on the scale's GPU API.
+    let api = s
+        .iter()
+        .find(|(p, _, _)| p == "composite")
+        .expect("composite rows");
+    assert_ne!(api.1, "cpu", "{s:?}");
+    assert_eq!(count(&s, "composite", &api.1), 12, "{s:?}");
+    assert_eq!(count(&s, "readback", &api.1), 12, "{s:?}");
     no_path(&run, &c);
+}
+
+#[test]
+fn a_proxy_on_the_cpu_scale_labels_composite_cpu_and_reads_nothing_back() {
+    if !gpu_or_skip("a_proxy_on_the_cpu_scale_labels_composite_cpu_and_reads_nothing_back") {
+        return;
+    }
+    // 1920×1080 → 960×540 is 2:1: a software adapter scales it on the CPU (`scale::cpu`).
+    let software = fin_compositor::Gpu::from_env(false)
+        .unwrap()
+        .info()
+        .software;
+    let c = clip(4, Size::new(1920, 1080));
+    let run = proxy(&job_for(&c.path), true);
+    let s = stats(&run);
+    let readbacks: u64 = s.iter().filter(|r| r.0 == "readback").map(|r| r.2).sum();
+    if software {
+        assert_eq!(count(&s, "composite", "cpu"), 4, "{s:?}");
+        assert_eq!(readbacks, 0, "{s:?}");
+    } else {
+        assert_eq!(count(&s, "composite", "cpu"), 0, "{s:?}");
+        assert_eq!(readbacks, 4, "{s:?}");
+    }
 }
 
 #[test]

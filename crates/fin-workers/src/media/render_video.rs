@@ -30,8 +30,10 @@
 //! between its own cancel checks and hands each frame to the encoder.
 //!
 //! **Diagnostics** (Task 16, [`RenderFrames::diagnostics`]): each frame's source decodes go to
-//! `render.stats` as `decode` rows (by decoder), the readback as `readback` and the rest of the
-//! frame (the composite, the CPU NV12 conversion and the pad) as `composite` (by GPU API).
+//! `render.stats` as `decode` rows (by decoder), the readback (the map and copy out, once the
+//! GPU has finished the frame) as `readback` and the rest of the frame (recording, submitting
+//! and the GPU's execution of the composite, the CPU NV12 conversion and the pad) as
+//! `composite` (by GPU API).
 //!
 //! [`render`]: RenderFrames::render
 
