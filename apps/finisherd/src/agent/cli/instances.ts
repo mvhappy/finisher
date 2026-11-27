@@ -72,6 +72,11 @@ export interface CliSessionOptions<I extends CliInstance = CliInstance> {
   readonly log?: (message: string, details: Record<string, unknown>) => void;
   /** `rollback` while no process runs (after an idle close). */
   readonly rollbackIdle: (toTurn: number) => Effect.Effect<void, FinError>;
+  /**
+   * Codex (plan 7E Task 13): a rollback with no process starts one (resumed, as a turn's would)
+   * to roll its thread back, in place of `rollbackIdle`; the idle close is armed again after.
+   */
+  readonly rollbackStarts?: boolean;
 }
 
 const delivered = (harness: CliHarness, toolUseIds: readonly string[]): ProviderEvent => ({ type: "notice", name: "interruptedDelivered", details: { harness, toolUseIds: [...toolUseIds] } });
@@ -274,7 +279,10 @@ export class CliSession<I extends CliInstance = CliInstance> {
       steer: (i: UserInput) => this.#with((p) => p.steer(i), gone),
       interrupt: () => Effect.suspend(() => (this.#current === null ? Effect.void : this.#current.session().interrupt())),
       respond: (id: string, a: RuntimeAnswer) => this.#with((p) => p.respond(id, a), gone),
-      rollback: (toTurn: number) => this.#with((p) => p.rollback(toTurn), o.rollbackIdle(toTurn)),
+      rollback: (toTurn: number) =>
+        o.rollbackStarts === true
+          ? Effect.flatMap(this.#process(), (p) => p.session().rollback(toTurn)).pipe(Effect.ensuring(Effect.sync(() => this.#arm())))
+          : this.#with((p) => p.rollback(toTurn), o.rollbackIdle(toTurn)),
       ref: () => (typeof o.ref === "function" ? o.ref() : o.ref),
     };
   }

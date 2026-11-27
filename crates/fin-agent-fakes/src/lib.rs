@@ -217,7 +217,7 @@
 //! `dynamicTools` is `-32600 unknown field`), "signedInElsewhere" (`account/read` signed in with
 //! no `auth.json`), "steer": "join"|"refuse",
 //! "onInterrupt": "completed"|"ignore"|"exit", "resumeRestoresDynamicTools" (default true),
-//! "revertFails", "accountRead": "crash"|"hang" (fake-only, for detection's failure paths:
+//! "revertFails" (`true`, or a count: the first n reverts of the process fail), "accountRead": "crash"|"hang" (fake-only, for detection's failure paths:
 //! `account/read` is never answered; `crash` exits 1, `hang` keeps serving), "turns":
 //! [{"steer"?, "onInterrupt"?, "steps": [...]}]}`. **The nth turn
 //! started on a thread plays `turns[n]`**: the count is kept with the thread (and saved when the

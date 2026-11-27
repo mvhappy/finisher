@@ -289,12 +289,19 @@ impl Details for ModelContextExceeded {
     const CODE: &'static str = "MODEL_CONTEXT_EXCEEDED";
 }
 
-/// `PRICING_UNKNOWN`: no price for the `provider`'s `model`.
+/// `PRICING_UNKNOWN`: no price for the `provider`'s `model`; for Codex on an API key, `reason:
+/// "serviceTier"` and the unpriced `tier` (plan 7E Task 13, Decision 11).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PricingUnknown {
     pub provider: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
 }
 
 impl Details for PricingUnknown {

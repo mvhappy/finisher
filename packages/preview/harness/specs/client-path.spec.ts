@@ -7,12 +7,18 @@
 // each time is `fin look`'s, by the frame id the clip carries, and the edit step's trim reached it.
 // The `pending` step (#321, arch D50) edits through the page's `PendingQueue` while the page holds
 // the commit's reply and its record: the edit shows in the plan hash and on the canvas first.
-import { readFileSync } from "node:fs";
-import { relative, isAbsolute } from "node:path";
+// The `presence` step (#321, plan Task 9) opens a second page for another person: its drag is
+// drawn on this page's canvas and reverts on the drop, its playhead and selection are listed here,
+// so is the scripted agent at work on its own branch, and the server stores nothing of it.
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
 import type { DrawnReport, Readback } from "../client-frame.ts";
 import type {} from "../harness.ts";
-import { expect, type Opened, type RunningHarness, test } from "../fixtures.ts";
+import type { PresenceRow } from "../client-presence.ts";
+import { expect, type Opened, openHarness, type RunningHarness, type Shell, test } from "../fixtures.ts";
+import { AGENT_FILE, filesHolding } from "../presence-agent.ts";
 import { CLIP, headOf, makeProxies, seedProject, type Seeded } from "../project.ts";
 
 const STEPS = (JSON.parse(readFileSync(new URL("../gate-steps.json", import.meta.url), "utf8")) as Record<string, string[]>)["specs/client-path.spec.ts"]!;
@@ -63,6 +69,7 @@ function uniform(p: Picture): boolean {
 interface Ctx {
   readonly harness: RunningHarness;
   readonly opened: Opened;
+  readonly shell: Shell;
   projectId?: string;
   dir?: string;
   seeded?: Seeded;
@@ -249,7 +256,99 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     expect(r.hash).toBe(r.freshHash);
     const after = await page.evaluate((t) => window.__harness.clientPath.pendingState(t), TRIMMED);
     expect(after.speculativeHash).toBe(after.stateHash);
-    await page.evaluate(() => window.__harness.clientPath.unmountPlayer());
+    // The player stays up for the presence step, which unmounts it.
+  },
+
+  async presence(ctx) {
+    const b = cp(ctx);
+    const lib = await lookLib();
+    const { item, projectId } = { item: ctx.item!, projectId: ctx.projectId! };
+    const timeline = ctx.seeded!.timeline;
+    /** Kept only by the state sent: if any file of the server holds it afterwards, presence was stored. */
+    const probe = `probe-${randomUUID()}`;
+    const others = () => b.evaluate(() => window.__harness.clientPath.presenceOthers());
+    const frame = () => b.evaluate((t) => window.__harness.clientPath.presenceFrame(t), TRIMMED);
+    /** This page's frame id at `TRIMMED`, drawn afresh (the player away and back), and the provider that drew it. */
+    const drawn = async () => {
+      await b.evaluate(() => window.__harness.clientPath.drawAt("0"));
+      const d = await b.evaluate((t) => window.__harness.clientPath.drawAt(t), TRIMMED);
+      expect(d.drawnAfter).toBeGreaterThan(d.drawnBefore);
+      return { id: frameIdOf(lib, pictureOf(d.picture)), provider: d.provider };
+    };
+    await b.evaluate(() => window.__harness.clientPath.presenceStart());
+    // Page A: another person's client on the same project, its own connection, session and core.
+    const other = await openHarness(ctx.shell, ctx.harness.origin);
+    let start: Awaited<ReturnType<typeof frame>> | undefined;
+    try {
+      const a = other.opened.page;
+      await a.exposeFunction("__finTicket", () => ctx.harness.ticket());
+      await a.evaluate((url) => window.__harness.clientPath.connect(url), `${ctx.harness.origin.replace(/^http/, "ws")}/rpc`);
+      await a.evaluate((id) => window.__harness.clientPath.open("", { projectId: id }), projectId);
+      const sub = await a.evaluate((id) => window.__harness.clientPath.subscribe(id), projectId);
+      expect(sub.rev).toBe((await headOf(ctx.harness, projectId)).rev);
+      await a.evaluate(() => window.__harness.clientPath.presenceStart());
+      start = await frame();
+      expect(start.rev).toBe(sub.rev);
+      const idBefore = await drawn();
+      // A drags the clip's start edge two frames on: drawn here as an overlay, never committed.
+      await a.evaluate(({ item, delta }) => window.__harness.clientPath.presenceDrag([{ op: "item.trim", item, edge: "start", delta, mode: "ripple" }]), { item, delta: TRIM.delta });
+      await expect.poll(async () => (await frame()).frameHash, { timeout: 30_000 }).not.toBe(start.frameHash);
+      const during = await frame();
+      expect([during.rev, during.stateHash, during.speculativeHash]).toEqual([start.rev, start.stateHash, start.speculativeHash]);
+      const dragging = (await others()).find((o) => o.drag !== undefined);
+      expect(dragging, JSON.stringify(await others())).toMatchObject({ sameBranch: true, stale: false, drag: "drawn", sender: { kind: "local" } });
+      // The drawn half: the compositor draws this page's plan, overlays included (6F Task 9); the
+      // server-frames provider draws the server's committed state, which no drag ever reaches.
+      const under = await drawn();
+      if (under.provider === "compositor") expect(under.id, `the frame id drawn at ${TRIMMED} under A's drag`).toBe(idBefore.id! + TRIM.frames);
+      else {
+        expect(under.id, `the server's frame at ${TRIMMED} is the committed one`).toBe(idBefore.id);
+        test.info().annotations.push({ type: "presence drawn half", description: `provider ${String(under.provider)}: the drag is in the plan hash only until the compositor draws (6F Task 9)` });
+      }
+      // A's playhead and selection reach this page (listed, not drawn); an id it does not know is kept.
+      await a.evaluate((tl) => window.__harness.clientPath.presencePlayhead({ timeline: tl, time: "1/10", playing: true, rate: 1 }), timeline);
+      const selection = [
+        { kind: "item" as const, id: item },
+        { kind: "marker" as const, id: probe },
+      ];
+      await a.evaluate((sel) => window.__harness.clientPath.presenceSelection(sel), selection);
+      await expect
+        .poll(async () => (await others()).find((o) => o.connection === dragging!.connection)?.selection, { timeout: 30_000 })
+        .toEqual(selection);
+      const listed = (await others()).find((o) => o.connection === dragging!.connection)!;
+      expect(listed).toMatchObject({ timeline, playhead: { time: "1/10", playing: true, rate: 1 } });
+      expect(listed.playhead!.timeNow).toBeGreaterThanOrEqual(0.1);
+      // The drop: the overlay goes here at once, the picture with it.
+      await a.evaluate(() => window.__harness.clientPath.presenceDrag(null));
+      await expect.poll(async () => (await frame()).frameHash, { timeout: 30_000 }).toBe(start.frameHash);
+      expect((await drawn()).id, `the frame id drawn at ${TRIMMED} after the drop`).toBe(idBefore.id);
+      // An agent session of the scripted harness: the server shows it at work on its own branch.
+      const file = join(ctx.dir!, AGENT_FILE);
+      writeFileSync(file, JSON.stringify({ item }));
+      const session = await ctx.harness.call<{ sessionInfo: { id: string } }>("agent.session.start", { projectId, harness: "fake", prompt: "trim the clip" });
+      const sessionId = session.sessionInfo.id;
+      const agentOf = (rows: PresenceRow[]) => rows.find((o) => o.sender.kind === "agent" && o.sender.sessionId === sessionId);
+      try {
+        // Its timeline is resolved at most twice a second (Task 8): a first state may name the items only.
+        await expect.poll(async () => agentOf(await others())?.focus, { timeout: 120_000 }).toEqual({ items: [item], timeline });
+        expect(agentOf(await others())).toMatchObject({ sameBranch: false, stale: false });
+      } finally {
+        rmSync(file, { force: true });
+      }
+      // The run ends with the child: the agent leaves.
+      await expect.poll(async () => agentOf(await others()), { timeout: 60_000 }).toBeUndefined();
+      await ctx.harness.call("agent.session.end", { sessionId });
+      // A goes: so does everything of it here.
+      const closed = await a.evaluate(() => window.__harness.clientPath.close());
+      expect(closed.errors).toEqual([]);
+      await expect.poll(async () => (await others()).length, { timeout: 30_000 }).toBe(0);
+    } finally {
+      await other.close();
+    }
+    expect(await frame()).toMatchObject({ frameHash: start!.frameHash });
+    // Nothing of presence was stored: no file of the server's data or of the project holds the probe.
+    expect(filesHolding([ctx.harness.serverData, ctx.dir!], probe)).toEqual([]);
+    await b.evaluate(() => window.__harness.clientPath.unmountPlayer());
   },
 
   async resync(ctx) {
@@ -333,11 +432,14 @@ async function drawnHalf(ctx: Ctx): Promise<void> {
   ctx.drawnTrimmed = drawn[TRIMMED]!;
 }
 
+// The presence step's scripted agent: the server runs the test-hooks fin-node (`fixtures.ts`).
+test.use({ fakeAgent: true });
+
 test.describe("client path", () => {
-  test("client_path_stage1", async ({ opened, harness }) => {
+  test("client_path_stage1", async ({ opened, harness, shell }) => {
     const pageErrors: string[] = [];
     opened.page.on("pageerror", (e) => pageErrors.push(String(e)));
-    const ctx: Ctx = { harness, opened };
+    const ctx: Ctx = { harness, opened, shell };
     const ran: string[] = [];
     for (const name of STEPS) {
       const step = STEP[name];

@@ -121,6 +121,8 @@ struct Fake {
     withdrawn: HashMap<String, String>,
     /// `thread/revert`s that wait for the turn they interrupted to end: (id, params).
     deferred: Vec<(Value, Value)>,
+    /// `thread/revert`s failed so far (`revertFails` as a count).
+    reverts_failed: u32,
     /// Threads whose last turn failed (`systemError` until the next turn).
     failed: HashSet<String>,
 }
@@ -272,6 +274,7 @@ pub fn main(args: Vec<String>) -> i32 {
         next_call: 0,
         withdrawn: HashMap::new(),
         deferred: vec![],
+        reverts_failed: 0,
         failed: HashSet::new(),
     };
     loop {

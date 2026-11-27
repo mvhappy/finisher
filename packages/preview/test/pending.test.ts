@@ -450,6 +450,18 @@ describe("PendingQueue", () => {
     expect(f.sessions[1]!.transients.size).toBe(0);
     await session.close();
   });
+
+  it("presence_keys_reserved", async () => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [snap("A", 3)];
+    const { queue, session, f } = await started(rpc);
+    // `p0`…`p6` are `Presence`'s (others' drags by rank): the queue never sets one.
+    for (const key of ["p0", "p6", "p12"]) expect(() => queue.setTransient(key, [{ op: "item.move", item: "i1", at: "1" }]), key).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+    expect(f.sessions[0]!.transients.size).toBe(0);
+    queue.setTransient("pointer", [{ op: "item.move", item: "i1", at: "1" }]);
+    expect(f.sessions[0]!.transients.has("pointer")).toBe(true);
+    await session.close();
+  });
 });
 
 describe("the codes the queue acts on", () => {

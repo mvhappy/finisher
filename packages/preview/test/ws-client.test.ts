@@ -178,6 +178,29 @@ describe("ws-client", () => {
     ]);
   });
 
+  it("presence_update_and_subscribe_send_their_tags", async () => {
+    const s = await server({ onRequest: (conn, req) => (req.tag === "presence.update" ? conn.succeed(req.id, { accepted: true }) : undefined) });
+    const c = client({ url: s.url, ticket: tickets().next });
+    const update = { projectId: "p1", branch: "main", state: { timeline: "tl", playhead: { time: "1" } } };
+    expect(await c.presenceUpdate(update)).toEqual({ accepted: true });
+    const got: unknown[] = [];
+    const run = (async () => {
+      for await (const item of c.presenceSubscribe({ projectId: "p1" }, new AbortController().signal)) got.push(item);
+    })();
+    const conn = await s.conn();
+    const reqs = requests(await conn.until((f) => requests(f).length === 2));
+    expect(reqs.map((r) => [r.tag, r.payload])).toEqual([
+      ["presence.update", update],
+      ["presence.subscribe", { projectId: "p1" }],
+    ]);
+    const item = { type: "left", sender: { kind: "device", id: "d1" }, connection: "c1" };
+    conn.chunk(reqs[1]!.id, [item]);
+    await conn.until((f) => acks(f) === 1);
+    conn.succeed(reqs[1]!.id, null);
+    await run;
+    expect(got).toEqual([item]);
+  });
+
   it("unary_error_exit_throws_fin_error", async () => {
     const s = await server({ onRequest: (conn, req) => conn.fail(req.id, { code: "CONFLICT", message: "moved", details: { reason: "headMoved" } }) });
     const c = client({ url: s.url, ticket: tickets().next });
