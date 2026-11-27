@@ -154,7 +154,16 @@ export function gpuSurface(canvas: OffscreenCanvas, open: () => Promise<ShowComp
     busy = true;
     try {
       c ??= open().then((x) => {
-        x.attachCanvas(canvas);
+        try {
+          x.attachCanvas(canvas);
+        } catch (e) {
+          try {
+            x.free();
+          } catch {
+            // Borrowed by the call that failed.
+          }
+          throw e;
+        }
         return x;
       });
       const k = await c;

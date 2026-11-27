@@ -144,6 +144,9 @@ function flatten(layers: readonly PlanLayerLike[], at = "", out: Array<{ l: Laye
 
 const finError = (e: unknown): FinErrorLike | undefined => (typeof e === "object" && e !== null && typeof (e as FinErrorLike).code === "string" ? (e as FinErrorLike) : undefined);
 
+/** How long a font file that could not be fetched (or was not the pin's bytes) is not asked for again. */
+const FONT_RETRY_MS = 30_000;
+
 const hex = (b: ArrayBuffer): string => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
 
 type Raster = { width: number; height: number; colour: string; rgba: Uint8Array };
@@ -153,7 +156,8 @@ export class CompositorProvider implements FrameProvider {
   readonly name = "compositor" as const;
   readonly #ctx: ProviderContext;
   readonly #o: CompositorOptions;
-  #c: WasmCompositor;
+  /** `undefined` once a reopen after a lost device failed: every draw is then `GPU_DEVICE_LOST`. */
+  #c: WasmCompositor | undefined;
   #adapter: Adapter;
   readonly #pool: Pick<DecoderPool, "seek" | "close">;
   readonly #images = new Map<string, Raster | FinErrorLike>();
@@ -164,6 +168,9 @@ export class CompositorProvider implements FrameProvider {
   /** The font files the Lottie worker holds (by SHA-256), and the slot images' bytes by asset. */
   readonly #fontsSent = new Set<string>();
   readonly #slotImages = new Map<string, Uint8Array>();
+  /** Font files by SHA-256, fetched and checked once; a fetch that failed is not tried again before its time. */
+  readonly #fontBytes = new Map<string, Uint8Array>();
+  readonly #fontRetryAt = new Map<string, number>();
   /** The keys set last frame, and what each holds (an image raster set once is not set again). */
   #held = new Map<string, unknown>();
   #queue: Promise<unknown> = Promise.resolve();
@@ -222,9 +229,39 @@ export class CompositorProvider implements FrameProvider {
 
   async #draw(r: DrawRequest): Promise<Drawn> {
     if (this.#closed) throw { code: "INTERNAL", message: "draw on a closed provider", details: { where: "compositorProvider" } };
+    this.#gpu();
     // Never an older request after a newer one.
     if (r.seq < this.#last.seq) return { seq: r.seq, time: this.#last.time, frame: this.#last.frame, stale: true, skipped: [] };
     const plan = JSON.parse(r.planJson) as FramePlanLike;
+    let pass = await this.#collect(plan, r);
+    // The first clip's measure lost the device and opened another compositor (N1): every picture
+    // this frame set went to the old one, so the frame is gathered again on the new one.
+    if (pass.c !== this.#c) pass = await this.#collect(plan, r);
+    const { skips, set, lottieDrawn } = pass;
+    const look = skipsFor(plan, {
+      assetKind: (a) => this.#kind(a),
+      proxy: () => "ready",
+      svgVerdict: () => undefined,
+      lottieRaster: (item) => lottieDrawn.has(item),
+    });
+    for (const s of look) if (!skips.some((x) => x.item === s.item)) skips.push(s);
+    // Last frame's keys this frame does not hold, and this frame's skipped ones, draw nothing.
+    for (const k of this.#held.keys()) if (!set.has(k)) this.#gpu().removePicture(k);
+    for (const k of set.keys()) if (k.startsWith("!")) this.#gpu().removePicture(k.slice(1));
+    this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
+    const drawn = await this.#gpu().renderToCanvas(r.planJson);
+    // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.
+    for (const s of drawn.skipped) {
+      if (s.drawn !== true && skips.some((x) => x.item === s.item && x.drawn !== true)) continue;
+      skips.push({ at: plan.t, item: s.item, kind: s.kind, code: s.code, details: s.details, ...(s.drawn === true ? { drawn: true } : {}) });
+    }
+    this.#last = { seq: r.seq, time: r.time, frame: r.frame };
+    return { seq: r.seq, time: r.time, frame: r.frame, stale: false, skipped: skips };
+  }
+
+  /** Every layer's picture of `plan` set on the compositor: what each key holds (`!key`: skipped), the skips, the Lottie layers drawn, and the compositor it was all set on. */
+  async #collect(plan: FramePlanLike, r: DrawRequest): Promise<{ skips: Skipped[]; set: Map<string, unknown>; lottieDrawn: Set<string>; c: WasmCompositor | undefined }> {
+    const c = this.#c;
     const skips: Skipped[] = [];
     const set = new Map<string, unknown>();
     const lottieDrawn = new Set<string>();
@@ -246,58 +283,54 @@ export class CompositorProvider implements FrameProvider {
         set.set(`!${key}`, true);
       }
     }
-    const look = skipsFor(plan, {
-      assetKind: (a) => this.#kind(a),
-      proxy: () => "ready",
-      svgVerdict: () => undefined,
-      lottieRaster: (item) => lottieDrawn.has(item),
-    });
-    for (const s of look) if (!skips.some((x) => x.item === s.item)) skips.push(s);
-    // Last frame's keys this frame does not hold, and this frame's skipped ones, draw nothing.
-    for (const k of this.#held.keys()) if (!set.has(k)) this.#c.removePicture(k);
-    for (const k of set.keys()) if (k.startsWith("!")) this.#c.removePicture(k.slice(1));
-    this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
-    const drawn = await this.#c.renderToCanvas(r.planJson);
-    // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.
-    for (const s of drawn.skipped) {
-      if (s.drawn !== true && skips.some((x) => x.item === s.item && x.drawn !== true)) continue;
-      skips.push({ at: plan.t, item: s.item, kind: s.kind, code: s.code, details: s.details, ...(s.drawn === true ? { drawn: true } : {}) });
-    }
-    this.#last = { seq: r.seq, time: r.time, frame: r.frame };
-    return { seq: r.seq, time: r.time, frame: r.frame, stale: false, skipped: skips };
+    return { skips, set, lottieDrawn, c };
   }
 
   #kind(asset: string): string | undefined {
     return this.#o.assets?.[asset]?.kind;
   }
 
+  /** The compositor, or `GPU_DEVICE_LOST` when a reopen after a lost device failed. */
+  #gpu(): WasmCompositor {
+    if (this.#c === undefined) throw { code: "GPU_DEVICE_LOST", message: "the compositor's device was lost and none could be opened again", details: { reason: "reopenFailed" } };
+    return this.#c;
+  }
+
   /** A clip's frame under `key` (its reader the layer's path); what it holds, or undefined when there is none. */
   async #clip(l: Layer, path: string, key: string, r: DrawRequest, skip: Skip): Promise<unknown> {
     const asset = l.source!.asset;
     const a = await this.#pool.seek(asset, parseQ(l.source!.time), { dragging: r.dragging, reader: path, tick: r.tick });
-    if (a.frame === null) {
+    // A decode that failed (`error`: the pool's notice names it) is not held: the layer draws
+    // nothing and is the compositor's skip. Only a pending or stalled one holds the last good frame.
+    if (a.frame === null || (a.stale && a.reason === "error")) {
       if (a.reason === "proxyUnavailable") skip(l, "PROXY_UNAVAILABLE", { asset, tier: "1080" });
       return undefined;
     }
     const frame = a.frame as FrameLike as unknown as VideoFrame;
     if (measured === undefined) await this.#measure(frame);
-    await importFrame(this.#c, key, frame, measured!, this.#o.assets?.[asset]?.display);
+    await importFrame(this.#gpu(), key, frame, measured!, this.#o.assets?.[asset]?.display);
     return frame;
   }
 
   /** The once-per-worker ingest measure; a device the copy lost is replaced. */
   async #measure(frame: VideoFrame): Promise<void> {
-    const m = await measureIngest(this.#c, frame);
+    const m = await measureIngest(this.#gpu(), frame);
     measured = m.ingest;
     if (m.lost === true) {
-      freeQuietly(this.#c);
-      this.#c = await openOn(this.#o, undefined);
+      freeQuietly(this.#gpu());
+      this.#c = undefined;
+      try {
+        this.#c = await openOn(this.#o, undefined);
+      } catch (e) {
+        // No compositor is left: the player remounts once, then falls back.
+        throw { code: "GPU_DEVICE_LOST", message: `the device was lost and none could be opened again (${String((e as { message?: unknown })?.message ?? e)})`, details: { reason: "reopenFailed" } };
+      }
       this.#adapter = adapterOf(this.#c);
       this.#held.clear();
       for (const u of this.#uploads.values()) u.texture.destroy();
       this.#uploads.clear();
     } else {
-      this.#c.removePicture("ingest probe");
+      this.#gpu().removePicture("ingest probe");
     }
   }
 
@@ -318,7 +351,7 @@ export class CompositorProvider implements FrameProvider {
       skip(l, raster.code, { ...(raster.details ?? {}) });
       return undefined;
     }
-    if (this.#held.get(key) !== raster) this.#c.setPicture(key, raster.width, raster.height, raster.colour, raster.rgba);
+    if (this.#held.get(key) !== raster) this.#gpu().setPicture(key, raster.width, raster.height, raster.colour, raster.rgba);
     return raster;
   }
 
@@ -380,12 +413,22 @@ export class CompositorProvider implements FrameProvider {
     for (const pin of Object.values(pins)) {
       const sha = pin.sha256;
       if (sha === undefined || pin.family === undefined || !families.has(pin.family) || this.#fontsSent.has(sha) || out.some(([s]) => s === sha)) continue;
+      const held = this.#fontBytes.get(sha);
+      if (held !== undefined) {
+        out.push([sha, held]);
+        continue;
+      }
+      if ((this.#fontRetryAt.get(sha) ?? 0) > Date.now()) continue;
       try {
         const { url } = await rpc.fontsUrl!({ projectId: this.#ctx.projectId, sha256: sha, branch: this.#ctx.branch });
         const bytes = await (this.#o.fetchBytes ?? fetchBytes)(url);
-        if (hex(await crypto.subtle.digest("SHA-256", bytes as BufferSource)) === sha) out.push([sha, bytes]);
+        if (hex(await crypto.subtle.digest("SHA-256", bytes as BufferSource)) !== sha) throw new Error("the bytes are not the pin's");
+        this.#fontBytes.set(sha, bytes);
+        this.#fontRetryAt.delete(sha);
+        out.push([sha, bytes]);
       } catch {
-        // Left out: the text slot's own refusal names it.
+        // Left out (the text slot's own refusal names it), and not asked again before FONT_RETRY_MS.
+        this.#fontRetryAt.set(sha, Date.now() + FONT_RETRY_MS);
       }
     }
     return out;
@@ -413,7 +456,7 @@ export class CompositorProvider implements FrameProvider {
 
   /** `frame` written as it is (`lottie/upload.ts`) into the layer's upload texture (a new one when its size changed), handed over straight under `key`. */
   #upload(path: string, key: string, frame: FrameReply): UploadTexture {
-    const device = this.#c.device();
+    const device = this.#gpu().device();
     const u = lottieUpload(frame);
     let t = this.#uploads.get(path);
     if (t === undefined || t.width !== frame.width || t.height !== frame.height) {
@@ -422,7 +465,7 @@ export class CompositorProvider implements FrameProvider {
       this.#uploads.set(path, t);
     }
     const picture = writeLottieFrame(device.queue, t.texture, frame);
-    this.#c.importTexture(key, t.texture, picture.size.width, picture.size.height, picture.display.width, picture.display.height, "srgb", picture.premultiplied);
+    this.#gpu().importTexture(key, t.texture, picture.size.width, picture.size.height, picture.display.width, picture.display.height, "srgb", picture.premultiplied);
     return t.texture;
   }
 
@@ -437,7 +480,10 @@ export class CompositorProvider implements FrameProvider {
     this.#lottie?.close();
     for (const u of this.#uploads.values()) u.texture.destroy();
     this.#uploads.clear();
-    void this.#queue.finally(() => freeQuietly(this.#c));
+    void this.#queue.finally(() => {
+      if (this.#c !== undefined) freeQuietly(this.#c);
+      this.#c = undefined;
+    });
   }
 }
 

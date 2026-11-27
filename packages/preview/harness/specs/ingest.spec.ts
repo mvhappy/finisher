@@ -140,6 +140,8 @@ test.describe("ingest", () => {
     for (const row of r.rows!) {
       info.annotations.push({ type: "external", description: `${row.frame}/${row.plan}: vs planes ${row.refused === undefined ? show(row.externalVsPlanes) : show(row.refused)}; vs reference ${show(row.externalVsReference)}; ImageBitmap vs planes ${show(row.bitmapVsPlanes)}` });
     }
+    // Not vacuous: every frame and plan was drawn both ways.
+    expect(r.rows!.length).toBeGreaterThan(0);
     const m = r.measure!;
     // The shipped check's choice agrees with what it measures: a refused copy, or one outside T1, is `planes`.
     expect(m.ingest, `measureIngest ${m.refused ?? show(m.t1)}`).toBe(m.t1 !== null && within(m.t1) ? "external" : "planes");
