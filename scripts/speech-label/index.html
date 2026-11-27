@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="label-token" content="__TOKEN__">
+<title>Speech labels</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg: #fafafa; --fg: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --accent: #0a66d8; --cur: #e8590c; --skip: #b02a37; --wave: #3a3a3c; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1c1c1e; --fg: #f2f2f7; --muted: #a1a1a6; --line: #3a3a3c; --accent: #4c9bff; --cur: #ff922b; --skip: #ff6b6b; --wave: #d1d1d6; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--fg); display: grid; grid-template-columns: 220px 1fr; height: 100vh; }
+  aside { border-right: 1px solid var(--line); overflow-y: auto; padding: 8px; }
+  aside h1 { font-size: 15px; margin: 4px 0 8px; }
+  #progress { color: var(--muted); margin-bottom: 8px; }
+  #clips button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 4px 6px; color: inherit; cursor: pointer; border-radius: 4px; font: inherit; }
+  #clips button.on { background: var(--line); }
+  #clips .saved::before { content: "✓ "; }
+  #clips .todo::before { content: "· "; }
+  #clips .excluded { color: var(--muted); text-decoration: line-through; }
+  #clips .next { font-weight: 600; color: var(--cur); }
+  main { display: flex; flex-direction: column; min-width: 0; padding: 8px 12px; gap: 8px; }
+  #bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #bar button, #bar select { font: inherit; padding: 3px 8px; }
+  #view { position: relative; border: 1px solid var(--line); user-select: none; }
+  canvas { display: block; width: 100%; }
+  #words { display: flex; flex-wrap: wrap; gap: 4px; overflow-y: auto; max-height: 30vh; }
+  #words span { padding: 2px 5px; border-radius: 3px; border: 1px solid var(--line); cursor: pointer; }
+  #words span.done { border-color: var(--accent); }
+  #words span.skip { border-color: var(--skip); color: var(--skip); text-decoration: line-through; }
+  #words span.cur { background: var(--cur); color: #fff; border-color: var(--cur); }
+  #msg { min-height: 1.4em; color: var(--muted); white-space: pre-wrap; }
+  #msg.err { color: var(--skip); }
+  kbd { border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; font-size: 12px; }
+  #keys { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1 id="lang">Speech labels</h1>
+  <div id="progress"></div>
+  <div id="clips"></div>
+</aside>
+<main>
+  <div id="bar">
+    <strong id="clipname"></strong>
+    <button id="prev" title="previous word (←)">◀ word</button>
+    <button id="next" title="next word (→)">word ▶</button>
+    <button id="playword" title="play the word (Space)">▶ word</button>
+    <button id="playgap" title="play the gap before the word (G)">▶ gap</button>
+    <button id="playview" title="play what is in view (V)">▶ view</button>
+    <button id="stop" title="stop (Esc)">■</button>
+    <label><input type="checkbox" id="slow"> 0.5×</label>
+    <button id="zoomin" title="zoom in (+)">+</button>
+    <button id="zoomout" title="zoom out (−)">−</button>
+    <button id="fit" title="fit the word (F)">fit</button>
+    <select id="reason" title="why the word is skipped">
+      <option value="overlap">overlap</option><option value="noise">noise</option>
+      <option value="inaudible">inaudible</option><option value="other">other</option>
+    </select>
+    <button id="skip" title="skip the word (S)">skip</button>
+    <button id="clear" title="clear the word (Backspace)">clear</button>
+    <button id="undo" title="undo (Ctrl+Z)">undo</button>
+    <button id="save" title="save the clip (Ctrl+S)"><strong>save</strong></button>
+  </div>
+  <div id="view">
+    <canvas id="wave" height="140"></canvas>
+    <canvas id="spec" height="200"></canvas>
+  </div>
+  <div id="words"></div>
+  <div id="msg"></div>
+  <div id="keys">Drag on the picture to mark the current word; drag its edges to move them; click another marked word to make it current. <kbd>[</kbd> <kbd>]</kbd> move the start, <kbd>{</kbd> <kbd>}</kbd> the end, by 5 ms. Wheel: scroll; Ctrl+wheel: zoom.</div>
+</main>
+<script src="/label.js?token=__TOKEN__"></script>
+</body>
+</html>
