@@ -7,9 +7,8 @@
  * Providers, in the order the player tries them ([`PROVIDER_ORDER`]):
  * - `compositor`: `fin-wasm`'s WebGPU compositor in the render worker, each layer's picture from
  *   the frame ring, a raster, a Lottie frame, or the compositor itself (a group), then
- *   `render_to_canvas`. **Added when 6F Task 9 lands** (Batch C): a new factory in the render
- *   worker's table (`render-worker.ts` `WORKER_PROVIDERS`); nothing here or in the player changes.
- *   Its skips come from [`skipsFor`].
+ *   `render_to_canvas` (6F Task 9: `compositor-provider.ts`, a factory in the render worker's
+ *   table, `render-worker.ts` `WORKER_PROVIDERS`). Its skips come from [`skipsFor`].
  * - `serverFrames`: `media.previewFrames` (Decision 22), lossless WebP drawn onto the canvas
  *   (`fallback/server-frames.ts`); the server's look pipeline draws every layer, and its skips
  *   are the server's own `LookSkipped`s. The only provider before Batch C, and the fallback's
@@ -114,9 +113,29 @@ export interface ProviderContext {
   readonly end?: string | undefined;
   readonly surface: Surface;
   readonly onNotice: (n: FinErrorLike) => void;
+  /** The render worker's transferred canvas (the compositor provider draws on it with WebGPU). */
+  readonly canvas?: OffscreenCanvas;
+  /** Each asset's kind and a video's display size, from the project at mount (the compositor provider's). */
+  readonly assets?: Readonly<Record<string, { readonly kind: string; readonly display?: { readonly width: number; readonly height: number } }>>;
+  /** `project.fonts` as JSON (the Lottie text slots' pins). */
+  readonly fontPins?: string;
 }
 
 export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;
+
+/**
+ * Whether the player tries the compositor provider without being asked (`PlayerOptions.providers`):
+ * false until it draws every kind of layer the server's frames do. Today it leaves out measured
+ * captions (no caption raster in the client yet), checked SVGs (the raster worker is not wired to
+ * it) and, while `LOTTIE_CLIENT` is false, Lottie layers, which server frames draw (6F Task 9).
+ */
+export const COMPOSITOR_BY_DEFAULT = false;
+
+/** The providers the player tries, in order: `prefer` when given, else [`PROVIDER_ORDER`] (the compositor only when [`COMPOSITOR_BY_DEFAULT`]); only those `available`. */
+export function engineOrder(available: readonly ProviderName[], prefer?: readonly ProviderName[]): ProviderName[] {
+  const order = prefer ?? PROVIDER_ORDER.filter((n) => n !== "compositor" || COMPOSITOR_BY_DEFAULT);
+  return order.filter((n) => available.includes(n));
+}
 
 /** The first of [`PROVIDER_ORDER`] among `available` that has not `failed`. */
 export function chooseProvider(available: readonly ProviderName[], failed: ReadonlySet<ProviderName>): ProviderName | undefined {

@@ -199,10 +199,10 @@ pub(crate) fn upload(
         .collect()
 }
 
-/// The `RgbaIngest` uniform block of `rgba_ingest.wgsl`: the mode and, for Display P3, the
-/// video path's matrix and compression.
-pub(crate) fn rgba_uniforms(pic: &RgbaPicture) -> [f32; 20] {
-    let (mode, g) = match pic.colour {
+/// The `RgbaIngest` uniform block of `rgba_ingest.wgsl` for a picture in `colour`: the mode and,
+/// for Display P3, the video path's matrix and compression.
+pub(crate) fn rgba_uniforms(colour: RgbaColour) -> [f32; 20] {
+    let (mode, g) = match colour {
         RgbaColour::Rec709Encoded => (0.0, IDENTITY),
         RgbaColour::DisplayP3Encoded => {
             (1.0, gamut_to_709(Primaries::DisplayP3).unwrap_or(IDENTITY))

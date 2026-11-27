@@ -33,6 +33,8 @@ export interface PlayerOptions {
   projectId: string;
   branch: string;
   timeline: string;
+  /** The providers to try, in order (default `provider.ts` `engineOrder`: server frames until the compositor draws every kind of layer). */
+  providers?: readonly ProviderName[];
 }
 
 export type PlayerEvent = "notice" | "stall" | "frame";
@@ -196,8 +198,18 @@ class Core implements Player {
 
   async init(): Promise<void> {
     if (this.#mode === "engine") {
-      this.#make = this.#o.engine![0];
-      this.#provider = await this.#make!();
+      // The first provider that opens (a compositor without a usable WebGPU device refuses).
+      const engine = this.#o.engine!;
+      for (const [i, make] of engine.entries()) {
+        try {
+          this.#provider = await make();
+          this.#make = make;
+          break;
+        } catch (e) {
+          if (i === engine.length - 1) throw e;
+          this.#log.add({ code: (e as FinErrorLike)?.code ?? "INTERNAL", message: String((e as FinErrorLike)?.message ?? e), details: { ...(((e as FinErrorLike)?.details ?? {}) as object), provider: "next" } });
+        }
+      }
     } else {
       this.#provider = await this.#o.serverFrames();
       this.#video = this.#o.video();

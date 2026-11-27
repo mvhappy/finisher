@@ -9,8 +9,10 @@
 use fin_compositor::RgbaColour;
 use fin_core::CoreError;
 use fin_core::events::names::DETAIL_KEYS;
+use fin_media::{ColourTags, PixelFormat, Size};
 use fin_wasm::core::compositor::{
-    CanvasFormat, busy, canvas_format, missing_picture, picture_colour, picture_size, plan,
+    CanvasFormat, Plane, busy, canvas_format, colour_tags, display_or, missing_picture, no_canvas,
+    picture_colour, picture_dims, picture_size, pixel_format, plan, planes,
 };
 use serde_json::{Value, json};
 
@@ -87,5 +89,81 @@ fn a_missing_picture_and_a_busy_compositor() {
     fits_its_row(&issue.code, &issue.details);
     let e = busy();
     assert_eq!(e.code, "CONFLICT");
+    refusal(&e);
+}
+
+/// Task 9's imports: the frame layouts the planes ingest reads, `VideoFrame.copyTo`'s plane
+/// layout checked against the buffer, the colour tags, picture and display sizes, and a canvas
+/// render before `attachCanvas`.
+#[test]
+fn texture_and_planes_imports() {
+    assert_eq!(pixel_format("I420").unwrap(), PixelFormat::I420);
+    assert_eq!(pixel_format("NV12").unwrap(), PixelFormat::Nv12);
+    let e = pixel_format("I420A").unwrap_err();
+    assert_eq!(e.details, json!({ "field": "format", "value": "I420A" }));
+    refusal(&e);
+
+    // A 5×3 I420 frame: Y 5×3, U and V 3×2, packed tight.
+    let size = Size::new(5, 3);
+    let tight = r#"[{"offset":0,"stride":5},{"offset":15,"stride":3},{"offset":21,"stride":3}]"#;
+    assert_eq!(
+        planes(PixelFormat::I420, size, 27, tight).unwrap(),
+        vec![
+            Plane {
+                offset: 0,
+                stride: 5
+            },
+            Plane {
+                offset: 15,
+                stride: 3
+            },
+            Plane {
+                offset: 21,
+                stride: 3
+            }
+        ]
+    );
+    let nv12 = r#"[{"offset":0,"stride":6},{"offset":18,"stride":6}]"#;
+    assert_eq!(planes(PixelFormat::Nv12, size, 30, nv12).unwrap().len(), 2);
+    for (format, len, layout) in [
+        (PixelFormat::I420, 26, tight),
+        (
+            PixelFormat::I420,
+            27,
+            r#"[{"offset":0,"stride":4},{"offset":15,"stride":3},{"offset":21,"stride":3}]"#,
+        ),
+        (PixelFormat::I420, 27, nv12),
+        (PixelFormat::Nv12, 30, "{"),
+        (
+            PixelFormat::Nv12,
+            30,
+            r#"[{"offset":0,"stride":6},{"offset":18446744073709551615,"stride":6}]"#,
+        ),
+    ] {
+        let e = planes(format, size, len, layout).unwrap_err();
+        assert_eq!(e.code, "INVALID_ARGUMENT");
+        assert_eq!(e.details, json!({ "field": "layout" }), "{layout}");
+        refusal(&e);
+    }
+
+    let tags = serde_json::to_string(&ColourTags::BT709).unwrap();
+    assert_eq!(colour_tags(&tags).unwrap(), ColourTags::BT709);
+    let e = colour_tags("{}").unwrap_err();
+    assert_eq!(e.details, json!({ "field": "colourTags" }));
+    refusal(&e);
+
+    assert_eq!(picture_dims("size", 2, 3).unwrap(), Size::new(2, 3));
+    let e = picture_dims("size", 0, 3).unwrap_err();
+    assert_eq!(e.details, json!({ "field": "size", "value": "0x3" }));
+    refusal(&e);
+    assert_eq!(display_or(Size::new(2, 3), 0, 0).unwrap(), Size::new(2, 3));
+    assert_eq!(display_or(Size::new(2, 3), 8, 6).unwrap(), Size::new(8, 6));
+    let e = display_or(Size::new(2, 3), 8, 0).unwrap_err();
+    assert_eq!(e.details, json!({ "field": "display", "value": "8x0" }));
+    refusal(&e);
+
+    let e = no_canvas();
+    assert_eq!(e.code, "INVALID_ARGUMENT");
+    assert_eq!(e.details, json!({ "field": "canvas" }));
     refusal(&e);
 }

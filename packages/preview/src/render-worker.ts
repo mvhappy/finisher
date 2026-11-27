@@ -5,9 +5,13 @@
  * stay on the main thread. The worker calls the page's `PreviewRpc` back across the same port
  * (`rpc/port.ts`).
  *
- * **Providers** ([`WORKER_PROVIDERS`]): `serverFrames` today. The compositor provider (6F Task 9,
- * Batch C) is one more entry: `fin-wasm`'s `Gpu::open_web` on this canvas, the decoder pool, the
- * rasters; the player picks it first when the worker lists it (`provider.ts` `PROVIDER_ORDER`).
+ * **Providers** ([`WORKER_PROVIDERS`]): `compositor` (6F Task 9, `compositor-provider.ts`:
+ * `fin-wasm`'s WebGPU compositor on this canvas, the decoder pool, the rasters and, behind
+ * `LOTTIE_CLIENT`, the Lottie worker), which the player picks first (`provider.ts`
+ * `PROVIDER_ORDER`), and `serverFrames`. A canvas has one context kind: the 2D surface is taken
+ * only when a provider first shows an image on it, so the compositor can take WebGPU's; once it
+ * has, a later server-frames provider shows its images through a compositor of its own
+ * ([`gpuSurface`]).
  *
  * **The presentation probe** measures the main thread's DOM paint (6F Task 15): the worker's
  * canvas reaches the screen in the same compositor frame as a DOM change made in the rAF that
@@ -25,7 +29,9 @@ import { AudioFeeder, type AudioPlanLike } from "./audio/feeder.ts";
 import { MixAhead } from "./audio/mix-ahead.ts";
 import { instantiate, type SourceRing } from "./audio/worklet.ts";
 import { proxyOpusTrack, type ProxyDemuxLike, sourcesFor } from "./audio/sources.ts";
+import { type CompositorGlue, CompositorProvider } from "./compositor-provider.ts";
 import { ServerFrames } from "./fallback/server-frames.ts";
+import { compileMain } from "./raster-host.ts";
 import type { DrawRequest, Drawn, FrameProvider, ProviderContext, ProviderFactory, ProviderName, ProviderReport, Surface } from "./provider.ts";
 import { portRpc, servePort } from "./rpc/port.ts";
 import { CapUrls } from "./session/cap-urls.ts";
@@ -38,10 +44,32 @@ export interface OpenContext {
   readonly timeline: string;
   readonly fps: string;
   readonly end?: string;
+  /** Each asset's kind and a video's display size (the compositor provider's), from the project at mount. */
+  readonly assets?: ProviderContext["assets"];
+  /** `project.fonts` as JSON (the Lottie text slots' pins). */
+  readonly fontPins?: string;
 }
 
-/** The providers this build's worker has (6F Task 9 adds `compositor`). */
+/** The compositor provider on the transferred canvas (`compositor-provider.ts`). */
+async function compositor(ctx: ProviderContext): Promise<FrameProvider> {
+  const gpu = (globalThis as { navigator?: { gpu?: { getPreferredCanvasFormat(): string } } }).navigator?.gpu;
+  if (ctx.canvas === undefined || gpu === undefined) throw { code: "PREVIEW_UNSUPPORTED", message: "the compositor needs WebGPU and the transferred canvas", details: { missing: ["webgpu"] } };
+  const g = (await wasm()) as unknown as CompositorGlue;
+  const main = new URL("./wasm/fin_wasm_bg.wasm", import.meta.url);
+  return CompositorProvider.open(ctx, {
+    glue: g,
+    canvas: ctx.canvas,
+    canvasFormat: gpu.getPreferredCanvasFormat(),
+    ...(ctx.assets === undefined ? {} : { assets: ctx.assets }),
+    ...(ctx.fontPins === undefined ? {} : { fontPins: ctx.fontPins }),
+    lottieModule: () => compileMain(main),
+    lottieWorker: () => new Worker(new URL("./lottie/worker.js", import.meta.url), { type: "module" }),
+  });
+}
+
+/** The providers this build's worker has. */
 export const WORKER_PROVIDERS: Partial<Record<ProviderName, ProviderFactory>> = {
+  compositor,
   serverFrames: async (ctx) => new ServerFrames(ctx),
 };
 
@@ -62,9 +90,10 @@ export interface WorkerOptions {
 
 type Rw = { rw: string; id?: number } & Record<string, unknown>;
 
-/** A 2D surface over a transferred canvas: each image scaled to the whole canvas. */
+/** A 2D surface over a transferred canvas: each image scaled to the whole canvas (the context taken on the first image). */
 export function canvasSurface(canvas: { width: number; height: number; getContext(k: "2d"): unknown }): Surface {
-  const g = canvas.getContext("2d") as { drawImage(img: unknown, x: number, y: number, w: number, h: number): void } | null;
+  type G = { drawImage(img: unknown, x: number, y: number, w: number, h: number): void } | null;
+  let g: G | undefined;
   return {
     get width() {
       return canvas.width;
@@ -73,7 +102,65 @@ export function canvasSurface(canvas: { width: number; height: number; getContex
       return canvas.height;
     },
     show(img) {
+      g ??= canvas.getContext("2d") as G;
       g?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    },
+  };
+}
+
+/** One full-canvas image layer of `asset` (a server frame shown through the compositor). */
+function showPlan(asset: string, width: number, height: number): string {
+  const layer = { item: "shown", kind: "image", track: "V1", local: "0", source: { asset, time: "0" }, transform: { position: [0, 0], scale: [1, 1], rotation: 0, anchor: [0.5, 0.5] }, crop: { left: 0, right: 0, top: 0, bottom: 0 }, opacity: 1, blend: "normal" };
+  return JSON.stringify({ timeline: "shown", t: "0", resolution: { width, height }, layers: [layer] });
+}
+
+interface ShowCompositor {
+  attachCanvas(c: OffscreenCanvas): void;
+  importBitmap(asset: string, b: unknown, colour: string, w: number, h: number): void;
+  renderToCanvas(planJson: string): Promise<unknown>;
+}
+
+/**
+ * A surface over a canvas WebGPU already holds (the compositor provider took it): each image (an
+ * `ImageBitmap`) copied into a compositor of its own and drawn over the whole canvas. Opened on the
+ * first image; one image at a time, the latest kept while one draws; a failure leaves the last
+ * good frame up (spec §12).
+ */
+export function gpuSurface(canvas: OffscreenCanvas, open: () => Promise<ShowCompositor>): Surface {
+  let c: Promise<ShowCompositor> | undefined;
+  let busy = false;
+  let next: unknown;
+  const draw = async (img: unknown): Promise<void> => {
+    busy = true;
+    try {
+      c ??= open().then((x) => {
+        x.attachCanvas(canvas);
+        return x;
+      });
+      const k = await c;
+      k.importBitmap("shown", img, "srgb", 0, 0);
+      await k.renderToCanvas(showPlan("shown", canvas.width, canvas.height));
+    } catch {
+      c = undefined;
+    } finally {
+      busy = false;
+    }
+    if (next !== undefined) {
+      const n = next;
+      next = undefined;
+      void draw(n);
+    }
+  };
+  return {
+    get width() {
+      return canvas.width;
+    },
+    get height() {
+      return canvas.height;
+    },
+    show(img) {
+      if (busy) next = img;
+      else void draw(img);
     },
   };
 }
@@ -88,12 +175,20 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
   const caps = new CapUrls({ rpc, baseUrl: origin });
   const open = new Map<number, FrameProvider>();
   let canvas: OffscreenCanvas | undefined;
+  /** The canvas's WebGPU context was taken (by a compositor provider). */
+  let gpuCanvas = false;
   let audio: WorkerAudio | undefined;
   let pids = 0;
   const reply = (id: number | undefined, value: unknown): void => port.postMessage({ rw: "reply", id, value });
   const fail = (id: number | undefined, e: unknown): void => port.postMessage({ rw: "reply", id, error: errorOf(e) });
   const notice = (n: FinErrorLike): void => port.postMessage({ rw: "notice", notice: errorOf(n) });
-  const surface = (): Surface => o.surface?.() ?? (canvas === undefined ? { width: 0, height: 0, show: () => undefined } : canvasSurface(canvas as never));
+  const surface = (): Surface => {
+    if (o.surface !== undefined) return o.surface();
+    if (canvas === undefined) return { width: 0, height: 0, show: () => undefined };
+    const cv = canvas;
+    if (gpuCanvas) return gpuSurface(cv, async () => ((await wasm()) as unknown as { Compositor: { open(f: string): Promise<ShowCompositor> } }).Compositor.open(navigator.gpu.getPreferredCanvasFormat()));
+    return canvasSurface(cv as never);
+  };
   const onMessage = async (e: MessageEvent): Promise<void> => {
     const m = e.data as Rw;
     if (m === null || typeof m !== "object" || typeof m.rw !== "string") return;
@@ -108,7 +203,8 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
           const make = providers[m.name as ProviderName];
           if (make === undefined) throw { code: "INTERNAL", message: `this render worker has no ${String(m.name)} provider`, details: { where: "renderWorker", provider: m.name } };
           const ctx = m.ctx as OpenContext;
-          const p = await make({ ...ctx, rpc, bytes: caps, surface: surface(), onNotice: notice } as ProviderContext);
+          const p = await make({ ...ctx, rpc, bytes: caps, surface: surface(), onNotice: notice, ...(canvas === undefined ? {} : { canvas }) } as ProviderContext);
+          if (p.name === "compositor") gpuCanvas = true;
           const pid = ++pids;
           open.set(pid, p);
           return reply(m.id, { pid, report: p.report() });

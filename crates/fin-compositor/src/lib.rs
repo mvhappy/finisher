@@ -3,7 +3,9 @@
 //! and the wgpu render graph (`Gpu`, `Compositor`), checked against the reference within T1
 //! (`compare`). Linked only by `fin-workers` (and `fin-wasm` later). The wgpu half is not built
 //! for WASI, where only the reference runs. One encode path drives it natively (blocking) and
-//! in the browser (`async`, wasm32 only: `Gpu::open_web`, `Compositor::render_readback`). An export's frame (6E): `export_nv12` (CPU NV12 of
+//! in the browser (`async`, wasm32 only: `Gpu::open_web`, `Compositor::render_readback` and,
+//! onto a canvas, `Compositor::render_to_canvas`; pictures already on the GPU are
+//! `Picture::Texture`). An export's frame (6E): `export_nv12` (CPU NV12 of
 //! a render) and `letterbox` (the picture in the template's frame on black).
 
 #![deny(unsafe_code)]
@@ -73,12 +75,16 @@ mod source;
 #[cfg(not(target_os = "wasi"))]
 mod stage_inputs;
 pub mod stages;
+#[cfg(not(target_os = "wasi"))]
+mod surface;
 pub mod transition;
 #[cfg(not(target_os = "wasi"))]
 mod warm;
 
 #[cfg(not(target_os = "wasi"))]
 pub use device::{AdapterChoice, AdapterSummary, Gpu, driver_id, driver_major, is_mesa, map_error};
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub use device_web::Canvas;
 #[cfg(not(target_os = "wasi"))]
 pub use digest::shader_digest;
 /// Test hooks for the two drivers (feature `testing`).
@@ -92,6 +98,8 @@ pub use pick::{AdapterFacts, Pick, pick, pick_pinned};
 pub use pin::{AdapterPin, GpuRequest, backend_name};
 #[cfg(not(target_os = "wasi"))]
 pub use pool::PoolStats;
+#[cfg(not(target_os = "wasi"))]
+pub use surface::RenderReport;
 /// The wgpu the compositor's API speaks (`Gpu::open_web`'s canvas format, Task 9's textures).
 #[cfg(not(target_os = "wasi"))]
 pub use wgpu;
@@ -103,6 +111,8 @@ pub use matte_track::MatteKey;
 pub use mips::mip_level;
 pub use nv12::Nv12Frame;
 pub use output::{RenderOutput, Skipped};
+#[cfg(not(target_os = "wasi"))]
+pub use picture::TexturePicture;
 pub use picture::{
     FramePair, PartPicture, Picture, PictureProvider, RgbaColour, RgbaPicture, caption_quads,
 };

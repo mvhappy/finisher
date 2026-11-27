@@ -56,7 +56,7 @@ test("wasm_compositor_exports_present", async (t) => {
   const wasm = await loadMain();
   assert.equal(typeof wasm.Compositor, "function", "the main build exports the Compositor class");
   assert.equal(typeof wasm.Compositor.open, "function", "Compositor.open");
-  for (const m of ["renderReadback", "setPicture", "clearPictures", "adapterJson", "free"]) {
+  for (const m of ["renderReadback", "setPicture", "clearPictures", "adapterJson", "free", "renderToCanvas", "attachCanvas", "importVideoFrame", "importBitmap", "importTexture", "setFrame", "device", "warm"]) {
     assert.equal(typeof wasm.Compositor.prototype[m], "function", `Compositor.prototype.${m}`);
   }
   await assert.rejects(wasm.Compositor.open("rgb565"), (e) => e.code === "INVALID_ARGUMENT" && e.details.field === "canvasFormat" && e.details.value === "rgb565");
