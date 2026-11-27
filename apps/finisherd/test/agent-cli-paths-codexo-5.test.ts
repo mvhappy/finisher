@@ -27,8 +27,8 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 /**
  * The file system calls a check may make beyond 3 per listed link (spec §8.6.7 R10): measured on
  * Linux 47 confined and 84 unconfined, on macOS 59 and 94, on the Windows PC 43 and 77 (2026-11-26);
- * the rest is room, still far below one more call per link (2,000). Asserted on every OS: a hang is
- * the test timeout's.
+ * the rest is room, still far below one more call per link (2,000). Asserted on every OS: a slow check
+ * fails it or the test timeout; a check that never returns is the CI job's timeout.
  */
 const CALL_CONSTANT = 150;
 /** The host's env with each file system call counted by kind. */
