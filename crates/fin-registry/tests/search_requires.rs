@@ -85,12 +85,13 @@ fn search_marks_what_this_host_would_refuse() {
         "1.0.0",
         json!({ "requires": ["call:log", "kind:captionStyles"] }),
     );
+    // `media.frames` is 8D's, not served (`media.pcm` is since 8C Task 16).
     forge(
         &mut r,
         &acme,
         "absent",
         "1.0.0",
-        json!({ "requires": ["call:media.pcm", "kind:captionStyles"] }),
+        json!({ "requires": ["call:media.frames", "kind:captionStyles"] }),
     );
     forge(
         &mut r,
@@ -148,7 +149,7 @@ fn search_marks_what_this_host_would_refuse() {
     }
     assert_eq!(
         json_of("@acme/absent")["incompatible"],
-        json!({ "wanted": "^1.0", "host": host, "missing": ["call:media.pcm"] })
+        json!({ "wanted": "^1.0", "host": host, "missing": ["call:media.frames"] })
     );
     assert_eq!(
         json_of("@acme/future")["incompatible"],
@@ -221,12 +222,12 @@ fn search_marks_exactly_what_the_plan_refuses() {
     let cases = [
         (
             "^1.0",
-            Some(json!(["call:media.pcm", "kind:captionStyles"])),
+            Some(json!(["call:media.frames", "kind:captionStyles"])),
         ),
         ("^2.0", None),
         (
             "^2.0",
-            Some(json!(["call:media.pcm", "kind:captionStyles"])),
+            Some(json!(["call:media.frames", "kind:captionStyles"])),
         ),
         ("^2.0", Some(json!(["kind:captionStyles"]))),
     ];
