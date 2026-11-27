@@ -218,7 +218,7 @@ impl Fake {
         let Some(a) = self.active.as_mut().filter(|a| a.thread == thread) else {
             return false;
         };
-        if !known || self.script.revert_fails {
+        if !known || self.script.revert_fails.fails(self.reverts_failed) {
             return false;
         }
         a.interrupted = true;
@@ -242,7 +242,8 @@ impl Fake {
         if !self.loaded.contains_key(&id) {
             return Err(not_found(&id));
         }
-        if self.script.revert_fails {
+        if self.script.revert_fails.fails(self.reverts_failed) {
+            self.reverts_failed += 1;
             return Err(rollback_failed("thread rollback failed".into()));
         }
         // 0.167.0 unloads and reloads the thread around a revert, failed or not.

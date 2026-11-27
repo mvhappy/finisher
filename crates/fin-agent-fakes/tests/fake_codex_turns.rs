@@ -634,6 +634,30 @@ fn fake_revert_drops_turns() {
             .len(),
         2
     );
+    // A count fails only the first reverts of the process: the retry then drops the turns.
+    drop(c);
+    let mut c = Client::start(&dir, Some(json!({"revertFails": 1})));
+    c.initialize();
+    c.call("thread/resume", json!({"threadId": thread}));
+    let e = c.call_err(
+        "thread/revert",
+        json!({"threadId": thread, "beforeTurnId": turns[0]}),
+    );
+    assert_eq!(e["data"]["codexErrorInfo"], "threadRollbackFailed");
+    c.call(
+        "thread/revert",
+        json!({"threadId": thread, "beforeTurnId": turns[0]}),
+    );
+    assert_eq!(
+        c.call(
+            "thread/read",
+            json!({"threadId": thread, "includeTurns": true})
+        )["thread"]["turns"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 #[test]

@@ -40,7 +40,7 @@ export async function removeSessionRows(cs: ControlStore, sessionId: string, now
     const db = cs.db;
     db.prepare("DELETE FROM nodes WHERE sessionId = ?").run(sessionId);
     db.prepare("DELETE FROM read_cursors WHERE author IN (SELECT 'agent:' || role || ':' || id FROM sessions WHERE id = ?)").run(sessionId);
-    for (const t of ["runs", "approvals", "budgets", "budget_carves", "session_state", "agent_rules", "agent_remembered"]) db.prepare(`DELETE FROM ${t} WHERE sessionId = ?`).run(sessionId);
+    for (const t of ["runs", "approvals", "budgets", "budget_carves", "session_state", "agent_rules", "agent_remembered", "run_provider_turns"]) db.prepare(`DELETE FROM ${t} WHERE sessionId = ?`).run(sessionId);
     db.prepare(TOMBSTONE_SQL).run(now, sessionId);
     db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
   });
