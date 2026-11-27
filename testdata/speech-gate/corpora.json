@@ -37,10 +37,9 @@
         {
           "name": "train-clean-360.tar.gz",
           "url": "https://openslr.trmal.net/resources/12/train-clean-360.tar.gz",
-          "sha256": null,
+          "sha256": "146a56496217e96c14334a160df97fffedd6e0a04e66b9c5af0d40be3c792ecf",
           "md5": "c0e676e450a7ff2f54aeade5171606fa",
-          "bytes": 23049477885,
-          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one"
+          "bytes": 23049477885
         }
       ],
       "files": []
