@@ -42,11 +42,24 @@ test("main_build_instantiates", async (t) => {
   const LOADERS = ["default", "initSync"];
   assert.deepEqual(
     Object.keys(wasm).filter((k) => !LOADERS.includes(k)).sort(),
-    ["FetchedFonts", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "schemaVersion", "version"],
+    ["Compositor", "FetchedFonts", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "schemaVersion", "version"],
   );
   // #720: the model schema the build reads and writes its edits at (the skew harness reads it).
   assert.ok(Number.isInteger(wasm.schemaVersion()) && wasm.schemaVersion() > 0, String(wasm.schemaVersion()));
   for (const k of LOADERS) assert.equal(typeof wasm[k], "function", k);
+});
+
+test("wasm_compositor_exports_present", async (t) => {
+  if (needsBuild(t, MAIN)) return;
+  // 6F Task 8: the compositor on WebGPU. Node has no WebGPU, so only the surface and the
+  // argument check that runs before any GPU call are exercised here; rendering is the harness's.
+  const wasm = await loadMain();
+  assert.equal(typeof wasm.Compositor, "function", "the main build exports the Compositor class");
+  assert.equal(typeof wasm.Compositor.open, "function", "Compositor.open");
+  for (const m of ["renderReadback", "setPicture", "clearPictures", "adapterJson", "free"]) {
+    assert.equal(typeof wasm.Compositor.prototype[m], "function", `Compositor.prototype.${m}`);
+  }
+  await assert.rejects(wasm.Compositor.open("rgb565"), (e) => e.code === "INVALID_ARGUMENT" && e.details.canvasFormat === "rgb565");
 });
 
 test("raster_hashes_equal_under_wasm", async (t) => {

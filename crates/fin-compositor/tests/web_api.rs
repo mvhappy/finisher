@@ -123,7 +123,11 @@ fn expected(inject: &[Injected], real_validation: bool) -> Option<(&'static str,
 fn scopes_record_then_finish_same_errors() {
     let Some(gpu) = gpu() else { return };
     let mut c = Compositor::new(&gpu);
-    let kinds = [Injected::OutOfMemory, Injected::Internal, Injected::Validation];
+    let kinds = [
+        Injected::OutOfMemory,
+        Injected::Internal,
+        Injected::Validation,
+    ];
     let out = fin_media::Size::new(16, 16);
     for driver in [Driver::Native, Driver::Async] {
         for mask in 0..8u32 {

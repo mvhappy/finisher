@@ -4,8 +4,9 @@
 //! caught. Natively the pops and the readback are blocked on with `pollster`
 //! ([`Compositor::scoped`], `render`/`render_with`); in the browser they are awaited
 //! ([`Compositor::render_readback`], wasm32 only), since WebGPU answers through promises and a
-//! blocked worker never sees them. Both run [`Compositor::render_async`]: the native driver is
-//! that future driven to completion in place.
+//! blocked worker never sees them. Both share `record`, `Scopes::pop`, `finish` and the encode;
+//! the browser's render is [`Compositor::render_async`], which the `testing` hooks also drive to
+//! completion natively to check it against the native render byte for byte.
 
 use fin_core::CoreError;
 use fin_core::eval::FramePlan;
@@ -123,8 +124,13 @@ impl Compositor {
         self.finish(gpu, out, popped, encoded)
     }
 
-    /// The render both drivers run: `plan` at `out` from `start`, its scopes and readback
-    /// awaited. `render_with` drives it to completion in place.
+    /// The render the browser's driver runs: `plan` at `out` from `start`, its scopes and readback
+    /// awaited: the browser's driver (and the `testing` hooks' natively).
+    // Natively only the `testing` hooks drive it (the native render keeps its own steps).
+    #[cfg_attr(
+        not(any(target_arch = "wasm32", feature = "testing")),
+        allow(dead_code)
+    )]
     pub(crate) async fn render_async(
         &mut self,
         gpu: &Gpu,

@@ -73,9 +73,10 @@ fn canvas_format(name: &str) -> Result<wgpu::TextureFormat, JsValue> {
     }
 }
 
-/// The GPU compositor on the browser's WebGPU device.
+/// The GPU compositor on the browser's WebGPU device. Its state is taken out while a render
+/// runs (no borrow is held across an `await`) and put back when it ends: `None` means busy.
 #[wasm_bindgen]
-pub struct Compositor(Rc<RefCell<Inner>>);
+pub struct Compositor(Rc<RefCell<Option<Inner>>>);
 
 #[wasm_bindgen]
 impl Compositor {
@@ -85,18 +86,19 @@ impl Compositor {
         let format = canvas_format(&canvas_format_name)?;
         let gpu = Gpu::open_web(format).await.map_err(|e| throw(&e))?;
         let compositor = fin_compositor::Compositor::new(&gpu);
-        Ok(Compositor(Rc::new(RefCell::new(Inner {
+        Ok(Compositor(Rc::new(RefCell::new(Some(Inner {
             gpu,
             compositor,
             pictures: Pictures::default(),
-        }))))
+        })))))
     }
 
     /// The adapter the browser gave, as JSON (`AdapterSummary`: `vendor` and `device` are often
     /// 0 in a browser, recorded as they are).
     #[wasm_bindgen(js_name = adapterJson)]
     pub fn adapter_json(&self) -> Result<String, JsValue> {
-        let inner = self.0.try_borrow().map_err(|_| busy())?;
+        let held = self.0.borrow();
+        let inner = held.as_ref().ok_or_else(busy)?;
         Ok(serde_json::to_string(&inner.gpu.info()).expect("a summary serialises"))
     }
 
@@ -131,7 +133,8 @@ impl Compositor {
                 json!({ "width": width, "height": height, "bytes": rgba.len() }),
             ));
         }
-        let mut inner = self.0.try_borrow_mut().map_err(|_| busy())?;
+        let mut held = self.0.borrow_mut();
+        let inner = held.as_mut().ok_or_else(busy)?;
         inner.pictures.0.insert(
             asset,
             Raster {
@@ -146,7 +149,8 @@ impl Compositor {
     /// Forgets every picture set.
     #[wasm_bindgen(js_name = clearPictures)]
     pub fn clear_pictures(&self) -> Result<(), JsValue> {
-        let mut inner = self.0.try_borrow_mut().map_err(|_| busy())?;
+        let mut held = self.0.borrow_mut();
+        let inner = held.as_mut().ok_or_else(busy)?;
         inner.pictures.0.clear();
         Ok(())
     }
@@ -158,22 +162,17 @@ impl Compositor {
     pub fn render_readback(&self, plan_json: String, width: u32, height: u32) -> Promise {
         let inner = Rc::clone(&self.0);
         future_to_promise(async move {
-            let plan: FramePlan = serde_json::from_str(&plan_json).map_err(|e| {
-                invalid(format!("the frame plan does not parse: {e}"), json!({}))
-            })?;
-            let mut guard = inner.try_borrow_mut().map_err(|_| busy())?;
-            let Inner {
-                gpu,
-                compositor,
-                pictures,
-            } = &mut *guard;
+            let plan: FramePlan = serde_json::from_str(&plan_json)
+                .map_err(|e| invalid(format!("the frame plan does not parse: {e}"), json!({})))?;
+            let mut taken = inner.borrow_mut().take().ok_or_else(busy)?;
             let out = Size::new(width, height);
-            let r = compositor
-                .render_readback(gpu, &plan, pictures, out)
-                .await
-                .map_err(|e| throw(&e))?;
-            let micros = compositor.last_readback_micros();
-            drop(guard);
+            let rendered = taken
+                .compositor
+                .render_readback(&taken.gpu, &plan, &mut taken.pictures, out)
+                .await;
+            let micros = taken.compositor.last_readback_micros();
+            *inner.borrow_mut() = Some(taken);
+            let r = rendered.map_err(|e| throw(&e))?;
             answer(r.size, &r.skipped, micros, &r.rgba8)
         })
     }

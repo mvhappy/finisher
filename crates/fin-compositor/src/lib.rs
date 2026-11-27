@@ -81,6 +81,9 @@ mod warm;
 pub use device::{AdapterChoice, AdapterSummary, Gpu, driver_id, driver_major, is_mesa, map_error};
 #[cfg(not(target_os = "wasi"))]
 pub use digest::shader_digest;
+/// Test hooks for the two drivers (feature `testing`).
+#[cfg(all(feature = "testing", not(target_os = "wasi")))]
+pub use drive::testing;
 #[cfg(not(target_os = "wasi"))]
 pub use gpu::{Compositor, Stage};
 #[cfg(not(target_os = "wasi"))]
@@ -92,9 +95,6 @@ pub use pool::PoolStats;
 /// The wgpu the compositor's API speaks (`Gpu::open_web`'s canvas format, Task 9's textures).
 #[cfg(not(target_os = "wasi"))]
 pub use wgpu;
-/// Test hooks for the two drivers (feature `testing`).
-#[cfg(all(feature = "testing", not(target_os = "wasi")))]
-pub use drive::testing;
 
 pub use accum::Start;
 pub use coverage::coverage;
