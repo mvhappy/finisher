@@ -138,7 +138,7 @@ describe("strict errors at the encode point", () => {
   test("a relayed error (finErrorRaw) is checked by its code", async () => {
     expect(refusals(await call("strict", "test.relay", { code: "LIBRARY_ID_TAKEN" }))[0]?.code).toBe("LIBRARY_ID_TAKEN");
     // The same details under an untyped code are any object.
-    expect(errorOf(await call("strict", "test.relay", { code: "CONFLICT" }))).toMatchObject({ code: "CONFLICT", details: UNDECLARED });
+    expect(errorOf(await call("strict", "test.relay", { code: "USAGE" }))).toMatchObject({ code: "USAGE", details: UNDECLARED });
   });
 
   test("a stream failure is checked (an untyped code's details must be an object)", async () => {

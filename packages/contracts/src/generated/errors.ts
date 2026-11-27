@@ -18,6 +18,13 @@ export { ERROR_CLASS, type ErrorClass, type ErrorCode } from "./error-class.ts";
  */
 export type ExportCaptionItem = string | ExportSkipRow;
 /**
+ * Exact rational seconds in canonical form: "n/d" in lowest terms with d > 1, or "n" when d is 1; no leading zeros, no "+", no "-0". The pattern checks the shape; lowest terms is checked by the parser.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "Rational".
+ */
+export type Rational = string;
+/**
  * One of `FONT_UNPINNED.items`: a caption id (the status warning) or a refusing skip (an
  * export's render failure).
  *
@@ -25,6 +32,13 @@ export type ExportCaptionItem = string | ExportSkipRow;
  * via the `definition` "FontUnpinnedItem".
  */
 export type FontUnpinnedItem = string | SkipOfFrame;
+/**
+ * The kinds of entity a patch upserts or removes, in the order a patch lists them.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PatchKind".
+ */
+export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item";
 /**
  * `dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live
  * alias turned retired without a higher major version (0.x: minor); `revived`: a retired
@@ -63,39 +77,21 @@ export type TransientTooLargeWhat = "ops" | "bytes";
  * Each code's details, by code (an untyped code's are any object).
  */
 export interface ErrorDetails {
-  ACCOUNT_CONFIRM_STALE: {
-    [k: string]: unknown;
-  };
-  AGENT_ARGS: {
-    [k: string]: unknown;
-  };
+  ACCOUNT_CONFIRM_STALE: AccountConfirmStale;
+  AGENT_ARGS: AgentArgs;
   ALREADY_EXISTS: {
     [k: string]: unknown;
   };
-  ALREADY_LINKED: {
-    [k: string]: unknown;
-  };
+  ALREADY_LINKED: AlreadyLinked;
   ANALYSIS_FAILED: AnalysisFailed;
   ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupported;
   ANALYZER_NOT_FOUND: AnalyzerNotFound;
-  APPLY_INVALID: {
-    [k: string]: unknown;
-  };
-  APPROVAL_DENIED: {
-    [k: string]: unknown;
-  };
-  APPROVAL_EXPIRED: {
-    [k: string]: unknown;
-  };
-  APPROVAL_LIMIT: {
-    [k: string]: unknown;
-  };
-  APPROVAL_NOT_FOUND: {
-    [k: string]: unknown;
-  };
-  APPROVAL_PENDING: {
-    [k: string]: unknown;
-  };
+  APPLY_INVALID: ApplyInvalid;
+  APPROVAL_DENIED: ApprovalDenied;
+  APPROVAL_EXPIRED: ApprovalExpired;
+  APPROVAL_LIMIT: ApprovalLimit;
+  APPROVAL_NOT_FOUND: ApprovalNotFound;
+  APPROVAL_PENDING: ApprovalPending;
   APPROVAL_REQUIRED: {
     [k: string]: unknown;
   };
@@ -110,12 +106,8 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   ASSET_ROOT_UNMAPPED: AssetRootUnmapped;
-  ASSET_TOO_LARGE: {
-    [k: string]: unknown;
-  };
-  ASSET_TYPE_UNSUPPORTED: {
-    [k: string]: unknown;
-  };
+  ASSET_TOO_LARGE: AssetTooLarge;
+  ASSET_TYPE_UNSUPPORTED: AssetTypeUnsupported;
   ASSET_UNREADABLE: {
     [k: string]: unknown;
   };
@@ -128,42 +120,24 @@ export interface ErrorDetails {
   AUTO_MERGE_UNAVAILABLE: {
     [k: string]: unknown;
   };
-  BASE_REV_AHEAD: {
-    [k: string]: unknown;
-  };
-  BINDINGS_MISMATCH: {
-    [k: string]: unknown;
-  };
-  BIN_CYCLE: {
-    [k: string]: unknown;
-  };
-  BIN_NOT_EMPTY: {
-    [k: string]: unknown;
-  };
-  BRANCH_AMBIGUOUS: {
-    [k: string]: unknown;
-  };
-  BRANCH_ARCHIVED: {
-    [k: string]: unknown;
-  };
-  BRANCH_IN_USE: {
-    [k: string]: unknown;
-  };
+  BASE_REV_AHEAD: BaseRevAhead;
+  BINDINGS_MISMATCH: BindingsMismatch;
+  BIN_CYCLE: BinCycle;
+  BIN_NOT_EMPTY: BinNotEmpty;
+  BRANCH_AMBIGUOUS: BranchAmbiguous;
+  BRANCH_ARCHIVED: BranchArchived;
+  BRANCH_IN_USE: BranchInUse;
   BRANCH_NOT_ALLOWED: {
     [k: string]: unknown;
   };
-  BRANCH_NOT_FOUND: {
-    [k: string]: unknown;
-  };
+  BRANCH_NOT_FOUND: BranchNotFound;
   BRANCH_PROTECTED: {
     [k: string]: unknown;
   };
   BRANCH_RECORDS_IGNORED: {
     [k: string]: unknown;
   };
-  BUDGET_EXCEEDED: {
-    [k: string]: unknown;
-  };
+  BUDGET_EXCEEDED: BudgetExceeded;
   CACHE_IO: CacheIo;
   CALL_LIMIT: CallLimit;
   CALL_TOO_LARGE: CallTooLarge;
@@ -171,15 +145,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   CAPTIONS_UNMEASURED: CaptionsUnmeasured;
-  CAPTION_OVERFLOW: {
-    [k: string]: unknown;
-  };
-  CAPTION_TOO_LONG: {
-    [k: string]: unknown;
-  };
-  CATALOGUE_INVALID: {
-    [k: string]: unknown;
-  };
+  CAPTION_OVERFLOW: CaptionOverflow;
+  CAPTION_TOO_LONG: CaptionTooLong;
+  CATALOGUE_INVALID: CatalogueInvalid;
   CATALOG_ARGS_INVALID: {
     [k: string]: unknown;
   };
@@ -217,15 +185,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   CHECKPOINT_TOO_LARGE: CheckpointTooLarge;
-  CLIP_EMPTY: {
-    [k: string]: unknown;
-  };
-  CLIP_NEGATIVE: {
-    [k: string]: unknown;
-  };
-  CLIP_OVERLAP: {
-    [k: string]: unknown;
-  };
+  CLIP_EMPTY: ClipEmpty;
+  CLIP_NEGATIVE: ClipNegative;
+  CLIP_OVERLAP: ClipOverlap;
   CLOCK_IGNORES_SLEEP: {
     [k: string]: unknown;
   };
@@ -238,18 +200,12 @@ export interface ErrorDetails {
   COMPACTION_ABANDONED: {
     [k: string]: unknown;
   };
-  CONFIRMATION_REQUIRED: {
-    [k: string]: unknown;
-  };
-  CONFLICT: {
-    [k: string]: unknown;
-  };
+  CONFIRMATION_REQUIRED: ConfirmationRequired;
+  CONFLICT: ConflictDetails;
   CONSENT_UI_ONLY: {
     [k: string]: unknown;
   };
-  CONSOLE_NEEDS_TTY: {
-    [k: string]: unknown;
-  };
+  CONSOLE_NEEDS_TTY: ConsoleNeedsTty;
   CONTROL_DB_BUSY: {
     [k: string]: unknown;
   };
@@ -272,29 +228,19 @@ export interface ErrorDetails {
   CURSOR_INVALID: {
     [k: string]: unknown;
   };
-  DB_CORRUPT: {
-    [k: string]: unknown;
-  };
-  DB_ERROR: {
-    [k: string]: unknown;
-  };
-  DB_IN_USE: {
-    [k: string]: unknown;
-  };
+  DB_CORRUPT: DbCorrupt;
+  DB_ERROR: DbError;
+  DB_IN_USE: DbInUse;
   DB_REBUILT: {
     [k: string]: unknown;
   };
-  DB_TOO_NEW: {
-    [k: string]: unknown;
-  };
+  DB_TOO_NEW: DbTooNew;
   DECODER_HUNG: DecoderHung;
   DECODE_FAILED: DecodeFailed;
   DEFECT: {
     [k: string]: unknown;
   };
-  DEPTH_EXCEEDED: {
-    [k: string]: unknown;
-  };
+  DEPTH_EXCEEDED: DepthExceeded;
   DEVICE_LIMIT: {
     [k: string]: unknown;
   };
@@ -313,12 +259,8 @@ export interface ErrorDetails {
   DPOP_NONCE: {
     [k: string]: unknown;
   };
-  DUPLICATE_ID: {
-    [k: string]: unknown;
-  };
-  DUPLICATE_PLACEHOLDER: {
-    [k: string]: unknown;
-  };
+  DUPLICATE_ID: DuplicateId;
+  DUPLICATE_PLACEHOLDER: DuplicatePlaceholder;
   EDIT_TOO_NEW: EditTooNew;
   EGRESS_DENIED: {
     [k: string]: unknown;
@@ -385,31 +327,21 @@ export interface ErrorDetails {
   FILE_NOT_LISTED: {
     [k: string]: unknown;
   };
-  FILE_TOO_LARGE: {
-    [k: string]: unknown;
-  };
+  FILE_TOO_LARGE: FileTooLarge;
   FONTS_DAMAGED: {
     [k: string]: unknown;
   };
-  FONT_CATALOG_INVALID: {
-    [k: string]: unknown;
-  };
+  FONT_CATALOG_INVALID: FontCatalogInvalid;
   FONT_FETCH_FAILED: {
     [k: string]: unknown;
   };
   FONT_INVALID: {
     [k: string]: unknown;
   };
-  FONT_IN_USE: {
-    [k: string]: unknown;
-  };
+  FONT_IN_USE: FontInUse;
   FONT_MISSING: FontMissing;
-  FONT_NOT_IN_CATALOG: {
-    [k: string]: unknown;
-  };
-  FONT_PINNED: {
-    [k: string]: unknown;
-  };
+  FONT_NOT_IN_CATALOG: FontNotInCatalog;
+  FONT_PINNED: FontPinned;
   FONT_UNPINNED: FontUnpinned;
   FOREIGN_FILES: {
     [k: string]: unknown;
@@ -418,28 +350,16 @@ export interface ErrorDetails {
   FRAME_TOO_LARGE: {
     [k: string]: unknown;
   };
-  GENESIS_MISMATCH: {
-    [k: string]: unknown;
-  };
+  GENESIS_MISMATCH: GenesisMismatch;
   GPU_DEVICE_LOST: GpuDeviceLost;
   GPU_OUT_OF_MEMORY: GpuOutOfMemory;
   GPU_UNAVAILABLE: GpuUnavailable;
-  GUIDE_TOPIC_UNKNOWN: {
-    [k: string]: unknown;
-  };
-  HARNESS_UNKNOWN: {
-    [k: string]: unknown;
-  };
+  GUIDE_TOPIC_UNKNOWN: GuideTopicUnknown;
+  HARNESS_UNKNOWN: HarnessUnknown;
   HELPER_FAILED: HelperFailed;
-  HISTORY_REWOUND: {
-    [k: string]: unknown;
-  };
-  HOOK_BLOCKED: {
-    [k: string]: unknown;
-  };
-  HOOK_TIMEOUT: {
-    [k: string]: unknown;
-  };
+  HISTORY_REWOUND: HistoryRewound;
+  HOOK_BLOCKED: HookBlocked;
+  HOOK_TIMEOUT: HookTimeout;
   HOST_GONE: HostGone;
   HOST_REFUSED: {
     [k: string]: unknown;
@@ -456,36 +376,20 @@ export interface ErrorDetails {
   INCOMPLETE_FILES: {
     [k: string]: unknown;
   };
-  INSERT_INSIDE_CLIP: {
-    [k: string]: unknown;
-  };
+  INSERT_INSIDE_CLIP: InsertInsideClip;
   INTERNAL: {
     [k: string]: unknown;
   };
   INVALID_ARGS: {
     [k: string]: unknown;
   };
-  INVALID_ARGUMENT: {
-    [k: string]: unknown;
-  };
-  INVALID_FORMAT: {
-    [k: string]: unknown;
-  };
-  INVALID_ID: {
-    [k: string]: unknown;
-  };
-  INVALID_NAME: {
-    [k: string]: unknown;
-  };
-  INVALID_OP: {
-    [k: string]: unknown;
-  };
-  INVALID_PATCH: {
-    [k: string]: unknown;
-  };
-  INVALID_PATH: {
-    [k: string]: unknown;
-  };
+  INVALID_ARGUMENT: InvalidArgument;
+  INVALID_FORMAT: InvalidFormat;
+  INVALID_ID: InvalidId;
+  INVALID_NAME: InvalidName;
+  INVALID_OP: InvalidOp;
+  INVALID_PATCH: InvalidPatch;
+  INVALID_PATH: InvalidPath;
   INVALID_RANGE: {
     [k: string]: unknown;
   };
@@ -495,15 +399,11 @@ export interface ErrorDetails {
   INVALID_SID: {
     [k: string]: unknown;
   };
-  INVALID_TIME: {
-    [k: string]: unknown;
-  };
+  INVALID_TIME: InvalidTime;
   INVALID_TX: {
     [k: string]: unknown;
   };
-  IO_ERROR: {
-    [k: string]: unknown;
-  };
+  IO_ERROR: IoError;
   JOBHOST_STATE: JobhostState;
   JOB_CANCELLED: JobCancelled;
   JOB_ENDED: JobEnded;
@@ -531,9 +431,7 @@ export interface ErrorDetails {
   JOURNAL_UNAVAILABLE: {
     [k: string]: unknown;
   };
-  KEYFRAME_EXISTS: {
-    [k: string]: unknown;
-  };
+  KEYFRAME_EXISTS: KeyframeExists;
   KEY_FILE_INVALID: {
     [k: string]: unknown;
   };
@@ -541,12 +439,8 @@ export interface ErrorDetails {
   LEASE_CHECK: {
     [k: string]: unknown;
   };
-  LEASE_LOST: {
-    [k: string]: unknown;
-  };
-  LEASE_TAKEOVER_REFUSED: {
-    [k: string]: unknown;
-  };
+  LEASE_LOST: LeaseLost;
+  LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefused;
   LIBRARY_BATCH_INVALID: {
     [k: string]: unknown;
   };
@@ -581,15 +475,11 @@ export interface ErrorDetails {
   LIBRARY_ROOT_UNREADABLE: {
     [k: string]: unknown;
   };
-  LINK_LEGS_OVERLAP: {
-    [k: string]: unknown;
-  };
+  LINK_LEGS_OVERLAP: LinkLegsOverlap;
   LISTEN_NEEDS_TLS: {
     [k: string]: unknown;
   };
-  LOCAL_ENDPOINT_UNENCRYPTED: {
-    [k: string]: unknown;
-  };
+  LOCAL_ENDPOINT_UNENCRYPTED: LocalEndpointUnencrypted;
   LOCKED_FILES: {
     [k: string]: unknown;
   };
@@ -608,70 +498,40 @@ export interface ErrorDetails {
   MISSING_FROM_FOLDER: {
     [k: string]: unknown;
   };
-  MODEL_CONTEXT_EXCEEDED: {
-    [k: string]: unknown;
-  };
+  MODEL_CONTEXT_EXCEEDED: ModelContextExceeded;
   MODEL_DOWNLOAD_FAILED: ModelDownloadFailed;
   MODEL_HASH_MISMATCH: ModelHashMismatch;
   MODEL_IN_USE: ModelInUse;
   MODEL_LICENCE_REFUSED: ModelLicenceRefused;
   MODEL_MISSING: ModelMissing;
-  MODEL_UNKNOWN: {
-    [k: string]: unknown;
-  };
-  MODE_FORBIDS: {
-    [k: string]: unknown;
-  };
-  MODE_INVALID: {
-    [k: string]: unknown;
-  };
+  MODEL_UNKNOWN: ModelUnknown;
+  MODE_FORBIDS: ModeForbids;
+  MODE_INVALID: ModeInvalid;
   MOUNT_CACHE_UNSAFE: MountCacheUnsafe;
-  MOVE_INTO_ITSELF: {
-    [k: string]: unknown;
-  };
+  MOVE_INTO_ITSELF: MoveIntoItself;
   NAMESPACE_UNCLAIMED: {
     [k: string]: unknown;
   };
   NAME_COLLISION: {
     [k: string]: unknown;
   };
-  NAME_TAKEN: {
-    [k: string]: unknown;
-  };
+  NAME_TAKEN: NameTaken;
   NEIGHBOURS_GONE: {
     [k: string]: unknown;
   };
-  NESTED_CYCLE: {
-    [k: string]: unknown;
-  };
-  NESTED_TOO_LARGE: {
-    [k: string]: unknown;
-  };
-  NEWER_FORMAT: {
-    [k: string]: unknown;
-  };
-  NOTHING_TO_REDO: {
-    [k: string]: unknown;
-  };
-  NOTHING_TO_UNDO: {
-    [k: string]: unknown;
-  };
-  NOT_ADJACENT: {
-    [k: string]: unknown;
-  };
-  NOT_A_PROJECT_DB: {
-    [k: string]: unknown;
-  };
-  NOT_FOUND: {
-    [k: string]: unknown;
-  };
+  NESTED_CYCLE: NestedCycle;
+  NESTED_TOO_LARGE: NestedTooLarge;
+  NEWER_FORMAT: NewerFormat;
+  NOTHING_TO_REDO: NothingToRedo;
+  NOTHING_TO_UNDO: NothingToUndo;
+  NOT_ADJACENT: NotAdjacent;
+  NOT_A_PROJECT_DB: NotAProjectDb;
+  NOT_FOUND: NotFoundDetails;
   ORIGINALS_MISSING: OriginalsMissing;
   ORIGIN_REFUSED: {
     [k: string]: unknown;
   };
-  OVERWRITE_SPLITS_ITEM: {
-    [k: string]: unknown;
-  };
+  OVERWRITE_SPLITS_ITEM: OverwriteSplitsItem;
   PACKAGE_TOO_LARGE: PackageTooLarge;
   PACKAGE_UNSAFE: PackageUnsafe;
   PAIRING_EXPIRED: {
@@ -686,18 +546,10 @@ export interface ErrorDetails {
   PAIRING_USED: {
     [k: string]: unknown;
   };
-  PARAM_ANIMATED: {
-    [k: string]: unknown;
-  };
-  PARAM_NOT_ANIMATABLE: {
-    [k: string]: unknown;
-  };
-  PARAM_TYPE: {
-    [k: string]: unknown;
-  };
-  PARAM_UNKNOWN: {
-    [k: string]: unknown;
-  };
+  PARAM_ANIMATED: ParamAnimated;
+  PARAM_NOT_ANIMATABLE: ParamNotAnimatable;
+  PARAM_TYPE: ParamWrongType;
+  PARAM_UNKNOWN: ParamUnknown;
   PATH_AMBIGUOUS: {
     [k: string]: unknown;
   };
@@ -719,9 +571,7 @@ export interface ErrorDetails {
   };
   PLAN_EXPIRED: PlanExpired;
   PLAN_MISMATCH: PlanMismatch;
-  PLUGINS_UNCONFINED: {
-    [k: string]: unknown;
-  };
+  PLUGINS_UNCONFINED: PluginsUnconfined;
   PLUGIN_ALREADY_INSTALLED: PluginAlreadyInstalled;
   PLUGIN_AUTHORITY_RETIRED: PluginAuthorityRetired;
   PLUGIN_BUNDLED: PluginBundled;
@@ -768,75 +618,35 @@ export interface ErrorDetails {
   };
   PREVIEW_STALLED: PreviewStalled;
   PREVIEW_UNSUPPORTED: PreviewUnsupported;
-  PRICING_UNKNOWN: {
-    [k: string]: unknown;
-  };
+  PRICING_UNKNOWN: PricingUnknown;
   PRIVATE_FILE_UNSAFE: {
     [k: string]: unknown;
   };
-  PROJECT_COPY: {
-    [k: string]: unknown;
-  };
-  PROJECT_DB_MISMATCH: {
-    [k: string]: unknown;
-  };
-  PROJECT_DB_MISSING: {
-    [k: string]: unknown;
-  };
-  PROJECT_DIR_UNWRITABLE: {
-    [k: string]: unknown;
-  };
-  PROJECT_EXISTS: {
-    [k: string]: unknown;
-  };
+  PROJECT_COPY: ProjectCopy;
+  PROJECT_DB_MISMATCH: ProjectDbMismatch;
+  PROJECT_DB_MISSING: ProjectDbMissing;
+  PROJECT_DIR_UNWRITABLE: ProjectDirUnwritable;
+  PROJECT_EXISTS: ProjectExists;
   PROJECT_FILE_CONFLICT: {
     [k: string]: unknown;
   };
-  PROJECT_HOOKS_UNTRUSTED: {
-    [k: string]: unknown;
-  };
-  PROJECT_INVALID: {
-    [k: string]: unknown;
-  };
-  PROJECT_NOT_FOUND: {
-    [k: string]: unknown;
-  };
-  PROJECT_ORIGINAL_UNREACHABLE: {
-    [k: string]: unknown;
-  };
-  PROJECT_READ_ONLY: {
-    [k: string]: unknown;
-  };
-  PROTOCOL_ERROR: {
-    [k: string]: unknown;
-  };
+  PROJECT_HOOKS_UNTRUSTED: ProjectHooksUntrusted;
+  PROJECT_INVALID: ProjectInvalid;
+  PROJECT_NOT_FOUND: ProjectNotFound;
+  PROJECT_ORIGINAL_UNREACHABLE: ProjectOriginalUnreachable;
+  PROJECT_READ_ONLY: ProjectReadOnly;
+  PROTOCOL_ERROR: ProtocolError;
   PROTOCOL_MISMATCH: {
     [k: string]: unknown;
   };
-  PROVIDER_ACCOUNT_CHANGED: {
-    [k: string]: unknown;
-  };
-  PROVIDER_AUTH: {
-    [k: string]: unknown;
-  };
-  PROVIDER_EXITED: {
-    [k: string]: unknown;
-  };
-  PROVIDER_OVERLOADED: {
-    [k: string]: unknown;
-  };
-  PROVIDER_PROTOCOL: {
-    [k: string]: unknown;
-  };
-  PROVIDER_RATE_LIMITED: {
-    [k: string]: unknown;
-  };
-  PROVIDER_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
-  PROVIDER_VERSION: {
-    [k: string]: unknown;
-  };
+  PROVIDER_ACCOUNT_CHANGED: ProviderAccountChanged;
+  PROVIDER_AUTH: ProviderAuth;
+  PROVIDER_EXITED: ProviderExited;
+  PROVIDER_OVERLOADED: ProviderOverloaded;
+  PROVIDER_PROTOCOL: ProviderProtocol;
+  PROVIDER_RATE_LIMITED: ProviderRateLimited;
+  PROVIDER_UNAVAILABLE: ProviderUnavailable;
+  PROVIDER_VERSION: ProviderVersion;
   PROXY_UNAVAILABLE: ProxyUnavailable;
   QUARANTINE: {
     [k: string]: unknown;
@@ -844,15 +654,9 @@ export interface ErrorDetails {
   REBUILD_CANCELLED: {
     [k: string]: unknown;
   };
-  REBUILD_DEFERRED: {
-    [k: string]: unknown;
-  };
-  REBUILD_WOULD_LOSE: {
-    [k: string]: unknown;
-  };
-  RECORD_TOO_LARGE: {
-    [k: string]: unknown;
-  };
+  REBUILD_DEFERRED: RebuildDeferred;
+  REBUILD_WOULD_LOSE: RebuildWouldLose;
+  RECORD_TOO_LARGE: RecordTooLarge;
   REGISTRY_AMBIGUOUS: RegistryAmbiguous;
   REGISTRY_EXISTS: RegistryExists;
   REGISTRY_INVALID: RegistryInvalid;
@@ -860,9 +664,7 @@ export interface ErrorDetails {
   REGISTRY_STALE: RegistryStale;
   REGISTRY_UNREACHABLE: RegistryUnreachable;
   REGISTRY_UNTRUSTED: RegistryUntrusted;
-  REPLAY_FAILED: {
-    [k: string]: unknown;
-  };
+  REPLAY_FAILED: ReplayFailed;
   RESOURCE_STUCK: ResourceStuck;
   RESULT_TOO_LARGE: ResultTooLarge;
   REVIEW_CLOSED: {
@@ -888,12 +690,8 @@ export interface ErrorDetails {
   REWOUND: {
     [k: string]: unknown;
   };
-  ROLE_INVALID: {
-    [k: string]: unknown;
-  };
-  ROLE_UNKNOWN: {
-    [k: string]: unknown;
-  };
+  ROLE_INVALID: RoleInvalid;
+  ROLE_UNKNOWN: RoleUnknown;
   ROLLBACK_INCOMPLETE: RollbackIncomplete;
   ROOT_DROP_SUSPECT: {
     [k: string]: unknown;
@@ -913,29 +711,19 @@ export interface ErrorDetails {
   ROOT_VOLUME_CHANGED: {
     [k: string]: unknown;
   };
-  RULE_DENIED: {
-    [k: string]: unknown;
-  };
+  RULE_DENIED: RuleDenied;
   SALVAGE_INCOMPLETE: {
     [k: string]: unknown;
   };
-  SANDBOX_DISABLED: {
-    [k: string]: unknown;
-  };
+  SANDBOX_DISABLED: SandboxDisabled;
   SANDBOX_ENV: SandboxEnv;
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfiltered;
   SANDBOX_SOCKETS_EXPOSED: {
     [k: string]: unknown;
   };
-  SANDBOX_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
-  SAVED_PROMPT_UNKNOWN: {
-    [k: string]: unknown;
-  };
-  SCHEMA_VERSION: {
-    [k: string]: unknown;
-  };
+  SANDBOX_UNAVAILABLE: SandboxUnavailable;
+  SAVED_PROMPT_UNKNOWN: SavedPromptUnknown;
+  SCHEMA_VERSION: SchemaVersion;
   SCOPE_DENIED: {
     [k: string]: unknown;
   };
@@ -966,27 +754,17 @@ export interface ErrorDetails {
   SECRET_STORE_BUSY: {
     [k: string]: unknown;
   };
-  SECRET_STORE_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
+  SECRET_STORE_UNAVAILABLE: SecretStoreUnavailable;
   SECRET_STORE_UNSAFE: {
     [k: string]: unknown;
   };
-  SEED_DIFFERS: {
-    [k: string]: unknown;
-  };
-  SEED_PARTIAL: {
-    [k: string]: unknown;
-  };
-  SEED_UNCOMPARED: {
-    [k: string]: unknown;
-  };
+  SEED_DIFFERS: SeedDiffers;
+  SEED_PARTIAL: SeedPartial;
+  SEED_UNCOMPARED: SeedUncompared;
   SEGMENTS_MISSING: {
     [k: string]: unknown;
   };
-  SEGMENT_COLLISION: {
-    [k: string]: unknown;
-  };
+  SEGMENT_COLLISION: SegmentCollision;
   SERVER_DATA_NOT_LOCAL: {
     [k: string]: unknown;
   };
@@ -1018,18 +796,10 @@ export interface ErrorDetails {
   SERVER_UNTRUSTED: {
     [k: string]: unknown;
   };
-  SESSION_BUSY: {
-    [k: string]: unknown;
-  };
-  SESSION_ENDED: {
-    [k: string]: unknown;
-  };
-  SESSION_INTERRUPTED: {
-    [k: string]: unknown;
-  };
-  SESSION_NOT_FOUND: {
-    [k: string]: unknown;
-  };
+  SESSION_BUSY: SessionBusy;
+  SESSION_ENDED: SessionEnded;
+  SESSION_INTERRUPTED: SessionInterrupted;
+  SESSION_NOT_FOUND: SessionNotFound;
   SETTINGS_INVALID: {
     [k: string]: unknown;
   };
@@ -1037,12 +807,8 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   SHM_REFUSED: ShmRefused;
-  SLIDE_BLOCKED: {
-    [k: string]: unknown;
-  };
-  SLOT_UNKNOWN: {
-    [k: string]: unknown;
-  };
+  SLIDE_BLOCKED: SlideBlocked;
+  SLOT_UNKNOWN: SlotUnknown;
   SOCKET_PATH_TOO_LONG: {
     [k: string]: unknown;
   };
@@ -1050,24 +816,14 @@ export interface ErrorDetails {
   SPLIT_BRAIN_SUSPECTED: {
     [k: string]: unknown;
   };
-  SRT_EMPTY_CUE: {
-    [k: string]: unknown;
-  };
-  SRT_INVALID: {
-    [k: string]: unknown;
-  };
-  SRT_OVERLAP_TRIMMED: {
-    [k: string]: unknown;
-  };
-  SRT_SHORT_CUE: {
-    [k: string]: unknown;
-  };
+  SRT_EMPTY_CUE: SrtEmptyCue;
+  SRT_INVALID: SrtInvalid;
+  SRT_OVERLAP_TRIMMED: SrtOverlapTrimmed;
+  SRT_SHORT_CUE: SrtShortCue;
   STORAGE_OVERRIDE: {
     [k: string]: unknown;
   };
-  STYLE_IN_USE: {
-    [k: string]: unknown;
-  };
+  STYLE_IN_USE: StyleInUse;
   SVG_INVALID: SvgInvalid;
   SVG_UNCHECKED: SvgUnchecked;
   SVG_UNSAFE: SvgUnsafe;
@@ -1089,15 +845,9 @@ export interface ErrorDetails {
   TICKET_LIMIT: {
     [k: string]: unknown;
   };
-  TIMELINE_NESTED: {
-    [k: string]: unknown;
-  };
-  TIMELINE_NOT_EMPTY: {
-    [k: string]: unknown;
-  };
-  TIME_OVERFLOW: {
-    [k: string]: unknown;
-  };
+  TIMELINE_NESTED: TimelineNested;
+  TIMELINE_NOT_EMPTY: TimelineNotEmpty;
+  TIME_OVERFLOW: TimeOverflow;
   TLS_FILES_INVALID: {
     [k: string]: unknown;
   };
@@ -1110,54 +860,32 @@ export interface ErrorDetails {
   TOKEN_RATE_LIMITED: {
     [k: string]: unknown;
   };
-  TOOL_NAME_COLLISION: {
-    [k: string]: unknown;
-  };
-  TOOL_TIMEOUT: {
-    [k: string]: unknown;
-  };
+  TOOL_NAME_COLLISION: ToolNameCollision;
+  TOOL_TIMEOUT: ToolTimeout;
   TOO_MANY_PLANS: TooManyPlans;
   TOO_MANY_SUGGESTIONS: TooManySuggestions;
   TOO_MANY_WATCHES: {
     [k: string]: unknown;
   };
-  TRACK_KIND_MISMATCH: {
-    [k: string]: unknown;
-  };
-  TRACK_LOCKED: {
-    [k: string]: unknown;
-  };
-  TRACK_NOT_EMPTY: {
-    [k: string]: unknown;
-  };
+  TRACK_KIND_MISMATCH: TrackKindMismatch;
+  TRACK_LOCKED: TrackLocked;
+  TRACK_NOT_EMPTY: TrackNotEmpty;
   TRANSIENT_TOO_LARGE: TransientTooLarge;
-  TRANSITION_EXISTS: {
-    [k: string]: unknown;
-  };
-  TRANSITION_INVALID: {
-    [k: string]: unknown;
-  };
-  TRANSITION_NO_HANDLES: {
-    [k: string]: unknown;
-  };
+  TRANSITION_EXISTS: TransitionExists;
+  TRANSITION_INVALID: TransitionInvalid;
+  TRANSITION_NO_HANDLES: TransitionNoHandles;
   TUF_DELEGATION: TufDelegation;
   TUF_EXPIRED: TufExpired;
   TUF_ROLLBACK: TufRollback;
   TUF_SIGNATURE: TufSignature;
   TUF_TARGET_MISMATCH: TufTargetMismatch;
   TUF_THRESHOLD: TufThreshold;
-  TX_SET_ASIDE: {
-    [k: string]: unknown;
-  };
-  TX_TOO_LARGE: {
-    [k: string]: unknown;
-  };
+  TX_SET_ASIDE: TxSetAside;
+  TX_TOO_LARGE: TxTooLarge;
   UNAUTHENTICATED: {
     [k: string]: unknown;
   };
-  UNBOUND_PLACEHOLDER: {
-    [k: string]: unknown;
-  };
+  UNBOUND_PLACEHOLDER: UnboundPlaceholder;
   UNKNOWN_MESSAGE: UnknownMessage;
   UNSUPPORTED_CONTAINER: UnsupportedContainer;
   UNSUPPORTED_HASH: {
@@ -1168,12 +896,8 @@ export interface ErrorDetails {
   USAGE: {
     [k: string]: unknown;
   };
-  VERIFY_FAILED: {
-    [k: string]: unknown;
-  };
-  WAIT_TIMEOUT: {
-    [k: string]: unknown;
-  };
+  VERIFY_FAILED: VerifyFailed;
+  WAIT_TIMEOUT: WaitTimeout;
   WATCH_DEGRADED: {
     [k: string]: unknown;
   };
@@ -1198,9 +922,52 @@ export interface ErrorDetails {
   };
   WORKER_PROTOCOL_MISMATCH: WorkerProtocolMismatch;
   WORKER_UNAVAILABLE: WorkerUnavailable;
-  WORKSPACE_FULL: {
-    [k: string]: unknown;
-  };
+  WORKSPACE_FULL: WorkspaceFull;
+}
+/**
+ * `ACCOUNT_CONFIRM_STALE`: the person confirmed the account `shown`, but another
+ * (`accountHash`), or none, waits for the CLI `harness`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AccountConfirmStale".
+ */
+export interface AccountConfirmStale {
+  accountHash?: string | null;
+  harness: string;
+  shown: string;
+}
+/**
+ * `AGENT_ARGS`: the saved `prompt`'s parameter `field` refused (`reason`), with its `min`,
+ * `max` or `values`; an unknown parameter names the prompt's `params`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AgentArgs".
+ */
+export interface AgentArgs {
+  field: string;
+  max?: number | null;
+  min?: number | null;
+  params?: string[] | null;
+  prompt: string;
+  reason: string;
+  values?: string[] | null;
+}
+/**
+ * `ALREADY_LINKED` (`item.link`): an item in a link group already.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AlreadyLinked".
+ */
+export interface AlreadyLinked {
+  asset?: string | null;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  link: string;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
 }
 /**
  * `ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,
@@ -1246,6 +1013,74 @@ export interface AnalyzerNotFound {
   job?: string | null;
   kind?: string | null;
   language?: string | null;
+}
+/**
+ * `APPLY_INVALID`: `fin apply`'s edit `index` is refused with `error`, the edit's own error
+ * document (`{code, message, details, fix?}`, any code).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ApplyInvalid".
+ */
+export interface ApplyInvalid {
+  error: unknown;
+  index: number;
+}
+/**
+ * `APPROVAL_DENIED`: a person denied the card `approval`, or it expired (`decision`); `by`, the
+ * person who answered, when the card names one.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ApprovalDenied".
+ */
+export interface ApprovalDenied {
+  approval: string;
+  by?: string | null;
+  decision: string;
+}
+/**
+ * `APPROVAL_EXPIRED`: the approval `id` was answered after its `expiresAt`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ApprovalExpired".
+ */
+export interface ApprovalExpired {
+  id: string;
+}
+/**
+ * `APPROVAL_LIMIT`: `open` approvals wait in the `scope` (`session` or `server`), its `limit`;
+ * or the session runs `waits` approval waits already.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ApprovalLimit".
+ */
+export interface ApprovalLimit {
+  limit: number;
+  open?: number | null;
+  scope: string;
+  waits?: number | null;
+}
+/**
+ * `APPROVAL_NOT_FOUND`: no approval `id` the caller may see.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ApprovalNotFound".
+ */
+export interface ApprovalNotFound {
+  id: string;
+}
+/**
+ * `APPROVAL_PENDING`: a person was asked on the durable card `approval` (`reused`: an identical
+ * open card answered), for `command` through the RPC `tag`, until `expiresAt` (ms).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ApprovalPending".
+ */
+export interface ApprovalPending {
+  approval: string;
+  command: string;
+  expiresAt: number;
+  reused: boolean;
+  tag: string;
 }
 /**
  * `ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches. By
@@ -1427,6 +1262,43 @@ export interface AssetRootUnmapped {
   root: unknown;
 }
 /**
+ * `ASSET_TOO_LARGE`: the file (`path`, `size`; a library's catalogued size, `reason:
+ * catalogued`) is past the `max` of its `kind`; the browser's copy of `asset`. A plugin caller
+ * gets no path (`plugins/scrub.ts`); the job relays add `job`, `asset` and `fix`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AssetTooLarge".
+ */
+export interface AssetTooLarge {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  max: number;
+  path?: string | null;
+  reason?: string | null;
+  size?: number | null;
+}
+/**
+ * `ASSET_TYPE_UNSUPPORTED`: a file not of a type Finisher adds (`path`, the `detected` type); an
+ * `asset` of the wrong `kind` (null when unknown) for the call, or whose file lacks what it needs
+ * (`reason`: `noVideo`; `negativeStart`, with its `firstPts`); a source without audio sends `{}`.
+ * The job relays add `job`, `asset` and `fix`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AssetTypeUnsupported".
+ */
+export interface AssetTypeUnsupported {
+  asset?: string | null;
+  detected?: string | null;
+  firstPts?: number | null;
+  fix?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  path?: string | null;
+  reason?: string | null;
+}
+/**
  * `AUDIO_EFFECT_UNAVAILABLE` (an export's mix, `render_audio_skips.rs`): the effects of kinds
  * this build does not know, as `items`.
  *
@@ -1476,6 +1348,174 @@ export interface AudioStretchExtreme {
   item: string;
   job?: string | null;
   speed: string;
+}
+/**
+ * `BASE_REV_AHEAD`: a rev past `head` of `branch`: a commit's `baseRev` or `seenRev` (with
+ * the `field` it is in, and its `txId`), a subscription's `fromRev`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BaseRevAhead".
+ */
+export interface BaseRevAhead {
+  asset?: string | null;
+  baseRev?: number | null;
+  branch: string;
+  field?: string | null;
+  fix?: string | null;
+  fromRev?: number | null;
+  head: number;
+  job?: string | null;
+  line?: number | null;
+  seenRev?: number | null;
+  txId?: string | null;
+}
+/**
+ * `BINDINGS_MISMATCH` (`replay`): a record's bindings are not the ids its transaction
+ * allocates; both are maps keyed by placeholder (any JSON: a closed type cannot declare a
+ * map's keys).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BindingsMismatch".
+ */
+export interface BindingsMismatch {
+  allocated: unknown;
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  recorded: unknown;
+  segment?: string | null;
+  seq?: number | null;
+}
+/**
+ * `BIN_CYCLE` (`bin.move`): `parent` is `bin` or inside it; `path` the walk up from
+ * `parent`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BinCycle".
+ */
+export interface BinCycle {
+  asset?: string | null;
+  bin: string;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  parent: string;
+  path: string[];
+  segment?: string | null;
+  seq?: number | null;
+}
+/**
+ * `BIN_NOT_EMPTY` (`bin.remove`): the assets and bins it holds.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BinNotEmpty".
+ */
+export interface BinNotEmpty {
+  asset?: string | null;
+  assets: string[];
+  bin: string;
+  bins: string[];
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+}
+/**
+ * `BRANCH_AMBIGUOUS` (`branch`): a branch name two active branches hold; `candidates` each
+ * as `<name>#<id>`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BranchAmbiguous".
+ */
+export interface BranchAmbiguous {
+  asset?: string | null;
+  candidates: string[];
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  name: string;
+}
+/**
+ * `BRANCH_ARCHIVED`: a write to archived branch `branch` (named `name`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BranchArchived".
+ */
+export interface BranchArchived {
+  asset?: string | null;
+  branch: string;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  name: string;
+}
+/**
+ * `BRANCH_IN_USE`: `branch` has the live writer session `sessionId`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BranchInUse".
+ */
+export interface BranchInUse {
+  branch: string;
+  sessionId: string;
+}
+/**
+ * `BRANCH_NOT_FOUND`: no branch `branch` (with the active ones as `alternatives`, `fin`), or
+ * one the import left `orphaned` (`reason`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BranchNotFound".
+ */
+export interface BranchNotFound {
+  alternatives?: string[] | null;
+  asset?: string | null;
+  branch: string;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  reason?: string | null;
+  source?: string | null;
+}
+/**
+ * `BUDGET_EXCEEDED`: the `kind` of budget used up (`used` of `limit`); a budget card's
+ * `approval`, what it `needed` and when the daily cap `clearsAt`; a child's carve over its
+ * parent's (`session`, `scope`, `asked`, `remaining`); the money left to launch Claude Code with
+ * (`sessionId`, `remaining`); a provider's own stop, with its turn facts.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BudgetExceeded".
+ */
+export interface BudgetExceeded {
+  approval?: string | null;
+  asked?: number | null;
+  clearsAt?: string | null;
+  codexErrorInfo?: string | null;
+  harness?: string | null;
+  kind: string;
+  limit?: number | null;
+  needed?: BudgetNeeded | null;
+  remaining?: number | null;
+  scope?: string | null;
+  session?: string | null;
+  sessionId?: string | null;
+  status?: number | null;
+  subtype?: string | null;
+  terminalReason?: string | null;
+  used?: number | null;
+}
+/**
+ * What a budget card needs added, per budget (`budget-card.ts`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "BudgetNeeded".
+ */
+export interface BudgetNeeded {
+  moneyMicros?: number | null;
+  tokens?: number | null;
+  wallMs?: number | null;
 }
 /**
  * `CACHE_IO` (6B-1 plan Decision 12): the media or the analysis (`cache: analysis`) cache could
@@ -1593,6 +1633,58 @@ export interface MatteVia {
   track: string;
 }
 /**
+ * `CAPTION_OVERFLOW` (`captions::overflow`, at the end of a transaction): a caption laid out
+ * from its pinned fonts in more lines than `maxLines` or wider than `maxWidth` px (null when
+ * the style sets no width); `missing` the code points no face maps; `opIndex` the last op
+ * that made the caption need a check.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CaptionOverflow".
+ */
+export interface CaptionOverflow {
+  asset?: string | null;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  lines: number;
+  maxLines: number;
+  maxWidth?: number | null;
+  missing: number[];
+  opIndex: number;
+  segment?: string | null;
+  seq?: number | null;
+  width: number;
+}
+/**
+ * `CAPTION_TOO_LONG` (`ops::util::caption`): a caption of more than `max` words.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CaptionTooLong".
+ */
+export interface CaptionTooLong {
+  asset?: string | null;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  max: number;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  words: number;
+}
+/**
+ * `CATALOGUE_INVALID`: the model catalogue or `agents.models` is broken (the message says
+ * where); `id`, the model entry, when one.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CatalogueInvalid".
+ */
+export interface CatalogueInvalid {
+  id?: string | null;
+}
+/**
  * `CHECKPOINT_TOO_LARGE` (fin-jobs): a checkpoint of `bytes` JSON over 256 KiB (`{}` for any
  * other failure to send it).
  *
@@ -1604,6 +1696,74 @@ export interface CheckpointTooLarge {
   bytes?: number | null;
   fix?: string | null;
   job?: string | null;
+}
+/**
+ * `CLIP_EMPTY` (`ops::util::check`): an item with no positive duration (`clip` and `item`
+ * both name it).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ClipEmpty".
+ */
+export interface ClipEmpty {
+  asset?: string | null;
+  clip: string;
+  duration: Rational;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  track: string;
+}
+/**
+ * `CLIP_NEGATIVE` (`ops::util::check`): an item starting, or reading its source, before 0.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ClipNegative".
+ */
+export interface ClipNegative {
+  asset?: string | null;
+  clip: string;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  sourceIn: Rational;
+  start: Rational;
+  track: string;
+}
+/**
+ * `CLIP_OVERLAP` (`ops::util::check`): two items of a track overlap.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ClipOverlap".
+ */
+export interface ClipOverlap {
+  asset?: string | null;
+  /**
+   * The two items, in track order.
+   */
+  clips: string[];
+  /**
+   * Exact rational seconds in canonical form: "n/d" in lowest terms with d > 1, or "n" when d is 1; no leading zeros, no "+", no "-0". The pattern checks the shape; lowest terms is checked by the parser.
+   */
+  end: string;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  /**
+   * Exact rational seconds in canonical form: "n/d" in lowest terms with d > 1, or "n" when d is 1; no leading zeros, no "+", no "-0". The pattern checks the shape; lowest terms is checked by the parser.
+   */
+  start: string;
+  track: string;
 }
 /**
  * `CODEC_UNAVAILABLE` (spec §17): no decoder or encoder here for a stream, or a policy refuses
@@ -1761,6 +1921,109 @@ export interface CommandRetired {
   use: string;
 }
 /**
+ * `CONFIRMATION_REQUIRED`: a change only a person may confirm, at the console or in the app
+ * (`where`), refused for `reason` (`missing`, `wrong`, `expired`; the console's own
+ * `cancelled`, `mismatch`, `uacDeclined`, `devManifestChanging`); `tag` the RPC or flag.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ConfirmationRequired".
+ */
+export interface ConfirmationRequired {
+  reason: string;
+  tag?: string | null;
+  where?: string | null;
+}
+/**
+ * `CONFLICT`.
+ * - A rebase, merge, pick or revert (`rebase::Conflicts`): the first conflict's `reason`,
+ *   `opIndex`, `againstTx` (null at the head) and `txId`, and every conflict as `conflicts`
+ *   (`rebase::Conflict`s, any JSON: each one's `details` are its refusal's own); `fin merge`
+ *   pages them (`conflictsTotal`, `conflictsFrom`, `conflictsNext`, `commands/refusal.rs`),
+ *   a `seenRev` write adds the window it was read in (`seen`, fin-store `seen_window`) and
+ *   `fin` one line per conflict naming the change since (`lines`, `commands/fixes.rs`
+ *   `seen_conflict_then`), and an undo or redo the `author` and `branch` whose stack it looked at (`fin`
+ *   `commands/history.rs`).
+ * - `reason: headMoved`: the head is `head`, not the `expected` rev (or `expectHead`).
+ *   `branchMerged`: the `branch` was merged. `TIMELINE_GONE`: `timeline` read at `rev` is not
+ *   on the `head`. `contentMismatch`: a placed file at `path` holds other bytes.
+ *   `assetEdited`: `asset` changed while it was relinked. `droppedByOther`: review item
+ *   `itemId`'s `txId` was dropped by `droppedBy` in `dropTx`.
+ * - An agent's call: `decisionLate` (`late`, the `rule`), `targetChanged`,
+ *   `targetMoved`, `fileInUse` (`path`); a rollback that is `notReversible` (`why`,
+ *   `branch`, the undo `tx`, `afterSeq`, the units it `got`).
+ * - An agent session's rollback that stopped on a `branch` (the agent's `rollback.ts`, beside
+ *   the failure's own details): its `sessionId`, the run it rolled back to (`toRun`), the
+ *   branches `redone`, and for a restore that failed part way `partial`, `redoFailed` and the
+ *   units still `undone`.
+ * - A plugin command's commit (`fin`'s `plugin_cmd`): its `name`, the `rev` it saw and the
+ *   `ops` it proposed (any JSON), beside the store's details.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ConflictDetails".
+ */
+export interface ConflictDetails {
+  afterSeq?: number | null;
+  againstTx?: string | null;
+  asset?: string | null;
+  author?: string | null;
+  branch?: string | null;
+  conflicts?: unknown;
+  conflictsFrom?: number | null;
+  conflictsNext?: string | null;
+  conflictsTotal?: number | null;
+  dropTx?: string | null;
+  droppedBy?: string | null;
+  expectHead?: number | null;
+  expected?: number | null;
+  fix?: string | null;
+  got?: string[] | null;
+  head?: number | null;
+  itemId?: string | null;
+  job?: string | null;
+  late?: string | null;
+  line?: number | null;
+  lines?: string[] | null;
+  name?: string | null;
+  opIndex?: number | null;
+  ops?: unknown;
+  partial?: boolean | null;
+  path?: string | null;
+  reason?: string | null;
+  redoFailed?: RedoFailed[] | null;
+  redone?: string[] | null;
+  rev?: number | null;
+  rule?: string | null;
+  seen?: unknown;
+  sessionId?: string | null;
+  timeline?: string | null;
+  toRun?: number | null;
+  tx?: string | null;
+  txId?: string | null;
+  undone?: string[] | null;
+  why?: string | null;
+}
+/**
+ * A branch an agent's rollback could not restore (`redoFailed`): the code its redo failed with.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RedoFailed".
+ */
+export interface RedoFailed {
+  branch: string;
+  code: string;
+}
+/**
+ * `CONSOLE_NEEDS_TTY` (the server's console): `command` needs an interactive terminal, or
+ * this terminal cannot hide a typed secret (`reason: noSecretPrompt`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ConsoleNeedsTty".
+ */
+export interface ConsoleNeedsTty {
+  command?: string | null;
+  reason?: string | null;
+}
+/**
  * `COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft
  * licence (`spdx`).
  *
@@ -1769,6 +2032,73 @@ export interface CommandRetired {
  */
 export interface CopyleftNotAccepted {
   spdx: string;
+}
+/**
+ * `DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DbCorrupt".
+ */
+export interface DbCorrupt {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  path: string;
+  problem: string;
+}
+/**
+ * `DB_ERROR`: the database or what it stores is not as written: an SQLite or decode error
+ * (`{}`), a chain of links that loops or runs past `max` (`reason`, `txId`, `at`), a branch
+ * index that loops (`loop`) or has a gap (`seq` expected, `found` or null), a branch with no
+ * snapshot (`reason`, `seq`), a lost connection (`reason: DISCONNECTED`), a custom `folder`
+ * with no lease authority.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DbError".
+ */
+export interface DbError {
+  asset?: string | null;
+  at?: string | null;
+  branch?: string | null;
+  fix?: string | null;
+  folder?: string | null;
+  found?: number | null;
+  job?: string | null;
+  line?: number | null;
+  loop?: string | null;
+  max?: number | null;
+  reason?: string | null;
+  segment?: string | null;
+  seq?: number | null;
+  txId?: string | null;
+}
+/**
+ * `DB_IN_USE`: another process holds the database's `lock` file.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DbInUse".
+ */
+export interface DbInUse {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  lock: string;
+}
+/**
+ * `DB_TOO_NEW`: the database at `path` is at `dbVersion`, read from `minReaderVersion` on;
+ * this code reads `supported`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DbTooNew".
+ */
+export interface DbTooNew {
+  asset?: string | null;
+  dbVersion: number;
+  fix?: string | null;
+  job?: string | null;
+  minReaderVersion: number;
+  path: string;
+  supported: number;
 }
 /**
  * `DECODER_HUNG` (`fin-codecs` `session_decode.rs`): the hardware `backend` that stopped
@@ -1858,6 +2188,57 @@ export interface DecodeFailed {
   status?: number | null;
   surface?: number | null;
   width?: number | null;
+}
+/**
+ * `DEPTH_EXCEEDED`: a spawn past a limit (`kind`: `depth`, `live`, `children`), its `max`, and
+ * the count that reached it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DepthExceeded".
+ */
+export interface DepthExceeded {
+  children?: number | null;
+  depth?: number | null;
+  kind: string;
+  live?: number | null;
+  max: number;
+  role?: string | null;
+  rootSession?: string | null;
+}
+/**
+ * `DUPLICATE_ID`: an id that exists already (an entity, an allocated id), one a restore
+ * brings back twice, a key listed twice for a `path`, or a key or effect `item` holds.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DuplicateId".
+ */
+export interface DuplicateId {
+  asset?: string | null;
+  fix?: string | null;
+  id: string;
+  item?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  path?: string | null;
+  segment?: string | null;
+  seq?: number | null;
+}
+/**
+ * `DUPLICATE_PLACEHOLDER` (`ops`): a placeholder bound twice in one transaction.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "DuplicatePlaceholder".
+ */
+export interface DuplicatePlaceholder {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  placeholder: string;
+  segment?: string | null;
+  seq?: number | null;
 }
 /**
  * `EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step
@@ -2070,6 +2451,55 @@ export interface ExportEncodeGap {
   reason: string;
 }
 /**
+ * `FILE_TOO_LARGE`: the file at `path` passes its `limit` (bytes); `size`, its size when known.
+ * `fin-probe`'s read is linked by the workers, so the job relays' `job`, `asset` and `fix` too.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileTooLarge".
+ */
+export interface FileTooLarge {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  limit: number;
+  path: string;
+  size?: number | null;
+}
+/**
+ * `FONT_CATALOG_INVALID` (`fin-fonts`): a catalog breaking gate `rule` at JSON pointer
+ * `path` (empty for the whole catalog); a pack's entry `id` or `family` the catalog has.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FontCatalogInvalid".
+ */
+export interface FontCatalogInvalid {
+  asset?: string | null;
+  family?: string | null;
+  fix?: string | null;
+  id?: string | null;
+  job?: string | null;
+  path: string;
+  rule: string;
+}
+/**
+ * `FONT_IN_USE` (`font.unpin`): the styles and captions that use face `key`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FontInUse".
+ */
+export interface FontInUse {
+  asset?: string | null;
+  fix?: string | null;
+  items: string[];
+  job?: string | null;
+  key: string;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  styles: string[];
+}
+/**
  * `FONT_MISSING`: a pinned font file that is not on this server, so captions using it are
  * unmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).
  *
@@ -2092,6 +2522,51 @@ export interface FontMissing {
    * The pinned file's SHA-256.
    */
   sha256: string;
+}
+/**
+ * `FONT_NOT_IN_CATALOG`: what the font catalog lacks: a face `key` (with the catalog's
+ * `families` and the family's `weights`, or its `family`, `weight` and `italic`), a style
+ * of an `entry`, a `catalogVersion` other than the `requested` one, a file by `sha256`, a
+ * `script` no catalog font covers.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FontNotInCatalog".
+ */
+export interface FontNotInCatalog {
+  asset?: string | null;
+  catalogVersion?: string | null;
+  entry?: string | null;
+  families?: string[] | null;
+  family?: string | null;
+  fix?: string | null;
+  italic?: boolean | null;
+  job?: string | null;
+  key?: string | null;
+  line?: number | null;
+  requested?: string | null;
+  script?: string | null;
+  sha256?: string | null;
+  style?: string | null;
+  weight?: number | null;
+  weights?: number[] | null;
+}
+/**
+ * `FONT_PINNED` (`font.pin`): face `key` is pinned to file `sha256`, not `wanted`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FontPinned".
+ */
+export interface FontPinned {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  key: string;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  sha256: string;
+  wanted: string;
 }
 /**
  * `FONT_UNPINNED` (4C Decision 35), an error and a warning: text needs fonts no pin of the
@@ -2131,6 +2606,34 @@ export interface FormatTemplateInvalid {
   path: string;
   reason: string;
   template?: string | null;
+}
+/**
+ * `GENESIS_MISMATCH`: segments written under another genesis than `expected`: the `files`
+ * the import leaves out, or the genesis hashes a rebuild `found`, with the `genesis` it
+ * would start from and where that came `from` (`database`, `projectFile`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "GenesisMismatch".
+ */
+export interface GenesisMismatch {
+  asset?: string | null;
+  expected: string;
+  files?: string[] | null;
+  fix?: string | null;
+  found?: string[] | null;
+  from?: string | null;
+  genesis?: GenesisShown | null;
+  job?: string | null;
+}
+/**
+ * The genesis a rebuild would start from (`GENESIS_MISMATCH.genesis`): its name and rate.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "GenesisShown".
+ */
+export interface GenesisShown {
+  name: string;
+  rate: string;
 }
 /**
  * `GPU_DEVICE_LOST`: the compositor's device was lost (wgpu's `reason`), retried once on a
@@ -2225,6 +2728,25 @@ export interface FeedGpuId {
   vendor: number;
 }
 /**
+ * `GUIDE_TOPIC_UNKNOWN` (`agent.guide`): no guide `topic` of that name; `topics` the slugs.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "GuideTopicUnknown".
+ */
+export interface GuideTopicUnknown {
+  topic: string;
+  topics: string[];
+}
+/**
+ * `HARNESS_UNKNOWN`: no adapter for `harness` on this server.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "HarnessUnknown".
+ */
+export interface HarnessUnknown {
+  harness: string;
+}
+/**
  * `HELPER_FAILED` (`jobs/helpers.ts`): the job's `helper` (its id) failed, with the `code` it
  * failed with (its own error's, its exit's, `WORKER_UNAVAILABLE` for one not registered,
  * `WORKER_PROTOCOL_MISMATCH` for a wrong `hello`).
@@ -2240,6 +2762,64 @@ export interface HelperFailed {
   job?: string | null;
 }
 /**
+ * `HISTORY_REWOUND`: `branch`'s history from `rev` is gone since the caller read it
+ * (`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its
+ * `generation` now and the `expected` one, the database's `incarnation` (and the
+ * `expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "HistoryRewound".
+ */
+export interface HistoryRewound {
+  asset?: string | null;
+  baseRev?: number | null;
+  branch?: string | null;
+  expected?: number | null;
+  expectedIncarnation?: string | null;
+  fix?: string | null;
+  generation?: number | null;
+  incarnation?: string | null;
+  job?: string | null;
+  line?: number | null;
+  projectId?: string | null;
+  reason?: string | null;
+  rev?: number | null;
+  seenRev?: number | null;
+}
+/**
+ * `HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`
+ * (`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed
+ * names its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or
+ * the plugin's `pluginState` when the plugin cannot run.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "HookBlocked".
+ */
+export interface HookBlocked {
+  event: string;
+  failure?: string | null;
+  handler?: string | null;
+  hook: string;
+  layer: string;
+  plugin?: string | null;
+  pluginState?: string | null;
+  reason: string;
+  timeoutS?: number | null;
+}
+/**
+ * `HOOK_TIMEOUT`: a session's notice (`hooks/engine.ts` `HookNotice`), never an error: the
+ * `event` hook `hook` (its `layer`) ran past its `timeoutS`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "HookTimeout".
+ */
+export interface HookTimeout {
+  event: string;
+  hook: string;
+  layer: string;
+  timeoutS: number;
+}
+/**
  * `HOST_GONE` (fin-jobs): a worker's host call with no answer, the host being gone (`{}`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -2249,6 +2829,274 @@ export interface HostGone {
   asset?: string | null;
   fix?: string | null;
   job?: string | null;
+}
+/**
+ * `INSERT_INSIDE_CLIP` (`ops::util::ripple`): a ripple insert at a time inside an item
+ * (`clip` and `item` both name it), with its edges and the nearer one; a clip's audio names
+ * the audio `track` (`compose::audio`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InsertInsideClip".
+ */
+export interface InsertInsideClip {
+  asset?: string | null;
+  at: Rational;
+  clip: string;
+  end: Rational;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  nearest: Rational;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  start: Rational;
+  track?: string | null;
+}
+/**
+ * `INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range
+ * that is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);
+ * the worklet's own check sends `{}`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InvalidArgument".
+ */
+export interface InvalidArgument {
+  call?: string | null;
+  from?: number | null;
+  sample?: number | null;
+  status?: number | null;
+  to?: number | null;
+}
+/**
+ * `INVALID_FORMAT`: a stored or sent document that does not decode or breaks its format: a
+ * `kind` (`record`, `snapshot`, `sp2Tx`) at `schemaVersion` (`txId` as stored: any JSON; a
+ * migrated record's `rev`), or what the client core was given (`what`: `rev`, `proposal`,
+ * `sha256`, `error`); `reason` says what is wrong. The preview's own checks send `{}`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InvalidFormat".
+ */
+export interface InvalidFormat {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  line?: number | null;
+  reason?: string | null;
+  rev?: number | null;
+  schemaVersion?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  txId?: unknown;
+  what?: string | null;
+}
+/**
+ * `INVALID_ID`: an id without its kind's `prefix` (`ops`); in the server, an agent
+ * session id that is not a plain name (`sessionId`) or a blob reference that is not a
+ * BLAKE3 hex (`ref`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InvalidId".
+ */
+export interface InvalidId {
+  asset?: string | null;
+  fix?: string | null;
+  id?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  prefix?: string | null;
+  ref?: string | null;
+  segment?: string | null;
+  seq?: number | null;
+  sessionId?: string | null;
+}
+/**
+ * `INVALID_NAME`: a branch or checkpoint name outside the rules (`kind`, `name`, `reason`),
+ * an empty project name (`field`, `input`), a device's or environment's name (`field`,
+ * `reason`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InvalidName".
+ */
+export interface InvalidName {
+  asset?: string | null;
+  field?: string | null;
+  fix?: string | null;
+  input?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  name?: string | null;
+  reason?: string | null;
+}
+/**
+ * `INVALID_OP`. What is refused: an `op` (its name), a `field` (with the `reason`, or the
+ * JSON pointer `path`, of the refusal), a `txId`, an entity (`item`, `id`, `asset`, `track`,
+ * `timeline`, `transition`, `effect`, `style`, a `group` of links or of recovery, a
+ * `branch`), a font pin's `key` (its `face`, `sha256` and `size`, or its `source` as stored,
+ * any JSON), a caption's words (`word`, `codePoint`, `start`, `end`, `actual`, `max`), a
+ * count over its `max`, a history request (`from`, `into`, `to`, `afterSeq`, `stack`, `at`,
+ * `head`, `name`, `archived`), a recover group's `problems` and `parent`, an ACL pair
+ * (`path`, `owner`, `why`, `problem`), a scaled picture's `width` and `height`. `kind` is
+ * the asset's, item's, effect's or transition's kind; `reason: notYet` marks what this
+ * model cannot do yet.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InvalidOp".
+ */
+export interface InvalidOp {
+  actual?: number | null;
+  afterSeq?: number | null;
+  archived?: boolean | null;
+  artifact?: string | null;
+  asset?: string | null;
+  assetKind?: string | null;
+  at?: number | null;
+  between?: string[] | null;
+  branch?: string | null;
+  codePoint?: number | null;
+  count?: number | null;
+  effect?: string | null;
+  end?: Rational | null;
+  face?: string | null;
+  field?: string | null;
+  fix?: string | null;
+  from?: string | null;
+  generator?: string | null;
+  group?: string | null;
+  head?: number | null;
+  height?: number | null;
+  id?: string | null;
+  into?: string | null;
+  item?: string | null;
+  itemKind?: string | null;
+  items?: string[] | null;
+  job?: string | null;
+  key?: string | null;
+  kind?: string | null;
+  line?: number | null;
+  max?: number | null;
+  maxNameBytes?: number | null;
+  mirrorOf?: number | null;
+  name?: string | null;
+  op?: string | null;
+  opIndex?: number | null;
+  owner?: string | null;
+  parent?: string | null;
+  path?: string | null;
+  problem?: string | null;
+  /**
+   * The group's conflicts (`rebase::Conflict`s), any JSON: a conflict's `details` are
+   * the refusal's own.
+   */
+  problems?: unknown;
+  reason?: string | null;
+  ref?: string | null;
+  segment?: string | null;
+  seq?: number | null;
+  sha256?: string | null;
+  size?: number | null;
+  source?: unknown;
+  stack?: string | null;
+  start?: Rational | null;
+  step?: number | null;
+  style?: string | null;
+  timeline?: string | null;
+  to?: string | null;
+  track?: string | null;
+  transition?: string | null;
+  txId?: string | null;
+  why?: string | null;
+  width?: number | null;
+  with?: string | null;
+  word?: number | null;
+  wordRange?: number[] | null;
+}
+/**
+ * `INVALID_PATCH` (`patch`): a patched state that is not a project: entity `id` of `kind` is
+ * `reason`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InvalidPatch".
+ */
+export interface InvalidPatch {
+  asset?: string | null;
+  fix?: string | null;
+  id: string;
+  job?: string | null;
+  kind: PatchKind;
+  reason: string;
+}
+/**
+ * `INVALID_PATH`: a path that is relative or has `.`/`..` segments (`field`, `path`), one
+ * outside a library's root, or a name the confined media worker cannot be granted (`reason:
+ * notUtf8`); a library job's item names its `library`. The library's own path checks send
+ * `{}`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InvalidPath".
+ */
+export interface InvalidPath {
+  asset?: string | null;
+  field?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  library?: string | null;
+  line?: number | null;
+  path?: string | null;
+  reason?: string | null;
+}
+/**
+ * `INVALID_TIME`: a time that does not parse (`input`, with the `canonical` form of a
+ * rational written otherwise, and the JSON pointer `path` to it in a decoded document,
+ * `check_canonical_times`), or a request field that is not a time (`field`, the `value` as
+ * sent: any JSON, since a non-string is refused too). The preview's demuxer sends `{}` for a
+ * time that is no rational.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "InvalidTime".
+ */
+export interface InvalidTime {
+  asset?: string | null;
+  canonical?: string | null;
+  field?: string | null;
+  fix?: string | null;
+  input?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  path?: string | null;
+  segment?: string | null;
+  seq?: number | null;
+  value?: unknown;
+}
+/**
+ * `IO_ERROR`: a file or folder failed underneath. The `path` (or the job directory's
+ * `file`), what was done (`op`, a job directory's `step`, a credential file's
+ * `credentialId` and whether it was `revoked`), why (`reason`: the I/O error kind, a policy;
+ * `cause`: the errno code; `problem` or `problems`), and a staged font's `key` or `asset`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IoError".
+ */
+export interface IoError {
+  asset?: string | null;
+  cause?: string | null;
+  credentialId?: string | null;
+  file?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  key?: string | null;
+  line?: number | null;
+  op?: string | null;
+  path?: string | null;
+  problem?: string | null;
+  problems?: string[] | null;
+  reason?: string | null;
+  revoked?: boolean | null;
+  step?: string | null;
 }
 /**
  * `JOBHOST_STATE` (fin-node's job host): a call on a group or host the caller should know is
@@ -2501,6 +3349,27 @@ export interface JobTimeout {
   timeoutS?: number | null;
 }
 /**
+ * `KEYFRAME_EXISTS` (`ops::util::keys`): key `existing` of `path` holds `at` already, where
+ * `key` would go.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "KeyframeExists".
+ */
+export interface KeyframeExists {
+  asset?: string | null;
+  at: Rational;
+  existing: string;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  key: string;
+  line?: number | null;
+  opIndex?: number | null;
+  path: string;
+  segment?: string | null;
+  seq?: number | null;
+}
+/**
  * `LAYER_UNAVAILABLE`: a layer this build cannot draw. The preflight lists its verdicts as
  * `items` only. A skip names its `reason`: `notYet` (a pack transition's `transition` and
  * `transitionKind`), `noSource`, `svgUnchecked` (`asset`, `why`, `retryable`, the font
@@ -2542,6 +3411,37 @@ export interface LayerUnavailable {
   why?: string | null;
 }
 /**
+ * `LEASE_LOST`: the lease was lost (`cause`, why), or changed during a write (`{}`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LeaseLost".
+ */
+export interface LeaseLost {
+  asset?: string | null;
+  cause?: string | null;
+  fix?: string | null;
+  job?: string | null;
+}
+/**
+ * `LEASE_TAKEOVER_REFUSED`: the lease was not taken over (`reason`: `HELD`, `CONTENDED`,
+ * `STALE_UNCONFIRMED`, `CONFIRM_REQUIRED`, `UNAVAILABLE`, a newer server's): its `holder`,
+ * `epoch` and age by the server's clock (`ageServerMs`, null when unknown); project
+ * `projectId`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LeaseTakeoverRefused".
+ */
+export interface LeaseTakeoverRefused {
+  ageServerMs?: number | null;
+  asset?: string | null;
+  epoch?: number | null;
+  fix?: string | null;
+  holder?: string | null;
+  job?: string | null;
+  projectId?: string | null;
+  reason: string;
+}
+/**
  * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -2552,6 +3452,33 @@ export interface LibraryIdTaken {
    * The id asked for.
    */
   id: string;
+}
+/**
+ * `LINK_LEGS_OVERLAP` (`item.move`): two linked items that would land on one track.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LinkLegsOverlap".
+ */
+export interface LinkLegsOverlap {
+  asset?: string | null;
+  fix?: string | null;
+  items: string[];
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  track: string;
+}
+/**
+ * `LOCAL_ENDPOINT_UNENCRYPTED`: a warning; the local model server (`preset`) is reached over
+ * plain `http` on the network.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LocalEndpointUnencrypted".
+ */
+export interface LocalEndpointUnencrypted {
+  preset: string;
 }
 /**
  * `LOGIN_PATH_UNREAD` (owner answer O11, #551; spec 7 §8.6.5): the user's login shell did not
@@ -2956,6 +3883,20 @@ export interface MediaLimit {
   width?: number | null;
 }
 /**
+ * `MODEL_CONTEXT_EXCEEDED`: the conversation's `tokens` fill the model's `window` (a skipped
+ * `compaction`'s reason), or the model server refused the request as too long.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelContextExceeded".
+ */
+export interface ModelContextExceeded {
+  compaction?: string | null;
+  providerCode?: unknown;
+  status?: number | null;
+  tokens?: number | null;
+  window?: number | null;
+}
+/**
  * `MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is
  * `fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,
  * `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).
@@ -3029,6 +3970,48 @@ export interface ModelMissing {
   models: string[];
 }
 /**
+ * `MODEL_UNKNOWN`: a `model` the session cannot use (`reason`: `noDefault`, `notOffered`,
+ * `noTools`, …, with the CLI `harness`); an analysis model no plugin names; a model the provider
+ * does not know, with its turn facts or the model server's.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelUnknown".
+ */
+export interface ModelUnknown {
+  codexErrorInfo?: string | null;
+  harness?: string | null;
+  model?: string | null;
+  /**
+   * The model server's own error code (a string or a number).
+   */
+  providerCode?: unknown;
+  reason?: string | null;
+  status?: number | null;
+}
+/**
+ * `MODE_FORBIDS`: the session's `mode` forbids the `command` (a job of `kind`), or spawning.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModeForbids".
+ */
+export interface ModeForbids {
+  command?: string | null;
+  kind?: string | null;
+  mode: string;
+}
+/**
+ * `MODE_INVALID`: `mode` is above the `role`'s `ceiling`, or the parent's `parentMode`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModeInvalid".
+ */
+export interface ModeInvalid {
+  ceiling?: string | null;
+  mode: string;
+  parentMode?: string | null;
+  role: string;
+}
+/**
  * `MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its
  * client serve the lease files and listings from a cache longer than the lease's timing allows
  * (cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,
@@ -3049,6 +4032,256 @@ export interface MountCacheUnsafe {
    * The offending options, as the mount table spells them.
    */
   options: string[];
+}
+/**
+ * `MOVE_INTO_ITSELF` (`item.move`): a ripple move to a time `at` inside the item itself.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MoveIntoItself".
+ */
+export interface MoveIntoItself {
+  asset?: string | null;
+  at: Rational;
+  end: Rational;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  start: Rational;
+}
+/**
+ * `NAME_TAKEN`: display name `name` is held by branch `branch`, or is a checkpoint of
+ * `branch` already (at `seq`, made by `txId`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NameTaken".
+ */
+export interface NameTaken {
+  asset?: string | null;
+  branch: string;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  name: string;
+  seq?: number | null;
+  txId?: string | null;
+}
+/**
+ * `NESTED_CYCLE`: a timeline nesting itself or nesting more than `maxDepth` deep (the root
+ * counted): evaluation names the chain (`timelines`), a nested insert the host and target
+ * with the `depth`; the compositor's skip names the `timeline` it did not enter.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NestedCycle".
+ */
+export interface NestedCycle {
+  asset?: string | null;
+  depth?: number | null;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  maxDepth: number;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  timeline?: string | null;
+  timelines?: string[] | null;
+}
+/**
+ * `NESTED_TOO_LARGE` (`eval`): nested items holding more than `max` layers at once, or a
+ * range meeting more than `max` items inside nested timelines; `timelines` the chain.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NestedTooLarge".
+ */
+export interface NestedTooLarge {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  max: number;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  timelines: string[];
+}
+/**
+ * `NEWER_FORMAT`: a `kind` of document written by a newer model: at `schemaVersion` (needing
+ * `minSchemaVersion`) where this code reads `supported`, `class` `breaking` or `additive`; a
+ * record of an unknown `recordKind`; a record (`txId`, on `branch` from `sinceSeq`) or a
+ * branch (from `sinceSeq` or the client's `sinceRev`) read only in part.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NewerFormat".
+ */
+export interface NewerFormat {
+  asset?: string | null;
+  branch?: string | null;
+  class?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  kind: string;
+  line?: number | null;
+  minSchemaVersion?: number | null;
+  recordKind?: string | null;
+  schemaVersion?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  sinceRev?: number | null;
+  sinceSeq?: number | null;
+  supported: number;
+  txId?: string | null;
+}
+/**
+ * `NOTHING_TO_REDO` (`history::undo`): stack `stack` of `author` has nothing to redo on
+ * `branch`, or its top `undo` was written by `undoAuthor` (`reason: foreignUndo`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NothingToRedo".
+ */
+export interface NothingToRedo {
+  asset?: string | null;
+  author: string;
+  branch: string;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  partial?: boolean | null;
+  reason?: string | null;
+  redoFailed?: RedoFailed[] | null;
+  redone?: string[] | null;
+  sessionId?: string | null;
+  stack?: string | null;
+  toRun?: number | null;
+  undo?: string | null;
+  undoAuthor?: string | null;
+  undone?: string[] | null;
+}
+/**
+ * `NOTHING_TO_UNDO` (`history::undo`): stack `stack` of `author` has nothing to undo on
+ * `branch` (after `checkpointSeq` for an undo to a checkpoint). An agent's rollback adds its
+ * own keys, as `CONFLICT`'s.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NothingToUndo".
+ */
+export interface NothingToUndo {
+  asset?: string | null;
+  author: string;
+  branch: string;
+  checkpointSeq?: number | null;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  partial?: boolean | null;
+  redoFailed?: RedoFailed[] | null;
+  redone?: string[] | null;
+  sessionId?: string | null;
+  stack?: string | null;
+  toRun?: number | null;
+  undone?: string[] | null;
+}
+/**
+ * `NOT_ADJACENT`: a slide against an item that does not touch it (`neighbour`), a roll with
+ * no item touching the `edge`, a transition `between` two items that do not touch, a caption
+ * merge `with` a caption that is not the next one.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NotAdjacent".
+ */
+export interface NotAdjacent {
+  asset?: string | null;
+  between?: string[] | null;
+  edge?: string | null;
+  fix?: string | null;
+  item?: string | null;
+  job?: string | null;
+  line?: number | null;
+  neighbour?: string | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  track?: string | null;
+  with?: string | null;
+}
+/**
+ * `NOT_A_PROJECT_DB`: the file at `path` is no Finisher project database (SQLite's `reason`,
+ * its `applicationId` and `userVersion`, or a `minReaderVersion` that does not read).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NotAProjectDb".
+ */
+export interface NotAProjectDb {
+  applicationId?: number | null;
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  minReaderVersion?: string | null;
+  path: string;
+  reason?: string | null;
+  userVersion?: number | null;
+}
+/**
+ * `NOT_FOUND`: no such thing. For an entity, `kind` and `id`, with the ids of its kind
+ * (`alternatives`, the closest when there are more than `alternativesTotal` shows) and the
+ * whole tagged ids it may mean (`didYouMean`, `apply::hint_not_found` and `fin`'s
+ * `addr::not_found`); a pending tx's `placeholder` (null when it names none); a checkpoint's
+ * `name` on its `branch`, a merge's `id`; a recover `group`; a font face of an `asset`
+ * (`alternatives` its faces); a file's video track (`kind: videoTrack`, `asset`). In the
+ * server: a timeline among the `known` ones, a content pack's `name` (`available`), a format
+ * `template`, an agent session's node (`sessionId`, `fromNode`) or blob (`ref`), a
+ * workspace or ACL `path`, a device `id`, a media file's `target`. `fin`'s stale default
+ * branch names the `source` it came from, a flag's lookup the `field` (`fin`'s `addr`).
+ * An item's parameter check names the `item` whose asset ref names a missing asset.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NotFoundDetails".
+ */
+export interface NotFoundDetails {
+  alternatives?: string[] | null;
+  alternativesTotal?: number | null;
+  asset?: string | null;
+  available?: string[] | null;
+  branch?: string | null;
+  didYouMean?: string[] | null;
+  field?: string | null;
+  fix?: string | null;
+  fromNode?: string | null;
+  group?: string | null;
+  id?: string | null;
+  item?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  known?: string[] | null;
+  line?: number | null;
+  name?: string | null;
+  opIndex?: number | null;
+  path?: string | null;
+  placeholder?: string | null;
+  ref?: string | null;
+  segment?: string | null;
+  seq?: number | null;
+  sessionId?: string | null;
+  source?: string | null;
+  target?: NotFoundTarget | null;
+  template?: string | null;
+}
+/**
+ * The media file a `NOT_FOUND` names (the preview's `cap-urls`): a media job's file by its
+ * `key` and `file`, or a project asset's original (`projectId`, `asset`, `branch`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NotFoundTarget".
+ */
+export interface NotFoundTarget {
+  asset?: string | null;
+  branch?: string | null;
+  file?: string | null;
+  key?: string | null;
+  projectId?: string | null;
 }
 /**
  * `ORIGINALS_MISSING`: an original cannot be read. A job or RPC names one `asset` and its
@@ -3094,6 +4327,27 @@ export interface ExportMissingOriginal {
   reason: string;
 }
 /**
+ * `OVERWRITE_SPLITS_ITEM` (`ops::util::carve`): an overwrite of `[from, to)` strictly inside
+ * item `[start, end)`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "OverwriteSplitsItem".
+ */
+export interface OverwriteSplitsItem {
+  asset?: string | null;
+  end: Rational;
+  fix?: string | null;
+  from: Rational;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  start: Rational;
+  to: Rational;
+}
+/**
  * `PACKAGE_TOO_LARGE` (8A Task 2): the package has `got` of `reason` (bytes, files, …), over
  * its `limit`.
  *
@@ -3116,6 +4370,90 @@ export interface PackageTooLarge {
 export interface PackageUnsafe {
   entry?: string | null;
   reason: string;
+}
+/**
+ * `PARAM_ANIMATED` (`param.set`): a static set of a path `keyframes` keys animate.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ParamAnimated".
+ */
+export interface ParamAnimated {
+  asset?: string | null;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  keyframes: number;
+  line?: number | null;
+  opIndex?: number | null;
+  path: string;
+  segment?: string | null;
+  seq?: number | null;
+}
+/**
+ * `PARAM_NOT_ANIMATABLE` (`keyframe.set`): a keyframe on a path that cannot be animated.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ParamNotAnimatable".
+ */
+export interface ParamNotAnimatable {
+  asset?: string | null;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  path: string;
+  segment?: string | null;
+  seq?: number | null;
+}
+/**
+ * `PARAM_TYPE`: a value of the wrong shape for `path`: what it takes (`expected`) and what it
+ * got (`got`, the value's kind, or the asset's kind for an asset ref of the wrong `kinds`);
+ * `fin` names the `input` it could not read instead.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ParamWrongType".
+ */
+export interface ParamWrongType {
+  asset?: string | null;
+  expected: string;
+  fix?: string | null;
+  got?: string | null;
+  input?: string | null;
+  item?: string | null;
+  job?: string | null;
+  kinds?: string[] | null;
+  line?: number | null;
+  opIndex?: number | null;
+  path: string;
+  segment?: string | null;
+  seq?: number | null;
+  specOnly?: boolean | null;
+}
+/**
+ * `PARAM_UNKNOWN`: a path with no spec in its scope (`scope`, or the `item` and its `kind`;
+ * an effect kind the model lacks names it as `kind`, with `reason: notYet`), with the closest
+ * paths or kinds (`alternatives`) and, for an effect param, the item's `effects`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ParamUnknown".
+ */
+export interface ParamUnknown {
+  alternatives?: string[] | null;
+  asset?: string | null;
+  effects?: string[] | null;
+  fix?: string | null;
+  item?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  path: string;
+  reason?: string | null;
+  scope?: string | null;
+  segment?: string | null;
+  seq?: number | null;
+  specOnly?: boolean | null;
 }
 /**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
@@ -3226,6 +4564,19 @@ export interface PlanMismatch {
   word?: number | null;
   words?: unknown;
   workerCheckVersion?: number | null;
+}
+/**
+ * `PLUGINS_UNCONFINED`: a warning; the `plugin` profile runs unconfined on this `os` (`reason`,
+ * as `SANDBOX_DISABLED`'s), with the count of `enabled` code plugins in `server.status`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginsUnconfined".
+ */
+export interface PluginsUnconfined {
+  enabled?: number | null;
+  os: string;
+  profile: string;
+  reason: string;
 }
 /**
  * `PLUGIN_ALREADY_INSTALLED` (8A Task 9b): the plan's `version` is the `installed` one, or an
@@ -3793,6 +5144,417 @@ export interface PreviewUnsupported {
   missing: string[];
 }
 /**
+ * `PRICING_UNKNOWN`: no price for the `provider`'s `model`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PricingUnknown".
+ */
+export interface PricingUnknown {
+  model: string;
+  provider: string;
+}
+/**
+ * `PROJECT_COPY`: the folder at `path` is a copy of project `projectId`, whose `original`
+ * this server uses.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectCopy".
+ */
+export interface ProjectCopy {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  original: string;
+  path: string;
+  projectId: string;
+}
+/**
+ * `PROJECT_DB_MISMATCH`: the database at `path` is project `dbProjectId`'s, not `projectId`'s.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectDbMismatch".
+ */
+export interface ProjectDbMismatch {
+  asset?: string | null;
+  dbProjectId: string;
+  fix?: string | null;
+  job?: string | null;
+  path: string;
+  projectId: string;
+}
+/**
+ * `PROJECT_DB_MISSING`: project `projectId`'s database at `path` is gone.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectDbMissing".
+ */
+export interface ProjectDbMissing {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  path: string;
+  projectId: string;
+}
+/**
+ * `PROJECT_DIR_UNWRITABLE`: a write into the project folder at `path` failed (`reason`, the
+ * I/O error; `branch` for an export), or the server's project folder `root` (null: none is
+ * set) cannot be used (`error`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectDirUnwritable".
+ */
+export interface ProjectDirUnwritable {
+  asset?: string | null;
+  branch?: string | null;
+  error?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  path?: string | null;
+  reason?: string | null;
+  root?: string | null;
+}
+/**
+ * `PROJECT_EXISTS`: a project at `path` already, or every folder for `name` in `root` taken.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectExists".
+ */
+export interface ProjectExists {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  name?: string | null;
+  path?: string | null;
+  root?: string | null;
+}
+/**
+ * `PROJECT_HOOKS_UNTRUSTED`: a warning; the project's hooks file does not apply (`status`:
+ * `untrusted`, `changed`, or `trusted` with a `reason` such as `late`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectHooksUntrusted".
+ */
+export interface ProjectHooksUntrusted {
+  projectId: string;
+  reason?: string | null;
+  status: string;
+}
+/**
+ * `PROJECT_INVALID`: the project file at `path` does not read.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectInvalid".
+ */
+export interface ProjectInvalid {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  path: string;
+}
+/**
+ * `PROJECT_NOT_FOUND`: no project in a folder (`dir`, `path`, or `fin`'s `cwd` it searched
+ * up from), no project of this id (`projectId`), or a folder that now holds another project
+ * (`reason: changed`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectNotFound".
+ */
+export interface ProjectNotFound {
+  asset?: string | null;
+  cwd?: string | null;
+  dir?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  path?: string | null;
+  projectId?: string | null;
+  reason?: string | null;
+}
+/**
+ * `PROJECT_ORIGINAL_UNREACHABLE`: the `original` of project `projectId` cannot be reached to
+ * tell whether `path` is a copy: whether its parent is reachable, and the unmounted mount it
+ * is under (`originalMount`, `originalMountNetwork`; null when none).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectOriginalUnreachable".
+ */
+export interface ProjectOriginalUnreachable {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  original: string;
+  originalMount?: string | null;
+  originalMountNetwork?: boolean | null;
+  originalParentReachable: boolean;
+  path: string;
+  projectId: string;
+}
+/**
+ * `PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by
+ * `holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP`, `REMOTE_OWNER`, a subtree's `scope`, a
+ * seed's `seedBranch` and the code its rebuild failed with as `seedRebuildFailed`); a write
+ * across several names the `branches` refused. The server's hash and relink refusals name
+ * the `asset` alone.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProjectReadOnly".
+ */
+export interface ProjectReadOnly {
+  asset?: string | null;
+  branch?: string | null;
+  branches?: string[] | null;
+  cause?: string | null;
+  fix?: string | null;
+  holder?: string | null;
+  job?: string | null;
+  line?: number | null;
+  projectId?: string | null;
+  reason?: string | null;
+  scope?: string | null;
+  seedBranch?: string | null;
+  seedRebuildFailed?: string | null;
+}
+/**
+ * `PROTOCOL_ERROR` (`fin`'s client): a frame `fin` cannot read (`frame`, any JSON), or a line
+ * past `max` bytes from the `endpoint`; a commit sent then names its `txId` (it may or may
+ * not have landed).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProtocolError".
+ */
+export interface ProtocolError {
+  endpoint?: string | null;
+  frame?: unknown;
+  max?: number | null;
+  txId?: string | null;
+}
+/**
+ * `PROVIDER_ACCOUNT_CHANGED`: the CLI (`harness`) is signed in to another account
+ * (`accountHash`, when known); one that cannot be told apart (`reason: noAccountLabel`); a
+ * recorded account that cannot be read (`reason: stateUnreadable`, its `cause`); a change that
+ * already waits (`reason: changeWaiting`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProviderAccountChanged".
+ */
+export interface ProviderAccountChanged {
+  accountHash?: string | null;
+  cause?: string | null;
+  harness?: string | null;
+  reason?: string | null;
+}
+/**
+ * `PROVIDER_AUTH`: a CLI (`harness`) not signed in or refused (`reason`: `signedOut`,
+ * `notLoggedIn`, `noAccount`, `unsupportedAccount` with its `authMethod`, `unsupportedProvider`
+ * with the `provider`), a failed turn's facts; no OpenRouter key (`provider`), or one refused
+ * (`status`, `providerCode`, `reason: credits`); a session not running gets no key (`sessionId`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProviderAuth".
+ */
+export interface ProviderAuth {
+  authMethod?: string | null;
+  codexErrorInfo?: string | null;
+  harness?: string | null;
+  provider?: string | null;
+  providerCode?: unknown;
+  reason?: string | null;
+  sessionId?: string | null;
+  status?: number | null;
+  subtype?: string | null;
+  terminalReason?: string | null;
+}
+/**
+ * `PROVIDER_EXITED`: the provider process exited (`code`, `signal`, null when not known) or never
+ * started; its input closed before a `method` was sent or answered (`reason`: `eof`, `closed`);
+ * no transcript to resume (`reason: transcriptLost`, Codex's `threadId`, Claude Code's `detail`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProviderExited".
+ */
+export interface ProviderExited {
+  code?: number | null;
+  detail?: string | null;
+  harness?: string | null;
+  instance?: string | null;
+  method?: string | null;
+  reason?: string | null;
+  signal?: string | null;
+  threadId?: string | null;
+}
+/**
+ * `PROVIDER_OVERLOADED`: a failed turn's facts; a model stream that failed (`status`,
+ * `providerCode`), was cut short (`cause`, the error's name), or stalled for `idleMs`; a stream
+ * that ended with an error sends `{}`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProviderOverloaded".
+ */
+export interface ProviderOverloaded {
+  cause?: string | null;
+  codexErrorInfo?: string | null;
+  harness?: string | null;
+  idleMs?: number | null;
+  providerCode?: unknown;
+  status?: number | null;
+  subtype?: string | null;
+  terminalReason?: string | null;
+}
+/**
+ * `PROVIDER_PROTOCOL`: a CLI's or model server's message Finisher cannot map. A line that does
+ * not fit (`what`, `issue`, `got`, `length`, `maxBytes`, `error`, `keys`), a JSON-RPC message
+ * (`method`, `id`, `requestId`, `reason`, `rpcError`: Codex's error object), a tool run without
+ * approval (`tool`, `why`), a step that did not answer (`step`, `timeoutMs`, `exitCode`), a turn
+ * that ended in an unknown `turnStatus`, an event `type` the contract refuses; the model server's
+ * refusal (`status`, `providerCode`) or a list too large (`max`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProviderProtocol".
+ */
+export interface ProviderProtocol {
+  error?: string | null;
+  exitCode?: number | null;
+  got?: string | null;
+  harness?: string | null;
+  /**
+   * A request's id (a string or an integer).
+   */
+  id?: unknown;
+  issue?: string | null;
+  keys?: string[] | null;
+  kind?: string | null;
+  length?: number | null;
+  max?: number | null;
+  maxBytes?: number | null;
+  method?: string | null;
+  providerCode?: unknown;
+  reason?: string | null;
+  /**
+   * The id of the server request that could not be decoded (a string or an integer).
+   */
+  requestId?: unknown;
+  /**
+   * Codex's JSON-RPC error object, as it sent it.
+   */
+  rpcError?: unknown;
+  sessionId?: string | null;
+  status?: number | null;
+  step?: string | null;
+  timeoutMs?: number | null;
+  tool?: string | null;
+  turnStatus?: string | null;
+  type?: string | null;
+  what?: string | null;
+  why?: string | null;
+}
+/**
+ * `PROVIDER_RATE_LIMITED`: a failed turn's facts; the model server's (`retryAfterMs`, null when
+ * it named no wait).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProviderRateLimited".
+ */
+export interface ProviderRateLimited {
+  codexErrorInfo?: string | null;
+  harness?: string | null;
+  providerCode?: unknown;
+  retryAfterMs?: number | null;
+  status?: number | null;
+  subtype?: string | null;
+  terminalReason?: string | null;
+}
+/**
+ * `PROVIDER_UNAVAILABLE`: a provider that cannot be used now (`reason`: `disabled`,
+ * `notBundled`, `previousProcessAlive`, `rollbackNotBuilt`, `turnError`, …), named by `harness`
+ * (a CLI) or `provider` (`local`, `openrouter`); a model server's base URL (`preset`,
+ * `protocol`) or answer (`status`); a process that would not run (`cause`, `syscall`, `name`,
+ * `exitCode`); a CLI home that reaches a session's folders (`folder`, `at`, a home variable's
+ * `name`); Codex's exec-policy allows (`count`, `files`); Claude Code's auto mode (`reported`,
+ * `version`) or Git Bash (`gitBash`); a failed turn's facts.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProviderUnavailable".
+ */
+export interface ProviderUnavailable {
+  at?: string | null;
+  cause?: string | null;
+  codexErrorInfo?: string | null;
+  count?: number | null;
+  exitCode?: number | null;
+  files?: ExecPolicyFile[] | null;
+  folder?: string | null;
+  gitBash?: string | null;
+  harness?: string | null;
+  instance?: string | null;
+  name?: string | null;
+  preset?: string | null;
+  protocol?: string | null;
+  provider?: string | null;
+  reason?: string | null;
+  reported?: string | null;
+  status?: number | null;
+  subtype?: string | null;
+  syscall?: string | null;
+  terminalReason?: string | null;
+  version?: string | null;
+}
+/**
+ * One Codex exec-policy rules file with allow rules (`codex/exec-rules.ts` `AllowRulesFile`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ExecPolicyFile".
+ */
+export interface ExecPolicyFile {
+  count: number;
+  /**
+   * Why the file counts as one allow without being read through.
+   */
+  failed?: string | null;
+  /**
+   * Where `path` is relative to: `system`, `codexHome`, `workspace`.
+   */
+  in: string;
+  path: string;
+}
+/**
+ * `PROVIDER_VERSION`: the CLI (`harness`) below its `floor`, not the `pinned` one, or lacking
+ * what Finisher needs (`missing`, the `item`, the `version` it reports): an isolation gap (a
+ * layer's `kind`, `path`, `name`), a thread's sandbox plan (`reason`, `mode`, `sandbox`,
+ * `approvalPolicy`, `approvalsReviewer`), a refused thread start (`rpcError`, its message), a
+ * probe that did not answer in `timeoutMs`, an MCP server's `status`, a version it `got`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProviderVersion".
+ */
+export interface ProviderVersion {
+  approvalPolicy?: string | null;
+  approvalsReviewer?: string | null;
+  /**
+   * The probe's exit (`code`, `signal`) before its answer, init or result; the probe turn's
+   * `cost` (USD).
+   */
+  code?: number | null;
+  cost?: number | null;
+  floor?: string | null;
+  got?: string | null;
+  harness?: string | null;
+  item?: string | null;
+  kind?: string | null;
+  missing?: string | null;
+  mode?: string | null;
+  name?: string | null;
+  path?: string | null;
+  pinned?: string | null;
+  reason?: string | null;
+  rpcError?: string | null;
+  sandbox?: string | null;
+  signal?: string | null;
+  status?: string | null;
+  timeoutMs?: number | null;
+  userAgent?: string | null;
+  version?: string | null;
+}
+/**
  * `PROXY_UNAVAILABLE` (6B-1 Task 14): the `tier` proxy of `asset` is being made, by `job` when
  * the caller may see it.
  *
@@ -3804,6 +5566,55 @@ export interface ProxyUnavailable {
   fix?: string | null;
   job?: string | null;
   tier: string;
+}
+/**
+ * `REBUILD_DEFERRED`: a damaged database (`projectId`'s at `path`, `problem`) or a seed that
+ * differs waits for the project folder to read in full; `importError` the import's error
+ * (any JSON: an error of its own).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RebuildDeferred".
+ */
+export interface RebuildDeferred {
+  asset?: string | null;
+  fix?: string | null;
+  importError: unknown;
+  job?: string | null;
+  path?: string | null;
+  problem?: string | null;
+  projectId?: string | null;
+}
+/**
+ * `REBUILD_WOULD_LOSE`: a rebuild from the folder would drop `missing` records this database
+ * exported (through `exportedThrough`; the folder rebuilds through `rebuiltThrough`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RebuildWouldLose".
+ */
+export interface RebuildWouldLose {
+  asset?: string | null;
+  exportedThrough: number;
+  fix?: string | null;
+  job?: string | null;
+  missing: number;
+  rebuiltThrough: number;
+}
+/**
+ * `RECORD_TOO_LARGE` (export): record `txId` at `seq` on `branch` is `bytes` long, past a
+ * segment's `limit`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RecordTooLarge".
+ */
+export interface RecordTooLarge {
+  asset?: string | null;
+  branch: string;
+  bytes: number;
+  fix?: string | null;
+  job?: string | null;
+  limit: number;
+  seq: number;
+  txId: string;
 }
 /**
  * `REGISTRY_AMBIGUOUS`: several `registries` list plugin `id`, or the `registry` it was
@@ -3900,6 +5711,28 @@ export interface RegistryUntrusted {
   got: string;
 }
 /**
+ * `REPLAY_FAILED`: committed tx `txId` does not replay (`cause`, the replay's error: any
+ * JSON, an error of its own), or a stored record is not the row it is stored as (`seq`,
+ * `branch` against the record's `recordSeq`, `recordTxId`, `recordBranch`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ReplayFailed".
+ */
+export interface ReplayFailed {
+  asset?: string | null;
+  branch?: string | null;
+  cause?: unknown;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  recordBranch?: string | null;
+  recordSeq?: number | null;
+  recordTxId?: string | null;
+  segment?: string | null;
+  seq?: number | null;
+  txId: string;
+}
+/**
  * `RESOURCE_STUCK`: a resource `pool` (`io:…`) that abandoned processes hold, at submit; or a
  * queued `job` whose last attempt's process did not exit (`reason: abandoned`) within
  * `waitedMs`.
@@ -3961,6 +5794,29 @@ export interface RevUnavailable {
   rev: number;
 }
 /**
+ * `ROLE_INVALID`: the role `file`'s `field` (`""` for the file) is wrong (`reason`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RoleInvalid".
+ */
+export interface RoleInvalid {
+  field: string;
+  file: string;
+  reason: string;
+}
+/**
+ * `ROLE_UNKNOWN`: no `role` of that name, or one the `parentRole` may not spawn; `roles`, the
+ * ones that may be named.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RoleUnknown".
+ */
+export interface RoleUnknown {
+  parentRole?: string | null;
+  role: string;
+  roles: string[];
+}
+/**
  * `ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but
  * what follows them failed after a retry; a warning in the rollback's answer.
  *
@@ -3976,6 +5832,40 @@ export interface RollbackIncomplete {
    * The session rolled back.
    */
   session: string;
+}
+/**
+ * `RULE_DENIED`: a command rule refuses `command` (`rule`, its `layer` and `source`; `matchedAs`,
+ * the old or sibling name it matched through); a workspace tool's call in the provider requests'
+ * words (`builtin/workspace-rules.ts`: `reason`, and `rule` and `layer` when a rule decided).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RuleDenied".
+ */
+export interface RuleDenied {
+  command?: string | null;
+  layer?: string | null;
+  matchedAs?: string | null;
+  reason?: string | null;
+  rule?: string | null;
+  source?: string | null;
+}
+/**
+ * `SANDBOX_DISABLED`: a warning; the `profile` runs unconfined on this `os` (`reason`:
+ * `landlockDisabled`, `profileNotReady`, `spawnerUnconfined`); the worker profile's names the
+ * job host's spawner (`sandbox`); a CLI session whose home cannot be granted (`reason:
+ * cliHomeNotGranted`, `cliHome: notGranted`, the owner `question` it waits on;
+ * `agent/sandbox.ts` `cliHomeWarning`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SandboxDisabled".
+ */
+export interface SandboxDisabled {
+  cliHome?: string | null;
+  os: string;
+  profile: string;
+  question?: string | null;
+  reason: string;
+  sandbox?: string | null;
 }
 /**
  * `SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong
@@ -4019,6 +5909,153 @@ export interface SandboxNetworkUnfiltered {
   reason: NetworkUnfilteredReason;
 }
 /**
+ * `SANDBOX_UNAVAILABLE`: the `profile`'s sandbox cannot be applied on this `os`, which lacks
+ * `need` (a CLI session's, with its `harness` and `sessionId`; a process that could not start,
+ * the `program`; a warm worker's grant, the `step`); the job host's spawner refused a helper
+ * (fin-node's `host_error`, relayed unchanged by `jobs/helpers.ts`: `reason`, `error`); the Windows no-network filter could not be changed (the console's `exit`, `status` or
+ * `installed`, and `stderr`); a warning's relays (`enabled`, `sandbox`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SandboxUnavailable".
+ */
+export interface SandboxUnavailable {
+  asset?: string | null;
+  enabled?: number | null;
+  error?: string | null;
+  exit?: number | null;
+  fix?: string | null;
+  harness?: string | null;
+  installed?: boolean | null;
+  job?: string | null;
+  need?: string | null;
+  os?: string | null;
+  profile?: string | null;
+  program?: string | null;
+  reason?: string | null;
+  sandbox?: string | null;
+  sessionId?: string | null;
+  status?: string | null;
+  stderr?: string | null;
+  step?: string | null;
+}
+/**
+ * `SAVED_PROMPT_UNKNOWN`: no saved prompt `name`; `prompts`, the ones there are.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SavedPromptUnknown".
+ */
+export interface SavedPromptUnknown {
+  name: string;
+  prompts: string[];
+}
+/**
+ * `SCHEMA_VERSION`: a document of a model schema this code cannot read or upgrade: a
+ * `kind` (`record`, `snapshot`, …) at `schemaVersion` with no step to `supported`, or one
+ * that is a pre-release format (`txId` as stored: any JSON); a transaction or ops at
+ * `actual` where `expected` is read (`reason` `skewBreaking`, `assetLocation`,
+ * `newInSchema9`; the `op` and `opIndex` it fails at); a project file's (`path`); `fin`'s
+ * probed `field`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SchemaVersion".
+ */
+export interface SchemaVersion {
+  actual?: number | null;
+  asset?: string | null;
+  expected?: number | null;
+  field?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  line?: number | null;
+  op?: string | null;
+  opIndex?: number | null;
+  path?: string | null;
+  reason?: string | null;
+  schemaVersion?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  supported?: number | null;
+  txId?: unknown;
+}
+/**
+ * `SECRET_STORE_UNAVAILABLE`: the keychain or secrets folder cannot be used (`reason`; the
+ * folder's `what` and I/O error `kind`; the server's `platform`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SecretStoreUnavailable".
+ */
+export interface SecretStoreUnavailable {
+  kind?: string | null;
+  platform?: string | null;
+  reason?: string | null;
+  what?: string | null;
+}
+/**
+ * `SEED_DIFFERS`, a status warning: the folder snapshots this database was rebuilt from
+ * differ from the log's replay at `seqs` (branch → seq: any JSON); `readOnly` the branches
+ * that wait; the rebuild is `rebuild` (`waiting`, `due`, with how many seeds it `discarded`)
+ * or `rebuildFailed` (its code).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SeedDiffers".
+ */
+export interface SeedDiffers {
+  asset?: string | null;
+  compactionWaits: boolean;
+  discarded?: number | null;
+  fix?: string | null;
+  job?: string | null;
+  readOnly: string[];
+  rebuild?: string | null;
+  rebuildFailed?: string | null;
+  seqs: unknown;
+}
+/**
+ * `SEED_PARTIAL`, a status warning: seeds at `seqs` (branch → seq: any JSON) this Finisher
+ * reads only in part; their supersede waits.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SeedPartial".
+ */
+export interface SeedPartial {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  seqs: unknown;
+  supersedeWaits: boolean;
+}
+/**
+ * `SEED_UNCOMPARED`, a status warning: the replay comparing the seeds at `seqs` (branch →
+ * seq: any JSON) is pending, its last step on `branch` failed (`replayFailed`, its code).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SeedUncompared".
+ */
+export interface SeedUncompared {
+  asset?: string | null;
+  branch: string;
+  compactionWaits: boolean;
+  fix?: string | null;
+  job?: string | null;
+  replayFailed: string;
+  seqs: unknown;
+}
+/**
+ * `SEGMENT_COLLISION` (export): the segment at `path` of `branch` is another one (`reason`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SegmentCollision".
+ */
+export interface SegmentCollision {
+  asset?: string | null;
+  branch: string;
+  fix?: string | null;
+  job?: string | null;
+  path: string;
+  reason: string;
+}
+/**
  * `SERVER_TOO_OLD` (#720): a client one model step ahead of its server, whose edits that server
  * cannot read (a breaking step ahead, or the server's own `SCHEMA_VERSION` refusal of the
  * client's newer stamp). Final: the copy follows read-only; the fix is to update the server.
@@ -4035,6 +6072,59 @@ export interface ServerTooOld {
    * The model schema the server runs.
    */
   serverSchema: number;
+}
+/**
+ * `SESSION_BUSY`: the session's `status` takes no run now; a provider `instance` with a turn
+ * running (`reason: runEnded`, a steer that came too late); a rollback with live `children`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SessionBusy".
+ */
+export interface SessionBusy {
+  children?: string[] | null;
+  instance?: string | null;
+  reason?: string | null;
+  status?: string | null;
+}
+/**
+ * `SESSION_ENDED`: the session (`sessionId`, or the parent's) ended or is ending (`status`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SessionEnded".
+ */
+export interface SessionEnded {
+  sessionId?: string | null;
+  status?: string | null;
+}
+/**
+ * `SESSION_INTERRUPTED`: the session (`status`) or its run (`runId`) is interrupted, a provider
+ * `instance` is closed, a tool or model call was stopped (`{}`, or `reason: noRun`); a Claude Code
+ * turn that ended while Finisher interrupted it carries the adapter's turn facts, the API's error
+ * status as `httpStatus` (`status` is the session's here).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SessionInterrupted".
+ */
+export interface SessionInterrupted {
+  harness?: string | null;
+  httpStatus?: number | null;
+  instance?: string | null;
+  reason?: string | null;
+  runId?: string | null;
+  sessionId?: string | null;
+  status?: string | null;
+  subtype?: string | null;
+  terminalReason?: string | null;
+}
+/**
+ * `SESSION_NOT_FOUND`: no agent session `sessionId` the caller may see; a credential that is no
+ * session's sends `{}`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SessionNotFound".
+ */
+export interface SessionNotFound {
+  sessionId?: string | null;
 }
 /**
  * `SHM_REFUSED` (sub-project 6 spec §17): a job's mapped or staged `file` failed `fin-shm`'s
@@ -4059,6 +6149,44 @@ export interface ShmRefused {
   size?: number | null;
 }
 /**
+ * `SLIDE_BLOCKED` (`item.slide`): no room to slide by `delta`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SlideBlocked".
+ */
+export interface SlideBlocked {
+  asset?: string | null;
+  delta: Rational;
+  fix?: string | null;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  track: string;
+}
+/**
+ * `SLOT_UNKNOWN` (`params::item`): a graphic slot template `asset` lacks, or one of a `kind`
+ * that cannot be set; `slots` the template's.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SlotUnknown".
+ */
+export interface SlotUnknown {
+  asset: string;
+  fix?: string | null;
+  item?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  slot: string;
+  slots: string[];
+}
+/**
  * `SOURCE_OUT_OF_RANGE` (an export's warning, spec §10.2): `item`'s source `time` fell outside
  * its original's frames at the timeline's `at`, so its first or last frame was drawn.
  *
@@ -4076,6 +6204,76 @@ export interface SourceOutOfRange {
   items?: ExportSkipRow[] | null;
   job?: string | null;
   time: string;
+}
+/**
+ * `SRT_EMPTY_CUE`, a warning of the SRT import: the cue at timing `line` holds only tags
+ * and was dropped.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SrtEmptyCue".
+ */
+export interface SrtEmptyCue {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  line: number;
+}
+/**
+ * `SRT_INVALID`: an SRT file breaking the format at `line` (1-based), or one `fin caption`
+ * cannot read as UTF-8 (`path`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SrtInvalid".
+ */
+export interface SrtInvalid {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  path?: string | null;
+}
+/**
+ * `SRT_OVERLAP_TRIMMED`, a warning of the SRT import: the cue at timing `line` ended after
+ * the next started and now ends there.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SrtOverlapTrimmed".
+ */
+export interface SrtOverlapTrimmed {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  line: number;
+}
+/**
+ * `SRT_SHORT_CUE`, a warning of the SRT import: the cue at timing `line` is shorter than a
+ * frame and was dropped.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SrtShortCue".
+ */
+export interface SrtShortCue {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
+  line: number;
+}
+/**
+ * `STYLE_IN_USE` (`style.remove`): the captions that use the style.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "StyleInUse".
+ */
+export interface StyleInUse {
+  asset?: string | null;
+  fix?: string | null;
+  items: string[];
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  style: string;
 }
 /**
  * `SVG_INVALID` (6D Decision 13): the SVG does not parse or convert, is not UTF-8 or has no
@@ -4210,6 +6408,77 @@ export interface ThirdPartyCodeNotAccepted {
   confined: boolean;
 }
 /**
+ * `TIMELINE_NESTED` (`timeline.remove`): the nested items that show it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TimelineNested".
+ */
+export interface TimelineNested {
+  asset?: string | null;
+  fix?: string | null;
+  items: string[];
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  timeline: string;
+}
+/**
+ * `TIMELINE_NOT_EMPTY` (`timeline.set` of the rate): the items it holds.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TimelineNotEmpty".
+ */
+export interface TimelineNotEmpty {
+  asset?: string | null;
+  fix?: string | null;
+  items: string[];
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  timeline: string;
+}
+/**
+ * `TIME_OVERFLOW`: a rational time or a sample index past 64 bits; `input` the time as
+ * written when a parse overflowed (`fin` adds the flag's `field`), else `{}`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TimeOverflow".
+ */
+export interface TimeOverflow {
+  asset?: string | null;
+  field?: string | null;
+  fix?: string | null;
+  input?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+}
+/**
+ * `TOOL_NAME_COLLISION`: two command `names` map to one `toolName`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ToolNameCollision".
+ */
+export interface ToolNameCollision {
+  names: string[];
+  toolName: string;
+}
+/**
+ * `TOOL_TIMEOUT`: the built-in agent's `fin` call ran past `timeoutMs`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ToolTimeout".
+ */
+export interface ToolTimeout {
+  timeoutMs: number;
+}
+/**
  * `TOO_MANY_PLANS` (8A Task 9b): the principal's kind may hold `limit` open plans.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -4227,6 +6496,63 @@ export interface TooManyPlans {
  */
 export interface TooManySuggestions {
   limit: number;
+}
+/**
+ * `TRACK_KIND_MISMATCH`: an item, effect, mask, transition or asset stream that does not fit
+ * the track's kind (`trackKind`); `kind` the item's, effect's or transition's kind;
+ * `reason: notYet` for a generator, whose track rule is the client's alone.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TrackKindMismatch".
+ */
+export interface TrackKindMismatch {
+  asset?: string | null;
+  fix?: string | null;
+  item?: string | null;
+  job?: string | null;
+  kind?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  reason?: string | null;
+  segment?: string | null;
+  seq?: number | null;
+  track: string;
+  trackKind: string;
+}
+/**
+ * `TRACK_LOCKED` (`ops::util::lock`): an item op on a locked track (`item` the item it
+ * names, null for a track-wide op).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TrackLocked".
+ */
+export interface TrackLocked {
+  asset?: string | null;
+  fix?: string | null;
+  item?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  track: string;
+}
+/**
+ * `TRACK_NOT_EMPTY` (`track.remove` without `withItems`): the items it holds.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TrackNotEmpty".
+ */
+export interface TrackNotEmpty {
+  asset?: string | null;
+  fix?: string | null;
+  items: string[];
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  track: string;
 }
 /**
  * `TRANSIENT_TOO_LARGE` (arch D50, #321): a drag's transient overlay (`fin-wasm`
@@ -4249,6 +6575,61 @@ export interface TransientTooLarge {
    * What is counted: `ops`, or `bytes` of op JSON as passed.
    */
   what: "ops" | "bytes";
+}
+/**
+ * `TRANSITION_EXISTS` (`transition.set`): the cut `between` holds `transition` already.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TransitionExists".
+ */
+export interface TransitionExists {
+  asset?: string | null;
+  between: string[];
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  transition: string;
+}
+/**
+ * `TRANSITION_INVALID` (`ops::util::prune`): a transition left invalid by the transaction.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TransitionInvalid".
+ */
+export interface TransitionInvalid {
+  asset?: string | null;
+  between: string[];
+  fix?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  track: string;
+  transition: string;
+}
+/**
+ * `TRANSITION_NO_HANDLES` (`transition.set`): the item on `side` (`out` or `in`) has `have`
+ * seconds of source past the cut; the transition reads `need`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TransitionNoHandles".
+ */
+export interface TransitionNoHandles {
+  asset?: string | null;
+  fix?: string | null;
+  have: Rational;
+  item: string;
+  job?: string | null;
+  line?: number | null;
+  need: Rational;
+  opIndex?: number | null;
+  segment?: string | null;
+  seq?: number | null;
+  side: string;
 }
 /**
  * `TUF_DELEGATION`: delegated `role` breaks the registry's delegation rules, or lists `target`
@@ -4318,6 +6699,57 @@ export interface TufThreshold {
   role: string;
   threshold: number;
   valid: number;
+}
+/**
+ * `TX_SET_ASIDE` (`fin`'s retry): transaction `txId` committed once but was set aside on
+ * `branch` for `reason` (`origin` the set-aside's).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TxSetAside".
+ */
+export interface TxSetAside {
+  asset?: string | null;
+  branch: string;
+  fix?: string | null;
+  job?: string | null;
+  origin: string;
+  reason: string;
+  txId: string;
+}
+/**
+ * `TX_TOO_LARGE`: transaction `txId` is `bytes` long as a record, past `limit`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TxTooLarge".
+ */
+export interface TxTooLarge {
+  asset?: string | null;
+  bytes: number;
+  fix?: string | null;
+  job?: string | null;
+  limit: number;
+  line?: number | null;
+  txId: string;
+}
+/**
+ * `UNBOUND_PLACEHOLDER`: a placeholder no earlier op of the transaction binds, or one a
+ * stored record has no binding for (replay, `record`, a migration: `opIndex` and `rev`);
+ * an item's parameter check names the `item`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UnboundPlaceholder".
+ */
+export interface UnboundPlaceholder {
+  asset?: string | null;
+  fix?: string | null;
+  item?: string | null;
+  job?: string | null;
+  line?: number | null;
+  opIndex?: number | null;
+  placeholder: string;
+  rev?: number | null;
+  segment?: string | null;
+  seq?: number | null;
 }
 /**
  * `UNKNOWN_MESSAGE` (fin-jobhost): the host's reply to a message type it does not know from a
@@ -4403,6 +6835,50 @@ export interface UnsupportedTransform {
   message?: string | null;
   path?: string | null;
   projectionType?: number | null;
+}
+/**
+ * `VERIFY_FAILED` (`fin project verify`): the checks that `failed` (by name) and the whole
+ * `report` (any JSON: `project.verify`'s answer).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "VerifyFailed".
+ */
+export interface VerifyFailed {
+  asset?: string | null;
+  failed: string[];
+  fix?: string | null;
+  job?: string | null;
+  report: unknown;
+}
+/**
+ * `WAIT_TIMEOUT`: what was waited for did not end in `timeoutMs`: the `jobs` (`fin wait`,
+ * `jobs.wait`), a media request's `job` (its waiter adds it) or a probe's file `path`, an agent's
+ * children (`ids`, with each one's state as `children`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WaitTimeout".
+ */
+export interface WaitTimeout {
+  asset?: string | null;
+  children?: WaitChild[] | null;
+  fix?: string | null;
+  ids?: string[] | null;
+  job?: string | null;
+  jobs?: string[] | null;
+  path?: string | null;
+  timeoutMs?: number | null;
+}
+/**
+ * One child of an agent's wait (`WAIT_TIMEOUT.children`): its session id, status, and whether it
+ * is still queued.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WaitChild".
+ */
+export interface WaitChild {
+  child: string;
+  queued?: boolean | null;
+  status: string;
 }
 /**
  * `WORD_RANGE_INVALID` (fin-core `analysis::words`, `compose`): `words` is what the caller
@@ -4558,6 +7034,16 @@ export interface WorkerUnavailable {
   reason?: string | null;
   what?: string | null;
 }
+/**
+ * `WORKSPACE_FULL`: the session's workspace would hold `used` bytes, past its `limit`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WorkspaceFull".
+ */
+export interface WorkspaceFull {
+  limit: number;
+  used: number;
+}
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /**
@@ -4571,6 +7057,34 @@ export const stored = <A>(name: string): Schema.Codec<A> =>
     .check(Schema.makeFilter(() => true, { toJsonSchema: () => ({ "x-stored": name }) }))
     .pipe(Schema.decodeTo(Schema.Unknown, SchemaTransformation.passthrough({ strict: false }))) as unknown as Schema.Codec<A>;
 
+export const AccountConfirmStaleSchema = Schema.Struct({
+  accountHash: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.String,
+  shown: Schema.String,
+});
+export const accountConfirmStaleMatches: Same<typeof AccountConfirmStaleSchema.Type, AccountConfirmStale> = true;
+export const AgentArgsSchema = Schema.Struct({
+  field: Schema.String,
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  min: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  params: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  prompt: Schema.String,
+  reason: Schema.String,
+  values: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+});
+export const agentArgsMatches: Same<typeof AgentArgsSchema.Type, AgentArgs> = true;
+export const AlreadyLinkedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  link: Schema.String,
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const alreadyLinkedMatches: Same<typeof AlreadyLinkedSchema.Type, AlreadyLinked> = true;
 export const AnalysisFailedSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -4594,6 +7108,40 @@ export const AnalyzerNotFoundSchema = Schema.Struct({
   language: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const analyzerNotFoundMatches: Same<typeof AnalyzerNotFoundSchema.Type, AnalyzerNotFound> = true;
+export const ApplyInvalidSchema = Schema.Struct({
+  error: Schema.Unknown,
+  index: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const applyInvalidMatches: Same<typeof ApplyInvalidSchema.Type, ApplyInvalid> = true;
+export const ApprovalDeniedSchema = Schema.Struct({
+  approval: Schema.String,
+  by: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  decision: Schema.String,
+});
+export const approvalDeniedMatches: Same<typeof ApprovalDeniedSchema.Type, ApprovalDenied> = true;
+export const ApprovalExpiredSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const approvalExpiredMatches: Same<typeof ApprovalExpiredSchema.Type, ApprovalExpired> = true;
+export const ApprovalLimitSchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  open: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  scope: Schema.String,
+  waits: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const approvalLimitMatches: Same<typeof ApprovalLimitSchema.Type, ApprovalLimit> = true;
+export const ApprovalNotFoundSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const approvalNotFoundMatches: Same<typeof ApprovalNotFoundSchema.Type, ApprovalNotFound> = true;
+export const ApprovalPendingSchema = Schema.Struct({
+  approval: Schema.String,
+  command: Schema.String,
+  expiresAt: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  reused: Schema.Boolean,
+  tag: Schema.String,
+});
+export const approvalPendingMatches: Same<typeof ApprovalPendingSchema.Type, ApprovalPending> = true;
 export const ArtifactNotFoundSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -4667,6 +7215,28 @@ export const AssetRootUnmappedSchema = Schema.Struct({
   root: Schema.Unknown,
 });
 export const assetRootUnmappedMatches: Same<typeof AssetRootUnmappedSchema.Type, AssetRootUnmapped> = true;
+export const AssetTooLargeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const assetTooLargeMatches: Same<typeof AssetTooLargeSchema.Type, AssetTooLarge> = true;
+export const AssetTypeUnsupportedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  detected: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  firstPts: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const assetTypeUnsupportedMatches: Same<typeof AssetTypeUnsupportedSchema.Type, AssetTypeUnsupported> = true;
 export const ExportSkippedEffectSchema = Schema.Struct({
   effect: Schema.String,
   item: Schema.String,
@@ -4695,6 +7265,115 @@ export const AudioStretchExtremeSchema = Schema.Struct({
   speed: Schema.String,
 });
 export const audioStretchExtremeMatches: Same<typeof AudioStretchExtremeSchema.Type, AudioStretchExtreme> = true;
+export const BaseRevAheadSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  branch: Schema.String,
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fromRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  head: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  seenRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const baseRevAheadMatches: Same<typeof BaseRevAheadSchema.Type, BaseRevAhead> = true;
+export const BinCycleSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bin: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  parent: Schema.String,
+  path: Schema.mutable(Schema.Array(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const binCycleMatches: Same<typeof BinCycleSchema.Type, BinCycle> = true;
+export const BinNotEmptySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  assets: Schema.mutable(Schema.Array(Schema.String)),
+  bin: Schema.String,
+  bins: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const binNotEmptyMatches: Same<typeof BinNotEmptySchema.Type, BinNotEmpty> = true;
+export const BindingsMismatchSchema = Schema.Struct({
+  allocated: Schema.Unknown,
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  recorded: Schema.Unknown,
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const bindingsMismatchMatches: Same<typeof BindingsMismatchSchema.Type, BindingsMismatch> = true;
+export const BranchAmbiguousSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  candidates: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  name: Schema.String,
+});
+export const branchAmbiguousMatches: Same<typeof BranchAmbiguousSchema.Type, BranchAmbiguous> = true;
+export const BranchArchivedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  name: Schema.String,
+});
+export const branchArchivedMatches: Same<typeof BranchArchivedSchema.Type, BranchArchived> = true;
+export const BranchInUseSchema = Schema.Struct({
+  branch: Schema.String,
+  sessionId: Schema.String,
+});
+export const branchInUseMatches: Same<typeof BranchInUseSchema.Type, BranchInUse> = true;
+export const BranchNotFoundSchema = Schema.Struct({
+  alternatives: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const branchNotFoundMatches: Same<typeof BranchNotFoundSchema.Type, BranchNotFound> = true;
+export const BudgetNeededSchema = Schema.Struct({
+  moneyMicros: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  tokens: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  wallMs: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+export const budgetNeededMatches: Same<typeof BudgetNeededSchema.Type, BudgetNeeded> = true;
+export const BudgetExceededSchema = Schema.Struct({
+  approval: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asked: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  clearsAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  codexErrorInfo: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.String,
+  limit: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  needed: Schema.optionalKey(Schema.NullOr(BudgetNeededSchema)),
+  remaining: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  session: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  subtype: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  terminalReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  used: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+export const budgetExceededMatches: Same<typeof BudgetExceededSchema.Type, BudgetExceeded> = true;
 export const CacheIoSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cache: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -4719,6 +7398,35 @@ export const CallTooLargeSchema = Schema.Struct({
   method: Schema.String,
 });
 export const callTooLargeMatches: Same<typeof CallTooLargeSchema.Type, CallTooLarge> = true;
+export const CaptionOverflowSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  lines: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  maxLines: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  maxWidth: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  missing: Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  width: Schema.Number,
+});
+export const captionOverflowMatches: Same<typeof CaptionOverflowSchema.Type, CaptionOverflow> = true;
+export const CaptionTooLongSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  words: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const captionTooLongMatches: Same<typeof CaptionTooLongSchema.Type, CaptionTooLong> = true;
 export const MatteViaSchema = Schema.Struct({
   mask: Schema.optionalKey(Schema.NullOr(Schema.String)),
   source: Schema.String,
@@ -4764,6 +7472,10 @@ export const CaptionsUnmeasuredSchema = Schema.Struct({
   warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
 });
 export const captionsUnmeasuredMatches: Same<typeof CaptionsUnmeasuredSchema.Type, CaptionsUnmeasured> = true;
+export const CatalogueInvalidSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const catalogueInvalidMatches: Same<typeof CatalogueInvalidSchema.Type, CatalogueInvalid> = true;
 export const CheckpointTooLargeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -4771,6 +7483,51 @@ export const CheckpointTooLargeSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const checkpointTooLargeMatches: Same<typeof CheckpointTooLargeSchema.Type, CheckpointTooLarge> = true;
+export const RationalSchema = Schema.String.check(Schema.isPattern(new RegExp("^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$", "u")));
+export const rationalMatches: Same<typeof RationalSchema.Type, Rational> = true;
+export const ClipEmptySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  clip: Schema.String,
+  duration: RationalSchema,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.String,
+});
+export const clipEmptyMatches: Same<typeof ClipEmptySchema.Type, ClipEmpty> = true;
+export const ClipNegativeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  clip: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sourceIn: RationalSchema,
+  start: RationalSchema,
+  track: Schema.String,
+});
+export const clipNegativeMatches: Same<typeof ClipNegativeSchema.Type, ClipNegative> = true;
+export const ClipOverlapSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  clips: Schema.mutable(Schema.Array(Schema.String)),
+  end: RationalSchema,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  start: RationalSchema,
+  track: Schema.String,
+});
+export const clipOverlapMatches: Same<typeof ClipOverlapSchema.Type, ClipOverlap> = true;
 export const CodecAdapterSchema = Schema.Struct({
   deviceId: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   driverMajor: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -4861,10 +7618,110 @@ export const CommandRetiredSchema = Schema.Struct({
   use: Schema.String,
 });
 export const commandRetiredMatches: Same<typeof CommandRetiredSchema.Type, CommandRetired> = true;
+export const ConfirmationRequiredSchema = Schema.Struct({
+  reason: Schema.String,
+  tag: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  where: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const confirmationRequiredMatches: Same<typeof ConfirmationRequiredSchema.Type, ConfirmationRequired> = true;
+export const RedoFailedSchema = Schema.Struct({
+  branch: Schema.String,
+  code: Schema.String,
+});
+export const redoFailedMatches: Same<typeof RedoFailedSchema.Type, RedoFailed> = true;
+export const ConflictDetailsSchema = Schema.Struct({
+  afterSeq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  againstTx: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  author: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  conflicts: Schema.optionalKey(Schema.Unknown),
+  conflictsFrom: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  conflictsNext: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  conflictsTotal: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  dropTx: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  droppedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expectHead: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  got: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  head: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  itemId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  late: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  ops: Schema.optionalKey(Schema.Unknown),
+  partial: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  redoFailed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(RedoFailedSchema)))),
+  redone: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  rev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  rule: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seen: Schema.optionalKey(Schema.Unknown),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  timeline: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  toRun: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  tx: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  undone: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  why: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const conflictDetailsMatches: Same<typeof ConflictDetailsSchema.Type, ConflictDetails> = true;
+export const ConsoleNeedsTtySchema = Schema.Struct({
+  command: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const consoleNeedsTtyMatches: Same<typeof ConsoleNeedsTtySchema.Type, ConsoleNeedsTty> = true;
 export const CopyleftNotAcceptedSchema = Schema.Struct({
   spdx: Schema.String,
 });
 export const copyleftNotAcceptedMatches: Same<typeof CopyleftNotAcceptedSchema.Type, CopyleftNotAccepted> = true;
+export const DbCorruptSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.String,
+  problem: Schema.String,
+});
+export const dbCorruptMatches: Same<typeof DbCorruptSchema.Type, DbCorrupt> = true;
+export const DbErrorSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  folder: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  found: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  loop: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const dbErrorMatches: Same<typeof DbErrorSchema.Type, DbError> = true;
+export const DbInUseSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lock: Schema.String,
+});
+export const dbInUseMatches: Same<typeof DbInUseSchema.Type, DbInUse> = true;
+export const DbTooNewSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dbVersion: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  minReaderVersion: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  path: Schema.String,
+  supported: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const dbTooNewMatches: Same<typeof DbTooNewSchema.Type, DbTooNew> = true;
 export const DecodeFailedSchema = Schema.Struct({
   asked: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -4918,6 +7775,40 @@ export const DecoderHungSchema = Schema.Struct({
   message: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const decoderHungMatches: Same<typeof DecoderHungSchema.Type, DecoderHung> = true;
+export const DepthExceededSchema = Schema.Struct({
+  children: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  depth: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  kind: Schema.String,
+  live: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  role: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rootSession: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const depthExceededMatches: Same<typeof DepthExceededSchema.Type, DepthExceeded> = true;
+export const DuplicateIdSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.String,
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const duplicateIdMatches: Same<typeof DuplicateIdSchema.Type, DuplicateId> = true;
+export const DuplicatePlaceholderSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  placeholder: Schema.String,
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const duplicatePlaceholderMatches: Same<typeof DuplicatePlaceholderSchema.Type, DuplicatePlaceholder> = true;
 export const EditTooNewSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   clientSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -4936,6 +7827,13 @@ export const EncoderHungSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const encoderHungMatches: Same<typeof EncoderHungSchema.Type, EncoderHung> = true;
+export const ExecPolicyFileSchema = Schema.Struct({
+  count: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  failed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  in: Schema.String,
+  path: Schema.String,
+});
+export const execPolicyFileMatches: Same<typeof ExecPolicyFileSchema.Type, ExecPolicyFile> = true;
 export const ExportViewportSchema = Schema.Struct({
   height: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   width: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -5053,6 +7951,38 @@ export const FetchTargetSchema = Schema.Struct({
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fetchTargetMatches: Same<typeof FetchTargetSchema.Type, FetchTarget> = true;
+export const FileTooLargeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  path: Schema.String,
+  size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const fileTooLargeMatches: Same<typeof FileTooLargeSchema.Type, FileTooLarge> = true;
+export const FontCatalogInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  family: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.String,
+  rule: Schema.String,
+});
+export const fontCatalogInvalidMatches: Same<typeof FontCatalogInvalidSchema.Type, FontCatalogInvalid> = true;
+export const FontInUseSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.mutable(Schema.Array(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.String,
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  styles: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const fontInUseMatches: Same<typeof FontInUseSchema.Type, FontInUse> = true;
 export const FontMissingSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5062,6 +7992,38 @@ export const FontMissingSchema = Schema.Struct({
   sha256: Schema.String,
 });
 export const fontMissingMatches: Same<typeof FontMissingSchema.Type, FontMissing> = true;
+export const FontNotInCatalogSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  catalogVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  entry: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  families: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  family: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  italic: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  requested: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  script: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  style: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  weight: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  weights: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))))),
+});
+export const fontNotInCatalogMatches: Same<typeof FontNotInCatalogSchema.Type, FontNotInCatalog> = true;
+export const FontPinnedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.String,
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sha256: Schema.String,
+  wanted: Schema.String,
+});
+export const fontPinnedMatches: Same<typeof FontPinnedSchema.Type, FontPinned> = true;
 export const FontUnpinnedItemSchema = Schema.Union([Schema.String, SkipOfFrameSchema]);
 export const fontUnpinnedItemMatches: Same<typeof FontUnpinnedItemSchema.Type, FontUnpinnedItem> = true;
 export const FontUnpinnedSchema = Schema.Struct({
@@ -5086,6 +8048,22 @@ export const FormatTemplateInvalidSchema = Schema.Struct({
   template: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const formatTemplateInvalidMatches: Same<typeof FormatTemplateInvalidSchema.Type, FormatTemplateInvalid> = true;
+export const GenesisShownSchema = Schema.Struct({
+  name: Schema.String,
+  rate: Schema.String,
+});
+export const genesisShownMatches: Same<typeof GenesisShownSchema.Type, GenesisShown> = true;
+export const GenesisMismatchSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.String,
+  files: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  found: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  from: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  genesis: Schema.optionalKey(Schema.NullOr(GenesisShownSchema)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const genesisMismatchMatches: Same<typeof GenesisMismatchSchema.Type, GenesisMismatch> = true;
 export const GpuDeviceLostSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5124,6 +8102,15 @@ export const GpuUnavailableSchema = Schema.Struct({
   wanted: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const gpuUnavailableMatches: Same<typeof GpuUnavailableSchema.Type, GpuUnavailable> = true;
+export const GuideTopicUnknownSchema = Schema.Struct({
+  topic: Schema.String,
+  topics: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const guideTopicUnknownMatches: Same<typeof GuideTopicUnknownSchema.Type, GuideTopicUnknown> = true;
+export const HarnessUnknownSchema = Schema.Struct({
+  harness: Schema.String,
+});
+export const harnessUnknownMatches: Same<typeof HarnessUnknownSchema.Type, HarnessUnknown> = true;
 export const HelperFailedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   code: Schema.String,
@@ -5132,12 +8119,233 @@ export const HelperFailedSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const helperFailedMatches: Same<typeof HelperFailedSchema.Type, HelperFailed> = true;
+export const HistoryRewoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  expectedIncarnation: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  generation: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  incarnation: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  seenRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const historyRewoundMatches: Same<typeof HistoryRewoundSchema.Type, HistoryRewound> = true;
+export const HookBlockedSchema = Schema.Struct({
+  event: Schema.String,
+  failure: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  handler: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  hook: Schema.String,
+  layer: Schema.String,
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pluginState: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+  timeoutS: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+export const hookBlockedMatches: Same<typeof HookBlockedSchema.Type, HookBlocked> = true;
+export const HookTimeoutSchema = Schema.Struct({
+  event: Schema.String,
+  hook: Schema.String,
+  layer: Schema.String,
+  timeoutS: Schema.Number,
+});
+export const hookTimeoutMatches: Same<typeof HookTimeoutSchema.Type, HookTimeout> = true;
 export const HostGoneSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const hostGoneMatches: Same<typeof HostGoneSchema.Type, HostGone> = true;
+export const InsertInsideClipSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: RationalSchema,
+  clip: Schema.String,
+  end: RationalSchema,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  nearest: RationalSchema,
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  start: RationalSchema,
+  track: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const insertInsideClipMatches: Same<typeof InsertInsideClipSchema.Type, InsertInsideClip> = true;
+export const InvalidArgumentSchema = Schema.Struct({
+  call: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  from: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  sample: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  to: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+export const invalidArgumentMatches: Same<typeof InvalidArgumentSchema.Type, InvalidArgument> = true;
+export const InvalidFormatSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  schemaVersion: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  txId: Schema.optionalKey(Schema.Unknown),
+  what: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const invalidFormatMatches: Same<typeof InvalidFormatSchema.Type, InvalidFormat> = true;
+export const InvalidIdSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  prefix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  ref: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const invalidIdMatches: Same<typeof InvalidIdSchema.Type, InvalidId> = true;
+export const InvalidNameSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  input: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const invalidNameMatches: Same<typeof InvalidNameSchema.Type, InvalidName> = true;
+export const InvalidOpSchema = Schema.Struct({
+  actual: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  afterSeq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  archived: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  assetKind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  between: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  codePoint: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  effect: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  end: Schema.optionalKey(Schema.NullOr(RationalSchema)),
+  face: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  from: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  generator: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  group: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  head: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  height: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  into: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  itemKind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  maxNameBytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  mirrorOf: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  op: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  owner: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.Unknown),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  ref: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  source: Schema.optionalKey(Schema.Unknown),
+  stack: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  start: Schema.optionalKey(Schema.NullOr(RationalSchema)),
+  step: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  style: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  timeline: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  to: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  track: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  transition: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  why: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  width: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  with: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  word: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  wordRange: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))))),
+});
+export const invalidOpMatches: Same<typeof InvalidOpSchema.Type, InvalidOp> = true;
+export const PatchKindSchema = Schema.Literals(["asset", "bin", "style", "timeline", "track", "item"]);
+export const patchKindMatches: Same<typeof PatchKindSchema.Type, PatchKind> = true;
+export const InvalidPatchSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: PatchKindSchema,
+  reason: Schema.String,
+});
+export const invalidPatchMatches: Same<typeof InvalidPatchSchema.Type, InvalidPatch> = true;
+export const InvalidPathSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  library: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const invalidPathMatches: Same<typeof InvalidPathSchema.Type, InvalidPath> = true;
+export const InvalidTimeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  canonical: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  input: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  value: Schema.optionalKey(Schema.Unknown),
+});
+export const invalidTimeMatches: Same<typeof InvalidTimeSchema.Type, InvalidTime> = true;
+export const IoErrorSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  credentialId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  op: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  revoked: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  step: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const ioErrorMatches: Same<typeof IoErrorSchema.Type, IoError> = true;
 export const JobCancelledSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5270,6 +8478,21 @@ export const JobhostStateSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const jobhostStateMatches: Same<typeof JobhostStateSchema.Type, JobhostState> = true;
+export const KeyframeExistsSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: RationalSchema,
+  existing: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.String,
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.String,
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const keyframeExistsMatches: Same<typeof KeyframeExistsSchema.Type, KeyframeExists> = true;
 export const LayerUnavailableSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5299,10 +8522,44 @@ export const LayerUnavailableSchema = Schema.Struct({
   why: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const layerUnavailableMatches: Same<typeof LayerUnavailableSchema.Type, LayerUnavailable> = true;
+export const LeaseLostSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const leaseLostMatches: Same<typeof LeaseLostSchema.Type, LeaseLost> = true;
+export const LeaseTakeoverRefusedSchema = Schema.Struct({
+  ageServerMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  epoch: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  holder: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const leaseTakeoverRefusedMatches: Same<typeof LeaseTakeoverRefusedSchema.Type, LeaseTakeoverRefused> = true;
 export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
 export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
+export const LinkLegsOverlapSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.mutable(Schema.Array(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.String,
+});
+export const linkLegsOverlapMatches: Same<typeof LinkLegsOverlapSchema.Type, LinkLegsOverlap> = true;
+export const LocalEndpointUnencryptedSchema = Schema.Struct({
+  preset: Schema.String,
+});
+export const localEndpointUnencryptedMatches: Same<typeof LocalEndpointUnencryptedSchema.Type, LocalEndpointUnencrypted> = true;
 export const LoginPathUnreadSchema = Schema.Struct({
   attempts: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   retryInMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -5524,6 +8781,27 @@ export const MediaLimitSchema = Schema.Struct({
   width: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
 export const mediaLimitMatches: Same<typeof MediaLimitSchema.Type, MediaLimit> = true;
+export const ModeForbidsSchema = Schema.Struct({
+  command: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mode: Schema.String,
+});
+export const modeForbidsMatches: Same<typeof ModeForbidsSchema.Type, ModeForbids> = true;
+export const ModeInvalidSchema = Schema.Struct({
+  ceiling: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mode: Schema.String,
+  parentMode: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  role: Schema.String,
+});
+export const modeInvalidMatches: Same<typeof ModeInvalidSchema.Type, ModeInvalid> = true;
+export const ModelContextExceededSchema = Schema.Struct({
+  compaction: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  providerCode: Schema.optionalKey(Schema.Unknown),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  tokens: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  window: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const modelContextExceededMatches: Same<typeof ModelContextExceededSchema.Type, ModelContextExceeded> = true;
 export const ModelDownloadFailedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5561,6 +8839,15 @@ export const ModelMissingSchema = Schema.Struct({
   models: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const modelMissingMatches: Same<typeof ModelMissingSchema.Type, ModelMissing> = true;
+export const ModelUnknownSchema = Schema.Struct({
+  codexErrorInfo: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  providerCode: Schema.optionalKey(Schema.Unknown),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const modelUnknownMatches: Same<typeof ModelUnknownSchema.Type, ModelUnknown> = true;
 export const MountCacheUnsafeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5569,6 +8856,20 @@ export const MountCacheUnsafeSchema = Schema.Struct({
   options: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const mountCacheUnsafeMatches: Same<typeof MountCacheUnsafeSchema.Type, MountCacheUnsafe> = true;
+export const MoveIntoItselfSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: RationalSchema,
+  end: RationalSchema,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  start: RationalSchema,
+});
+export const moveIntoItselfMatches: Same<typeof MoveIntoItselfSchema.Type, MoveIntoItself> = true;
 export const NameChangeReasonSchema = Schema.Literals(["dropped", "retiredEarly", "revived", "noAlias", "removedEarly", "notRemoved"]);
 export const nameChangeReasonMatches: Same<typeof NameChangeReasonSchema.Type, NameChangeReason> = true;
 export const NameChangeSchema = Schema.Struct({
@@ -5577,8 +8878,165 @@ export const NameChangeSchema = Schema.Struct({
   reason: NameChangeReasonSchema,
 });
 export const nameChangeMatches: Same<typeof NameChangeSchema.Type, NameChange> = true;
+export const NameTakenSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  name: Schema.String,
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const nameTakenMatches: Same<typeof NameTakenSchema.Type, NameTaken> = true;
+export const NestedCycleSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  depth: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  maxDepth: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  timeline: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  timelines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+});
+export const nestedCycleMatches: Same<typeof NestedCycleSchema.Type, NestedCycle> = true;
+export const NestedTooLargeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  timelines: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const nestedTooLargeMatches: Same<typeof NestedTooLargeSchema.Type, NestedTooLarge> = true;
 export const NetworkUnfilteredReasonSchema = Schema.Literals(["filterMissing", "statusUnreadable"]);
 export const networkUnfilteredReasonMatches: Same<typeof NetworkUnfilteredReasonSchema.Type, NetworkUnfilteredReason> = true;
+export const NewerFormatSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  class: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.String,
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  minSchemaVersion: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  recordKind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  schemaVersion: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sinceRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sinceSeq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  supported: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const newerFormatMatches: Same<typeof NewerFormatSchema.Type, NewerFormat> = true;
+export const NotAProjectDbSchema = Schema.Struct({
+  applicationId: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  minReaderVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  userVersion: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+});
+export const notAProjectDbMatches: Same<typeof NotAProjectDbSchema.Type, NotAProjectDb> = true;
+export const NotAdjacentSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  between: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  edge: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  neighbour: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  with: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const notAdjacentMatches: Same<typeof NotAdjacentSchema.Type, NotAdjacent> = true;
+export const NotFoundTargetSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const notFoundTargetMatches: Same<typeof NotFoundTargetSchema.Type, NotFoundTarget> = true;
+export const NotFoundDetailsSchema = Schema.Struct({
+  alternatives: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  alternativesTotal: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  available: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  didYouMean: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fromNode: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  group: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  known: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  placeholder: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  ref: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  target: Schema.optionalKey(Schema.NullOr(NotFoundTargetSchema)),
+  template: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const notFoundDetailsMatches: Same<typeof NotFoundDetailsSchema.Type, NotFoundDetails> = true;
+export const NothingToRedoSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  author: Schema.String,
+  branch: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  partial: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  redoFailed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(RedoFailedSchema)))),
+  redone: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stack: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  toRun: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  undo: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  undoAuthor: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  undone: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+});
+export const nothingToRedoMatches: Same<typeof NothingToRedoSchema.Type, NothingToRedo> = true;
+export const NothingToUndoSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  author: Schema.String,
+  branch: Schema.String,
+  checkpointSeq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  partial: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  redoFailed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(RedoFailedSchema)))),
+  redone: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stack: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  toRun: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  undone: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+});
+export const nothingToUndoMatches: Same<typeof NothingToUndoSchema.Type, NothingToUndo> = true;
 export const OriginalsMissingSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   assets: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExportMissingOriginalSchema)))),
@@ -5596,6 +9054,21 @@ export const OriginalsMissingSchema = Schema.Struct({
   warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
 });
 export const originalsMissingMatches: Same<typeof OriginalsMissingSchema.Type, OriginalsMissing> = true;
+export const OverwriteSplitsItemSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  end: RationalSchema,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  from: RationalSchema,
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  start: RationalSchema,
+  to: RationalSchema,
+});
+export const overwriteSplitsItemMatches: Same<typeof OverwriteSplitsItemSchema.Type, OverwriteSplitsItem> = true;
 export const PackageTooLargeSchema = Schema.Struct({
   got: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -5607,6 +9080,66 @@ export const PackageUnsafeSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const packageUnsafeMatches: Same<typeof PackageUnsafeSchema.Type, PackageUnsafe> = true;
+export const ParamAnimatedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  keyframes: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.String,
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const paramAnimatedMatches: Same<typeof ParamAnimatedSchema.Type, ParamAnimated> = true;
+export const ParamNotAnimatableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.String,
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const paramNotAnimatableMatches: Same<typeof ParamNotAnimatableSchema.Type, ParamNotAnimatable> = true;
+export const ParamUnknownSchema = Schema.Struct({
+  alternatives: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  effects: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  specOnly: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+});
+export const paramUnknownMatches: Same<typeof ParamUnknownSchema.Type, ParamUnknown> = true;
+export const ParamWrongTypeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  got: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  input: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kinds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.String,
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  specOnly: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+});
+export const paramWrongTypeMatches: Same<typeof ParamWrongTypeSchema.Type, ParamWrongType> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records", "overlays"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
@@ -5887,6 +9420,13 @@ export const PluginTxInvalidSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginTxInvalidMatches: Same<typeof PluginTxInvalidSchema.Type, PluginTxInvalid> = true;
+export const PluginsUnconfinedSchema = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  os: Schema.String,
+  profile: Schema.String,
+  reason: Schema.String,
+});
+export const pluginsUnconfinedMatches: Same<typeof PluginsUnconfinedSchema.Type, PluginsUnconfined> = true;
 export const PoisonItemSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cause: Schema.String,
@@ -5909,6 +9449,246 @@ export const PreviewUnsupportedSchema = Schema.Struct({
   missing: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const previewUnsupportedMatches: Same<typeof PreviewUnsupportedSchema.Type, PreviewUnsupported> = true;
+export const PricingUnknownSchema = Schema.Struct({
+  model: Schema.String,
+  provider: Schema.String,
+});
+export const pricingUnknownMatches: Same<typeof PricingUnknownSchema.Type, PricingUnknown> = true;
+export const ProjectCopySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  original: Schema.String,
+  path: Schema.String,
+  projectId: Schema.String,
+});
+export const projectCopyMatches: Same<typeof ProjectCopySchema.Type, ProjectCopy> = true;
+export const ProjectDbMismatchSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dbProjectId: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.String,
+  projectId: Schema.String,
+});
+export const projectDbMismatchMatches: Same<typeof ProjectDbMismatchSchema.Type, ProjectDbMismatch> = true;
+export const ProjectDbMissingSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.String,
+  projectId: Schema.String,
+});
+export const projectDbMissingMatches: Same<typeof ProjectDbMissingSchema.Type, ProjectDbMissing> = true;
+export const ProjectDirUnwritableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  root: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const projectDirUnwritableMatches: Same<typeof ProjectDirUnwritableSchema.Type, ProjectDirUnwritable> = true;
+export const ProjectExistsSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  root: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const projectExistsMatches: Same<typeof ProjectExistsSchema.Type, ProjectExists> = true;
+export const ProjectHooksUntrustedSchema = Schema.Struct({
+  projectId: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.String,
+});
+export const projectHooksUntrustedMatches: Same<typeof ProjectHooksUntrustedSchema.Type, ProjectHooksUntrusted> = true;
+export const ProjectInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.String,
+});
+export const projectInvalidMatches: Same<typeof ProjectInvalidSchema.Type, ProjectInvalid> = true;
+export const ProjectNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const projectNotFoundMatches: Same<typeof ProjectNotFoundSchema.Type, ProjectNotFound> = true;
+export const ProjectOriginalUnreachableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  original: Schema.String,
+  originalMount: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  originalMountNetwork: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  originalParentReachable: Schema.Boolean,
+  path: Schema.String,
+  projectId: Schema.String,
+});
+export const projectOriginalUnreachableMatches: Same<typeof ProjectOriginalUnreachableSchema.Type, ProjectOriginalUnreachable> = true;
+export const ProjectReadOnlySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branches: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  holder: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seedBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seedRebuildFailed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const projectReadOnlyMatches: Same<typeof ProjectReadOnlySchema.Type, ProjectReadOnly> = true;
+export const ProtocolErrorSchema = Schema.Struct({
+  endpoint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  frame: Schema.optionalKey(Schema.Unknown),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const protocolErrorMatches: Same<typeof ProtocolErrorSchema.Type, ProtocolError> = true;
+export const ProviderAccountChangedSchema = Schema.Struct({
+  accountHash: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const providerAccountChangedMatches: Same<typeof ProviderAccountChangedSchema.Type, ProviderAccountChanged> = true;
+export const ProviderAuthSchema = Schema.Struct({
+  authMethod: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  codexErrorInfo: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  providerCode: Schema.optionalKey(Schema.Unknown),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  subtype: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  terminalReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const providerAuthMatches: Same<typeof ProviderAuthSchema.Type, ProviderAuth> = true;
+export const ProviderExitedSchema = Schema.Struct({
+  code: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  detail: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  instance: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  method: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  threadId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const providerExitedMatches: Same<typeof ProviderExitedSchema.Type, ProviderExited> = true;
+export const ProviderOverloadedSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  codexErrorInfo: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  idleMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  providerCode: Schema.optionalKey(Schema.Unknown),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  subtype: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  terminalReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const providerOverloadedMatches: Same<typeof ProviderOverloadedSchema.Type, ProviderOverloaded> = true;
+export const ProviderProtocolSchema = Schema.Struct({
+  error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  got: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.Unknown),
+  issue: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  keys: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  length: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  maxBytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  method: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  providerCode: Schema.optionalKey(Schema.Unknown),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  requestId: Schema.optionalKey(Schema.Unknown),
+  rpcError: Schema.optionalKey(Schema.Unknown),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  step: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  timeoutMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  tool: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  turnStatus: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  type: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  what: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  why: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const providerProtocolMatches: Same<typeof ProviderProtocolSchema.Type, ProviderProtocol> = true;
+export const ProviderRateLimitedSchema = Schema.Struct({
+  codexErrorInfo: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  providerCode: Schema.optionalKey(Schema.Unknown),
+  retryAfterMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  subtype: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  terminalReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const providerRateLimitedMatches: Same<typeof ProviderRateLimitedSchema.Type, ProviderRateLimited> = true;
+export const ProviderUnavailableSchema = Schema.Struct({
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  codexErrorInfo: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  files: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ExecPolicyFileSchema)))),
+  folder: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  gitBash: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  instance: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  preset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  protocol: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reported: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  subtype: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  syscall: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  terminalReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const providerUnavailableMatches: Same<typeof ProviderUnavailableSchema.Type, ProviderUnavailable> = true;
+export const ProviderVersionSchema = Schema.Struct({
+  approvalPolicy: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  approvalsReviewer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  code: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  cost: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  floor: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  got: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  missing: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mode: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pinned: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rpcError: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sandbox: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  timeoutMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  userAgent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const providerVersionMatches: Same<typeof ProviderVersionSchema.Type, ProviderVersion> = true;
 export const ProxyUnavailableSchema = Schema.Struct({
   asset: Schema.String,
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5916,6 +9696,36 @@ export const ProxyUnavailableSchema = Schema.Struct({
   tier: Schema.String,
 });
 export const proxyUnavailableMatches: Same<typeof ProxyUnavailableSchema.Type, ProxyUnavailable> = true;
+export const RebuildDeferredSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  importError: Schema.Unknown,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const rebuildDeferredMatches: Same<typeof RebuildDeferredSchema.Type, RebuildDeferred> = true;
+export const RebuildWouldLoseSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  exportedThrough: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  missing: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  rebuiltThrough: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const rebuildWouldLoseMatches: Same<typeof RebuildWouldLoseSchema.Type, RebuildWouldLose> = true;
+export const RecordTooLargeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  bytes: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  seq: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  txId: Schema.String,
+});
+export const recordTooLargeMatches: Same<typeof RecordTooLargeSchema.Type, RecordTooLarge> = true;
 export const RegistryAmbiguousSchema = Schema.Struct({
   id: Schema.String,
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5960,6 +9770,21 @@ export const RegistryUntrustedSchema = Schema.Struct({
   got: Schema.String,
 });
 export const registryUntrustedMatches: Same<typeof RegistryUntrustedSchema.Type, RegistryUntrusted> = true;
+export const ReplayFailedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.Unknown),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  recordBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  recordSeq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  recordTxId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  txId: Schema.String,
+});
+export const replayFailedMatches: Same<typeof ReplayFailedSchema.Type, ReplayFailed> = true;
 export const ResourceStuckSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5990,11 +9815,41 @@ export const RevUnavailableSchema = Schema.Struct({
   rev: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const revUnavailableMatches: Same<typeof RevUnavailableSchema.Type, RevUnavailable> = true;
+export const RoleInvalidSchema = Schema.Struct({
+  field: Schema.String,
+  file: Schema.String,
+  reason: Schema.String,
+});
+export const roleInvalidMatches: Same<typeof RoleInvalidSchema.Type, RoleInvalid> = true;
+export const RoleUnknownSchema = Schema.Struct({
+  parentRole: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  role: Schema.String,
+  roles: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const roleUnknownMatches: Same<typeof RoleUnknownSchema.Type, RoleUnknown> = true;
 export const RollbackIncompleteSchema = Schema.Struct({
   failed: Schema.mutable(Schema.Array(Schema.String)),
   session: Schema.String,
 });
 export const rollbackIncompleteMatches: Same<typeof RollbackIncompleteSchema.Type, RollbackIncomplete> = true;
+export const RuleDeniedSchema = Schema.Struct({
+  command: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  layer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  matchedAs: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rule: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const ruleDeniedMatches: Same<typeof RuleDeniedSchema.Type, RuleDenied> = true;
+export const SandboxDisabledSchema = Schema.Struct({
+  cliHome: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  os: Schema.String,
+  profile: Schema.String,
+  question: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+  sandbox: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const sandboxDisabledMatches: Same<typeof SandboxDisabledSchema.Type, SandboxDisabled> = true;
 export const SandboxEnvSchema = Schema.Struct({
   name: Schema.String,
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6007,11 +9862,131 @@ export const SandboxNetworkUnfilteredSchema = Schema.Struct({
   reason: NetworkUnfilteredReasonSchema,
 });
 export const sandboxNetworkUnfilteredMatches: Same<typeof SandboxNetworkUnfilteredSchema.Type, SandboxNetworkUnfiltered> = true;
+export const SandboxUnavailableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  enabled: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  exit: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  installed: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  need: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  os: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  profile: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  program: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sandbox: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stderr: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  step: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const sandboxUnavailableMatches: Same<typeof SandboxUnavailableSchema.Type, SandboxUnavailable> = true;
+export const SavedPromptUnknownSchema = Schema.Struct({
+  name: Schema.String,
+  prompts: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const savedPromptUnknownMatches: Same<typeof SavedPromptUnknownSchema.Type, SavedPromptUnknown> = true;
+export const SchemaVersionSchema = Schema.Struct({
+  actual: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  op: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  schemaVersion: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  supported: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  txId: Schema.optionalKey(Schema.Unknown),
+});
+export const schemaVersionMatches: Same<typeof SchemaVersionSchema.Type, SchemaVersion> = true;
+export const SecretStoreUnavailableSchema = Schema.Struct({
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  platform: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  what: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const secretStoreUnavailableMatches: Same<typeof SecretStoreUnavailableSchema.Type, SecretStoreUnavailable> = true;
+export const SeedDiffersSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  compactionWaits: Schema.Boolean,
+  discarded: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  readOnly: Schema.mutable(Schema.Array(Schema.String)),
+  rebuild: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rebuildFailed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seqs: Schema.Unknown,
+});
+export const seedDiffersMatches: Same<typeof SeedDiffersSchema.Type, SeedDiffers> = true;
+export const SeedPartialSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seqs: Schema.Unknown,
+  supersedeWaits: Schema.Boolean,
+});
+export const seedPartialMatches: Same<typeof SeedPartialSchema.Type, SeedPartial> = true;
+export const SeedUncomparedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  compactionWaits: Schema.Boolean,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  replayFailed: Schema.String,
+  seqs: Schema.Unknown,
+});
+export const seedUncomparedMatches: Same<typeof SeedUncomparedSchema.Type, SeedUncompared> = true;
+export const SegmentCollisionSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.String,
+  reason: Schema.String,
+});
+export const segmentCollisionMatches: Same<typeof SegmentCollisionSchema.Type, SegmentCollision> = true;
 export const ServerTooOldSchema = Schema.Struct({
   clientSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   serverSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const serverTooOldMatches: Same<typeof ServerTooOldSchema.Type, ServerTooOld> = true;
+export const SessionBusySchema = Schema.Struct({
+  children: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  instance: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const sessionBusyMatches: Same<typeof SessionBusySchema.Type, SessionBusy> = true;
+export const SessionEndedSchema = Schema.Struct({
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const sessionEndedMatches: Same<typeof SessionEndedSchema.Type, SessionEnded> = true;
+export const SessionInterruptedSchema = Schema.Struct({
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  httpStatus: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  instance: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  runId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  subtype: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  terminalReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const sessionInterruptedMatches: Same<typeof SessionInterruptedSchema.Type, SessionInterrupted> = true;
+export const SessionNotFoundSchema = Schema.Struct({
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const sessionNotFoundMatches: Same<typeof SessionNotFoundSchema.Type, SessionNotFound> = true;
 export const ShmRefusedSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   cap: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -6024,6 +9999,33 @@ export const ShmRefusedSchema = Schema.Struct({
   size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const shmRefusedMatches: Same<typeof ShmRefusedSchema.Type, ShmRefused> = true;
+export const SlideBlockedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  delta: RationalSchema,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.String,
+});
+export const slideBlockedMatches: Same<typeof SlideBlockedSchema.Type, SlideBlocked> = true;
+export const SlotUnknownSchema = Schema.Struct({
+  asset: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  slot: Schema.String,
+  slots: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const slotUnknownMatches: Same<typeof SlotUnknownSchema.Type, SlotUnknown> = true;
 export const SourceOutOfRangeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.String,
@@ -6034,6 +10036,47 @@ export const SourceOutOfRangeSchema = Schema.Struct({
   time: Schema.String,
 });
 export const sourceOutOfRangeMatches: Same<typeof SourceOutOfRangeSchema.Type, SourceOutOfRange> = true;
+export const SrtEmptyCueSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const srtEmptyCueMatches: Same<typeof SrtEmptyCueSchema.Type, SrtEmptyCue> = true;
+export const SrtInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const srtInvalidMatches: Same<typeof SrtInvalidSchema.Type, SrtInvalid> = true;
+export const SrtOverlapTrimmedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const srtOverlapTrimmedMatches: Same<typeof SrtOverlapTrimmedSchema.Type, SrtOverlapTrimmed> = true;
+export const SrtShortCueSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const srtShortCueMatches: Same<typeof SrtShortCueSchema.Type, SrtShortCue> = true;
+export const StyleInUseSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.mutable(Schema.Array(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  style: Schema.String,
+});
+export const styleInUseMatches: Same<typeof StyleInUseSchema.Type, StyleInUse> = true;
 export const SvgInvalidSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6107,6 +10150,42 @@ export const ThirdPartyCodeNotAcceptedSchema = Schema.Struct({
   confined: Schema.Boolean,
 });
 export const thirdPartyCodeNotAcceptedMatches: Same<typeof ThirdPartyCodeNotAcceptedSchema.Type, ThirdPartyCodeNotAccepted> = true;
+export const TimeOverflowSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  input: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const timeOverflowMatches: Same<typeof TimeOverflowSchema.Type, TimeOverflow> = true;
+export const TimelineNestedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.mutable(Schema.Array(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  timeline: Schema.String,
+});
+export const timelineNestedMatches: Same<typeof TimelineNestedSchema.Type, TimelineNested> = true;
+export const TimelineNotEmptySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.mutable(Schema.Array(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  timeline: Schema.String,
+});
+export const timelineNotEmptyMatches: Same<typeof TimelineNotEmptySchema.Type, TimelineNotEmpty> = true;
 export const TooManyPlansSchema = Schema.Struct({
   limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
@@ -6115,6 +10194,54 @@ export const TooManySuggestionsSchema = Schema.Struct({
   limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const tooManySuggestionsMatches: Same<typeof TooManySuggestionsSchema.Type, TooManySuggestions> = true;
+export const ToolNameCollisionSchema = Schema.Struct({
+  names: Schema.mutable(Schema.Array(Schema.String)),
+  toolName: Schema.String,
+});
+export const toolNameCollisionMatches: Same<typeof ToolNameCollisionSchema.Type, ToolNameCollision> = true;
+export const ToolTimeoutSchema = Schema.Struct({
+  timeoutMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const toolTimeoutMatches: Same<typeof ToolTimeoutSchema.Type, ToolTimeout> = true;
+export const TrackKindMismatchSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.String,
+  trackKind: Schema.String,
+});
+export const trackKindMismatchMatches: Same<typeof TrackKindMismatchSchema.Type, TrackKindMismatch> = true;
+export const TrackLockedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.String,
+});
+export const trackLockedMatches: Same<typeof TrackLockedSchema.Type, TrackLocked> = true;
+export const TrackNotEmptySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  items: Schema.mutable(Schema.Array(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.String,
+});
+export const trackNotEmptyMatches: Same<typeof TrackNotEmptySchema.Type, TrackNotEmpty> = true;
 export const TransientTooLargeWhatSchema = Schema.Literals(["ops", "bytes"]);
 export const transientTooLargeWhatMatches: Same<typeof TransientTooLargeWhatSchema.Type, TransientTooLargeWhat> = true;
 export const TransientTooLargeSchema = Schema.Struct({
@@ -6123,6 +10250,45 @@ export const TransientTooLargeSchema = Schema.Struct({
   what: TransientTooLargeWhatSchema,
 });
 export const transientTooLargeMatches: Same<typeof TransientTooLargeSchema.Type, TransientTooLarge> = true;
+export const TransitionExistsSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  between: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  transition: Schema.String,
+});
+export const transitionExistsMatches: Same<typeof TransitionExistsSchema.Type, TransitionExists> = true;
+export const TransitionInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  between: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.String,
+  transition: Schema.String,
+});
+export const transitionInvalidMatches: Same<typeof TransitionInvalidSchema.Type, TransitionInvalid> = true;
+export const TransitionNoHandlesSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  have: RationalSchema,
+  item: Schema.String,
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  need: RationalSchema,
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  side: Schema.String,
+});
+export const transitionNoHandlesMatches: Same<typeof TransitionNoHandlesSchema.Type, TransitionNoHandles> = true;
 export const TufDelegationSchema = Schema.Struct({
   role: Schema.String,
   target: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6157,6 +10323,39 @@ export const TufThresholdSchema = Schema.Struct({
   valid: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const tufThresholdMatches: Same<typeof TufThresholdSchema.Type, TufThreshold> = true;
+export const TxSetAsideSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  branch: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  origin: Schema.String,
+  reason: Schema.String,
+  txId: Schema.String,
+});
+export const txSetAsideMatches: Same<typeof TxSetAsideSchema.Type, TxSetAside> = true;
+export const TxTooLargeSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bytes: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  txId: Schema.String,
+});
+export const txTooLargeMatches: Same<typeof TxTooLargeSchema.Type, TxTooLarge> = true;
+export const UnboundPlaceholderSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  placeholder: Schema.String,
+  rev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  segment: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  seq: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const unboundPlaceholderMatches: Same<typeof UnboundPlaceholderSchema.Type, UnboundPlaceholder> = true;
 export const UnknownMessageSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6211,6 +10410,31 @@ export const UnsupportedTransformSchema = Schema.Struct({
   projectionType: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const unsupportedTransformMatches: Same<typeof UnsupportedTransformSchema.Type, UnsupportedTransform> = true;
+export const VerifyFailedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  failed: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  report: Schema.Unknown,
+});
+export const verifyFailedMatches: Same<typeof VerifyFailedSchema.Type, VerifyFailed> = true;
+export const WaitChildSchema = Schema.Struct({
+  child: Schema.String,
+  queued: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  status: Schema.String,
+});
+export const waitChildMatches: Same<typeof WaitChildSchema.Type, WaitChild> = true;
+export const WaitTimeoutSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  children: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(WaitChildSchema)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  ids: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  jobs: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  timeoutMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const waitTimeoutMatches: Same<typeof WaitTimeoutSchema.Type, WaitTimeout> = true;
 export const WordRangeInvalidSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   candidates: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
@@ -6293,45 +10517,107 @@ export const WorkerUnavailableSchema = Schema.Struct({
   what: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const workerUnavailableMatches: Same<typeof WorkerUnavailableSchema.Type, WorkerUnavailable> = true;
+export const WorkspaceFullSchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  used: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const workspaceFullMatches: Same<typeof WorkspaceFullSchema.Type, WorkspaceFull> = true;
 
 /** The Effect schema of each typed code's details, by code; an untyped code has none. */
 export const ERROR_DETAILS_SCHEMA = {
+  ACCOUNT_CONFIRM_STALE: AccountConfirmStaleSchema,
+  AGENT_ARGS: AgentArgsSchema,
+  ALREADY_LINKED: AlreadyLinkedSchema,
   ANALYSIS_FAILED: AnalysisFailedSchema,
   ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupportedSchema,
   ANALYZER_NOT_FOUND: AnalyzerNotFoundSchema,
+  APPLY_INVALID: ApplyInvalidSchema,
+  APPROVAL_DENIED: ApprovalDeniedSchema,
+  APPROVAL_EXPIRED: ApprovalExpiredSchema,
+  APPROVAL_LIMIT: ApprovalLimitSchema,
+  APPROVAL_NOT_FOUND: ApprovalNotFoundSchema,
+  APPROVAL_PENDING: ApprovalPendingSchema,
   ARTIFACT_NOT_FOUND: ArtifactNotFoundSchema,
   ARTIFACT_STALE: ArtifactStaleSchema,
   ASSET_CHANGED: AssetChangedSchema,
   ASSET_HASH_MISSING: AssetHashMissingSchema,
   ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
+  ASSET_TOO_LARGE: AssetTooLargeSchema,
+  ASSET_TYPE_UNSUPPORTED: AssetTypeUnsupportedSchema,
   AUDIO_EFFECT_UNAVAILABLE: AudioEffectUnavailableSchema,
   AUDIO_NON_FINITE: AudioNonFiniteSchema,
   AUDIO_STRETCH_EXTREME: AudioStretchExtremeSchema,
+  BASE_REV_AHEAD: BaseRevAheadSchema,
+  BINDINGS_MISMATCH: BindingsMismatchSchema,
+  BIN_CYCLE: BinCycleSchema,
+  BIN_NOT_EMPTY: BinNotEmptySchema,
+  BRANCH_AMBIGUOUS: BranchAmbiguousSchema,
+  BRANCH_ARCHIVED: BranchArchivedSchema,
+  BRANCH_IN_USE: BranchInUseSchema,
+  BRANCH_NOT_FOUND: BranchNotFoundSchema,
+  BUDGET_EXCEEDED: BudgetExceededSchema,
   CACHE_IO: CacheIoSchema,
   CALL_LIMIT: CallLimitSchema,
   CALL_TOO_LARGE: CallTooLargeSchema,
   CAPTIONS_UNMEASURED: CaptionsUnmeasuredSchema,
+  CAPTION_OVERFLOW: CaptionOverflowSchema,
+  CAPTION_TOO_LONG: CaptionTooLongSchema,
+  CATALOGUE_INVALID: CatalogueInvalidSchema,
   CHECKPOINT_TOO_LARGE: CheckpointTooLargeSchema,
+  CLIP_EMPTY: ClipEmptySchema,
+  CLIP_NEGATIVE: ClipNegativeSchema,
+  CLIP_OVERLAP: ClipOverlapSchema,
   CODEC_UNAVAILABLE: CodecUnavailableSchema,
   COLOUR_PROFILE_UNSUPPORTED: ColourProfileUnsupportedSchema,
   COMMAND_RETIRED: CommandRetiredSchema,
+  CONFIRMATION_REQUIRED: ConfirmationRequiredSchema,
+  CONFLICT: ConflictDetailsSchema,
+  CONSOLE_NEEDS_TTY: ConsoleNeedsTtySchema,
   COPYLEFT_NOT_ACCEPTED: CopyleftNotAcceptedSchema,
+  DB_CORRUPT: DbCorruptSchema,
+  DB_ERROR: DbErrorSchema,
+  DB_IN_USE: DbInUseSchema,
+  DB_TOO_NEW: DbTooNewSchema,
   DECODER_HUNG: DecoderHungSchema,
   DECODE_FAILED: DecodeFailedSchema,
+  DEPTH_EXCEEDED: DepthExceededSchema,
+  DUPLICATE_ID: DuplicateIdSchema,
+  DUPLICATE_PLACEHOLDER: DuplicatePlaceholderSchema,
   EDIT_TOO_NEW: EditTooNewSchema,
   ENCODER_HUNG: EncoderHungSchema,
   EXPORT_ASPECT_FIT: ExportAspectFitSchema,
   EXPORT_DESTINATION: ExportDestinationSchema,
   EXPORT_QUALITY_LOW: ExportQualityLowSchema,
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupportedSchema,
+  FILE_TOO_LARGE: FileTooLargeSchema,
+  FONT_CATALOG_INVALID: FontCatalogInvalidSchema,
+  FONT_IN_USE: FontInUseSchema,
   FONT_MISSING: FontMissingSchema,
+  FONT_NOT_IN_CATALOG: FontNotInCatalogSchema,
+  FONT_PINNED: FontPinnedSchema,
   FONT_UNPINNED: FontUnpinnedSchema,
   FORMAT_TEMPLATE_INVALID: FormatTemplateInvalidSchema,
+  GENESIS_MISMATCH: GenesisMismatchSchema,
   GPU_DEVICE_LOST: GpuDeviceLostSchema,
   GPU_OUT_OF_MEMORY: GpuOutOfMemorySchema,
   GPU_UNAVAILABLE: GpuUnavailableSchema,
+  GUIDE_TOPIC_UNKNOWN: GuideTopicUnknownSchema,
+  HARNESS_UNKNOWN: HarnessUnknownSchema,
   HELPER_FAILED: HelperFailedSchema,
+  HISTORY_REWOUND: HistoryRewoundSchema,
+  HOOK_BLOCKED: HookBlockedSchema,
+  HOOK_TIMEOUT: HookTimeoutSchema,
   HOST_GONE: HostGoneSchema,
+  INSERT_INSIDE_CLIP: InsertInsideClipSchema,
+  INVALID_ARGUMENT: InvalidArgumentSchema,
+  INVALID_FORMAT: InvalidFormatSchema,
+  INVALID_ID: InvalidIdSchema,
+  INVALID_NAME: InvalidNameSchema,
+  INVALID_OP: InvalidOpSchema,
+  INVALID_PATCH: InvalidPatchSchema,
+  INVALID_PATH: InvalidPathSchema,
+  INVALID_TIME: InvalidTimeSchema,
+  IO_ERROR: IoErrorSchema,
   JOBHOST_STATE: JobhostStateSchema,
   JOB_CANCELLED: JobCancelledSchema,
   JOB_ENDED: JobEndedSchema,
@@ -6344,8 +10630,13 @@ export const ERROR_DETAILS_SCHEMA = {
   JOB_QUEUE_FULL: JobQueueFullSchema,
   JOB_STALLED: JobStalledSchema,
   JOB_TIMEOUT: JobTimeoutSchema,
+  KEYFRAME_EXISTS: KeyframeExistsSchema,
   LAYER_UNAVAILABLE: LayerUnavailableSchema,
+  LEASE_LOST: LeaseLostSchema,
+  LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefusedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
+  LINK_LEGS_OVERLAP: LinkLegsOverlapSchema,
+  LOCAL_ENDPOINT_UNENCRYPTED: LocalEndpointUnencryptedSchema,
   LOGIN_PATH_UNREAD: LoginPathUnreadSchema,
   LOUDNESS_TARGET_UNREACHABLE: LoudnessTargetUnreachableSchema,
   LUT_INVALID: LutInvalidSchema,
@@ -6358,18 +10649,38 @@ export const ERROR_DETAILS_SCHEMA = {
   MEDIA_CORRUPT: MediaCorruptSchema,
   MEDIA_FETCH_FAILED: MediaFetchFailedSchema,
   MEDIA_LIMIT: MediaLimitSchema,
+  MODEL_CONTEXT_EXCEEDED: ModelContextExceededSchema,
   MODEL_DOWNLOAD_FAILED: ModelDownloadFailedSchema,
   MODEL_HASH_MISMATCH: ModelHashMismatchSchema,
   MODEL_IN_USE: ModelInUseSchema,
   MODEL_LICENCE_REFUSED: ModelLicenceRefusedSchema,
   MODEL_MISSING: ModelMissingSchema,
+  MODEL_UNKNOWN: ModelUnknownSchema,
+  MODE_FORBIDS: ModeForbidsSchema,
+  MODE_INVALID: ModeInvalidSchema,
   MOUNT_CACHE_UNSAFE: MountCacheUnsafeSchema,
+  MOVE_INTO_ITSELF: MoveIntoItselfSchema,
+  NAME_TAKEN: NameTakenSchema,
+  NESTED_CYCLE: NestedCycleSchema,
+  NESTED_TOO_LARGE: NestedTooLargeSchema,
+  NEWER_FORMAT: NewerFormatSchema,
+  NOTHING_TO_REDO: NothingToRedoSchema,
+  NOTHING_TO_UNDO: NothingToUndoSchema,
+  NOT_ADJACENT: NotAdjacentSchema,
+  NOT_A_PROJECT_DB: NotAProjectDbSchema,
+  NOT_FOUND: NotFoundDetailsSchema,
   ORIGINALS_MISSING: OriginalsMissingSchema,
+  OVERWRITE_SPLITS_ITEM: OverwriteSplitsItemSchema,
   PACKAGE_TOO_LARGE: PackageTooLargeSchema,
   PACKAGE_UNSAFE: PackageUnsafeSchema,
+  PARAM_ANIMATED: ParamAnimatedSchema,
+  PARAM_NOT_ANIMATABLE: ParamNotAnimatableSchema,
+  PARAM_TYPE: ParamWrongTypeSchema,
+  PARAM_UNKNOWN: ParamUnknownSchema,
   PENDING_FULL: PendingFullSchema,
   PLAN_EXPIRED: PlanExpiredSchema,
   PLAN_MISMATCH: PlanMismatchSchema,
+  PLUGINS_UNCONFINED: PluginsUnconfinedSchema,
   PLUGIN_ALREADY_INSTALLED: PluginAlreadyInstalledSchema,
   PLUGIN_AUTHORITY_RETIRED: PluginAuthorityRetiredSchema,
   PLUGIN_BUNDLED: PluginBundledSchema,
@@ -6395,7 +10706,30 @@ export const ERROR_DETAILS_SCHEMA = {
   POISON_ITEM: PoisonItemSchema,
   PREVIEW_STALLED: PreviewStalledSchema,
   PREVIEW_UNSUPPORTED: PreviewUnsupportedSchema,
+  PRICING_UNKNOWN: PricingUnknownSchema,
+  PROJECT_COPY: ProjectCopySchema,
+  PROJECT_DB_MISMATCH: ProjectDbMismatchSchema,
+  PROJECT_DB_MISSING: ProjectDbMissingSchema,
+  PROJECT_DIR_UNWRITABLE: ProjectDirUnwritableSchema,
+  PROJECT_EXISTS: ProjectExistsSchema,
+  PROJECT_HOOKS_UNTRUSTED: ProjectHooksUntrustedSchema,
+  PROJECT_INVALID: ProjectInvalidSchema,
+  PROJECT_NOT_FOUND: ProjectNotFoundSchema,
+  PROJECT_ORIGINAL_UNREACHABLE: ProjectOriginalUnreachableSchema,
+  PROJECT_READ_ONLY: ProjectReadOnlySchema,
+  PROTOCOL_ERROR: ProtocolErrorSchema,
+  PROVIDER_ACCOUNT_CHANGED: ProviderAccountChangedSchema,
+  PROVIDER_AUTH: ProviderAuthSchema,
+  PROVIDER_EXITED: ProviderExitedSchema,
+  PROVIDER_OVERLOADED: ProviderOverloadedSchema,
+  PROVIDER_PROTOCOL: ProviderProtocolSchema,
+  PROVIDER_RATE_LIMITED: ProviderRateLimitedSchema,
+  PROVIDER_UNAVAILABLE: ProviderUnavailableSchema,
+  PROVIDER_VERSION: ProviderVersionSchema,
   PROXY_UNAVAILABLE: ProxyUnavailableSchema,
+  REBUILD_DEFERRED: RebuildDeferredSchema,
+  REBUILD_WOULD_LOSE: RebuildWouldLoseSchema,
+  RECORD_TOO_LARGE: RecordTooLargeSchema,
   REGISTRY_AMBIGUOUS: RegistryAmbiguousSchema,
   REGISTRY_EXISTS: RegistryExistsSchema,
   REGISTRY_INVALID: RegistryInvalidSchema,
@@ -6403,39 +10737,80 @@ export const ERROR_DETAILS_SCHEMA = {
   REGISTRY_STALE: RegistryStaleSchema,
   REGISTRY_UNREACHABLE: RegistryUnreachableSchema,
   REGISTRY_UNTRUSTED: RegistryUntrustedSchema,
+  REPLAY_FAILED: ReplayFailedSchema,
   RESOURCE_STUCK: ResourceStuckSchema,
   RESULT_TOO_LARGE: ResultTooLargeSchema,
   REV_GAP: RevGapSchema,
   REV_UNAVAILABLE: RevUnavailableSchema,
+  ROLE_INVALID: RoleInvalidSchema,
+  ROLE_UNKNOWN: RoleUnknownSchema,
   ROLLBACK_INCOMPLETE: RollbackIncompleteSchema,
+  RULE_DENIED: RuleDeniedSchema,
+  SANDBOX_DISABLED: SandboxDisabledSchema,
   SANDBOX_ENV: SandboxEnvSchema,
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
+  SANDBOX_UNAVAILABLE: SandboxUnavailableSchema,
+  SAVED_PROMPT_UNKNOWN: SavedPromptUnknownSchema,
+  SCHEMA_VERSION: SchemaVersionSchema,
+  SECRET_STORE_UNAVAILABLE: SecretStoreUnavailableSchema,
+  SEED_DIFFERS: SeedDiffersSchema,
+  SEED_PARTIAL: SeedPartialSchema,
+  SEED_UNCOMPARED: SeedUncomparedSchema,
+  SEGMENT_COLLISION: SegmentCollisionSchema,
   SERVER_TOO_OLD: ServerTooOldSchema,
+  SESSION_BUSY: SessionBusySchema,
+  SESSION_ENDED: SessionEndedSchema,
+  SESSION_INTERRUPTED: SessionInterruptedSchema,
+  SESSION_NOT_FOUND: SessionNotFoundSchema,
   SHM_REFUSED: ShmRefusedSchema,
+  SLIDE_BLOCKED: SlideBlockedSchema,
+  SLOT_UNKNOWN: SlotUnknownSchema,
   SOURCE_OUT_OF_RANGE: SourceOutOfRangeSchema,
+  SRT_EMPTY_CUE: SrtEmptyCueSchema,
+  SRT_INVALID: SrtInvalidSchema,
+  SRT_OVERLAP_TRIMMED: SrtOverlapTrimmedSchema,
+  SRT_SHORT_CUE: SrtShortCueSchema,
+  STYLE_IN_USE: StyleInUseSchema,
   SVG_INVALID: SvgInvalidSchema,
   SVG_UNCHECKED: SvgUncheckedSchema,
   SVG_UNSAFE: SvgUnsafeSchema,
   TEMPLATE_INVALID: TemplateInvalidSchema,
   TEMPLATE_UNCHECKED: TemplateUncheckedSchema,
   THIRD_PARTY_CODE_NOT_ACCEPTED: ThirdPartyCodeNotAcceptedSchema,
+  TIMELINE_NESTED: TimelineNestedSchema,
+  TIMELINE_NOT_EMPTY: TimelineNotEmptySchema,
+  TIME_OVERFLOW: TimeOverflowSchema,
+  TOOL_NAME_COLLISION: ToolNameCollisionSchema,
+  TOOL_TIMEOUT: ToolTimeoutSchema,
   TOO_MANY_PLANS: TooManyPlansSchema,
   TOO_MANY_SUGGESTIONS: TooManySuggestionsSchema,
+  TRACK_KIND_MISMATCH: TrackKindMismatchSchema,
+  TRACK_LOCKED: TrackLockedSchema,
+  TRACK_NOT_EMPTY: TrackNotEmptySchema,
   TRANSIENT_TOO_LARGE: TransientTooLargeSchema,
+  TRANSITION_EXISTS: TransitionExistsSchema,
+  TRANSITION_INVALID: TransitionInvalidSchema,
+  TRANSITION_NO_HANDLES: TransitionNoHandlesSchema,
   TUF_DELEGATION: TufDelegationSchema,
   TUF_EXPIRED: TufExpiredSchema,
   TUF_ROLLBACK: TufRollbackSchema,
   TUF_SIGNATURE: TufSignatureSchema,
   TUF_TARGET_MISMATCH: TufTargetMismatchSchema,
   TUF_THRESHOLD: TufThresholdSchema,
+  TX_SET_ASIDE: TxSetAsideSchema,
+  TX_TOO_LARGE: TxTooLargeSchema,
+  UNBOUND_PLACEHOLDER: UnboundPlaceholderSchema,
   UNKNOWN_MESSAGE: UnknownMessageSchema,
   UNSUPPORTED_CONTAINER: UnsupportedContainerSchema,
   UNSUPPORTED_PIXEL_FORMAT: UnsupportedPixelFormatSchema,
   UNSUPPORTED_TRANSFORM: UnsupportedTransformSchema,
+  VERIFY_FAILED: VerifyFailedSchema,
+  WAIT_TIMEOUT: WaitTimeoutSchema,
   WORD_RANGE_INVALID: WordRangeInvalidSchema,
   WORKER_CRASHED: WorkerCrashedSchema,
   WORKER_HUNG: WorkerHungSchema,
   WORKER_OOM: WorkerOomSchema,
   WORKER_PROTOCOL_MISMATCH: WorkerProtocolMismatchSchema,
   WORKER_UNAVAILABLE: WorkerUnavailableSchema,
+  WORKSPACE_FULL: WorkspaceFullSchema,
 } as const;
