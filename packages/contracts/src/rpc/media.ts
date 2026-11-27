@@ -12,7 +12,7 @@ import { MediaFramesPayload, MediaFramesSuccess } from "../media-frames.ts";
 import { MediaRefreshPayload, MediaRefreshSuccess } from "../media-refresh.ts";
 import { MediaRenderPayload, MediaRenderSuccess, MediaTemplatesPayload, MediaTemplatesSuccess } from "../render.ts";
 import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCacheGcSuccess, MediaCacheStatusSuccess, MediaCapabilitiesSuccess, MediaLookPayload, MediaLookSuccess, MediaMatteEncodePayload, MediaMatteEncodeSuccess, MediaPreviewFramesPayload, MediaPreviewFramesSuccess, MediaProbeDeepPayload, MediaProbeDeepSuccess, MediaProxyPayload, MediaProxyStatusPayload, MediaProxyStatusSuccess, MediaProxySuccess, MediaThumbsPayload, MediaThumbsSuccess, MediaUrlPayload, MediaUrlSuccess } from "../media.ts";
-import { AssetHashPayload, AssetHashSuccess, AssetRelinkPayload, AssetRelinkSuccess, AudioPlanSchema, EvalAudioPayload, EvalFramePayload, FontCatalogSchema, FontStatusSchema, FontsFetchPayload, FontsPlanPayload, FontsPlanSchema, FontsUrlPayload, FramePlanSchema, MediaFolderMapPayload, MediaFolderMapSuccess, MediaSvgVerdictPayload, MediaSvgVerdictSuccess } from "../media.ts";
+import { AssetHashPayload, AssetHashSuccess, AssetRelinkPayload, AssetRelinkSuccess, AudioPlanSchema, EvalAudioPayload, EvalFramePayload, FontCatalogSchema, FontStatusSchema, FontsFetchPayload, FontsPlanPayload, FontsPlanSchema, FontsUrlPayload, FramePlanSchema, MediaFolderMapPayload, MediaFolderMapSuccess, MediaSvgVerdictPayload, MediaSvgVerdictSuccess, MediaTemplateVerdictPayload, MediaTemplateVerdictSuccess } from "../media.ts";
 
 export const RPCS = [
   /** Plan 6A Task 13: looks at a timeline, and what this machine's media worker can do. */
@@ -56,6 +56,8 @@ export const RPCS = [
   Rpc.make("media.previewFrames", { payload: MediaPreviewFramesPayload, success: MediaPreviewFramesSuccess, error: FinError }),
   /** 6F Task 10: the `media.svgCheck` verdict of an SVG asset's current bytes, for a client that rasterises SVG itself (a miss starts a check). */
   Rpc.make("media.svgVerdict", { payload: MediaSvgVerdictPayload, success: MediaSvgVerdictSuccess, error: FinError }),
+  /** 6F Task 17: the look's listing of a Lottie template asset, for a client that draws Lottie itself (a miss starts the look's check). */
+  Rpc.make("media.templateVerdict", { payload: MediaTemplateVerdictPayload, success: MediaTemplateVerdictSuccess, error: FinError }),
   /** 6F Task 5: a capability URL for a font file the project pins, from the server's font cache (`project.read`, reach). */
   Rpc.make("fonts.url", { payload: FontsUrlPayload, success: MediaUrlSuccess, error: FinError }),
   /** Arch D40 (plan arch-schema9 Task 7): the owner maps a linked folder's id to a folder on this server, or moves it. */
@@ -122,6 +124,8 @@ export const RULES: RulesFor<typeof RPCS> = {
   "media.matte.encode": { scopes: ["project.write", "jobs.submit"], resolve: BRANCH, writes: ["branch"] },
   // 6F Task 10: a verdict read; a miss starts the server's own check.
   "media.svgVerdict": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
+  // 6F Task 17: a verdict read; a miss starts the look's own check.
+  "media.templateVerdict": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
   // Arch D40 (plan arch-schema9 Task 7): mapping a linked folder is the owner's, gated as
   // `library.add` is (human-only, the console's challenge code; the root checked against a
   // device's roots). A linked folder grants nothing, but it relinks every asset under it, so

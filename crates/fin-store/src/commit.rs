@@ -408,6 +408,12 @@ pub(crate) fn now_ms() -> i64 {
     i64::try_from(ms).unwrap_or(i64::MAX)
 }
 
+/// `e` with `details.txId`: every error a stale commit's rebase (`rebase_tx_env`) fails with,
+/// so each op's error (fin-core's `at_base`, with `opIndex` and `baseRev`), `SCHEMA_VERSION`,
+/// `CONFLICT`, and a damaged record's `INVALID_FORMAT` or `UNBOUND_PLACEHOLDER` (the steps
+/// since the base). Each of those codes' details rows declares `txId` (optional), kept by
+/// `fin-errors`' `tests/op_relays.rs`: every row with `opIndex` declares it, and the others by
+/// name.
 fn with_tx_id(mut e: CoreError, tx_id: &str) -> CoreError {
     if let Value::Object(map) = &mut e.details {
         map.insert("txId".to_string(), json!(tx_id));

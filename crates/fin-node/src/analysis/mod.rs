@@ -146,6 +146,14 @@ pub fn analysis_artifact_ref(recipe_json: String, kind: String) -> Result<String
     Ok(recipe.artifact_ref(kind).to_string())
 }
 
+/// `tag` in fin-core's one spelling of a content language (`canonical_language`, 8C Task
+/// 17-run): what a recipe's `input.language` holds. `INVALID_REQUEST {field: language, reason:
+/// language}` when it is not a well-formed BCP 47 tag.
+#[napi(catch_unwind)]
+pub fn analysis_language(tag: String) -> Result<String> {
+    fin_core::analysis::canonical_language(&tag).map_err(reject)
+}
+
 /// An `analyze` job's answer as the host takes it (`analyze_result.rs`): the decoded
 /// `AnalyzeResult` as JSON, or `PLUGIN_OUTPUT_INVALID {reason: schema, rule}`.
 #[napi(catch_unwind)]
