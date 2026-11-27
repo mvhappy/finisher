@@ -166,6 +166,17 @@ async function buildVfr(h: RunningHarness): Promise<Built> {
   return { projectId, timeline: snap.project.timelines[0]!.id, dir };
 }
 
+/**
+ * What the shell lacks of what the row needs: `required` when the host must have it
+ * (`FIN_REQUIRE_BROWSER_GPU=1` for WebGPU, `FIN_REQUIRE_HW_DECODE=1` for the decode), else `skipped`.
+ */
+function missingApis(has: { gpu: boolean; av1: boolean }, env: Record<string, string | undefined>): { required: string[]; skipped: string[] } {
+  const out = { required: [] as string[], skipped: [] as string[] };
+  if (!has.gpu) (env.FIN_REQUIRE_BROWSER_GPU === "1" ? out.required : out.skipped).push("no WebGPU");
+  if (!has.av1) (env.FIN_REQUIRE_HW_DECODE === "1" || env.FIN_REQUIRE_BROWSER_GPU === "1" ? out.required : out.skipped).push("no AV1 decode (VideoDecoder.isConfigSupported)");
+  return out;
+}
+
 const ready = new WeakSet<object>();
 async function run(page: import("@playwright/test").Page, h: RunningHarness, b: Built, ps: readonly Probe[]): Promise<ProbeSeen[]> {
   if (!ready.has(page)) {
@@ -199,6 +210,16 @@ function check(h: RunningHarness, dir: string, ps: readonly Probe[], seen: reado
   expect(off).toEqual([]);
 }
 
+// The skip rule alone (no browser): a missing API skips, unless the host is told it must have it.
+test("sampling_skip_fails_where_required", () => {
+  const none = { gpu: false, av1: false };
+  expect(missingApis(none, {})).toEqual({ required: [], skipped: ["no WebGPU", "no AV1 decode (VideoDecoder.isConfigSupported)"] });
+  expect(missingApis(none, { FIN_REQUIRE_BROWSER_GPU: "1" }).skipped).toEqual([]);
+  expect(missingApis({ gpu: true, av1: false }, { FIN_REQUIRE_HW_DECODE: "1" })).toEqual({ required: ["no AV1 decode (VideoDecoder.isConfigSupported)"], skipped: [] });
+  expect(missingApis({ gpu: false, av1: true }, { FIN_REQUIRE_HW_DECODE: "1" })).toEqual({ required: [], skipped: ["no WebGPU"] });
+  expect(missingApis({ gpu: true, av1: true }, { FIN_REQUIRE_BROWSER_GPU: "1" })).toEqual({ required: [], skipped: [] });
+});
+
 test.describe("sampling", () => {
   test.beforeAll(() => {
     test.setTimeout(1_800_000);
@@ -207,8 +228,11 @@ test.describe("sampling", () => {
 
   test("sampling_rule_frame_ids", async ({ opened, harness, shell }, info) => {
     test.setTimeout(1_200_000);
-    const supported = await opened.page.evaluate(async () => typeof VideoDecoder !== "undefined" && "gpu" in navigator && (await VideoDecoder.isConfigSupported({ codec: "av01.0.04M.08", codedWidth: 320, codedHeight: 180 })).supported === true);
-    test.skip(!supported, `${shell} does not decode AV1 or has no WebGPU`);
+    const has = await opened.page.evaluate(async () => ({ gpu: "gpu" in navigator, av1: typeof VideoDecoder !== "undefined" && (await VideoDecoder.isConfigSupported({ codec: "av01.0.04M.08", codedWidth: 320, codedHeight: 180 })).supported === true }));
+    // A missing API skips with a notice, or fails where the host must have it (Global Constraints).
+    const missing = missingApis(has, process.env);
+    if (missing.required.length > 0) throw new Error(`${shell}: ${missing.required.join(", ")} (required here)`);
+    test.skip(missing.skipped.length > 0, `${shell}: ${missing.skipped.join(", ")}`);
     // The reel: the shot is 30 fps CFR, so m(k) = (2k + 1)/60 s.
     const r = await reel(harness);
     const reelMaps = clipMaps(harness, r.dir, q(30n), q(1n, 2n));

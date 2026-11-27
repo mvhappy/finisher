@@ -7,7 +7,10 @@
 // `fin-wasm` (`scripts/build-wasm.mjs --parity`, never in `dist/`) at `parity-wasm/`.
 //
 // The committed T0 hashes are read from the repository, not from the export: `golden/t0.json`
-// (the 6A corpus) and `golden/pictures.json` (the picture cases). Test tooling, never shipped.
+// (the 6A corpus), `golden/pictures.json` (the picture cases) and the 6D goldens whose cases are
+// eval corpus frames (`group`, `mask`, `adjust`, `frame_blend`: `<project>@<t>`, met by the `layers`
+// rows); `NATIVE_ONLY` names the golden cases built in other tests' code, which the export cannot
+// reach and only the native runs check. Test tooling, never shipped.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -63,10 +66,24 @@ export function parity(): string {
   return parityDir();
 }
 
+/** Every T0 golden of `fin-compositor` (`tests/golden/`), `t0-6a-frozen.json` aside (6A's history, not a render). */
+export const GOLDENS = ["t0.json", "pictures.json", "group.json", "mask.json", "mask_list.json", "adjust.json", "frame_blend.json"] as const;
+
+/**
+ * The golden cases whose plans and pictures are built inside other tests (`mask_list.rs`'s six,
+ * `mask.rs`' dilation case, `frame_blend.rs`' pattern cases): not in the export, checked natively
+ * only. Each must still be a key of its golden, so the list cannot go stale.
+ */
+export const NATIVE_ONLY: Readonly<Record<string, readonly string[]>> = {
+  "mask_list.json": ["adjustment-fold", "feathered-ellipse", "matte-fold", "nested-twice", "rotated-rounded-rect", "track-luma-rotated"],
+  "mask.json": ["negative-choke@-1"],
+  "frame_blend.json": ["dissolve", "effects-mask", "group", "pattern-half", "slow-quarter@1/120", "slow-quarter@2/120", "slow-quarter@3/120", "slow-quarter@4/120", "vfr"],
+};
+
 /** The committed T0 hashes by case name, with the golden file each came from. */
 export function committedT0(): Map<string, { hash: string; golden: string }> {
   const out = new Map<string, { hash: string; golden: string }>();
-  for (const golden of ["t0.json", "pictures.json"]) {
+  for (const golden of GOLDENS) {
     const doc = JSON.parse(readFileSync(join(repo, "crates/fin-compositor/tests/golden", golden), "utf8")) as { hashes: Record<string, string> };
     for (const [name, hash] of Object.entries(doc.hashes)) out.set(name, { hash, golden });
   }

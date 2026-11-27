@@ -10,7 +10,9 @@
 //   reference (`compare.rs`: over2 ≤ 0.001, max |Δ| ≤ 8, PSNR ≥ 50 dB), skipping what the reference
 //   skips and nothing else;
 // - `t0_reference_in_browser_equals_committed`: the in-page reference's BLAKE3 equals the committed
-//   T0 hash (`golden/t0.json`, `golden/pictures.json`) and, for every case, the native reference's;
+//   T0 hash of every golden case the export holds (`golden/t0.json`, `pictures.json`, and the eval
+//   corpus frames of `group.json`, `mask.json`, `adjust.json`, `frame_blend.json`) and, for every
+//   case, the native reference's; every golden key is met but the named native-only ones;
 // - `transitions_bit_exact_ends`: at progress 0 and 1 a transition's frame equals its single side
 //   (`A′`, `B′`) byte for byte, on the GPU and in the reference.
 //
@@ -18,7 +20,7 @@
 import { writeFileSync } from "node:fs";
 import type {} from "../harness.ts";
 import type { ParityReport, ParityRow } from "../parity-rows.ts";
-import { committedT0, corpus, parity, serveParity } from "../corpus.ts";
+import { committedT0, corpus, NATIVE_ONLY, parity, serveParity } from "../corpus.ts";
 import { expect, test } from "../fixtures.ts";
 
 const reports = new Map<string, ParityReport>();
@@ -76,27 +78,38 @@ test.describe("t1", () => {
     const cases = new Map(corpus().cases.map((c) => [`${c.group}/${c.name}`, c]));
     const golden = committedT0();
     let committed = 0;
+    const met = new Set<string>();
     for (const r of rows) {
       const c = cases.get(`${r.group}/${r.name}`)!;
       // Every case: the wasm reference in the page is the native reference, bit for bit.
       expect(r.reference, `${r.group}/${r.name}: in-page reference vs native`).toBe(c.native);
       expect(r.referenceSkipped, `${r.name}: skips`).toEqual(c.skipped);
-      if (r.group === "6a" || r.group === "pictures") {
-        const g = golden.get(r.name);
-        expect(g, `${r.name} has a committed T0 hash`).toBeDefined();
-        expect(r.reference, `${r.name}: in-page reference vs ${g!.golden}`).toBe(g!.hash);
-        committed++;
-      }
+      if (r.group === "ends") continue;
+      const g = golden.get(r.name);
+      // The 6A and picture cases all have a committed hash; a layer frame has one when a 6D golden holds it.
+      if (r.group !== "layers") expect(g, `${r.name} has a committed T0 hash`).toBeDefined();
+      if (g === undefined) continue;
+      expect(r.reference, `${r.name}: in-page reference vs ${g.golden}`).toBe(g.hash);
+      met.add(r.name);
+      committed++;
     }
-    info.annotations.push({ type: "t0", description: `${committed} cases equal the committed T0 hashes; ${rows.length} equal the native reference` });
-    // Every committed hash was met: none of the goldens' cases is missing from the browser run.
-    expect(committed).toBe(golden.size);
+    // Every committed key was met in the page, but the named native-only ones (which must be keys).
+    const nativeOnly = new Set(Object.values(NATIVE_ONLY).flat());
+    for (const [file, names] of Object.entries(NATIVE_ONLY)) for (const n of names) expect(golden.get(n)?.golden, `${n} is a key of ${file}`).toBe(file);
+    const unmet = [...golden.keys()].filter((k) => !met.has(k) && !nativeOnly.has(k));
+    info.annotations.push({ type: "t0", description: `${committed} cases equal the committed T0 hashes (${nativeOnly.size} native-only); ${rows.length} equal the native reference` });
+    expect(unmet, "golden cases the browser never met").toEqual([]);
+    expect([...met].filter((k) => nativeOnly.has(k)), "a native-only case is exported: drop it from NATIVE_ONLY").toEqual([]);
   });
 
   test("transitions_bit_exact_ends", async ({ opened, shell }, info) => {
     const rows = (await report(opened.page, shell)).rows.filter((r) => r.group === "ends");
     expect(rows.length).toBe(corpus().cases.filter((c) => c.group === "ends").length);
     expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) expect(r.missed, `${r.name}: keys the recording does not hold`).toEqual([]);
+    // The end on the GPU is within T1 of the reference, as every other case.
+    const outside = rows.filter((r) => r.t1 === undefined || !r.t1.passes).map((r) => `${r.name}: ${show(r)}`);
+    expect(outside, `ends outside T1 (${shell})`).toEqual([]);
     const off = rows.filter((r) => r.ends === undefined || !r.ends.gpu || !r.ends.reference).map((r) => `${r.name}: ${r.gpuError ?? JSON.stringify(r.ends)}`);
     info.annotations.push({ type: "ends", description: `${rows.length - off.length} of ${rows.length} ends equal their side on the GPU and in the reference (${shell})` });
     expect(off).toEqual([]);
