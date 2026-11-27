@@ -13,7 +13,10 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use crate::error::CoreError;
-use crate::model::{AudioParams, BlendMode, Fit, FrameBlend, Item, ItemBody, Mask, ParamValue};
+use crate::model::{
+    AudioParams, BlendMode, Fit, FrameBlend, Item, ItemBody, Mask, MaskEntry, MaskMode, MaskSource,
+    ParamValue, mask_path,
+};
 use crate::params::effect_path;
 use crate::time::Rational;
 
@@ -57,6 +60,14 @@ pub fn get(item: &Item, path: &str) -> Result<Option<ParamValue>, CoreError> {
                 "audio.fadeOutOffset" => time(a.fade_out_offset),
                 _ => return Err(unknown(&item.id, path)),
             }
+        }
+        p if p.starts_with("masks.") => {
+            let (mk, param) = mask_path(p).ok_or_else(|| unknown(&item.id, path))?;
+            let m = c.masks.iter().find(|m| m.id == mk);
+            let m = m.ok_or_else(|| unknown(&item.id, path))?;
+            return entry_get(m, param)
+                .map(Some)
+                .ok_or_else(|| unknown(&item.id, path));
         }
         p if p.starts_with("mask.") => {
             let m = c.mask.as_ref().ok_or_else(|| unknown(&item.id, path))?;
@@ -135,6 +146,12 @@ pub fn set(
             let drop = v.is_none() && a == AudioParams::default() && bits_default(&a);
             c.audio = (!drop).then_some(a);
         }
+        p if p.starts_with("masks.") => {
+            let (mk, param) = mask_path(p).ok_or_else(|| unknown(&id, path))?;
+            let m = c.masks.iter_mut().find(|m| m.id == mk);
+            let m = m.ok_or_else(|| unknown(&id, path))?;
+            entry_set(m, param, path, v)?.ok_or_else(|| unknown(&id, path))?;
+        }
         p if p.starts_with("mask.") => {
             let m: &mut Mask = c.mask.as_mut().ok_or_else(|| unknown(&id, path))?;
             match p {
@@ -166,6 +183,44 @@ pub fn set(
         }
     }
     Ok(old)
+}
+
+/// The value of `param` of mask entry `m`; `None` when the entry has no such param.
+fn entry_get(m: &MaskEntry, param: &str) -> Option<ParamValue> {
+    Some(match (param, &m.source) {
+        ("feather", _) => ParamValue::Number(m.feather),
+        ("choke", _) => ParamValue::Number(m.choke),
+        ("invert", _) => ParamValue::Bool(m.invert),
+        ("enabled", _) => ParamValue::Bool(m.enabled),
+        ("mode", _) => ParamValue::Text(m.mode.name().to_string()),
+        ("center", MaskSource::Shape(s)) => ParamValue::Vec2(s.center),
+        ("size", MaskSource::Shape(s)) => ParamValue::Vec2(s.size),
+        ("rotation", MaskSource::Shape(s)) => ParamValue::Number(s.rotation),
+        ("radius", MaskSource::Shape(s)) => ParamValue::Number(s.radius),
+        _ => return None,
+    })
+}
+
+/// Sets `param` of mask entry `m` (`None` resets it); `Ok(None)` when it has no such param.
+fn entry_set(
+    m: &mut MaskEntry,
+    param: &str,
+    path: &str,
+    v: Option<&ParamValue>,
+) -> Result<Option<()>, CoreError> {
+    match (param, &mut m.source) {
+        ("feather", _) => m.feather = number(path, v, 0.0)?,
+        ("choke", _) => m.choke = number(path, v, 0.0)?,
+        ("invert", _) => m.invert = boolean(path, v, false)?,
+        ("enabled", _) => m.enabled = boolean(path, v, true)?,
+        ("mode", _) => m.mode = from_name(path, v, MaskMode::Intersect)?,
+        ("center", MaskSource::Shape(s)) => s.center = vec2(path, v, [0.5, 0.5])?,
+        ("size", MaskSource::Shape(s)) => s.size = vec2(path, v, [1.0, 1.0])?,
+        ("rotation", MaskSource::Shape(s)) => s.rotation = number(path, v, 0.0)?,
+        ("radius", MaskSource::Shape(s)) => s.radius = number(path, v, 0.0)?,
+        _ => return Ok(None),
+    }
+    Ok(Some(()))
 }
 
 /// Audio params at their default bit for bit (`-0.0` is not dropped).

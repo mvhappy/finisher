@@ -562,6 +562,18 @@ export type Op =
   | (TrackOpenRange & {
       op: "track.openRange";
     })
+  | (MaskAdd & {
+      op: "mask.add";
+    })
+  | (MaskUpdate & {
+      op: "mask.update";
+    })
+  | (MaskMove & {
+      op: "mask.move";
+    })
+  | (MaskDrop & {
+      op: "mask.drop";
+    })
   | {
       asset: string;
       at: Rational;
@@ -823,6 +835,11 @@ export type Item = {
    */
   link?: string;
   mask?: Mask;
+  /**
+   * The mask list beside the legacy `mask` (schema 12, arch D47, #314): folded after it, in
+   * order (`model::mask`).
+   */
+  masks?: MaskEntry[];
   opacity?: number;
   start: Rational;
   transform?: Transform;
@@ -870,6 +887,50 @@ export type Interp =
       y1: number;
       y2: number;
     };
+/**
+ * How a mask combines with the masks before it (`m` the value so far, `c` its coverage):
+ * `intersect` `m·c`, `subtract` `m·(1 − c)`, `add` `m + c − m·c`. The fold starts at 0 when
+ * the first mask adds, else at 1.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskMode".
+ */
+export type MaskMode = "add" | "subtract" | "intersect";
+/**
+ * Where a mask's coverage comes from, tagged by `kind`: a `matte` asset, a `shape` or a
+ * `track` matte. A reader keeps a source of any other kind as it is (it draws nothing).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskSource".
+ */
+export type MaskSource =
+  | {
+      kind: "matte";
+      matte: string;
+    }
+  | (ShapeMask & {
+      kind: "shape";
+    })
+  | {
+      channel: MatteChannel;
+      kind: "track";
+      track: string;
+    };
+/**
+ * A shape mask's outline.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ShapeKind".
+ */
+export type ShapeKind = "rect" | "ellipse";
+/**
+ * Which value of a track matte's composite masks: its alpha, or the Rec. 709 luma of its
+ * premultiplied colour.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MatteChannel".
+ */
+export type MatteChannel = "alpha" | "luma";
 export type Item1 =
   | {
       asset: string;
@@ -1361,9 +1422,9 @@ export type PlanValue =
     };
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ShapeKind".
+ * via the `definition` "ShapeKind2".
  */
-export type ShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
+export type ShapeKind2 = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "VideoCodec".
@@ -2283,6 +2344,43 @@ export type SizeRule =
  * via the `definition` "ItemKind".
  */
 export type ItemKind = ("clip" | "caption" | "graphic" | "image" | "adjustment" | "nested") | "generator";
+/**
+ * Where an entry's coverage comes from, resolved.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskSourcePlan".
+ */
+export type MaskSourcePlan =
+  | {
+      kind: "matte";
+      matte: string;
+      time: Rational;
+    }
+  | {
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      center: [number, number];
+      kind: "shape";
+      radius: number;
+      rotation: number;
+      shape: ShapeKind;
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      size: [number, number];
+    }
+  | {
+      channel: MatteChannel;
+      kind: "track";
+      track: string;
+    }
+  | {
+      kind: "unknown";
+      name: string;
+    };
 /**
  * Which side of a transition a layer is.
  *
@@ -4978,7 +5076,7 @@ export interface Keyframe {
   value: ParamValue;
 }
 /**
- * A matte that masks the item.
+ * A matte that masks the item (the legacy slot: the item's first mask, mode `intersect`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Mask".
@@ -4992,6 +5090,58 @@ export interface Mask {
    * and renders `MATTE_MISSING` until relinked (plan 6D Decision 2).
    */
   matte: string;
+}
+/**
+ * One mask of an item's list (`mk<n>`, unique per item; a split copies it with its id).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskEntry".
+ */
+export interface MaskEntry {
+  /**
+   * Timeline px, −1000…1000: positive shrinks the edge.
+   */
+  choke?: number;
+  enabled?: boolean;
+  /**
+   * Timeline px, at least 0.
+   */
+  feather?: number;
+  id: string;
+  invert?: boolean;
+  mode?: MaskMode;
+  source: MaskSource;
+}
+/**
+ * A shape mask (module docs); `rotation` and `radius` are omitted at 0.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ShapeMask".
+ */
+export interface ShapeMask {
+  /**
+   * Item-normalised.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  center: [number, number];
+  /**
+   * A rectangle's corner radius, 0…1 of the shorter half-side.
+   */
+  radius?: number;
+  /**
+   * Degrees, clockwise.
+   */
+  rotation?: number;
+  shape: ShapeKind;
+  /**
+   * Item-normalised.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  size: [number, number];
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -5422,6 +5572,70 @@ export interface TrackOpenRange {
   at: Rational;
   duration: Rational;
   track: string;
+}
+/**
+ * `mask.add`: `mask` on `item` as entry `id`, at index `at` (appended when absent).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskAdd".
+ */
+export interface MaskAdd {
+  at?: number;
+  id: string;
+  item: string;
+  keyframes?: {
+    [k: string]: Keyframe[];
+  };
+  mask: MaskSpec;
+}
+/**
+ * A mask as `mask.add` gives it: an entry without its id.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskSpec".
+ */
+export interface MaskSpec {
+  choke?: number;
+  enabled?: boolean;
+  feather?: number;
+  invert?: boolean;
+  mode?: MaskMode;
+  source: MaskSource;
+}
+/**
+ * `mask.update`: entry `mask` of `item` reads `source`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskUpdate".
+ */
+export interface MaskUpdate {
+  item: string;
+  keyframes?: {
+    [k: string]: Keyframe[];
+  };
+  mask: string;
+  source: MaskSource;
+}
+/**
+ * `mask.move`: entry `mask` of `item` to index `to`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskMove".
+ */
+export interface MaskMove {
+  item: string;
+  mask: string;
+  to: number;
+}
+/**
+ * `mask.drop`: entry `mask` off `item`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskDrop".
+ */
+export interface MaskDrop {
+  item: string;
+  mask: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -6629,7 +6843,7 @@ export interface CurveTerm {
  */
 export interface Shape {
   curve: Curve;
-  kind: ShapeKind;
+  kind: ShapeKind2;
   /**
    * @minItems 2
    * @maxItems 2
@@ -9282,6 +9496,14 @@ export interface FramePlan {
    * transition's outgoing item before its incoming one).
    */
   layers: Layer[];
+  /**
+   * The track mattes of the evaluated timeline (arch D47): per track a mask list reads,
+   * its layers at `t` over transparent (a hidden track's too), bottom first. A nested
+   * instance's are its [`NestedPlan::mattes`]. Absent when no layer reads one.
+   */
+  mattes?: {
+    [k: string]: Layer[];
+  };
   resolution: Resolution;
   t: Rational;
   /**
@@ -9328,6 +9550,11 @@ export interface Layer {
   kind: ItemKind;
   local: Rational;
   mask?: MaskPlan;
+  /**
+   * The enabled entries of the item's mask list, in order, folded after `mask` (arch D47);
+   * absent when there are none, so plans without them keep their bytes.
+   */
+  masks?: MaskLayerPlan[];
   /**
    * A nested item's timeline, time and frame size.
    */
@@ -9405,13 +9632,37 @@ export interface MaskPlan {
   time: Rational;
 }
 /**
- * The nested timeline of a group layer, the time evaluated on it (`sourceIn + local`) and
- * its frame size.
+ * One enabled mask list entry at the plan's time.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MaskLayerPlan".
+ */
+export interface MaskLayerPlan {
+  /**
+   * Timeline px, −1000…1000 (as [`super::MaskPlan::choke`]).
+   */
+  choke: number;
+  /**
+   * Timeline px, at least 0 (as [`super::MaskPlan::feather`]).
+   */
+  feather: number;
+  id: string;
+  invert: boolean;
+  mode: MaskMode;
+  source: MaskSourcePlan;
+}
+/**
+ * The nested timeline of a group layer, the time evaluated on it (`sourceIn + local`), its
+ * frame size, and the track mattes of this instance (as [`FramePlan::mattes`], at this
+ * instance's time and resolution: two instances of one timeline never share them).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "NestedPlan".
  */
 export interface NestedPlan {
+  mattes?: {
+    [k: string]: Layer[];
+  };
   resolution: Resolution;
   time: Rational;
   timeline: string;
@@ -15222,4 +15473,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;

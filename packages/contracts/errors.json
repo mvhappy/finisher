@@ -4017,6 +4017,70 @@
       ],
       "type": "object"
     },
+    "MaskCycle": {
+      "additionalProperties": false,
+      "description": "`MASK_CYCLE` (arch D47, #314): on the graph after an op, the tracks of items with track masks\nand the tracks those masks read close a loop (`mask.add`, `mask.update`, `item.move`,\n`item.restore`, `track.restore`, `timeline.restore`). Nothing changed: drop one of the masks.",
+      "properties": {
+        "opIndex": {
+          "description": "The op of the transaction that closed the loop (every op error carries it).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeline": {
+          "description": "The timeline the tracks are in.",
+          "type": "string"
+        },
+        "tracks": {
+          "description": "The loop, first track repeated last (`t1 → t2 → t1`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tracks",
+        "timeline"
+      ],
+      "type": "object"
+    },
+    "MaskSourceInUse": {
+      "additionalProperties": false,
+      "description": "`MASK_SOURCE_IN_USE` (arch D47, #314): `track.remove` of a track another track's item reads\nas a matte; the first such mask is named. Drop it (`fin mask drop`) first.",
+      "properties": {
+        "item": {
+          "description": "The item holding the mask.",
+          "type": "string"
+        },
+        "mask": {
+          "description": "The mask list entry (`mk<n>`).",
+          "type": "string"
+        },
+        "opIndex": {
+          "description": "The `track.remove` op of the transaction (every op error carries it).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The track asked to be removed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "mask",
+        "track"
+      ],
+      "type": "object"
+    },
     "MatteMissing": {
       "additionalProperties": false,
       "description": "`MATTE_MISSING` (6D Decision 2): the `matte` of `item`'s mask (which the compositor names\nagain as `mask`) gives no frame, `reason`: `notAMatte`, `missing`, `noVideo`, `open` (the\nreader's refusal: its code as `open`, its details, any code's, as `openDetails`), `decode`\n(the decoder's code and `message`) or `format` (a decoded pixel `format` without luma). A\nlook draws the layer unmasked; an export's render fails (`at`, `frame`, `items`).",
@@ -10739,6 +10803,22 @@
         "$ref": "#/$defs/ManifestTooLarge"
       },
       "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "MASK_CYCLE",
+      "details": {
+        "$ref": "#/$defs/MaskCycle"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "MASK_SOURCE_IN_USE",
+      "details": {
+        "$ref": "#/$defs/MaskSourceInUse"
+      },
+      "feature": "core"
     },
     {
       "class": "validation",

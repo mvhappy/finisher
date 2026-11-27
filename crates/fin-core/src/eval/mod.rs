@@ -16,6 +16,7 @@ mod caption_paint;
 mod frame;
 mod interp;
 mod plan;
+mod plan_mask;
 pub mod range;
 mod resolve;
 mod segments;
@@ -38,6 +39,7 @@ pub use plan::{
     PlanCrop, PlanTransform, PlanValue, Role, SourceRef, TransitionState, Unmeasured,
     UnmeasuredReason, WordPlan,
 };
+pub use plan_mask::{MaskLayerPlan, MaskSourcePlan};
 pub use range::{RangeItem, RangeRefs, RangeTransition, UnmeasuredCaption, references};
 
 use serde_json::json;
@@ -129,6 +131,20 @@ fn check_layers(at: &str, layers: &[Layer]) -> Result<(), CoreError> {
         if let Some(m) = &l.mask {
             finite(&format!("{p}/mask"), &[m.feather, m.choke])?;
         }
+        for (j, m) in l.masks.iter().enumerate() {
+            let mut xs = vec![m.feather, m.choke];
+            if let MaskSourcePlan::Shape {
+                center,
+                size,
+                rotation,
+                radius,
+                ..
+            } = &m.source
+            {
+                xs.extend(center.iter().chain(size).chain([rotation, radius]));
+            }
+            finite(&format!("{p}/masks/{j}"), &xs)?;
+        }
         if let Some(tr) = &l.transition {
             finite(&format!("{p}/transition/progress"), &[tr.progress])?;
         }
@@ -143,12 +159,27 @@ fn check_layers(at: &str, layers: &[Layer]) -> Result<(), CoreError> {
         if let Some(children) = &l.children {
             check_layers(&format!("{p}/children"), children)?;
         }
+        if let Some(n) = &l.nested {
+            check_mattes(&format!("{p}/nested/mattes"), &n.mattes)?;
+        }
+    }
+    Ok(())
+}
+
+/// The layers of each track matte of one timeline instance.
+fn check_mattes(
+    at: &str,
+    mattes: &std::collections::BTreeMap<String, Vec<Layer>>,
+) -> Result<(), CoreError> {
+    for (track, layers) in mattes {
+        check_layers(&format!("{at}/{track}"), layers)?;
     }
     Ok(())
 }
 
 pub(crate) fn check_frame(plan: &FramePlan) -> Result<(), CoreError> {
-    check_layers("/layers", &plan.layers)
+    check_layers("/layers", &plan.layers)?;
+    check_mattes("/mattes", &plan.mattes)
 }
 
 /// A segment's ends and progress, and its bézier control points (the mixer eases with them).

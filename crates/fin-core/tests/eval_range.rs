@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use eval_common::*;
 use fin_core::captions::presets::preset;
 use fin_core::eval::range::{RangeRefs, references};
-use fin_core::eval::{Layer, PlanValue, UnmeasuredReason, eval_audio, eval_frame};
+use fin_core::eval::{Layer, MaskSourcePlan, PlanValue, UnmeasuredReason, eval_audio, eval_frame};
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::layout::{Measured, TextMeasurer, TextRequest};
 use fin_core::view::timeline_end;
@@ -79,7 +79,9 @@ fn media(p: &mut Project, id: &str) {
 // ---- the oracle: every frame evaluated -------------------------------------------------------
 
 /// What one evaluated frame references (`inputs::referenced_assets`' collection, plus the
-/// matte when it names an asset), its items, and its unmeasured captions.
+/// matte when it names an asset, each mask list matte, and the layers of the track mattes
+/// planned for each timeline instance, hidden tracks' too), its items, and its unmeasured
+/// captions.
 #[derive(Default)]
 struct Seen {
     assets: BTreeSet<String>,
@@ -112,6 +114,17 @@ fn seen_layer(p: &Project, l: &Layer, out: &mut Seen) {
     if let Some(m) = l.mask.as_ref().filter(|m| p.assets.contains_key(&m.matte)) {
         out.assets.insert(m.matte.clone());
     }
+    for m in &l.masks {
+        if let MaskSourcePlan::Matte { matte, .. } = &m.source {
+            out.assets.insert(matte.clone());
+        }
+    }
+    if let Some(n) = &l.nested {
+        n.mattes
+            .values()
+            .flatten()
+            .for_each(|c| seen_layer(p, c, out));
+    }
     if let Some(u) = l.caption.as_ref().and_then(|c| c.unmeasured.as_ref()) {
         let reason = format!("{:?}", u.reason);
         out.unmeasured
@@ -143,6 +156,10 @@ fn exhaustive(
         }
         let plan = eval_frame(p, timeline, t, m).unwrap();
         plan.layers.iter().for_each(|l| seen_layer(p, l, &mut out));
+        plan.mattes
+            .values()
+            .flatten()
+            .for_each(|l| seen_layer(p, l, &mut out));
     }
     for a in eval_audio(p, timeline, from, to).unwrap().items {
         out.assets.insert(a.asset.clone());
@@ -561,6 +578,68 @@ fn references_collect_mask_matte() {
     assert_eq!(ids(&all.assets), ["a1", "m1"]);
     assert_eq!(all.items[0].assets, ["a1", "m1"]);
     assert_eq!(ids(&refs(&p, secs(5), secs(10)).assets), ["a1"]);
+}
+
+/// `item` with its `masks` set from JSON, as a record carries them.
+fn with_masks(item: Item, masks: Value) -> Item {
+    let mut v = serde_json::to_value(&item).unwrap();
+    v["masks"] = masks;
+    serde_json::from_value(v).unwrap()
+}
+
+fn track_mask(id: &str, track: &str) -> Value {
+    serde_json::json!([{ "id": id, "source": { "kind": "track", "track": track, "channel": "alpha" } }])
+}
+
+#[test]
+fn references_include_hidden_matte_track_items() {
+    let mut p = project_with(Vec::new());
+    media(&mut p, "a4");
+    // c1 (0..2) reads muted t3, whose c3 (0..5) reads muted t4 in turn; c5 on t3 is never
+    // under a reader, and c4 on t4 only while c3 reads it.
+    let c1 = with_masks(
+        clip("c1", secs(0), secs(0), secs(2)),
+        track_mask("mk1", "t3"),
+    );
+    let c3 = with_masks(image("c3", "a2", secs(0), secs(5)), track_mask("mk2", "t4"));
+    let c5 = image("c5", "a3", secs(8), secs(2));
+    let mut t3 = track("t3", TrackKind::Video, vec![c3, c5]);
+    t3.mute = true;
+    let c4 = Item::clip("c4", "a4", secs(1), secs(0), secs(9));
+    let mut t4 = track("t4", TrackKind::Video, vec![c4]);
+    t4.mute = true;
+    let filler = clip("c6", secs(0), secs(0), secs(10));
+    p.timelines = vec![timeline(
+        "tl1",
+        vec![
+            track("t1", TrackKind::Video, vec![c1]),
+            t3,
+            t4,
+            track("t2", TrackKind::Video, vec![filler]),
+        ],
+    )];
+    let first = refs(&p, secs(0), secs(2));
+    assert_eq!(
+        ids(&first.assets),
+        ["a1", "a2", "a4"],
+        "the matte tracks' items are inputs"
+    );
+    assert_eq!(
+        item_ids(&first),
+        ["c1", "c3", "c4", "c6"].map(String::from).into()
+    );
+    // Only while c1 reads it: before c4 starts, t4 adds nothing.
+    assert_eq!(ids(&refs(&p, secs(0), secs(1)).assets), ["a1", "a2"]);
+    // Past c1 no reader: hidden tracks stay out.
+    let later = refs(&p, secs(2), secs(10));
+    assert_eq!(ids(&later.assets), ["a1"]);
+    assert_eq!(item_ids(&later), ["c6"].map(String::from).into());
+    for (from, to) in [(secs(0), secs(10)), (secs(0), secs(2)), (secs(1), secs(3))] {
+        let want = exhaustive(&p, "tl1", from, to, None);
+        let got = refs(&p, from, to);
+        assert_eq!(got.assets, want.assets, "[{from}, {to}): assets");
+        assert_eq!(item_ids(&got), want.items, "[{from}, {to}): items");
+    }
 }
 
 #[test]

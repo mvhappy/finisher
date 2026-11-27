@@ -230,7 +230,8 @@ fn nested_source_time_and_group_layer() {
         Some(NestedPlan {
             timeline: "tl2".into(),
             time: secs(5),
-            resolution: res
+            resolution: res,
+            mattes: Default::default(),
         })
     );
     let kids = l.children.unwrap();

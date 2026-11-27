@@ -250,8 +250,8 @@ pub(crate) fn resolve_body(body: &mut ItemBody, bindings: &Bindings) -> Result<(
 }
 
 /// Resolves the ids a restored item names through `bindings`: its body's, its effects' and
-/// keyframes' asset values, and its mask's matte (schema 7; a free string that names no asset
-/// is kept as it is). Shared by every restore that brings an item back.
+/// keyframes' asset values, its mask's matte (schema 7; a free string that names no asset
+/// is kept as it is) and its mask list's matte assets and tracks (arch D47). Shared by every restore that brings an item back.
 pub(crate) fn resolve_item_refs(item: &mut Item, bindings: &Bindings) -> Result<(), CoreError> {
     resolve_body(&mut item.body, bindings)?;
     let common = &mut item.common;
@@ -265,10 +265,13 @@ pub(crate) fn resolve_item_refs(item: &mut Item, bindings: &Bindings) -> Result<
         .flatten()
         .map(|k| &mut k.value);
     let matte = common.mask.as_mut().map(|m| &mut m.matte);
+    // A mask list entry's matte asset or matte track (arch D47).
+    let sources = common.masks.iter_mut().filter_map(|m| m.source.refs_mut());
     for r in effects
         .chain(keys)
         .filter_map(ParamValue::asset_mut)
         .chain(matte)
+        .chain(sources)
     {
         *r = bindings.resolve(r)?;
     }

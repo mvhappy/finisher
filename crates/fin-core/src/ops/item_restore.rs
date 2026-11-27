@@ -63,7 +63,7 @@ pub(crate) fn validate(
     }
     let kinds = item.common.effects.iter().map(|e| e.kind.as_str());
     check_effect_domains(track, item, kinds, bindings)?;
-    if item.common.mask.is_some() {
+    if item.common.mask.is_some() || !item.common.masks.is_empty() {
         check_mask_domain(track, &item.id, bindings)?;
     }
     if item.start < Rational::zero() {
@@ -96,6 +96,9 @@ pub(crate) fn apply(
     item.id = bindings.create(project, &item.id, IdKind::of_item(&item.body), ids)?;
     resolve_item_refs(&mut item, bindings)?;
     crate::ops::util::kind_params::check_item(project, &item)?;
+    crate::ops::util::masks::check_item_sources(project, &item)?;
+    let graph = crate::ops::util::masks::has_track_mask(&item);
+    let timeline = crate::ops::util::masks::timeline_id(project, ti);
     let id = item.id.clone();
     let track = ti.get_mut(project);
     diff.record_item(&track.id, &id, ChangeKind::Added);
@@ -108,6 +111,10 @@ pub(crate) fn apply(
     // touched-track check finds it too).
     if r.mode == DeleteMode::Lift && bindings.policy() {
         check_track(track)?;
+    }
+    // The track-matte graph after the op (arch D47): its own track, its timeline, no cycle.
+    if graph {
+        crate::ops::util::masks::check_graph(project, [timeline.as_str()])?;
     }
     Ok(vec![ItemRemove { id, mode: r.mode }.into()])
 }

@@ -590,6 +590,8 @@ export interface ErrorDetails {
   LOUDNESS_TARGET_UNREACHABLE: LoudnessTargetUnreachable;
   LUT_INVALID: LutInvalid;
   MANIFEST_TOO_LARGE: ManifestTooLarge;
+  MASK_CYCLE: MaskCycle;
+  MASK_SOURCE_IN_USE: MaskSourceInUse;
   MATTE_MISSING: MatteMissing;
   MATTE_PRODUCER_UNAVAILABLE: MatteProducerUnavailable;
   MEDIA_BUSY: MediaBusy;
@@ -2612,6 +2614,53 @@ export interface ManifestProblem {
   code: string;
   details: unknown;
   message: string;
+}
+/**
+ * `MASK_CYCLE` (arch D47, #314): on the graph after an op, the tracks of items with track masks
+ * and the tracks those masks read close a loop (`mask.add`, `mask.update`, `item.move`,
+ * `item.restore`, `track.restore`, `timeline.restore`). Nothing changed: drop one of the masks.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MaskCycle".
+ */
+export interface MaskCycle {
+  /**
+   * The op of the transaction that closed the loop (every op error carries it).
+   */
+  opIndex?: number | null;
+  /**
+   * The timeline the tracks are in.
+   */
+  timeline: string;
+  /**
+   * The loop, first track repeated last (`t1 → t2 → t1`).
+   */
+  tracks: string[];
+}
+/**
+ * `MASK_SOURCE_IN_USE` (arch D47, #314): `track.remove` of a track another track's item reads
+ * as a matte; the first such mask is named. Drop it (`fin mask drop`) first.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MaskSourceInUse".
+ */
+export interface MaskSourceInUse {
+  /**
+   * The item holding the mask.
+   */
+  item: string;
+  /**
+   * The mask list entry (`mk<n>`).
+   */
+  mask: string;
+  /**
+   * The `track.remove` op of the transaction (every op error carries it).
+   */
+  opIndex?: number | null;
+  /**
+   * The track asked to be removed.
+   */
+  track: string;
 }
 /**
  * `MATTE_MISSING` (6D Decision 2): the `matte` of `item`'s mask (which the compositor names
@@ -5191,6 +5240,19 @@ export const ManifestTooLargeSchema = Schema.Struct({
   problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
 });
 export const manifestTooLargeMatches: Same<typeof ManifestTooLargeSchema.Type, ManifestTooLarge> = true;
+export const MaskCycleSchema = Schema.Struct({
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  timeline: Schema.String,
+  tracks: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const maskCycleMatches: Same<typeof MaskCycleSchema.Type, MaskCycle> = true;
+export const MaskSourceInUseSchema = Schema.Struct({
+  item: Schema.String,
+  mask: Schema.String,
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  track: Schema.String,
+});
+export const maskSourceInUseMatches: Same<typeof MaskSourceInUseSchema.Type, MaskSourceInUse> = true;
 export const MatteMissingSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -6146,6 +6208,8 @@ export const ERROR_DETAILS_SCHEMA = {
   LOUDNESS_TARGET_UNREACHABLE: LoudnessTargetUnreachableSchema,
   LUT_INVALID: LutInvalidSchema,
   MANIFEST_TOO_LARGE: ManifestTooLargeSchema,
+  MASK_CYCLE: MaskCycleSchema,
+  MASK_SOURCE_IN_USE: MaskSourceInUseSchema,
   MATTE_MISSING: MatteMissingSchema,
   MATTE_PRODUCER_UNAVAILABLE: MatteProducerUnavailableSchema,
   MEDIA_BUSY: MediaBusySchema,

@@ -7,6 +7,8 @@ mod common;
 
 use std::collections::BTreeMap;
 
+use serde_json::json;
+
 use common::memlog::MemLog;
 use common::*;
 use fin_core::rebase::reasons;
@@ -229,4 +231,72 @@ fn clip_of_a_matte_refused() {
     )
     .unwrap_err();
     assert_eq!(e.code, "TRACK_KIND_MISMATCH");
+}
+
+/// An id remap (a recovered record re-run under fresh ids, plan 4B Decision 27) rewrites what a
+/// mask list names (arch D47): the item, the entry's id (in the keyframe paths too), a matte's
+/// asset and a track matte's track, in the mask ops and in a restored item.
+#[test]
+fn an_id_remap_rewrites_mask_list_refs() {
+    let rename = |s: &mut String| {
+        let new = match s.as_str() {
+            "c1" => "c5",
+            "mk1" => "mk7",
+            "a2" => "a9",
+            "t3" => "t8",
+            _ => return,
+        };
+        *s = new.to_string();
+    };
+    let key = json!([{ "id": "kf1", "at": "1", "value": 2.0, "interp": { "type": "hold" } }]);
+    let op = |v: serde_json::Value| -> Op { serde_json::from_value(v).unwrap() };
+    let mut add = op(json!({ "op": "mask.add", "item": "c1", "id": "mk1",
+        "mask": { "source": { "kind": "matte", "matte": "a2" } },
+        "keyframes": { "masks.mk1.feather": key } }));
+    assert!(add.ids().contains(&"mk1") && add.ids().contains(&"a2"));
+    add.for_each_ref(rename);
+    let v = serde_json::to_value(&add).unwrap();
+    assert_eq!(
+        (v["item"].clone(), v["id"].clone()),
+        (json!("c5"), json!("mk7"))
+    );
+    assert_eq!(v["mask"]["source"]["matte"], "a9");
+    assert!(v["keyframes"].get("masks.mk7.feather").is_some(), "{v}");
+    let mut update = op(json!({ "op": "mask.update", "item": "c1", "mask": "mk1",
+        "source": { "kind": "track", "track": "t3", "channel": "alpha" } }));
+    update.for_each_ref(rename);
+    let v = serde_json::to_value(&update).unwrap();
+    assert_eq!(
+        (v["mask"].clone(), v["source"]["track"].clone()),
+        (json!("mk7"), json!("t8"))
+    );
+    // A restored item: its entries, their sources and its keyframe paths.
+    let p = base(|i| {
+        i.common.masks = serde_json::from_value(json!([
+            { "id": "mk1", "source": { "kind": "matte", "matte": "a2" } },
+            { "id": "mk2", "source": { "kind": "track", "track": "t3", "channel": "luma" } },
+        ]))
+        .unwrap();
+        i.common.keyframes =
+            serde_json::from_value(json!({ "masks.mk1.choke": key.clone() })).unwrap();
+    });
+    let mut restore = apply_internal(&p, &tx(vec![delete("c1")]), &mut MemIds::after(&p))
+        .unwrap()
+        .inverse
+        .pop()
+        .unwrap();
+    restore.for_each_ref(rename);
+    let Op::ItemRestore(r) = restore else {
+        panic!("an item.restore")
+    };
+    let masks = serde_json::to_value(&r.item.common.masks).unwrap();
+    assert_eq!(r.item.id, "c5");
+    assert_eq!(
+        masks,
+        json!([
+            { "id": "mk7", "source": { "kind": "matte", "matte": "a9" } },
+            { "id": "mk2", "source": { "kind": "track", "track": "t8", "channel": "luma" } },
+        ])
+    );
+    assert!(r.item.common.keyframes.contains_key("masks.mk7.choke"));
 }
