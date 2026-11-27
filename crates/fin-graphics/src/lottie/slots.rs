@@ -19,38 +19,15 @@
 
 use std::collections::BTreeMap;
 
+use fin_core::CoreError;
 use fin_core::eval::PlanValue;
-use fin_core::{CoreError, Rational};
 use fin_media::Size;
 use serde_json::{Map, Value, json};
 
-/// The frame of a template time: `round_half_even(time × rate)` frames after `ip`, clamped
-/// to `[ip, op − 1]` (a template that has ended holds its last frame; one not yet started its
-/// first). Exact: the product is taken in `i128` (each factor's numerator and denominator is
-/// below 2⁶³ in magnitude, so each product is below 2¹²⁶ and the rounding's `2 × remainder`
-/// below 2¹²⁷), whatever an `i64` rational could hold.
-pub fn frame_index(time: Rational, rate: Rational, ip: i64, op: i64) -> i64 {
-    let last = op.saturating_sub(1).max(ip);
-    let num = i128::from(time.num()) * i128::from(rate.num());
-    let den = i128::from(time.den()) * i128::from(rate.den());
-    let n = if den > 0 {
-        round_half_even(num, den)
-    } else {
-        round_half_even(-num, -den)
-    };
-    let f = i128::from(ip).saturating_add(n);
-    f.clamp(i128::from(ip), i128::from(last)) as i64
-}
-
-/// `num / den` (den > 0) rounded to the nearest integer, ties to even.
-fn round_half_even(num: i128, den: i128) -> i128 {
-    let (q, r) = (num.div_euclid(den), num.rem_euclid(den));
-    match (2 * r).cmp(&den) {
-        std::cmp::Ordering::Less => q,
-        std::cmp::Ordering::Greater => q + 1,
-        std::cmp::Ordering::Equal => q + (q & 1),
-    }
-}
+/// The frame of a template time (`round_half_even(time × rate)` after `ip`, clamped to
+/// `[ip, op − 1]`): one definition, `fin_media::graphic_time`, shared with the browser's Lottie
+/// worker (6F Task 17).
+pub use fin_media::graphic_time::frame_index;
 
 /// A premultiplied RGBA8 picture for an image slot.
 #[derive(Debug, Clone, PartialEq)]

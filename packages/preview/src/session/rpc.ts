@@ -25,6 +25,8 @@ import type {
   MediaProxyPayload,
   MediaPreviewFramesPayload,
   MediaPreviewFramesSuccess,
+  MediaTemplateVerdictPayload,
+  MediaTemplateVerdictSuccess,
   MediaUrlPayload,
   MediaUrlSuccess,
   OpsSubscribePayload,
@@ -74,6 +76,8 @@ export type MediaPcmParams = typeof MediaPcmPayload.Type;
 export type JobWatchEvent = typeof JobWatchEventSchema.Encoded;
 /** Untyped in the contracts (`{timeline, rev, frames: [{at, key, file, plan, …}], …}`, `media.ts`). */
 export type MediaPreviewFramesResult = typeof MediaPreviewFramesSuccess.Type;
+export type MediaTemplateVerdictParams = typeof MediaTemplateVerdictPayload.Type;
+export type MediaTemplateVerdictResult = typeof MediaTemplateVerdictSuccess.Type;
 
 /**
  * `{code, message, details, fix?, class?}`: the shape of every error the server and `fin-wasm`
@@ -113,6 +117,8 @@ export interface PreviewRpc {
   mediaPcm(params: MediaPcmParams): Promise<PcmAnswerLike>;
   /** `media.previewFrames`: server-rendered frames (6F Decision 22), the server-frames provider's source. */
   mediaPreviewFrames(params: MediaPreviewFramesParams): Promise<MediaPreviewFramesResult>;
+  /** `media.templateVerdict`: the look's listing of a Lottie template, before the Lottie worker draws it (6F Task 17; `side` starts a sized check). */
+  mediaTemplateVerdict(params: MediaTemplateVerdictParams): Promise<MediaTemplateVerdictResult>;
 }
 
 /**

@@ -125,31 +125,32 @@ describe("ambiguous results", () => {
   });
 
   it("gives the exact repeat command, tasks once each, in run order", () => {
-    expect(repeatCommand("run-b", ["mute-range", "crossfade-all", "title-card"])).toBe("pnpm eval run --repeat run-b --only mute-range crossfade-all title-card");
-    expect(repeatCommand("run-b", ["mute-range"], "claude")).toBe("pnpm eval run --repeat run-b --cli claude --only mute-range");
+    expect(repeatCommand(["claude", "codex"], ["mute-range", "crossfade-all", "title-card"])).toBe("pnpm eval run --cli claude --cli codex --only mute-range crossfade-all title-card");
+    expect(repeatCommand(["claude"], ["mute-range"])).toBe("pnpm eval run --cli claude --only mute-range");
     const plain = renderReport({ runId: "run-b", results: runB(), catches: CATCHES });
-    expect(plain).toContain("`pnpm eval run --repeat run-b --only mute-range`");
+    expect(plain).toContain("--only mute-range`");
+    expect(plain).not.toContain("--repeat");
   });
 
   it("repeat_commands_are_per_cli", () => {
     const clis = ["claude", "codex"];
     // Different tasks ambiguous on each CLI: one command per CLI, each with its own `--cli`.
     const amb = ambiguousOf(runB(), runA());
-    expect(repeatCommands("run-b", amb, clis)).toEqual([
-      "pnpm eval run --repeat run-b --cli codex --only title-card mute-range",
-      "pnpm eval run --repeat run-b --cli claude --only crossfade-all mute-range",
+    expect(repeatCommands(amb, clis)).toEqual([
+      "pnpm eval run --cli codex --only title-card mute-range",
+      "pnpm eval run --cli claude --only crossfade-all mute-range",
     ]);
     const md = renderReport({ runId: "run-b", results: runB(), catches: CATCHES, against: { runId: "run-a", results: runA() } });
-    for (const c of repeatCommands("run-b", amb, clis)) expect(md).toContain(`\`${c}\``);
+    for (const c of repeatCommands(amb, clis)) expect(md).toContain(`\`${c}\``);
     expect(md).not.toContain("--only title-card crossfade-all mute-range");
     // The same tasks on every CLI of the run: one command for all of them.
-    expect(repeatCommands("run-b", ambiguousOf(runB()), clis)).toEqual(["pnpm eval run --repeat run-b --only mute-range"]);
+    expect(repeatCommands(ambiguousOf(runB()), clis)).toEqual(["pnpm eval run --cli claude --cli codex --only mute-range"]);
     // Only one CLI ambiguous for the task: `--cli` keeps the other CLI's session unspent.
     const one = [resultOf({ cli: "claude", task: "t", stop: "toolCallCap" }), resultOf({ cli: "codex", task: "t" })];
-    expect(repeatCommands("r", ambiguousOf(one), clis)).toEqual(["pnpm eval run --repeat r --cli claude --only t"]);
-    // A run of one CLI needs no `--cli`.
-    expect(repeatCommands("r", ambiguousOf(one.slice(0, 1)), ["claude"])).toEqual(["pnpm eval run --repeat r --only t"]);
-    expect(repeatCommands("r", [], clis)).toEqual([]);
+    expect(repeatCommands(ambiguousOf(one), clis)).toEqual(["pnpm eval run --cli claude --only t"]);
+    // A run of one CLI names it: `run` needs at least one `--cli`.
+    expect(repeatCommands(ambiguousOf(one.slice(0, 1)), ["claude"])).toEqual(["pnpm eval run --cli claude --only t"]);
+    expect(repeatCommands([], clis)).toEqual([]);
   });
 
   it("a variant renders literally: markdown in it is escaped (#621)", () => {
