@@ -339,6 +339,8 @@ describe("the RPC: an agent's --out and an agent's answers", () => {
     expect(error(await run(unwired, AGENT, "/x/frames"))).toMatchObject({ code: "PAST_THE_REFUSAL" });
   });
 
+  /** The generation of the head the fake registry reads. */
+  const GEN = { incarnation: "i1", n: 0 };
   /** Deps over one timeline whose submit is recorded and whose job ends with `result`. */
   const submitting = (held: boolean, result: unknown) => {
     const submitted: unknown[] = [];
@@ -349,7 +351,7 @@ describe("the RPC: an agent's --out and an agent's answers", () => {
         submit: (_owner, spec) => (submitted.push(spec), Effect.succeed({ id: "j1" } as JobView)),
         wait: () => Effect.succeed([{ id: "j1", state: "succeeded", result } as unknown as JobView]),
       },
-      registry: { ensure: () => Effect.void, resolveBranch: (_p, b) => Effect.succeed(b), snapshot: () => Effect.succeed({ rev: 1, project: { timelines: [{ id: "tl1" }] } } as never) },
+      registry: { ensure: () => Effect.void, resolveBranch: (_p, b) => Effect.succeed(b), snapshot: () => Effect.succeed({ rev: 1, project: { timelines: [{ id: "tl1" }] }, generation: GEN } as never) },
     };
     return { d, submitted };
   };
@@ -364,13 +366,14 @@ describe("the RPC: an agent's --out and an agent's answers", () => {
     ] as const) {
       const { d, submitted } = submitting(false, {});
       value(await run(d, owner, "/x/frames", origin, false));
-      expect(submitted, `${owner.kind} ${JSON.stringify(origin)}`).toEqual([expect.objectContaining(marked ? { host: { agentOut: true } } : {})]);
-      if (!marked) expect(submitted[0]).not.toHaveProperty("host");
+      // The head read is the job's host state too (#688, `head-host.ts`).
+      expect(submitted, `${owner.kind} ${JSON.stringify(origin)}`).toEqual([expect.objectContaining({ host: marked ? { generation: GEN, agentOut: true } : { generation: GEN } })]);
     }
     // No --out: nothing to mark.
     const { d, submitted } = submitting(false, {});
     value(await run(d, AGENT, undefined, undefined, false));
-    expect(submitted[0]).not.toHaveProperty("host");
+    expect(submitted[0]).toMatchObject({ host: { generation: GEN } });
+    expect((submitted[0] as { host?: object }).host).not.toHaveProperty("agentOut");
   });
 
   test("an_agents_answer_names_no_held_frame_a_persons_does (review S3)", async () => {
