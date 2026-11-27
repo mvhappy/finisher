@@ -1,12 +1,13 @@
 //! What a plugin usually needs: `use fin_plugin_sdk::prelude::*;`.
 
+pub use crate::analyzer::{AnalyzerCall, ProgressSink};
 pub use crate::command::{CommandCall, Plugin, cancelled};
 pub use crate::hook::HookCall;
 pub use crate::host::{Host, HttpResponse, http_get};
 pub use crate::model::Op;
 pub use crate::roots::FileMode;
 pub use crate::{
-    CommandOut, Header, HookEvent, HookReply, HookRequest, HttpMethod, HttpRequest, Level,
-    PluginContext, PluginError, codes,
+    AnalyzeResult, AnalyzeRun, ArtifactOut, CommandOut, Header, HookEvent, HookReply, HookRequest,
+    HttpMethod, HttpRequest, Level, PluginContext, PluginError, ProgressUnit, codes,
 };
 pub use serde_json::{Value, json};

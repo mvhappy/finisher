@@ -26,6 +26,8 @@ ort = { workspace = true, optional = true }
 # on Windows and the exact reported version (8C Decision 12; `src/onnx/library.rs`). Already locked
 # through `ort`.
 libloading = { version = "0.9", optional = true }
+# An analyzer's `ArtifactOut.contentBlake3` (8C Task 26), as fin-core hashes: already locked.
+blake3 = "1"
 # `net.read` pages and snapshot pages are base64 in the reply (Decision 11).
 base64 = "0.23"
 serde = "1"
