@@ -145,7 +145,7 @@ export interface MediaWiring {
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches" | "locked">,
-  ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs; readonly refresh: () => AutoRefresh | undefined };
+  ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs; readonly refresh: () => AutoRefresh | undefined; readonly bindRefresh: (policy: RefreshPolicy) => void };
 }
 
 /**
@@ -235,6 +235,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const sweepAtOpen = (id: string): void => {
     if (autoRefresh === undefined) unrefreshed.add(id);
     else void (running.get(id) ?? Promise.resolve()).then(() => autoRefresh?.sweep(id)).catch((e: unknown) => log(`media: the refresh sweep failed: ${e instanceof Error ? e.message : String(e)}`));
+  };
+  const bindRefresh = (policy: RefreshPolicy): void => {
+    refreshPolicy ??= policy;
+    makeRefresh();
   };
   const makeRefresh = (): void => {
     if (autoRefresh !== undefined || refreshPolicy === undefined || refreshRegistry === undefined || vetted === undefined || control === undefined) return;
@@ -328,10 +332,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     onPendingFolders: (changed) => vetted?.ledger.onPendingChange(changed) ?? (() => undefined),
     mediaProbes,
     hashKindDeps: { settle: (host, hash, job) => (hashFill === undefined ? Effect.succeed({}) : hashFill.settle(host, hash, job)) },
-    bindRefresh: (policy) => {
-      refreshPolicy = policy;
-      makeRefresh();
-    },
+    bindRefresh,
     start(engine, library, projects) {
       libraryDirs = () => library.registry.list();
       registry = projects;
@@ -425,7 +426,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       refreshRegistry = projects;
       makeRefresh();
       frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
-      return { hashFill, legacyRelink, capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }), rootDirs, refresh: () => autoRefresh };
+      return { hashFill, legacyRelink, capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }), rootDirs, refresh: () => autoRefresh, bindRefresh };
     },
   };
 }

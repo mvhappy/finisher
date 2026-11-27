@@ -6,7 +6,6 @@ import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { SCHEMA_VERSION, type FormatTemplate } from "@finisher/core-types";
-import type { FinError } from "@finisher/contracts";
 import { Engine, probe, templateFind, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -16,6 +15,8 @@ import { toFinError } from "../src/errors.ts";
 import { exportPreflightOf } from "../src/media/preflight.ts";
 import { AutoRefresh, type AutoRefreshDeps, type Considered, REFRESH_AUTHOR } from "../src/media/refresh.ts";
 import { fileIdOf, UnconfinedSessions, VettedOriginals } from "../src/media/vetted.ts";
+import { agentWritePlaces, refreshPolicy } from "../src/media/refresh-wiring.ts";
+import { BranchLineage } from "../src/agent/reach.ts";
 
 let work: string;
 const engines: Engine[] = [];
@@ -337,7 +338,7 @@ describe("automatic refresh (6E Task 27)", () => {
     const r = await Effect.runPromise(exportPreflightOf({ serverData: join(s.base, "sd"), projects, freeBytes: async () => 1e12, refresh: s.auto } as never, { projectId: s.pid, branch: "main", timeline: "tl1", template: av1, purpose: "export" }));
     // The preflight checked the rev it read: the asset is still changed there, and auto-refreshable.
     expect(r.facts.render.rev).toBe(before.rev);
-    const changed = r.report.refusals.find((x: FinError) => x.code === "ASSET_CHANGED");
+    const changed = r.report.refusals.find((x) => x.code === "ASSET_CHANGED");
     expect(changed?.details).toMatchObject({ assets: [{ asset: s.asset, refreshable: "auto" }] });
     // The refresh ran in the background: the next render sees the new rev.
     await s.auto.consider(s.pid, "main", []);
@@ -345,4 +346,22 @@ describe("automatic refresh (6E Task 27)", () => {
     expect(after.rev).toBeGreaterThan(before.rev);
     expect(after.project.assets[s.asset]!.duration).toBe("5");
   }, 60_000);
+});
+
+describe("the refresh's server side (refresh-wiring.ts)", () => {
+  test("an agent's write places: every project's workspace, the session folders, the sign-in stores", () => {
+    const places = agentWritePlaces("/srv/data", ["/p/one", "/p/two"], "/home/u", { CLAUDE_CONFIG_DIR: "/cfg/claude", CODEX_HOME: "" });
+    expect(places).toEqual(["/p/one/workspace", "/p/two/workspace", "/srv/data/agents", "/home/u/.claude", "/home/u/.claude.json", "/home/u/.codex", "/cfg/claude"]);
+  });
+
+  test("without the session tree every branch is a live session's (fail closed)", async () => {
+    const projects = { isOpen: () => true, dirOf: () => undefined, resolveBranch: (_: string, b: string) => Effect.succeed(b), branches: () => Effect.succeed([]) } as unknown as ChainProjects;
+    const sessions = { get: () => undefined, recordTx: () => undefined };
+    const p = refreshPolicy({ serverData: work, projectDirs: () => [], sessions, lineage: new BranchLineage(), projects, protectedBranches: () => [] });
+    expect(await Effect.runPromise(p.inSession("p", "main"))).toBe(true);
+    const none = refreshPolicy({ serverData: work, projectDirs: () => [], sessions: { ...sessions, tree: { liveRoots: () => [] } }, lineage: new BranchLineage(), projects, protectedBranches: () => [] });
+    expect(await Effect.runPromise(none.inSession("p", "main"))).toBe(false);
+    // A place that exists is named in both spellings.
+    expect(await p.writeRoots()).toContain(join(work, "agents"));
+  });
 });

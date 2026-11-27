@@ -6,13 +6,13 @@ Refresh a vetted original that changed on disk by itself (plan 6E Task 27), via 
 ## Status
 - refresh.ts (conditions 1-7, sweep, refreshable), refresh-wiring.ts (policy), refreshOp accept hook, preflight refreshable: written.
 - media-refresh.test.ts: 20 tests, passed before the wiring edits.
-- Wiring: media/wiring.ts bindRefresh + open sweep; bind in handler-ctx.ts and refresh in media/rpc.ts render deps still to do.
+- Wiring done: media/wiring.ts bindRefresh + open sweep, handler-ctx.ts binds the policy, media/rpc.ts passes refresh to media.render.
 
 ## Next step
-Typecheck; bind policy in handler-ctx.ts; pass refresh to media.render deps (media/rpc.ts); review; gates; land.
+Review on claudeAgent_claude_oleh; fix; merge integration; targeted tests + gates on the merge; land.
 
 ## Blockers/questions
 None.
 
 ## Last verification
-vitest media-refresh 20/20 (before wiring); tsc not yet rerun.
+tsc clean; vitest refresh, refresh-op, render-preflight, vetted: 93/93.

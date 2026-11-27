@@ -23,6 +23,8 @@
 //   nothing and come back as `{refused}` with the error unchanged, for Task 28's notice;
 //   `sameContent` reads as `unchanged`. Any other error, or an unknown reason, fails the effect:
 //   it is never a fallback.
+// - Task 27 adds its own conditions on the new file (`accept`, after the probe, before the
+//   commit): what it lists comes back as `{held}`, nothing committed.
 import type { FinError, Principal, Probe } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Effect } from "effect";
