@@ -6,20 +6,24 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   PREVIEW_TIMES,
+  REEL_CLIPS,
   browserArgs,
   browserDecision,
+  capTokens,
   chromiumPinProblems,
   compareFrameIds,
   compareScrub,
   comparePictures,
   pictureDistance,
   distProblems,
+  expectedIdProblems,
   moduleGraph,
   placeContain,
   previewNeedles,
   productionEntries,
   readIdAt,
   readPin,
+  reelFrame,
   requestProblems,
 } from "./preview-lib.mjs";
 
@@ -126,9 +130,26 @@ test("preview_lib_frame_ids_match_look: a scrub is compared by id where the look
   assert.deepEqual(compareScrub({ ...base, minIds: 3 }), ["only 2 of 3 times have a readable frame id in the look's still; at least 3 are needed for the ids to mean anything"]);
 });
 
-test("the seven look times are the reel's golden times, as rationals", () => {
+test("the seven look times: the reel's golden times, with 4.9 s moved to 1.2 s where the overlay is faint", () => {
   assert.equal(PREVIEW_TIMES.length, 7);
-  assert.deepEqual(PREVIEW_TIMES, ["0", "1/2", "49/10", "49/5", "12", "20", "299/10"]);
+  assert.deepEqual(PREVIEW_TIMES, ["0", "1/2", "6/5", "49/5", "12", "20", "299/10"]);
+});
+
+test("preview_lib_frame_ids_match_look: the reel's clips put these source frames at the look times", () => {
+  // c1 at 0 s from 0; c3 at 10 s from 2 s at speed 3/2; c5 at 16 s from 1 s: 30 fps.
+  assert.deepEqual(REEL_CLIPS.map((c) => [c.at, c.dur, c.in, c.speed]), [["0", "10", "0", "1"], ["10", "6", "2", "3/2"], ["16", "14", "1", "1"]]);
+  assert.deepEqual(PREVIEW_TIMES.map((t) => reelFrame(t)), [0, 15, 36, 294, 150, 150, 447]);
+  // A tie goes to the earlier frame (spec §10.2): 1/60 s is half a frame.
+  assert.equal(reelFrame("1/60"), 0);
+  assert.equal(reelFrame("1/20"), 1);
+});
+
+test("preview_lib_frame_ids_match_look: the look's ids are held to the reel's expected frames, where they read", () => {
+  const times = ["0", "6/5", "49/5"];
+  assert.deepEqual(expectedIdProblems(times, [0, 36, undefined]), []);
+  // The look and the player could agree on a frame both got wrong.
+  assert.deepEqual(expectedIdProblems(times, [0, 37, undefined]), ["at 6/5: the look shows frame 37, the reel's clips put frame 36 there"]);
+  assert.deepEqual(expectedIdProblems(times, [0, 36, 294]), []);
 });
 
 /** A fixture `dist/`: `files` is `{path: text}`. */
@@ -251,12 +272,12 @@ test("the Chromium pin: the browser the run launched is the revision third_party
 
 test("the journal's needles: paths apart from tickets and the capability tokens of media URLs (/media/cap/<token>/<file>)", () => {
   const origin = "http://127.0.0.1:4000";
-  const needles = previewNeedles({
-    dirs: ["/tmp/fin-e2e-1", "/home/me", ""],
-    tickets: ["t-1", "t-2"],
-    urls: [`${origin}/media/cap/AbCd1234/proxy.mp4`, `${origin}/harness/index.html`, `${origin}/media/cap/Zz99/frame.webp?x=1`, `${origin}/media/cap/AbCd1234/proxy.mp4`],
-  });
+  const urls = [`${origin}/media/cap/AbCd1234/proxy.mp4`, `${origin}/harness/index.html`, `${origin}/media/cap/Zz99/frame.webp?x=1`, `${origin}/media/cap/AbCd1234/proxy.mp4`];
+  const needles = previewNeedles({ dirs: ["/tmp/fin-e2e-1", "/home/me", ""], tickets: ["t-1", "t-2"], urls });
   assert.deepEqual({ paths: [...needles.paths].sort(), tokens: [...needles.tokens].sort() }, { paths: ["/home/me", "/tmp/fin-e2e-1"], tokens: ["AbCd1234", "Zz99", "t-1", "t-2"] });
+  // The capability tokens alone: a grep with none of them has nothing to find.
+  assert.deepEqual([...capTokens(urls)].sort(), ["AbCd1234", "Zz99"]);
+  assert.deepEqual([...capTokens([`${origin}/harness/index.html`])], []);
 });
 
 test("dist_loads_without_node_modules: the built dist/ holds none (checked when it is built)", { skip: !existsSync(join(ROOT, "packages/preview/dist/harness.js")) && "packages/preview/dist is not built" }, () => {

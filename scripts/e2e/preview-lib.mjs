@@ -7,11 +7,64 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { readFrameId } from "./look-lib.mjs";
 
 /**
- * The reel's golden frame times (`reel.mjs` `FRAME_TIMES`: 0, 0.5 s, 4.9 s, 9.8 s inside the
- * dissolve, 12 s, 20 s, 29.9 s) as rationals, which `fin look --at` and the player's `seek` both
- * read.
+ * The seven look times: the reel's golden times (`reel.mjs` `FRAME_TIMES`: 0, 0.5 s, 9.8 s inside
+ * the dissolve, 12 s, 20 s, 29.9 s) as rationals, which `fin look --at` and the player's `seek` both
+ * read; 4.9 s is 1.2 s here. The reel's black PNG covers the clip from 1 s on and is opaque at
+ * 4.9 s, so no frame of the clip shows there; at 1.2 s its eased opacity is still about 0.1 and the
+ * clip, and its code, show through.
  */
-export const PREVIEW_TIMES = ["0", "1/2", "49/10", "49/5", "12", "20", "299/10"];
+export const PREVIEW_TIMES = ["0", "1/2", "6/5", "49/5", "12", "20", "299/10"];
+
+/**
+ * The reel's three video clips on the timeline (seconds; `speed` a rational), as `preview.mjs`
+ * inserts them: the shot at 30 fps, so source second `in + (t − at) · speed` is frame 30 times that.
+ */
+export const REEL_CLIPS = [
+  { at: "0", dur: "10", in: "0", speed: "1" },
+  { at: "10", dur: "6", in: "2", speed: "3/2" },
+  { at: "16", dur: "14", in: "1", speed: "1" },
+];
+
+const rational = (text) => {
+  const [n, d = "1"] = text.split("/");
+  return [BigInt(n), BigInt(d)];
+};
+const plus = ([a, b], [c, d]) => [a * d + c * b, b * d];
+const mul = ([a, b], [c, d]) => [a * c, b * d];
+
+/**
+ * The source frame the reel's clips put at timeline time `t` (a rational such as "6/5"): the
+ * frame nearest `in + (t − at) · speed`, a tie going to the earlier one (spec §10.2). Worked out
+ * from the clips alone, never asked of the code under test. A time past every clip throws.
+ */
+export function reelFrame(t) {
+  const at = rational(t);
+  const clip = REEL_CLIPS.find((c) => {
+    const start = rational(c.at);
+    const end = plus(start, rational(c.dur));
+    return at[0] * start[1] >= start[0] * at[1] && at[0] * end[1] < end[0] * at[1];
+  });
+  if (clip === undefined) throw new Error(`no clip of the reel is at ${t}`);
+  const sec = plus(rational(clip.in), mul(plus(at, [-rational(clip.at)[0], rational(clip.at)[1]]), rational(clip.speed)));
+  // ceil(30 · sec − 1/2): the nearest integer, a tie rounding down.
+  const [n, d] = [30n * sec[0] * 2n - sec[1], 2n * sec[1]];
+  return Number(n >= 0n ? (n + d - 1n) / d : -(-n / d));
+}
+
+/**
+ * Where the look's ids (at `times`) differ from the frames the reel's clips put there; a time with
+ * no readable id (the dissolve) is not judged. Look and player agreeing only shows they share
+ * a mapping, not that it is the right one.
+ */
+export function expectedIdProblems(times, lookIds) {
+  const out = [];
+  times.forEach((t, i) => {
+    if (lookIds[i] === undefined) return;
+    const want = reelFrame(t);
+    if (lookIds[i] !== want) out.push(`at ${t}: the look shows frame ${lookIds[i]}, the reel's clips put frame ${want} there`);
+  });
+  return out;
+}
 
 /**
  * Where a 16:9 clip lands in a `width`×`height` picture when it is fitted to the width and
@@ -307,10 +360,15 @@ export function requestProblems(responses, origin, wanted) {
  * hold. Empty strings are left out.
  */
 export function previewNeedles({ dirs, tickets, urls }) {
-  const tokens = new Set(tickets.filter((s) => s !== ""));
+  return { paths: new Set(dirs.filter((s) => s !== "")), tokens: new Set([...tickets.filter((s) => s !== ""), ...capTokens(urls)]) };
+}
+
+/** The capability tokens (`/media/cap/<token>/<file>`) of `urls`. */
+export function capTokens(urls) {
+  const out = new Set();
   for (const url of urls) {
     const token = /\/media\/cap\/([^/?#]+)\//.exec(url)?.[1];
-    if (token !== undefined) tokens.add(decodeURIComponent(token));
+    if (token !== undefined) out.add(decodeURIComponent(token));
   }
-  return { paths: new Set(dirs.filter((s) => s !== "")), tokens };
+  return out;
 }
