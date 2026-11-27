@@ -276,7 +276,9 @@ export function steps(sel, { crates, packages }) {
   const defaultPicked = defaults.filter((n) => picked.has(n));
   const tsTests = sel.packages.length > 0;
   add("golden-schema", "node scripts/check-golden-schema.mjs");
-  if (sel.gateTests) add("gate tests", "pnpm test:gates");
+  // The gate tests read the browser build (build-wasm.test.mjs): after a fresh one when this plan
+  // builds it, else against none (they skip), never a build an earlier landing left behind.
+  if (sel.gateTests && !sel.wasm) add("gate tests", 'FIN_WASM_DIR="$(mktemp -d)" pnpm test:gates');
   add("gates", "pnpm gates");
   if (sel.crates.length > 0) {
     add("clippy", [...CLIPPY_LINES, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
@@ -292,6 +294,7 @@ export function steps(sel, { crates, packages }) {
   if (sel.wasm) {
     add("wasm build", "land_wasm_bindgen && node scripts/build-wasm.mjs");
     add("wasm checks", "node crates/fin-wasm/tests/node/t0.mjs && FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs");
+    if (sel.gateTests) add("gate tests", "pnpm test:gates");
   }
   if (sel.packages.includes(SERVER_PACKAGE)) add("codex pin", "pnpm codex:pin --check");
   // The test binaries take no cargo lock, so vitest (whose setup's builds are no-ops by now) runs beside them.

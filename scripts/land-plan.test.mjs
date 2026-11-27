@@ -62,6 +62,16 @@ test("docs- and scripts-only ranges select no crate or package: gates and the go
   assert.deepEqual(p.packages, []);
   assert.deepEqual(names(p), ["golden-schema", "gate tests", "gates"]);
   assert.deepEqual(names(run(["docs/specs/x.md"])), ["golden-schema", "gates"]);
+  // No wasm build planned: the gate tests never read one an earlier landing left behind.
+  assert.equal(cmd(p, "gate tests"), 'FIN_WASM_DIR="$(mktemp -d)" pnpm test:gates');
+});
+
+test("with a wasm build planned, the gate tests run after it, on it", () => {
+  const p = run(["scripts/build-wasm.mjs"]);
+  assert.equal(p.wasm, true);
+  const n = names(p);
+  assert.ok(n.indexOf("gate tests") > n.indexOf("wasm checks"), n.join(", "));
+  assert.equal(cmd(p, "gate tests"), "pnpm test:gates");
 });
 
 test("a fin-core change selects its reverse dependencies over every edge kind, and the TS edges", () => {
