@@ -411,7 +411,7 @@ impl Store {
         self.phase.io_gen += 1;
     }
 
-    /// `main`'s lease state (`status.lease` until the wire change, U2 stage 3 Task 12).
+    /// `main`'s lease state (`status.leases.main`).
     pub fn lease_state(&self) -> LeaseState {
         self.lease_state_of(MAIN)
     }

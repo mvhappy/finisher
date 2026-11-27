@@ -182,8 +182,8 @@ Every write takes `--dry-run` (it works on a follower too) and `--idem-key <key>
 **Project storage** (run in the project folder, like the other commands):
 
 ```bash
-fin project status                   # lease, read-only reason, branches, export, warnings
-fin project takeover                 # take the lease from a stopped server (a sync folder needs the console's --confirm)
+fin project status                   # leases per branch, read-only reasons, branches, export, warnings
+fin project takeover [--branch <b>]  # take a branch's lease (default main) from a stopped server (a sync folder needs the console's --confirm)
 fin project verify                   # check database and folder, change nothing (VERIFY_FAILED, exit 3)
 fin project rebuild                  # rebuild the database from the folder (works with no server running)
 fin project compact                  # pack old segment files now (history is kept)

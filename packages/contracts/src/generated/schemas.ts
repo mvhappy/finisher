@@ -120,6 +120,11 @@ export const AudioTrackInfoSchema = Schema.Struct({
 export const audioTrackInfoMatches: Same<typeof AudioTrackInfoSchema.Type, T.AudioTrackInfo> = true;
 export const BasisSchema = Schema.Literals(["default", "env", "user"]);
 export const basisMatches: Same<typeof BasisSchema.Type, T.Basis> = true;
+export const BeatStateSchema = Schema.Struct({
+  ageServerMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  check: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const beatStateMatches: Same<typeof BeatStateSchema.Type, T.BeatState> = true;
 export const BranchStateSchema = Schema.Literals(["active", "archived", "merged"]);
 export const branchStateMatches: Same<typeof BranchStateSchema.Type, T.BranchState> = true;
 export const BranchViewSchema = Schema.Struct({
@@ -1209,6 +1214,7 @@ export const statusWarningMatches: Same<typeof StatusWarningSchema.Type, T.Statu
 export const StorageKindSchema = Schema.Literals(["local", "network", "sync:dropbox", "sync:syncthing", "sync:icloud", "sync:onedrive", "sync:googledrive", "sync:unknown"]);
 export const storageKindMatches: Same<typeof StorageKindSchema.Type, T.StorageKind> = true;
 export const ProjectStatusSchema = Schema.Struct({
+  beat: BeatStateSchema,
   branches: Schema.mutable(Schema.Array(BranchStatusSchema)),
   compaction: CompactionStatusSchema,
   exportError: Schema.optionalKey(Schema.NullOr(CoreErrorSchema)),
@@ -1216,12 +1222,12 @@ export const ProjectStatusSchema = Schema.Struct({
   importError: Schema.optionalKey(Schema.NullOr(CoreErrorSchema)),
   incarnation: Schema.String,
   lastExportMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
-  lease: LeaseStateSchema,
-  leaseCheck: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  leases: Schema.Record(Schema.String, LeaseStateSchema),
   pending: Schema.mutable(Schema.Array(Schema.String)),
   projectId: Schema.String,
   quarantine: QuarantineSummarySchema,
   readOnly: Schema.optionalKey(Schema.NullOr(ReadOnlySchema)),
+  relays: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   storage: StorageKindSchema,
   storageWarning: Schema.optionalKey(Schema.NullOr(Schema.String)),
   unknownBranches: Schema.mutable(Schema.Array(Schema.String)),
@@ -1230,6 +1236,7 @@ export const ProjectStatusSchema = Schema.Struct({
 });
 export const projectStatusMatches: Same<typeof ProjectStatusSchema.Type, T.ProjectStatus> = true;
 export const ProjectStatusViewSchema = Schema.Struct({
+  beat: BeatStateSchema,
   branches: Schema.mutable(Schema.Array(BranchStatusSchema)),
   busy: Schema.optionalKey(Schema.NullOr(BusySchema)),
   compaction: CompactionStatusSchema,
@@ -1239,12 +1246,12 @@ export const ProjectStatusViewSchema = Schema.Struct({
   importError: Schema.optionalKey(Schema.NullOr(CoreErrorSchema)),
   incarnation: Schema.String,
   lastExportMs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
-  lease: LeaseStateSchema,
-  leaseCheck: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  leases: Schema.Record(Schema.String, LeaseStateSchema),
   pending: Schema.mutable(Schema.Array(Schema.String)),
   projectId: Schema.String,
   quarantine: QuarantineSummarySchema,
   readOnly: Schema.optionalKey(Schema.NullOr(ReadOnlySchema)),
+  relays: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   storage: StorageKindSchema,
   storageWarning: Schema.optionalKey(Schema.NullOr(Schema.String)),
   unknownBranches: Schema.mutable(Schema.Array(Schema.String)),

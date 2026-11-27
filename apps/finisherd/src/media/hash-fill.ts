@@ -9,6 +9,7 @@
 //   record names is left alone (6E's refresh owns changed files). The job's hash is committed as
 //   `asset.hash` by the system author `system:media`; a record that moved on meanwhile gets
 //   nothing. A read-only project (`OLD_LAYOUT`, any `readOnly` status) is never hashed, nor is a
+//   branch with a reason of its own (`branches[].readOnly`: its lease held elsewhere, …), nor a
 //   branch catching up on a seed rebuild (#578: `SEED_DIFFERS` `details.readOnly`, refused
 //   `CATCHING_UP`): its job's hash is marked only, and the store's `rebuilt` event runs the open's
 //   fill again (`wiring.ts`), which records it from the mark (#762).
@@ -73,6 +74,17 @@ export function catchingUp(status: { readonly warnings?: ReadonlyArray<{ readonl
   const w = status.warnings?.find((x) => x.code === "SEED_DIFFERS");
   const ids = w?.details?.readOnly;
   return new Set(Array.isArray(ids) ? ids.filter((b): b is string => typeof b === "string") : []);
+}
+
+type ReadOnlyStatus = { readonly readOnly?: { readonly reason: string; readonly fix: string } | null; readonly branches?: ReadonlyArray<{ readonly branch: string; readonly readOnly?: { readonly reason: string } | null }> };
+
+/**
+ * Why a write on `branch` is refused before it is tried: the project's reason (`status.readOnly`),
+ * else the branch's own (`branches[].readOnly`: a fork or conflict copy in its subtree, another
+ * device's branch, its lease held elsewhere or lost; U2 stage 3 Task 12). `fix` is the project's.
+ */
+export function readOnlyOf(status: ReadOnlyStatus, branch: string): { readonly reason: string; readonly fix?: string } | undefined {
+  return status.readOnly ?? status.branches?.find((b) => b.branch === branch)?.readOnly ?? undefined;
 }
 
 /**
@@ -257,8 +269,9 @@ export class HashFill {
         return yield* Effect.fail(finError("INVALID_REQUEST", `timeoutMs is 1 to ${JOB_WAIT_MAX_MS}, not ${timeoutMs}`, { field: "timeoutMs", max: JOB_WAIT_MAX_MS }));
       }
       const status = yield* self.#deps.registry.status(projectId);
-      if (status.readOnly != null) {
-        return yield* Effect.fail(finError("PROJECT_READ_ONLY", "the project is read-only: its assets are not hashed", { projectId, reason: status.readOnly.reason }, status.readOnly.fix));
+      const ro = readOnlyOf(status, branch);
+      if (ro !== undefined) {
+        return yield* Effect.fail(finError("PROJECT_READ_ONLY", "the project is read-only: its assets are not hashed", { projectId, reason: ro.reason }, ro.fix));
       }
       const held = catchingUpRefusal(status, projectId, branch);
       if (held !== undefined) return yield* Effect.fail(held);
@@ -380,10 +393,10 @@ export class HashFill {
     return (await Effect.runPromise(this.#deps.registry.snapshot(projectId, branch))) as unknown as Snap;
   }
 
-  /** The project is read-only, or `branch` catches up on a seed rebuild (module docs). */
+  /** The project or `branch` is read-only, or `branch` catches up on a seed rebuild (module docs). */
   async #readOnly(projectId: string, branch: string): Promise<boolean> {
     const status = await Effect.runPromise(this.#deps.registry.status(projectId));
-    return status.readOnly != null || catchingUp(status).has(branch);
+    return readOnlyOf(status, branch) !== undefined || catchingUp(status).has(branch);
   }
 
   /** Whether `branch` is active: neither merged nor archived (#639). An unknown branch is not. */

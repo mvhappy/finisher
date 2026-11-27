@@ -190,7 +190,9 @@ export async function run() {
     };
     localB(["project", "open", moved]);
     const takeStart = Date.now();
-    await waitFor("the second server to take the released lease", () => !localB(["project", "status"]).projectStatus.readOnly, 30_000);
+    // Writable on `main`: the project's reason, else `main`'s own (U2 stage 3 Task 12).
+    const mainWritable = (st) => !st.readOnly && !st.branches.find((x) => x.branch === "main")?.readOnly;
+    await waitFor("the second server to take the released lease", () => mainWritable(localB(["project", "status"]).projectStatus), 30_000);
     assertEqual(Date.now() - takeStart < 25_000, true, `taken without the staleness wait (${Date.now() - takeStart} ms)`);
     const plainB = localB(["merge", work.id, "--skip-conflicting"]).merge;
     assertEqual(plainB.merged.length, 0, "nothing to merge on the second server");

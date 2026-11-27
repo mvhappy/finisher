@@ -102,8 +102,8 @@ export class Engine {
     return call(this.#native.branchSeen(branch, from, upTo, reader));
   }
 
-  takeover(confirm) {
-    return call(this.#native.takeover(confirm));
+  takeover(confirm, branch) {
+    return call(this.#native.takeover(confirm, branch));
   }
 
   verify() {

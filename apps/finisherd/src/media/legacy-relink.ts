@@ -19,7 +19,8 @@
 //   it, and committed only while the head still holds it so (`expectRev` at a head read just
 //   before, which holds the asset unchanged). An asset edited meanwhile is skipped (`moved`) and
 //   tried again at the next open; one another relink converted meanwhile is `unchanged`.
-// - A read-only project (`OLD_LAYOUT`, or any other `readOnly` status) is never converted. At
+// - A read-only project (`OLD_LAYOUT`, or any other `readOnly` status) is never converted, nor is
+//   a branch with a reason of its own (`branches[].readOnly`: its lease held elsewhere, …). At
 //   open, a branch catching up on a seed rebuild (#578, `CATCHING_UP`) is skipped; the store's
 //   `rebuilt` event runs the open's conversion again (`wiring.ts`, #762).
 import { open, stat } from "node:fs/promises";
@@ -32,7 +33,7 @@ import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { contentHashOf, fingerprintMatches, sampledFingerprintOf } from "./asset-url.ts";
-import { branchMerged, catchingUp, HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
+import { branchMerged, catchingUp, HASH_AUTHOR, headMoved, ON_HEAD, readOnlyOf } from "./hash-fill.ts";
 import { asLocation, locationPath, type Roots, rootsOfProject } from "./roots.ts";
 import type { BigIntStats } from "node:fs";
 
@@ -116,7 +117,7 @@ export class LegacyRelink {
       const held = catchingUp(status);
       const { branches } = await run(this.#deps.registry.branches(projectId, false));
       // Live branches only: a merged one stays merged (#639), an archived one as it is.
-      for (const b of branches) if (b.state === "active" && !held.has(b.id)) await this.branch(projectId, b.id);
+      for (const b of branches) if (b.state === "active" && !held.has(b.id) && readOnlyOf(status, b.id) === undefined) await this.branch(projectId, b.id);
     } catch (e) {
       this.#log(`media: legacy assets of a project were not converted: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -154,8 +155,9 @@ export class LegacyRelink {
     return Effect.tryPromise({
       try: async () => {
         const status = await run(this.#deps.registry.status(projectId));
-        if (status.readOnly != null) {
-          throw finError("PROJECT_READ_ONLY", "the project is read-only: its legacy assets are not converted", { projectId, reason: status.readOnly.reason }, status.readOnly.fix);
+        const ro = readOnlyOf(status, branch);
+        if (ro !== undefined) {
+          throw finError("PROJECT_READ_ONLY", "the project is read-only: its legacy assets are not converted", { projectId, reason: ro.reason }, ro.fix);
         }
         const [r] = await this.branch(projectId, branch, asset);
         if (r === undefined) throw finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset, branch }, "use the id of an existing asset");

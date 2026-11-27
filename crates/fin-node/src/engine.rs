@@ -76,8 +76,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Records `storage.state` when the project's read-only reason (`now`, a `ReadOnlyReason`
-/// code) differs from the last one seen (status events, long calls).
+/// Records `storage.state` when the project's read-only reason, else `main`'s lease reason
+/// (`now`, a `ReadOnlyReason` code: `Store::main_read_only`), differs from the last one seen
+/// (the open, status events, long calls).
 pub(crate) fn observe_read_only(shared: &Shared, now: Option<&'static str>) {
     let mut seen = lock(&shared.read_only);
     if *seen != now {
@@ -446,13 +447,21 @@ impl Engine {
         self.task(Call::AcknowledgeSalvage { copy, meta_json })
     }
 
-    /// Takes the lease over; resolves to the `ProjectStatus` JSON (long call), with the font
-    /// summary merged as `status()` has it.
+    /// Takes `branch`'s lease over (default `main`: an id, an active name or `<name>#<id>`;
+    /// `BRANCH_NOT_FOUND` for none, spec 4 §4.9.3 "Takeover"); resolves to the `ProjectStatus`
+    /// JSON (long call), with the font summary merged as `status()` has it.
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
-    pub fn takeover<'e>(&self, env: &'e Env, confirm: bool) -> Result<Object<'e>> {
+    pub fn takeover<'e>(
+        &self,
+        env: &'e Env,
+        confirm: bool,
+        branch: Option<String>,
+    ) -> Result<Object<'e>> {
         let inner = self.inner.clone();
         self.long(env, "takeover", move |s| {
-            let status = s.takeover(confirm).map_err(reject)?;
+            let branch = branch.as_deref().unwrap_or(fin_store::MAIN);
+            let id = s.resolve_branch(branch).map_err(reject)?;
+            let status = s.takeover_branch(&id, confirm).map_err(reject)?;
             let raw = serde_json::to_value(&status).unwrap_or(serde_json::Value::Null);
             encode(&inner.fonts.merged(raw))
         })

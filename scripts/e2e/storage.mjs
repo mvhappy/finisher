@@ -85,7 +85,10 @@ export async function run() {
     servers.push(b);
     fin(dataB, project, ["project", "open", project]);
     const follower = fin(dataB, project, ["project", "status"]).projectStatus;
-    assertEqual(follower.readOnly?.reason, "LEASE_HELD", "second server readOnly.reason");
+    // Per branch (U2 stage 3 Task 12): `main`'s lease is held elsewhere, `main`'s reason, not the project's.
+    assertEqual(follower.leases.main?.state, "heldElsewhere", "second server leases.main.state");
+    assertEqual(follower.readOnly, null, "second server readOnly (the project's)");
+    assertEqual(follower.branches.find((b) => b.branch === "main")?.readOnly?.reason, "LEASE_HELD", "second server main readOnly.reason");
     const refused = finRaw(dataB, project, ["clip", "insert", "--track", "t2", "--at", "0", "--asset", id("a1"), "--dur", "1s"]);
     assertEqual(refused.status, 4, "commit through the read-only server exits 4");
 

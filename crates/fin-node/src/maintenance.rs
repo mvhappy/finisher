@@ -385,9 +385,11 @@ fn forward(inner: &Shared, store: &Store, events: &[StoreEvent]) {
         inner.fonts.rescan_all(store);
     }
     for e in events {
-        if let StoreEvent::Status(st) = e {
-            let now = st.read_only.as_ref().map(|r| r.reason.code());
-            crate::engine::observe_read_only(inner, now);
+        // The journal's `storage.state` follows the project's reason, else `main`'s lease
+        // reason, as the open and the long calls record it (`status.readOnly` is the
+        // project's alone since U2 stage 3 Task 12).
+        if let StoreEvent::Status(_) = e {
+            crate::engine::observe_read_only(inner, store.main_read_only().map(|r| r.code()));
         }
         if let StoreEvent::Status(st) = e
             && let Ok(v) = serde_json::to_value(st)

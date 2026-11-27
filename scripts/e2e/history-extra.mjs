@@ -82,7 +82,9 @@ export async function recover({ tmp, sd, server, servers, sockets, writeFixture 
   const serverB = await startServer(sdB);
   servers.push(serverB);
   fb(["project", "open", b]);
-  await waitFor("server B to take its own lease", () => !fb(["project", "status"]).projectStatus.readOnly, 40_000);
+  // Writable on `main` (the project's reason, else `main`'s own, U2 stage 3 Task 12).
+  const mainWritable = (st) => !st.readOnly && !st.branches.find((x) => x.branch === "main")?.readOnly;
+  await waitFor("server B to take its own lease", () => mainWritable(fb(["project", "status"]).projectStatus), 40_000);
   const bTail = [
     fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "2s"]),
     fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "1s"]),
