@@ -64,6 +64,10 @@
     "reason": "Reads the app's own bundled resources and temporary trees by path; not a library reader."
   },
   {
+    "path": "tests/bundled_native.rs",
+    "reason": "Assembles copies of the app's own bundled resources in temporary folders and reads them back by path; not a library reader."
+  },
+  {
     "path": "tests/export_check.rs",
     "reason": "Tests build and inspect temporary files by path; none is a library reader."
   },

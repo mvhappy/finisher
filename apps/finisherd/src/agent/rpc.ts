@@ -18,7 +18,7 @@
 //   branch and tries, which `fin` reads and writes in place of `fin-config.json`.
 // - The owner's settings (`agent.key.*`, `agent.local.*`, `training.closedTargets.*`) are
 //   `admin.ts`'s; no answer holds a key.
-import { type AgentWarning, type ClientContext, type FinError, isAgentSession, type Principal, type Session, type WorkspaceGcSuccess } from "@finisher/contracts";
+import { type AgentWarning, type ClientContext, type ErrorDetails, type FinError, isAgentSession, type Principal, type Session, type WorkspaceGcSuccess } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import { protectedOutcome } from "../chain/protected.ts";
@@ -101,7 +101,7 @@ const inReachOf = (p: Principal) => (projectId: string) => p.projects === "*" ||
 /** `WATCH_LAGGING` with the last delivered node's id beside its seq (`fromNode` for the next watch). */
 function lagging(deps: AgentRpcDeps, sessionId: string, e: FinError): FinError {
   if (e.code !== "WATCH_LAGGING") return e;
-  const details = (e.details ?? {}) as { lastSeq?: unknown };
+  const details = (e.details ?? {}) as ErrorDetails["WATCH_LAGGING"];
   const lastNode = typeof details.lastSeq === "number" && details.lastSeq > 0 ? deps.agents.lookup.nodeIdAt(sessionId, details.lastSeq) : undefined;
   return finError(e.code, e.message, { ...details, ...(lastNode === undefined ? {} : { lastNode }) }, "watch again with fromNode set to details.lastNode");
 }

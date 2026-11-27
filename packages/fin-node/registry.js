@@ -83,6 +83,14 @@ export class Registry {
     }
   }
 
+  bundledExecutables() {
+    try {
+      return this.#native.bundledExecutables();
+    } catch (e) {
+      throw toFinError(e);
+    }
+  }
+
   bundledVerify(root) {
     return call(this.#native.bundledVerify(root));
   }

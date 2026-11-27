@@ -3,7 +3,9 @@
 //           → wasm-bindgen --target web → packages/preview/dist/wasm/{fin_wasm.js, fin_wasm_bg.wasm}
 //   worklet cargo build … --no-default-features --features worklet
 //           → copied as is → packages/preview/dist/wasm/fin_wasm_worklet.wasm (imports nothing)
-// then the size budget (main ≤ 12 MiB, worklet ≤ 2 MiB, uncompressed; raised only by a plan note).
+// then the size budget (main ≤ 14 MiB, worklet ≤ 2 MiB, uncompressed; raised only by a plan note:
+// 12 → 14 MiB by 6F Task 17's, for Lottie's plan in the main build; the next breach is met by a
+// size pass, wasm-opt or a wasm-only size profile with the owner's approval, before any raise).
 //
 // The wasm-bindgen CLI is a build tool pinned to exactly the locked `wasm-bindgen` crate (the CLI
 // refuses a schema mismatch; third_party/preview-tools.json records its age and licence). It is
@@ -19,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { wasmBindgenRoot } from "./cache-root.mjs";
 
 const MiB = 1024 * 1024;
-export const BUDGETS = { main: 12 * MiB, worklet: 2 * MiB };
+export const BUDGETS = { main: 14 * MiB, worklet: 2 * MiB };
 export const MAIN_WASM = "fin_wasm_bg.wasm";
 export const WORKLET_WASM = "fin_wasm_worklet.wasm";
 

@@ -77,6 +77,7 @@ fn copy_verified(from: &Path, to: &Path, length: u64, sha256: &str) -> Result<()
 pub(super) fn bundled(
     dir: &Path,
     expect: &str,
+    expect_rest: Option<&str>,
     tmp: &Path,
     pkg: &Path,
 ) -> Result<Unpacked, RegistryError> {
@@ -102,6 +103,13 @@ pub(super) fn bundled(
     // The staged copy must be the tree that was checked (modes included): the tree may change
     // while it is packed, or a mode the source has but the manifest does not name is dropped.
     if out.tree_hash != expect {
+        return Err(mismatch(dir));
+    }
+    // An unverified build's native package: its whole hash was the folder's own, so the staged
+    // copy's platform-free part is compared with the compiled-in one here (8C Decision 18).
+    if let Some(rest) = expect_rest
+        && crate::package::rest_hash(pkg)? != rest
+    {
         return Err(mismatch(dir));
     }
     Ok(out)

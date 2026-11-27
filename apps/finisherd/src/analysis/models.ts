@@ -95,7 +95,7 @@ export class ModelManager {
    */
   static openStore(serverData: string, db: DatabaseSync): ModelStore {
     const keep = (db.prepare("SELECT sha256 FROM models WHERE state IN ('fetching', 'verifying')").all() as Array<{ sha256: string }>).map((r) => r.sha256);
-    return ModelStore.open(join(serverData, "plugins", "models"), { keep });
+    return ModelStore.open(join(serverData, "plugins", "models"), { keep, serverData });
   }
 
   #now(): number {

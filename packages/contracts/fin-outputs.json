@@ -23419,6 +23419,130 @@
           ],
           "type": "object"
         },
+        "AnalysisModelRef": {
+          "description": "A model as the journal names it.",
+          "oneOf": [
+            {
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/Name"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hashed": {
+                  "$ref": "#/$defs/Hashed"
+                }
+              },
+              "required": [
+                "hashed"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "AnalysisProvider": {
+          "description": "The execution provider of an analysis run.",
+          "enum": [
+            "cpu",
+            "gpu"
+          ],
+          "type": "string"
+        },
+        "AnalysisRun": {
+          "description": "`analysis.run`: one analysis answered, from a job or from the cache.",
+          "properties": {
+            "analyzer": {
+              "$ref": "#/$defs/AnalyzerRef"
+            },
+            "artifact": {
+              "$ref": "#/$defs/IdRef",
+              "description": "The committed artifact; only a succeeded run has it."
+            },
+            "attempts": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cacheHit": {
+              "type": "boolean"
+            },
+            "code": {
+              "$ref": "#/$defs/Code"
+            },
+            "inputSecondsLog2": {
+              "description": "The input's seconds as a log₂ bucket; only a succeeded run has it.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "language": {
+              "$ref": "#/$defs/Name",
+              "description": "`LANGUAGES`."
+            },
+            "models": {
+              "description": "The models the run used, in the order given (none for a cache hit).",
+              "items": {
+                "$ref": "#/$defs/AnalysisModelRef"
+              },
+              "type": "array"
+            },
+            "outcome": {
+              "$ref": "#/$defs/JobOutcome"
+            },
+            "provider": {
+              "$ref": "#/$defs/AnalysisProvider"
+            },
+            "rtfMilli": {
+              "description": "Run seconds per input second, times 1000; only a succeeded run has it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "analyzer",
+            "language",
+            "outcome",
+            "provider",
+            "cacheHit",
+            "attempts"
+          ],
+          "type": "object"
+        },
+        "AnalyzerRef": {
+          "description": "An analyzer as the journal names it.",
+          "oneOf": [
+            {
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/Name"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hashed": {
+                  "$ref": "#/$defs/Hashed"
+                }
+              },
+              "required": [
+                "hashed"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "AnyPayload": {
           "anyOf": [
             {
@@ -23468,6 +23592,12 @@
             },
             {
               "$ref": "#/$defs/PluginCommand"
+            },
+            {
+              "$ref": "#/$defs/AnalysisRun"
+            },
+            {
+              "$ref": "#/$defs/ModelFetch"
             },
             {
               "$ref": "#/$defs/ErrorInternal"
@@ -27130,6 +27260,44 @@
             "copyPath",
             "sandbox",
             "renderVersion"
+          ],
+          "type": "object"
+        },
+        "ModelFetch": {
+          "description": "`model.fetch`: one model fetch (a download, or a request for a placed model).",
+          "properties": {
+            "bytesLog2": {
+              "description": "The model's bytes as a log₂ bucket.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "code": {
+              "$ref": "#/$defs/Code"
+            },
+            "micros": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "$ref": "#/$defs/AnalysisModelRef"
+            },
+            "outcome": {
+              "$ref": "#/$defs/FetchOutcome"
+            },
+            "resumed": {
+              "description": "A file continued from an earlier attempt's `part.json`.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "model",
+            "bytesLog2",
+            "outcome",
+            "resumed",
+            "micros"
           ],
           "type": "object"
         },

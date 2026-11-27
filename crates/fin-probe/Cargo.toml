@@ -7,7 +7,7 @@ repository.workspace = true
 
 [features]
 # Exposes the `fixtures` writers so other crates' tests can generate media.
-fixtures = []
+fixtures = ["dep:zip"]
 
 [dependencies]
 blake3 = "1"
@@ -31,8 +31,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # A font asset's whole-file hash (4C Decision 37).
 sha2 = "0.11"
-# dotLottie archives (stored and deflated members).
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# The fixtures' dotLottie writer (stored and deflated members); the reader is fin-container's
+# (`dotlottie`, shared with the browser's Lottie worker, 6F Task 17).
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 
 # Opening a probed file without blocking, beneath a root (`openat2`, `openat`, `fcntl`).
 [target.'cfg(unix)'.dependencies]

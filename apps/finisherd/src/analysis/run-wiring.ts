@@ -32,6 +32,7 @@ import type { RunHandlers } from "./rpc.ts";
 import { ANALYSIS_FEED } from "./recipe.ts";
 import { makeAnalysisRun } from "./run.ts";
 import { makeAnalysisRunLibrary } from "./run-library.ts";
+import type { AnalysisJournal } from "./journal.ts";
 
 /** Every enabled analyzer of this server (8C knows no per-project enablement: 8I narrows it in `analyzersFor`). */
 export function analyzerSourceOf(d: { readonly serverData: string; readonly tables: Pick<PluginTables, "installed" | "installedFull" | "grants"> }): AnalyzerSource {
@@ -66,6 +67,8 @@ export interface RunSources {
   readonly sessionOf: (p: Principal) => Session | undefined;
   readonly ort: RunHandlersOrt;
   readonly log?: (message: string) => void;
+  /** The diagnostics journal (cache hits' `analysis.run`, 8C Task 21). */
+  readonly journal?: AnalysisJournal;
 }
 
 type RunHandlersOrt = Parameters<typeof makeAnalysisRun>[0]["ort"];
@@ -105,6 +108,7 @@ export function analysisRunsOf(s: RunSources): RunHandlers {
     models,
     making,
     ...(s.log === undefined ? {} : { log: s.log }),
+    ...(s.journal === undefined ? {} : { journal: s.journal }),
   });
   const library = makeAnalysisRunLibrary(
     {
