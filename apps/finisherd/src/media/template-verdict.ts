@@ -53,7 +53,7 @@ export function makeTemplateVerdicts(deps: TemplateVerdictDeps): TemplateVerdict
       const a = Object.hasOwn(assets, req.asset) ? assets[req.asset] : undefined;
       if (!isObj(a)) return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${req.asset} on ${branch}`, { asset: req.asset, branch }, "use the id of an existing asset"));
       if (a.kind !== "lottieTemplate" || typeof a.fingerprint !== "string") {
-        return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${req.asset} is not a Lottie template`, { asset: req.asset, kind: a.kind ?? null }, "ask for the verdict of a lottieTemplate asset"));
+        return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${req.asset} is not a Lottie template`, { asset: req.asset, kind: typeof a.kind === "string" ? a.kind : null }, "ask for the verdict of a lottieTemplate asset"));
       }
       const fingerprint = a.fingerprint;
       const checks = deps.checks;
