@@ -300,6 +300,14 @@ fn make(
         })
     });
     write_file(&dir, &out.join(TABLE_FILE), &table_bin::encode(&table))?;
+    #[cfg(feature = "test-hooks")]
+    if diagnostics {
+        let samples = warm.render_stats.take_samples();
+        if !samples.is_empty() {
+            let path = dir.output().join(diag::STAGE_TIMES_FILE);
+            write_file(&dir, &path, samples.as_bytes())?;
+        }
+    }
     let files = vec![
         entry_file(&dir, &out, PROXY_FILE)?,
         entry_file(&dir, &out, TABLE_FILE)?,
@@ -478,10 +486,12 @@ impl Frames for Source<'_, '_> {
         let out = scale::scale(&mut g.compositor, &g.gpu, f, self.video, self.size);
         if self.diagnostics {
             let api = self.gpu_api.get_or_insert_with(|| g.gpu.info().backend);
-            let micros = micros_since(started);
-            self.warm
-                .render_stats
-                .record(RenderPhase::Composite, api, micros);
+            // Upload and scale, then the NV12 planes' readback (0 on the CPU path, #113).
+            let readback = g.compositor.last_readback_micros();
+            let micros = micros_since(started).saturating_sub(readback);
+            let book = &mut self.warm.render_stats;
+            book.record(RenderPhase::Composite, api, micros);
+            book.record(RenderPhase::Readback, api, readback);
         }
         out
     }
