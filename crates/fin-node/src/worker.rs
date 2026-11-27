@@ -216,7 +216,7 @@ fn run_long<T>(
             *lock(&inner.status) = Some(status);
         }
         // A takeover or a recovery may lift (or cause) the read-only state.
-        crate::engine::observe_read_only(inner, store.read_only().map(|r| r.code()));
+        crate::engine::observe_read_only(inner, store.read_only_for(fin_store::MAIN).map(|r| r.code()));
         r
     }));
     let (back, out) = match result {
