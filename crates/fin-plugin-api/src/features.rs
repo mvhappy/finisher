@@ -174,7 +174,7 @@ pub const DERIVED_FIELDS: &[Feature] = &[
 ];
 
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
-/// kinds it consumes, the five fields, the five methods it serves, the model step of host API
+/// kinds it consumes, the five fields, the nine methods it serves, the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
 /// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
@@ -196,6 +196,11 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Call(HostMethod::NetFetch),
     Feature::Call(HostMethod::NetRead),
     Feature::Call(HostMethod::Log),
+    // 8C Task 16: the analysis host calls.
+    Feature::Call(HostMethod::MediaPcm),
+    Feature::Call(HostMethod::AnalysisGet),
+    Feature::Call(HostMethod::AnalysisFind),
+    Feature::Call(HostMethod::JobSubmit),
     Feature::Model("asset.update"),
     // Model schema 9 (arch D40, D47): an asset's `location` (`AssetLocation`, `AssetRoot`) in
     // place of `path` on `asset.add` and `asset.update`, its `contentHash`, the `asset.hash`
@@ -223,12 +228,8 @@ pub const HOST_FEATURES: &[Feature] = &[
 /// yet, with the batch that serves them. They are in neither [`host_features`] nor the
 /// announcement, so a manifest requiring one is `PLUGIN_HOST_API {missing}` and a call answers
 /// `featureMissing`; the batch moves its rows into [`HOST_FEATURES`] in one commit.
-pub const PENDING_FEATURES: &[(Feature, &str)] = &[
-    (Feature::Call(HostMethod::MediaPcm), "8C Task 16"),
-    (Feature::Call(HostMethod::AnalysisGet), "8C Task 16"),
-    (Feature::Call(HostMethod::AnalysisFind), "8C Task 16"),
-    (Feature::Call(HostMethod::JobSubmit), "8C Task 16"),
-];
+/// None since 8C Task 16 served the analysis calls.
+pub const PENDING_FEATURES: &[(Feature, &str)] = &[];
 
 /// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).
 pub fn pending_method(m: HostMethod) -> bool {

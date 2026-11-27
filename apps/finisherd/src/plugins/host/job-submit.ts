@@ -1,0 +1,108 @@
+// `job.submit {kind, params}` (plan 8C Task 16, Decision 17 and design decision 4; spec 8 §3.6,
+// §3.7), after `calls.ts` checked the call's authority and the `jobs:submit` permission (cold or
+// warm; a command may queue an analysis):
+// - **Kinds:** only the plugin's own, which in 8C is `plugin.analyze` naming one of the calling
+//   plugin's own analyzers (its installed manifest); anything else is `PLUGIN_PERMISSION_DENIED`.
+//   The analyze kind's `prepare` checks the rest of the params (the recipe is this run's).
+// - **The job** copies the calling job's owner (the invoker), its `via` and its project. Its
+//   rights are fresh rights rebuilt from the calling job's *narrowed* scopes, projects,
+//   libraries, branch and grants, with their own `rightsHash` and the class's generation now:
+//   never the plugin's current grants, never wider than the caller's. Its priority is never above
+//   the caller's (`normal` at most, the kind's).
+// - **The cap:** 16 submits per root job: a submitted job's own submits count against the job
+//   that started the chain. Counted in memory, dropped once every job of the chain ended.
+import type { FinError, JobOwner, JobView, Priority } from "@finisher/contracts";
+import type { JobRights, JobSubmit } from "@finisher/core-types";
+import { Effect } from "effect";
+import { finError } from "../../errors.ts";
+import type { SubmitSpec } from "../../jobs/api.ts";
+import { ANALYZE_KIND } from "../../jobs/kinds/analyze.ts";
+import { type HashedRights, rightsHash } from "./rights.ts";
+
+/** Decision 17: the most `job.submit` calls one chain of jobs makes. */
+export const MAX_JOB_SUBMITS = 16;
+
+export interface JobSubmitDeps {
+  readonly submit: (owner: JobOwner, spec: SubmitSpec) => Effect.Effect<JobView, FinError>;
+  /** The analyzer ids the installed manifest of `via` (`<id>@<version>`) declares; none when it is gone. */
+  readonly analyzersOf: (via: string) => ReadonlyArray<string>;
+  /** The class's authority generation now. */
+  readonly generation: (cls: string) => number;
+}
+
+const RANK: Readonly<Record<Priority, number>> = { background: 0, normal: 1, interactive: 2 };
+
+const denied = (why: string, details: Record<string, unknown>): FinError =>
+  finError("PLUGIN_PERMISSION_DENIED", `a plugin submits only its own analyses: ${why}`, { perm: "jobs:submit", ...details }, "submit plugin.analyze naming one of this plugin's own analyzers");
+
+/** Fresh rights of the submitted job: the caller's narrowed ones, hashed again, at the generation now. */
+export function submittedRights(narrowed: JobRights, generation: number): JobRights {
+  const hashed: HashedRights = {
+    class: narrowed.class,
+    scopes: [...narrowed.scopes],
+    projects: narrowed.projects === "all" ? "all" : [...narrowed.projects],
+    ...(narrowed.branch == null ? {} : { branch: { ...narrowed.branch } }),
+    libraries: narrowed.libraries === "all" ? "all" : [...narrowed.libraries],
+    grants: narrowed.grants.map((g) => structuredClone(g)),
+  };
+  return { principal: { ...narrowed.principal }, ...hashed, rightsHash: rightsHash(hashed), generation };
+}
+
+export function makeJobSubmits() {
+  /** Each live job of a chain → the chain's root. */
+  const rootOf = new Map<string, string>();
+  /** Submits per root, and the live jobs of its chain. */
+  const chains = new Map<string, { count: number; live: Set<string> }>();
+
+  const act = (deps: JobSubmitDeps | undefined, job: JobView, owner: JobOwner, narrowed: JobRights, p: JobSubmit): Effect.Effect<unknown, FinError> =>
+    Effect.gen(function* () {
+      if (deps === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not take plugin submits", { method: "job.submit" }));
+      const via = job.via?.plugin ?? "";
+      if (p.kind !== ANALYZE_KIND) return yield* Effect.fail(denied(`${p.kind} is not a kind it may submit`, { kind: p.kind, reason: "kind" }));
+      const analyzer = (p.params as { analyzer?: unknown } | null)?.analyzer;
+      if (typeof analyzer !== "string" || !deps.analyzersOf(via).includes(analyzer)) {
+        return yield* Effect.fail(denied("the analyzer is not one of its own", { kind: p.kind, reason: "analyzer", ...(typeof analyzer === "string" ? { analyzer } : {}) }));
+      }
+      const root = rootOf.get(job.id) ?? job.id;
+      const chain = chains.get(root) ?? { count: 0, live: new Set([job.id]) };
+      if (chain.count >= MAX_JOB_SUBMITS) {
+        return yield* Effect.fail(finError("CALL_LIMIT", `a job and the jobs it started submit at most ${MAX_JOB_SUBMITS} jobs`, { method: "job.submit", limit: MAX_JOB_SUBMITS }, "submit fewer analyses from one run"));
+      }
+      chain.count += 1;
+      chains.set(root, chain);
+      rootOf.set(job.id, root);
+      const priority: Priority = RANK[job.priority] < RANK.normal ? job.priority : "normal";
+      const spec: SubmitSpec = {
+        kind: p.kind,
+        params: p.params,
+        via: { plugin: via },
+        rights: submittedRights(narrowed, deps.generation(narrowed.class)),
+        priority,
+        ...(job.project === undefined ? {} : { project: job.project }),
+      };
+      const made = yield* deps.submit(owner, spec);
+      // A deduped submit joins a job another chain may own: it keeps its root.
+      if (!rootOf.has(made.id)) {
+        rootOf.set(made.id, root);
+        chain.live.add(made.id);
+      }
+      return { job: made.id };
+    });
+
+  return {
+    act,
+    /** `job` ended: it leaves its chain; the chain's count goes with its last job. */
+    release(job: string): void {
+      const root = rootOf.get(job);
+      if (root === undefined) return;
+      rootOf.delete(job);
+      const chain = chains.get(root);
+      chain?.live.delete(job);
+      if (chain !== undefined && chain.live.size === 0) chains.delete(root);
+    },
+    /** How many chains are counted (tests). */
+    chains: (): number => chains.size,
+  };
+}
+
+export type JobSubmits = ReturnType<typeof makeJobSubmits>;

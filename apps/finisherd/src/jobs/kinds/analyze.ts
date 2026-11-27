@@ -100,6 +100,11 @@ function manifestOf(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, job: Pick
   return manifest;
 }
 
+/** The analyzer ids the installed manifest of `via` (`<id>@<version>`) declares (`job.submit`, Task 16). */
+export function installedAnalyzers(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, via: string): ReadonlyArray<string> {
+  return manifestOf(d, { via: { plugin: via } })?.contributes?.analyzers?.map((a) => a.id) ?? [];
+}
+
 const analyzerOf = (m: ManifestView | undefined, id: string): AnalyzerContribution | undefined => m?.contributes?.analyzers?.find((a) => a.id === id);
 
 const isFinError = (v: unknown): v is FinError => v !== null && typeof v === "object" && typeof (v as { code?: unknown }).code === "string" && typeof (v as { message?: unknown }).message === "string";
