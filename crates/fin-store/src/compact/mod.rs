@@ -132,6 +132,7 @@ mod cleanup;
 mod finish;
 mod manifest;
 mod pack;
+mod phase1;
 mod phased;
 mod planned;
 mod snapshot;
