@@ -395,6 +395,11 @@ describe("read-only, service and confirmed commands", () => {
     // A y is not the id: nothing is taken over. Without the flag it is a usage error, before anything is asked.
     expect((await run(["project", "takeover", projectId, "--confirm"], person("y", "", ""))).err).toContain("CONFIRMATION_REQUIRED");
     expect((await run(["project", "takeover", projectId])).code).toBe(2);
+    // `--branch` names the lease taken over (U2 stage 3 Task 12; default `main`).
+    const onMain = await run(["project", "takeover", projectId, "--branch", "main", "--confirm"], person());
+    expect(onMain.code, onMain.err).toBe(0);
+    expect(JSON.parse(onMain.out).leases.main.state).toBe("held");
+    expect((await run(["project", "takeover", projectId, "--branch", "nope", "--confirm"], person())).err).toContain("BRANCH_NOT_FOUND");
   });
 
   test("agent and mcp credentials through the console (Task 9)", { timeout: 30_000 }, async () => {

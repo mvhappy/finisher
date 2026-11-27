@@ -159,6 +159,32 @@ describe("storage", () => {
     expect(Object.keys(JSON.parse(await engine.status()).leases).sort()).toEqual([side, "main"].sort());
   });
 
+  test("takeover of an archived branch takes its lease (a lease writes no records; the branch is still exported and compacted)", async () => {
+    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    const made = JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "old", from: "main" })));
+    const old = made.branchInfo.id as string;
+    await engine.branchSet(JSON.stringify({ txId: "b2", author: "test", branch: old, archived: true }));
+    engine.releaseLeaseForTest(old);
+    expect(JSON.parse(await engine.status()).leases[old]).toBeUndefined();
+    // By id (a plain name never names an archived branch).
+    expect(JSON.parse(await engine.takeover(false, old)).leases[old].state).toBe("held");
+  });
+
+  test("takeover of a name two active branches hold is BRANCH_AMBIGUOUS", async () => {
+    const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    const b = keep(await Engine.open(join(tmp, "server-data-2"), projectDir));
+    // B makes its `x` before it imports A's: two servers, one name (spec 4 §4.9.1).
+    b.hangNextTickForTest("import");
+    await until(() => (b.tickHungForTest() ? true : undefined), 5_000, "B's tick to stop in its import");
+    await a.branchCreate(JSON.stringify({ txId: "ba", author: "test", name: "x", from: "main" }));
+    await b.branchCreate(JSON.stringify({ txId: "bb", author: "test", name: "x", from: "main" }));
+    b.releaseTickForTest();
+    const xs = async () => (JSON.parse(await b.branches(false)) as Array<{ name: string }>).filter((v) => v.name === "x").length;
+    await until(async () => ((await xs()) === 2 ? true : undefined), 15_000, "B to import A's x");
+    const refused = await rejection(b.takeover(false, "x"));
+    expect(refused.code).toBe("BRANCH_AMBIGUOUS");
+  }, 30_000);
+
   test("second engine on same folder follows and emits applied events", async () => {
     const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     const b = keep(await Engine.open(join(tmp, "server-data-2"), projectDir));

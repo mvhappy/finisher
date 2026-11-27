@@ -76,15 +76,18 @@ export function catchingUp(status: { readonly warnings?: ReadonlyArray<{ readonl
   return new Set(Array.isArray(ids) ? ids.filter((b): b is string => typeof b === "string") : []);
 }
 
-type ReadOnlyStatus = { readonly readOnly?: { readonly reason: string; readonly fix: string } | null; readonly branches?: ReadonlyArray<{ readonly branch: string; readonly readOnly?: { readonly reason: string } | null }> };
+type ReadOnlyStatus = { readonly readOnly?: { readonly reason: string; readonly fix: string } | null; readonly branches?: ReadonlyArray<{ readonly branch: string; readonly readOnly?: { readonly reason: string; readonly fix?: string } | null }> };
 
 /**
  * Why a write on `branch` is refused before it is tried: the project's reason (`status.readOnly`),
  * else the branch's own (`branches[].readOnly`: a fork or conflict copy in its subtree, another
- * device's branch, its lease held elsewhere or lost; U2 stage 3 Task 12). `fix` is the project's.
+ * device's branch, its lease held elsewhere or lost; U2 stage 3 Task 12), with its `fix` and, for
+ * the branch's own, the `branch` it names.
  */
-export function readOnlyOf(status: ReadOnlyStatus, branch: string): { readonly reason: string; readonly fix?: string } | undefined {
-  return status.readOnly ?? status.branches?.find((b) => b.branch === branch)?.readOnly ?? undefined;
+export function readOnlyOf(status: ReadOnlyStatus, branch: string): { readonly reason: string; readonly fix?: string; readonly branch?: string } | undefined {
+  if (status.readOnly != null) return status.readOnly;
+  const own = status.branches?.find((b) => b.branch === branch)?.readOnly;
+  return own == null ? undefined : { reason: own.reason, ...(own.fix === undefined ? {} : { fix: own.fix }), branch };
 }
 
 /**
@@ -271,7 +274,7 @@ export class HashFill {
       const status = yield* self.#deps.registry.status(projectId);
       const ro = readOnlyOf(status, branch);
       if (ro !== undefined) {
-        return yield* Effect.fail(finError("PROJECT_READ_ONLY", "the project is read-only: its assets are not hashed", { projectId, reason: ro.reason }, ro.fix));
+        return yield* Effect.fail(finError("PROJECT_READ_ONLY", "the project is read-only: its assets are not hashed", { projectId, reason: ro.reason, ...(ro.branch === undefined ? {} : { branch: ro.branch }) }, ro.fix));
       }
       const held = catchingUpRefusal(status, projectId, branch);
       if (held !== undefined) return yield* Effect.fail(held);

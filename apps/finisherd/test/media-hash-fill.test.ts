@@ -85,7 +85,7 @@ async function setup() {
       Effect.succeed({
         ...(state.readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
         // A branch's own reason (its lease held elsewhere, U2 stage 3): `branches[].readOnly`.
-        branches: Object.entries(state.branchReadOnly ?? {}).map(([branch, reason]) => ({ branch, readOnly: { reason, scope: branch } })),
+        branches: Object.entries(state.branchReadOnly ?? {}).map(([branch, reason]) => ({ branch, readOnly: { reason, scope: branch, fix: `fix of ${reason}` } })),
         // The store's warning while a seed rebuild is due: those branches answer CATCHING_UP (#578).
         warnings:
           state.catchingUp === undefined
@@ -339,7 +339,8 @@ describe("review of Tasks 11 and 15", () => {
     state.branchReadOnly = { main: "LEASE_HELD" };
     await fill.used("p", "main");
     expect(submitted).toHaveLength(0);
-    await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id)))).resolves.toMatchObject({ code: "PROJECT_READ_ONLY", details: { reason: "LEASE_HELD" } });
+    // The branch's reason, its fix and the branch it is (as the store's own refusal names it).
+    await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id)))).resolves.toMatchObject({ code: "PROJECT_READ_ONLY", details: { reason: "LEASE_HELD", branch: "main", projectId: "p" }, fix: "fix of LEASE_HELD" });
     state.branchReadOnly = { other: "LEASE_HELD" };
     await fill.used("p", "main");
     expect(submitted).toHaveLength(1);

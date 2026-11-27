@@ -225,7 +225,8 @@ test("targets_name_the_branch_of_the_calls_that_act_on_one_without_a_record", ()
   // Arch D40 review N1: the server's own commit of a hash or a relink still acts on the
   // caller's branch, so the policy stage checks it as `project.acknowledgeRewind`'s.
   // A presence drag (arch D50, #321) names its branch inside the state: `state.drag.branch`.
-  expect([...TARGET_RPCS].sort()).toEqual(["asset.hash", "asset.relink", "presence.update", "project.acknowledgeRewind"]);
+  // A lease takeover (U2 stage 3 Task 12) acts on its `branch`, `main` when absent (`branchDefault`).
+  expect([...TARGET_RPCS].sort()).toEqual(["asset.hash", "asset.relink", "presence.update", "project.acknowledgeRewind", "project.takeover"]);
   expect(ruleOf("presence.update").targets).toEqual(["state.drag.branch"]);
   for (const t of [...TARGET_RPCS].filter((t) => t !== "presence.update")) {
     expect(ruleOf(t).targets, t).toEqual(["branch"]);

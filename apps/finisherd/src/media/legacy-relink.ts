@@ -157,7 +157,7 @@ export class LegacyRelink {
         const status = await run(this.#deps.registry.status(projectId));
         const ro = readOnlyOf(status, branch);
         if (ro !== undefined) {
-          throw finError("PROJECT_READ_ONLY", "the project is read-only: its legacy assets are not converted", { projectId, reason: ro.reason }, ro.fix);
+          throw finError("PROJECT_READ_ONLY", "the project is read-only: its legacy assets are not converted", { projectId, reason: ro.reason, ...(ro.branch === undefined ? {} : { branch: ro.branch }) }, ro.fix);
         }
         const [r] = await this.branch(projectId, branch, asset);
         if (r === undefined) throw finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset, branch }, "use the id of an existing asset");

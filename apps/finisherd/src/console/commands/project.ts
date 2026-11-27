@@ -1,4 +1,4 @@
-// `finisherd project list [--json]` (#318), `finisherd project takeover <dir|projectId> --confirm` and `finisherd project open <dir>
+// `finisherd project list [--json]` (#318), `finisherd project takeover <dir|projectId> [--branch <b>] --confirm` and `finisherd project open <dir>
 // --relocate` (spec §4.6): a person's decisions about a project's lease and where it lives;
 // `finisherd project trust <dir|id>` (sub-project 7B, `agent/console-rules.ts`): its rules file.
 // All need a terminal and a confirmation (owner decision of 2026-11-08): a takeover the project
@@ -8,7 +8,7 @@ import type { ProjectListEntry } from "@finisher/contracts";
 import { valueOf } from "../client.ts";
 import { safe } from "../safe.ts";
 import { confirmed, requireTty, typeName } from "../confirm.ts";
-import { has, onlyFlags, usage } from "../format.ts";
+import { has, one, onlyFlags, usage } from "../format.ts";
 import { projectTrust } from "../../agent/console-rules.ts";
 import { type CommandContext, withConnection } from "./context.ts";
 
@@ -43,7 +43,9 @@ async function list(ctx: CommandContext, extra: boolean): Promise<number> {
 }
 
 async function takeover(ctx: CommandContext, target: string): Promise<number> {
-  onlyFlags(ctx.args, "project takeover", ["confirm"]);
+  onlyFlags(ctx.args, "project takeover", ["confirm", "branch"]);
+  // The lease taken over (U2 stage 3 Task 12): an id, an active name or `<name>#<id>`; default `main`.
+  const branch = one(ctx.args, "branch") ?? "main";
   if (!has(ctx.args, "confirm")) usage("project takeover here confirms the takeover: add --confirm", "Without --confirm, the fin command takes over a project whose holder has stopped.");
   requireTty(ctx.prompt, "project takeover");
   const status = await withConnection(ctx, async (c) => {
@@ -52,10 +54,10 @@ async function takeover(ctx: CommandContext, target: string): Promise<number> {
     return confirmed(
       c,
       ctx.prompt,
-      `This makes this server the writer of project ${projectId}, even if another one still holds it. Make sure nothing else is editing it.`,
+      `This makes this server the writer of branch ${safe(branch)} of project ${projectId}, even if another one still holds it. Make sure nothing else is editing it.`,
       typeName("project id's first 8 characters", projectId.slice(0, 8)),
       "project.takeover",
-      { projectId, confirm: true },
+      { projectId, confirm: true, branch },
     );
   });
   ctx.output.out(JSON.stringify(status));
