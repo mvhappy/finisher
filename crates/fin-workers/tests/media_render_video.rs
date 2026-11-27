@@ -370,7 +370,8 @@ fn skip_refuses_by_severity() {
     if !gpu_or_skip("skip_refuses_by_severity") {
         return;
     }
-    // A layer the provider cannot draw (an image, before 6D): refused, with its items.
+    // A layer the provider cannot draw (an image layer whose file is a video: `images.rs`
+    // refuses it since the export draws through `Pictures`, 6E Task 19): refused, with its items.
     let mut fx = small(ClipSpec::default());
     let h264 = fx.h264_id.clone();
     let items = &mut fx.project.timelines[0].tracks[0].items;
@@ -378,9 +379,9 @@ fn skip_refuses_by_severity() {
     let p = params(&fx, r("1"), r("3"), None);
     let job = fx.job(None);
     let e = run(&job, &p).error().clone();
-    assert_eq!(e.code, "LAYER_UNAVAILABLE", "{e:?}");
+    assert_eq!(e.code, "UNSUPPORTED_CONTAINER", "{e:?}");
     assert_eq!(e.details["items"][0]["item"], "c2");
-    assert_eq!(e.details["items"][0]["code"], "LAYER_UNAVAILABLE");
+    assert_eq!(e.details["items"][0]["code"], "UNSUPPORTED_CONTAINER");
     assert_eq!(e.details["frame"], 30, "the first frame at 2 s");
     assert!(out_is_empty(&job));
     // A clip whose source cannot be decoded refuses too (a look skips it): the H.264 stub is

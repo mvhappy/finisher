@@ -291,6 +291,9 @@ describe("the kind", () => {
         { name: "in/manifest.json", mode: "read" },
         { name: "in/inputs.json", mode: "read" },
         { name: "in/inputs.local.json", mode: "read" },
+        // The checks an export draws SVGs and templates with (6E Task 19, as a look's).
+        { name: "in/svg-checks.json", mode: "read" },
+        { name: "in/template-checks.json", mode: "read" },
         { name: "out/", mode: "write" },
       ],
     });

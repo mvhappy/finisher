@@ -17,10 +17,17 @@
 //!   the same function): a missing one is `PLAN_MISMATCH {reason: noSample}`, a sample on any
 //!   other time or a second on one frame `{reason: extraSample}`; a sampled frame whose plan
 //!   hashes differently is `{reason: hash}`.
-//! - **Frame blending** (6D Decision 26): a clip with `frameBlend: blend` draws the two frames
-//!   around its source time through [`Sources::frame_pair`], the call `media.look`'s
-//!   `Pictures` makes, kept inside the clip's source range by the same `frame_pair_at`. Both
-//!   frames come from the original the clip already reads, so no input is added.
+//! - **Every layer kind** (Task 19): the frame is drawn through 6D's `Pictures`, the provider a
+//!   look uses, over the originals-only `Sources`: clips (a blended clip's pair too, 6D
+//!   Decision 26, kept inside the clip's source range by `frame_pair_at`), images, SVGs (only
+//!   with a passing `media.svgCheck` of their bytes, `in/svg-checks.json`), Lottie templates
+//!   (thorvg in this worker, only with a passing `media.templateCheck` of the same bytes,
+//!   `in/template-checks.json`, at a size class its verdicts cover; a class they neither pass
+//!   nor refuse is asked of the host, which checks it directly and waits, `lottie_sizes.rs`),
+//!   captions, mattes (legacy masks and mask list entries), LUTs, nested groups and adjustment
+//!   layers. What a look draws anyway and reports (a missing matte drawn unmasked) an export
+//!   refuses: every skip goes through `export::severity`. A caption whose glyphs are not the
+//!   plan's fails the job (`PLAN_MISMATCH {reason: glyphs}`), as it fails a look.
 //! - **The frame fit** (Decision 7): the plan is rendered by the unchanged
 //!   `Compositor::render` at the viewport's size and placed in the template's frame by
 //!   `letterbox::frame_nv12` (padded in RGBA, then converted: the T5 oracle's own frame
@@ -40,10 +47,8 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use fin_compositor::{
-    FramePair, LayerIssue, Nv12Frame, Picture, PictureProvider, Skipped, letterbox,
-};
-use fin_core::eval::{ItemKind, Layer, eval_frame};
+use fin_compositor::{Nv12Frame, Skipped, letterbox};
+use fin_core::eval::eval_frame;
 use fin_core::events::payloads::RenderPhase;
 use fin_core::view::timeline_end;
 use fin_core::{CoreError, Project, Rational};
@@ -56,29 +61,11 @@ use fin_media::jobs::{PlanSample, RenderManifest, RenderParams, RenderRange};
 use serde_json::{Value, json};
 
 use super::look::{gpu, plan_hash};
-use super::render_video_checks::{plan_mismatch, refusal, sampled_frames};
+use super::pictures::{Checks, Pictures};
 use super::render_video_checks::check_manifest;
+use super::render_video_checks::{plan_mismatch, refusal, sampled_frames};
 use super::sources::{Sources, micros_since};
 use super::{Warm, job_error};
-
-/// An export's pictures: clip frames from the originals-only [`Sources`], a blended clip's pair
-/// (6D Decision 26) through [`Sources::frame_pair`] as a look's `Pictures` asks it; every other
-/// kind answers as 6A's `SourceProvider` does (`LAYER_UNAVAILABLE {reason: notYet}`) until
-/// Task 19 renders them through `Pictures`.
-struct Clips<'s, 'a>(&'s mut Sources<'a>);
-
-impl PictureProvider for Clips<'_, '_> {
-    fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
-        PictureProvider::picture(&mut *self.0, l)
-    }
-
-    fn frame_pair(&mut self, l: &Layer) -> Result<FramePair<'_>, LayerIssue> {
-        if l.kind == ItemKind::Clip {
-            return self.0.frame_pair(l);
-        }
-        self.picture(l).map(FramePair::single)
-    }
-}
 
 /// What the frames' sources did, over the whole range.
 #[derive(Debug, Default, Clone)]
@@ -114,6 +101,9 @@ pub(super) struct RenderFrames<'a> {
     pub stats: FrameStats,
     /// Stage timings go to `warm.render_stats` (`start.diagnostics` on; module docs).
     pub diagnostics: bool,
+    /// The passing SVG and template checks the job's pictures draw with, and its size
+    /// questions to the host (none: no SVG or template is drawn, so each refuses).
+    pub checks: Checks,
 }
 
 impl<'a> RenderFrames<'a> {
@@ -176,6 +166,7 @@ impl<'a> RenderFrames<'a> {
             warned: Vec::new(),
             stats: FrameStats::default(),
             diagnostics: false,
+            checks: Checks::default(),
         })
     }
 
@@ -218,13 +209,29 @@ impl<'a> RenderFrames<'a> {
         gpu(warm)?;
         let picture = self.viewport.picture();
         // What the capability report kept (`extra.avoid`), as every media job opens from.
-        let mut src = Sources::render(self.manifest, &mut warm.sources, &warm.backends);
+        let src = Sources::render(self.manifest, &mut warm.sources, &warm.backends);
+        let mut pics = Pictures::new(
+            src,
+            &warm.fonts,
+            self.project,
+            &mut warm.pictures,
+            &self.checks,
+            picture,
+            plan.resolution,
+        );
         let state = warm.gpu.as_mut().expect("made above");
         let started = Instant::now();
         let rendered = state
             .compositor
-            .render(&state.gpu, &plan, &mut Clips(&mut src), picture);
+            .render(&state.gpu, &plan, &mut pics, picture);
         let readback = state.compositor.last_readback_micros();
+        // A caption whose glyphs are not the plan's fails the export, as it fails a look.
+        if let Some(mut e) = pics.take_fatal() {
+            e.details["at"] = json!(t);
+            e.details["frame"] = json!(n);
+            return Err(job_error(e));
+        }
+        let src = &mut pics.sources;
         self.stats.opened += src.opened;
         self.stats.reused += src.reused;
         self.stats.proxied += src.proxied;
@@ -234,6 +241,7 @@ impl<'a> RenderFrames<'a> {
             self.stats.first_decode_hw = src.first_decode_hw;
         }
         let out_of_range = std::mem::take(&mut src.out_of_range);
+        let decodes = std::mem::take(&mut src.decodes);
         let rendered = match rendered {
             Ok(r) => r,
             Err(e) => {
@@ -244,17 +252,21 @@ impl<'a> RenderFrames<'a> {
                 return Err(job_error(e));
             }
         };
+        // A cancel that cut a layer's decode short is the job's, not the layer's (#555).
+        if rendered.skipped.iter().any(|s| s.code == "JOB_CANCELLED") {
+            return Err(JobError::cancelled());
+        }
         self.classify(n, t, &rendered.skipped, &out_of_range)?;
         let frame = letterbox::frame_nv12(&rendered.rgba8, picture, &self.viewport);
         if self.diagnostics {
             // Decode happens inside `render` (the compositor asks the sources for each layer).
-            let decode: u64 = src.decodes.iter().map(|d| d.1).sum();
+            let decode: u64 = decodes.iter().map(|d| d.1).sum();
             let composite = micros_since(started)
                 .saturating_sub(decode)
                 .saturating_sub(readback);
             let api = warm.gpu.as_ref().expect("made above").gpu.info().backend;
             let book = &mut warm.render_stats;
-            for &(backend, micros) in &src.decodes {
+            for &(backend, micros) in &decodes {
                 book.record(RenderPhase::Decode, backend, micros);
             }
             book.record(RenderPhase::Composite, &api, composite);
