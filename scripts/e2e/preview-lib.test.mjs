@@ -98,7 +98,8 @@ const GOOD = {
   "render-worker.js": `import { Frames } from "./decode/frames.js";\nconst WASM_GLUE = "./wasm/fin_wasm.js";\nconst g = await import(new URL(WASM_GLUE, import.meta.url).href);\nawait g.default({ module_or_path: new URL("./wasm/fin_wasm_bg.wasm", import.meta.url) });\n`,
   "decode/frames.js": `export { x } from "../util.js";\n// "./not-a-reference.js" in a comment\n`,
   "util.js": `export const x = 1;\n`,
-  "wasm/fin_wasm.js": `export default async function init(o) { return new URL('fin_wasm_bg.wasm', import.meta.url); }\n`,
+  // The glue's import object names the wasm module's import namespace as an object key: not a file.
+  "wasm/fin_wasm.js": `export default async function init(o) { const imports = {\n    "./fin_wasm_bg.js": o,\n  };\n  return new URL('fin_wasm_bg.wasm', import.meta.url); }\n`,
   "wasm/fin_wasm_bg.wasm": "\0asm",
   "raster-worker.js": `import "./util.js";\n`,
   "audio/worklet.js": `export {};\n`,

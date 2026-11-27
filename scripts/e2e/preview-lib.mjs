@@ -106,7 +106,8 @@ function refsOf(text) {
   for (const m of src.matchAll(/\bimport\s*["']([^"']+)["']/g)) add("import", m[1]);
   for (const m of src.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) add("import", m[1]);
   for (const m of src.matchAll(/new\s+URL\(\s*["']([^"']+)["']\s*,\s*import\.meta\.url/g)) add("url", m[1]);
-  for (const m of src.matchAll(/["'](\.{1,2}\/[^"'\s]*\.(?:m?js|wasm|json))["']/g)) add("literal", m[1]);
+  // Not an object key: wasm-bindgen's glue names the wasm module's import namespace that way (`"./x_bg.js": imports`).
+  for (const m of src.matchAll(/["'](\.{1,2}\/[^"'\s]*\.(?:m?js|wasm|json))["'](?!\s*:)/g)) add("literal", m[1]);
   return [...out.values()];
 }
 
