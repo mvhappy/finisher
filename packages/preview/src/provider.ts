@@ -42,6 +42,11 @@ export interface DrawRequest {
   readonly dragging: boolean;
   /** Playback: answer at once with what is held, fetch ahead (rather than wait for this frame). */
   readonly playing: boolean;
+  /**
+   * The session's state the plan is of: a number the player bumps on every new state (a snapshot
+   * or an applied record). A provider that holds pictures keys them by it; absent: one state.
+   */
+  readonly state?: number;
 }
 
 /** One layer the picture left out, as `fin look` reports it (`LookSkipped`). */
