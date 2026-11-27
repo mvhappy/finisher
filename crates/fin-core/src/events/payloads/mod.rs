@@ -19,6 +19,7 @@ pub use super::intent::{IntentTx, TxIntent};
 
 pub mod agent;
 pub mod agent_call;
+pub mod analysis;
 pub mod auth;
 pub mod cli;
 pub mod consent;
@@ -44,6 +45,9 @@ pub use agent::{
     SessionPhase, SessionTotals, SessionTrigger, SignIn, StopReason, TurnPurpose, Weights,
 };
 pub use agent_call::{AgentToolCall, AgentToolCallV1, MAX_TOOL_COMMANDS};
+pub use analysis::{
+    AnalysisModelRef, AnalysisProvider, AnalysisRun, AnalyzerRef, ModelFetch, analysis_payload,
+};
 pub use auth::{AuthPair, PairOutcome, PairPlatform, PairRoute};
 pub use cli::CliCommand;
 pub use consent::ConsentChanged;
@@ -166,6 +170,7 @@ approx_fixed!(10 =>
     PluginExitReason, PluginCommandOutcome, ArgsOmitted,
     SandboxProfileName, SandboxOs, UnconfinedReason,
     PairOutcome, PairPlatform, PairRoute,
+    AnalysisProvider,
 );
 
 /// The [`BlobRef`]s of each content [`Body`] given, for `AnyPayload::blobs`.

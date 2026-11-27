@@ -113,3 +113,31 @@ test("check_test_hooks_flags_egress_hooks_outside_tests", () => {
   assert.match(bad.out, /TEST_HOOK_UNGUARDED: apps\/finisherd\/src\/main.ts:2/);
   assert.match(gate(app('await import("./plugins/host/egress-test-hooks.ts");\n')).out, /TEST_HOOK_UNGUARDED/);
 });
+
+test("test_language_hook_refused_outside_tests", () => {
+  const HOOK = 'import { testHooks } from "@finisher/fin-node";\nexport const read = () => (testHooks === undefined ? undefined : process.env.FIN_TEST_SPEECH_LANGUAGES);\n';
+  const app = (files) =>
+    fixtureRoot({
+      "Cargo.toml": '[workspace]\nresolver = "3"\nmembers = ["crates/x"]\n',
+      "crates/x/Cargo.toml": '[package]\nname = "x"\nversion = "0.0.0"\nedition = "2024"\n',
+      "crates/x/src/lib.rs": "",
+      "apps/finisherd/src/analysis/test-hooks.ts": HOOK,
+      "apps/finisherd/test/analysis.test.ts": 'process.env.FIN_TEST_SPEECH_LANGUAGES = "en";\n',
+      ...files,
+    });
+  // The one module, guarded by `testHooks`; tests set the variable freely.
+  const ok = gate(app({ "apps/finisherd/src/analysis/run.ts": 'import { withTestLanguages } from "./test-hooks.ts";\n' }));
+  assert.equal(ok.code, 0, ok.out);
+  // A read in analysis/run.ts fails the gate.
+  const run = gate(app({ "apps/finisherd/src/analysis/run.ts": 'const x = 1;\nconst langs = process.env.FIN_TEST_SPEECH_LANGUAGES;\n' }));
+  assert.equal(run.code, 1, run.out);
+  assert.match(run.out, /TEST_HOOK_UNGUARDED: apps\/finisherd\/src\/analysis\/run.ts:2/);
+  // The name anywhere else under an app's src, by bracket or by literal.
+  assert.match(gate(app({ "apps/finisherd/src/main.ts": 'const v = process.env["FIN_TEST_SPEECH_LANGUAGES"];\n' })).out, /TEST_HOOK_UNGUARDED: apps\/finisherd\/src\/main.ts:1/);
+  // Any other FIN_TEST_* read under analysis/ outside the module.
+  assert.match(gate(app({ "apps/finisherd/src/analysis/choose.ts": "const v = env.FIN_TEST_OTHER;\n" })).out, /TEST_HOOK_UNGUARDED: apps\/finisherd\/src\/analysis\/choose.ts:1/);
+  // The module itself must gate on the test-hooks build.
+  const unguarded = gate(app({ "apps/finisherd/src/analysis/test-hooks.ts": "export const read = () => process.env.FIN_TEST_SPEECH_LANGUAGES;\n" }));
+  assert.equal(unguarded.code, 1, unguarded.out);
+  assert.match(unguarded.out, /TEST_HOOK_UNGUARDED: apps\/finisherd\/src\/analysis\/test-hooks.ts does not check testHooks/);
+});

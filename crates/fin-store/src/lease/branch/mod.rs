@@ -56,6 +56,7 @@ mod restart;
 mod take;
 
 pub use held::BranchLease;
+pub use restart::{NoFloor, RestartFloor};
 pub(crate) use restart::{Restart, restart};
 
 use super::activity::Activity;

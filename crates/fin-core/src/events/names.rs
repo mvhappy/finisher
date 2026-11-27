@@ -146,7 +146,8 @@ pub(crate) use super::agent_names::{
 pub use super::names_rpc::RPC_METHODS;
 
 pub use super::plugin_names::{
-    BUNDLED_PLUGINS, PLUGIN_ACTIONS, PLUGIN_METHOD_FAMILIES, bundled_plugin_name,
+    ANALYZERS, BUNDLED_PLUGINS, LANGUAGES, MODELS, PLUGIN_ACTIONS, PLUGIN_METHOD_FAMILIES,
+    bundled_analyzer_name, bundled_model_name, bundled_plugin_name,
 };
 
 /// Every table, for the pattern test.
@@ -178,6 +179,9 @@ pub static TABLES: &[&NameTable] = &[
     &BUNDLED_PLUGINS,
     &PLUGIN_ACTIONS,
     &PLUGIN_METHOD_FAMILIES,
+    &ANALYZERS,
+    &MODELS,
+    &LANGUAGES,
 ];
 
 // `deserialize_with` helpers: a `Name` field reads through its table.
@@ -220,6 +224,9 @@ table_fns!(one -> Name:
     bundled_plugin => BUNDLED_PLUGINS,
     plugin_action => PLUGIN_ACTIONS,
     plugin_method_family => PLUGIN_METHOD_FAMILIES,
+    analyzer => ANALYZERS,
+    model => MODELS,
+    language => LANGUAGES,
 );
 table_fns!(many -> Vec<Name>: cli_flags => CLI_FLAGS, detail_keys => DETAIL_KEYS);
 table_fns!(counts -> Counts<Name>: op_counts => OP_KINDS);
