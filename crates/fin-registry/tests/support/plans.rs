@@ -165,7 +165,11 @@ impl Fx {
             set_exec(&dir.join(exe));
         }
         let tree_hash = tree_hash(&dir).unwrap();
-        PlanInput::Bundled { dir, tree_hash }
+        PlanInput::Bundled {
+            dir,
+            tree_hash,
+            rest_hash: None,
+        }
     }
 
     pub fn plan(&self, src: PlanInput, req: &PlanRequest) -> Result<InstallPlan, RegistryError> {

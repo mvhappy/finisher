@@ -364,9 +364,11 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 
 **Depends on:** Task 13.
 
-- [ ] `evals/README.md` (writing a task, the `catches` rule, oracle and null rule, licence and attribution), `packages/eval/README.md` (commands, the guard, where results go, reading the report).
-- [ ] `docs/manual-testing/agent-editing-protocol.md`: add the step "turn a finding into an eval task" (`pnpm eval check --task <new>`), and the `pnpm eval run --fin <path> --against <runId>` check before closing a finding.
-- [ ] Spec 7 §14 as built: the lean scope and owner decisions of 2026-11-17, the deviation from §14.3 (no bootstrap or verdict), residuals; §1.4's 7H row (add 8C); tick the 7H line. **Commit** `docs(eval): harness docs and sub-project 7H as built`.
+- [x] `evals/README.md` (writing a task, the `catches` rule, oracle and null rule, licence and attribution), `packages/eval/README.md` (commands, the guard, where results go, reading the report).
+- [x] `docs/manual-testing/agent-editing-protocol.md`: add the step "turn a finding into an eval task" (`pnpm eval check --task <new>`), and the `pnpm eval run --fin <path> --against <runId>` check before closing a finding.
+- [x] Spec 7 §14 as built: the lean scope and owner decisions of 2026-11-17, the deviation from §14.3 (no bootstrap or verdict), residuals; §1.4's 7H row (add 8C); tick the 7H line. **Commit** `docs(eval): harness docs and sub-project 7H as built`.
+
+*As built (Task 14, 2026-11-27):* `evals/README.md`, `packages/eval/README.md`, the protocol's new steps 6 and 7 and spec 7 §14.4 (revision 18) are written from the code. Where the plan and the code differ, the docs say what the code does: `pnpm eval run` refuses `--repeat` and `--against` ("not built yet"; `--against` is `pnpm eval report`'s), so the protocol's check before closing a finding is `pnpm eval run --fin <path> …` then `pnpm eval report <newRunId> --against <runId>`; `--cli codex` is refused (Task 10 is not merged); `evals/fixtures.json` is empty and the five speech tasks (Task 12) do not exist; `matchesReplay` replaced `onlyUndone` for `undo-wrong-edit`. The 7H line is ticked in the spec's §1.4 row as *built in part*, not complete: Tasks 10, 12 and 15 are open. No `.work` handoff file exists on this branch, so there was no tracker line to tick.
 
 ### Task 15: First validation run — tier: controller (with the owner) — no branch (results in `archive/`)
 

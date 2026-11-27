@@ -91,8 +91,9 @@ export interface ColdRig {
 
 export function recipe(fingerprint: string, params: Record<string, unknown>, models: ReadonlyArray<string> = []): Recipe {
   return {
-    spec: { analyzer: "transcribe", analyzerVersion: "1.0.0", models: [...models], params: params as Recipe["spec"]["params"] },
-    input: { fingerprint, stream: 0, feed: { recipe: "pcm16m", recipeVersion: 1, renderVersion: 1, audioVersion: 1, decoderClass: "ffmpeg-7" } },
+    // The host qualifies the analyzer by its plugin (17-run, owner decision 2026-11-27).
+    spec: { analyzer: `${ID}:transcribe`, analyzerVersion: "1.0.0", models: [...models], params: params as Recipe["spec"]["params"] },
+    input: { fingerprint, stream: 0, feed: { recipe: "pcm16m", recipeVersion: 1, renderVersion: 1, audioVersion: 1, decoderClass: "software" } },
     runtime: { ort: "1.31.0", provider: "cpu" },
   };
 }

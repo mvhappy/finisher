@@ -67,6 +67,29 @@ export class FakeRegistry implements BranchRegistry {
   readonly created: { projectId: string; name: string; from: string; author: string; meta: CallMeta }[] = [];
   readonly #branches = new Map<string, BranchView[]>();
 
+  /** The bindings alive (`bind`, U2 stage 3 Task 11), per `<projectId>/<branch>`. */
+  readonly #bound = new Map<string, number>();
+
+  /** A session's binding of `branch`, counted until its `release()` (a second call does nothing). */
+  bind(projectId: string, branch: string) {
+    return Effect.sync(() => {
+      const key = `${projectId}/${branch}`;
+      this.#bound.set(key, (this.#bound.get(key) ?? 0) + 1);
+      let live = true;
+      return { release: () => void (live && ((live = false), this.#bound.set(key, this.#bound.get(key)! - 1))) };
+    });
+  }
+
+  /** The bindings alive on `branch` of `projectId`. */
+  bindings(projectId: string, branch: string): number {
+    return this.#bound.get(`${projectId}/${branch}`) ?? 0;
+  }
+
+  /** Every binding alive, as `<projectId>/<branch>` keys with a count above 0. */
+  bound(): string[] {
+    return [...this.#bound].filter(([, n]) => n > 0).map(([k]) => k);
+  }
+
   list(projectId: string): BranchView[] {
     let bs = this.#branches.get(projectId);
     if (bs === undefined) this.#branches.set(projectId, (bs = [view("main", "main", 3, null, "local")]));

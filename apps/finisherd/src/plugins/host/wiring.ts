@@ -7,7 +7,11 @@
 import { Effect, Layer } from "effect";
 import type { Journal } from "@finisher/fin-node";
 import type { AnalysesService } from "../../analysis/api.ts";
+import { setAnalyzerSource } from "../../analysis/choose.ts";
+import { wireAnalysisJournal } from "../../analysis/journal.ts";
 import { readyModelDirs } from "../../analysis/models.ts";
+import { analyzerSourceOf } from "../../analysis/run-wiring.ts";
+import { withTestLanguages } from "../../analysis/test-hooks.ts";
 import { locateOrt } from "../../analysis/ort.ts";
 import type { Audit } from "../../control/audit.ts";
 import type { ControlStore } from "../../control/db.ts";
@@ -32,7 +36,7 @@ export interface PluginWiringDeps {
   readonly control: ControlStore;
   readonly credentials: Credentials;
   readonly audit: Audit;
-  readonly journal: Pick<Journal, "enabled" | "training" | "recordPlugin">;
+  readonly journal: Pick<Journal, "enabled" | "training" | "recordPlugin" | "recordAnalysis">;
   readonly log: (level: "debug" | "warning", message: string) => void;
   readonly projects: Pick<ProjectRegistryShape, "dirOf" | "openDirs">;
   /** The analysis cache (8C Task 14): `plugin.analyze` commits into it. */
@@ -63,11 +67,16 @@ export const pluginWiring = (d: PluginWiringDeps) =>
       register(r: KindRegistry): void {
         host.register(r);
         r.registerKind(commands.kind);
-        // 8C Task 15: analyses run as cold `plugin.analyze` jobs.
+        // 8C Task 15: analyses run as cold `plugin.analyze` jobs; 17-run chooses among these analyzers.
+        // A test-hooks build may widen the bundled speech analyzer's languages (Decision 24).
+        setAnalyzerSource(withTestLanguages(analyzerSourceOf({ serverData: d.serverData, tables })));
         r.registerKind(analyzeKind({ serverData: d.serverData, host, tables, analyses: () => d.analyses, ort: () => locateOrt(), modelDirs: readyModelDirs(d.serverData, d.control.db) }) as unknown as KindSpec);
       },
-      /** The started engine: stops go to it, its job ends feed the crash loop. */
-      bind: (engine: JobEngine): void => host.bind(engine),
+      /** The started engine: stops go to it, its job ends feed the crash loop and `analysis.run` events (8C Task 21). */
+      bind: (engine: JobEngine): void => {
+        host.bind(engine);
+        wireAnalysisJournal({ engine, journal: d.journal, log: d.log });
+      },
       /**
        * Plugin host calls (Task 7) read live invokers, session branch reach and snapshots; the
        * analysis calls and `job.submit` (8C Task 16) the caches, the reach evidence and `engine`.

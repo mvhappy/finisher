@@ -509,11 +509,13 @@ fn library_files_open_through_the_catalogue_s_expectations() {
     let job = Job::new();
     let root = c.path.parent().unwrap();
     // A file that is not what the catalogue says is FILE_CHANGED (the stage rescans it).
-    let changed = bound_params(&job, &library_params(&c, 1), root);
-    assert_eq!(
-        outcome(&run(&job, &changed), "fp").unwrap_err(),
-        "FILE_CHANGED"
-    );
+    let changed = run(&job, &bound_params(&job, &library_params(&c, 1), root));
+    assert_eq!(outcome(&changed, "fp").unwrap_err(), "FILE_CHANGED");
+    // The opener's refusal names the file's library, and passes the row (#323).
+    let (_, e) = &changed.item_errors[0];
+    assert_eq!(e.details["library"], "l1");
+    let row = fin_errors::find(&e.code).expect("a row");
+    (row.check)(&e.details).unwrap_or_else(|why| panic!("{}: {why}", e.details));
     if !gpu_or_skip("library_files_open_through_the_catalogue_s_expectations") {
         return;
     }

@@ -40,7 +40,7 @@ Catches: Applying one op to every match, not just the first.
 - mute-range · claude: infra (PROVIDER_UNAVAILABLE) after 2 tries
 - mute-range · codex: stopped by modelCallCap
 
-Repeat once more: `pnpm eval run --repeat run-b --only mute-range`
+Repeat once more: `pnpm eval run --cli claude --cli codex --only mute-range`
 
 ## Skipped
 

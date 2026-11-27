@@ -294,7 +294,7 @@ describe("concurrent asks", () => {
             end: (r) =>
               resume(
                 r === "timeout"
-                  ? Effect.fail(finError("WAIT_TIMEOUT", `the jobs did not finish within ${opts.timeoutMs} ms`, { jobs: [id], timeoutMs: opts.timeoutMs }))
+                  ? Effect.fail(finError("WAIT_TIMEOUT", `the jobs did not finish within ${opts.timeoutMs} ms`, { jobs: [id!], timeoutMs: opts.timeoutMs }))
                   : Effect.succeed(["result" in r ? { id, state: "succeeded", result: r.result } : { id, state: "failed", error: { code: r.failed, message: "x", details: {} } }] as unknown as JobView[]),
               ),
           });
