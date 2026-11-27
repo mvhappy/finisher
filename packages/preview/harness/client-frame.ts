@@ -8,8 +8,9 @@
 // 2D canvas of its own and reads that. It needs no compositing of the page (Electron's hidden
 // window composites nothing) and reads whatever the provider drew: the server frames' 2D context
 // today, the compositor's WebGPU context when 6F Task 9 lands.
+import type { Project } from "@finisher/core-types";
 import { mountOnSession } from "./mount.ts";
-import type { Player, PlayerReport } from "./player.ts";
+import type { Player, PlayerReport, SessionLike } from "./player.ts";
 import type { PreviewRpc } from "./session/rpc.ts";
 
 export interface FrameEvent {
@@ -49,21 +50,24 @@ export interface MountedReport {
 /** What the run lends the player: its wire client and its session (closing the player keeps it). */
 export interface RunParts {
   readonly rpc: PreviewRpc;
-  readonly session: unknown;
+  readonly session: SessionLike;
   readonly projectId: string;
   readonly branch: string;
   readonly timeline: string;
   /** The project as the run last read it (the feeder's audio routing). */
-  readonly project: () => unknown;
+  readonly project: () => Project;
 }
 
 interface Live {
   player: Player;
   canvas: HTMLCanvasElement;
   frames: FrameEvent[];
+  /** The last readback's pixels (base64), to wait for a new picture against. */
+  last: string;
 }
 
 let live: Live | undefined;
+const NEW_PICTURE_MS = 2_000;
 
 const need = (): Live => {
   if (live === undefined) throw new Error("no player is mounted on the run's session");
@@ -86,6 +90,22 @@ function readback(canvas: HTMLCanvasElement): Readback {
   return { width: out.width, height: out.height, rgba: btoa(bin) };
 }
 
+/**
+ * The canvas once the worker's draw has reached the placeholder: read back each rAF until it
+ * differs from the previous readback, at most `NEW_PICTURE_MS` (then the last read, which the
+ * spec's assertions judge). A fixed wait is a load flake: a committed frame can take longer.
+ */
+async function newPicture(l: Live): Promise<Readback> {
+  const deadline = performance.now() + NEW_PICTURE_MS;
+  let p: Readback;
+  do {
+    await painted();
+    p = readback(l.canvas);
+  } while (p.rgba === l.last && performance.now() < deadline);
+  l.last = p.rgba;
+  return p;
+}
+
 export async function mountOnRun(run: RunParts, size: { width: number; height: number }): Promise<MountedReport> {
   if (live !== undefined) throw new Error("a player is mounted on the run's session already");
   const canvas = document.createElement("canvas");
@@ -98,26 +118,28 @@ export async function mountOnRun(run: RunParts, size: { width: number; height: n
   const opts = { canvas, rpc: run.rpc, projectId: run.projectId, branch: run.branch, timeline: run.timeline };
   let player: Player;
   try {
-    player = await mountOnSession(opts, run.session as Parameters<typeof mountOnSession>[1], run.project);
+    player = await mountOnSession(opts, run.session, run.project);
   } catch (e) {
     canvas.remove();
     throw e;
   }
   const frames: FrameEvent[] = [];
   player.on("frame", (e) => frames.push(e as FrameEvent));
-  live = { player, canvas, frames };
+  live = { player, canvas, frames, last: "" };
   await painted();
   const r = player.report();
-  return { provider: r.provider, mode: r.mode, clear: readback(canvas) };
+  const clear = readback(canvas);
+  live.last = clear.rgba;
+  return { provider: r.provider, mode: r.mode, clear };
 }
 
 export async function drawAt(t: string): Promise<DrawnReport> {
   const l = need();
   const drawnBefore = l.player.report().frames.drawn;
   await l.player.seek(t);
-  await painted();
+  const picture = await newPicture(l);
   const r = l.player.report();
-  return { at: t, drawnBefore, drawnAfter: r.frames.drawn, shown: l.frames.at(-1), provider: r.provider, mode: r.mode, picture: readback(l.canvas), notices: r.notices };
+  return { at: t, drawnBefore, drawnAfter: r.frames.drawn, shown: l.frames.at(-1), provider: r.provider, mode: r.mode, picture, notices: r.notices };
 }
 
 export async function unmount(): Promise<void> {

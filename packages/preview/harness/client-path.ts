@@ -16,7 +16,7 @@
 // previous client's production modules, `skew.ts`), `commitGuarded` writes through
 // `session/write.ts`, `send` makes a raw `tx.commit`, and `probe` reports what the client
 // ended with.
-import type { CommittedTx, PatchRecord } from "@finisher/core-types";
+import type { CommittedTx, PatchRecord, Project } from "@finisher/core-types";
 import { drawAt, type DrawnReport, type MountedReport, mountOnRun, unmount } from "./client-frame.ts";
 import { connect, type WebSocketConstructor, type WebSocketLike, type WireClient } from "./rpc/ws-client.ts";
 import type { SnapshotGetResult } from "./session/rpc.ts";
@@ -27,6 +27,10 @@ import { commitGuarded, type WritableHandle } from "./session/write.ts";
 export interface WasmSession extends SessionHandle {
   stateHash(): string;
   frameHash(timeline: string, t: string): string;
+  /** What the player reads of it (`SessionLike`, the frame step's drawn half). */
+  frameJson(timeline: string, t: string): string;
+  audioJson(timeline: string, from: string, to: string): string;
+  timelineJson(timeline: string): string;
   /** This tree's build has it; the pinned previous one may not. */
   writable?(): void;
   free(): void;
@@ -491,7 +495,7 @@ async function mountStep(size: { width: number; height: number }): Promise<Mount
   const session = need(r.session, "session");
   const projectId = need(r.projectId, "project");
   // The project as it is now (the clip the run added since its subscribe snapshot), for the feeder's routing.
-  const project = (await r.client.snapshotGet({ projectId, branch: BRANCH })).project;
+  const project = (await r.client.snapshotGet({ projectId, branch: BRANCH })).project as Project;
   return mountOnRun({ rpc: r.client, session, projectId, branch: BRANCH, timeline: need(r.timeline, "timeline"), project: () => project }, size);
 }
 

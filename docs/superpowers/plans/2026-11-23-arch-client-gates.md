@@ -278,9 +278,10 @@ does not exist yet: 6F Task 16, on 6F Tasks 8–9 and 13.
   **3.4 Verify:** as 2.5. **Commit** `test(preview): the client-path run draws its frame (#317)`.
 
 **As built (`arch-317-client-frame`):**
-- *Compositor not landed* (6F Tasks 8–9): the engine's picture is the server-frames provider's,
-  as in 6F Task 23's built note; the spec accepts `compositor` or `serverFrames` and holds
-  unchanged when the compositor provider lands.
+- *Compositor not landed* (6F Tasks 8–9): until 6F Task 9 the picture is the server-frames
+  provider's (server-rendered), as in 6F Task 23's built note, so the run does not yet prove
+  client compositing; the spec accepts `compositor` or `serverFrames` and proves the client
+  compositor when it lands, with no change to the gate (Task 7 then requires `compositor`).
 - *The player on the run's session:* `mount.ts` gains `mountOnSession` (the engine on a session
   the caller keeps; `mount` is unchanged and shares its body). The page side is
   `harness/client-frame.ts` (`client-path.ts` is near its cap).
@@ -291,8 +292,12 @@ does not exist yet: 6F Task 16, on 6F Tasks 8–9 and 13.
   step before the trim (proxies made there too) and reads `1/10` (frame id 3); after it the same
   time shows id 5. `fin look`'s ids are also held to the clip's own frames (2, 5, 8).
 - *A defect it found:* the server-frames provider held answers by time alone, so after an edit a
-  scrub back to a time already drawn showed the old state. It now holds each with its plan and
-  forgets everything on a plan change (`provider.test.ts` `a_new_plan_at_a_time_asks_again`).
+  scrub back to a time already drawn showed the old state. `DrawRequest` gains an optional
+  `state` (the player bumps it on every new session state); a held frame answers only its own
+  plan or, asked ahead, its own state, also across a call in flight during the edit
+  (`provider.test.ts`, `player.test.ts` `draws_carry_the_session_state`).
+- *Readback wait:* the page polls the readback each rAF (at most 2 s) until it differs from the
+  previous one, instead of a fixed two rAFs.
 
 ## Task 4 (#317, arch D49, D39): a server one synthetic step ahead
 
@@ -641,6 +646,8 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   integration branch (an owner action; owner question 1, answered: required from the day this task lands) and a note in the handoff that it was
   seen refusing a red run.
 
+- **Lane D (6F Task 9):** once the compositor provider lands, the client-path run must show
+  `provider === "compositor"` (the spec's provider assertion narrows from either provider).
 - [ ] **7.1 Failing test:** `check-client-gates.test.mjs` `skipped_row_fails`,
   `missing_step_fails`, `workflow_without_require_fails` → FAIL. **7.2** implement, wire CI.
 - [ ] **7.3 Spec.** Arch §24 D49 paragraph, control-plane §9 and §11, media §12, §21: "Built
