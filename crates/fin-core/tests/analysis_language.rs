@@ -4,7 +4,7 @@
 
 use fin_core::analysis::{
     BuiltinArtifactKind, FeedRef, Provider, Recipe, RecipeInput, RecipeSpec, RuntimeClass,
-    canonical_language,
+    canonical_language, language_tag_ok,
 };
 use serde_json::json;
 
@@ -92,6 +92,25 @@ fn canonical_language_cases_each_subtag() {
         ("zh-hant-tw", "zh-Hant-TW"),
         ("es-419", "es-419"),
         ("sr-LATN", "sr-Latn"),
+        // After a singleton every subtag is lower case (RFC 5646 §2.1.1, review B1).
+        ("de-u-co-phonebk", "de-u-co-phonebk"),
+        ("DE-U-CO-PHONEBK", "de-u-co-phonebk"),
+        ("sl-x-ro", "sl-x-ro"),
+        ("sl-X-RO", "sl-x-ro"),
+        ("en-x-abcd", "en-x-abcd"),
+        ("en-US-u-ca-gregory-x-abcd", "en-US-u-ca-gregory-x-abcd"),
+        ("zh-Hant-TW-x-ab-cdef", "zh-Hant-TW-x-ab-cdef"),
+        // A lone private-use tag and the irregular grandfathered tags, in their registered case.
+        ("x-whatever", "x-whatever"),
+        ("X-Whatever", "x-whatever"),
+        ("i-klingon", "i-klingon"),
+        ("I-KLINGON", "i-klingon"),
+        ("en-gb-oed", "en-GB-oed"),
+        ("sgn-be-fr", "sgn-BE-FR"),
+        // Extlangs and variants stay lower case.
+        ("zh-yue-hk", "zh-yue-HK"),
+        ("sl-rozaj-biske", "sl-rozaj-biske"),
+        ("de-CH-1901", "de-CH-1901"),
     ] {
         assert_eq!(canonical_language(given).unwrap(), want, "{given}");
     }
@@ -104,9 +123,52 @@ fn canonical_language_cases_each_subtag() {
         "de--x",
         "abcdefghi",
         "de-toolongsubtag",
+        // Not well formed (review B1): two regions, a singleton with no extension, an empty
+        // private use, a repeated variant or singleton, a lone `x`.
+        "en-US-GB",
+        "en-a",
+        "en-x",
+        "x",
+        "de-1901-1901",
+        "de-u-co-u-ca",
+        "en-a-bb-x",
     ] {
         let e = canonical_language(bad).unwrap_err();
         assert_eq!(e.code, "INVALID_REQUEST", "{bad:?}");
         assert_eq!(e.details["reason"], "language", "{bad:?}");
+    }
+}
+
+/// One grammar (review B1): every canonical spelling is a tag fin-plugin-api's manifest check
+/// accepts, and a tag it accepts is its own canonical spelling.
+#[test]
+fn canonical_language_agrees_with_language_tag_ok() {
+    for tag in [
+        "en",
+        "pt-BR",
+        "zh-Hant-TW",
+        "es-419",
+        "de-u-co-phonebk",
+        "sl-x-ro",
+        "en-x-abcd",
+        "x-whatever",
+        "i-klingon",
+        "en-GB-oed",
+        "zh-yue-HK",
+        "de-CH-1901",
+    ] {
+        assert!(language_tag_ok(tag), "{tag}");
+        assert_eq!(canonical_language(tag).unwrap(), tag);
+    }
+    for bad in [
+        "en-US-GB",
+        "en-a",
+        "DE",
+        "pt-br",
+        "sl-x-RO",
+        "de-u-CO-phonebk",
+        "en-x-Abcd",
+    ] {
+        assert!(!language_tag_ok(bad), "{bad}");
     }
 }

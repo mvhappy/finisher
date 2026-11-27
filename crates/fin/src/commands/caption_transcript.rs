@@ -11,7 +11,9 @@
 //! project's first asset of that fingerprint; none: the cited one). The same artifact re-derives
 //! the words; another is remapped by time. A cited artifact the project cannot read is
 //! `ARTIFACT_STALE {artifact, item}`. Each changed caption is one `caption.setWords`; when none
-//! changes the answer is `noop` (owner question 8 (a)).
+//! changes the answer is `noop` (owner question 8 (a)). A caption with no source (a merged one:
+//! a merge drops it since model schema 13, owner decision 2026-11-27, #728; or one typed) is
+//! skipped as `{item, outcome: "noop", reason: "noSource"}`.
 
 use std::collections::BTreeMap;
 
@@ -109,12 +111,8 @@ pub(super) fn plan_resync(
             );
         };
         let Some(cited) = block.source.as_ref().map(|s| s.artifact.clone()) else {
-            return Err(CoreError::new(
-                "INVALID_OP",
-                format!("caption {name} has no transcript source"),
-            )
-            .with_details(json!({ "item": name }))
-            .with_fix("re-create the captions with fin caption import --from-transcript"));
+            echoes.push(json!({ "item": name, "outcome": "noop", "reason": "noSource" }));
+            continue;
         };
         if !read.by_ref.contains_key(&cited) {
             let got = match fetch(b.backend, TranscriptOf::Ref(&cited)) {

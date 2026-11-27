@@ -139,15 +139,23 @@ resolved! {
 
     /// A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),
     /// whether its words were remapped by time and the words it now holds; `outcome: noop` when
-    /// it did not change.
+    /// it did not change. A caption with no source (a merged one, #728) is skipped: only `item`,
+    /// `outcome: noop` and `reason: noSource`.
     Resynced {
         pub item: String,
-        pub artifact: String,
-        pub from: String,
-        pub remapped: bool,
-        pub range: Words,
+        #[serde(default)]
+        pub artifact: Option<String>,
+        #[serde(default)]
+        pub from: Option<String>,
+        #[serde(default)]
+        pub remapped: Option<bool>,
+        #[serde(default)]
+        pub range: Option<Words>,
         #[serde(default)]
         pub outcome: Option<String>,
+        /// Why a caption was skipped: `noSource`.
+        #[serde(default)]
+        pub reason: Option<String>,
     }
 
     /// `caption.import --from-transcript`: the clip, the transcript read and the words imported

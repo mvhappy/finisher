@@ -194,6 +194,7 @@ fn merge_refuses_a_result_over_5000_words() {
         CaptionMerge {
             item: ids[0].clone(),
             with: ids[1].clone(),
+            keep_source: false,
         }
         .into()
     };

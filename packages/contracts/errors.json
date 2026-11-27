@@ -2,7 +2,7 @@
   "$defs": {
     "AnalysisFailed": {
       "additionalProperties": false,
-      "description": "`ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,\n`assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its\n`reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the\ntranscript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its\nbytes are not its recorded hash (`rule: contentBlake3`). Analyze again.",
+      "description": "`ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,\n`assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its\n`reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the\ntranscript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its\nbytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`\n(`analysis.runLibrary`, 8C Task 17-run): the library's `pcm16m` stage failed or skipped the\nfile, its row's code as `reason`.",
       "properties": {
         "artifact": {
           "type": [
