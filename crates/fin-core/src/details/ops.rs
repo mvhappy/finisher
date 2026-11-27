@@ -78,6 +78,7 @@ details_type! {
         reference: String,
         width: u64,
         height: u64,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, fix: String,
+        op_index: u64, base_rev: u64, line: u64, seq: u64, segment: String, job: String,
+        fix: String,
     }
 }

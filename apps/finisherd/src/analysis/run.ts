@@ -149,7 +149,7 @@ function assetOf(project: ProjectJson, req: AnalysisRunRequest, branch: string):
   }
   const assets = project.assets ?? {};
   const record = Object.hasOwn(assets, asset!) ? assets[asset!] : undefined;
-  if (record === undefined) return finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset }, "use the id of an existing asset");
+  if (record === undefined) return finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, asset === undefined ? {} : { asset }, "use the id of an existing asset");
   return { asset: asset!, record };
 }
 

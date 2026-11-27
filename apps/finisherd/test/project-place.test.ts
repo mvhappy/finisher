@@ -86,7 +86,7 @@ describe("placeProject", () => {
 
   test("other refusals are the caller's; no root, or every name taken, is refused", async () => {
     const root = join(tmp, "Finisher");
-    const reused = (dir: string) => Effect.fail(finError("IDEM_KEY_REUSED", "reused", { dir }));
+    const reused = (dir: string) => Effect.fail(finError("IDEM_KEY_REUSED", "reused", { idemKey: dir }));
     const exit = await Effect.runPromiseExit(placeProject([root], "Reel", "30", "k", reused));
     expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toMatch(/IDEM_KEY_REUSED/);
     const none = await Effect.runPromiseExit(placeProject([], "Reel", "30", undefined, fakeCreate([])));

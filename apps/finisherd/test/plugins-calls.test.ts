@@ -288,7 +288,8 @@ describe("host calls", () => {
     const [bad] = await replies(r, [{ method: "project.snapshot" }]);
     expect(bad?.error).toMatchObject({ code: "INVALID_FORMAT", details: { projectId: "p1" } });
     expect(JSON.stringify(bad)).not.toContain("Secret");
-    r.world.fail = finError("ENGINE_BUSY", "busy", { operation: "rebuild", sinceMs: 1200, reason: "engineBusy", retryable: true });
+    // Every kept key at once: `ENGINE_BUSY` sends only `operation` and `sinceMs`, so the code is raw here.
+    r.world.fail = finErrorRaw("ENGINE_BUSY", "busy", { operation: "rebuild", sinceMs: 1200, reason: "engineBusy", retryable: true });
     const [busy] = await replies(r, [{ method: "project.snapshot" }]);
     expect(busy?.error?.details).toEqual({ operation: "rebuild", sinceMs: 1200, reason: "engineBusy", retryable: true });
     delete r.world.fail;

@@ -14,14 +14,20 @@ details_type! {
     /// an item's parameter check names the `item`.
     "UNBOUND_PLACEHOLDER" UnboundPlaceholder {
         placeholder: String,
-    } ? { item: String, rev: u64, op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        item: String, rev: u64, op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64,
+        segment: String, job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
     /// `DUPLICATE_PLACEHOLDER` (`ops`): a placeholder bound twice in one transaction.
     "DUPLICATE_PLACEHOLDER" DuplicatePlaceholder {
         placeholder: String,
-    } ? { op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String }
+    } ? {
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
+    }
 }
 
 details_type! {
@@ -32,7 +38,8 @@ details_type! {
     } ? {
         path: String,
         item: String,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
     }
 }
 
@@ -46,7 +53,8 @@ details_type! {
         session_id: String,
         #[serde(rename = "ref")]
         reference: String,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, asset: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, asset: String, fix: String,
     }
 }
 
@@ -119,7 +127,8 @@ details_type! {
         source: String,
         field: String,
         item: String,
-        op_index: u64, line: u64, seq: u64, segment: String, job: String, fix: String,
+        op_index: u64, base_rev: u64, tx_id: String, line: u64, seq: u64, segment: String,
+        job: String, fix: String,
     }
 }
 
