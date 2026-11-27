@@ -541,7 +541,37 @@ fn status_online_fields() {
     assert_eq!(status["project"]["name"], "Film");
     assert_eq!(status["branch"], "main");
     assert_eq!(status["head"], run(&["view"])["rev"], "{status}");
-    assert_eq!(status["lease"]["state"], "held");
+    // The leases as a table, `main` first (U2 stage 3 Task 12): the new branch's lease was
+    // taken at its create. `lease` is gone; the beat says how long ago it passed.
+    assert!(status.get("lease").is_none(), "{status}");
+    let leases = status["leaseTable"].as_array().expect("leaseTable");
+    let side = run(&["branch", "ls"])["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "side")
+        .map(|b| b["id"].clone())
+        .unwrap();
+    let rows: Vec<(Value, Value, Value)> = leases
+        .iter()
+        .map(|l| {
+            (
+                l["branch"].clone(),
+                l["name"].clone(),
+                l["lease"]["state"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (json!("main"), json!("main"), json!("held")),
+            (side, json!("side"), json!("held")),
+        ],
+        "{status}"
+    );
+    assert!(status["beat"]["ageServerMs"].is_i64(), "{status}");
+    assert_eq!(status["beat"]["check"], Value::Null);
     assert_eq!(status["readOnly"], Value::Null);
     assert!(status.get("lastExport").is_some());
     let unmerged = status["unmergedBranches"].as_array().unwrap();

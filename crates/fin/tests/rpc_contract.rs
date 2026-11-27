@@ -275,7 +275,7 @@ fn replay_storage(server: &Server, subst: &[(String, String)], project_id: &str,
     assert_eq!(snap["exit"]["value"]["generation"]["n"], 0, "{snap}");
     let status = Conn::open(server, subst).replay_to("project-status", REPORT_KEYS);
     assert_eq!(
-        status["exit"]["value"]["lease"]["state"], "held",
+        status["exit"]["value"]["leases"]["main"]["state"], "held",
         "{status}"
     );
     assert_eq!(status["exit"]["value"]["busy"], Value::Null);
@@ -538,7 +538,7 @@ fn replay_events(server: &Server, subst: &[(String, String)]) {
     );
     assert_eq!(first["values"][0]["type"], "status");
     assert_eq!(
-        first["values"][0]["projectStatus"]["lease"]["state"],
+        first["values"][0]["projectStatus"]["leases"]["main"]["state"],
         "held"
     );
     c.send_line(&requests[1]);

@@ -1,14 +1,14 @@
-// `finisherd project list [--json]` (#318), `finisherd project takeover <dir|projectId> --confirm` and `finisherd project open <dir>
+// `finisherd project list [--json]` (#318), `finisherd project takeover <dir|projectId> [--branch <b>] --confirm` and `finisherd project open <dir>
 // --relocate` (spec §4.6): a person's decisions about a project's lease and where it lives;
 // `finisherd project trust <dir|id>` (sub-project 7B, `agent/console-rules.ts`): its rules file.
 // All need a terminal and a confirmation (owner decision of 2026-11-08): a takeover the project
 // id's first 8 characters typed back, a relocation the folder's name; trust as `projectTrust` says.
 import { basename, isAbsolute, resolve } from "node:path";
 import type { ProjectListEntry } from "@finisher/contracts";
-import { valueOf } from "../client.ts";
+import { consoleError, valueOf } from "../client.ts";
 import { safe } from "../safe.ts";
 import { confirmed, requireTty, typeName } from "../confirm.ts";
-import { has, onlyFlags, usage } from "../format.ts";
+import { has, one, onlyFlags, usage } from "../format.ts";
 import { projectTrust } from "../../agent/console-rules.ts";
 import { type CommandContext, withConnection } from "./context.ts";
 
@@ -43,23 +43,61 @@ async function list(ctx: CommandContext, extra: boolean): Promise<number> {
 }
 
 async function takeover(ctx: CommandContext, target: string): Promise<number> {
-  onlyFlags(ctx.args, "project takeover", ["confirm"]);
+  onlyFlags(ctx.args, "project takeover", ["confirm", "branch"]);
+  // The lease taken over (U2 stage 3 Task 12): an id, a name or `<name>#<id>`; default `main`.
+  const ref = one(ctx.args, "branch") ?? "main";
+  if (ref === "") usage("--branch needs a branch: an id, a name or <name>#<id>");
   if (!has(ctx.args, "confirm")) usage("project takeover here confirms the takeover: add --confirm", "Without --confirm, the fin command takes over a project whose holder has stopped.");
   requireTty(ctx.prompt, "project takeover");
   const status = await withConnection(ctx, async (c) => {
     // A folder is opened (or attached to) first, for its project id.
     const projectId = isPath(target) ? valueOf<{ projectId: string }>(await c.call("project.open", { dir: resolve(target) })).projectId : target;
+    // Resolved before anything is asked: an unknown or ambiguous name is refused first.
+    const listed = valueOf<{ branches: ReadonlyArray<ListedBranch> }>(await c.call("branch.list", { projectId, all: true })).branches;
+    const { id: branch, name } = branchOf(listed, ref);
     return confirmed(
       c,
       ctx.prompt,
-      `This makes this server the writer of project ${projectId}, even if another one still holds it. Make sure nothing else is editing it.`,
+      `This makes this server the writer of branch ${safe(name)} (${safe(branch)}) of project ${projectId}, even if another one still holds it. Make sure nothing else is editing it.`,
       typeName("project id's first 8 characters", projectId.slice(0, 8)),
       "project.takeover",
-      { projectId, confirm: true },
+      { projectId, confirm: true, branch },
     );
   });
   ctx.output.out(JSON.stringify(status));
   return 0;
+}
+
+type ListedBranch = { readonly id: string; readonly name: string; readonly display?: string; readonly state: string };
+
+/** ASCII case folding only, as the store's `eq_ignore_ascii_case` (`Ä` is not `ä`). */
+const asciiEq = (a: string, b: string) => a.length === b.length && a.replace(/[A-Z]/g, (c) => c.toLowerCase()) === b.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/**
+ * The branch `ref` names in `listed` (`branch.list` with `all`), as the store resolves one
+ * (fin-core `BranchIndex::resolve` and `ambiguity`): its id; `<name>#<id>` (any state, nothing
+ * else when no branch is it); or the name exactly one branch not archived holds, merged ones
+ * included, ASCII case folded. Several holders are `BRANCH_AMBIGUOUS` (spec 4 §4.9.1), none
+ * `BRANCH_NOT_FOUND`.
+ */
+export function branchOf(listed: ReadonlyArray<ListedBranch>, ref: string): { id: string; name: string } {
+  const notFound = () => consoleError("BRANCH_NOT_FOUND", `no branch ${JSON.stringify(ref)}`, { branch: ref }, "fin branch ls --all lists the branches (an archived one by id or <name>#<id>)");
+  const byId = listed.find((b) => b.id === ref);
+  if (byId !== undefined) return { id: byId.id, name: byId.name };
+  const hash = ref.lastIndexOf("#");
+  if (hash >= 0) {
+    const named = listed.find((b) => b.id === ref.slice(hash + 1) && asciiEq(b.name, ref.slice(0, hash)));
+    if (named === undefined) throw notFound();
+    return { id: named.id, name: named.name };
+  }
+  const holders = listed.filter((b) => b.state !== "archived" && asciiEq(b.name, ref));
+  if (holders.length > 1) {
+    const candidates = holders.map((b) => `${b.name}#${b.id}`);
+    throw consoleError("BRANCH_AMBIGUOUS", `several branches are named ${JSON.stringify(ref)}`, { branch: ref, candidates }, `name one as <name>#<id>: ${candidates.join(", ")}`);
+  }
+  const found = holders[0];
+  if (found === undefined) throw notFound();
+  return { id: found.id, name: found.name };
 }
 
 async function open(ctx: CommandContext, target: string): Promise<number> {
