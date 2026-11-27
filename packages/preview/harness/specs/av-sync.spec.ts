@@ -3,18 +3,19 @@
 // generated flash/beep timeline found in the mixer's real output stream (a tap after the worklet:
 // its first sample's context frame, mapped to performance time through `getOutputTimestamp`, so
 // it is when that sample is heard); the video side is each frame the player draws fresh while
-// playing, at the time the draw landed plus the scheduler's rAF-to-glass delay. The offset of a
+// playing, at its screen time: the scheduler's `displayAtMs` for the rAF that asked it (the frame
+// event's `due`) when it was drawn by then, else (late) the time the draw landed plus the
+// scheduler's rAF-to-glass delay, an estimate recorded but not gated. The offset of a
 // frame is when its own time was heard minus when it was shown (arch §27.2's sign: sound − light,
 // positive: the audio is late).
 // Glass and speaker capture (§14's compensated ≤ 16 ms) is the hosts' procedure:
 // `../av-capture/README.md`.
 import type {} from "../harness.ts";
 import { type FlashBeepProject, flashBeepProject, quantile, record, round, type Row } from "../budgets.ts";
-import { isFlashFrame } from "../flash-beep.ts";
+import { isFlashFrame, rationalSeconds } from "../flash-beep.ts";
 import { expect, type RunningHarness, test } from "../fixtures.ts";
 
 const PLAY_SECONDS = 10;
-const ONE_FRAME_MS = 1000 / 30;
 
 const projects = new Map<string, Promise<FlashBeepProject>>();
 function project(h: RunningHarness): Promise<FlashBeepProject> {
@@ -33,6 +34,7 @@ test.describe("A/V sync", () => {
     const r = await page.evaluate((s) => window.__harness.budgets.play(s), PLAY_SECONDS);
     await page.evaluate(() => window.__harness.budgets.close());
     expect(r.tapped, "the mixer's output was tapped").toBe(true);
+    expect(r.frames.filter((f) => f.stale !== true && f.late !== true).every((f) => typeof f.due === "number" || f.at < r.startedAt)).toBe(true);
 
     // The audio side: playback from 0 hears every beep in order, so onset k is event k. Each
     // gives `heard − time` (ms); one clock maps them all, so they agree to well under a ms.
@@ -42,13 +44,17 @@ test.describe("A/V sync", () => {
     const audioSpread = Math.max(...heard) - Math.min(...heard);
     // The video side: fresh frames drawn while playing (a stale draw keeps an older frame up:
     // a drop, counted by the budgets rows, not an offset).
+    const fps = 1 / rationalSeconds(`1/${p.tl.fps}`);
+    const oneFrameMs = 1000 / fps;
     const delay = r.report.scheduler?.displayDelayMs ?? 0;
     const fresh = r.frames.filter((f) => f.stale !== true && f.at >= r.startedAt && f.at <= r.stoppedAt);
-    const offsets = fresh.map((f) => audioZero + (f.frame * 1000) / 30 - (f.at + delay));
     // A frame the provider drew after its due time (`late`, the player's `frames.late`: server
-    // frames waiting on a fetch or a decode) is a drop by arch §12.7 ("late frames are dropped
-    // rather than slowing audio"), recorded with the drops; the sync row is the frames drawn on time.
+    // frames waiting on a fetch or a decode) is shown late; it is left out of the gated row and
+    // counted with the drops, its offset estimated from when the draw landed and recorded.
+    const screenAt = (f: (typeof fresh)[number]): number => (f.late !== true && f.due !== undefined ? f.due : f.at + delay);
+    const offsets = fresh.map((f) => audioZero + (f.frame * 1000) / fps - screenAt(f));
     const onTime = offsets.filter((_, i) => fresh[i]!.late !== true);
+    const lateFraction = (fresh.length - onTime.length) / Math.max(1, fresh.length);
     const abs = onTime.map(Math.abs);
     const allAbs = offsets.map(Math.abs);
     // The flash frames among them (the ones a glass capture would time), recorded.
@@ -60,13 +66,16 @@ test.describe("A/V sync", () => {
     }
     const rows: Row[] = [
       // arch §12.7's CI budget: ±1 frame at 30 fps, on the in-page clocks (p95 of |offset|).
-      { name: "avOffsetAbsP95Ms", unit: "ms", value: round(quantile(abs, 0.95)), ci: round(ONE_FRAME_MS) },
+      { name: "avOffsetAbsP95Ms", unit: "ms", value: round(quantile(abs, 0.95)), ci: round(oneFrameMs) },
       { name: "avOffsetP50Ms", unit: "ms", value: round(quantile(onTime, 0.5)) },
       { name: "avOffsetMaxAbsMs", unit: "ms", value: round(Math.max(...abs)) },
       { name: "framesMeasured", unit: "frames", value: onTime.length },
       // With the late frames in: what a viewer of server frames sees (recorded, not gated).
       { name: "avOffsetAbsP95MsAllFrames", unit: "ms", value: round(quantile(allAbs, 0.95)) },
       { name: "framesLate", unit: "frames", value: fresh.length - onTime.length },
+      // The gated row must not rest on a few frames: at most 80 % of the fresh frames late (the
+      // three shells measured 28–60 % on a loaded host with server frames).
+      { name: "framesLateFraction", unit: "", value: round(lateFraction, 3), ci: 0.8 },
       { name: "beepsHeard", unit: "beeps", value: r.beeps.length },
       { name: "audioClockSpreadMs", unit: "ms", value: round(audioSpread, 3), ci: 5 },
       // §14's compensated |offset| p95 ≤ 16 ms is a glass measurement: hosts, av-capture/README.md.

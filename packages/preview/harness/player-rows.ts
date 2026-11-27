@@ -23,6 +23,8 @@ export interface FrameSeen {
   stale?: boolean;
   /** Drawn after its due time on the glass (6F Task 22). */
   late?: boolean;
+  /** A playing draw's due time on the glass (the scheduler's `displayAtMs`, performance ms). */
+  due?: number;
   provider?: string;
   shown?: string | null;
   /** `performance.now()` when the event came. */

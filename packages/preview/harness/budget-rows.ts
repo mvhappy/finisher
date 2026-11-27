@@ -187,13 +187,15 @@ async function scrub(times: string[]): Promise<{ ms: number[]; shown: Array<stri
 
 /**
  * §14's quantum row: 128-frame quanta of 8 items, each with the A0 chain's effects (`05-chain`:
- * EQ, compressor, gate, de-esser), unstretched and all stretched, 10 s of quanta each, on this
- * thread (Chromium's worklet scope has no clock to time itself; Task 14's row says so too).
+ * EQ, compressor, gate, de-esser), unstretched and all stretched, over the plan's whole length
+ * (0–4 s: 1,500 quanta, every one of them mixing), on this thread (Chromium's worklet scope has no
+ * clock to time itself; Task 14's row says so too).
  */
 async function quantum(chainJson: string): Promise<{ where: string; rows: Array<{ stretched: number; quanta: number; p50Us: number; p99Us: number; maxUs: number }> }> {
-  const chain = (JSON.parse(chainJson) as { plan: { items: Record<string, unknown>[] } }).plan;
+  const chain = (JSON.parse(chainJson) as { plan: { from: string; to: string; items: Record<string, unknown>[] } }).plan;
   const base = chain.items[0]!;
   const planOf = (stretched: number): string => JSON.stringify({ ...chain, items: Array.from({ length: 8 }, (_, i) => ({ ...base, item: `c${i}`, sourceFrom: `${i}/2`, speed: i < stretched ? "3/2" : "1" })) });
+  const span = seconds(chain.to) - seconds(chain.from);
   const whole = [wholeRing(base.asset as string, tone(14 * RATE))];
   const module = await WebAssembly.compileStreaming(fetch("wasm/fin_wasm_worklet.wasm"));
   const rows = [];
@@ -201,7 +203,7 @@ async function quantum(chainJson: string): Promise<{ where: string; rows: Array<
     const core = new MixerCore(instantiate(module));
     core.load(planOf(stretched), whole);
     const b = new QuantumBudget();
-    measureQuanta(core, (10 * RATE) / QUANTUM, b);
+    measureQuanta(core, Math.round((span * RATE) / QUANTUM), b);
     rows.push({ stretched, quanta: b.count, p50Us: b.percentile(0.5), p99Us: b.p99(), maxUs: b.percentile(1) });
   }
   return { where: "page", rows };

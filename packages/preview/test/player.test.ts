@@ -392,7 +392,7 @@ describe("engine playback", () => {
 });
 
 describe("late frames", () => {
-  it("late_frame_flagged_in_its_event", async () => {
+  it("late_frame_flagged_and_due_time_in_its_event", async () => {
     // The first playing draw waits (a provider fetching); the clock moves past its due time.
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => (release = r));
@@ -404,8 +404,8 @@ describe("late frames", () => {
     }
     const audio = fakeAudio();
     const { p, f } = await core({ engine: [async () => new Slow("compositor")], serverFrames: factory("serverFrames").make, audio });
-    const events: Array<{ frame: number; late?: boolean }> = [];
-    p.on("frame", (e) => events.push(e as { frame: number; late?: boolean }));
+    const events: Array<{ frame: number; late: boolean; due?: number; at: number }> = [];
+    p.on("frame", (e) => events.push({ ...(e as { frame: number; late: boolean; due?: number }), at: f.now() }));
     p.play();
     await new Promise((r) => setTimeout(r, 0));
     const tick = async (ms?: number) => {
@@ -421,10 +421,14 @@ describe("late frames", () => {
     await new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 5; i++) await tick();
     await new Promise((r) => setTimeout(r, 0));
-    const playing = events.filter((e) => e.late !== undefined);
-    expect(playing[0]?.late).toBe(true);
-    expect(playing.slice(1).length).toBeGreaterThan(0);
-    expect(playing.slice(1).every((e) => e.late === false)).toBe(true);
+    // Every playing draw names its due time (when the scheduler put it on the glass).
+    expect(events.length).toBeGreaterThan(1);
+    expect(events.every((e) => typeof e.due === "number")).toBe(true);
+    const [first, ...rest] = events;
+    // The waited draw landed after its due time; the others by it.
+    expect(first).toMatchObject({ late: true });
+    expect(first!.at).toBeGreaterThan(first!.due!);
+    expect(rest.every((e) => e.late === false && e.at <= e.due!)).toBe(true);
     expect(p.report().frames.late).toBe(1);
     await p.close();
   });

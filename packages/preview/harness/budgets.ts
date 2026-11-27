@@ -26,10 +26,13 @@ export interface Row {
   note?: string;
 }
 
+/** What the §14 bound says of a row: `not measured` when it has one but no value (never a failure). */
+export type StrictStatus = "pass" | "fail" | "not measured" | "no bound";
+
 export interface Verdict {
   strict: boolean;
   failures: string[];
-  rows: Array<Row & { ciPass: boolean | null; strictPass: boolean | null }>;
+  rows: Array<Row & { ciPass: boolean | null; strictPass: boolean | null; strictStatus: StrictStatus }>;
 }
 
 /** Whether this run gates the §14 numbers: hosts set `FIN_STRICT_TIMING=1`; CI never does. */
@@ -45,7 +48,8 @@ export function judge(rows: readonly Row[], strict: boolean): Verdict {
     const strictPass = r.value === null || r.strict === undefined ? null : r.value <= r.strict;
     if (ciPass === false) failures.push(`${r.name}: ${r.value} ${r.unit} > CI bound ${r.ci} ${r.unit}`);
     if (strict && strictPass === false) failures.push(`${r.name}: ${r.value} ${r.unit} > §14 bound ${r.strict} ${r.unit} (FIN_STRICT_TIMING=1)`);
-    return { ...r, ciPass, strictPass };
+    const strictStatus: StrictStatus = r.strict === undefined ? "no bound" : r.value === null ? "not measured" : strictPass ? "pass" : "fail";
+    return { ...r, ciPass, strictPass, strictStatus };
   });
   return { strict, failures, rows: out };
 }
@@ -59,7 +63,7 @@ export function record(info: TestInfo, name: string, rows: readonly Row[], extra
   info.annotations.push({ type: name, description: JSON.stringify({ strict: v.strict, rows: v.rows }) });
   void info.attach(name, { body, contentType: "application/json" });
   console.log(`${info.title} [${info.project.name}]${v.strict ? " (FIN_STRICT_TIMING=1)" : ""}`);
-  console.table(v.rows.map((r) => ({ row: r.name, value: r.value === null ? (r.note ?? "n/a") : `${r.value} ${r.unit}`, ci: r.ci ?? "", "§14": r.strict ?? "", ref: r.reference ?? "" })));
+  console.table(v.rows.map((r) => ({ row: r.name, value: r.value === null ? (r.note ?? "n/a") : `${r.value} ${r.unit}`, ci: r.ci ?? "", "§14": r.strict === undefined ? "" : v.strict ? `${r.strict} (${r.strictStatus})` : r.strict, ref: r.reference ?? "" })));
   return v;
 }
 

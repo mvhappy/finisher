@@ -107,6 +107,12 @@ export function flashBeep(o: FlashBeepOptions = {}): FlashBeep {
   };
 }
 
+/** A Rational's value in seconds. */
+export function rationalSeconds(r: string): number {
+  const t = q(r);
+  return Number(t.n) / Number(t.d);
+}
+
 /** Whether timeline frame `frame` is white. */
 export function isFlashFrame(tl: FlashBeep, frame: number): boolean {
   return tl.events.some((e) => frame >= e.frame && frame < e.frame + tl.flashFrames);
@@ -137,7 +143,12 @@ export function beepOnsets(x: ArrayLike<number>, gap: number): number[] {
   return onsets;
 }
 
-/** The flash frames among per-frame mean lumas (`flash_frames`): those above the midpoint of black and white (0–255). */
+/**
+ * The flash frames among per-frame mean lumas: those above the midpoint of black and white.
+ * Deliberately not `fin-media::testing::sync::flash_frames`'s 125.5: that is the midpoint of
+ * video-range Y (16–235) on decoded planes; a capture or a canvas readback here is full-range
+ * RGB (0–255), whose midpoint is 127.5.
+ */
 export function flashFrames(means: readonly number[]): number[] {
   return means.flatMap((m, i) => (m > 127.5 ? [i] : []));
 }

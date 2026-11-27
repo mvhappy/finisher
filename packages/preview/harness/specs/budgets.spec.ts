@@ -14,6 +14,7 @@ import type { Page } from "@playwright/test";
 import type {} from "../harness.ts";
 import { type FlashBeepProject, flashBeepProject, judge, quantile, rafDrops, record, round, type Row, strictTiming } from "../budgets.ts";
 import { expect, type RunningHarness, test } from "../fixtures.ts";
+import { rationalSeconds } from "../flash-beep.ts";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const PLAY_SECONDS = 10;
@@ -43,7 +44,7 @@ test.describe("budgets", () => {
     await page.evaluate(() => window.__harness.budgets.close());
     const raf = rafDrops(r.rafs);
     const shown = r.frames.filter((f) => f.stale !== true).length;
-    const contentFrames = Math.round(PLAY_SECONDS * 30);
+    const contentFrames = Math.round(PLAY_SECONDS / rationalSeconds(`1/${p.tl.fps}`));
     const rows: Row[] = [
       // §14 playback drops (D31 minimum ≤ 0.5 %, reference ≤ 0.1 %) are frames the page's loop
       // missed: rAF deltas past 1.5× the measured cadence, while playing.
@@ -69,16 +70,20 @@ test.describe("budgets", () => {
     const p = await flashBeepProject(harness);
     const page = opened.page;
     await open(page, harness, p);
-    // 16 frame starts spread over the timeline (a frame start gets a frame event of its own;
-    // a time between two has none), as canonical rationals, which is how the player names them.
-    const times = Array.from({ length: 16 }, (_, j) => frameStart(21 * j + 13, 30));
+    // 41 frame starts spread over the timeline (a frame start gets a frame event of its own; a
+    // time between two has none), as canonical rationals, which is how the player names them.
+    // The first seek is cold (the server's first frame job): a row of its own; p95 over the rest.
+    const times = Array.from({ length: 41 }, (_, j) => frameStart(8 * j + 7, 30));
     const r = await page.evaluate((t) => window.__harness.budgets.scrub(t), times);
     await page.evaluate(() => window.__harness.budgets.close());
+    const warm = r.ms.slice(1);
     const rows: Row[] = [
-      { name: "scrubP50Ms", unit: "ms", value: round(quantile(r.ms, 0.5)) },
+      { name: "scrubColdFirstMs", unit: "ms", value: round(r.ms[0]!) },
+      { name: "scrubP50Ms", unit: "ms", value: round(quantile(warm, 0.5)) },
       // §14 "Scrub to a new frame": ≤ 120 ms p95 on the D31 minimum (`540`); ≤ 50 ms local `1080` on the reference machines.
-      { name: "scrubP95Ms", unit: "ms", value: round(quantile(r.ms, 0.95)), ci: 3000, strict: 120, reference: 50 },
-      { name: "scrubMaxMs", unit: "ms", value: round(Math.max(...r.ms)) },
+      { name: "scrubP95Ms", unit: "ms", value: round(quantile(warm, 0.95)), ci: 3000, strict: 120, reference: 50 },
+      { name: "scrubMaxMs", unit: "ms", value: round(Math.max(...warm)) },
+      { name: "scrubSeeks", unit: "seeks", value: warm.length },
     ];
     const v = record(info, "scrub", rows, { provider: r.report.provider, times, ms: r.ms.map((x) => round(x)) });
     // Every seek drew its own frame.
@@ -98,7 +103,8 @@ test.describe("budgets", () => {
       { name: "quantumMaxUs", unit: "µs", value: round(worst.maxUs, 1) },
     ];
     const v = record(info, "quantum", rows, { where: r.where, quanta: r.rows });
-    expect(r.rows.map((x) => x.quanta)).toEqual([3750, 3750]);
+    // The scene's whole 4 s (`05-chain` runs 0–4 s): every quantum mixes.
+    expect(r.rows.map((x) => x.quanta)).toEqual([1500, 1500]);
     expect(v.failures).toEqual([]);
   });
 
@@ -119,7 +125,9 @@ test.describe("budgets", () => {
     const gpu = compositeGpuRow("serverFrames");
     expect(gpu).toMatchObject({ value: null, note: "not available (provider serverFrames)" });
     expect(judge([gpu], true).failures).toEqual([]);
-    expect(judge([gpu], true).rows[0]).toMatchObject({ ciPass: null, strictPass: null });
+    expect(judge([gpu], true).rows[0]).toMatchObject({ ciPass: null, strictPass: null, strictStatus: "not measured" });
+    expect(judge([slow], true).rows[0]).toMatchObject({ strictStatus: "fail" });
+    expect(judge([{ name: "rafMissed", unit: "frames", value: 3 }], true).rows[0]).toMatchObject({ strictStatus: "no bound" });
   });
 });
 
