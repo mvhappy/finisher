@@ -1,0 +1,193 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  PREVIEW_TIMES,
+  browserDecision,
+  compareFrameIds,
+  distProblems,
+  moduleGraph,
+  placeContain,
+  previewNeedles,
+  productionEntries,
+  readIdAt,
+  requestProblems,
+} from "./preview-lib.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+/** CRC-8 (polynomial 0x07, initial 0) of the id's three big-endian bytes, as `fin_media::frame_id`. */
+function crc8(bytes) {
+  let crc = 0;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = crc & 0x80 ? ((crc << 1) ^ 0x07) & 0xff : (crc << 1) & 0xff;
+  }
+  return crc;
+}
+
+/**
+ * A `width`×`height` RGBA picture holding a 16:9 clip fitted to its width, centred vertically, with
+ * the frame-id code of `id` in the clip's top-left corner (blocks of 16 · clipHeight / 540 coded pixels).
+ */
+function picture(width, height, id) {
+  const bits = (BigInt(id) << 8n) | BigInt(crc8([(id >> 16) & 0xff, (id >> 8) & 0xff, id & 0xff]));
+  const rgba = Buffer.alloc(width * height * 4, 0);
+  for (let i = 0; i < width * height; i++) rgba[i * 4 + 3] = 255;
+  const scale = width / 960; // output pixels per virtual (960×540) pixel
+  const top = (height - 540 * scale) / 2;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [u, v] = [x / scale, (y - top) / scale];
+      if (v < 0 || v >= 540) continue;
+      const [col, row] = [Math.floor(u / 16) - 1, Math.floor(v / 16) - 1];
+      let grey = 128;
+      if (col >= 0 && col < 8 && row >= 0 && row < 4) grey = (bits >> BigInt(31 - (row * 8 + col))) & 1n ? 235 : 16;
+      rgba.fill(grey, (y * width + x) * 4, (y * width + x) * 4 + 3);
+    }
+  }
+  return { width, height, rgba };
+}
+
+test("preview_lib_frame_ids_match_look: the code reads the same from the look's picture and the player's canvas", () => {
+  for (const [w, h] of [[844, 1500], [1080, 1920], [360, 640]]) {
+    for (const id of [0, 1, 22, 299, 12_345]) assert.equal(readIdAt(picture(w, h, id)), id, `id ${id} in ${w}×${h}`);
+  }
+  // The geometry is the look scenario's `placeFlat` for 1080×1920 (a clip fitted to the width).
+  const { place, scale } = placeContain(1080, 1920);
+  assert.equal(scale, 1080 / 960);
+  assert.deepEqual(place(16, 16), [(1080 / 960) * 16, (1920 - 540 * (1080 / 960)) / 2 + (1080 / 960) * 16]);
+});
+
+test("preview_lib_frame_ids_match_look: a picture with no readable code reads as undefined", () => {
+  const grey = { width: 360, height: 640, rgba: Buffer.alloc(360 * 640 * 4, 128) };
+  assert.equal(readIdAt(grey), undefined);
+});
+
+test("preview_lib_frame_ids_match_look: compareFrameIds names every time whose ids differ or cannot be read", () => {
+  const times = PREVIEW_TIMES.slice(0, 3);
+  assert.deepEqual(compareFrameIds(times, [0, 15, 147], [0, 15, 147]), []);
+  assert.deepEqual(compareFrameIds(times, [0, 15, 147], [0, 16, 147]), [`at ${times[1]}: the look shows frame 15, the player frame 16`]);
+  assert.deepEqual(compareFrameIds(times, [0, undefined, 147], [0, 15, 147]), [`at ${times[1]}: the look's picture holds no readable frame id (the player shows frame 15)`]);
+  assert.deepEqual(compareFrameIds(times, [0, 15, 147], [0, 15, undefined]), [`at ${times[2]}: the player's canvas holds no readable frame id (the look shows frame 147)`]);
+  assert.deepEqual(compareFrameIds(times, [0], [0, 15, 147]), ["the look gave 1 ids and the player 3, for 3 times"]);
+});
+
+test("the seven look times are the reel's golden times, as rationals", () => {
+  assert.equal(PREVIEW_TIMES.length, 7);
+  assert.deepEqual(PREVIEW_TIMES, ["0", "1/2", "49/10", "49/5", "12", "20", "299/10"]);
+});
+
+/** A fixture `dist/`: `files` is `{path: text}`. */
+function dist(files) {
+  const dir = mkdtempSync(join(tmpdir(), "fin-preview-lib-"));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  return dir;
+}
+
+const GOOD = {
+  "render-worker.js": `import { Frames } from "./decode/frames.js";\nconst WASM_GLUE = "./wasm/fin_wasm.js";\nconst g = await import(new URL(WASM_GLUE, import.meta.url).href);\nawait g.default({ module_or_path: new URL("./wasm/fin_wasm_bg.wasm", import.meta.url) });\n`,
+  "decode/frames.js": `export { x } from "../util.js";\n// "./not-a-reference.js" in a comment\n`,
+  "util.js": `export const x = 1;\n`,
+  "wasm/fin_wasm.js": `export default async function init(o) { return new URL('fin_wasm_bg.wasm', import.meta.url); }\n`,
+  "wasm/fin_wasm_bg.wasm": "\0asm",
+  "raster-worker.js": `import "./util.js";\n`,
+  "audio/worklet.js": `export {};\n`,
+  "wasm/fin_wasm_worklet.wasm": "\0asm",
+};
+
+test("dist_loads_without_node_modules: the module graph of a worker is its relative imports and its wasm", () => {
+  const dir = dist(GOOD);
+  try {
+    const g = moduleGraph(dir, "render-worker.js");
+    assert.deepEqual(g.problems, []);
+    assert.deepEqual([...g.files].sort(), ["decode/frames.js", "render-worker.js", "util.js", "wasm/fin_wasm.js", "wasm/fin_wasm_bg.wasm"]);
+    assert.deepEqual(distProblems(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dist_loads_without_node_modules: a bare specifier, an escape, a node_modules path or a missing file is a problem", () => {
+  const dir = dist({
+    ...GOOD,
+    "bare.js": `import { Effect } from "effect";\nimport fs from "node:fs";\n`,
+    "escape.js": `import "../outside.js";\n`,
+    "absolute.js": `import "/harness/util.js";\n`,
+    "missing.js": `import "./nothing.js";\nconst w = new URL("./gone.wasm", import.meta.url);\n`,
+    "modules.js": `const x = "../node_modules/effect/index.js";\n`,
+  });
+  try {
+    const found = distProblems(dir);
+    for (const [file, needle] of [
+      ["bare.js", /bare\.js: bare specifier "effect"/],
+      ["bare.js", /bare\.js: bare specifier "node:fs"/],
+      ["escape.js", /escape\.js: "\.\.\/outside\.js" leaves dist\//],
+      ["absolute.js", /absolute\.js: absolute specifier "\/harness\/util\.js"/],
+      ["missing.js", /missing\.js: "\.\/nothing\.js" does not exist in dist\//],
+      ["missing.js", /missing\.js: "\.\/gone\.wasm" does not exist in dist\//],
+      ["modules.js", /modules\.js: .*node_modules/],
+    ]) assert.ok(found.some((p) => needle.test(p)), `${file}: ${needle} in ${JSON.stringify(found)}`);
+    assert.equal(found.some((p) => p.startsWith("render-worker.js")), false, "a clean module is not named");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dist_loads_without_node_modules: the Lottie worker is a production entry only when dist/ has it", () => {
+  const dir = dist(GOOD);
+  try {
+    assert.deepEqual(productionEntries(dir), { workers: ["render-worker.js", "raster-worker.js"], worklets: ["audio/worklet.js"] });
+    writeFileSync(join(dir, "lottie-worker.js"), "export {};\n");
+    assert.deepEqual(productionEntries(dir).workers, ["render-worker.js", "raster-worker.js", "lottie-worker.js"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dist_loads_without_node_modules: the requests of a page served from dist/ alone", () => {
+  const origin = "http://127.0.0.1:4000";
+  const ok = (path, status = 200) => ({ url: `${origin}/harness/${path}`, status });
+  const wanted = ["render-worker.js", "wasm/fin_wasm_bg.wasm"];
+  assert.deepEqual(requestProblems([ok("index.html"), ok("render-worker.js"), ok("wasm/fin_wasm_bg.wasm"), { url: `${origin}/media/abc/proxy.mp4`, status: 206 }], origin, wanted), []);
+  assert.deepEqual(requestProblems([ok("render-worker.js"), ok("wasm/fin_wasm_bg.wasm", 404)], origin, wanted), [`${origin}/harness/wasm/fin_wasm_bg.wasm answered 404`, "wasm/fin_wasm_bg.wasm was never fetched with a 200"]);
+  assert.deepEqual(requestProblems([ok("render-worker.js"), ok("wasm/fin_wasm_bg.wasm"), { url: `${origin}/node_modules/effect/index.js`, status: 200 }], origin, wanted), [`${origin}/node_modules/effect/index.js is not under /harness/ (nor a media URL)`]);
+  assert.deepEqual(requestProblems([ok("render-worker.js"), { url: "https://cdn.example/x.js", status: 200 }], origin, ["render-worker.js"]), ["https://cdn.example/x.js is another origin"]);
+});
+
+test("the browser is required or skipped with a notice, by FIN_REQUIRE_BROWSER", async () => {
+  const launches = [];
+  const works = async () => launches.push("ok");
+  const missing = async () => {
+    throw new Error("browserType.launch: Executable doesn't exist at /x/chromium_headless_shell-1254/chrome-headless-shell");
+  };
+  assert.deepEqual(await browserDecision({}, works), { run: true });
+  const skipped = await browserDecision({}, missing);
+  assert.equal(skipped.run, false);
+  assert.match(skipped.notice, /^SKIP preview: no Chromium \(Executable doesn't exist/);
+  assert.match(skipped.notice, /FIN_REQUIRE_BROWSER=1 to fail/);
+  await assert.rejects(browserDecision({ FIN_REQUIRE_BROWSER: "1" }, missing), /FIN_REQUIRE_BROWSER=1 but no Chromium launches: .*Executable doesn't exist/);
+  assert.deepEqual(await browserDecision({ FIN_REQUIRE_BROWSER: "1" }, works), { run: true });
+  assert.equal((await browserDecision({ FIN_REQUIRE_BROWSER: "0" }, missing)).run, false);
+});
+
+test("the journal's needles: paths, tickets and the capability tokens of media URLs", () => {
+  const origin = "http://127.0.0.1:4000";
+  const needles = previewNeedles({
+    dirs: ["/tmp/fin-e2e-1", "/home/me", ""],
+    tickets: ["t-1", "t-2"],
+    urls: [`${origin}/media/AbCd1234/proxy.mp4`, `${origin}/harness/index.html`, `${origin}/media/Zz99/frame.webp?x=1`],
+  });
+  assert.deepEqual([...needles].sort(), ["/home/me", "/tmp/fin-e2e-1", "AbCd1234", "Zz99", "t-1", "t-2"]);
+});
+
+test("dist_loads_without_node_modules: the built dist/ holds none (checked when it is built)", { skip: !existsSync(join(ROOT, "packages/preview/dist/harness.js")) && "packages/preview/dist is not built" }, () => {
+  const built = join(ROOT, "packages/preview/dist");
+  assert.deepEqual(distProblems(built), []);
+});
