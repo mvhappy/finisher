@@ -448,10 +448,26 @@ fn resolve(
                     )
                 })?;
             let dir = Path::new(&root).join(entry.folder());
+            // An unverified build's native package stages the folder's own whole hash (8C
+            // Decision 18); a mismatch here is the plan's `PLUGIN_BUNDLED_MISMATCH`.
+            let tree_hash = crate::bundled::expected_tree_hash(&dir, &entry).map_err(|reason| {
+                RegistryError::new(
+                    "PLUGIN_BUNDLED_MISMATCH",
+                    format!("the bundled tree {} does not match the app", dir.display()),
+                    json!({ "reason": reason }),
+                )
+            })?;
+            // Unverified: the staged copy is checked against the platform-free hash too.
+            let rest_hash = entry
+                .tree_hash
+                .is_none()
+                .then(|| entry.rest_hash.clone())
+                .flatten();
             Ok((
                 PlanInput::Bundled {
                     dir,
-                    tree_hash: entry.tree_hash,
+                    tree_hash,
+                    rest_hash,
                 },
                 None,
             ))
