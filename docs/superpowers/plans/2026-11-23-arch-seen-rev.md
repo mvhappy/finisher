@@ -725,7 +725,7 @@ backend. `backend.rs` is not edited: `saw` calls `Backend::project_call("branch.
   `a_read_marks_the_cursor` (the fake server records `branch.seen`), `since_lists_another_
   authors_record`, `dry_run_does_not_mark`, `person_cursor_is_written_to_fin_config`,
   `agent_credential_writes_no_file`, `mark_failure_keeps_the_read`. Run: fail.
-- [x] 7.2 *(7a; 7b, #688: `media.look` answers `rev`, `media.listen` with `wait: false` too; `history.log` its generation)* `seen.rs`, the config section, the call sites; `media.look` and `media.listen`
+- [x] 7.2 *(7a; 7b, #688: `media.look` answers `rev`, the rev its job drew (queued, the head read at submit), `media.listen` with `wait: false` too; their jobs keyed by the branch's generation; `history.log` its generation)* `seen.rs`, the config section, the call sites; `media.look` and `media.listen`
   already read the head in the handler (`apps/finisherd/src/media/look.ts:4`): return that rev
   in their success types if they do not (check; a contract addition, additive).
 - [x] 7.3 `fin schema` output schemas and the view goldens (`crates/fin/tests/view_golden/`)
