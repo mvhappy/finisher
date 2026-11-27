@@ -4,9 +4,18 @@
 //! worker runs (`fin-graphics`' pure `lottie-plan`, `fin_media::graphic_time`).
 #![cfg(feature = "main")]
 
-use fin_core::Rational;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use fin_core::eval::GraphicPlan;
+use fin_core::layout::{Measured, TextMeasurer};
+use fin_core::{CoreError, FontFormat, FontPin, FontSource, Fonts, Rational, font_key};
 use fin_graphics::lottie;
-use fin_wasm::core::lottie_frame;
+use fin_graphics::lottie::budget::{self, Budget};
+use fin_media::Size;
+use fin_wasm::core::fonts::FetchedFonts;
+use fin_wasm::core::lottie_frame::{self, LottieTemplate};
+use serde_json::{Value, json};
 
 /// A small deterministic generator (no `rand` in the tree).
 struct Lcg(u64);
@@ -114,4 +123,406 @@ fn lottie_frame_rule_one_definition() {
             "fr {fr}"
         );
     }
+}
+
+// ---- Templates (generated here, MIT; no downloaded template) ----
+
+/// A dotLottie file of `animation` (dotLottie 1, deflated), as the asset's file is served.
+fn dotlottie(animation: &Value) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.lottie");
+    fin_probe::fixtures::write_dotlottie(&path, animation, true);
+    std::fs::read(path).unwrap()
+}
+
+/// A still PNG of `w` × `h` px of one straight colour, for an image slot.
+fn png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let px: Vec<u8> = (0..w * h).flat_map(|_| rgba).collect();
+    fin_graphics::image::testing::png(w, h, &px, &Default::default())
+}
+
+fn png_url(w: u32, h: u32, rgba: [u8; 4]) -> String {
+    format!("data:image/png;base64,{}", base64(&png(w, h, rgba)))
+}
+
+/// A template with every slot kind 6D applies: a fill colour (`accent`) and opacity (`fade`),
+/// a rectangle's position (`pos`), an image asset (`logo`, its default left out by `prepare`),
+/// and a declared slot nothing binds (`unused`).
+fn slots_template() -> Value {
+    let ks = json!({ "o": { "a": 0, "k": 100 }, "r": { "a": 0, "k": 0 }, "p": { "a": 0, "k": [0, 0, 0] },
+                     "a": { "a": 0, "k": [0, 0, 0] }, "s": { "a": 0, "k": [100, 100, 100] } });
+    json!({
+        "v": "5.7.0", "fr": 30, "ip": 0, "op": 45, "w": 160, "h": 90,
+        "assets": [{ "id": "logo", "w": 8, "h": 8, "e": 1, "u": "", "p": png_url(8, 8, [0, 0, 255, 255]), "sid": "logo" }],
+        "slots": {
+            "accent": { "p": { "a": 0, "k": [1, 0, 0] } },
+            "fade": { "p": { "a": 0, "k": 100 } },
+            "pos": { "p": { "a": 0, "k": [80, 45] } },
+            "unused": { "p": { "a": 0, "k": [0, 0, 1] } },
+            "logo": { "p": { "id": "logo", "w": 8, "h": 8, "e": 1, "u": "", "p": png_url(8, 8, [0, 255, 0, 255]) } },
+        },
+        "layers": [
+            { "ty": 2, "ind": 1, "refId": "logo", "ip": 0, "op": 45, "st": 0, "sr": 1, "ks": ks },
+            { "ty": 4, "ind": 2, "ip": 0, "op": 45, "st": 0, "sr": 1, "ks": ks, "shapes": [
+                { "ty": "rc", "p": { "a": 0, "k": [80, 45], "sid": "pos" }, "s": { "a": 0, "k": [60, 30] }, "r": { "a": 0, "k": 0 } },
+                { "ty": "fl", "c": { "a": 0, "k": [1, 0, 0], "sid": "accent" }, "o": { "a": 0, "k": 100, "sid": "fade" } },
+            ] },
+        ],
+    })
+}
+
+/// A graphic plan of `asset` at `time` (`"n/d"`) with `slots`, as `Layer.graphic` carries it.
+fn graphic(time: &str, slots: Value) -> GraphicPlan {
+    serde_json::from_value(json!({ "asset": "lt1", "time": time, "slots": slots })).unwrap()
+}
+
+/// The slot document the look's worker builds for `g` (`fin-workers` `media/lotties.rs`
+/// `slot_document`: `plan::plan_values`, the images decoded within the frame's budget,
+/// `slots_json`), from the template's animation JSON.
+fn native_slot_document(
+    json: &[u8],
+    g: &GraphicPlan,
+    raster: Size,
+    images: &BTreeMap<String, Vec<u8>>,
+) -> Option<String> {
+    let p = lottie::prepare(json).unwrap();
+    let mut b = Budget::new(lottie::plan::PLAN_LIMIT);
+    b.reserve(budget::canvas_cost(raster), "raster").unwrap();
+    b.reserve(
+        p.json.as_ref().map_or(json.len(), Vec::len) as u64,
+        "template",
+    )
+    .unwrap();
+    let (mut values, assets) = lottie::plan::plan_values(&p, g);
+    let items: Vec<(&str, &str)> = assets
+        .iter()
+        .map(|(id, a)| (id.as_str(), a.as_str()))
+        .collect();
+    let decoded = budget::decode_images(
+        &mut b,
+        &items,
+        |a, _| Ok::<_, CoreError>(images[a].clone()),
+        |e| e,
+    )
+    .unwrap();
+    for (id, img) in decoded {
+        values.insert(id.to_string(), lottie::SlotValue::Image(img));
+    }
+    lottie::slots_json(&values, &p.slots).unwrap()
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            out.push(if i <= c.len() {
+                char::from(B64[((n >> (18 - 6 * i)) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+fn unbase64(text: &str) -> Vec<u8> {
+    let val = |c: u8| B64.iter().position(|&b| b == c).expect("base64") as u32;
+    let mut out = Vec::new();
+    for q in text.as_bytes().chunks(4) {
+        let pad = q.iter().filter(|&&c| c == b'=').count();
+        let n = q
+            .iter()
+            .map(|&c| if c == b'=' { 0 } else { val(c) })
+            .fold(0u32, |n, v| (n << 6) | v);
+        out.extend(&n.to_be_bytes()[1..4 - pad]);
+    }
+    out
+}
+
+const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/lottie.json");
+
+/// The golden the Node run checks the worker against (`packages/preview/test/lottie-slots.test.ts`):
+/// each case's dotLottie file, plan, scale, images, and what the look's worker builds for it (the
+/// raster size, the slot document, frames). `FIN_LOTTIE_BLESS=1` rewrites it (refused under `CI`).
+fn golden_cases() -> Value {
+    let animation = slots_template();
+    let archive = dotlottie(&animation);
+    let json = animation.to_string().into_bytes();
+    let img = png(4, 2, [10, 200, 30, 128]);
+    let images: BTreeMap<String, Vec<u8>> = [("img1".to_string(), img.clone())].into();
+    let plans = [
+        (
+            "all_slots",
+            graphic(
+                "1/30",
+                json!({
+                    "accent": [0.0, 0.5, 1.0, 1.0], "fade": 40.0, "pos": [30.0, 70.0],
+                    "unused": [1.0, 1.0, 0.0, 1.0], "logo": { "asset": "img1" }, "flag": true,
+                }),
+            ),
+            1.37,
+        ),
+        (
+            "colour_only",
+            graphic("1/2", json!({ "accent": [0.25, 0.75, 0.125, 1.0] })),
+            0.5,
+        ),
+        (
+            "none_bound",
+            graphic("7/4", json!({ "unused": [1.0, 0.0, 0.0, 1.0] })),
+            2.0,
+        ),
+    ];
+    let cases: Vec<Value> = plans
+        .iter()
+        .map(|(name, g, scale)| {
+            let p = lottie::prepare(&json).unwrap();
+            let intrinsic = lottie::plan::intrinsic(&p).unwrap();
+            let raster = lottie::plan::raster_size(intrinsic, *scale);
+            let frames: Vec<Value> = [45.0f32, 44.5, 10.0]
+                .iter()
+                .map(|&total| {
+                    let n = lottie::frame_index(
+                        g.time,
+                        Rational::from_int(30),
+                        0,
+                        i64::from(lottie::plan::frame_count(total)),
+                    );
+                    json!([total, n])
+                })
+                .collect();
+            json!({
+                "name": name,
+                "graphic": serde_json::to_string(g).unwrap(),
+                "scale": scale,
+                "raster": { "width": raster.width, "height": raster.height },
+                "display": { "width": intrinsic.width, "height": intrinsic.height },
+                "slotDoc": native_slot_document(&json, g, raster, &images),
+                "frames": frames,
+            })
+        })
+        .collect();
+    json!({
+        "note": "6F Task 17: written by `FIN_LOTTIE_BLESS=1 cargo test -p fin-wasm --test lottie_frame`; `archive` and `images` are base64; `slotDoc`, `raster` and `frames` are what the look's worker builds (fin-graphics' lottie-plan)",
+        "archive": base64(&archive),
+        "images": { "img1": base64(&img) },
+        "cases": cases,
+    })
+}
+
+/// fin-wasm's answers for the golden's cases equal the look's, natively, and the committed
+/// golden is current (the Node run holds the wasm32 build to the same file).
+#[test]
+fn lottie_golden_is_the_look_workers() {
+    let want = golden_cases();
+    if std::env::var_os("FIN_LOTTIE_BLESS").is_some() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "FIN_LOTTIE_BLESS is refused under CI"
+        );
+        std::fs::write(GOLDEN, serde_json::to_string_pretty(&want).unwrap() + "\n").unwrap();
+    }
+    let committed: Value = serde_json::from_str(
+        &std::fs::read_to_string(GOLDEN)
+            .expect("tests/golden/lottie.json (FIN_LOTTIE_BLESS=1 writes it)"),
+    )
+    .unwrap();
+    assert_eq!(
+        committed, want,
+        "the golden is stale: FIN_LOTTIE_BLESS=1 rewrites it"
+    );
+    let t = LottieTemplate::open(&unbase64(want["archive"].as_str().unwrap())).unwrap();
+    let images: BTreeMap<String, Vec<u8>> = [(
+        "img1".to_string(),
+        unbase64(want["images"]["img1"].as_str().unwrap()),
+    )]
+    .into();
+    for c in want["cases"].as_array().unwrap() {
+        let g: GraphicPlan = serde_json::from_str(c["graphic"].as_str().unwrap()).unwrap();
+        let raster = t.raster_size(c["scale"].as_f64().unwrap());
+        assert_eq!(
+            json!({ "width": raster.width, "height": raster.height }),
+            c["raster"],
+            "{}",
+            c["name"]
+        );
+        let doc = t.slot_document(&g, raster, &images).unwrap();
+        assert_eq!(json!(doc), c["slotDoc"], "{}", c["name"]);
+        for f in c["frames"].as_array().unwrap() {
+            assert_eq!(
+                json!(t.frame(&g, f[0].as_f64().unwrap() as f32)),
+                f[1],
+                "{}",
+                c["name"]
+            );
+        }
+    }
+    // The cases reach what they are for: every kind set, the unbound and the bool left out, the
+    // default image slot and an unbound one never sent; and one case with no document at all.
+    let all: Value = serde_json::from_str(want["cases"][0]["slotDoc"].as_str().unwrap()).unwrap();
+    let mut ids: Vec<&String> = all.as_object().unwrap().keys().collect();
+    ids.sort();
+    assert_eq!(ids, ["accent", "fade", "logo", "pos"]);
+    assert_eq!(want["cases"][2]["slotDoc"], Value::Null);
+    // An image slot whose asset was not fetched is the look's ORIGINALS_MISSING.
+    let g: GraphicPlan =
+        serde_json::from_str(want["cases"][0]["graphic"].as_str().unwrap()).unwrap();
+    let e = t
+        .slot_document(&g, Size::new(10, 10), &BTreeMap::new())
+        .unwrap_err();
+    assert_eq!(
+        (e.code.as_ref(), e.details["reason"].as_str()),
+        ("ORIGINALS_MISSING", Some("missing"))
+    );
+    assert_eq!(
+        t.image_assets(&g),
+        [("logo".to_string(), "img1".to_string())]
+    );
+}
+
+/// The template is the dotLottie file's first animation, read by the probe's reader: a file
+/// that is not one is the probe's refusal, without a path.
+#[test]
+fn template_read_from_the_dotlottie_file() {
+    let animation = slots_template();
+    let t = LottieTemplate::open(&dotlottie(&animation)).unwrap();
+    assert_eq!(t.intrinsic(), Size::new(160, 90));
+    let e = LottieTemplate::open(animation.to_string().as_bytes())
+        .err()
+        .unwrap();
+    assert_eq!(e.code, "UNSUPPORTED_CONTAINER");
+    assert!(e.details.get("path").is_none());
+    assert!(
+        e.details["reason"]
+            .as_str()
+            .unwrap()
+            .contains("not a dotLottie archive")
+    );
+}
+
+// ---- Text slots ----
+
+/// `fin-testfonts`' sans, pinned: the fetched files and the project's pins.
+fn pinned_sans() -> (FetchedFonts, Fonts, String) {
+    let data = fin_testfonts::test_sans();
+    let sha = fin_wasm::core::fonts::sha256_hex(&data);
+    let info = fin_text::font_info(&data).unwrap().remove(0);
+    let pin = FontPin {
+        family: info.family.clone(),
+        weight: info.weight,
+        italic: info.italic,
+        face: 0,
+        sha256: sha.clone(),
+        size: data.len() as u64,
+        format: FontFormat::Ttf,
+        scripts: info.scripts.clone(),
+        source: FontSource::Asset { asset: "a9".into() },
+    };
+    let mut pins = Fonts::default();
+    pins.pins
+        .insert(font_key(&info.family, info.weight, info.italic), pin);
+    let mut fonts = FetchedFonts::new();
+    fonts.insert(&sha, data).unwrap();
+    (fonts, pins, info.family)
+}
+
+/// A template whose one text layer's document is the text slot `title` (point text).
+fn text_template(family: &str) -> Value {
+    let doc = json!({ "t": "Hi", "f": "TestSans-Regular", "s": 40, "fc": [1, 1, 1], "j": 0 });
+    let layer = json!({
+        "ty": 5, "ind": 1, "ip": 0, "op": 10, "st": 0, "sr": 1,
+        "ks": { "o": { "a": 0, "k": 100 }, "r": { "a": 0, "k": 0 },
+                "p": { "a": 0, "k": [20, 60, 0] }, "a": { "a": 0, "k": [0, 0, 0] },
+                "s": { "a": 0, "k": [100, 100, 100] } },
+        "t": { "d": { "k": [{ "s": doc, "t": 0 }], "sid": "title" }, "p": {}, "m": { "a": { "a": 0, "k": [0, 0] } }, "a": [] },
+    });
+    json!({
+        "v": "5.7.0", "fr": 30, "ip": 0, "op": 10, "w": 300, "h": 100, "assets": [],
+        "fonts": { "list": [{ "fName": "TestSans-Regular", "fFamily": family, "fStyle": "Regular", "ascent": 70 }] },
+        "slots": { "title": { "p": { "k": [{ "s": doc, "t": 0 }] } } },
+        "layers": [layer],
+    })
+}
+
+#[test]
+fn text_slot_image_from_fin_captions() {
+    let (fonts, pins, family) = pinned_sans();
+    let t = LottieTemplate::open(&dotlottie(&text_template(&family))).unwrap();
+    let g = graphic("0", json!({ "title": "Hello there" }));
+    // At 1.5× the raster is the ladder step; the text is drawn at twice its scale.
+    let raster = t.raster_size(1.5);
+    let body = t.instantiate(&g, raster, &pins, &fonts).unwrap();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let asset = v["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == lottie::image_sid("title"))
+        .unwrap();
+    let url = asset["p"].as_str().unwrap();
+    let png = unbase64(url.strip_prefix("data:image/png;base64,").unwrap());
+    let got = fin_graphics::image::decode(&png, &Default::default()).unwrap();
+
+    // fin-captions' raster of the same text, laid out by fin-text over the same files.
+    let p = lottie::prepare(&text_template(&family).to_string().into_bytes()).unwrap();
+    let slot = &p.texts[0];
+    let words = lottie::TextDoc::words("Hello there");
+    let req = lottie::text_request(&slot.doc, words.clone(), &p.fonts, &pins).unwrap();
+    let m = fin_text::Measurer::new(Arc::new(fonts.clone()));
+    let Measured::Layout(layout) = m.measure(&req).unwrap() else {
+        panic!("the font is present")
+    };
+    let shaped = fin_captions::shaped_text(m.shape(&req).unwrap()).unwrap();
+    let plan = lottie::caption_plan(&slot.doc, &words, layout);
+    let k = lottie::plan::text_scale(f64::from(raster.width) / 300.0, fin_captions::MAX_SCALE);
+    assert_eq!(k, 2.0 * f64::from(raster.width) / 300.0);
+    let want = fin_captions::raster(&plan, &shaped, &fonts, k).unwrap();
+    assert!(
+        want.rgba8.iter().any(|&b| b != 0),
+        "the caption raster draws"
+    );
+    assert_eq!((got.width, got.height), (want.size.width, want.size.height));
+    assert_eq!(
+        got.rgba8_premultiplied, want.rgba8,
+        "the injected image is fin-captions' raster, byte for byte"
+    );
+    // The key the worker reloads by follows the text and the raster, as the look's.
+    let k1 = t.texts_key(&g, raster, &pins);
+    assert_ne!(
+        k1,
+        t.texts_key(&graphic("0", json!({ "title": "Bye" })), raster, &pins)
+    );
+    assert_ne!(k1, t.texts_key(&g, t.raster_size(3.0), &pins));
+    assert_eq!(
+        k1,
+        t.texts_key(
+            &graphic("1/3", json!({ "title": "Hello there" })),
+            raster,
+            &pins
+        )
+    );
+    // A family the project does not pin: the look's FONT_UNPINNED.
+    let e = t
+        .instantiate(&g, raster, &Fonts::default(), &fonts)
+        .unwrap_err();
+    assert_eq!(e.code, "FONT_UNPINNED");
+}
+
+#[test]
+fn render_size_from_ladder_not_rect() {
+    let t = LottieTemplate::open(&dotlottie(&slots_template())).unwrap();
+    // The ladder of the effective scale (6D Decision 3), whatever size the page shows it at.
+    for scale in [0.1, 0.5, 1.0, 1.05, 1.1, 1.37, 4.0, 1000.0] {
+        let want = fin_media::raster::ladder_size(Size::new(160, 90), scale, 8192);
+        assert_eq!(t.raster_size(scale), want, "scale {scale}");
+    }
+    assert_eq!(t.raster_size(1.0), Size::new(160, 90));
+    assert_eq!(t.raster_size(1.05), t.raster_size(1.1));
+    // At most 8192 a side, as the look's.
+    assert_eq!(t.raster_size(1000.0).width, 8192);
 }

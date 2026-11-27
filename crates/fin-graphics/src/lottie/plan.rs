@@ -18,6 +18,10 @@ use super::slots::{PlanSlot, SlotValue, plan_slot};
 pub const MAX_FRAMES: f32 = 1_000_000.0;
 /// The largest raster side drawn.
 pub const MAX_RASTER_SIDE: u32 = 8192;
+/// The most one frame may hold (its `budget::Budget`), on both sides.
+pub const PLAN_LIMIT: u64 = 768 << 20;
+/// The largest dotLottie file read (as the probe's whole-file limit).
+pub const READ_LIMIT: u64 = 256 << 20;
 /// A text slot is drawn at this many times the template's raster scale (spec §11.1).
 pub const TEXT_OVERSAMPLE: f64 = 2.0;
 

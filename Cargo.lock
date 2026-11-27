@@ -1289,6 +1289,7 @@ dependencies = [
  "fin-media",
  "mp4-atom",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

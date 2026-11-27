@@ -78,10 +78,10 @@ pub const CACHE_BYTES: usize = 256 << 20;
 pub const TEMPLATES_KEPT: usize = 4;
 /// The largest raster side drawn (`fin_graphics::lottie::plan`, shared with the browser).
 pub use fin_graphics::lottie::plan::MAX_RASTER_SIDE;
-/// The most one frame may hold (its [`Budget`]).
-pub const PLAN_LIMIT: u64 = 768 << 20;
-/// The largest dotLottie file read (as the probe's whole-file limit).
-const READ_LIMIT: u64 = 256 << 20;
+/// The most one frame may hold (its [`Budget`]; shared with the browser).
+pub use fin_graphics::lottie::plan::PLAN_LIMIT;
+/// The largest dotLottie file read (as the probe's whole-file limit; shared with the browser).
+use fin_graphics::lottie::plan::READ_LIMIT;
 
 struct Loaded {
     /// The checked bytes' BLAKE3 (`in/template-checks.json`): what this template was read from.

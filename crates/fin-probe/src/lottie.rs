@@ -5,7 +5,7 @@
 //! `UNSUPPORTED_CONTAINER` with `details.reason`.
 //!
 //! Memory is bounded by the archive's bytes, not by what they expand to: a member is read up
-//! to its own limit and at most [`RATIO_LIMIT`] times its compressed size, and the animation
+//! to its own limit and at most [`RATIO_LIMIT`](fin_container::dotlottie::RATIO_LIMIT) times its compressed size, and the animation
 //! is never parsed whole into a JSON tree (which takes ~16 times the text). Only the keys the
 //! probe needs are kept, as raw text; the rest (`layers`, `assets`, …) are skipped as they are
 //! read. `slots`, `fonts` and each `chars` glyph become trees only up to [`TREE_LIMIT`].
@@ -19,86 +19,12 @@ use serde::de::{Deserializer as _, Error as _, SeqAccess, Visitor};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use fin_container::dotlottie::{MIB, first_animation_json};
+
 use crate::{Probe, unsupported};
 
-const MIB: u64 = 1024 * 1024;
-/// `manifest.json`, decompressed, at most.
-const MANIFEST_LIMIT: u64 = MIB;
-/// `animations/<id>.json`, decompressed, at most.
-const ANIMATION_LIMIT: u64 = 32 * MIB;
-/// A member past [`MANIFEST_LIMIT`] expands at most this many times its compressed size: JSON
-/// deflates ~5–20×, a bomb ~1000×.
-const RATIO_LIMIT: u64 = 100;
 /// The longest `slots`, `fonts` or `chars` glyph text parsed into a tree.
 const TREE_LIMIT: usize = MIB as usize;
-
-/// A member's bytes, refused past `limit` or [`RATIO_LIMIT`] times its compressed size
-/// (`file_size` bounds a declared compressed size).
-fn member<R: Read + Seek>(
-    archive: &mut zip::ZipArchive<&mut R>,
-    file_size: u64,
-    name: &str,
-    limit: u64,
-) -> Result<Vec<u8>, String> {
-    let entry = archive
-        .by_name(name)
-        .map_err(|e| format!("dotLottie member {name}: {e}"))?;
-    let by_ratio = entry
-        .compressed_size()
-        .min(file_size)
-        .saturating_mul(RATIO_LIMIT)
-        .max(MANIFEST_LIMIT);
-    let cap = limit.min(by_ratio);
-    let mut bytes = Vec::new();
-    entry
-        .take(cap + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("dotLottie member {name}: {e}"))?;
-    if bytes.len() as u64 > cap {
-        return Err(if cap == limit {
-            format!("dotLottie member {name} is larger than {} MiB", limit / MIB)
-        } else {
-            format!("dotLottie member {name} expands more than {RATIO_LIMIT} times")
-        });
-    }
-    Ok(bytes)
-}
-
-/// The archive directory of animations by manifest `version`: dotLottie 1 (`"1"`, `"1.0"`, or
-/// no version, as early writers left it out) keeps them in `animations/`, dotLottie 2
-/// (<https://dotlottie.io/spec/2.0/>, `"2"`) in `a/`. Its themes, state machines and other
-/// members are not read. Any other version is refused rather than guessed at.
-fn animation_dir(manifest: &Value) -> Result<&'static str, String> {
-    match manifest.get("version") {
-        None => Ok("animations"),
-        Some(Value::String(v)) => match v.as_str() {
-            "1" | "1.0" => Ok("animations"),
-            "2" | "2.0" => Ok("a"),
-            other => Err(format!(
-                "unsupported dotLottie version {other:?} (versions 1 and 2 are read)"
-            )),
-        },
-        Some(other) => Err(format!(
-            "unsupported dotLottie version {other} (versions 1 and 2 are read)"
-        )),
-    }
-}
-
-/// The first animation's id: a plain file name (no separators, not `.`/`..`).
-fn first_animation(manifest: &Value) -> Result<String, String> {
-    let id = manifest
-        .get("animations")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first())
-        .and_then(|a| a.get("id"))
-        .and_then(Value::as_str)
-        .ok_or("manifest.json lists no animation id")?;
-    let plain = !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', '\0']);
-    if !plain {
-        return Err(format!("animation id {id:?} is not a file name"));
-    }
-    Ok(id.to_string())
-}
 
 /// The keys of an animation the probe reads, as raw JSON text; every other key is skipped
 /// without being kept.
@@ -341,38 +267,19 @@ fn info(bytes: &[u8], name: &str) -> Result<LottieInfo, String> {
     })
 }
 
-/// The first animation's member name and bytes, each member read within its limits.
-fn animation<R: Read + Seek>(file: &mut R, size: u64) -> Result<(String, Vec<u8>), String> {
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("not a dotLottie archive: {e}"))?;
-    let bytes = member(&mut archive, size, "manifest.json", MANIFEST_LIMIT)?;
-    // The manifest's text and tree are dropped before the (up to 32 MiB) animation is read.
-    let name = {
-        let manifest: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| format!("malformed JSON in manifest.json: {e}"))?;
-        format!(
-            "{}/{}.json",
-            animation_dir(&manifest)?,
-            first_animation(&manifest)?
-        )
-    };
-    drop(bytes);
-    let anim = member(&mut archive, size, &name, ANIMATION_LIMIT)?;
-    Ok((name, anim))
-}
-
 /// The first animation's JSON of the dotLottie archive `file` (`size` bytes), read exactly as
 /// the probe reads it: `manifest.json`, then the animation, each member bounded by its own
-/// limit (1 MiB, 32 MiB) and by [`RATIO_LIMIT`] times its compressed size, so memory follows
+/// limit (1 MiB, 32 MiB) and by [`RATIO_LIMIT`](fin_container::dotlottie::RATIO_LIMIT) times its compressed size, so memory follows
 /// the archive's bytes. For the worker that renders the template (6D Task 23); the JSON itself
 /// is not checked here (the probe checked it at add; thorvg's shim checks it again).
-/// `UNSUPPORTED_CONTAINER {reason}`, as the probe's.
+/// `UNSUPPORTED_CONTAINER {reason}`, as the probe's. The reader is `fin_container::dotlottie`'s,
+/// which the browser's Lottie worker runs too (6F Task 17).
 pub fn read_animation<R: Read + Seek>(
     file: &mut R,
     size: u64,
     path: &Path,
 ) -> Result<Vec<u8>, CoreError> {
-    animation(file, size)
+    first_animation_json(file, size)
         .map(|(_, bytes)| bytes)
         .map_err(|why| unsupported(path, &why))
 }
@@ -382,7 +289,7 @@ pub(crate) fn probe<R: Read + Seek>(
     size: u64,
     path: &Path,
 ) -> Result<Probe, CoreError> {
-    let parsed = animation(file, size).and_then(|(name, anim)| info(&anim, &name));
+    let parsed = first_animation_json(file, size).and_then(|(name, anim)| info(&anim, &name));
     let lottie = parsed.map_err(|why| unsupported(path, &why))?;
     Ok(Probe {
         duration: Some(lottie.duration),
