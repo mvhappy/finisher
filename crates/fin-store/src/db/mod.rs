@@ -158,7 +158,7 @@ pub(crate) fn connect(path: &Path, create: bool) -> Result<Connection, StoreErro
     }
     let conn = Connection::open_with_flags(path, flags)?;
     // First: switching to WAL takes an exclusive lock, and two opens may race to do it.
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
     // The busy handler does not cover a journal-mode switch: retry it briefly by hand.
     let mut tries = 0;
     let mode: String = loop {
@@ -523,6 +523,9 @@ pub(crate) fn decode_snapshot(json: &str) -> Result<Option<Project>, StoreError>
         Err(e) => Err(e.into()),
     }
 }
+
+/// How long the store's connection waits for a busy database.
+pub(crate) const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The highest epoch of any record of `branch`, 0 for none (epochs are per branch, spec 4
 /// §4.9.3).
