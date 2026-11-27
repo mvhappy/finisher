@@ -1555,7 +1555,7 @@ The self-fence deadline is the last beat that passed every step + 2×TTL, for al
 - **The block.** After acquiring `b`, commits and exports on `b` are blocked (`CATCHING_UP`, `details.branch`) until an import pass that started at the new epoch has resolved `b` with nothing waiting, its fork point included.
 - **The directory-cache wait** (10 s, 65 s on a macOS share, or a Linux NFS mount's directory attribute timeout plus 5 s) applies only when `b`'s replaced record, a claim of `b` or a segment of `b` belongs to another server.
 - **The sync gate** looks at `segments/<b>/`.
-- *Design (2026-11-26, D2):* a write that has just acquired `b` runs the ordinary import pass filtered to `b` and its ancestor chain itself (plan `2026-11-26-u2-stage3-branch-leases.md`, Task 7), or refuses `CATCHING_UP` `details {branch, retryAfterMs}`.
+- *Design (2026-11-26, D2):* a write that has just acquired `b` runs the ordinary import pass filtered to `b` and its ancestor chain itself (plan `2026-11-26-u2-stage3-branch-leases.md`, Task 7), or refuses `CATCHING_UP` `details {branch, retryAfterMs}`. *As built:* A tick pass that has lifted the block is used; a running one is not waited for: the inline pass runs beside it, on a snapshot of the scanner's cache, and decodes only files neither has verified (Fable, Task 7 review round 3).
   - When the directory-cache wait applies, the write refuses with `retryAfterMs` = the remaining wait. A pending gate's `wait_until` survives release and re-acquisition in the process, and a lease with a pending gate is not idle-released.
   - A multi-branch write runs one pass for the set. Any branch needing the wait refuses the whole write, listing `branches` and the largest `retryAfterMs`; the leases it acquired stay held.
 
