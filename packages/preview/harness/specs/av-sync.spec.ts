@@ -43,8 +43,10 @@ test.describe("A/V sync", () => {
     const audioZero = quantile(heard, 0.5);
     const audioSpread = Math.max(...heard) - Math.min(...heard);
     // The video side: fresh frames drawn while playing (a stale draw keeps an older frame up:
-    // a drop, counted by the budgets rows, not an offset).
-    const fps = 1 / rationalSeconds(`1/${p.tl.fps}`);
+    // a drop, counted by the budgets rows, not an offset). An on-time frame is timed at its due
+    // screen time, so this row checks the scheduler's choice of frame against the audio clock and
+    // the beep mapping; it does not measure paint latency (the glass row, measured on hosts, does).
+    const fps = rationalSeconds(p.tl.fps); // frames per second, also for a rate such as 30000/1001
     const oneFrameMs = 1000 / fps;
     const delay = r.report.scheduler?.displayDelayMs ?? 0;
     const fresh = r.frames.filter((f) => f.stale !== true && f.at >= r.startedAt && f.at <= r.stoppedAt);
@@ -74,7 +76,7 @@ test.describe("A/V sync", () => {
       { name: "avOffsetAbsP95MsAllFrames", unit: "ms", value: round(quantile(allAbs, 0.95)) },
       { name: "framesLate", unit: "frames", value: fresh.length - onTime.length },
       // The gated row must not rest on a few frames: at most 80 % of the fresh frames late (the
-      // three shells measured 28–60 % on a loaded host with server frames).
+      // three shells measured 20–23 % on a loaded host with server frames).
       { name: "framesLateFraction", unit: "", value: round(lateFraction, 3), ci: 0.8 },
       { name: "beepsHeard", unit: "beeps", value: r.beeps.length },
       { name: "audioClockSpreadMs", unit: "ms", value: round(audioSpread, 3), ci: 5 },

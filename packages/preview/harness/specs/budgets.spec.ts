@@ -44,7 +44,7 @@ test.describe("budgets", () => {
     await page.evaluate(() => window.__harness.budgets.close());
     const raf = rafDrops(r.rafs);
     const shown = r.frames.filter((f) => f.stale !== true).length;
-    const contentFrames = Math.round(PLAY_SECONDS / rationalSeconds(`1/${p.tl.fps}`));
+    const contentFrames = Math.round(PLAY_SECONDS * rationalSeconds(p.tl.fps));
     const rows: Row[] = [
       // §14 playback drops (D31 minimum ≤ 0.5 %, reference ≤ 0.1 %) are frames the page's loop
       // missed: rAF deltas past 1.5× the measured cadence, while playing.
