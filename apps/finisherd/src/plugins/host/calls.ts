@@ -38,7 +38,7 @@ import { hostRoots, type PluginLog } from "./log.ts";
 import type { PluginStatsRecorder } from "./stats.ts";
 import { authorizeMethod, type ReachDeps } from "./reach.ts";
 import { type LiveInvoker, narrowRights, PENDING_METHODS, type ServedMethod } from "./rights.ts";
-import { type AnalysisCallDeps, makeAnalysisCalls } from "./calls-analysis.ts";
+import { type AnalysisCall, type AnalysisCallDeps, makeAnalysisCalls } from "./calls-analysis.ts";
 import { type JobSubmitDeps, makeJobSubmits } from "./job-submit.ts";
 
 /** A snapshot page's bytes before base64: its base64 and the envelope fit 5C's 1 MiB line. */
@@ -207,6 +207,16 @@ export function makeHostCalls(h: HostCallsDeps) {
       return Effect.tryPromise({ try: () => got, catch: (e) => toFinError(e) });
     });
 
+  /** One analysis call's view of its job (`calls-analysis.ts`): assets read through the store, refusals opaque. */
+  const analysisCall = (deps: CallDeps, ctx: CallCtx, narrowed: JobRights, branch: string | undefined): AnalysisCall => ({
+    job: ctx.job,
+    jobDir: ctx.jobDir,
+    rights: narrowed,
+    branch,
+    assets: (project, b) => Effect.map(storeRead(() => deps.snapshot(project, b)), (snap) => (snap.project as { assets?: Record<string, Record<string, unknown>> } | null)?.assets ?? {}),
+    hide: opaque,
+  });
+
   const act = (deps: CallDeps, ctx: CallCtx, narrowed: JobRights, method: ServedMethod, params: Record<string, unknown>, branch: string | undefined): Effect.Effect<unknown, FinError> =>
     Effect.gen(function* () {
       const job = ctx.job;
@@ -245,12 +255,12 @@ export function makeHostCalls(h: HostCallsDeps) {
           return yield* Effect.try({ try: () => h.egress.read(job.id, params as unknown as NetRead), catch: (e) => toFinError(e) });
         case "media.pcm":
         case "analysis.get":
-        case "analysis.find": {
-          const assets = (project: string, b: string) => Effect.map(storeRead(() => deps.snapshot(project, b)), (snap) => (snap.project as { assets?: Record<string, Record<string, unknown>> } | null)?.assets ?? {});
-          return yield* analysisCalls.act(deps.analysis, { job, jobDir: ctx.jobDir, rights: narrowed, branch, assets, hide: opaque }, method, params);
+        case "analysis.find":
+          return yield* analysisCalls.act(deps.analysis, analysisCall(deps, ctx, narrowed, branch), method, params);
+        case "job.submit": {
+          const c = analysisCall(deps, ctx, narrowed, branch);
+          return yield* submits.act(deps.jobs, job, ctx.owner, narrowed, params as unknown as JobSubmit, (fp) => analysisCalls.reaches(deps.analysis, c, fp));
         }
-        case "job.submit":
-          return yield* submits.act(deps.jobs, job, ctx.owner, narrowed, params as unknown as JobSubmit);
       }
     });
 

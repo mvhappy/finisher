@@ -30,6 +30,11 @@ async function world() {
   r.world.assets[P1] = { main: { a1: { kind: "media", fingerprint: FP1 }, a3: { kind: "media", fingerprint: FP_NONE } }, other: { a1: { kind: "media", fingerprint: FP1 } } };
   r.world.assets[P2] = { main: { a2: { kind: "media", fingerprint: FP2 } } };
   r.world.catalogue.add(FP_LIB);
+  // The server's own evidence that P1 holds a1's and a3's files (a vetted probe of each), and
+  // that the cold rig's analysis input `fp1` is a library file.
+  r.world.vetted.set(`${P1}\u0000a1`, FP1);
+  r.world.vetted.set(`${P1}\u0000a3`, FP_NONE);
+  r.world.catalogue.add("fp1");
   return r;
 }
 
@@ -89,6 +94,11 @@ describe("media.pcm", () => {
     const noLib = r.job({ branch: "main", rights: unreached });
     r.inDir(noLib);
     expect(codeOf(await r.call(noLib, "media.pcm", { fingerprint: FP_LIB, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    // Rights that reach only some libraries ask the catalogue of those alone (none holds FP_LIB here).
+    const listed = r.job({ branch: "main", rights: { ...(job.rights as object), libraries: ["01libraryzzzzzzzzzzzzzzzzz"] } as never });
+    r.inDir(listed);
+    expect(codeOf(await r.call(listed, "media.pcm", { fingerprint: FP_LIB, ...PCM }))).toBe("ARTIFACT_NOT_FOUND");
+    expect(r.world.asked.at(-1)).toEqual(["01libraryzzzzzzzzzzzzzzzzz"]);
     // A job without a project or branch reaches a library file only (not even under `system`).
     const system = r.job({ owner: { kind: "system", id: "analysis" }, project: null });
     r.inDir(system);
@@ -174,6 +184,37 @@ describe("media.pcm", () => {
     const a = await r.call(job, "media.pcm", { asset: "a3", ...PCM });
     expect(a.ok || a.error).toMatchObject({ code: "ARTIFACT_NOT_FOUND", details: { asset: "a3", reason: "feedMissing", retryable: true } });
   });
+});
+
+test("media_pcm_by_asset_needs_evidence", async () => {
+  // Review of a0f614d4a (#684): an asset's fingerprint is what a client stated. A project whose
+  // asset names another project's fingerprint gets that audio only on the server's evidence.
+  const r = await world();
+  await r.pcm(FP2, tone(1600));
+  r.world.assets[P1]!.main!.a5 = { kind: "media", fingerprint: FP2 };
+  const job = r.job({ branch: "main" });
+  r.inDir(job);
+  const a = await r.call(job, "media.pcm", { asset: "a5", ...PCM });
+  expect(a.ok || a.error).toEqual({ code: "ARTIFACT_NOT_FOUND", message: expect.any(String), details: { asset: "a5" } });
+  expect(readdirSync(r.inDir(job))).toEqual([]);
+  // With a probe this server ran of that asset, it is P1's file too.
+  r.world.vetted.set(`${P1}\u0000a5`, FP2);
+  expect(codeOf(await r.call(job, "media.pcm", { asset: "a5", ...PCM }))).toBe("ok");
+});
+
+test("media_pcm_pins_per_call: overlapping copies of one entry hold their own pins", async () => {
+  const r = await world();
+  const key = await r.pcm(FP1, tone(64_000));
+  const job = r.job({ branch: "main" });
+  r.inDir(job);
+  const held: string[][] = [];
+  const media = r.media;
+  r.serve({ media: () => ({ entriesFor: (q: { fingerprint: string }) => media.entriesFor(q), entryDir: (k: string) => media.entryDir(k), unpin: (k: string, h: string) => media.unpin(k, h), pin: async (k: string, h: string) => { const ok = await media.pin(k, h); held.push(await media.pinsOf(k)); return ok; } }) as never });
+  const both = await Promise.all([1, 2].map(() => r.call(job, "media.pcm", { asset: "a1", range: { fromMs: 0, toMs: 2000 }, ...PCM })));
+  expect(both.map(codeOf)).toEqual(["ok", "ok"]);
+  const holders = new Set(held.flat().filter((h) => h.startsWith(`job:${job.id}`)));
+  expect(holders.size).toBe(2);
+  expect((await media.pinsOf(key)).filter((h) => h.startsWith(`job:${job.id}`))).toEqual([]);
 });
 
 describe("analysis.get and analysis.find", () => {
@@ -288,10 +329,33 @@ describe("analysis.get and analysis.find", () => {
 
   test("analysis_get_pages_pinned_to_content_hash", async () => {
     const r = await world();
+    // Two pages; the artifact is replaced between page 0 and page 1 (evicted and committed again
+    // under the same ref with other bytes): page 1 with page 0's hash is stale.
+    const text = bigTranscript(1_000_000);
+    const replaced = await r.artifact(FP1, { text, projects: [P1], params: { n: 9 } });
+    const reader = r.job({ branch: "main" });
+    const p0 = await r.call(reader, "analysis.get", { ref: replaced, delivery: "inline" });
+    if (!p0.ok) throw new Error(JSON.stringify(p0.error));
+    expect(p0.value.pages).toBe(2);
+    r.cold.host.calls.release(reader.id);
+    await new Promise((res) => setTimeout(res, 50));
+    await r.cold.cache.gc(0);
+    expect(await r.cold.cache.get(replaced)).toBeNull();
+    expect(await r.artifact(FP1, { text: text.replace('"w0"', '"x0"'), projects: [P1], params: { n: 9 } })).toBe(replaced);
+    const p1 = await r.call(reader, "analysis.get", { ref: replaced, delivery: "inline", page: 1, expect: p0.value.contentBlake3 });
+    expect(p1.ok || p1.error).toMatchObject({ code: "ARTIFACT_STALE", details: { artifact: replaced, reason: "content", expected: p0.value.contentBlake3 } });
     const ref = await r.artifact(FP1, { projects: [P1] });
     const job = r.job({ branch: "main" });
     const first = await r.call(job, "analysis.get", { ref, delivery: "inline" });
     expect(first.ok).toBe(true);
+    // Pinned once for the job, however many pages it reads.
+    await r.call(job, "analysis.get", { ref, delivery: "inline", page: 0, expect: (first as unknown as { value: { contentBlake3: string } }).value.contentBlake3 });
+    expect((await r.cold.cache.pinsOf(ref)).filter((h) => h === `job:${job.id}`)).toHaveLength(1);
+    expect(r.cold.host.calls.analysis.holdsOf(job.id)).toBe(1);
+    // And released with the job: no hold of an earlier page is left behind.
+    r.cold.host.calls.release(job.id);
+    await new Promise((res) => setTimeout(res, 50));
+    expect(await r.cold.cache.pinsOf(ref)).not.toContain(`job:${job.id}`);
     // A later page without page 0's hash, or with another one.
     const noExpect = await r.call(job, "analysis.get", { ref, delivery: "inline", page: 1 });
     expect(noExpect.ok || noExpect.error).toMatchObject({ code: "INVALID_REQUEST", details: { field: "expect", reason: "pinned" } });
@@ -323,12 +387,25 @@ describe("job.submit", () => {
     expect(noGrant.ok || noGrant.error).toMatchObject({ code: "PLUGIN_PERMISSION_DENIED", details: { perm: "jobs:submit", missing: "grant" } });
   });
 
+  test("job_submit_unreached_fingerprint", async () => {
+    // Review B1 (#684): a plugin's run names its input; one the calling job does not reach would
+    // commit an artifact under another project's fingerprint, which `find` then serves to it.
+    const r = await world();
+    const job = r.job({ branch: "main" });
+    const forged = await submit(r, job, r.cold.run(writes(), { fingerprint: FP2 }));
+    expect(forged.ok || forged.error).toEqual({ code: "ARTIFACT_NOT_FOUND", message: expect.any(String), details: { fingerprint: FP2 } });
+    // Its own project's input (a vetted probe) is reached.
+    const own = await submit(r, job, r.cold.run(writes(), { fingerprint: FP1 }));
+    expect(codeOf(own)).toBe("ok");
+    expect(r.cold.host.calls.submits.chains()).toBe(1);
+  });
+
   test("job_submit_owned_by_invoker_with_narrowed_rights", async () => {
     const r = await world();
     const caller = r.job({ branch: "main", priority: "background" });
     // The invoker lost `library.read` since the caller was submitted: the new job never has it.
     r.world.live = (owner) => ({ ...owner, scopes: NO_LIBRARY as never, projects: "*" });
-    const a = await submit(r, caller, r.cold.run(writes()));
+    const a = await submit(r, caller, r.cold.run(writes(), { fingerprint: FP1 }));
     if (!a.ok) throw new Error(JSON.stringify(a.error));
     const made = await r.cold.wait(a.value.job as string);
     expect(made.state, JSON.stringify(made.error)).toBe("succeeded");

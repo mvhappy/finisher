@@ -23,6 +23,8 @@ import { closeColdRigs, type ColdRig, coldRig, ID, PERSON, recipe, VERSION } fro
 
 export const P1 = "01project0000000000000000a";
 export const P2 = "01project0000000000000000b";
+/** The one library of the fake catalogue. */
+export const LIBRARY = "01libraryaaaaaaaaaaaaaaaaa";
 export const AGENT: JobOwner = { kind: "agent", id: "01agent000000000000000000a" };
 /** The 16 kHz mono frames of one 8 MiB chunk. */
 export const CHUNK_FRAMES = (8 << 20) / 4;
@@ -30,8 +32,10 @@ export const CHUNK_FRAMES = (8 << 20) / 4;
 export interface World {
   /** Assets by project and branch. */
   assets: Record<string, Record<string, Record<string, Record<string, unknown>>>>;
-  /** Fingerprints a library's catalogue holds (a caller with `library.read` reaches them). */
+  /** Fingerprints library `LIBRARY`'s catalogue holds (a caller with `library.read` reaches them). */
   catalogue: Set<string>;
+  /** The library lists each catalogue check was limited to (`undefined`: every library). */
+  asked: Array<ReadonlyArray<string> | undefined>;
   /** `<project>\0<asset>` → the fingerprint a server-side probe recorded. */
   vetted: Map<string, string>;
   /** The invoker now of each owner (absent: revoked). */
@@ -102,13 +106,17 @@ export async function analysisRig(o: { manifest?: Record<string, unknown> } = {}
   opened.push(media);
   const analyses = analysesOver(cold.cache, cold.serverData, () => {});
   const everyone = (owner: JobOwner): Invoker => ({ ...owner, scopes: [...SCOPES] as never, projects: "*" });
-  const world: World = { assets: {}, catalogue: new Set(), vetted: new Map(), live: everyone };
+  const world: World = { assets: {}, catalogue: new Set(), asked: [], vetted: new Map(), live: everyone };
   const analysis: AnalysisCallDeps = {
     analyses: () => analyses,
     media: () => media,
     evidence: {
       vetted: { get: (project, asset) => (world.vetted.has(`${project}\u0000${asset}`) ? ({ fingerprint: world.vetted.get(`${project}\u0000${asset}`) } as never) : undefined) },
-      catalogued: (principal, fps) => Effect.succeed(new Set((principal.scopes as ReadonlyArray<string>).includes("library.read") ? fps.filter((f) => world.catalogue.has(f)) : [])),
+      catalogued: (principal, fps, only) => {
+        world.asked.push(only);
+        const reads = (principal.scopes as ReadonlyArray<string>).includes("library.read") && (only === undefined || only.includes(LIBRARY));
+        return Effect.succeed(new Set(reads ? fps.filter((f) => world.catalogue.has(f)) : []));
+      },
     },
     ort: () => ({ dir: cold.ortDir, version: "1.31.0" }),
   };

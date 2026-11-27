@@ -27,24 +27,20 @@ use crate::fake_https::FakeApi;
 use crate::fixtures::Snapshot;
 
 /// Answered `featureMissing` until this harness's `analyzer` profile (8C Task 26).
-const HARNESS_PENDING: &[HostMethod] = &[
-    HostMethod::MediaPcm,
-    HostMethod::AnalysisGet,
-    HostMethod::AnalysisFind,
-    HostMethod::JobSubmit,
-];
+#[rustfmt::skip]
+const HARNESS_PENDING: &[HostMethod] =
+    &[HostMethod::MediaPcm, HostMethod::AnalysisGet, HostMethod::AnalysisFind, HostMethod::JobSubmit];
 
 /// The feature ids the fake host announces: the host's one availability set (arch D39), less
 /// the methods this harness does not serve yet ([`HARNESS_PENDING`]).
 pub fn announced_features() -> Vec<FeatureId> {
-    let served = |f: &FeatureId| {
-        !HARNESS_PENDING
-            .iter()
-            .any(|m| *f == FeatureId::call(m.name()))
-    };
+    let pending: Vec<FeatureId> = HARNESS_PENDING
+        .iter()
+        .map(|m| FeatureId::call(m.name()))
+        .collect();
     fin_plugin_api::host_features()
         .into_iter()
-        .filter(served)
+        .filter(|f| !pending.contains(f))
         .collect()
 }
 
@@ -156,9 +152,7 @@ impl Calls {
         // Plugin text echoed in a reply is clipped, so the reply always fits one line.
         let method = clip(raw_method);
         let method = method.as_str();
-        // The 8C methods are typed but not served by this harness until its `analyzer`
-        // profile (8C Task 26): answered as a feature this host lacks (the host serves them
-        // since 8C Task 16).
+        // `HARNESS_PENDING` is answered as a feature this host lacks (the real host serves it).
         let pending =
             HostMethod::from_name(raw_method).is_some_and(|m| HARNESS_PENDING.contains(&m));
         let Some(m) = HostMethod::from_name(raw_method).filter(|_| !pending) else {
@@ -205,8 +199,10 @@ impl Calls {
             HostMethod::ProjectSnapshot | HostMethod::ProjectView => Some("project:read"),
             HostMethod::NetFetch | HostMethod::NetRead => Some("net"),
             HostMethod::Log => None,
-            // `HARNESS_PENDING`, answered above.
-            _ => unreachable!("answered above"),
+            HostMethod::MediaPcm
+            | HostMethod::AnalysisGet
+            | HostMethod::AnalysisFind
+            | HostMethod::JobSubmit => unreachable!("answered above"),
         };
         if let Some(perm) = perm
             && !self.grants.iter().any(|g| g.key() == perm)
@@ -253,8 +249,10 @@ impl Calls {
                 let p: NetRead = serde_json::from_value(params).expect("decoded");
                 self.read(&p)
             }
-            // `HARNESS_PENDING`, answered above.
-            _ => unreachable!("answered above"),
+            HostMethod::MediaPcm
+            | HostMethod::AnalysisGet
+            | HostMethod::AnalysisFind
+            | HostMethod::JobSubmit => unreachable!("answered above"),
         }
     }
 

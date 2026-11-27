@@ -103,8 +103,10 @@ export function makeAnalysisCalls() {
   const counters = new Map<string, number>();
   /** `<ref>\0<contentBlake3>` whose stored bytes a job checked. */
   const checked = new Map<string, Set<string>>();
-  /** Artifacts a job read, pinned until it ends. */
-  const holds = new Map<string, AnalysisHold[]>();
+  /** Artifacts a job read, pinned once each until it ends. */
+  const holds = new Map<string, Map<string, AnalysisHold>>();
+  /** A number per `media.pcm` copy: each pins its entry under its own holder. */
+  let copies = 0;
 
   const inDirOf = (c: AnalysisCall, method: string): Effect.Effect<string, FinError> =>
     isColdKind(c.job.kind) && c.jobDir !== undefined
@@ -137,8 +139,18 @@ export function makeAnalysisCalls() {
       }
     });
 
-  /** The scopes the evidence is asked under: `library.read` only with library reach. */
-  const principalOf = (rights: JobRights) => ({ scopes: rights.scopes.filter((s) => s !== "library.read" || rights.libraries === "all" || rights.libraries.length > 0) as never });
+  /**
+   * The scopes and libraries the evidence is asked under: `library.read` only with library
+   * reach, and a catalogue row only of the libraries the rights name (all: every one).
+   */
+  const askOf = (rights: JobRights) => ({
+    principal: { scopes: rights.scopes.filter((s) => s !== "library.read" || rights.libraries === "all" || rights.libraries.length > 0) as never },
+    ...(rights.libraries === "all" ? {} : { libraries: [...rights.libraries] }),
+  });
+
+  /** Whether the server holds evidence that the job's project holds asset `asset`'s file (`record`, `fingerprint`). */
+  const assetReached = (deps: AnalysisCallDeps, c: AnalysisCall, project: string, asset: string, record: AssetRecord, fingerprint: string): Effect.Effect<boolean, FinError> =>
+    Effect.map(fingerprintReach(deps.evidence, { ...askOf(c.rights), projectId: project, assets: [{ asset, record, fingerprint }], live: true }), (got) => got.has(fingerprint));
 
   /**
    * Whether the job reaches `fingerprint` across projects (module docs): its project's assets on
@@ -154,7 +166,7 @@ export function makeAnalysisCalls() {
       }
       const own = assets.length > 0;
       // No asset of the project holds it: only a library row can (no vetted probe, no file).
-      const ask = { principal: principalOf(c.rights), projectId: project ?? "", assets: own ? assets : [{ asset: "", record: null, fingerprint }], live: live && own };
+      const ask = { ...askOf(c.rights), projectId: project ?? "", assets: own ? assets : [{ asset: "", record: null, fingerprint }], live: live && own };
       return (yield* fingerprintReach(own ? deps.evidence : { catalogued: deps.evidence.catalogued }, ask)).has(fingerprint);
     });
 
@@ -183,6 +195,8 @@ export function makeAnalysisCalls() {
         const all = yield* c.assets(project, c.branch);
         const a = Object.hasOwn(all, p.asset) ? all[p.asset] : undefined;
         if (a === undefined || typeof a.fingerprint !== "string") return yield* Effect.fail(notFound(named));
+        // The record's fingerprint is the client's word: the server's own evidence decides (#684 review).
+        if (!(yield* assetReached(deps, c, project, p.asset, a, a.fingerprint))) return yield* Effect.fail(notFound(named));
         fingerprint = a.fingerprint;
       } else {
         fingerprint = p.fingerprint ?? "";
@@ -205,7 +219,8 @@ export function makeAnalysisCalls() {
       }
       const frames = Math.min(range === undefined ? extent.frames : range.toMs * perMs - start, extent.frames - start);
       const refund = yield* reserve(c.job.id, frames * 4 * PCM_CHANNELS, deps.inputBytes ?? MAX_JOB_INPUT_BYTES);
-      const holder = `job:${c.job.id}`;
+      // Its own holder: a copy that ends never drops another copy's pin.
+      const holder = `job:${c.job.id}-c${++copies}`;
       const copied = yield* Effect.ensuring(
         Effect.gen(function* () {
           yield* Effect.mapError(attempt(() => media.pin(meta.key, holder)), c.hide);
@@ -230,8 +245,9 @@ export function makeAnalysisCalls() {
         if (any !== undefined && (yield* reached(deps, c, any.fingerprint))) entry = any;
       }
       if (entry === undefined) return yield* Effect.fail(notFound({ artifact: ref }));
-      const hold = yield* analyses.pin(`job:${c.job.id}`, [entry.artifact]);
-      holds.set(c.job.id, [...(holds.get(c.job.id) ?? []), hold]);
+      const held = holds.get(c.job.id) ?? new Map<string, AnalysisHold>();
+      holds.set(c.job.id, held);
+      if (!held.has(entry.artifact)) held.set(entry.artifact, yield* analyses.pin(`job:${c.job.id}`, [entry.artifact]));
       return { analyses, entry };
     });
 
@@ -309,9 +325,13 @@ export function makeAnalysisCalls() {
       used.delete(job);
       counters.delete(job);
       checked.delete(job);
-      for (const h of holds.get(job) ?? []) h.release();
+      for (const h of holds.get(job)?.values() ?? []) h.release();
       holds.delete(job);
     },
+    /** Whether the job reaches `fingerprint` (`job.submit`'s check of a run's input, #684 review B1). */
+    reaches: (deps: AnalysisCallDeps | undefined, c: AnalysisCall, fingerprint: string): Effect.Effect<boolean, FinError> => (deps === undefined ? Effect.succeed(false) : reached(deps, c, fingerprint)),
+    /** How many artifacts `job` holds pinned (tests). */
+    holdsOf: (job: string): number => holds.get(job)?.size ?? 0,
     /** The `in/` bytes `job` holds reserved (tests). */
     usedBytes: (job: string): number => used.get(job) ?? 0,
   };

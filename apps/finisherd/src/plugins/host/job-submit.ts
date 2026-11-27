@@ -3,7 +3,13 @@
 // warm; a command may queue an analysis):
 // - **Kinds:** only the plugin's own, which in 8C is `plugin.analyze` naming one of the calling
 //   plugin's own analyzers (its installed manifest); anything else is `PLUGIN_PERMISSION_DENIED`.
-//   The analyze kind's `prepare` checks the rest of the params (the recipe is this run's).
+//   The run's input must be one the calling job reaches (`calls-analysis.ts`' evidence, #684
+//   review B1): else a plugin could commit an artifact under another project's fingerprint,
+//   which `analysis.find` would then serve to every project holding it; an unreached one is a
+//   miss's `ARTIFACT_NOT_FOUND {fingerprint}`. The analyze kind's `prepare` checks the rest of
+//   the params (the recipe is this run's). The host does not make the input's `pcm16m` feed for
+//   a plugin's submit (Decision 16 covers `analysis.run` and the stage): an analysis whose feed
+//   is missing fails at its `media.pcm` call, `ARTIFACT_NOT_FOUND {reason: feedMissing}`.
 // - **The job** copies the calling job's owner (the invoker), its `via` and its project. Its
 //   rights are fresh rights rebuilt from the calling job's *narrowed* scopes, projects,
 //   libraries, branch and grants, with their own `rightsHash` and the class's generation now:
@@ -54,7 +60,7 @@ export function makeJobSubmits() {
   /** Submits per root, and the live jobs of its chain. */
   const chains = new Map<string, { count: number; live: Set<string> }>();
 
-  const act = (deps: JobSubmitDeps | undefined, job: JobView, owner: JobOwner, narrowed: JobRights, p: JobSubmit): Effect.Effect<unknown, FinError> =>
+  const act = (deps: JobSubmitDeps | undefined, job: JobView, owner: JobOwner, narrowed: JobRights, p: JobSubmit, reached: (fingerprint: string) => Effect.Effect<boolean, FinError>): Effect.Effect<unknown, FinError> =>
     Effect.gen(function* () {
       if (deps === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not take plugin submits", { method: "job.submit" }));
       const via = job.via?.plugin ?? "";
@@ -62,6 +68,11 @@ export function makeJobSubmits() {
       const analyzer = (p.params as { analyzer?: unknown } | null)?.analyzer;
       if (typeof analyzer !== "string" || !deps.analyzersOf(via).includes(analyzer)) {
         return yield* Effect.fail(denied("the analyzer is not one of its own", { kind: p.kind, reason: "analyzer", ...(typeof analyzer === "string" ? { analyzer } : {}) }));
+      }
+      // A run without a string fingerprint is the engine's `JOB_PARAMS_INVALID`.
+      const fingerprint = (p.params as { input?: { fingerprint?: unknown } } | null)?.input?.fingerprint;
+      if (typeof fingerprint === "string" && !(yield* reached(fingerprint))) {
+        return yield* Effect.fail(finError("ARTIFACT_NOT_FOUND", "nothing in this job's reach answers that", { fingerprint }, "analyze an input of the job's own project, or of a library it may read"));
       }
       const root = rootOf.get(job.id) ?? job.id;
       const chain = chains.get(root) ?? { count: 0, live: new Set([job.id]) };

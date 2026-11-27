@@ -45,6 +45,8 @@ export interface AnalysisSources {
 
 export function pluginCallDeps(s: ServeSources): CallDeps {
   const p = s.projects;
+  // This host's ONNX Runtime, located once per server run (its runtime class does not change while it runs).
+  let ort: ReturnType<typeof locateOrt> | undefined;
   const chainProjects = {
     isOpen: p.isOpen,
     dirOf: p.dirOf,
@@ -69,7 +71,7 @@ export function pluginCallDeps(s: ServeSources): CallDeps {
             analyses: s.analysis.analyses,
             media: s.analysis.media,
             evidence: { vetted: s.analysis.vetted, catalogued: s.analysis.library === undefined ? undefined : cataloguedIn(s.analysis.library), liveMatch: liveMatchIn(p) },
-            ort: () => locateOrt(),
+            ort: () => (ort ??= locateOrt()),
           },
           jobs: { submit: (owner, spec) => s.analysis!.engine.submit(owner, spec), analyzersOf: s.analysis.analyzersOf, generation: s.analysis.generation },
         }),
