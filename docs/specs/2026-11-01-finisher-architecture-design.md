@@ -754,6 +754,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Pseudo-locale in CI:** `en-XA` (accented and expanded) renders every screen in Playwright visual QA, catching unexternalised or truncated strings.
 - **Separate settings:** UI locale and content language are independent.
   - Content language drives the ASR/aligner choice, caption fonts and shaping (`fin-text`), and hyphenation.
+  - *Open (2026-11-27):* no model or settings field holds a project's content language yet; it belongs to the sub-project that adds project settings. Until then 8C's `analysis.run` reads it through an empty seam (`contentLanguageOf`, `apps/finisherd/src/analysis/run.ts`) and a run without a `language` detects it (sub-project 8 §8: from the first 30 s). The field fills that seam; a request's `language` still wins.
   - The CLI (`fin`) is agent-only and English, but returns the same error codes.
 - **Plugins** ship their own catalogues under their namespace; the registry manifest declares supported locales.
 
