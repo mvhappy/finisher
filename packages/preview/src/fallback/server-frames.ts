@@ -108,6 +108,9 @@ interface Answer {
   skipped?: Array<{ at?: unknown; item?: unknown; kind?: unknown; code?: unknown; details?: unknown; drawn?: unknown }>;
 }
 
+/** The file an answer names (its `media.url` target). */
+const fileOf = (e: Entry): string => JSON.stringify(e.target);
+
 const defaultDecode = (b: Uint8Array): Promise<unknown> => createImageBitmap(new Blob([b as BlobPart], { type: "image/webp" }));
 
 export class ServerFrames implements FrameProvider {
@@ -115,6 +118,7 @@ export class ServerFrames implements FrameProvider {
   readonly #o: ServerFramesOptions;
   readonly #answers = new Map<string, Entry>();
   readonly #byFrame = new Map<number, Entry>();
+  /** Decoded images by the file they were read from (`fileOf`): a re-answer naming it reuses it. */
   readonly #images = new Map<string, Promise<unknown>>();
   /** Shows in flight per image, and the evicted images whose close waits for them. */
   readonly #holds = new Map<Promise<unknown>, number>();
@@ -140,8 +144,8 @@ export class ServerFrames implements FrameProvider {
       hit.plan = r.planJson;
       return this.#show(r, hit, false);
     }
-    // Another state's picture (an edit since): it and its image go.
-    if (hit !== undefined) this.#forget(hit);
+    // Another state's answer (an edit since): asked again; its image stays for a re-answer naming the same file.
+    if (hit !== undefined) this.#forget(hit, true);
     if (r.playing) {
       const near = this.#nearest(r.frame, r);
       if (near !== undefined) {
@@ -238,9 +242,9 @@ export class ServerFrames implements FrameProvider {
   }
 
   #remember(e: Entry): void {
-    // A new answer for a time replaces the old one with its image (it may be another state's file).
+    // A new answer for a time replaces the old one; its image goes only when the file differs.
     const old = this.#answers.get(e.time);
-    if (old !== undefined) this.#forget(old);
+    if (old !== undefined) this.#forget(old, fileOf(old) === fileOf(e));
     this.#answers.set(e.time, e);
     if (e.frame !== null) this.#byFrame.set(e.frame, e);
     while (this.#answers.size > KEPT_ANSWERS) {
@@ -249,11 +253,13 @@ export class ServerFrames implements FrameProvider {
     }
   }
 
-  #forget(e: Entry): void {
-    this.#answers.delete(e.time);
+  /** Drops `e`, and its image unless `keepImage` (the kept images' bound still applies). */
+  #forget(e: Entry, keepImage = false): void {
+    if (this.#answers.get(e.time) === e) this.#answers.delete(e.time);
     if (e.frame !== null && this.#byFrame.get(e.frame) === e) this.#byFrame.delete(e.frame);
-    const img = this.#images.get(e.time);
-    this.#images.delete(e.time);
+    if (keepImage) return;
+    const img = this.#images.get(fileOf(e));
+    this.#images.delete(fileOf(e));
     if (img !== undefined) this.#retire(img);
   }
 
@@ -284,10 +290,10 @@ export class ServerFrames implements FrameProvider {
   }
 
   #image(e: Entry): Promise<unknown> {
-    let img = this.#images.get(e.time);
+    let img = this.#images.get(fileOf(e));
     if (img === undefined) {
       img = this.#o.bytes.readAll(e.target).then((b) => (this.#o.decode ?? defaultDecode)(b));
-      this.#images.set(e.time, img);
+      this.#images.set(fileOf(e), img);
       while (this.#images.size > KEPT_IMAGES) {
         const [t, old] = this.#images.entries().next().value!;
         this.#images.delete(t);

@@ -286,6 +286,21 @@ describe("server frames", () => {
     expect(rpc.calls.at(-1)!.at).toEqual(["34/15"]);
   });
 
+  it("a_same_file_re_answer_is_not_decoded_again", async () => {
+    // A new state whose picture at a time is the same file (an edit elsewhere): asked again, not decoded again.
+    const rpc = new FakeFramesRpc();
+    const surface = new FakeSurface();
+    let decodes = 0;
+    const counted = async (b: Uint8Array): Promise<Shown> => (decodes++, decode(b));
+    const p = new ServerFrames({ rpc, bytes: bytesOf(), projectId: "p1", branch: "main", timeline: "tl1", fps: "30", surface, decode: counted });
+    await p.draw(req("1", 30, { state: 1, planJson: "a@1" }));
+    expect(decodes).toBe(1);
+    expect(await p.draw(req("1", 30, { state: 2, planJson: "b@1" }))).toMatchObject({ time: "1", stale: false });
+    expect(rpc.calls).toHaveLength(2);
+    expect(decodes).toBe(1);
+    expect(surface.shown.map((s) => s.bytes)).toEqual(["1-640x360-abcdef01.webp", "1-640x360-abcdef01.webp"]);
+  });
+
   it("skipped_layers_of_the_drawn_time_are_reported", async () => {
     const rpc = new FakeFramesRpc();
     const base = rpc.answer;
