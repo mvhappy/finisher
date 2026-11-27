@@ -9,6 +9,7 @@ import { missingApis, PREVIEW_APIS } from "../src/notices.ts";
 import type { DrawRequest, Drawn, FrameProvider, ProviderContext } from "../src/provider.ts";
 import { RenderWorkerClient, serveRenderWorker } from "../src/render-worker.ts";
 import { displayConstantsFor } from "../src/clock/display-constants.ts";
+import type { SessionEvent } from "../src/session/snapshot.ts";
 import { finErr } from "./support/fake-rpc.ts";
 
 const layer = (item: string, kind: string, extra: Record<string, unknown> = {}) => ({ item, kind, track: "t1", blend: "normal", crop: {}, opacity: 1, local: "0", transform: {}, ...extra });
@@ -36,7 +37,7 @@ function fakeSession() {
       audioJson: (_tl: string, from: string, to: string) => JSON.stringify({ timeline: "tl1", from, to, items: [] }),
       timelineJson: () => JSON.stringify({ rate: "30", end: "2", resolution: { width: 640, height: 360 } }),
     }),
-    on: () => () => undefined,
+    on: (_f: (e: SessionEvent) => void) => () => undefined,
     close: async () => undefined,
   };
 }
@@ -197,6 +198,22 @@ describe("support", () => {
 });
 
 describe("remount and fallback", () => {
+  it("draws_carry_the_session_state", async () => {
+    // Every new state the session announces bumps the number each later draw carries; errors do not.
+    let emit!: (e: SessionEvent) => void;
+    const session = { ...fakeSession(), on: (f: (e: SessionEvent) => void) => ((emit = f), () => undefined) };
+    const server = factory("serverFrames");
+    const { p } = await core({ engine: [server.make], serverFrames: server.make, audio: fakeAudio(), session });
+    await p.seek("1");
+    emit({ type: "applied", epoch: 1, rev: 4 });
+    await new Promise((r) => setTimeout(r, 0));
+    emit({ type: "error", error: finErr("REPLAY_FAILED") } as SessionEvent);
+    await p.seek("3/2");
+    const states = server.made[0]!.draws.map((d) => [d.time, d.state]);
+    // The seek, the redraw of the paused picture after the applied record, the next seek.
+    expect(states).toEqual([["1", 0], ["1", 1], ["3/2", 1]]);
+  });
+
   it("device_lost_remounts_once_then_fallback", async () => {
     const compositor = factory("compositor");
     const server = factory("serverFrames");

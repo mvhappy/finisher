@@ -61,7 +61,7 @@
 //   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 //   SOFTWARE.
 import type { Readable, Writable } from "node:stream";
-import { FinError } from "@finisher/contracts";
+import { type ErrorDetails, FinError } from "@finisher/contracts";
 import { Cause, Effect, Exit, type Fiber, Queue, Schema, Stream } from "effect";
 import { finError, finErrorRaw } from "../../errors.ts";
 import { lineFramer, MAX_LINE_BYTES } from "../claude/protocol.ts";
@@ -199,7 +199,7 @@ export type Incoming =
 const name64 = (s: string): string => s.slice(0, 64);
 const plain = (u: unknown): u is Record<string, unknown> => typeof u === "object" && u !== null && !Array.isArray(u);
 const isId = (u: unknown): u is P.RequestId => typeof u === "string" || (typeof u === "number" && Number.isSafeInteger(u));
-const protocol = (message: string, details: Record<string, unknown>) => finError("PROVIDER_PROTOCOL", message, details);
+const protocol = (message: string, details: ErrorDetails["PROVIDER_PROTOCOL"]) => finError("PROVIDER_PROTOCOL", message, details);
 
 function decodeWith<A>(schema: Schema.Top, raw: unknown, what: string, method: string): A | FinError {
   try {

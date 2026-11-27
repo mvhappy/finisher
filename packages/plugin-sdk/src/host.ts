@@ -3,13 +3,16 @@
 // pages until `eof`, Decision 11) and `log`; and files by named handle (plugin protocol 1.0,
 // arch D46: `open`, `list`, `remove`, the job files `input`/`output`; `roots.ts`). A `Host`
 // serves one job: its calls are refused once the job is cancelled or has ended, and `signal`
-// fires on the host's `cancel`.
+// fires on the host's `cancel`. An analyzer job's host side (8C Task 26, `analyzer-io.ts`):
+// `media.pcm`, the capped whole-file read, the output written whole and progress.
 import type {
   CommandRun,
   FileMode,
   HostMethod,
   HttpRequest,
   LogLevel,
+  MediaPcm,
+  MediaPcmReply,
   NetFetchReply,
   NetReadPage,
   PluginContext,
@@ -18,13 +21,22 @@ import type {
   ProjectSnapshotPage,
   ProjectView,
   ProjectViewText,
+  Progress,
+  ProgressUnit,
 } from "@finisher/core-types";
+import { mediaPcmProblem, readWhole, writeOutput } from "./analyzer-io.ts";
 import { protocolError } from "./errors.ts";
 import type { InputFile, OutputFile } from "./files.ts";
 import { type DirEntry, type HandleFile, JobFiles } from "./roots.ts";
 
 /** Sends one call and resolves to its reply's `value` (rejects with a `PluginError`). */
 export type CallFn = (method: HostMethod, params: unknown) => Promise<unknown>;
+
+/** One progress report of the job: the generated `Progress` without `job` (the runtime adds the job's id and sends the line at once). */
+export type ProgressReport = Omit<Progress, "job">;
+
+/** Every `ProgressUnit`: a unit added to the generated type fails the typecheck here. */
+const UNITS: ReadonlySet<string> = new Set(Object.keys({ bytes: true, items: true, frames: true, seconds: true } satisfies Record<ProgressUnit, true>));
 
 /**
  * The largest page this SDK asks for: 756 KiB (774,144 bytes), mirroring
@@ -64,14 +76,16 @@ export class Host {
   readonly signal: AbortSignal;
   readonly #call: CallFn;
   readonly #files: JobFiles;
+  readonly #report: ((p: ProgressReport) => void) | undefined;
 
   /** @internal Built by the runtime for each job. */
-  constructor(context: PluginContext, run: CommandRun | undefined, signal: AbortSignal, call: CallFn, files?: JobFiles) {
+  constructor(context: PluginContext, run: CommandRun | undefined, signal: AbortSignal, call: CallFn, files?: JobFiles, report?: (p: ProgressReport) => void) {
     this.context = context;
     this.run = run;
     this.signal = signal;
     this.#call = call;
     this.#files = files ?? new JobFiles(new Map(), context.handles, []);
+    this.#report = report;
   }
 
   /**
@@ -186,5 +200,48 @@ export class Host {
   /** A line in the server log (rate-limited and scrubbed by the host, never journaled). Fire and forget. */
   log(level: LogLevel, msg: string): void {
     this.#call("log", { level, msg }).catch(() => {});
+  }
+
+  /**
+   * `media.pcm` (`media:read`): a range of the input's decoded audio copied into `in/`, its file
+   * named by the reply (read it with `readWhole("in", reply.file, reply.frames * 4 * channels)`).
+   * `req` is checked first (exactly one of `fingerprint` and `asset`, a non-empty `range`):
+   * else `PLUGIN_PROTOCOL {reason: params, method}`, nothing sent. The host's refusals arrive as
+   * they are (`MEDIA_LIMIT`, `ARTIFACT_NOT_FOUND`, `INVALID_REQUEST`).
+   */
+  async mediaPcm(req: MediaPcm): Promise<MediaPcmReply> {
+    const why = mediaPcmProblem(req);
+    if (why !== undefined) throw protocolError(`media.pcm: ${why}`, { reason: "params", method: "media.pcm" });
+    return (await this.#call("media.pcm", req)) as MediaPcmReply;
+  }
+
+  /**
+   * All of `path` under `handle`, at most `cap` bytes: a larger file is `PLUGIN_PROTOCOL
+   * {reason: size, handle, path, cap}`; the open's refusals are `open`'s.
+   */
+  readWhole(handle: string, path: string, cap: number): Uint8Array {
+    return readWhole(this.#files, handle, path, cap);
+  }
+
+  /**
+   * Writes `out/<name>` whole and syncs it, its size `bytes`'s (the result's declared size):
+   * `name` plain (`PLUGIN_OUTPUT_INVALID {reason: name, file}`), at most 64 MiB (`{reason: size,
+   * file, bytes, max}`). A file already there (an earlier attempt's) is replaced; a link there
+   * is unlinked, never followed. `AnalyzerCall.artifact` writes and describes it in one step.
+   */
+  writeOutput(name: string, bytes: Uint8Array): void {
+    writeOutput(this.#files, name, bytes);
+  }
+
+  /**
+   * Reports `done` of `total` in `unit`, in `phase`: the `progress` line is written now, by
+   * whatever calls it (a timer while an awaited call is pending, too), never queued behind the
+   * job's work. Dropped once the job is cancelled or has ended (checked first). `RangeError` for a `done` or `total` that is not a finite number, or an unknown unit: thrown from a timer's callback it is the process's uncaught exception,
+   * so a value that may be bad is checked by the caller.
+   */
+  progress(done: number, total: number | undefined, unit: ProgressUnit, phase?: string): void {
+    if (this.signal.aborted || this.#report === undefined) return;
+    if (!Number.isFinite(done) || (total !== undefined && !Number.isFinite(total)) || !UNITS.has(unit)) throw new RangeError("progress is finite numbers in bytes, items, frames or seconds");
+    this.#report({ done, unit, ...(total === undefined ? {} : { total }), ...(phase === undefined ? {} : { phase }) });
   }
 }

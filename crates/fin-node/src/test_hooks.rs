@@ -117,6 +117,12 @@ impl Engine {
         })
     }
 
+    /// The bindings alive on `branch` now (`Store::bindings_for_test`).
+    #[napi(catch_unwind)]
+    pub fn bindings_for_test(&self, branch: String) -> Result<f64> {
+        crate::engine::with_store(&self.inner, |s| Ok(s.bindings_for_test(&branch) as f64))
+    }
+
     /// The next maintenance tick panics while holding the store.
     #[napi(catch_unwind)]
     pub fn panic_next_tick_for_test(&self) {

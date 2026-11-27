@@ -21,7 +21,7 @@
 // and `tmp` the path's lexical containment is the rule and links are followed. Every open is
 // non-blocking: a directory, FIFO, socket or device is `notRegular` (`PLUGIN_PROTOCOL` under `in`/`out`,
 // else `PLUGIN_COMMAND_FAILED`), never waited on.
-import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import type { FileMode, HandleInfo, PluginFile } from "@finisher/core-types";
 import { codes, PluginError, protocolError, toPluginError } from "./errors.ts";
@@ -130,6 +130,8 @@ const NOFOLLOW: number = constants.O_NOFOLLOW ?? 0;
  * writes, so the descriptor is kept: a reopen could meet a file swapped in between.
  */
 const NONBLOCK: number = constants.O_NONBLOCK ?? 0;
+/** `O_DSYNC` where the OS has it (not Windows): each write is on the disk when it returns, no `fsync` needed. */
+const DSYNC: number | undefined = constants.O_DSYNC;
 
 type Where = { readonly handle: string; readonly path: string };
 
@@ -152,13 +154,15 @@ export class HandleFile {
   readonly path: string;
   readonly mode: FileMode;
   #fd: number | undefined;
+  readonly #durable: boolean;
 
   /** @internal Opened by `host.open`. */
-  constructor(w: Where, mode: FileMode, fd: number) {
+  constructor(w: Where, mode: FileMode, fd: number, durable = false) {
     this.handle = w.handle;
     this.path = w.path;
     this.mode = mode;
     this.#fd = fd;
+    this.#durable = durable;
   }
 
   /** Its size now. */
@@ -203,6 +207,21 @@ export class HandleFile {
     try {
       while (done < bytes.length) done += writeSync(fd, bytes, done, bytes.length - done, offset + done);
     } catch (e) {
+      throw fsError(e, this, "written");
+    }
+  }
+
+  /**
+   * Flushes what was written to the disk where the open did not (`durable` opens with `O_DSYNC`
+   * where the OS has it). Node's permission model refuses `fsync` (Node 24), so there a sync it
+   * refuses is left to the host, which syncs its own copy.
+   */
+  sync(): void {
+    if (this.#durable) return;
+    try {
+      fsyncSync(this.#open());
+    } catch (e) {
+      if ((e as { code?: unknown }).code === "ERR_ACCESS_DENIED") return;
       throw fsError(e, this, "written");
     }
   }
@@ -303,15 +322,17 @@ export class JobFiles {
 
   /**
    * Opens `path` under `handle`: `read`; `write` creates or truncates it, parent directories
-   * made; `readWrite` opens it for both, created (with its parents) when missing.
+   * made; `readWrite` opens it for both, created (with its parents) when missing. `durable`
+   * (a write): with `O_DSYNC` where the OS has it (`HandleFile.sync`).
    */
-  open(handle: string, path: string, mode: FileMode = "read"): HandleFile {
+  open(handle: string, path: string, mode: FileMode = "read", durable = false): HandleFile {
     if (mode !== "read" && mode !== "write" && mode !== "readWrite") throw new RangeError("mode is read, write or readWrite");
     const w = { handle, path };
     const full = this.#resolve(handle, path, mode === "read" ? "read" : "readWrite", "file");
     this.#noLink(full, w);
     // `write` truncates only once the checks pass (never a file the post-open check refuses).
-    const flags = mode === "read" ? constants.O_RDONLY : (mode === "write" ? constants.O_WRONLY : constants.O_RDWR) | constants.O_CREAT;
+    const dsync = durable && mode !== "read" && DSYNC !== undefined;
+    const flags = (mode === "read" ? constants.O_RDONLY : (mode === "write" ? constants.O_WRONLY : constants.O_RDWR) | constants.O_CREAT) | (dsync ? DSYNC : 0);
     const notRegular = (): PluginError => new PluginError(strict(handle) ? codes.PLUGIN_PROTOCOL : codes.PLUGIN_COMMAND_FAILED, `${handle}:${path} is not a regular file`, { reason: "notRegular", ...w });
     let fd: number;
     try {
@@ -339,7 +360,7 @@ export class JobFiles {
       closeSync(fd);
       throw fsError(e, w, mode === "read" ? "read" : "written");
     }
-    return new HandleFile(w, mode, fd);
+    return new HandleFile(w, mode, fd, dsync);
   }
 
   /** The entries of the directory `path` under `handle` (`""`: its root), sorted by name. */
