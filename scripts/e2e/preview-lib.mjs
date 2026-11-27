@@ -64,6 +64,19 @@ export async function browserDecision(env, launch) {
   }
 }
 
+/**
+ * Chromium's flags for the harness's page: WebGPU through SwiftShader on a box with no GPU (6F
+ * Task 2's findings; `harness/fixtures.ts` `gpuArgs` is the same list), or, for the no-WebGPU run,
+ * `--disable-unsafe-webgpu` and nothing that turns it on.
+ */
+export function browserArgs({ webgpu, platform = process.platform, env = process.env }) {
+  const autoplay = "--autoplay-policy=no-user-gesture-required";
+  if (!webgpu) return ["--disable-unsafe-webgpu", autoplay];
+  const args = ["--enable-unsafe-webgpu", autoplay];
+  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader");
+  return args;
+}
+
 // ---- dist/ stands alone (Decision 30) ----
 
 /** Strips the comments of `text` (a string literal keeps its `//`). */

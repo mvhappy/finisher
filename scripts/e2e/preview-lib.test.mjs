@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   PREVIEW_TIMES,
+  browserArgs,
   browserDecision,
   compareFrameIds,
   distProblems,
@@ -175,6 +176,13 @@ test("the browser is required or skipped with a notice, by FIN_REQUIRE_BROWSER",
   await assert.rejects(browserDecision({ FIN_REQUIRE_BROWSER: "1" }, missing), /FIN_REQUIRE_BROWSER=1 but no Chromium launches: .*Executable doesn't exist/);
   assert.deepEqual(await browserDecision({ FIN_REQUIRE_BROWSER: "1" }, works), { run: true });
   assert.equal((await browserDecision({ FIN_REQUIRE_BROWSER: "0" }, missing)).run, false);
+});
+
+test("the browser's flags: SwiftShader WebGPU on Linux, none (and WebGPU refused) for the no-WebGPU run", () => {
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "linux", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--use-webgpu-adapter=swiftshader"]);
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
+  assert.ok(browserArgs({ webgpu: true, platform: "darwin", env: { FIN_HARNESS_SWIFTSHADER: "1" } }).includes("--use-webgpu-adapter=swiftshader"));
+  assert.deepEqual(browserArgs({ webgpu: false, platform: "linux", env: {} }), ["--disable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
 });
 
 test("the journal's needles: paths, tickets and the capability tokens of media URLs", () => {
