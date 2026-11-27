@@ -2354,6 +2354,33 @@
     {
       "argKinds": {},
       "composable": false,
+      "group": "analysis",
+      "id": "analysis.run",
+      "identity": [
+        "projectId",
+        "branch",
+        "asset",
+        "clip",
+        "library",
+        "fingerprint",
+        "kind"
+      ],
+      "mutates": true,
+      "name": "analysis.run",
+      "rpcs": [
+        {
+          "method": "analysis.run"
+        },
+        {
+          "method": "analysis.runLibrary"
+        }
+      ],
+      "toolName": "analysis_run",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
       "group": "media",
       "id": "media.probe",
       "identity": [

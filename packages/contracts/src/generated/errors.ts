@@ -385,6 +385,7 @@ export interface ErrorDetails {
   MISSING_FROM_FOLDER: {
     [k: string]: unknown;
   };
+  MODELS_FETCHING: ModelsFetching;
   MODEL_CONTEXT_EXCEEDED: ModelContextExceeded;
   MODEL_DOWNLOAD_FAILED: ModelDownloadFailed;
   MODEL_HASH_MISMATCH: ModelHashMismatch;
@@ -802,6 +803,10 @@ export interface AlreadyLinked {
 export interface AnalysisFailed {
   artifact?: string | null;
   at?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   model?: string | null;
   reason?: string | null;
   rule?: string | null;
@@ -945,6 +950,10 @@ export interface ArtifactNotFound {
    */
   kind?: string | null;
   /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
+  /**
    * `feedMissing`: the input is in reach but its PCM feed is not cached; `unverified`: the
    * server cannot tell that the asset's file is the project's (`analysis.run`).
    */
@@ -970,6 +979,10 @@ export interface ArtifactStale {
   fix?: string | null;
   item?: string | null;
   job?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   reason?: string | null;
   /**
    * `[first, end)` of the cited transcript.
@@ -4626,6 +4639,34 @@ export interface MediaLimit {
   warnings?: ReportError[] | null;
   what?: string | null;
   width?: number | null;
+}
+/**
+ * `MODELS_FETCHING` (8C Decision 11, Task 20b): `fin transcript` asked `analysis.run` for the
+ * `artifact` of `asset` by `analyzer`, which answered `making` with the `models` it downloads
+ * first; nothing else starts until they are ready. Raised by `fin` alone, from that answer
+ * (the server keeps answering `making`): each model as the answer names it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelsFetching".
+ */
+export interface ModelsFetching {
+  analyzer: string;
+  artifact: string;
+  asset: string;
+  models: FetchingModel[];
+}
+/**
+ * A model `analysis.run` fetches before the analysis runs: its size in bytes, licence and
+ * attribution (`AnalysisRunModelSchema`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FetchingModel".
+ */
+export interface FetchingModel {
+  attribution?: string | null;
+  bytes: number;
+  id: string;
+  licence: string;
 }
 /**
  * `MODEL_CONTEXT_EXCEEDED`: the conversation's `tokens` fill the model's `window` (a skipped
@@ -8304,6 +8345,10 @@ export interface WordRangeInvalid {
   current?: string | null;
   fix?: string | null;
   job?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   reason: string;
   /**
    * The caption was remapped from another transcript.
@@ -8501,6 +8546,7 @@ export const alreadyLinkedMatches: Same<typeof AlreadyLinkedSchema.Type, Already
 export const AnalysisFailedSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rule: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -8566,6 +8612,7 @@ export const ArtifactNotFoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   retryable: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });
@@ -8579,6 +8626,7 @@ export const ArtifactStaleSchema = Schema.Struct({
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   item: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   wordRange: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
   words: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -9640,6 +9688,13 @@ export const FetchTargetSchema = Schema.Struct({
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fetchTargetMatches: Same<typeof FetchTargetSchema.Type, FetchTarget> = true;
+export const FetchingModelSchema = Schema.Struct({
+  attribution: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bytes: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  id: Schema.String,
+  licence: Schema.String,
+});
+export const fetchingModelMatches: Same<typeof FetchingModelSchema.Type, FetchingModel> = true;
 export const FileChangedSchema = Schema.Struct({
   actual: Schema.optionalKey(Schema.NullOr(Schema.String)),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -10734,6 +10789,13 @@ export const ModelUnknownSchema = Schema.Struct({
   status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const modelUnknownMatches: Same<typeof ModelUnknownSchema.Type, ModelUnknown> = true;
+export const ModelsFetchingSchema = Schema.Struct({
+  analyzer: Schema.String,
+  artifact: Schema.String,
+  asset: Schema.String,
+  models: Schema.mutable(Schema.Array(FetchingModelSchema)),
+});
+export const modelsFetchingMatches: Same<typeof ModelsFetchingSchema.Type, ModelsFetching> = true;
 export const MountCacheUnsafeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -12674,6 +12736,7 @@ export const WordRangeInvalidSchema = Schema.Struct({
   current: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.String,
   remapped: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   sourceMs: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
@@ -12941,6 +13004,7 @@ export const ERROR_DETAILS_SCHEMA = {
   MEDIA_CORRUPT: MediaCorruptSchema,
   MEDIA_FETCH_FAILED: MediaFetchFailedSchema,
   MEDIA_LIMIT: MediaLimitSchema,
+  MODELS_FETCHING: ModelsFetchingSchema,
   MODEL_CONTEXT_EXCEEDED: ModelContextExceededSchema,
   MODEL_DOWNLOAD_FAILED: ModelDownloadFailedSchema,
   MODEL_HASH_MISMATCH: ModelHashMismatchSchema,

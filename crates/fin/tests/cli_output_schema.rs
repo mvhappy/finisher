@@ -889,6 +889,13 @@ const UNRUN: &[(&str, &str)] = &[
         "caption.resync",
         "needs captions from a cached transcript: cli_transcript.rs runs it",
     ),
+    // 8C Task 20b: no analyzer is enabled on integration (until 8C Task 21), so a run is
+    // `ANALYZER_NOT_FOUND`; `cli_transcript_run.rs` runs it (switch on) against a scripted
+    // server, each answer: `ready`, `making` with its job, `making` with models.
+    (
+        "analysis.run",
+        "no analyzer is enabled on integration until 8C Task 21: cli_transcript_run.rs runs it against a scripted server",
+    ),
     (
         "models.fetch",
         "no enabled plugin names a model on integration until 8C Task 21 (the bundled speech package)",

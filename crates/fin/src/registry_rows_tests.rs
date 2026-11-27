@@ -46,3 +46,13 @@ fn rows_carry_their_samples_and_examples() {
         );
     }
 }
+
+/// Review O3 (8C Task 20b): `analysis.run` submits jobs and may start model downloads, so it is
+/// an `act` (mutates), as `models.fetch` is; never a write or composable.
+#[test]
+fn analysis_run_mutates() {
+    let row = commands()
+        .find(|c| c.name == "analysis.run")
+        .expect("analysis.run");
+    assert!(row.mutates && !row.write && !row.composable);
+}
