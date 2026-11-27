@@ -622,7 +622,8 @@ describe("the facts gathered (Decision 9)", () => {
     const reader = items.find((i) => i.kind === "adjustment");
     const track = reader?.masks?.[0]?.track;
     expect(reader?.masks).toEqual([{ mask: expect.stringMatching(/^mk/), track: expect.any(String) }]);
-    expect([image, track].every((v) => v !== undefined)).toBe(true);
+    // The reader's folded list reads the hidden track, which holds the image: the walk saw it, and it is drawn.
+    expect(r.facts.render.refs.mattes).toEqual([{ item: reader?.item, mask: reader?.masks?.[0]?.mask, track, items: [image] }]);
     expect(r.facts.layers ?? []).toEqual([]);
     expect(r.report.refusals.map((e) => e.code)).toEqual(["ORIGINALS_MISSING"]);
   });

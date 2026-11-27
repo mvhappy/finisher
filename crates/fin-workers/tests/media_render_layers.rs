@@ -15,7 +15,8 @@
 //! - `lut_invalid_refuses`: a `.cube` that does not parse fails the export `LUT_INVALID`.
 //! - `template_size_class_asked_of_the_host`: a template whose listed verdicts stop below the
 //!   class its export raster needs is asked of the host once (`media.templateSizeCheck`): drawn
-//!   on a pass, the export fails `TEMPLATE_INVALID {side}` on a refusal.
+//!   on a pass, the export fails `TEMPLATE_INVALID {side}` on a refusal and `TEMPLATE_UNCHECKED
+//!   {reason: sizeUnchecked}` when the host has no verdict to give.
 //!
 //! GPU tests pick the adapter with `FIN_GPU` and skip without one unless `FIN_REQUIRE_GPU=1`.
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
@@ -636,12 +637,14 @@ fn template_size_class_asked_of_the_host() {
     let blake3 = blake3::hash(&std::fs::read(&fx.files["g1"]).unwrap())
         .to_hex()
         .to_string();
-    for refused in [false, true] {
+    // The host's answers: a pass at the class, a kept refusal there, and none it could give
+    // (`{}`: the check did not end in its wait).
+    for answer in ["pass", "refused", "none"] {
         let mut asked = Vec::new();
         let run = render(&fx.job(&[], 256), &fx.render_params(), |method, params| {
             asked.push((method.to_string(), params.clone()));
-            let checked = if refused {
-                TemplateChecked {
+            let checked = match answer {
+                "refused" => TemplateChecked {
                     fingerprint: "fp-g1".into(),
                     blake3: blake3.clone(),
                     side: 256,
@@ -649,14 +652,14 @@ fn template_size_class_asked_of_the_host() {
                         side: 2048,
                         reason: "crashed".into(),
                     }),
-                }
-            } else {
-                TemplateChecked {
+                },
+                "pass" => TemplateChecked {
                     fingerprint: "fp-g1".into(),
                     blake3: blake3.clone(),
                     side: 2048,
                     refused: None,
-                }
+                },
+                _ => return Ok(json!({})),
             };
             Ok(json!({ "checked": checked }))
         });
@@ -667,7 +670,15 @@ fn template_size_class_asked_of_the_host() {
             asked[0].1,
             json!({ "fingerprint": "fp-g1", "blake3": blake3, "side": 2048 })
         );
-        if refused {
+        if answer == "none" {
+            let e = run.error();
+            assert_eq!(e.code, "TEMPLATE_UNCHECKED", "{e:?}");
+            assert_eq!(
+                (&e.details["reason"], &e.details["side"]),
+                (&json!("sizeUnchecked"), &json!(2048)),
+                "{e:?}"
+            );
+        } else if answer == "refused" {
             let e = run.error();
             assert_eq!(e.code, "TEMPLATE_INVALID", "{e:?}");
             assert_eq!(
