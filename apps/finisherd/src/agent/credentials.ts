@@ -309,7 +309,7 @@ export class SessionCredentials {
         .sort();
       if (joiner.parent === undefined ? writers.length === 0 : writers.includes(joiner.parent)) return Effect.void;
       if (writers.length > 0) return Effect.fail(branchInUse(root, writers[0]!));
-      return Effect.fail(finError("SESSION_ENDED", "the parent ended while its co-writer was opened", { sessionId: joiner.parent }, "start a new session"));
+      return Effect.fail(finError("SESSION_ENDED", "the parent ended while its co-writer was opened", joiner.parent === undefined ? {} : { sessionId: joiner.parent }, "start a new session"));
     });
   }
 }

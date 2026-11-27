@@ -117,7 +117,7 @@ const USER_AGENT = /^[^/\s]+\/(\d+\.\d+\.\d+[^\s]*)\s/;
 export function checkInitialize(r: ResultOf<"initialize">, pinned: string, codexHome: string | readonly string[]): FinError | null {
   const m = USER_AGENT.exec(r.userAgent);
   if (m === null) return versionError("userAgent", "Codex's initialize names no version", { userAgent: label(r.userAgent) });
-  if (m[1] !== pinned) return finError("PROVIDER_VERSION", `Codex ${m[1]} is not the pinned ${pinned}`, { harness: "codex", version: m[1], pinned }, "reinstall Finisher");
+  if (m[1] !== pinned) return finError("PROVIDER_VERSION", `Codex ${m[1]} is not the pinned ${pinned}`, { harness: "codex", version: m[1] ?? "", pinned }, "reinstall Finisher");
   const homes: readonly string[] = typeof codexHome === "string" ? [codexHome] : codexHome;
   if (!homes.includes(r.codexHome)) return isolation("codexHome", "it runs on another CODEX_HOME than its own");
   return null;
