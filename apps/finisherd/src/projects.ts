@@ -34,6 +34,9 @@ export const DEFAULT_IDLE_CLOSE_MS = 10 * 60_000;
 export const DEFAULT_HUB_CAPACITY = 1024;
 const MAIN = "main";
 
+/** A branch id (fin-core `branch::looks_like_id`: `br<n>`, `br<n>_<tag>`, any case). */
+const BRANCH_ID = /^br\d+(?:_[0-9a-hjkmnp-tv-z]{4})?$/i;
+
 /** The branch reference a commit's tx names (`main` when it names none). */
 const txBranch = (tx: unknown): string => {
   const b = (tx as { branch?: unknown } | null)?.branch;
@@ -406,15 +409,18 @@ export function makeProjectRegistry(
 
     /**
      * `effect` under `p`'s locks of the branches `refs` name (names or ids; U2 stage 3 Task 10):
-     * each resolved to its id first, so a name and an id of one branch share its lock. A
-     * reference that does not resolve locks as written (the engine refuses it).
+     * each resolved to its id first, so a name and an id of one branch share its lock. An id
+     * needs no engine call (no branch name reads as an id, fin-core `name_rules`). A reference
+     * that does not resolve locks as written (the engine refuses it).
      */
     const underBranches =
       (p: OpenProject, refs: ReadonlyArray<string>) =>
       <A>(effect: Effect.Effect<A, FinError>): Effect.Effect<A, FinError> =>
         Effect.flatMap(
           Effect.forEach(refs, (r) =>
-            r === MAIN ? Effect.succeed(MAIN) : Effect.orElseSucceed(Effect.tryPromise(async () => JSON.parse(await p.engine.resolveBranch(r)) as string), () => r),
+            r === MAIN || BRANCH_ID.test(r)
+              ? Effect.succeed(r.toLowerCase())
+              : Effect.orElseSucceed(Effect.tryPromise(async () => JSON.parse(await p.engine.resolveBranch(r)) as string), () => r),
           ),
           (ids) => p.locks.branches(ids)(effect),
         );
