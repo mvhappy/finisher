@@ -69,10 +69,10 @@
         {
           "name": "mls_german_opus.tar.gz",
           "url": "https://dl.fbaipublicfiles.com/mls/mls_german_opus.tar.gz",
-          "sha256": null,
-          "sha256Owed": "not hashed in Task 1 (too large to download here; the publisher gives MD5 only): Task 23 or 24 computes it on its first fetch, checks the published MD5 and records it here; speech-fixtures.mjs refuses to fetch an archive without one",
+          "sha256": "e92083e2f85a2ace9ba5fe45015a265d3d18ee45701dd99de5c76bf5453ab454",
           "md5": "b24a9dfd3a8dd1aeabc1341982cc4775",
-          "bytes": 31063916640
+          "bytes": 31063916640,
+          "sha256From": "computed on its first fetch (speech-fixtures.mjs pin, 2026-11-27); the publisher's MD5 and the pinned size matched"
         },
         {
           "name": "mls_spanish.tar.gz",

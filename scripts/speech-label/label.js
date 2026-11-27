@@ -262,20 +262,22 @@
     const c = e.currentTarget, r = c.getBoundingClientRect();
     return { x: (e.clientX - r.left) * devicePixelRatio, w: c.width };
   }
+  // Only the current word's edges can be dragged; a press inside another marked word makes it
+  // current; anywhere else, a drag marks the current word afresh.
   function down(e) {
     if (!clip) return;
     const { x, w } = pointer(e);
-    for (let i = 0; i < clip.marks.length; i++) {
-      const m = clip.marks[i];
-      if (m.startMs === undefined) continue;
+    const m = clip.marks[cur];
+    if (m.startMs !== undefined) {
       for (const edge of ["startMs", "endMs"]) {
-        if (Math.abs(xOf(m[edge], w) - x) <= GRAB * devicePixelRatio) {
-          cur = i; snapshot(); drag = { edge, i }; words(); return;
-        }
+        if (Math.abs(xOf(m[edge], w) - x) <= GRAB * devicePixelRatio) { snapshot(); drag = { edge, i: cur }; return; }
       }
     }
+    const at0 = msOf(x, w);
+    const hit = clip.marks.findIndex((k, i) => i !== cur && k.startMs !== undefined && at0 >= k.startMs && at0 <= k.endMs);
+    if (hit !== -1) { cur = hit; focusWord(); return; }
     const [lo, hi] = room(cur);
-    const at = Math.max(lo, Math.min(hi, msOf(x, w)));
+    const at = Math.max(lo, Math.min(hi, at0));
     snapshot();
     clip.marks[cur] = { startMs: at, endMs: Math.min(hi, at + 1) };
     drag = { edge: "endMs", i: cur, from: at };

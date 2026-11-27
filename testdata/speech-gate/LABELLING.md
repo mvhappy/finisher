@@ -60,7 +60,7 @@ A skipped word has no times. Skipped words are left out of the hit rate and repo
 - **Left:** the clips, with ✓ for saved and · for not yet, and the language's progress as words labelled out of the total. You can stop and resume at any time. Each clip's unsaved work is kept in the browser as a draft, and a saved clip reopens with your times.
 - **Top:** the waveform. **Below it:** the spectrogram, up to 8 kHz. **Bottom:** the reference words in order. The current word is orange. Click a word to make it current.
 - **Mark the current word:** drag across it on the picture.
-- **Move an edge:** drag it. Edges stop at the neighbouring words.
+- **Move an edge:** drag an edge of the current word. Edges stop at the neighbouring words. Click inside another marked word to make it current.
 - **Nudge by 5 ms:** <kbd>[</kbd> <kbd>]</kbd> move the start, <kbd>{</kbd> <kbd>}</kbd> move the end.
 - **Play:** <kbd>Space</kbd> plays the word, <kbd>G</kbd> the gap before it, <kbd>V</kbd> everything in view, <kbd>Esc</kbd> stops.
 - **Zoom:** <kbd>+</kbd> <kbd>−</kbd> or Ctrl+wheel. **Scroll:** the wheel. <kbd>F</kbd> fits the view to the word.

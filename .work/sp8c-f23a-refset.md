@@ -5,7 +5,7 @@ Reference set before any label: PROTOCOL.md, LABELLING.md, clips.json (seeded dr
 
 ## Status
 - Protocol, guide, rules, tool and tests in; en, es, fr drawn; MLS pt/es/fr pinned by first fetch (MD5 matched).
-- de: MLS german opus (31 GB) downloading via `speech-fixtures.mjs pin`; then `speech-labels.mjs draw --lang de`.
+- de drawn (MLS german pinned by first fetch).
 - uk, pt: owed until the owner imports Common Voice 27.0 (account; LABELLING.md).
 
 ## Next step
