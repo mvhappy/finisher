@@ -554,9 +554,9 @@ through `packages/core-types`' generator, never hand-written (#599 item 3).
   the queued txs and drags leave the core, no backoff survives. A final refusal
   (`SERVER_TOO_OLD`: the core's `reject` returns) drops the queued txs at once and redraws.
 - The 5.1 list was replaced by review fix 5, the Fable rulings and the branch review: tests in
-  `pending.test.ts` (24), `pending-lifecycle.test.ts` (13: re-reads, close, final refusals,
-  withdraw, the carried tx's other answers, a rebase-conflict drop, a `markSent` trap),
-  `pending-crossed.test.ts` (11: ruling 6) and 3 in `snapshot.test.ts`
+  `pending.test.ts` (24), `pending-lifecycle.test.ts` (15: re-reads, close, final refusals
+  including an old server's `SCHEMA_VERSION`, withdraw, the carried tx's other answers, a
+  rebase-conflict drop, a `markSent` trap), `pending-crossed.test.ts` (12: ruling 6) and 3 in `snapshot.test.ts`
   (`rev_unavailable_resnapshots`, `rev_unavailable_from_snapshot_is_final`,
   `base_rev_ahead_resnapshots_only_a_kept_handle`); fin-store's `integration_rewind.rs` checks
   that a record below a rewind reads `committed` from `tx_status`.

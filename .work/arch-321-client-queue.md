@@ -6,19 +6,17 @@ hooks, generated wire types, harness `pending` step. Decisions: plan Task 5 "Dec
 2026-11-27)" and its "As built" note.
 
 ## Status
-- Implementation, unit tests and spec text committed; merged sp4c-edit-breadth.
-- Review (3 blockers, 9 optional) fixed in the branch; item 1 by Fable ruling 6 (tx.get judges a
-  carried tx across a rewind; recorded in plan Task 5 and media §12).
-- Harness `client-path` passes in chromium, electron, electron-open-codecs (pending step rebases a
-  queued edit over a foreign commit).
+- Implementation, tests and spec text committed; review and re-check findings fixed (Fable ruling 6:
+  tx.get judges a carried tx across a rewind).
+- Merged sp4c-edit-breadth twice (no conflicts, no gitlink changes); not_codes.txt gains three env
+  var names integration raised (every_raised_code_has_a_row failed on integration itself).
 
 ## Next step
-- Re-review, then merge into sp4c-edit-breadth.
+- Owner lands it into sp4c-edit-breadth.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- 2026-11-27 after the review fixes: preview suite 269/269, tsc x3, clippy x6, cargo test fin-wasm,
-  fin-errors, fin-store integration_rewind, regen fixpoint, harness client-path 3/3; gates 57/58
-  (file size of fin-wasm pending.rs, then fixed: check-file-size, check-rust-fmt clean).
+- 2026-11-27 on the second merge: see the final report (preview suite, tsc x3, cargo tests, clippy,
+  regen fixpoint, harness client-path 3/3, gates).
