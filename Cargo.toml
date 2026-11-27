@@ -118,3 +118,13 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# The browser wasm build (scripts/build-wasm.mjs) only. Measured on the main module: one codegen
+# unit drops ~1.4 MB of duplicated generics and stripping drops the 2.3 MB name section
+# (12.55 -> 8.79 MB; the worklet 597 -> 470 KB) at the same speed; LTO gained 2 KB and opt-level
+# s/z cost 20-55% speed. Not in [profile.release]: native release builds keep their symbols, and
+# scripts/check-release-binaries.mjs fails a release profile with strip = "symbols".
+[profile.wasm-release]
+inherits = "release"
+codegen-units = 1
+strip = "symbols"
