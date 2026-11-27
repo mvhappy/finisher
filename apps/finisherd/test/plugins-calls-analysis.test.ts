@@ -47,7 +47,8 @@ describe("media.pcm", () => {
     expect(a).toEqual({ ok: true, value: { file: "pcm-0.f32", rate: 16_000, channels: 1, frames: 3200, startSample: 2_096_000 } });
     const got = readFileSync(join(inDir, "pcm-0.f32"));
     expect(got.equals(Buffer.from(samples.buffer, 2_096_000 * 4, 3200 * 4))).toBe(true);
-    // The whole input by its fingerprint (the project's asset reaches it), and a range past its end clipped.
+    // The whole input by its fingerprint (a server-side probe of the project's asset reaches it), and a range past its end clipped.
+    r.world.vetted.set(`${P1}\u0000a1`, FP1);
     const whole = await r.call(job, "media.pcm", { fingerprint: FP1, ...PCM });
     expect(whole.ok && whole.value).toMatchObject({ file: "pcm-1.f32", frames: samples.length, startSample: 0 });
     expect(readFileSync(join(inDir, "pcm-1.f32")).equals(Buffer.from(samples.buffer))).toBe(true);
@@ -213,6 +214,8 @@ describe("analysis.get and analysis.find", () => {
     await new Promise((res) => setTimeout(res, 5));
     const otherRuntime = await r.artifact(FP1, { params: { n: 3 }, ort: "1.99.0" });
     expect(older).not.toBe(newer);
+    // The project's asset a1 holds FP1 on the server's own evidence (a vetted probe).
+    r.world.vetted.set(`${P1}\u0000a1`, FP1);
     const job = r.job({ branch: "main" });
     // This host's runtime class (ONNX Runtime 1.31.0): the newest of it, not the newest at all.
     expect(await r.call(job, "analysis.find", { fingerprint: FP1, kind: "transcript" })).toEqual({ ok: true, value: { ref: newer } });
@@ -290,7 +293,8 @@ describe("analysis.get and analysis.find", () => {
     const first = await r.call(job, "analysis.get", { ref, delivery: "inline" });
     expect(first.ok).toBe(true);
     // A later page without page 0's hash, or with another one.
-    expect(codeOf(await r.call(job, "analysis.get", { ref, delivery: "inline", page: 1 }))).toBe("INVALID_REQUEST");
+    const noExpect = await r.call(job, "analysis.get", { ref, delivery: "inline", page: 1 });
+    expect(noExpect.ok || noExpect.error).toMatchObject({ code: "INVALID_REQUEST", details: { field: "expect", reason: "pinned" } });
     const stale = await r.call(job, "analysis.get", { ref, delivery: "inline", page: 0, expect: "0".repeat(64) });
     expect(stale.ok || stale.error).toMatchObject({ code: "ARTIFACT_STALE", details: { artifact: ref, reason: "content", expected: "0".repeat(64) } });
     // Stored bytes that are not the entry's (changed behind the cache): read failure, for a job that had not checked them.

@@ -26,8 +26,7 @@ use serde_json::{Value, json};
 use crate::fake_https::FakeApi;
 use crate::fixtures::Snapshot;
 
-/// The host methods this harness answers `featureMissing` until its `analyzer` profile (8C
-/// Task 26) serves them.
+/// Answered `featureMissing` until this harness's `analyzer` profile (8C Task 26).
 const HARNESS_PENDING: &[HostMethod] = &[
     HostMethod::MediaPcm,
     HostMethod::AnalysisGet,
@@ -35,17 +34,17 @@ const HARNESS_PENDING: &[HostMethod] = &[
     HostMethod::JobSubmit,
 ];
 
-/// The feature ids the fake host announces in its context: the host's one availability set
-/// (`fin_plugin_api::host_features`, arch D39), as the real host's, less the methods this
-/// harness does not serve yet ([`HARNESS_PENDING`]).
+/// The feature ids the fake host announces: the host's one availability set (arch D39), less
+/// the methods this harness does not serve yet ([`HARNESS_PENDING`]).
 pub fn announced_features() -> Vec<FeatureId> {
-    let pending: Vec<FeatureId> = HARNESS_PENDING
-        .iter()
-        .map(|m| FeatureId::call(m.name()))
-        .collect();
+    let served = |f: &FeatureId| {
+        !HARNESS_PENDING
+            .iter()
+            .any(|m| *f == FeatureId::call(m.name()))
+    };
     fin_plugin_api::host_features()
         .into_iter()
-        .filter(|f| !pending.contains(f))
+        .filter(served)
         .collect()
 }
 
@@ -206,10 +205,8 @@ impl Calls {
             HostMethod::ProjectSnapshot | HostMethod::ProjectView => Some("project:read"),
             HostMethod::NetFetch | HostMethod::NetRead => Some("net"),
             HostMethod::Log => None,
-            HostMethod::MediaPcm
-            | HostMethod::AnalysisGet
-            | HostMethod::AnalysisFind
-            | HostMethod::JobSubmit => unreachable!("answered above"),
+            // `HARNESS_PENDING`, answered above.
+            _ => unreachable!("answered above"),
         };
         if let Some(perm) = perm
             && !self.grants.iter().any(|g| g.key() == perm)
@@ -256,10 +253,8 @@ impl Calls {
                 let p: NetRead = serde_json::from_value(params).expect("decoded");
                 self.read(&p)
             }
-            HostMethod::MediaPcm
-            | HostMethod::AnalysisGet
-            | HostMethod::AnalysisFind
-            | HostMethod::JobSubmit => unreachable!("answered above"),
+            // `HARNESS_PENDING`, answered above.
+            _ => unreachable!("answered above"),
         }
     }
 
