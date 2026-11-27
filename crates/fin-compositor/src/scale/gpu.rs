@@ -11,6 +11,7 @@ use fin_core::CoreError;
 use fin_media::Size;
 use serde_json::json;
 
+use crate::clock::Clock;
 use crate::device::Gpu;
 use crate::gpu::{Compositor, bind, pass, too_large, uniform, view};
 use crate::ingest::{self, level_key};
@@ -79,11 +80,10 @@ impl Compositor {
         // The scale is waited for first, so the readback time is the planes' map and copy out
         // alone (#113: the proxy's `render.stats` tell the two apart).
         readback::wait(gpu)?;
-        let started = std::time::Instant::now();
+        let started = Clock::now_micros();
         let y = readback::read_bytes(gpu, &buffers[0], out.width, out.height, 1)?;
         let uv = readback::read_bytes(gpu, &buffers[1], cw, ch, 2)?;
-        self.last_readback_micros =
-            u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.last_readback_micros = Clock::since(started);
         Ok(Nv12Frame { size: out, y, uv })
     }
 

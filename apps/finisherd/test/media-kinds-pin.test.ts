@@ -119,6 +119,10 @@ describe("media kinds", () => {
       hooks: every.renderHooks,
       swept: every.exportsSwept,
       mediaProbes: every.mediaProbes,
+      // The checks an export draws SVGs and templates with, and its size questions' listing (6E Task 19).
+      svgChecks: every.svgChecks,
+      templateChecks: every.templateChecks,
+      templateJobs: every.templateJobs,
       projects: { onBranch, dirOf },
     });
     expect(renderKindDeps({ serverData: "/sd", projects: { prepareMediaJob: unused, dirOf, onBranch } })).toStrictEqual({ serverData: "/sd", projects: { onBranch, dirOf } });

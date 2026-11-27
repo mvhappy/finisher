@@ -21,6 +21,9 @@ main = ["dep:fin-compositor", "dep:fin-container", "dep:fin-text", "dep:sha2", "
 worklet = []
 # The CPU reference compositor, for the parity runs against the GPU path.
 parity = ["main", "fin-compositor/reference"]
+# The JSON Schema of the pending queue's wire shapes (`Event`, `Row`, `SendForm`, `Proposed`), for
+# fin-store's `export_schema` (the TS contract, #599 item 3). Never in a wasm build.
+schema = ["dep:schemars"]
 
 [dependencies]
 fin-core = { path = "../fin-core" }
@@ -43,6 +46,9 @@ serde = { version = "1", features = ["derive"] }
 # Also the SVG verdict's BLAKE3 and the rasters' JSON answers (Task 10), and the worklet's plan,
 # which arrives as JSON (`fin_mix_new`).
 serde_json = "1"
+# `schema` only: derives the pending queue's wire schemas; already in the tree through fin-core,
+# the same version.
+schemars = { version = "1", optional = true }
 # Task 5: the SHA-256 a fetched font file must hash to (its pin's); already in the tree through
 # fin-text's tests and fin-fonts, the same version.
 sha2 = { version = "0.11", optional = true }
@@ -55,6 +61,9 @@ js-sys = { version = "=0.3.106", optional = true }
 web-sys = { version = "=0.3.106", optional = true }
 
 [dev-dependencies]
+# The error catalogue's rows, to check the compositor binding's refusals against (Task 8);
+# already in the tree through fin-media.
+fin-errors = { path = "../fin-errors" }
 # The image fixture writers (PNG, lossless WebP, the test JPEG) of the raster corpus (Task 10).
 fin-graphics = { path = "../fin-graphics", default-features = false, features = ["image", "svg", "lottie-plan", "testing"] }
 # The A0 corpus's generated sources and the master stage, for the worklet's corpus runs.
@@ -85,3 +94,8 @@ proptest = { version = "1", default-features = false, features = ["std", "bit-se
 # its output against the committed A0 hashes (`tests/node/a0.mjs`).
 name = "a0_corpus"
 required-features = ["worklet"]
+
+[[example]]
+# The decode harness's fixtures (6F Task 13): it reads fin-container and the main build's fonts.
+name = "decode_fixtures"
+required-features = ["main"]

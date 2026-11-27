@@ -2,9 +2,11 @@
 //! `tests/storage-xhost/`). Not shipped.
 //!
 //! Subcommands (each prints JSONL events on stdout, see `emit`):
-//! - `create --data S --dir D [--free]`: makes the project. `--free` then removes the
-//!   creator's lease files, so racers start on a project nobody holds (the creator would
-//!   otherwise hold it until stale, about 70 s);
+//! - `create --data S --dir D [--free] [--branches x,y]`: makes the project, and with
+//!   `--branches` those branches off `main` (logged as `branches`, `{name: id}`). `--free` then
+//!   removes the creator's lease files, so racers start on a project nobody holds (the creator
+//!   would otherwise hold it until stale, about 70 s); `--stop` exports and stops without a
+//!   clean close, so its leases go stale (a clean close releases them);
 //! - `holder --data S --dir D --secs N --commit-every-ms M`: opens, ticks until it holds, then
 //!   commits a small op every M ms and ticks. `contender` is the same loop (it is told apart
 //!   only by its role in the events);
@@ -28,6 +30,11 @@
 //!   quarantine and the folder's segments and lease files, and the heads and hashes of every
 //!   branch (`hashes`, see `hashes`).
 //!
+//! Per branch (U2 stage 3, the `branch-*` rows): `--branch B` on `holder`, `contender` and
+//! `follower` makes the node write to branch B (a name or an id) and report B's lease, each
+//! such event tagged `leaseBranch` (`branch_node`); `holder --delete-record-at-ms T` deletes
+//! B's lease record T ms into the loop (`recordDeleted`; §3.13 item 18).
+//!
 //! Common options: `--open-retry-ms R` (retry an open refused with `PROJECT_NOT_FOUND` for R
 //! ms, logging each refusal as `openRetry`), `--label L` (default: the subcommand), `--start-at-ms T` (Unix ms: wait
 //! for it, to start nodes together), `--tick-ms` (default 250), `--clock-every-ms` (default
@@ -45,9 +52,10 @@
 //!   the beat's) stops after its reads of `leases/` (`Handle::during_next_fence_pass`) until U
 //!   has passed: a write in flight.
 //!
-//! The store holds `main`'s branch lease (U2 stage 3 Task 5a): its beat (`leases/<hash>.beat`)
-//! keeps it alive, and the beat counters are its table's.
+//! The store holds its branches' leases (U2 stage 3): one beat per server
+//! (`leases/<hash>.beat`) keeps them alive, and the beat counters are its table's.
 
+mod branch_node;
 mod db;
 mod edit4c;
 mod emit;
@@ -112,6 +120,14 @@ pub struct Args {
     pub plain_ms: u64,
     /// Brancher, merger: the branch's display name (`--branch`).
     pub branch: String,
+    /// Holder, contender, follower: the branch written and reported (`--branch`).
+    pub on_branch: Option<String>,
+    /// Create: export, then stop without a clean close (`--stop`).
+    pub stop: bool,
+    /// Create: the branches made off `main` (`--branches x,y`).
+    pub branches: Vec<String>,
+    /// Holder: delete the branch's lease record this long into the loop.
+    pub delete_record_at_ms: Option<u64>,
     /// Merger: heads to wait for before merging (`--expect id=seq,…`).
     pub expect: Vec<(String, u64)>,
     /// Retry an open refused with `PROJECT_NOT_FOUND` for this long (`--open-retry-ms`).
@@ -150,6 +166,10 @@ fn parse(argv: &[String]) -> Result<Args, String> {
         edits: 12,
         plain_ms: 0,
         branch: "x".into(),
+        on_branch: None,
+        stop: false,
+        branches: Vec::new(),
+        delete_record_at_ms: None,
         expect: Vec::new(),
         open_retry_ms: 0,
         until_done: None,
@@ -191,7 +211,16 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--until-kind" => a.until_kind = Some(val()?),
             "--edits" => a.edits = num(val()?)?.max(4) as u64,
             "--plain-ms" => a.plain_ms = num(val()?)?.max(0) as u64,
-            "--branch" => a.branch = val()?,
+            "--branch" => {
+                a.branch = val()?;
+                a.on_branch = Some(a.branch.clone());
+            }
+            "--branches" => {
+                a.branches = (val()?.split(',').filter(|x| !x.is_empty()))
+                    .map(String::from)
+                    .collect()
+            }
+            "--delete-record-at-ms" => a.delete_record_at_ms = Some(num(val()?)?.max(0) as u64),
             "--expect" => {
                 for kv in val()?.split(',').filter(|x| !x.is_empty()) {
                     let (k, v) = kv.split_once('=').ok_or("--expect: id=seq,…")?;
@@ -213,6 +242,7 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             }
             "--done-marker" => a.done_marker = true,
             "--free" => a.free = true,
+            "--stop" => a.stop = true,
             "--active" => a.active = true,
             f => return Err(format!("unknown option {f}")),
         }
@@ -237,9 +267,26 @@ fn wait_start(a: &Args, em: &Emitter) {
 }
 
 fn create(a: &Args, em: &mut Emitter) -> Result<(), String> {
-    let s = Store::create(&a.data, &a.dir, "xhost", Rational::from_int(30), None)
+    let mut s = Store::create(&a.data, &a.dir, "xhost", Rational::from_int(30), None)
         .map_err(|e| format!("{}: {e}", e.code()))?;
     em.server = Some(s.server_id().to_string());
+    let mut made = serde_json::Map::new();
+    for (k, name) in a.branches.iter().enumerate() {
+        let r = s.create_branch(fin_store::BranchCreate {
+            tx_id: format!("create.branch.{k}"),
+            author: "xhost:create".into(),
+            name: Some(name.clone()),
+            from: fin_store::MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        });
+        let b = r.map_err(|e| format!("branch {name}: {}: {e}", e.code()))?;
+        made.insert(name.clone(), json!(b.branch.id));
+    }
+    if !made.is_empty() {
+        em.emit("branches", None, json!({ "branches": made }));
+    }
     let lease = s.lease_state();
     em.emit(
         "created",
@@ -249,7 +296,34 @@ fn create(a: &Args, em: &mut Emitter) -> Result<(), String> {
             "deviceHash": fin_store::devices::device_hash(s.project_id(), s.server_id()),
         }),
     );
-    s.close().map_err(|e| e.to_string())?;
+    if a.stop {
+        // Exports what it made, then stops as a crash would: its leases go stale (`race-stale`;
+        // a clean close releases them, U2 stage 3).
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            s.poll_now_for_test();
+            s.tick_with(std::time::Instant::now(), node::LIGHT)
+                .map_err(|e| e.to_string())?;
+            let st = s.status();
+            if st.branches.iter().all(|b| b.exported_through >= b.head)
+                || std::time::Instant::now() >= end
+            {
+                em.emit(
+                    "stopped",
+                    Some(&s.lease_state()),
+                    json!({ "branches": st.branches }),
+                );
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        std::mem::forget(s);
+    } else {
+        let hash = fin_store::devices::device_hash(s.project_id(), s.server_id());
+        s.close().map_err(|e| e.to_string())?;
+        let released = branch_node::released_records(&a.dir, &hash);
+        em.emit("closed", Some(&lease), json!({ "released": released }));
+    }
     if a.free {
         let fin = a.dir.join(".finisher");
         let mut removed = Vec::new();
