@@ -30,7 +30,7 @@ fn bad(value: &str, why: &str) -> CoreError {
         "GPU_UNAVAILABLE",
         format!("FIN_GPU_ADAPTER={value} names no adapter: {why}"),
     )
-    .with_details(json!({ "FIN_GPU_ADAPTER": value, "reason": "badAdapterPin" }))
+    .with_details(json!({ "env": "FIN_GPU_ADAPTER", "value": value, "reason": "badAdapterPin" }))
     .with_fix(
         "set FIN_GPU_ADAPTER to <backend>:<vendor hex>:<device hex> (dx12:1002:7550), or none",
     )

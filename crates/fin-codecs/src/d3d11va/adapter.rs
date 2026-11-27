@@ -28,7 +28,7 @@ fn bad_pin(value: &str, why: &str) -> CoreError {
         "GPU_UNAVAILABLE",
         format!("{ADAPTER_ENV}={value} names no adapter: {why}"),
     )
-    .with_details(json!({ ADAPTER_ENV: value, "reason": "badAdapterPin" }))
+    .with_details(json!({ "env": ADAPTER_ENV, "value": value, "reason": "badAdapterPin" }))
     .with_fix(format!(
         "set {ADAPTER_ENV} to an adapter's LUID in hex (0x0000000100002222), or unset it"
     ))

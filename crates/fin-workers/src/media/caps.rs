@@ -170,7 +170,7 @@ mod tests {
             serde_json::json!({ "reason": "noAdapter" }),
             serde_json::json!({ "reason": "noSoftwareAdapter" }),
             serde_json::json!({ "reason": "noDevice", "pinned": false }),
-            serde_json::json!({ "FIN_GPU": "nope", "reason": "unknownChoice" }),
+            serde_json::json!({ "env": "FIN_GPU", "value": "nope", "reason": "unknownChoice" }),
         ] {
             let got = gpu_of(Err(unavailable(details.clone())));
             assert!(matches!(got, Ok(None)), "{details}");
