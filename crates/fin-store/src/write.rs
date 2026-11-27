@@ -392,6 +392,11 @@ impl Store {
             // Acquisitions read the folder: before the database write lock is taken.
             let answer = self.acquire_set(want, taken)?;
             set_refusal = answer.set_refusal.clone();
+            // A block another acquisition armed after this write's folder phase lifted its own
+            // (one gate until Task 7, `phase`): lifted here as an acquisition's would be.
+            if set_refusal.is_none() && self.ctl.gate_needs_no_wait() {
+                self.import_pass()?;
+            }
             // A refused set is refused at its branch (precedence), whatever the gate says.
             let gate = self.gate_read_only().filter(|_| set_refusal.is_none());
             if let Some(reason) = gate {

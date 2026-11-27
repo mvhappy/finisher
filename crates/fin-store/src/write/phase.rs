@@ -434,8 +434,10 @@ fn fences<A: StoreAccess>(access: &mut A, want: &[String]) -> Option<Vec<(String
         h();
     }
     // A loss these find is noted on the lease itself: the write's checks read it in memory.
+    // Trusted up to half the write's window, so its own fence (under the store, trusting
+    // `TRUSTS_CHECK`) finds this one fresh.
     for f in &checks {
-        let _ = f.check();
+        let _ = f.check_recent(super::TRUSTS_CHECK / 2);
     }
     access.with(|s| {
         want.iter()

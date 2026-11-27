@@ -267,6 +267,41 @@ fn a_read_waits_for_a_transaction_and_not_for_another_writes_folder_phase() {
 }
 
 #[test]
+fn another_branchs_acquisition_between_the_phases_does_not_refuse_the_write() {
+    let e = env();
+    let (shared, side) = released_side(&e);
+    let other = {
+        let mut s = shared.lock();
+        let b = branch(&mut s, "b1", "other");
+        s.release_for_test(&b);
+        b
+    };
+    // Write 1's phase on `side` acquires and lifts the block; then `other` is acquired (by
+    // another write's phase, held right after its acquisition): the block is armed again.
+    let mut access = shared.clone();
+    let phase = Store::write_phase(&mut access, &[side.as_str()])
+        .unwrap()
+        .unwrap();
+    let (go, reached) = hold(&mut shared.lock(), PhaseStep::Pass);
+    let w2 = {
+        let (shared, other) = (shared.clone(), other.clone());
+        thread::spawn(move || phased_commit(&shared, "w2", &other, vec![asset("/m/w2.mov")]))
+    };
+    reached.recv_timeout(Duration::from_secs(10)).unwrap();
+    let mut s = shared.lock();
+    let base = s.head(&side);
+    let w1 = s
+        .write_in_phase(phase, |s| {
+            s.commit(tx("w1", &side, base, vec![asset("/m/w1.mov")]))
+        })
+        .map_err(CoreError::from);
+    drop(s);
+    drop(go);
+    assert!(w1.is_ok(), "{w1:?}");
+    assert!(within(10, move || w2.join().unwrap()).is_ok());
+}
+
+#[test]
 fn a_lease_lost_after_the_folder_phase_rolls_the_write_back() {
     let e = env();
     let (shared, side) = released_side(&e);

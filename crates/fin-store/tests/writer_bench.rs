@@ -27,10 +27,25 @@
 //!   `pre-txn`) and `append` (inserts,
 //!   derived, settle, commit), split by the store's test probe (`take_plan_marks_for_test`);
 //!   `txn` = both; `plan share` = Σplanning / Σtxn;
-//! - lease acquisition per write is 0 today (the project lease is held from open); the time
-//!   the open took to hold it is printed once per N.
+//! - in `baseline` no write acquires (each branch is held from its create); the time the create
+//!   took to hold `main` is printed once per N.
 //!
 //! Reads: `read engine wait`; tick: `tick step under engine` (each `with` of the phased tick).
+//!
+//! `FIN_BENCH_MODE` (U2 stage 3 Task 10.3): `a1` (default) is the (a′) build: finisherd's lock is
+//! per branch (a FIFO lock per branch here; the project lock they hold shared has no exclusive
+//! holder in a run, so it is left out), and a write runs its folder phase (`Store::write_phase`:
+//! acquisition, D2's pass, the fence) taking the engine only between its steps, then the engine
+//! for its transaction (`Store::write_in_phase`). Each branch's lease is let go before the run,
+//! so a writer's first commit acquires it (`lease acquisition`, that phase's time). Rows of
+//! (a′): `branch lock wait` / `under branch lock`, `folder phase` (all of it) and `phase engine
+//! wait` (its steps' waits for the engine, summed per write), `engine wait` (the transaction's
+//! wait for the engine after the phase), `txn queue` (phase end → planning's start: the wait for
+//! other writes' transactions alone). `baseline` is Task 0's model (one `commitLock`, no phase).
+//!
+//! `FIN_BENCH_MIX`: `insert` (Task 0's: one insert at the head per tx) or `mixed` (default): every
+//! third tx inserts five items, and every fourth is written against the head two records back,
+//! so the store rebases it over them (planning's share is biased low by inserts at the head).
 
 mod integration_support;
 
@@ -97,16 +112,64 @@ impl Drop for FifoGuard<'_> {
     }
 }
 
-/// One commit's timestamps (module docs).
+/// One commit's timestamps (module docs). In (a′) `commit_lock` is the branch lock's.
 struct Commit {
     request: Instant,
     commit_lock: Instant,
+    /// (a′): the folder phase's end, and its steps' waits for the engine (summed).
+    phase: Option<(Instant, Duration)>,
+    /// (a′): this write's phase acquired its branch's lease.
+    acquired: bool,
     engine: Instant,
     plan_start: Instant,
     plan_end: Instant,
     done: Instant,
     engine_released: Instant,
     commit_lock_released: Instant,
+}
+
+/// A write's view of the engine mutex in its folder phase: each step's wait is summed.
+struct PhaseAccess<'a> {
+    engine: &'a Mutex<Store>,
+    waited: Duration,
+}
+
+impl StoreAccess for PhaseAccess<'_> {
+    fn with<R>(&mut self, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+        let t = Instant::now();
+        let mut s = self.engine.lock().unwrap();
+        self.waited += t.elapsed();
+        let r = f(&mut s);
+        let _ = s.take_events();
+        Some(r)
+    }
+}
+
+/// What a run models (module docs).
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Baseline,
+    A1,
+}
+
+/// The ops and base of commit `c` of a writer at head `head` (module docs, `FIN_BENCH_MIX`).
+fn shape(mixed: bool, c: usize, head: u64, a: &str) -> (u64, Vec<Op>) {
+    let n = if mixed && c % 3 == 2 { 5 } else { 1 };
+    let ops = (0..n)
+        .map(|i| {
+            let mut op = insert(0, a);
+            if let Op::ItemInsert(x) = &mut op {
+                x.id = format!("$c{i}");
+            }
+            op
+        })
+        .collect();
+    let base = if mixed && c % 4 == 3 {
+        head.saturating_sub(2)
+    } else {
+        head
+    };
+    (base, ops)
 }
 
 #[derive(Default)]
@@ -223,12 +286,19 @@ struct Run {
     plan_share: f64,
 }
 
-fn run(root: PathBuf, n: usize, commits: usize, items: usize) -> Run {
-    let (store, branches, acquired) = project(&root, n, items);
+fn run(root: PathBuf, n: usize, commits: usize, items: usize, mode: Mode, mixed: bool) -> Run {
+    let (mut store, branches, acquired) = project(&root, n, items);
+    if mode == Mode::A1 {
+        // Each writer's first commit acquires its branch (module docs).
+        for b in &branches {
+            store.release_for_test(b);
+        }
+    }
     let (_, p) = store.snapshot(MAIN).unwrap();
     let a = p.assets.keys().next().unwrap().clone();
     let engine = Arc::new(Mutex::new(store));
     let commit_lock = Arc::new(FifoLock::default());
+    let branch_locks: Arc<Vec<FifoLock>> = Arc::new((0..n).map(|_| FifoLock::default()).collect());
     let stop = Arc::new(AtomicBool::new(false));
     let start = Arc::new(Barrier::new(n + 1));
     let tick_held = Arc::new(Mutex::new(Vec::new()));
@@ -267,9 +337,10 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize) -> Run {
         .cloned()
         .enumerate()
         .map(|(w, branch)| {
-            let (engine, commit_lock, start, a) = (
+            let (engine, commit_lock, branch_locks, start, a) = (
                 engine.clone(),
                 commit_lock.clone(),
+                branch_locks.clone(),
                 start.clone(),
                 a.clone(),
             );
@@ -278,13 +349,36 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize) -> Run {
                 (0..commits)
                     .map(|c| {
                         let request = Instant::now();
-                        let held = commit_lock.lock();
+                        let held = match mode {
+                            Mode::Baseline => commit_lock.lock(),
+                            Mode::A1 => branch_locks[w].lock(),
+                        };
                         let commit_lock_at = Instant::now();
+                        let (phase, prepared, acquired) = match mode {
+                            Mode::Baseline => (None, None, false),
+                            Mode::A1 => {
+                                let mut access = PhaseAccess {
+                                    engine: &engine,
+                                    waited: Duration::ZERO,
+                                };
+                                let was = engine.lock().unwrap().lease_state_of(&branch);
+                                let p = Store::write_phase(&mut access, &[branch.as_str()])
+                                    .unwrap()
+                                    .expect("the store is there");
+                                let acquired =
+                                    !matches!(was, fin_store::lease::LeaseState::Held { .. });
+                                (Some((Instant::now(), access.waited)), Some(p), acquired)
+                            }
+                        };
                         let mut s = engine.lock().unwrap();
                         let engine_at = Instant::now();
                         let head = s.head(&branch);
-                        let t = tx(format!("w{w}-{c}"), &branch, head, vec![insert(0, &a)]);
-                        s.commit(t).unwrap();
+                        let (base, ops) = shape(mixed, c, head, &a);
+                        let t = tx(format!("w{w}-{c}"), &branch, base, ops);
+                        match prepared {
+                            Some(p) => s.write_in_phase(p, |s| s.commit(t)).unwrap(),
+                            None => s.commit(t).unwrap(),
+                        };
                         let done = Instant::now();
                         let (plan_start, plan_end) = Store::take_plan_marks_for_test()
                             .expect("the commit planned on this thread");
@@ -294,6 +388,8 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize) -> Run {
                         Commit {
                             request,
                             commit_lock: commit_lock_at,
+                            phase,
+                            acquired,
                             engine: engine_at,
                             plan_start,
                             plan_end,
@@ -319,9 +415,25 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize) -> Run {
     let mut out = Samples::default();
     let (mut plan, mut txn) = (Duration::ZERO, Duration::ZERO);
     for c in &all {
-        out.push("commitLock wait", c.commit_lock - c.request);
-        out.push("under commitLock", c.commit_lock_released - c.commit_lock);
-        out.push("engine wait", c.engine - c.commit_lock);
+        let (lock, under) = match mode {
+            Mode::Baseline => ("commitLock wait", "under commitLock"),
+            Mode::A1 => ("branch lock wait", "under branch lock"),
+        };
+        out.push(lock, c.commit_lock - c.request);
+        out.push(under, c.commit_lock_released - c.commit_lock);
+        let ready = match c.phase {
+            Some((end, waited)) => {
+                out.push("folder phase", end - c.commit_lock);
+                out.push("phase engine wait", waited);
+                out.push("txn queue", c.plan_start - end);
+                if c.acquired {
+                    out.push("lease acquisition", end - c.commit_lock);
+                }
+                end
+            }
+            None => c.commit_lock,
+        };
+        out.push("engine wait", c.engine - ready);
         out.push("under engine", c.engine_released - c.engine);
         out.push("pre-txn", c.plan_start - c.engine);
         out.push("wait for txn", c.plan_start - c.request);
@@ -347,9 +459,15 @@ fn run(root: PathBuf, n: usize, commits: usize, items: usize) -> Run {
     }
 }
 
-const ROWS: [&str; 11] = [
+const ROWS: [&str; 17] = [
     "commitLock wait",
     "under commitLock",
+    "branch lock wait",
+    "under branch lock",
+    "folder phase",
+    "phase engine wait",
+    "lease acquisition",
+    "txn queue",
     "engine wait",
     "under engine",
     "pre-txn",
@@ -370,10 +488,25 @@ fn writer_bench() {
         .collect();
     let commits: usize = var("FIN_BENCH_COMMITS", "200").parse().unwrap();
     let items: usize = var("FIN_BENCH_ITEMS", "200").parse().unwrap();
+    let mode = match var("FIN_BENCH_MODE", "a1").as_str() {
+        "baseline" => Mode::Baseline,
+        "a1" => Mode::A1,
+        other => panic!("FIN_BENCH_MODE {other:?}: baseline or a1"),
+    };
+    let mixed = match var("FIN_BENCH_MIX", "mixed").as_str() {
+        "insert" => false,
+        "mixed" => true,
+        other => panic!("FIN_BENCH_MIX {other:?}: insert or mixed"),
+    };
     let base = std::env::var_os("FIN_BENCH_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    println!("writer_bench: {commits} commits per writer, {items} items on main, ms p50/p95/max");
+    println!(
+        "writer_bench: mode {}, mix {}, {commits} commits per writer, {items} items on main, \
+         ms p50/p95/max",
+        if mode == Mode::A1 { "a1" } else { "baseline" },
+        if mixed { "mixed" } else { "insert" },
+    );
     let mut summary = Vec::new();
     for n in ns {
         let tmp = tempfile::tempdir_in(&base).unwrap();
@@ -382,22 +515,30 @@ fn writer_bench() {
             rate,
             acquired,
             plan_share: share,
-        } = run(tmp.path().to_path_buf(), n, commits, items);
+        } = run(tmp.path().to_path_buf(), n, commits, items, mode, mixed);
         println!(
-            "\nN = {n}: {rate:.0} commits/s; open held the lease after {:.1} ms; lease \
-             acquisition per write 0 (held)",
+            "\nN = {n}: {rate:.0} commits/s; the create held the lease after {:.1} ms",
             ms(acquired)
         );
         println!("| metric | p50 | p95 | max |\n|---|---:|---:|---:|");
-        for row in ROWS {
+        for row in ROWS.iter().filter(|r| !s.get(r).is_empty()) {
             let (p50, p95, max) = pct(&s.get(row));
             println!("| {row} | {p50:.2} | {p95:.2} | {max:.2} |");
         }
         println!("| plan share (Σplanning/Σtxn) | {share:.0}% | | |");
-        summary.push((n, rate, pct(&s.get("wait for txn")).1, share));
+        summary.push((
+            n,
+            rate,
+            pct(&s.get("wait for txn")).1,
+            pct(&s.get("txn queue")).1,
+            share,
+        ));
     }
-    println!("\n| N | commits/s | p95 wait for txn (ms) | plan share |\n|---:|---:|---:|---:|");
-    for (n, rate, p95, share) in summary {
-        println!("| {n} | {rate:.0} | {p95:.2} | {share:.0}% |");
+    println!(
+        "\n| N | commits/s | p95 wait for txn (ms) | p95 txn queue (ms) | plan share |\n\
+         |---:|---:|---:|---:|---:|"
+    );
+    for (n, rate, p95, queue, share) in summary {
+        println!("| {n} | {rate:.0} | {p95:.2} | {queue:.2} | {share:.0}% |");
     }
 }
