@@ -29,11 +29,12 @@ import { registerChain } from "../control/migrations.ts";
 import { media0001 } from "../control/migrations/media/0001.ts";
 import { media0002 } from "../control/migrations/media/0002.ts";
 import { media0003 } from "../control/migrations/media/0003.ts";
+import { media0004 } from "../control/migrations/media/0004.ts";
 import { isUlid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import { forClient, isBusy, ORIGINAL_FS } from "./original-fs.ts";
 
-registerChain("media", [media0001, media0002, media0003], { formatVersion: 3, minReaderVersion: 1 });
+registerChain("media", [media0001, media0002, media0003, media0004], { formatVersion: 4, minReaderVersion: 1 });
 
 export interface LinkedFolder {
   readonly id: string;

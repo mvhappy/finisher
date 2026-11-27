@@ -12,7 +12,7 @@
 //    size change is `asset.update`'s to refuse: OD12 keeps the dimensions);
 // 5–6. `asset.update`'s own checks pass (its `tooShort` is condition 5: every clip's source range
 //    on every timeline of the branch; `refreshOp` answers a refusal, nothing committed);
-// 7. the new fingerprint is not one a person declined (the row's `declined`).
+// 7. the new fingerprint is not one a person declined (`declined.ts`, and the row's `declined`).
 // It is never done on a protected branch (5E) nor on a branch in a live agent session's subtree.
 // Any failed condition commits nothing and lists the asset (`listed`) with its reasons, for Task
 // 28's one-click refresh; `refreshable` tells the export preflight whether a changed original
@@ -41,6 +41,7 @@ import { fingerprintMatches } from "./asset-url.ts";
 import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { type AssetRecord, type RefreshDeps, type RefreshHeld, refreshOp } from "./refresh-op.ts";
 import { assetFile } from "./roots.ts";
+import type { DeclinedFiles } from "./declined.ts";
 import { type FileId, fileIdOf, type UnconfinedSessions, type VettedOriginals, type VettedRow } from "./vetted.ts";
 
 /** The author of an automatic refresh. */
@@ -53,6 +54,8 @@ const HARD: ReadonlySet<string> = new Set(["refused", "mediaKindChanged", "notMe
 
 export interface AutoRefreshDeps extends RefreshDeps {
   readonly vetted: Pick<VettedOriginals, "get" | "list" | "refreshed">;
+  /** What a person kept the old file over (Task 28, `declined.ts`), with the row's own `declined`. */
+  readonly declined?: Pick<DeclinedFiles, "list">;
   readonly unconfined: Pick<UnconfinedSessions, "lastAt">;
   /** Every place an agent can write, canonical (module docs, condition 2). */
   readonly writeRoots: () => Promise<ReadonlyArray<string>>;
@@ -147,7 +150,7 @@ export class AutoRefresh {
     const t = await this.#trust(projectId, asset, record, this.#rootsOnce()).catch((e: unknown) => ({ held: [held("unreadable", { code: toFinError(e).code })] }));
     if ("held" in t) return [...t.held];
     const out = formatHeld(record, probed);
-    if (t.row.declined.includes(probed.fingerprint)) out.push(held("declined", { fingerprint: probed.fingerprint }));
+    if (this.#declinedOf(projectId, asset).includes(probed.fingerprint)) out.push(held("declined", { fingerprint: probed.fingerprint }));
     return out;
   }
 
@@ -165,9 +168,14 @@ export class AutoRefresh {
     return out;
   }
 
-  /** Whether the asset's file now is one a person declined (the vetted row's `declined`). */
+  /** The fingerprints a person declined for the asset: `declined_files` and the vetted row's own. */
+  #declinedOf(projectId: string, asset: string): string[] {
+    return [...new Set([...(this.#deps.declined?.list(projectId, asset) ?? []), ...(this.#deps.vetted.get(projectId, asset)?.declined ?? [])])];
+  }
+
+  /** Whether the asset's file now is one a person declined. */
   async #declinedNow(projectId: string, asset: string, record: AssetRecord): Promise<boolean> {
-    const declined = this.#deps.vetted.get(projectId, asset)?.declined ?? [];
+    const declined = this.#declinedOf(projectId, asset);
     if (declined.length === 0) return false;
     const file = await Effect.runPromise(Effect.result(assetFile(this.#deps.registry, projectId, asset, record)));
     if (file._tag === "Failure") return false;
@@ -293,6 +301,8 @@ export class AutoRefresh {
       return { asset, listed: reasons };
     };
     if (branchHeld.length > 0) return list(branchHeld);
+    // A file a person kept the old one over is never refreshed to nor listed again, vetted or not (Task 28).
+    if (await this.#declinedNow(projectId, asset, record).catch(() => false)) return { asset, declined: true };
     let trust: Trust;
     try {
       trust = await this.#trust(projectId, asset, record, roots);
@@ -309,7 +319,7 @@ export class AutoRefresh {
       const id = now === row.path ? await fileIdOf(row.path) : undefined;
       if (id === undefined || id.dev !== ident.dev || id.ino !== ident.ino) return [held("linkChanged", { during: "probe" })];
       const h = formatHeld(rec, probed);
-      if (row.declined.includes(probed.fingerprint)) h.push(held("declined", { fingerprint: probed.fingerprint }));
+      if (this.#declinedOf(projectId, asset).includes(probed.fingerprint)) h.push(held("declined", { fingerprint: probed.fingerprint }));
       return h;
     };
     const ran = await Effect.runPromise(Effect.result(refreshOp(this.#deps, { projectId, branch, asset, fingerprint, author: REFRESH_AUTHOR, path: row.path, accept })));

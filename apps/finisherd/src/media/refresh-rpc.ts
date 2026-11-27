@@ -12,8 +12,8 @@
 //   left as it is. A refresh moves the vetted row to the new file (`how: refresh`, by the person).
 // - A refusal of `asset.update` commits nothing and keeps the old caches: the answer names the
 //   reason as a notice and offers `relink` and `keep`; nothing changes until one is asked for.
-//   `keep` declines the new fingerprint (the vetted row's `declined`, Task 27 condition 7), so it
-//   is not refreshed to on its own; `relink` is not built yet (OD2d: `item.relink` follows).
+//   `keep` declines the new fingerprint for any asset (`declined.ts`, Task 27 condition 7), so it
+//   is not refreshed to on its own nor offered again; `relink` is not built yet (OD2d: `item.relink` follows).
 // - An agent session's or an MCP principal's call is refused (`SCOPE_DENIED {reason:
 //   agentSession}`; sessions also by `SESSION_REFUSED_RPCS`).
 import type { FinError, Principal, Probe } from "@finisher/contracts";
@@ -25,6 +25,7 @@ import { type AutoRefresh, fileHolds } from "./refresh.ts";
 import { type AssetRecord, type RefreshDeps, type RefreshOutcome, refreshOp } from "./refresh-op.ts";
 import { assetFile } from "./roots.ts";
 import { fileIdOf, type VettedOriginals, vettedBy } from "./vetted.ts";
+import type { DeclinedFiles } from "./declined.ts";
 
 export interface MediaRefreshRequest {
   readonly projectId: string;
@@ -38,7 +39,9 @@ export interface MediaRefreshRequest {
 }
 
 export interface MediaRefreshDeps extends RefreshDeps {
-  readonly vetted?: Pick<VettedOriginals, "refreshed" | "decline">;
+  readonly vetted?: Pick<VettedOriginals, "refreshed">;
+  /** Where a keep is remembered (`declined.ts`); without it a keep is refused as unavailable. */
+  readonly declined?: Pick<DeclinedFiles, "add">;
   readonly auto?: Pick<AutoRefresh, "reasonsFor" | "changedOn" | "forget">;
 }
 
@@ -133,13 +136,15 @@ export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | unde
     const author = req.author ?? (principal === undefined ? "local" : `${principal.kind}:${principal.id}`);
     if (req.dryRun !== true) yield* checkExpect(deps, req.projectId, assets, records, expected);
     if (req.action === "keep") {
+      const declined = deps.declined;
+      if (declined === undefined) return yield* Effect.fail(finError("SERVER_UNAVAILABLE", "a keep is not remembered here", { feature: "mediaRefresh" }));
       return {
         assets: assets.map((asset) => {
           const to = expected.get(asset)!;
-          // Kept on the vetted row (Task 27 condition 7); an asset with no row has nowhere to keep it.
-          const kept = deps.vetted?.decline(req.projectId, asset, to) === true;
-          if (kept) deps.auto?.forget(req.projectId, branch, asset);
-          return { asset, fingerprint: recordOf(asset).fingerprint, to, kept, ...(kept ? {} : { reasons: [{ reason: "noVettedRow" }] }) };
+          // Remembered for any asset, vetted or not (owner, 2026-11-27): never refreshed to on its own.
+          declined.add(req.projectId, asset, to);
+          deps.auto?.forget(req.projectId, branch, asset);
+          return { asset, fingerprint: recordOf(asset).fingerprint, to, kept: true };
         }),
       };
     }

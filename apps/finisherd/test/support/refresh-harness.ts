@@ -12,6 +12,7 @@ import { type ControlStore, openControlStore } from "../../src/control/db.ts";
 import { toFinError } from "../../src/errors.ts";
 import { AutoRefresh, type AutoRefreshDeps } from "../../src/media/refresh.ts";
 import { fileIdOf, UnconfinedSessions, VettedOriginals } from "../../src/media/vetted.ts";
+import { DeclinedFiles } from "../../src/media/declined.ts";
 
 export let work: string;
 const engines: Engine[] = [];
@@ -93,6 +94,7 @@ export async function setup(opts: Setup = {}) {
   stores.push(control);
   const vetted = new VettedOriginals(control.db, { clock });
   const unconfined = new UnconfinedSessions(control.db, clock);
+  const declined = new DeclinedFiles(control.db, clock);
   if (opts.vet !== false) {
     vetted.refreshed(engine.projectId, asset, { path: realpathSync(clip), fileId: (await fileIdOf(clip))!, fingerprint: p.fingerprint as string, by: "person" });
   }
@@ -138,6 +140,7 @@ export async function setup(opts: Setup = {}) {
     },
     projects,
     vetted,
+    declined,
     unconfined,
     writeRoots: async () => writeRoots,
     protectedBranches: () => protectedIds,
@@ -152,7 +155,7 @@ export async function setup(opts: Setup = {}) {
   const tick = (ms = 1_000) => {
     now += ms;
   };
-  return { deps, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick, setOnSnapshot };
+  return { deps, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick, setOnSnapshot };
 }
 
 

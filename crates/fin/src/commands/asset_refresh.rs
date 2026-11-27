@@ -185,7 +185,7 @@ fn refused_to_agents(kind: &str, a: &RefreshArgs) -> CoreError {
 
 fn confirmation(reason: &str, message: &str) -> CoreError {
     CoreError::new("CONFIRMATION_REQUIRED", message)
-        .with_details(json!({ "command": "asset.refresh", "reason": reason }))
+        .with_details(json!({ "tag": "media.refresh", "reason": reason }))
 }
 
 fn terminal() -> bool {

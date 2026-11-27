@@ -197,7 +197,7 @@ describe("automatic refresh (6E Task 27)", () => {
     const next = join(s.base, "next.mp4");
     testHooks!.writeFixtureMp4(next, { seconds: 5, fps: 25, audio: true, sampleRate: 48_000 });
     const fp = (JSON.parse(await probe(next)) as { fingerprint: string }).fingerprint;
-    s.control.db.prepare("UPDATE vetted_originals SET declined = ? WHERE asset = ?").run(JSON.stringify([fp]), s.asset);
+    s.declined.add(s.pid, s.asset, fp);
     copyFileSync(next, s.clip);
     // Not refreshed, and not listed again: the person's decision stands (Task 28).
     expect(await s.consider()).toEqual([{ asset: s.asset, declined: true }]);

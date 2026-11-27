@@ -18,9 +18,9 @@ const AGENT = { ...PERSON, kind: "agent", id: "01jf00000000000000000sess9", huma
 const MCP = { ...PERSON, kind: "mcp", id: "m1", human: false } as unknown as Principal;
 
 const call = (s: S, req: Partial<MediaRefreshRequest>, who: Principal = PERSON) =>
-  Effect.runPromise(mediaRefresh({ ...s.deps, vetted: s.vetted, auto: s.auto }, who, undefined, { projectId: s.pid, branch: "main", asset: s.asset, ...req })) as Promise<MediaRefreshAnswer>;
+  Effect.runPromise(mediaRefresh({ ...s.deps, vetted: s.vetted, declined: s.declined, auto: s.auto }, who, undefined, { projectId: s.pid, branch: "main", asset: s.asset, ...req })) as Promise<MediaRefreshAnswer>;
 const fails = (s: S, req: Partial<MediaRefreshRequest>, who: Principal = PERSON) =>
-  Effect.runPromise(Effect.flip(mediaRefresh({ ...s.deps, vetted: s.vetted, auto: s.auto }, who, undefined, { projectId: s.pid, branch: "main", asset: s.asset, ...req }))) as Promise<FinError>;
+  Effect.runPromise(Effect.flip(mediaRefresh({ ...s.deps, vetted: s.vetted, declined: s.declined, auto: s.auto }, who, undefined, { projectId: s.pid, branch: "main", asset: s.asset, ...req }))) as Promise<FinError>;
 
 /** The dry run's one answer. */
 async function dry(s: S, req: Partial<MediaRefreshRequest> = {}) {
@@ -130,10 +130,10 @@ describe("media.refresh (6E Task 28)", () => {
     const to = (await dry(s)).to!;
     const kept = await call(s, { action: "keep", expect: [{ asset: s.asset, fingerprint: to }] });
     expect(kept.assets).toEqual([expect.objectContaining({ asset: s.asset, to, kept: true })]);
-    expect(s.vetted.get(s.pid, s.asset)!.declined).toEqual([to]);
+    expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
     // Kept again: declined once.
     await call(s, { action: "keep", expect: [{ asset: s.asset, fingerprint: to }] });
-    expect(s.vetted.get(s.pid, s.asset)!.declined).toEqual([to]);
+    expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
     // Never refreshed to on its own, and the notice is not repeated: not listed, not offered.
     expect(await s.consider()).toEqual([{ asset: s.asset, declined: true }]);
     expect(s.auto.listed(s.pid)).toEqual([]);
@@ -145,15 +145,22 @@ describe("media.refresh (6E Task 28)", () => {
     const s = await setup();
     s.rewrite({ seconds: 5 });
     expect(await fails(s, { action: "keep", dryRun: true })).toMatchObject({ code: "INVALID_REQUEST", details: { field: "action", reason: "dryRun" } });
-    expect(s.vetted.get(s.pid, s.asset)!.declined).toEqual([]);
+    expect(s.declined.list(s.pid, s.asset)).toEqual([]);
   }, 60_000);
 
-  test("an asset with no vetted row has nowhere to keep it: said so", async () => {
+  test("a keep is remembered for an asset with no vetted row too (owner, 2026-11-27: declined_files)", async () => {
     const s = await setup({ vet: false });
     s.rewrite({ seconds: 5 });
     const to = (await dry(s)).to!;
     const a = await call(s, { action: "keep", expect: [{ asset: s.asset, fingerprint: to }] });
-    expect(a.assets).toEqual([{ asset: s.asset, fingerprint: expect.any(String), to, kept: false, reasons: [{ reason: "noVettedRow" }] }]);
+    expect(a.assets).toEqual([{ asset: s.asset, fingerprint: expect.any(String), to, kept: true }]);
+    expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+    // Not offered again, by --all or the background refresh.
+    expect((await call(s, { asset: undefined, all: true, dryRun: true })).assets).toEqual([]);
+    expect(await s.consider()).toEqual([{ asset: s.asset, declined: true }]);
+    // Removing the asset forgets it.
+    s.declined.recorded(s.pid, { diff: { changes: [{ kind: "asset", id: s.asset, change: "removed" }] } } as never);
+    expect(s.declined.list(s.pid, s.asset)).toEqual([]);
   }, 60_000);
 
   test("only a person confirms: a plugin is refused too (review S2)", async () => {
