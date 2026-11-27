@@ -541,3 +541,24 @@ fn an_unanswered_run_gives_each_command_a_fix_it_can_follow() {
     let fix = r.json["error"]["fix"].as_str().unwrap();
     assert!(fix.contains("fin transcript show c1 --no-wait"), "{fix}");
 }
+
+/// Owner decision 2026-11-27: a plan session's `fin transcript show` whose analyzer's models are
+/// not ready meets the server's `MODEL_MISSING {models}` (no fetch starts; the server knows the
+/// session's mode): `fin` prints it as sent, exit 5, and asks nothing again.
+#[test]
+fn a_plan_sessions_missing_models_are_model_missing_exit_5() {
+    let fake = server(|_| {
+        Reply::fail(
+            "MODEL_MISSING",
+            json!({ "models": ["parakeet-tdt-0.6b", "wav2vec2-base"] }),
+        )
+    });
+    let r = run(&fake, &["transcript", "show", "c1"]);
+    assert_error(&r, 5, "MODEL_MISSING");
+    assert_eq!(
+        r.json["error"]["details"],
+        json!({ "models": ["parakeet-tdt-0.6b", "wav2vec2-base"] })
+    );
+    assert_eq!(r.json["error"]["fix"], "scripted", "the server's own fix");
+    assert_eq!(runs(&fake).len(), 1, "{:?}", fake.tags());
+}
