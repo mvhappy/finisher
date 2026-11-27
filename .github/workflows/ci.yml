@@ -65,7 +65,7 @@ jobs:
         if: runner.os == 'Linux'
         # mesa-vulkan-drivers is lavapipe (the software Vulkan adapter FIN_GPU=software picks);
         # libvulkan1 is the loader the `ash` crate opens at run time.
-        run: sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1
       - name: Check cmake (every runner image ships it; SVT-AV1 is built with it)
         if: runner.os != 'Linux'
         shell: bash
@@ -145,7 +145,7 @@ jobs:
         run: cargo test --release -p fin-fetch
       - name: fin-registry's test hooks (the fixtures' unsynced writes, #556)
         # Alone, as fin-fetch's line: `test-hooks` must not unify into the default members' build.
-        run: cargo test --release -p fin-registry --features test-hooks --lib atomic::
+        run: "cargo test --release -p fin-registry --features test-hooks --lib atomic::"
       - name: Plugin conformance (both example plugins through `fin-plugin test --profile command`; the harness's tests)
         # The plugin tooling and the examples are outside the default members, so they are tested
         # here: the Rust example runs from its build output (`--exec`), the TypeScript one from

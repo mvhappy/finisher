@@ -417,6 +417,7 @@ export function connect(opts: ConnectOptions): WireClient {
     mediaUrl: (params) => call("media.url", params),
     mediaPreviewFrames: (params) => call("media.previewFrames", params),
     mediaTemplateVerdict: (params) => call("media.templateVerdict", params),
+    fontsUrl: (params) => call("fonts.url", params),
     mediaProxy: (params) => call("media.proxy", params),
     mediaPcm: (params) => call("media.pcm", params),
     jobsWatch: (params, signal) => stream("jobs.watch", params, signal),
