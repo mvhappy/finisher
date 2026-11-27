@@ -14,4 +14,4 @@ Goal: D51 Task 4b (#323): typed, closed details for the 51 `agent` error codes.
 
 ## Last verification
 - 115 finisherd test files strict (FIN_STRICT_ERRORS=1), 20 batches: green after fixes; reruns green.
-- fin cli tests strict + FIN_REQUIRE_SERVER: cli_agent/approval/apply/apply_paper/asset_add/workspace/context/transcript?/alias/jobs_online ok.
+- fin cli tests strict + FIN_REQUIRE_SERVER: cli_agent/approval/apply/apply_paper/asset_add/workspace/context/transcript/alias/jobs_online ok; cli_output_schema 1 failure (above).
