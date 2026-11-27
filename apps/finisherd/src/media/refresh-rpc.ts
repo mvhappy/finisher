@@ -58,7 +58,7 @@ export interface MediaRefreshAssetAnswer {
   readonly unchanged?: true;
   readonly kept?: boolean;
   readonly changed?: true;
-  readonly error?: { readonly code: string; readonly message: string };
+  readonly error?: { readonly code: string; readonly message: string; readonly details?: Record<string, unknown> };
 }
 
 export interface MediaRefreshAnswer {
@@ -154,7 +154,7 @@ export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | unde
           ? Effect.flatMap(refreshOp(deps, { ...base, dryRun: true }), (o) => Effect.tryPromise({ try: () => dryAnswer(deps, req.projectId, branch, asset, record, o), catch: toFinError }))
           : Effect.flatMap(refreshOp(deps, { ...base, accept: async (p) => (p.fingerprint === want ? [] : [{ reason: "changed" }]) }), (o) => Effect.tryPromise({ try: () => realAnswer(deps, req.projectId, branch, asset, record, principal, o), catch: toFinError }));
       const r = yield* Effect.result(one);
-      out.push(r._tag === "Success" ? r.success : { asset, fingerprint: record.fingerprint, error: { code: r.failure.code, message: r.failure.message } });
+      out.push(r._tag === "Success" ? r.success : { asset, fingerprint: record.fingerprint, error: { code: r.failure.code, message: r.failure.message, ...(r.failure.details == null ? {} : { details: { ...(r.failure.details as Record<string, unknown>) } }) } });
     }
     return req.dryRun === true ? { assets: out, dryRun: true } : { assets: out };
   });
@@ -171,7 +171,7 @@ function assetsOf(deps: MediaRefreshDeps, req: MediaRefreshRequest, branch: stri
   if (req.all !== true) return Effect.fail(finError("INVALID_REQUEST", "name an asset, or ask for all of them", { field: "asset", reason: "missing" }, "pass `asset`, or `all: true`"));
   // A real call of `all` refreshes what the person confirmed (`expect`): an asset that changed
   // only since the dry run was not shown, and one whose dry run failed has no `to` to confirm.
-  if (req.dryRun !== true && req.action !== "keep" && req.expect !== undefined) {
+  if (req.dryRun !== true && req.expect !== undefined) {
     return Effect.succeed([...new Set(req.expect.map((e) => e.asset))].filter((a) => Object.hasOwn(records, a) && typeof records[a]!.fingerprint === "string"));
   }
   const auto = deps.auto;

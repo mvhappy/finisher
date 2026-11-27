@@ -56,7 +56,7 @@ export const MediaRefreshAsset = Schema.Struct({
   /** The file changed again during the call: nothing committed for it. */
   changed: Schema.optional(Schema.Literal(true)),
   /** This asset could not be refreshed or read (the others are answered on their own). */
-  error: Schema.optional(Schema.Struct({ code: Schema.String, message: Schema.String })),
+  error: Schema.optional(Schema.Struct({ code: Schema.String, message: Schema.String, details: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)) })),
 });
 
 export const MediaRefreshSuccess = Schema.Struct({ assets: Schema.Array(MediaRefreshAsset), dryRun: Schema.optional(Schema.Boolean) });

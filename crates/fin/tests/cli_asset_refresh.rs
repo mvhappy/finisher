@@ -388,3 +388,66 @@ fn fin_asset_refresh_asset_error_fails() {
         json!([{ "asset": "a1", "fingerprint": "fp-a1-new" }])
     );
 }
+
+/// Review 1: a refused asset is listed but never confirmed: `expect` names only what is asked.
+#[test]
+fn fin_asset_refresh_all_never_confirms_a_refused_asset() {
+    let s = server(vec![changed("a1"), refused("a2")]);
+    let run = s.run(&["asset", "refresh", "--all", "--yes"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let calls = refresh_calls(&s);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[1]["expect"],
+        json!([{ "asset": "a1", "fingerprint": "fp-a1-new" }])
+    );
+}
+
+/// Review 2: an asset's error keeps its details, so a code whose row needs some is whole.
+#[test]
+fn fin_asset_refresh_asset_error_keeps_its_details() {
+    let s = Scripted::start(|tag, payload| {
+        if tag != "media.refresh" {
+            return basics(tag).unwrap_or_else(|| Reply::fail("INTERNAL", json!({})));
+        }
+        assert_eq!(
+            payload["dryRun"], true,
+            "nothing is confirmed past a failed dry run"
+        );
+        Reply::Ok(
+            json!({ "assets": [{ "asset": "a1", "fingerprint": "f", "error": { "code": "MEDIA_LIMIT", "message": "the file is too large to probe here", "details": { "limit": "memory" } } }], "dryRun": true }),
+        )
+    });
+    let run = s.run(&["asset", "refresh", "a1", "--yes"]);
+    assert_error(&run, 3, "MEDIA_LIMIT");
+    assert_eq!(run.json["error"]["details"]["limit"], "memory");
+}
+
+/// Review 5: `--relink` hears the server's refusal without a terminal, not a question's.
+#[test]
+fn fin_asset_refresh_relink_needs_no_terminal() {
+    let s = server(vec![refused("a1")]);
+    let run = s.run(&["asset", "refresh", "a1", "--relink"]);
+    assert_error(&run, 3, "INVALID_REQUEST");
+    assert_eq!(run.json["error"]["details"]["reason"], "notYet");
+}
+
+/// Review 4: a file that changed again during the call fails as one that changed before it.
+#[test]
+fn fin_asset_refresh_changed_during_the_call_fails() {
+    let s = Scripted::start(|tag, payload| {
+        if tag != "media.refresh" {
+            return basics(tag).unwrap_or_else(|| Reply::fail("INTERNAL", json!({})));
+        }
+        if payload["dryRun"] == true {
+            return Reply::Ok(json!({ "assets": [changed("a1")], "dryRun": true }));
+        }
+        Reply::Ok(
+            json!({ "assets": [{ "asset": "a1", "fingerprint": "old", "to": "fp-a1-newer", "changed": true }] }),
+        )
+    });
+    let run = s.run(&["asset", "refresh", "a1", "--yes"]);
+    assert_error(&run, 3, "INVALID_REQUEST");
+    assert_eq!(run.json["error"]["details"]["reason"], "changed");
+    assert_eq!(run.json["error"]["details"]["field"], "expect");
+}

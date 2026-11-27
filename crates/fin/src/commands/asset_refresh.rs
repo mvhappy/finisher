@@ -86,7 +86,8 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
         );
     }
     let ask = !g.dry_run && !a.yes;
-    if ask && !terminal() {
+    // `--relink` is refused by the server first (OD2d): no terminal is needed to hear it.
+    if ask && !a.relink && !terminal() {
         return Err(confirmation("noTerminal", "fin asset refresh asks a person to confirm, and no terminal is attached")
             .with_fix("run it in a terminal to see what changed and confirm, pass --yes in a script of your own, or --dry-run to list only"));
     }
@@ -103,12 +104,14 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
     }
     let listed = backend.project_call("media.refresh", dry)?;
     let assets = listed["assets"].as_array().cloned().unwrap_or_default();
-    // Every file the dry run read is named (an `--all` call checks each), the refused ones too.
+    let can = |x: &&Value| x["to"].is_string() && (a.keep || x.get("refused").is_none());
+    // Only what the person is asked about is confirmed (review 1): a refused asset is never sent,
+    // so it cannot pass between the question and the call (OD2b: nothing changes unasked).
     let expect: Vec<Value> = assets
         .iter()
+        .filter(can)
         .filter_map(|x| Some(json!({ "asset": x["asset"], "fingerprint": x["to"].as_str()? })))
         .collect();
-    let can = |x: &&Value| x["to"].is_string() && (a.keep || x.get("refused").is_none());
     let count = assets.iter().filter(can).count();
     let shown = || assets.iter().map(listed_line).collect::<Vec<_>>();
     if g.dry_run || count == 0 {
@@ -314,13 +317,31 @@ fn reasons(x: &Value) -> String {
 }
 
 /// The first asset any of `answers` came back with an `error` for, as this command's error (its
-/// code, so its exit), the lines of every asset in its message: the others were answered.
+/// code and details, so its exit), the lines of every asset in its message: the others were
+/// answered. A file that changed again during the call is refused as one that changed before it
+/// (`INVALID_REQUEST {field: expect, reason: changed}`, review 4).
 fn errored(answers: &[&Value], lines: &[String]) -> Result<(), CoreError> {
-    let Some(x) = answers
-        .iter()
-        .flat_map(|r| r["assets"].as_array().into_iter().flatten())
-        .find(|x| x.get("error").is_some())
-    else {
+    let all = || {
+        answers
+            .iter()
+            .flat_map(|r| r["assets"].as_array().into_iter().flatten())
+    };
+    if let Some(x) = all().find(|x| x["changed"] == true) {
+        let asset = x["asset"].as_str().unwrap_or("?");
+        return Err(CoreError::new(
+            "INVALID_REQUEST",
+            format!(
+                "the file of asset {asset} changed again during the refresh: {}",
+                lines.join("; ")
+            ),
+        )
+        .with_details(json!({ "field": "expect", "reason": "changed", "asset": asset }))
+        .with_fix(format!(
+            "run fin asset refresh {} again and confirm what it lists now",
+            quote(asset)
+        )));
+    }
+    let Some(x) = all().find(|x| x.get("error").is_some()) else {
         return Ok(());
     };
     let (asset, e) = (x["asset"].as_str().unwrap_or("?"), &x["error"]);
@@ -330,6 +351,10 @@ fn errored(answers: &[&Value], lines: &[String]) -> Result<(), CoreError> {
         ));
     if let Some(code) = e["code"].as_str() {
         err.code = code.to_string();
+    }
+    // The asset's own details (review 2): a code whose catalogue row needs some has them.
+    if let Some(d) = e.get("details").filter(|d| d.is_object()) {
+        err = err.with_details(d.clone());
     }
     Err(err)
 }
