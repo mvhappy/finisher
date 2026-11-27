@@ -11,6 +11,9 @@ pub struct Previous {
     pub record: Option<String>,
     /// `lease.json` was damaged (its writer is unknown).
     pub damaged: bool,
+    /// The replaced record read released (let go on a clean close or an idle release): a
+    /// re-take, not a takeover (the cross-host harness tells them apart by it).
+    pub released: bool,
     /// The claim files below the new epoch seen while acquiring, with their owners (`None`:
     /// unreadable).
     pub claims: Vec<(u64, Option<String>)>,
@@ -39,6 +42,7 @@ mod tests {
         let p = |record: Option<&str>, damaged, claims: Vec<(u64, Option<&str>)>| Previous {
             record: record.map(str::to_string),
             damaged,
+            released: false,
             claims: claims
                 .into_iter()
                 .map(|(e, o)| (e, o.map(str::to_string)))

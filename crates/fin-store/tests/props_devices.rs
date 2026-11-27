@@ -24,9 +24,14 @@
 //!   child's before its parent's, too), and still converges.
 //!
 //! The forced tag collision (two devices sharing one server id) is the collision machinery's
-//! case (`branch_collide`); stage 3 adds concurrent servers.
-//! 32 cases by default; `PROPTEST_CASES` overrides.
+//! case (`branch_collide`).
+//!
+//! Stage 3 (§4.9.3, §4.9.6): servers open at once, each holding different branches' leases,
+//! in `concurrent` (`props_devices_concurrent`).
+//! 32 cases by default (24 for `concurrent`); `PROPTEST_CASES` overrides.
 
+#[path = "props_devices/concurrent.rs"]
+mod concurrent;
 mod integration_support;
 mod props_common;
 

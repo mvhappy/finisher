@@ -6867,7 +6867,7 @@
     },
     "GpuUnavailable": {
       "additionalProperties": false,
-      "description": "`GPU_UNAVAILABLE`: no GPU to draw or decode on. `reason`: the compositor's (`fin-compositor`)\n`noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`), `unknownChoice`\nand `badAdapterPin` (the `env` variable and its `value`: `FIN_GPU`; `FIN_GPU_ADAPTER` or D3D11VA's `FIN_D3D11VA_ADAPTER`),\n`pinOutsideChoice` (`wanted`), `adapterMissing` (`wanted`, the last enumeration's pins\n`seen`, `attempts`; D3D11VA's names its `backend`), `noDevice` (`choice`, `pinned`); a\nhardware decoder's `deviceRemoved` (`backend`; D3D11VA's failed `call` and its `hr`) or\n`stalled` (`backend`, `stalledMs`); a frame feed's `adapterChanged` (the `expected` GPU and\nthe worker's `actual` one); `finisherd`'s `noAdapter` and `driverUnknown` for a frame feed.",
+      "description": "`GPU_UNAVAILABLE`: no GPU to draw or decode on. `reason`: the compositor's (`fin-compositor`)\n`noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`; the browser's `Gpu::open_web`\nsends `choice: webgpu`, and `noDevice` from it is never `pinned`), `unknownChoice`\nand `badAdapterPin` (the `env` variable and its `value`: `FIN_GPU`; `FIN_GPU_ADAPTER` or D3D11VA's `FIN_D3D11VA_ADAPTER`),\n`pinOutsideChoice` (`wanted`), `adapterMissing` (`wanted`, the last enumeration's pins\n`seen`, `attempts`; D3D11VA's names its `backend`), `noDevice` (`choice`, `pinned`); a\nhardware decoder's `deviceRemoved` (`backend`; D3D11VA's failed `call` and its `hr`) or\n`stalled` (`backend`, `stalledMs`); a frame feed's `adapterChanged` (the `expected` GPU and\nthe worker's `actual` one); `finisherd`'s `noAdapter` and `driverUnknown` for a frame feed.",
       "properties": {
         "actual": {
           "anyOf": [
@@ -7674,9 +7674,31 @@
     },
     "InvalidArgument": {
       "additionalProperties": false,
-      "description": "`INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range\nthat is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);\nthe worklet's own check sends `{}`.",
+      "description": "`INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range\nthat is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);\nthe worklet's own check sends `{}`. The compositor binding (6F Task 8) names the argument\nit refused (`field`: `canvasFormat` or `colour` with its `value`, `rgba` with the\n`expected` and `actual` byte counts, `planJson`).",
       "properties": {
+        "actual": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "call": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "field": {
           "type": [
             "string",
             "null"
@@ -7707,6 +7729,12 @@
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
             "null"
           ]
         }

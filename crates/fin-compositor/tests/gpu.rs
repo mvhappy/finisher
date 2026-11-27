@@ -5,6 +5,8 @@
 //! `--nocapture` prints each case's measures and timings. Not on WASI (no wgpu there).
 
 #![cfg(not(target_os = "wasi"))]
+// Timings only: `Instant` is native here (clippy.toml keeps it out of the library, 6F Task 8).
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 

@@ -3115,7 +3115,8 @@ export interface GpuOutOfMemory {
 }
 /**
  * `GPU_UNAVAILABLE`: no GPU to draw or decode on. `reason`: the compositor's (`fin-compositor`)
- * `noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`), `unknownChoice`
+ * `noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`; the browser's `Gpu::open_web`
+ * sends `choice: webgpu`, and `noDevice` from it is never `pinned`), `unknownChoice`
  * and `badAdapterPin` (the `env` variable and its `value`: `FIN_GPU`; `FIN_GPU_ADAPTER` or D3D11VA's `FIN_D3D11VA_ADAPTER`),
  * `pinOutsideChoice` (`wanted`), `adapterMissing` (`wanted`, the last enumeration's pins
  * `seen`, `attempts`; D3D11VA's names its `backend`), `noDevice` (`choice`, `pinned`); a
@@ -3418,17 +3419,23 @@ export interface InvalidArgs {
 /**
  * `INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range
  * that is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);
- * the worklet's own check sends `{}`.
+ * the worklet's own check sends `{}`. The compositor binding (6F Task 8) names the argument
+ * it refused (`field`: `canvasFormat` or `colour` with its `value`, `rgba` with the
+ * `expected` and `actual` byte counts, `planJson`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "InvalidArgument".
  */
 export interface InvalidArgument {
+  actual?: number | null;
   call?: string | null;
+  expected?: number | null;
+  field?: string | null;
   from?: number | null;
   sample?: number | null;
   status?: number | null;
   to?: number | null;
+  value?: string | null;
 }
 /**
  * `INVALID_FORMAT`: a stored or sent document that does not decode or breaks its format: a
@@ -10005,11 +10012,15 @@ export const InvalidArgsSchema = Schema.Struct({
 });
 export const invalidArgsMatches: Same<typeof InvalidArgsSchema.Type, InvalidArgs> = true;
 export const InvalidArgumentSchema = Schema.Struct({
+  actual: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   call: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
   from: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   sample: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   status: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   to: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  value: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const invalidArgumentMatches: Same<typeof InvalidArgumentSchema.Type, InvalidArgument> = true;
 export const InvalidFormatSchema = Schema.Struct({

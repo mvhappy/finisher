@@ -5,7 +5,8 @@
 //!   Linux, `CLOCK_MONOTONIC` on macOS, `QueryInterruptTimePrecise` on Windows). Comparable
 //!   between processes on one host only.
 //! - `wall`: Unix nanoseconds of the wall clock, plus `--wall-skew-ms` (emulated skew).
-//! - `epoch`, `lease`: the lease as this store sees it, where one is open.
+//! - `epoch`, `lease`: the lease as this store sees it, where one is open; `leaseBranch`: the
+//!   branch that lease is of (an id), on a node that reports one (`--branch`, `branch_node`).
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -82,6 +83,8 @@ pub struct Emitter {
     label: String,
     wall_skew_ns: i64,
     pub server: Option<String>,
+    /// The branch whose lease the node reports (`leaseBranch`), once known.
+    pub branch: Option<String>,
     clock_seq: u64,
 }
 
@@ -91,6 +94,7 @@ impl Emitter {
             label: label.to_string(),
             wall_skew_ns: wall_skew_ms.saturating_mul(1_000_000),
             server: None,
+            branch: None,
             clock_seq: 0,
         }
     }
@@ -112,6 +116,9 @@ impl Emitter {
             let (state, epoch) = lease_parts(l);
             m.insert("lease".into(), json!(state));
             m.insert("epoch".into(), json!(epoch));
+            if let Some(b) = &self.branch {
+                m.insert("leaseBranch".into(), json!(b));
+            }
         }
         match fields {
             Value::Object(f) => m.extend(f),

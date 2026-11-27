@@ -20,6 +20,9 @@ pub const NAME: &str = "fin-wasm";
 
 #[cfg(feature = "main")]
 pub mod codec;
+/// The compositor binding's argument checks and refusals (Task 8).
+#[cfg(feature = "main")]
+pub mod compositor;
 #[cfg(feature = "main")]
 pub mod demux;
 /// Pinned font files fetched through `fonts.url`, for the session's measurer (Task 5).
