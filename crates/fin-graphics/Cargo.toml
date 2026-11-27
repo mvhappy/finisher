@@ -90,3 +90,9 @@ blake3 = "1"
 fin-graphics = { path = ".", features = ["testing"] }
 fin-testfonts = { path = "../fin-testfonts" }
 sha2 = "0.11"
+
+[[example]]
+# T2's native side (6F Task 18): the generated corpus drawn by native thorvg, and the comparison
+# with dotlottie-web's buffers the harness writes.
+name = "t2_native"
+required-features = ["testing", "lottie"]

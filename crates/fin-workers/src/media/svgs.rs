@@ -43,7 +43,7 @@
 
 use std::io::Read;
 
-use fin_compositor::{LayerIssue, Picture, RgbaColour, RgbaPicture, base_box};
+use fin_compositor::{LayerIssue, Picture, RgbaColour, RgbaPicture};
 use fin_core::eval::Layer;
 use fin_core::{CoreError, FontPin, Project};
 use fin_graphics::svg::{Faces, SvgFacts};
@@ -208,11 +208,7 @@ fn unchecked(asset: &str, why: &str) -> LayerIssue {
 /// The scale an SVG of `intrinsic` size is drawn at in the output: its base box over its
 /// intrinsic size, times the larger transform scale, times the larger `out / timeline` ratio.
 fn effective_scale(intrinsic: Size, l: &Layer, ctx: &Ctx<'_>) -> f64 {
-    let fit = base_box(intrinsic, ctx.frame, l.fit).width / f64::from(intrinsic.width.max(1));
-    let [sx, sy] = l.transform.scale;
-    let out = (f64::from(ctx.out.width) / f64::from(ctx.frame.width.max(1)))
-        .max(f64::from(ctx.out.height) / f64::from(ctx.frame.height.max(1)));
-    fit * sx.abs().max(sy.abs()) * out
+    fin_media::layer_box::effective_scale(intrinsic, ctx.frame, l.fit, l.transform.scale, ctx.out)
 }
 
 /// The asset's bytes when they are the checked ones (`otherBytes` otherwise).

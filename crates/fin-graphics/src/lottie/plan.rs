@@ -16,8 +16,9 @@ use super::slots::{PlanSlot, SlotValue, plan_slot};
 /// The most frames (`op − ip`) a template may have: thorvg's shim refuses more at load
 /// (`FIN_TVG_MAX_FRAMES`; `tvg.rs` asserts the two are equal).
 pub const MAX_FRAMES: f32 = 1_000_000.0;
-/// The largest raster side drawn.
-pub const MAX_RASTER_SIDE: u32 = 8192;
+/// The largest raster side drawn (one definition in `fin-media`, which the export preflight's
+/// template bound shares: fin-node links no fin-graphics).
+pub use fin_media::raster::TEMPLATE_MAX_RASTER_SIDE as MAX_RASTER_SIDE;
 /// The most one frame may hold (its `budget::Budget`), on both sides.
 pub const PLAN_LIMIT: u64 = 768 << 20;
 /// The largest dotLottie file read (as the probe's whole-file limit).
@@ -54,10 +55,9 @@ pub fn intrinsic(p: &Prepared) -> Result<Size, CoreError> {
 
 /// The raster size of a template of `intrinsic` size drawn at `scale` (its effective scale in
 /// the output): the ladder size (`fin_media::raster::ladder_size`, 6D Decision 3), at most
-/// [`MAX_RASTER_SIDE`] a side. Never a canvas's or element's size.
-pub fn raster_size(intrinsic: Size, scale: f64) -> Size {
-    fin_media::raster::ladder_size(intrinsic, scale, MAX_RASTER_SIDE)
-}
+/// [`MAX_RASTER_SIDE`] a side. Never a canvas's or element's size. One definition in
+/// `fin-media` (`raster::template_raster_size`), shared with the export preflight.
+pub use fin_media::raster::template_raster_size as raster_size;
 
 /// A text slot's drawing scale for a raster at `raster_scale` raster px per template unit:
 /// [`TEXT_OVERSAMPLE`] times it, between 1/64 and `max` (`fin_captions::MAX_SCALE`).

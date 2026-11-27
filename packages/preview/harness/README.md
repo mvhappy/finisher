@@ -27,6 +27,12 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
   2D canvas of the page, so no compositing of the page is needed (Electron's hidden window has
   none). Frame ids are read with `scripts/e2e/look-lib.mjs` `readFrameId`. Until 6F Task 9's
   compositor provider lands, the engine's picture is the server-frames provider's.
+- The `pending` step (#321, arch D50) is `client-pending.ts`: a `PendingQueue` on the run's
+  session edits while the page holds both the commit's reply and its record on the stream (the
+  session's `ops.subscribe` goes through `holdable`), so the changed plan hash and the changed
+  canvas can only be the core's prediction; a `fin` edit lands before the release, and after it
+  the state equals a fresh snapshot's. The player the edit step mounted stays up until this step
+  unmounts it.
 - It needs the wasm and preview builds (`pnpm --filter @finisher/preview build`), `fin` and
   fin-node with its media worker built (`cargo build --release -p fin`,
   `pnpm --filter @finisher/fin-node build`) and a GPU adapter for the frame job (SwiftShader or

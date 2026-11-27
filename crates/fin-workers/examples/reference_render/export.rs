@@ -127,7 +127,7 @@ impl PictureProvider for Originals<'_> {
 }
 
 /// A decoded 8-bit 4:2:0 picture as tight NV12 planes (the worker's `nv12_of`).
-fn nv12_of(f: &DecodedFrame) -> Nv12Frame {
+pub(crate) fn nv12_of(f: &DecodedFrame) -> Nv12Frame {
     let (w, h) = (f.size.width as usize, f.size.height as usize);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let rows = |p: &fin_codecs::Plane, width: usize, height: usize| -> Vec<u8> {
@@ -152,7 +152,7 @@ fn nv12_of(f: &DecodedFrame) -> Nv12Frame {
 }
 
 /// A Y plane as grey RGBA: the luma weights sum to 1, so `ssim_luma` sees Y itself.
-fn grey(y: &[u8]) -> Vec<u8> {
+pub(crate) fn grey(y: &[u8]) -> Vec<u8> {
     y.iter().flat_map(|v| [*v, *v, *v, 255]).collect()
 }
 
