@@ -133,6 +133,8 @@ fn main() {
         // The export preflight (6E Task 8a): its facts and its report.
         g.subschema_for::<fin_media::export::preflight::PreflightFacts>();
         g.subschema_for::<fin_media::export::preflight::PreflightReport>();
+        // The size class each template of an export is checked at (6E Task 19).
+        g.subschema_for::<fin_media::export::template_sides::TemplateSide>();
         g.subschema_for::<fin_library::RawRel>();
         g.subschema_for::<fin_library::Expect>();
         g.subschema_for::<fin_library::ScanEntry>();

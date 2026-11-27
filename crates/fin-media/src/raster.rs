@@ -6,6 +6,10 @@
 
 use crate::info::Size;
 
+/// The largest raster side an SVG or Lottie layer is drawn at (6D Decision 13; the export
+/// preflight's template bound takes the same, 6E Task 19).
+pub const MAX_RASTER_SIDE: u32 = 8192;
+
 /// The ladder's step.
 const STEP: f64 = 1.1;
 

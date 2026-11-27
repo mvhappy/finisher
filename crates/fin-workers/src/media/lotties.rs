@@ -73,7 +73,7 @@ pub const CACHE_BYTES: usize = 256 << 20;
 /// Loaded templates kept, by the checked bytes' BLAKE3.
 pub const TEMPLATES_KEPT: usize = 4;
 /// The largest raster side drawn.
-pub const MAX_RASTER_SIDE: u32 = 8192;
+pub const MAX_RASTER_SIDE: u32 = fin_media::raster::MAX_RASTER_SIDE;
 /// The most one frame may hold (its [`Budget`]).
 pub const PLAN_LIMIT: u64 = 768 << 20;
 /// The largest dotLottie file read (as the probe's whole-file limit).

@@ -32,7 +32,8 @@
 use std::fs::File;
 use std::path::Path;
 
-use fin_core::eval::range::references;
+use fin_core::eval::range::{RangeRefs, references};
+use fin_core::eval::range_raster::scale_units;
 use fin_core::layout::TextMeasurer;
 use fin_core::view::timeline_end;
 use fin_core::{Asset, AssetKind, CoreError, Project, Rational};
@@ -41,7 +42,9 @@ use fin_library::types::{Expect, OpenError};
 use fin_media::export::facts::{
     AudioCodecFact, CodecFact, OriginalFact, OriginalState, RangeFacts, RenderFacts, VideoCodecFact,
 };
+use fin_media::export::template_sides::TemplateBound;
 use fin_media::jobs::RenderRange;
+use fin_media::layer_box::fit_scale;
 use fin_probe::FileMeta;
 use fin_store::Store;
 use serde_json::json;
@@ -119,10 +122,41 @@ pub fn facts(
         timeline: timeline.to_owned(),
         resolution: tl.resolution,
         range: RangeFacts::new(&range, end),
+        templates: template_bounds(&r.project, &refs),
         refs,
         originals,
         codecs,
     })
+}
+
+/// Each Lottie graphic item's `fit × S` (6E Task 19, `export::template_sides`): its range bound
+/// `S` (`RangeItem.raster`) times the base box's scale of its template's composition size in
+/// its timeline's frame. An item whose template is not a probed `lottieTemplate` of the project
+/// has none (the worker refuses it before thorvg sees it).
+fn template_bounds(p: &Project, refs: &RangeRefs) -> Vec<TemplateBound> {
+    let mut out = Vec::new();
+    for i in &refs.items {
+        let Some(raster) = i.raster else { continue };
+        let found = i.assets.iter().find_map(|a| {
+            let asset = p.assets.get(a)?;
+            (asset.kind == AssetKind::LottieTemplate)
+                .then_some(())
+                .and(asset.lottie.as_ref())
+                .map(|l| (a, l))
+        });
+        let Some((asset, lottie)) = found else { continue };
+        let intrinsic = fin_media::Size::new(lottie.width.max(1), lottie.height.max(1));
+        let fit = fit_scale(intrinsic, raster.resolution, raster.fit);
+        out.push(TemplateBound {
+            item: i.item.clone(),
+            asset: asset.clone(),
+            width: intrinsic.width,
+            height: intrinsic.height,
+            scale: scale_units(fit * raster.scale()),
+            resolution: raster.resolution,
+        });
+    }
+    out
 }
 
 fn fact(asset: &str, kind: Option<AssetKind>, state: OriginalState) -> OriginalFact {
