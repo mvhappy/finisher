@@ -113,9 +113,9 @@ export function toAnalyzeOut(r: unknown): AnalyzeResult {
   throw protocolError("an analyzer returned no {artifacts}", { reason: "badResult" });
 }
 
-/** The file API `Host` gives these helpers (its own methods). */
+/** The file API these helpers use (`Host`'s files). */
 interface Files {
-  open: Host["open"];
+  open(handle: string, path: string, mode: "read" | "write", durable?: boolean): ReturnType<Host["open"]>;
   list: Host["list"];
   remove: Host["remove"];
 }
@@ -139,7 +139,7 @@ export function writeOutput(files: Files, name: string, bytes: Uint8Array): void
   // `out/` is the job's, not the attempt's: an earlier attempt's file is replaced, a link
   // unlinked (never followed).
   if (files.list("out", "").some((e) => e.name === name)) files.remove("out", name);
-  const f = files.open("out", name, "write");
+  const f = files.open("out", name, "write", true);
   try {
     f.write(0, bytes);
     f.sync();

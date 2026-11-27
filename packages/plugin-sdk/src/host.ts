@@ -223,7 +223,7 @@ export class Host {
    * {reason: size, handle, path, cap}`; the open's refusals are `open`'s.
    */
   readWhole(handle: string, path: string, cap: number): Uint8Array {
-    return readWhole(this, handle, path, cap);
+    return readWhole(this.#files, handle, path, cap);
   }
 
   /**
@@ -233,7 +233,7 @@ export class Host {
    * is unlinked, never followed. `AnalyzerCall.artifact` writes and describes it in one step.
    */
   writeOutput(name: string, bytes: Uint8Array): void {
-    writeOutput(this, name, bytes);
+    writeOutput(this.#files, name, bytes);
   }
 
   /**

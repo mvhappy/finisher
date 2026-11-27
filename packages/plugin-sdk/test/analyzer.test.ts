@@ -64,8 +64,8 @@ function sine(start: number, n: number): Buffer {
 }
 
 /** The plugin started with `d` as its `in`/`out` roots; `media.pcm` served as the contract says. */
-function start(d: { readonly input: string; readonly output: string }, main = plugin): FakeHost {
-  const h = new FakeHost([main], { [rootEnvName("in")!]: d.input, [rootEnvName("out")!]: d.output, [rootEnvName("tmp")!]: d.input });
+function start(d: { readonly input: string; readonly output: string }, main = plugin, flags: ReadonlyArray<string> = []): FakeHost {
+  const h = new FakeHost([...flags, main], { [rootEnvName("in")!]: d.input, [rootEnvName("out")!]: d.output, [rootEnvName("tmp")!]: d.input });
   hosts.push(h);
   let n = 0;
   h.calls["media.pcm"] = (params: { fingerprint?: string; range?: { fromMs: number; toMs: number } }) => {
@@ -171,6 +171,16 @@ describe("an analyzer plugin", () => {
     expect((await runOne(e, "echo")).end.t).toBe("result");
     expect(readFileSync(away, "utf8")).toBe("not the plugin's");
     expect(lstatSync(join(e.output, "artifact.json")).isFile()).toBe(true);
+  });
+
+  test("the round trip under the node runtime's permission flags (in/ read, out/ read and write)", async () => {
+    const d = jobDirs();
+    const flags = ["--permission", `--allow-fs-read=${join(tmp, "pkg")}`, `--allow-fs-read=${d.input}`, `--allow-fs-read=${d.output}`, `--allow-fs-write=${d.output}`];
+    const h = start(d, plugin, flags);
+    analyzeJob(h, "j1", "echo");
+    const end = await h.outcome("j1");
+    expect(end).toMatchObject({ t: "result" });
+    expect(readFileSync(join(d.output, "artifact.json"), "utf8")).toBe(CONTRACT.roundTrip.artifact.text);
   });
 
   test("progress reaches the host while the job's own call is pending", async () => {
