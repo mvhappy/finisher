@@ -35,3 +35,6 @@ mod rasters;
 // Task 8: `Compositor` (`open`, `renderReadback` on WebGPU).
 mod compositor;
 mod pictures;
+// Task 21: `Parity` (the CPU reference beside the GPU), `parityT1`, `readIdY`; the harness's build only.
+#[cfg(feature = "parity")]
+mod reference;
