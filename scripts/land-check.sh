@@ -203,6 +203,8 @@ step() { # name command
   ( export LAND_FAILED_FILE="$results/$id.failed"; eval "$run" ) </dev/null || rc=$?
   took=$(fmt $(( $(date +%s) - start )))
   echo "$rc" > "$results/$id.rc"
+  # The test-hooks addon is fresh: the test group's vitest must not rebuild it under the Rust tests.
+  if [ "$name" = "fin-node build:test" ] && [ "$rc" = 0 ]; then : > "$results/addon-built"; fi
   if [ "$rc" != 0 ]; then
     printf '%-22s FAILED (exit %s) after %s' "$name" "$rc" "$took" > "$results/$id.line"
     echo "--- land-check: $name FAILED (exit $rc) after $took"
@@ -222,7 +224,12 @@ group() { # name<TAB>command lines
     i=$((i + 1))
     logs+=("$results/group-$i.log")
     n=$((n + 1))
-    STEP_ID=$(printf '%03d' "$n") step "$name" "$run" > "$results/group-$i.log" 2>&1 &
+    # FIN_NODE_TEST_PREBUILT=1 (packages/fin-node/test/build.ts): vitest's setup would rewrite
+    # packages/fin-node/test/native while fin's server tests beside it load that addon.
+    {
+      if [ -f "$results/addon-built" ]; then export FIN_NODE_TEST_PREBUILT=1; fi
+      STEP_ID=$(printf '%03d' "$n") step "$name" "$run"
+    } > "$results/group-$i.log" 2>&1 &
     pids+=($!)
   done <<< "$1"
   for i in "${!pids[@]}"; do wait "${pids[$i]}" || rc=1; done

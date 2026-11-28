@@ -42,6 +42,8 @@ export function sweepLeftovers(dirs: readonly string[] = LEFTOVER_DIRS, now = Da
 
 export default function setup(): void {
   sweepLeftovers();
+  // The land check built it just before and runs Rust tests that load it beside vitest: no rebuild under them.
+  if (process.env.FIN_NODE_TEST_PREBUILT === "1") return;
   execFileSync("pnpm", ["--filter", "@finisher/fin-node", "build:test"], {
     stdio: "inherit",
     shell: process.platform === "win32",

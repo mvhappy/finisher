@@ -315,3 +315,44 @@ test("land-plan.mjs without cargo says so instead of `cargo metadata failed: und
   assert.equal(r.status, 2);
   assert.match(r.stderr, /^land-check: cargo not found on PATH \(.*\): the queue machine's environment is broken, not this branch$/m);
 });
+
+test("FIN_NODE_TEST_PREBUILT=1 reaches the test group only, and only after a fin-node build:test that passed", { skip: SKIP }, () => {
+  const seen = (buildStep) => {
+    const s = setup();
+    const mark = (n) => `echo "${n}=\${FIN_NODE_TEST_PREBUILT:-}" >> ${s.log}`;
+    const steps = [
+      ...(buildStep ? [["fin-node build:test", "-", buildStep]] : []),
+      ["before", "-", mark("before")],
+      ["a", "tests", mark("a")],
+      ["b", "tests", mark("b")],
+      ["after", "-", mark("after")],
+    ];
+    check(s, steps);
+    return readFileSync(s.log, "utf8").trim().split("\n").sort();
+  };
+  assert.deepEqual(seen("true"), ["a=1", "after=", "b=1", "before="]);
+  assert.deepEqual(seen("exit 1"), ["a=", "after=", "b=", "before="], "a failed build: vitest's setup builds");
+  assert.deepEqual(seen(null), ["a=", "after=", "b=", "before="], "no build step: vitest's setup builds");
+});
+
+test("packages/fin-node/test/build.ts skips the build under FIN_NODE_TEST_PREBUILT=1 and still sweeps leftovers", { skip: SKIP }, () => {
+  const build = new URL("../packages/fin-node/test/build.ts", import.meta.url).pathname;
+  const run = (env) => {
+    const bin = fixtureRoot({});
+    const log = join(bin, "pnpm.log");
+    writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> ${log}\n`);
+    chmodSync(join(bin, "pnpm"), 0o755);
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(build)}); m.default();`], {
+      encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    try {
+      return readFileSync(log, "utf8").trim();
+    } catch {
+      return "";
+    }
+  };
+  assert.equal(run({ FIN_NODE_TEST_PREBUILT: "1" }), "");
+  assert.equal(run({ FIN_NODE_TEST_PREBUILT: "" }), "pnpm --filter @finisher/fin-node build:test");
+  assert.match(readFileSync(build, "utf8"), /sweepLeftovers\(\);\n.*\n {2}if \(process\.env\.FIN_NODE_TEST_PREBUILT === "1"\) return;/);
+});
