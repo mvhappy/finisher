@@ -265,6 +265,13 @@ impl Spawner for SandboxSpawner {
                 }
                 cmd.self_sandbox = Some(req);
                 cmd.job_limits.active_processes = Some(1);
+                // The worker builds its policy with the same test hook (#850).
+                #[cfg(feature = "test-hooks")]
+                if let Some(v) = std::env::var_os(crate::profile::TEST_WORKER_WRITE_ENV) {
+                    let k = crate::profile::TEST_WORKER_WRITE_ENV;
+                    cmd.env.retain(|(name, _)| name != k);
+                    cmd.env.push((k.into(), v));
+                }
                 Ok(())
             }
             _ => {

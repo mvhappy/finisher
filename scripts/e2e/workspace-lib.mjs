@@ -1,6 +1,7 @@
 // Helpers of the "workspace" e2e scenario (7G Task 15): the scripted session whose turns run `fin`
 // from the session's workspace, the fixtures and the specs it applies.
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { waitSession } from "./agent-lib.mjs";
 import { FIN, consoleRpc } from "./lib.mjs";
@@ -25,12 +26,16 @@ export const STEPS = [
  * One child per turn, run in the session's workspace through the fake harness: it reads the steps
  * `cmdFile` holds (`{wait?: path, write?: {path, text}, argv?, stdin?}` each (`wait` holds the turn until the file exists: an approval card expires when its run ends); ids carry the device tag, minted
  * after the server read the script) and runs `fin` for each, then writes every `{code, stdout,
- * stderr}` to `outFile` (the `child` notice would cap them at 4 KiB). A `write` stands for the
- * built-in agent's `workspace_write`: the file lands in the workspace by the agent's own hand.
+ * stderr}` to `<TMPDIR>/<outName>` (the `child` notice would cap them at 4 KiB). A `write` stands
+ * for the built-in agent's `workspace_write`: the file lands in the workspace by the agent's own hand.
+ * Where the `agent` profile is enforced (Linux) the child reads only the project folder (with the
+ * toolchains) and writes only the workspace and the session's own `TMPDIR`
+ * (`<serverData>/agents/<id>/tmp`), so the steps and gates live in the project's `.e2e/` and the
+ * results in that `TMPDIR` (#850).
  */
 export const RUNNER = [
   'const fs = require("node:fs"), cp = require("node:child_process");',
-  "const [fin, cmdFile, outFile] = process.argv.slice(1);",
+  "const [fin, cmdFile, outName] = process.argv.slice(1);",
   'const steps = JSON.parse(fs.readFileSync(cmdFile, "utf8")), out = [];',
   "for (const s of steps) {",
   "  if (s.wait) { const end = Date.now() + 120000; while (!fs.existsSync(s.wait) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }", // a card is answered while the turn is live
@@ -39,12 +44,12 @@ export const RUNNER = [
   '  const r = cp.spawnSync(fin, s.argv, { encoding: "utf8", input: s.stdin, maxBuffer: 1 << 26 });',
   "  out.push({ code: r.status, stdout: r.stdout, stderr: r.stderr });",
   "}",
-  "fs.writeFileSync(outFile, JSON.stringify(out));",
+  'fs.writeFileSync(require("node:path").join(process.env.TMPDIR, outName), JSON.stringify(out));',
 ].join("\n");
 
 /** The fake harness's scripts: every session's every turn runs the runner once. */
-export function script(cmdFile, outFile, turns = 24) {
-  const turn = [{ spawn: [process.execPath, "-e", RUNNER, FIN, cmdFile, outFile] }, { emit: [{ type: "turnCompleted", stopReason: "endTurn" }] }];
+export function script(cmdFile, outName, turns = 24) {
+  const turn = [{ spawn: [process.execPath, "-e", RUNNER, FIN, cmdFile, outName] }, { emit: [{ type: "turnCompleted", stopReason: "endTurn" }] }];
   return [{ name: "workspace", turns: Array.from({ length: turns }, () => turn) }];
 }
 
@@ -60,14 +65,18 @@ const parsed = (raw) =>
     return { ...r, json };
   });
 
+/** Where a session's runner leaves its results: `<serverData>/agents/<id>/tmp/<outName>`, its `TMPDIR`. */
+export const resultsOf = (serverData, sessionId, outName) => join(serverData, "agents", sessionId, "tmp", outName);
+
 /**
  * Turns of a session: `begin` prompts it to run the steps, `finish` waits for their results (once
  * the turn ended), `run` is both.
  */
-export function turns({ server, cmdFile, outFile }) {
+export function turns({ server, cmdFile, outName }) {
+  const outFile = (sessionId) => resultsOf(server.serverData, sessionId, outName);
   const begin = async (sessionId, steps) => {
     writeFileSync(cmdFile, JSON.stringify(steps));
-    rmSync(outFile, { force: true });
+    rmSync(outFile(sessionId), { force: true });
     await consoleRpc(server, "agent.session.prompt", { sessionId, text: "next" });
   };
   const run = async (sessionId, steps) => {
@@ -75,9 +84,10 @@ export function turns({ server, cmdFile, outFile }) {
     return finish(sessionId);
   };
   const finish = async (sessionId) => {
-    for (let i = 0; i < 1200 && !existsSync(outFile); i++) await sleep(50);
-    if (!existsSync(outFile)) throw new Error(`the session's turn wrote no results: ${server.stderr().slice(-1500)}`);
-    const results = parsed(readFileSync(outFile, "utf8"));
+    const file = outFile(sessionId);
+    for (let i = 0; i < 1200 && !existsSync(file); i++) await sleep(50);
+    if (!existsSync(file)) throw new Error(`the session's turn wrote no results: ${server.stderr().slice(-1500)}`);
+    const results = parsed(readFileSync(file, "utf8"));
     await waitSession(server, sessionId, ["idle", "interrupted", "ended"]);
     return results;
   };

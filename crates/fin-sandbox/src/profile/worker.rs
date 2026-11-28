@@ -17,8 +17,47 @@ use crate::inputs::{WorkerInput, WorkerScope};
 use crate::policy::{Limits, Net, Os, Profile, ReadPolicy, SandboxPolicy, under};
 use crate::spawner::grants::{HELPERS_DIR, is_job_dir};
 
+/// The test hook that adds one directory to a cold or warm worker's writes (`test-hooks`
+/// builds only): `FIN_TEST_SANDBOX_WORKER_WRITE=<absolute dir>`, outside server data. The e2e
+/// `library` scenario points it at the directory of the test overlay's open log
+/// (`fin_library::overlay`), which lies outside the library root, where a confined probe can
+/// write nothing (#850). The sandbox spawner passes it on to the worker, which builds the same
+/// policy for itself ([`crate::self_apply`]).
+pub const TEST_WORKER_WRITE_ENV: &str = "FIN_TEST_SANDBOX_WORKER_WRITE";
+
 pub fn worker(i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> {
-    worker_on(Os::current(), i)
+    let p = worker_on(Os::current(), i)?;
+    #[cfg(feature = "test-hooks")]
+    let p = with_test_write(
+        p,
+        i,
+        std::env::var_os(TEST_WORKER_WRITE_ENV).map(PathBuf::from),
+    )?;
+    Ok(p)
+}
+
+/// [`TEST_WORKER_WRITE_ENV`]'s directory added to `p` (a helper gets none: its grants are its
+/// own files).
+#[cfg(feature = "test-hooks")]
+fn with_test_write(
+    mut p: SandboxPolicy,
+    i: &WorkerInput,
+    dir: Option<PathBuf>,
+) -> Result<SandboxPolicy, PolicyError> {
+    let Some(dir) = dir else {
+        return Ok(p);
+    };
+    if matches!(i.scope, WorkerScope::Helper { .. }) {
+        return Ok(p);
+    }
+    path(TEST_WORKER_WRITE_ENV, &dir)?;
+    not_under(
+        TEST_WORKER_WRITE_ENV,
+        [&dir],
+        std::slice::from_ref(&i.server_data),
+    )?;
+    p.write.push(dir);
+    finish(p)
 }
 
 pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> {
@@ -260,5 +299,33 @@ mod tests {
             .is_err()
         );
         assert!(with(&|_| {}).is_ok());
+    }
+
+    /// The test hook's directory (#850): added to a cold or warm worker's writes, refused
+    /// when relative or inside server data, never given to a helper.
+    #[test]
+    fn the_test_write_hook_adds_one_directory() {
+        let cold = WorkerInput {
+            tmp: "/srv/fin/jobs/j1/tmp".into(),
+            caches: vec![],
+            devices: vec![],
+            server_data: "/srv/fin".into(),
+            scope: WorkerScope::Cold {
+                job_dir: "/srv/fin/jobs/j1".into(),
+                sources: vec![],
+            },
+        };
+        let base = worker_on(Os::Linux, &cold).unwrap();
+        let log = PathBuf::from("/tmp/e2e/overlay-log");
+        let p = with_test_write(base.clone(), &cold, Some(log.clone())).unwrap();
+        assert!(p.write.contains(&log), "{:?}", p.write);
+        assert_eq!(p.write.len(), base.write.len() + 1);
+        assert_eq!(with_test_write(base.clone(), &cold, None).unwrap(), base);
+        for bad in ["rel/log", "/srv/fin/agents"] {
+            assert!(with_test_write(base.clone(), &cold, Some(bad.into())).is_err(), "{bad}");
+        }
+        let h = helper(&["in/a"], &[]);
+        let hp = worker_on(Os::Linux, &h).unwrap();
+        assert_eq!(with_test_write(hp.clone(), &h, Some(log)).unwrap(), hp);
     }
 }
