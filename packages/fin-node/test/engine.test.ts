@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Engine, type FinNodeError, probe, testHooks } from "../index.js";
+// @ts-expect-error: the loader module is internal and untyped; the test spies on its native class.
 import { native } from "../native.js";
 import { minted, Tag } from "./tagged.ts";
 
@@ -99,7 +100,7 @@ describe("Engine", () => {
     expect(ids(await engine.logOfAsset("main", b, 3, 2))).toEqual([["tx-b", 2]]);
     expect(JSON.parse(await engine.logOfAsset("main", a, undefined, 1)).head).toBe(5);
     // An absent `before` reaches the native call as `null`, as `log`'s does.
-    const spy = vi.spyOn(native.Engine.prototype, "logOfAsset");
+    const spy = vi.spyOn((native as { Engine: { prototype: { logOfAsset: (...a: unknown[]) => unknown } } }).Engine.prototype, "logOfAsset");
     try {
       await engine.logOfAsset("main", a, undefined, 1);
       expect(spy.mock.calls.at(-1)).toEqual(["main", a, null, 1]);
