@@ -135,3 +135,50 @@ sccache for C only, and Task 5's per-lane dir (which recovers the third-party re
 
 Extend `scripts/dev/measure-agent-test-time.mjs` to Codex session logs and T3 child threads, so
 fleet numbers include delegated runs, and re-measure the fleet after Tasks 1–7 land.
+
+## Round 2 (owner direction 2026-11-28 16:20)
+
+Test speed is an ongoing priority. Every change gets a dated entry in
+`docs/engineering/test-speed.md` (problem, change, commit, before/after, method, trade-off), with
+machines named generically. Same rules as above: measure before and after the same way, and
+shared config goes to the owner with numbers.
+
+### Task 10: the land check's Rust tests on nextest, and its per-step times
+
+With L4, which owns the land check's scripts: run the build-once test binaries through
+`cargo nextest run` (doctests separately). Record per-step times (`rust build`,
+`fin-node build:test`, `rust tests`, vitest, gates) for 3-4 entries on the new 14-vCPU runner
+before and after, with the first entry after a change counted as the one-off.
+
+### Task 11: mold against rust-lld on Linux
+
+rust-lld is already the default linker on x86_64 Linux. Measure mold (MIT) with clang as the
+driver on the link-heavy targets (`cargo test -p fin --no-run` after a `crates/fin` edit, the
+test addon, `cargo nextest run -p fin-store`'s build), warm and after a one-line edit. Adopt only
+if the link step shrinks by a margin that shows in wall time.
+
+### Task 12: the slowest integration-test binaries
+
+List each crate's test binaries by build and run time (`cargo build --timings`, nextest's
+per-binary times). Where one integration-test file dominates the link or run time, try merging
+small test files into one binary (fewer links) or splitting a huge one (more parallelism), without
+dropping a test. Report before/after per crate.
+
+### Task 13: feature unification between per-crate and workspace builds
+
+Measure how often `cargo test -p X` rebuilds crates that a workspace build already built, because
+features resolve differently. Evaluate cargo-hakari (Apache-2.0/MIT) and its workspace-hack crate
+against the rebuild time it saves and the upkeep it costs (a generated crate checked by the gates).
+
+### Task 14: the vitest pool and isolation
+
+Measure the vitest version in use (and the newest one past the 7-day hold) with `pool: threads`
+against `forks`, `isolate` on and off where tests allow it, and file parallelism. Run on the full
+suite and on the slow files of Task 9, and check that the same tests pass. Shard the slow analysis
+and media files only where their tests are independent.
+
+### Task 15: incremental gates
+
+Skip a gate step whose inputs are unchanged since the last green run on the same tree state
+(a content hash of the files it reads, kept outside the checkout). Never skip in CI or in the land
+check. Measure warm gates after a one-file TypeScript change and after a one-file Rust change.

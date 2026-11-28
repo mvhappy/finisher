@@ -1,0 +1,200 @@
+# Test and build speed: a running record
+
+*Started 2026-11-28; entries date from 2026-11-27. Kept by Lane F. Updated with every change. The
+plan and its open tasks are in `docs/superpowers/plans/2026-11-27-test-speed.md`. Raw logs stay
+in `archive/` (git-ignored); this file keeps only the numbers that last.*
+
+## Why
+
+Finisher is built by parallel agent "lanes" on a small fleet of machines. In one measured day, the
+6-vCPU worker VM's lanes spent **11.2 of 29.7 active agent hours on tests and builds**. Across the
+fleet it was between a fifth and a half of each machine's agent time. Each land-check entry took
+about 90-98 min. The goal (owner-approved 2026-11-27) is to cut that time, measured, without
+skipping, weakening or making flaky a single test.
+
+## Method
+
+- **Agent time** comes from the agents' own transcripts (`scripts/dev/measure-agent-test-time.mjs`).
+  Each shell tool call is paired with its result, and each background run with its completion
+  notice. Commands are grouped by kind (`cargo test -p fin`, gates, addon build, ...). These are
+  wall times on loaded machines, so they show where time goes, not how fast a tool is.
+- **Benchmarks** run before and after on the same machine, alternating runs (A B B A) inside one
+  load window, with the load average next to each number. A run that timed out is counted apart,
+  never as a time.
+- **Machines** are described generically: a 12-vCPU Linux VM (resized to 14 vCPUs on
+  2026-11-28), 6- and 8-vCPU Linux VMs, and an M4 laptop.
+- **Licences**: every tool is MIT, Apache or BSD licensed and development-only. New packages
+  wait out a 7-day supply-chain hold.
+- **Shared config** (Cargo config, profiles, machine setup) changes only after the owner sees
+  the numbers and the trade-off.
+
+## Summary
+
+| Date | Change | Before | After | Where it pays |
+|---|---|---|---|---|
+| 11-28 | cargo-nextest for crate test runs | `cargo test -p fin-store` 321-421 s | 102-155 s | every Rust test run |
+| 11-28 | gates: read-only checks in parallel | warm 99 s | 87 s | every `pnpm gates` |
+| 11-28 | test addon: workers and launcher in one cargo call | 203 s median | 175 s | edit Rust, run one vitest file |
+| 11-28 | incremental test addon, one target dir per lane | `build:test` after a fin-core edit about 2 min | 22-39 s | every vitest run after a Rust edit |
+| 11-28 | option A: incremental dev builds, sccache for C only | fin-core edit 62-81 s | 37-45 s | the edit-test loop |
+| 11-28 | typecheck single-threaded under memory pressure | stalls of 10-64 min | not seen again yet | low-memory machines |
+| 11-28 | target-dir hand-off touch | wrong results, silently | correct, 16 s rebuild | every worktree switch |
+
+Not yet measured end to end: the land check's per-step times with these changes. That
+comparison is pending; see Open.
+
+## Baseline (2026-11-27)
+
+Agent time on tests and builds over 24 h, from Claude transcripts:
+
+| Machine | test/build h of active h | Top three |
+|---|---|---|
+| 12-vCPU VM | 25.5 of 72 | gates 3.6 h, addon build 3.4 h, `cargo test -p fin` 3.1 h |
+| 6-vCPU VM (a) | 11.2 of 29.7 | addon build 3.3 h (avg 20 min), gates 2.2 h, clippy 0.9 h |
+| 8-vCPU VM | 14.0 of 35 | typecheck 3.9 h (avg 5 min), gates 2.0 h, addon build 1.4 h |
+| 6-vCPU VM (b) | 3.9 of 22 | clippy 1.1 h, gates 1.0 h (land-check runs undercounted) |
+| M4 laptop | 20.6 of 51 | `cargo test -p fin-store` 10.9 h (271 runs), gates 1.5 h, addon 1.3 h |
+
+A land-check entry for a TypeScript-only change took 27 min and one for a fin-core change about
+84 min. One full entry (`rust build` 30 min, `rust tests` 21 min, vitest 14 min, gates 12 min)
+took 97m53s.
+
+Two things were already in place and need no change: `debug = "line-tables-only"` for the dev
+profile, and rust-lld as the default linker on x86_64 Linux (Rust 1.90 and later).
+
+## Entries
+
+### 2026-11-27: measuring agent time (#858)
+
+**Problem.** Nobody knew where lane time went. **Change.** `scripts/dev/measure-agent-test-time.mjs`
+reads Claude transcripts (and, from af1cb10bf, Codex sessions). It pairs each command with its
+result and sums wall time per command kind. **Result.** The baseline above. **Trade-off.** It
+cannot see runs that never return (a killed shell). Child threads under other homes are not
+counted yet (plan Task 8).
+
+### 2026-11-28: cargo-nextest as the Rust test runner (#851, 7acaa384c)
+
+**Problem.** `cargo test` runs each test binary one after another. For `cargo test -p fin`, the
+65 binaries summed to 289 s against a wall time of 291 s. **Change.** `.config/nextest.toml`
+(no retries, no fail-fast, a slow-test report at 60 s, never a terminate timeout).
+`cargo nextest run -p <crate>` runs beside `cargo test`. cargo-nextest (Apache-2.0/MIT) is pinned
+fleet-wide through the dotfiles' mise config. **Parity.** Nine crates gave the same passes and the
+same failures. Doctests, which nextest skips, run with `cargo test --doc` (fin-core has 8, 3 s).
+**Numbers** (12-vCPU VM, alternating, load in brackets):
+
+| Crate | nextest | cargo test |
+|---|---|---|
+| fin-store | 102 s (16.6), 155 s (17.6) | 321 s (9.6), 421 s (1.7) |
+| fin-workers | 112 s (28.4), 109 s (7.4) | 198 s (21.6), 208 s (8.1) |
+| fin-compositor | 89 s (15.7), 99 s (12.4) | 204 s (11.1), 197 s (9.2) |
+| fin-core | 23 s (12.8), 29 s (11.5) | 51 s (14.5), 61 s (8.6) |
+| fin | 78-106 s | 139-202 s |
+
+M4 laptop, `cargo nextest run -p fin-store` (1566 passed, 4 skipped, every run): 517-570 s ->
+307-318 s on the internal disk.
+
+**Trade-off.** Each test runs in its own process. That is slower for crates with thousands of
+tiny tests, but none of ours lost.
+
+### 2026-11-28: gates in parallel (#853, 267e6812d, ae0cb3488)
+
+**Problem.** `pnpm gates` ran 59 steps one after another. **Change.** `scripts/gate-runner.mjs`
+runs the 31 read-only node checks in a pool (at most `os.availableParallelism()`). Cargo steps and
+anything that spawns cargo run in one serial lane beside the pool, and typecheck runs alone first.
+Pool membership was checked by running each check under a logging `cargo` shim and an mtime scan.
+Output stays grouped per step, in list order. From ae0cb3488 the running step streams live.
+**Numbers** (12-vCPU VM, all 59 steps passing): warm 99.1 s and 99.7 s -> 87.7 s and 86.9 s; cold
+target with sccache warm 288.9 s -> 277.9 s. **Trade-off.** The gain is small (about 12 %). Most of
+the time is the serial cargo lane, which this cannot parallelise because cargo locks the target
+dir.
+
+### 2026-11-28: the test addon's binaries in one cargo call (#852, 5f825c144)
+
+**Problem.** `build:test` built fin-workers and the sandbox launcher in two cargo calls. A few
+third-party crates resolved with different features, so cargo rebuilt fin-core's chain twice.
+**Change.** One call with `--features test-hooks`. **Numbers** (12-vCPU VM, edit fin-core, then
+`vitest run packages/fin-node/test/hash.test.ts`, alternated): median 203 s -> 175 s. The workers
+and launcher went from 71-82 s to 44-50 s. **Tried and dropped.** All three binaries in one call
+(107 s), because it linked a font fetcher into the test workers. Building the workers for napi's
+target, which shared nothing. Skipping binaries a run does not load, because the setup cannot tell
+which ones a file spawns.
+
+### 2026-11-28: incremental test addon, one target dir per lane (#855, 7647badb4, f9253dfee)
+
+**Problem.** Each task's fresh worktree built cold. The test addon is a release build, so it was
+never incremental. **Change.** AGENTS.md keeps one `CARGO_TARGET_DIR` per lane, handed between its
+worktrees one at a time. `build:test` builds the test addon incrementally outside CI. It sets
+`CARGO_BUILD_INCREMENTAL`, not `CARGO_INCREMENTAL`: build scripts inherit the latter, and sccache
+then refuses their C compiles. **Numbers** (12-vCPU VM): `cargo test -p fin --no-run` 107 s cold ->
+61 s in a dir another worktree had built. `build:test` after a fin-core edit went from about 2 min
+to 32-39 s, then to 22 s after f9253dfee stopped clearing `RUSTC_WRAPPER`. Clearing it had made
+`build:test` and plain release builds rebuild 25 C-heavy crates every time they alternated.
+**Trade-off.** See the stale-target hazard below, which this introduced and which is now fixed.
+
+### 2026-11-28: option A, incremental dev builds and sccache for C only (#857, dotfiles)
+
+**Problem.** The machines' Cargo config set `build.incremental = false`, which overrides every
+profile, to save disk. sccache wrapped rustc but missed almost every Rust compile across target
+dirs (see dead ends). **Change** (owner-approved): drop the override so the dev profile builds
+incrementally. sccache wraps only the host's C and C++ compilers (`CC_<host triple>`), and
+`RUSTC_WRAPPER` is unset. Piloted on one VM, then rolled out to every machine. **Numbers** (12-vCPU
+VM, `cargo test -p fin --no-run`, alternating, load 7-17): fin-core edit 62-81 s -> 37-45 s;
+`crates/fin` edit 22-29 s -> 7-16 s; cold builds about equal. **Trade-off.** A target dir about
+doubles (4.9 -> 9.4 GB). The disk reaper drops incremental caches idle for 24 h. Never set
+`CARGO_INCREMENTAL`: sccache then refuses every compile, C included.
+
+### 2026-11-28: typecheck under memory pressure (#854, a705841a5, in the queue)
+
+**Problem.** `tsc --noEmit -p apps/finisherd` (TypeScript 7.0.2, 2194 files) normally takes 8 s
+wall, 30 s CPU and a 4.2 GB peak. Some runs stalled for 10, 25-37 and once 64 min on about a minute
+of CPU, the worst on the lowest-memory machine. **Change.** When less than
+`FIN_TYPECHECK_MIN_FREE_GIB` (default 6) is available, the gate runs each tsc with
+`--singleThreaded` (about 2.1 GB, same diagnostics). Any run slower than `FIN_TYPECHECK_SLOW_S`
+(default 120) logs its time and free memory, so the next stall leaves evidence. **Numbers** (whole
+gate, idle 12-vCPU VM): 17 s default, 23 s single-threaded. **Trade-off.** 6 s more when memory
+is short, against stalls of 10 min or more.
+
+### 2026-11-28: target-dir hand-off touch (446c7a6e7, in the queue)
+
+**Problem.** Another lane found generated types from a different branch in its worktree: a shared
+target dir had served stale crates. Cargo names a path crate's build without the worktree's path
+and judges freshness by file times. A worktree whose files are older than the dir's last build
+therefore reuses the other branch's crates, silently, tests included. Reproduced with a two-crate
+workspace: the second worktree printed the first one's value. **Change.**
+`scripts/dev/target-handoff.mjs` touches every tracked and untracked (not ignored) file. AGENTS.md
+runs it at each hand-off. **Numbers** (idle 12-vCPU VM, `cargo test -p fin --no-run`): after the
+touch 16 s (no-op 1 s, cold 58 s). Dependencies stay built.
+
+## Dead ends
+
+- **sccache across target dirs (Rust).** A crate with a build script gets
+  `OUT_DIR=<target dir>` in its cache key, so a new `CARGO_TARGET_DIR` misses it and everything
+  downstream of it. Isolated server: same dir 29/29 hits (48 s -> 8 s); new dir 8 misses, no gain.
+  `SCCACHE_BASEDIRS` does not apply to Rust. C and C++ hit fine (80 %), which is why option A keeps
+  sccache for C only.
+- **One shared build dir for all lanes.** Stable cargo locks the whole build dir per build
+  (`-Z fine-grain-locking` is nightly-only), so concurrent lanes would queue behind each other.
+- **Store tests on a RAM disk on macOS** (plan Task 6). `cargo test -p fin-store`: 570 s and 517 s
+  on the internal disk, 352 s and 350 s on a 4 GiB RAM disk, with nextest 138-140 s. Not adopted:
+  it needs a RAM disk kept mounted by hand, and nextest on disk already beats cargo test on the RAM
+  disk.
+- **Release incremental in the land check.** 26m06s on vs 26m09s off for a fin-core range. That
+  run still had sccache as `RUSTC_WRAPPER`, which disables incremental, so it is being re-measured
+  without the wrapper.
+- **Parallel typecheck configs.** Each tsc peaks at 4.2 GB, so running them side by side multiplies
+  the peak and makes stalls likelier. `GOMEMLIMIT=2GiB` thrashed the collector (692 s). A pitfall:
+  `--checkers 2` placed after `-p <config>` makes tsc check nothing and exit 0 in 0.03 s.
+- **Stale shared target dirs** were a hazard of the per-lane target dir, not a dead end. They are
+  listed here because the shared dir looked free and was not. The hand-off touch fixes them.
+
+## Open
+
+- The land check: nextest for its Rust tests, per-step times on the new 14-vCPU runner, release
+  incremental without the wrapper.
+- Option A on real lane work: a before/after from transcripts once the fleet has built under it
+  for a while.
+- Rust: mold against rust-lld; splitting the slowest integration-test binaries; feature
+  unification (cargo-hakari) between `cargo test -p` and workspace builds.
+- TypeScript: the vitest pool (threads vs forks, isolation), sharding the slow analysis and media
+  files (plan Task 9), caching the addon by source hash.
+- gates: incremental (skip checks whose inputs did not change).
