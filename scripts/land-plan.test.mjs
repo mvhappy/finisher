@@ -93,7 +93,7 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   ]);
   // The tests run side by side, after every build they need.
   assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["rust tests", "tests"], ["vitest", "tests"]]);
-  assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 ${VITEST_RUN} packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd`);
+  assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN} packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd`);
   assert.equal(cmd(p, "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-node"], CLIPPY_HOOK_LINES["fin-workers"]].join(" && "));
   assert.ok(!p.steps.some((s) => s.run.includes("fin-store-xhost")), "the cross-host harness is never tested, as in CI");
 });
@@ -136,8 +136,9 @@ test("a TS-only change: the package and its dependents, fin for finisherd, and c
   const q = run(["packages/eval/src/index.ts"]);
   assert.deepEqual(q.crates, []);
   assert.deepEqual(q.packages, ["@finisher/eval"]);
-  // The default members are still built (vitest runs fin and the fakes from the target dir).
-  assert.deepEqual(names(q), ["golden-schema", "gates", "fin-node build:test", "rust build", "vitest"]);
+  // The default members are still built (vitest runs fin and the fakes from the target dir), and
+  // the font cache is warmed (vitest's real-font tests read it under FIN_REQUIRE_FONTS=1).
+  assert.deepEqual(names(q), ["golden-schema", "gates", "fin-node build:test", "font cache", "rust build", "vitest"]);
 });
 
 test("scripts a test reads select that test's crate or package (and the gate tests)", () => {
@@ -165,7 +166,7 @@ test("global triggers select everything", () => {
   for (const f of ["pnpm-lock.yaml", "package.json", "vitest.config.ts", "tsconfig.base.json", "pnpm-workspace.yaml"]) {
     const p = run([f]);
     assert.equal(p.packages.length, PACKAGES.length, f);
-    assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 ${VITEST_RUN}`, f);
+    assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN}`, f);
   }
 });
 

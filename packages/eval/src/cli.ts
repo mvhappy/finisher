@@ -16,7 +16,7 @@ export const COMMANDS = {
   resume: { about: "continue a run without re-running scored work: resume <runId> [--abandon-running]", task: null },
   report: { about: "write the per-task report of a run: report <runId> [--against <runId>] [--root <checkout>]", task: null },
   check: { about: "validate tasks: schema, fixtures, oracle and null solution (--task <id>)", task: null },
-  fixtures: { about: "fetch, derive or locate a fixture in the cache: fixtures fetch|derive|path <id>", task: null },
+  fixtures: { about: "fetch, derive or locate a fixture in the cache: fixtures fetch|derive|path <id>, or fetch a task font: fixtures font <entry>", task: null },
   clean: { about: "remove a run's server data kept outside archive/ (and stop its server): clean <runId>", task: null },
 } as const;
 
@@ -124,11 +124,11 @@ function report(args: readonly string[], out: Out, defaultRoot: string): number 
   }
 }
 
-/** `fixtures fetch|derive|path <id> [...]`: `scripts/fixture-cache.mjs`, its output and exit code passed through. */
+/** `fixtures fetch|derive|path <id> [...]` and `fixtures font <entry> [...]`: `scripts/fixture-cache.mjs`, its output and exit code passed through. */
 function fixtures(args: readonly string[], out: Out, root: string): number {
   const [sub, id] = args;
-  if (!["fetch", "derive", "path"].includes(sub ?? "") || id === undefined || id.startsWith("--")) {
-    out.error("usage: pnpm eval fixtures fetch|derive|path <id> [--cache <dir>] [--root <checkout>]");
+  if (!["fetch", "derive", "path", "font"].includes(sub ?? "") || id === undefined || id.startsWith("--")) {
+    out.error("usage: pnpm eval fixtures fetch|derive|path <id> | font <entry> [--cache <dir>] [--root <checkout>]");
     return 2;
   }
   const withRoot = args.includes("--root") ? [...args] : [...args, "--root", root];

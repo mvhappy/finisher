@@ -6,6 +6,7 @@ import { join, sep } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { catchesProblems, runCheck, taskProblems } from "./check.ts";
 import { FIN_EVAL, FORMAT, makeRoot } from "./drive.fixtures.ts";
+import { MET_NEEDS } from "./drive.ts";
 import type { EvalTask } from "./generated/eval-types.ts";
 
 const roots: string[] = [];
@@ -55,8 +56,19 @@ describe("the static rules", () => {
 
   it("unknown_needs_refused: a need the harness does not know would skip the task forever", () => {
     const { dir } = checkout([{ ...FORMAT, needs: ["8c"] }]);
-    expect(taskProblems(dir(FORMAT.id), FIN_EVAL).problems.join("\n")).toMatch(/unknown need "8c" \(known: 8C\)/);
+    expect(taskProblems(dir(FORMAT.id), FIN_EVAL).problems.join("\n")).toMatch(/unknown need "8c" \(known: 8C, speakerLabels\)/);
     const known = checkout([{ ...FORMAT, needs: ["8C"] }]);
+    expect(taskProblems(known.dir(FORMAT.id), FIN_EVAL).problems).toEqual([]);
+    // Known but not met (speaker detection is not built): the task is skipped, never refused.
+    const speakers = checkout([{ ...FORMAT, needs: ["8C", "speakerLabels"] }]);
+    expect(taskProblems(speakers.dir(FORMAT.id), FIN_EVAL).problems).toEqual([]);
+    expect(MET_NEEDS.has("speakerLabels")).toBe(false);
+  });
+
+  it("unknown_font_refused: a task font must be an entry of the built-in font catalog", () => {
+    const { dir } = checkout([{ ...FORMAT, fonts: ["no-such-font"] }]);
+    expect(taskProblems(dir(FORMAT.id), FIN_EVAL).problems.join("\n")).toMatch(/no font catalog entry no-such-font/);
+    const known = checkout([{ ...FORMAT, fonts: ["inter"] }]);
     expect(taskProblems(known.dir(FORMAT.id), FIN_EVAL).problems).toEqual([]);
   });
 
