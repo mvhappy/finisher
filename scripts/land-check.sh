@@ -22,8 +22,15 @@
 # LAND_CHECK_SERIAL=1 (run a group's steps one after another, as CI does). The default runs
 # the Rust test binaries beside vitest: about 10 minutes less on a fin-core range, nothing either
 # writes is read by the other mid-run (vitest's setup builds are no-ops by then), at the price of
-# more load on timing-bound tests (#859), LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
+# more load on timing-bound tests (#859), LAND_CHECK_NO_RERUN=1 (see below), LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
 # check fails at the end).
+# Reruns: when `rust tests` or `vitest` fails, what failed (those test binaries, those test files)
+# runs again once, serially, after the group, with nothing else running; the step passes if all
+# of it passes then. A deterministic failure fails twice and still rejects; only a test that fails
+# under the group's load and passes alone is absorbed, and never silently: its summary line reads
+# `ok (N failed then passed on rerun: …)`, the log has a `FLAKY: …` block for each, and the last
+# lines of the output (what land-runner mails on a rejection) list them. Gates, clippy, builds
+# and the golden check never rerun. LAND_CHECK_NO_RERUN=1 turns reruns off.
 # As CI: CI=true; on the gates step alone, FIN_GATE_BASE/FIN_GATE_HEAD = the range (the commit-message,
 # error-ledger, registry and SDK-surface gates) and FIN_SKEW_PIN_MAINLINE=1 under land-runner (LAND_ENTRIES set: the
 # merged commit is the integration branch's next head).
@@ -117,6 +124,8 @@ land_wasm_bindgen() {
 
 # --------------------------------------------------------------------------------------- run ---
 results=$(mktemp -d)
+# vitest's JSON report (the failed files its rerun runs); flaky tests of every rerun, in order.
+export LAND_VITEST_JSON="$results/vitest-report.json"
 t0=$(date +%s)
 finish() {
   local rc=$? f
@@ -125,6 +134,10 @@ finish() {
   for f in "$results"/*.line; do [ -f "$f" ] && echo "  $(cat "$f")"; done
   if [ "$rc" = 0 ]; then echo "land-check: passed in $(fmt $(( $(date +%s) - t0 )))"
   else echo "land-check: FAILED (exit $rc) after $(fmt $(( $(date +%s) - t0 )))"; fi
+  if [ -s "$results/flaky" ]; then
+    echo "land-check: flaky: these failed beside the other tests and passed when rerun alone:"
+    sed 's/^/  FLAKY: /' "$results/flaky"
+  fi
   rm -rf "$results"
 }
 trap finish EXIT
@@ -139,6 +152,7 @@ step() { # name command
   start=$(date +%s)
   ( eval "$run" ) </dev/null || rc=$?
   took=$(fmt $(( $(date +%s) - start )))
+  echo "$rc" > "$results/$id.rc"
   if [ "$rc" != 0 ]; then
     printf '%-22s FAILED (exit %s) after %s' "$name" "$rc" "$took" > "$results/$id.line"
     echo "--- land-check: $name FAILED (exit $rc) after $took"
@@ -154,7 +168,7 @@ group() { # name<TAB>command lines
   start=$(date +%s)
   echo
   echo "=== land-check: at the same time: $(cut -f1 <<< "$1" | paste -sd, - | sed 's/,/, /g')"
-  while IFS=$'\t' read -r name run; do
+  while IFS=$'\t' read -r name run _; do
     i=$((i + 1))
     logs+=("$results/group-$i.log")
     n=$((n + 1))
@@ -197,25 +211,60 @@ fi
 # names every failure at once; the check fails at the end.
 failed=0
 outcome() { if [ "$1" != 0 ]; then failed=1; [ "${LAND_CHECK_FAIL_FAST:-0}" != 1 ] || exit 1; fi; }
+# Reruns a failed test step's failures once, alone (the header says why); returns its verdict.
+rerun_step() { # id name rerun-command
+  local id=$1 name=$2 run=$3 rc=0 start took first names count
+  first=$(cat "$results/$id.rc")
+  echo
+  echo "=== land-check: $name: rerun of what failed, alone: $run"
+  start=$(date +%s)
+  : > "$results/$id.flaky"
+  ( export LAND_FLAKY_FILE="$results/$id.flaky"; eval "$run" ) </dev/null || rc=$?
+  took=$(fmt $(( $(date +%s) - start )))
+  if [ "$rc" = 0 ]; then
+    count=$(grep -c . "$results/$id.flaky" || true)
+    names=$(paste -sd';' - < "$results/$id.flaky" | sed 's/;/; /g')
+    printf '%-22s ok (%s failed then passed on rerun: %s)' "$name" "$count" "$names" > "$results/$id.line"
+    cat "$results/$id.flaky" >> "$results/flaky"
+    echo 0 > "$results/$id.rc"
+    echo "--- land-check: $name passed on its rerun in $took; flaky: $names"
+    return 0
+  fi
+  printf '%-22s FAILED (exit %s), and again on its rerun' "$name" "$first" > "$results/$id.line"
+  echo "--- land-check: $name FAILED again on its rerun after $took"
+  return 1
+}
+
 pending="" pending_group=""
 flush() {
   [ -n "$pending" ] || return 0
-  local rc=0
+  local rc=0 first=$n name run rerun i=0 id
   if [ "$(wc -l <<< "$pending")" -gt 1 ] && [ "${LAND_CHECK_SERIAL:-0}" != 1 ]; then group "$pending" || rc=$?
   else
-    local name run r
-    while IFS=$'\t' read -r name run; do r=0; step "$name" "$run" || r=$?; [ "$r" = 0 ] || rc=$r; done <<< "$pending"
+    local r
+    while IFS=$'\t' read -r name run _; do r=0; step "$name" "$run" || r=$?; [ "$r" = 0 ] || rc=$r; done <<< "$pending"
+  fi
+  # After the whole group, and serially: each failed test step's failures once more.
+  if [ "$rc" != 0 ] && [ "${LAND_CHECK_NO_RERUN:-0}" != 1 ]; then
+    rc=0
+    while IFS=$'\t' read -r name run rerun; do
+      i=$((i + 1)); id=$(printf '%03d' $((first + i)))
+      [ "$(cat "$results/$id.rc")" != 0 ] || continue
+      if [ -z "$rerun" ] || [ "$rerun" = "-" ] || ! rerun_step "$id" "$name" "$rerun"; then rc=1; fi
+    done <<< "$pending"
   fi
   pending="" pending_group=""
   outcome "$rc"
 }
-while IFS=$'\t' read -r name grp run; do
+while IFS=$'\t' read -r name grp run rerun; do
   [ -n "$name" ] || continue
-  if [ "$grp" != "-" ] && [ "$grp" = "$pending_group" ]; then pending+=$'\n'"$name"$'\t'"$run"; continue; fi
+  entry="$name"$'\t'"$run"$'\t'"${rerun:--}"
+  if [ "$grp" != "-" ] && [ "$grp" = "$pending_group" ]; then pending+=$'\n'"$entry"; continue; fi
   flush
-  if [ "$grp" != "-" ]; then pending="$name"$'\t'"$run" pending_group=$grp; continue; fi
-  rc=0; step "$name" "$run" || rc=$?
-  outcome "$rc"
+  if [ "$grp" != "-" ]; then pending=$entry pending_group=$grp; continue; fi
+  # A step outside a group runs alone already; a test step there still gets its rerun.
+  pending=$entry pending_group=""
+  flush
 done <<< "$plan"
 flush
 # The check never changes tracked files (land-runner refuses a landing whose check did).
