@@ -95,6 +95,16 @@ fn kind_of(head: &[u8]) -> Option<&'static str> {
     (text && body.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<')).then_some("svg")
 }
 
+/// The project folder the pre-check reads `workspace/` under: `--project` when given, else the
+/// agent session's own folder (`FIN_PROJECT_DIR`, as `agent_paths::roots` reads it), so an agent
+/// session without the flag still gets the placed copy's limit before the round trip.
+pub fn project_of(
+    explicit: Option<&Path>,
+    session: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    explicit.map(Path::to_path_buf).or(session)
+}
+
 /// `ASSET_TOO_LARGE` for `path` (resolved) when its kind's limit is below its size, as the server
 /// would answer (a placed copy's limit under `project`'s `workspace/`, a linked file's
 /// elsewhere); `Ok` for anything within it or not recognised here. A file that cannot be read
@@ -135,6 +145,17 @@ pub fn precheck(path: &Path, project: Option<&Path>) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn precheck_project_falls_back_to_the_session_folder() {
+        let s = std::path::PathBuf::from("/s");
+        assert_eq!(super::project_of(None, Some(s.clone())), Some(s.clone()));
+        assert_eq!(
+            super::project_of(Some(std::path::Path::new("/p")), Some(s)),
+            Some("/p".into())
+        );
+        assert_eq!(super::project_of(None, None), None);
+    }
+
     use super::*;
 
     /// fin's sniff agrees with fin-probe's for every kind it recognises, and refuses alike: a

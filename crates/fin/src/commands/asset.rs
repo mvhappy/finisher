@@ -155,7 +155,11 @@ pub(super) fn probe_file(
 ) -> Result<crate::probed::Probed, CoreError> {
     crate::agent_paths::check(path, b.project.as_deref())?;
     let path = paths::resolve_checked_str(path)?;
-    crate::limits::precheck(&path, b.project.as_deref())?;
+    let project = crate::limits::project_of(
+        b.project.as_deref(),
+        crate::agent_paths::session_project_dir(),
+    );
+    crate::limits::precheck(&path, project.as_deref())?;
     b.backend.probe_on(&path, matte, b.branch())
 }
 

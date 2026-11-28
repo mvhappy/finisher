@@ -8,7 +8,7 @@ import limitsJson from "../limits.json" with { type: "json" };
 const Kinds = <S extends Schema.Top>(s: S) => Schema.Struct({ media: s, image: s, svg: s, lottieTemplate: s });
 
 export const LimitsSchema = Schema.Struct({
-  version: Schema.Number,
+  version: Schema.Literal(2),
   /** A file an agent places into `assets/` (copied by the server): 2 GiB a media file or image, 16 MiB an SVG or Lottie template. */
   placedMaxBytes: Kinds(Schema.Number),
   /** A file linked where it lies (nothing copied): `null` is no limit (a media file or image); 16 MiB an SVG or Lottie template, which are read whole. */
