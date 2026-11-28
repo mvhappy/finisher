@@ -73,7 +73,13 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
   the copy and the results get a folder per checkout.
 - Hosts (#593): macOS and Windows run the Chromium and Electron rows; the open-codecs Electron
   row runs on Linux, macOS (6F Task 24) and Windows (Task 25). On macOS the
-  headless shell needs `--enable-gpu` for Metal WebGPU (`fixtures.ts` `gpuArgs` passes it). On Windows the server data's temp folder inherits
+  headless shell needs `--enable-gpu` for Metal WebGPU (`fixtures.ts` `gpuArgs` passes it); on
+  Windows it needs `--enable-gpu` and Dawn's `use_dxc` off (the shell ships no `dxcompiler.dll`),
+  and the Electron window is shown, inactive (a hidden one gets one frame a second once it draws a
+  canvas). Harness servers keep their secrets in files (`FIN_SECRETS=file`, `run-env.ts`
+  `serverEnv`), never in the OS keychain. On Windows the skew rows read the checkout's history: a
+  checkout on a volume owned by Administrators needs `safe.directory` there, as git refuses its
+  "dubious ownership" in an unelevated session. On Windows the server data's temp folder inherits
   its parent's access: a TEMP that grants another account or an AppContainer capability (some
   sandboxing tools add such entries) makes finisherd refuse it (`SERVER_DATA_UNSAFE`), as it
   would its own server data; point TEMP at a folder only you can open. The run's folders are
