@@ -39,10 +39,25 @@ pub fn user_toolchains(os: Os, i: &AgentInput, path: &[String]) -> Vec<PathBuf> 
         };
         rd.flatten()
             .map(|e| e.path())
-            .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file()))
+            // A regular file with one link: a hard link could name a denied file by another path.
+            .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && nlink(&m) == 1))
             .collect()
     };
     user_toolchains_in(os, i, path, &|p| std::fs::canonicalize(p).ok(), &files)
+}
+
+/// The number of hard links of a file (Unix; elsewhere 1).
+fn nlink(m: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        m.nlink()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        1
+    }
 }
 
 /// [`user_toolchains_in`] where no folder lists any file (tests of the other rules).
@@ -119,40 +134,48 @@ pub fn user_toolchains_in(
     // The named install roots of toolchain managers and what each grants (its subtrees, or the
     // whole root), where their links lead (a grant is a real path); a subtree whose link leads
     // out of its root is left out.
-    let managers: Vec<(PathBuf, Vec<PathBuf>, bool)> = crate::data::toolchain_roots(os)
-        .into_iter()
-        .filter_map(|entry| {
-            let (r, subtrees) = manager_root(entry);
-            let root = match r.strip_prefix("~/") {
-                Some(rel) => rel.split('/').fold(i.home.clone(), |p, c| p.join(c)),
-                None => Some(PathBuf::from(r)).filter(|p| p.is_absolute())?,
-            };
-            let root = canonical(&root)?;
-            let whole = subtrees.is_none();
-            let grants = subtree_grants(&root, subtrees, canonical);
-            Some((root, grants, whole))
-        })
-        .collect();
+    let managers: Vec<(PathBuf, Vec<PathBuf>, bool, Vec<PathBuf>)> =
+        crate::data::toolchain_roots(os)
+            .into_iter()
+            .filter_map(|entry| {
+                let (r, subtrees) = manager_root(entry);
+                let root = match r.strip_prefix("~/") {
+                    Some(rel) => rel.split('/').fold(i.home.clone(), |p, c| p.join(c)),
+                    None => Some(PathBuf::from(r)).filter(|p| p.is_absolute())?,
+                };
+                let root = canonical(&root)?;
+                let whole = subtrees.is_none();
+                let links = subtree_links(&root, subtrees.as_deref().unwrap_or(&[]), canonical);
+                let grants = subtree_grants(&root, subtrees, canonical);
+                Some((root, grants, whole, links))
+            })
+            .collect();
     let parent_ok = |root: &Path| {
         !homes.iter().any(|h| root.starts_with(h))
             || trees.iter().any(|t| root.starts_with(t))
             || managers
                 .iter()
-                .any(|(_, grants, _)| grants.iter().any(|g| root.starts_with(g)))
+                .any(|(_, grants, _, _)| grants.iter().any(|g| root.starts_with(g)))
     };
     let given = path
         .iter()
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && !p.components().any(|c| c == Component::ParentDir));
     let mut out: Vec<PathBuf> = Vec::new();
+    // Links that Seatbelt must be granted by themselves to follow (macOS: `file-read-metadata` on
+    // the link; Landlock checks only the target), each kept if its target is granted (below).
+    let mut links: Vec<PathBuf> = Vec::new();
     for p in listed.iter().cloned().chain(given) {
         let Some(real) = canonical(&p) else {
             continue;
         };
+        if real != p && listed.contains(&p) && p.extension().is_some_and(|e| e == "toml") {
+            links.push(p.clone());
+        }
         // In a manager root granted by subtrees, those subtrees stand for its install root.
         let in_subtrees = managers
             .iter()
-            .any(|(root, _, whole)| !whole && real.starts_with(root));
+            .any(|(root, _, whole, _)| !whole && real.starts_with(root));
         if let Some(root) = install_root(&real).filter(|_| !in_subtrees)
             && parent_ok(&root)
             && keep(&root)
@@ -160,9 +183,10 @@ pub fn user_toolchains_in(
             out.push(root);
         }
         // A manager's tree (or its listed subtrees), when the entry lies in its root.
-        for (root, grants, _) in &managers {
+        for (root, grants, _, root_links) in &managers {
             if real.starts_with(root) {
                 out.extend(grants.iter().filter(|g| keep(g)).cloned());
+                links.extend(root_links.iter().cloned());
             }
         }
         if keep(&real) {
@@ -173,7 +197,46 @@ pub fn user_toolchains_in(
     out.dedup();
     let all = out.clone();
     out.retain(|p| !all.iter().any(|q| q != p && p.starts_with(q)));
+    // macOS: a link (its last component only, `macos::resolve`'s `Use::Read`) whose target lies
+    // in a granted root and passes the guards is granted as the link (re-check 2 of #189).
+    if os == Os::Macos {
+        let granted = out.clone();
+        for l in links {
+            let target = canonical(&l);
+            let parent_real = l.parent().and_then(canonical);
+            if let Some(t) = target
+                && parent_real.as_deref() == l.parent()
+                && keep(&t)
+                && keep(&l)
+                && granted.iter().any(|g| t.starts_with(g))
+                && !granted.iter().any(|g| l.starts_with(g))
+            {
+                out.push(l);
+            }
+        }
+        out.sort();
+        out.dedup();
+    }
     out
+}
+
+/// The named subtrees of a manager root that are links in their last component alone
+/// (`openssl@3/cert.pem` → `../ca-certificates/cert.pem`): candidates for a macOS link grant.
+fn subtree_links(
+    root: &Path,
+    subtrees: &[&str],
+    canonical: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> Vec<PathBuf> {
+    subtrees
+        .iter()
+        .filter(|s| {
+            Path::new(s)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+        })
+        .map(|s| root.join(s))
+        .filter(|p| canonical(p).is_some_and(|t| t != *p))
+        .collect()
 }
 
 /// A roots-list entry: its root and the subtrees `root/{a,b}` names (`None`: the whole root).

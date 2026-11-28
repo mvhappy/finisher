@@ -26,4 +26,4 @@
 ~/.elan
 ~/.pixi/{bin,envs}
 ~/.local/share/pnpm
-/home/linuxbrew/.linuxbrew/{bin,sbin,Cellar,opt,lib,share,include,etc/openssl@3/cert.pem,etc/openssl@3/certs,etc/openssl@3/openssl.cnf,etc/ca-certificates,Homebrew}
+/home/linuxbrew/.linuxbrew/{bin,sbin,Cellar,opt,lib,share,include,etc/openssl@3/cert.pem,etc/openssl@3/certs,etc/openssl@3/openssl.cnf,etc/openssl@4/cert.pem,etc/openssl@4/certs,etc/openssl@4/openssl.cnf,etc/ca-certificates,Homebrew}
