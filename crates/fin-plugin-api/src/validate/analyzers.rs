@@ -8,12 +8,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fin_core::analysis::{ArtifactKind, BuiltinArtifactKind, TRANSCRIPT_KV, is_device_name};
+// BCP 47 content languages (RFC 5646 §2.1), such as `appliesTo.languages`: fin-core's one
+// grammar, which `canonical_language` also answers in, so a manifest's tag and a request's
+// canonical spelling compare equal (review B1 of 8C Task 17-run). UI message locales keep their
+// own, narrower rule (`messages::locale_ok`). A private `use`: fin_core stays out of the SDK's
+// reachable surface (fin-plugin-sdk `public_api`).
+use fin_core::analysis::{
+    ArtifactKind, BuiltinArtifactKind, TRANSCRIPT_KV, is_device_name, language_tag_ok,
+};
 use semver::Version;
 use serde_json::Value;
 
 use super::Invalid;
-use super::language_tag::language_tag_ok;
 use crate::manifest::{
     AnalyzerContribution, AnalyzerInputs, MAX_ANALYZER_MEMORY_MIB, MAX_ANALYZER_THREADS, Manifest,
 };

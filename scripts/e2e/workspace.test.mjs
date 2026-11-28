@@ -34,24 +34,25 @@ test("the scenario's steps are numbered and announced once each", () => {
 });
 
 test("the fake harness script runs the runner once per turn", () => {
-  const [s] = script("/c.json", "/o.json", 5);
+  const [s] = script("/c.json", "o.json", 5);
   assert.equal(s.turns.length, 5);
   const [spawn, end] = s.turns[0];
   assert.deepEqual(spawn.spawn.slice(1, 3), ["-e", RUNNER]);
-  assert.deepEqual(spawn.spawn.slice(-2), ["/c.json", "/o.json"]);
+  assert.deepEqual(spawn.spawn.slice(-2), ["/c.json", "o.json"]);
   assert.equal(end.emit[0].type, "turnCompleted");
 });
 
-test("the runner writes files and runs each command, passing stdin and keeping every result", () => {
+test("the runner writes files and runs each command, passing stdin and keeping every result in its TMPDIR", () => {
   const dir = mkdtempSync(join(tmpdir(), "e2e-workspace-test-"));
   try {
     // A stand-in `fin` (run through node, so it works everywhere): prints its arguments and stdin as JSON; `fail` exits 4.
     const fake = join(dir, "fin.mjs");
     writeFileSync(fake, `const a = process.argv.slice(2); let i = ""; process.stdin.on("data", (d) => (i += d)); process.stdin.on("end", () => { console.log(JSON.stringify({ a, i })); process.exit(a[0] === "fail" ? 4 : 0); });\n`);
     const cmd = join(dir, "steps.json");
+    // The results go to the session's TMPDIR (#850: the agent profile writes nowhere else outside the workspace).
     const out = join(dir, "out.json");
     writeFileSync(cmd, JSON.stringify([{ write: { path: join(dir, "w.txt"), text: "hi" } }, { argv: [fake, "x", "y"], stdin: "in" }, { argv: [fake, "fail"] }]));
-    const r = spawnSync(process.execPath, ["-e", RUNNER, process.execPath, cmd, out], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, ["-e", RUNNER, process.execPath, cmd, "out.json"], { encoding: "utf8", env: { ...process.env, TMPDIR: dir } });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(readFileSync(join(dir, "w.txt"), "utf8"), "hi");
     const results = JSON.parse(readFileSync(out, "utf8"));

@@ -90,6 +90,8 @@ export async function startServer({ root, lang, langs = lang ? [lang] : [], doc,
   const tokenBuf = Buffer.from(token);
   const page = readFileSync(join(HERE, "index.html"), "utf8").replaceAll("__TOKEN__", token);
   const script = readFileSync(join(HERE, "label.js"));
+  const playScript = readFileSync(join(HERE, "play.js"));
+  const soundScript = readFileSync(join(HERE, "sound.js"));
 
   const saved = (L) => {
     const valid = new Map();
@@ -131,6 +133,8 @@ export async function startServer({ root, lang, langs = lang ? [lang] : [], doc,
     if (req.method === "GET") {
       if (url.pathname === "/") return send(200, page, "text/html; charset=utf-8");
       if (url.pathname === "/label.js") return send(200, script, "text/javascript; charset=utf-8");
+      if (url.pathname === "/play.js") return send(200, playScript, "text/javascript; charset=utf-8");
+      if (url.pathname === "/sound.js") return send(200, soundScript, "text/javascript; charset=utf-8");
       if (a !== "api") return send(404, { error: "not found" });
       const L = langOf(url);
       if (!L) return send(404, { error: "no such language" });

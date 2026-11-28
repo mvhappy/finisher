@@ -121,7 +121,17 @@ export function serverCommand(serverData, entry, extra = []) {
 }
 
 /**
- * Starts `finisherd --server-data <dir>` (with `env` added to this process's environment) and
+ * A scenario server's environment: this process's, the scenario's `env`, and always
+ * `FIN_SECRETS=file`. In `auto` a server stores its data key in the OS keychain (Windows'
+ * Credential Manager, the macOS Keychain) and nothing removes it with the run's folders; on a
+ * Windows host test servers filled the store until no entry could be added (6F Task 25).
+ */
+export function serverEnv(env = {}, base = process.env) {
+  return { ...base, ...env, FIN_SECRETS: "file" };
+}
+
+/**
+ * Starts `finisherd --server-data <dir>` (`serverEnv(env)`: this process's environment, `env`, secrets in files) and
  * waits for its `finisherd.json`. If it never becomes ready, the child is stopped before the
  * error propagates. `entry`: a script run in place of `main.ts` (it takes the same arguments);
  * `args`: more arguments for it (the preview scenario's `--preview-harness <dir>`).
@@ -130,7 +140,7 @@ export async function startServer(serverData, env = {}, { entry, args: extra } =
   checkAgentSwitches(serverData); // both agent CLIs explicit: the run never executes a real one
   const [cmd, args] = serverCommand(serverData, entry, extra);
   rmSync(join(serverData, "finisherd.json"), { force: true }); // a stale file from an earlier run
-  const child = spawn(cmd, args, { cwd: ROOT, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
+  const child = spawn(cmd, args, { cwd: ROOT, stdio: ["ignore", "ignore", "pipe"], env: serverEnv(env) });
   live.children.add(child);
   child.once("exit", () => live.children.delete(child));
   let stderr = "";

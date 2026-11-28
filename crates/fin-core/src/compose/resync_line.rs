@@ -70,7 +70,8 @@ pub(super) fn foreign(cited: &[TWord], block: &[Word], frame: Rational) -> Resul
 /// outer word edges with distinct source times; `None` when none fits. A two-word caption held
 /// at both outer edges keeps only its inner edges exact, so the line found (if any) runs
 /// through a held edge, off by at most the held amounts: nothing in the caption tells it from
-/// one retimed inside (#728, plan 8C Task 19).
+/// one retimed inside (#728, plan 8C Task 19). Words apart fit no line through a held edge and
+/// go by [`span_line`], so a resync straight after the import retimes them once (#798).
 pub(super) fn exact_line(
     from: &Transcript,
     old: WordRange,
