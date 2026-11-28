@@ -468,10 +468,15 @@ describe("the vetted-originals record (6E Task 25)", () => {
     // The share holding the first file stops answering: its mount is stuck.
     ORIGINAL_FS.setMounts(() => ["/", join(work, "nas")]);
     let answer!: () => void;
-    // A call on the share's mount point marks the share.
-    void ORIGINAL_FS.call(join(work, "nas"), () => new Promise<void>((r) => (answer = r)), { deadlineMs: 50 }).catch(() => undefined);
+    // A call on the share's mount point marks the share; on Windows, which reads no mount table
+    // (its lanes are shares and other drives), a call on a file in the folder marks the folder.
+    const at = process.platform === "win32" ? join(work, "nas", "held.png") : join(work, "nas");
+    void ORIGINAL_FS.call(at, () => new Promise<void>((r) => (answer = r)), { deadlineMs: 50 }).catch(() => undefined);
     try {
-      while (!ORIGINAL_FS.stuck().some((x) => x.mount === join(work, "nas"))) await new Promise((r) => setTimeout(r, 10));
+      // Bounded: a wait that never ends would leave the place stuck for every later test.
+      for (const end = Date.now() + 5_000; !ORIGINAL_FS.stuck().some((x) => x.mount === join(work, "nas")); await new Promise((r) => setTimeout(r, 10))) {
+        if (Date.now() > end) throw new Error(`the share was not marked: ${JSON.stringify(ORIGINAL_FS.stuck())}`);
+      }
       // Replayed: the first row cannot be checked against its file now, so it is dropped; the second still is.
       await Effect.runPromise(vetted.committed(engine.projectId, CONSOLE, c));
       expect(vetted.get(engine.projectId, c.bindings.$a!)).toBeUndefined();

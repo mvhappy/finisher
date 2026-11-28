@@ -290,13 +290,15 @@ describe("the refresh's server side (refresh-wiring.ts)", () => {
   });
 
   test("each CLI's write grant is a write place (review B2)", async () => {
-    const home = join(work, "no-such-home");
+    // Linux's places, joined as Linux joins them (`pathOf(platform)`), under a POSIX home: on a
+    // Windows host a folder that does not exist, resolved no further than `/`.
+    const base = process.platform === "win32" ? "/fin-test-no-such-folder" : work;
+    const home = posix.join(base, "no-such-home");
     const linux = await cliWritePlaces("linux", { HOME: home });
-    // Linux's places are joined as Linux joins them, whatever the host (`pathOf(platform)`).
     for (const p of [".claude", ".claude.json", ".codex", ".cache/claude-cli-nodejs", ".local/state/claude"]) expect(linux).toContain(posix.join(home, p));
     expect(linux.some((p) => p.includes("anthropic"))).toBe(true);
-    const set = await cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: join(work, "cfg-claude"), CODEX_HOME: join(work, "cfg-codex") });
-    expect(set).toEqual(expect.arrayContaining([join(work, "cfg-claude"), join(work, "cfg-codex")]));
+    const set = await cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: posix.join(base, "cfg-claude"), CODEX_HOME: posix.join(base, "cfg-codex") });
+    expect(set).toEqual(expect.arrayContaining([posix.join(base, "cfg-claude"), posix.join(base, "cfg-codex")]));
     // A relative home is refused: the check fails, and the refresh is held (fail closed).
     await expect(cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: "rel/claude" })).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
   });
