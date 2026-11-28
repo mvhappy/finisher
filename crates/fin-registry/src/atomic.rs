@@ -31,12 +31,13 @@ pub fn without_sync<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// `f.sync_all()`, unless [`without_sync`] is running on this thread.
+/// [`fin_shm::sync_file`] (`F_FULLFSYNC` on Apple, with a plain `fsync` where the volume
+/// refuses it), unless [`without_sync`] is running on this thread.
 pub(crate) fn sync_file(f: &fs::File) -> std::io::Result<()> {
     if NO_SYNC.with(Cell::get) {
         return Ok(());
     }
-    f.sync_all()
+    fin_shm::sync_file(f)
 }
 
 /// A name for a temp file or directory next to `path`, unique within this process.
@@ -204,5 +205,43 @@ mod no_sync_tests {
         assert!(!off());
         let _ = std::panic::catch_unwind(|| without_sync(|| panic!("restored on unwind")));
         assert!(!off());
+    }
+}
+
+/// macOS smbfs refuses `F_FULLFSYNC` (`ENOTSUP`), so a registry folder or plugin store on an
+/// SMB share needs the plain `fsync` fallback; any other sync error still fails the write.
+#[cfg(all(test, target_vendor = "apple"))]
+mod full_sync_tests {
+    use fin_shm::hooks;
+
+    fn written_with(errno: i32) -> (std::io::Result<()>, u64, Vec<std::ffi::OsString>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("root.json");
+        let before = hooks::plain_syncs();
+        hooks::fail_full_sync(errno);
+        let r = super::write(&p, b"{}");
+        hooks::fail_full_sync(0);
+        let names = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        (r, hooks::plain_syncs() - before, names)
+    }
+
+    #[test]
+    fn a_refused_full_sync_falls_back_to_a_plain_fsync() {
+        let (r, plain, names) = written_with(libc::ENOTSUP);
+        assert!(r.is_ok(), "{r:?}");
+        // The file, then its directory.
+        assert_eq!(plain, 2);
+        assert_eq!(names, ["root.json"]);
+    }
+
+    #[test]
+    fn any_other_sync_error_fails_the_write() {
+        let (r, plain, names) = written_with(libc::EIO);
+        assert_eq!(r.unwrap_err().raw_os_error(), Some(libc::EIO));
+        assert_eq!(plain, 0);
+        assert!(names.is_empty(), "{names:?}");
     }
 }

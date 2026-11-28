@@ -180,7 +180,7 @@ export interface LayerAvailability {
   proxy(asset: string): "ready" | "making" | "failed";
   /** `media.svgVerdict`'s state for an SVG asset's current bytes (6F Decision 16); undefined: none known. */
   svgVerdict(asset: string): "pass" | "fail" | "checking" | undefined;
-  /** A graphic's Lottie raster can be had (dotlottie-web once T2 passes, else `media.previewFrames {layers}`). */
+  /** A graphic's Lottie raster can be had (dotlottie-web while `LOTTIE_CLIENT` is on, else `media.previewFrames {layers}`). */
   lottieRaster(item: string): boolean;
 }
 

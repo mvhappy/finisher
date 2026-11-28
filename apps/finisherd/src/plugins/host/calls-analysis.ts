@@ -38,7 +38,7 @@ import type { OrtRuntime } from "../../analysis/ort.ts";
 import { type FingerprintReachDeps, fingerprintReach, type ReachAsset } from "../../analysis/reach.ts";
 import { attempt, finError } from "../../errors.ts";
 import { projectOfJob } from "../../jobs/kinds.ts";
-import { pcmExtent } from "../../media/pcm.ts";
+import { currentPcm16m, pcmExtent } from "../../media/pcm.ts";
 import { isColdKind } from "./cold.ts";
 
 /** Design decision 5 and Decision 15: per call and per job. */
@@ -96,12 +96,8 @@ const feedMissing = (details: { fingerprint?: string; asset?: string }): FinErro
 const inputLimit = (cap: number, used: number): FinError =>
   finError("MEDIA_LIMIT", `a job may copy at most ${cap} bytes into in/`, { limit: "inputBytes", maxBytes: cap, bytes: used }, "read less at once: page the input with ranges");
 
-/** Whether `meta` is the `pcm16m` feed this build makes (its recipe, render and audio versions). */
-export function currentPcm16m(meta: EntryMeta): boolean {
-  const v = mediaVersions();
-  const p = meta.params as { audioVersion?: unknown; rate?: unknown; layout?: unknown } | null;
-  return meta.recipe === "pcm16m" && meta.recipeVersion === v.recipes["pcm16m"] && meta.renderVersion === v.renderVersion && p?.audioVersion === v.audioVersion && p?.rate === PCM_RATE && p?.layout === "mono" && meta.files.length > 0;
-}
+/** Whether `meta` is the `pcm16m` feed this build makes: the one test, shared with the `pcm16m` stage's `isDone`. */
+export { currentPcm16m };
 
 /**
  * The `pcm16m` entry a read takes (8C 17-run, review O4): the newest current one (`createdAt`,

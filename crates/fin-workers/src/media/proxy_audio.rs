@@ -338,8 +338,7 @@ impl<'a> Spill<'a> {
             .w
             .into_inner()
             .map_err(|e| inputs::relative(self.job, io_error(self.path, e.error())))?;
-        f.sync_all()
-            .map_err(|e| inputs::relative(self.job, io_error(self.path, e)))?;
+        fin_shm::sync_file(&f).map_err(|e| inputs::relative(self.job, io_error(self.path, e)))?;
         Ok(self.sizes)
     }
 }

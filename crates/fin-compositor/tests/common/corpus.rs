@@ -240,3 +240,40 @@ impl PictureProvider for Corpus {
             .clone())
     }
 }
+
+macro_rules! corpus {
+    ($($name:literal),* $(,)?) => {
+        [$(($name, include_str!(concat!("../../../fin-core/tests/eval_corpus/projects/", $name)))),*]
+    };
+}
+
+/// The eval corpus, by file name (included, so the tests also run on WASI): `corpus_layers.rs`
+/// renders it and checks it is the whole directory (`corpus_list_is_the_directory`), and the
+/// `corpus_json` example exports it, so neither list can fall behind the other.
+pub const PROJECTS: [(&str, &str); 25] = corpus![
+    "01-bezier-transform.json",
+    "02-bezier-crop-opacity.json",
+    "03-bezier-mask.json",
+    "04-bezier-color-adjust.json",
+    "05-bezier-lut-blur.json",
+    "06-graphic-slots.json",
+    "07-colour-keyframes.json",
+    "08-audio-params-keyed.json",
+    "09-transition-linear.json",
+    "10-transition-equal-power.json",
+    "11-speed-half.json",
+    "12-speed-three-halves.json",
+    "13-speed-ntsc.json",
+    "14-nested-two-deep.json",
+    "15-adjustment-layer.json",
+    "16-blend-stack.json",
+    "17-captions.json",
+    "18-audio-fades-crossfades.json",
+    "19-audio-mute-solo-nested.json",
+    "20-mixed-reel.json",
+    "21-audio-effects.json",
+    "22-caption-animation.json",
+    "23-fit.json",
+    "24-frame-blend.json",
+    "25-mask-list.json",
+];

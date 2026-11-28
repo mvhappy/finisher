@@ -793,9 +793,11 @@ export interface AlreadyLinked {
  * `assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its
  * `reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the
  * transcript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its
- * bytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`
- * (`analysis.runLibrary`, 8C Task 17-run): the library's `pcm16m` stage failed or skipped the
- * file, its row's code as `reason`.
+ * bytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`: the
+ * library's `pcm16m` stage failed or skipped the file (`analysis.runLibrary`, 8C Task 17-run),
+ * that row's code as `reason`. `reason: feedMissing` is never a job's end: it is why a library
+ * stage's job was not submitted (logged; 8C Task 18), the file's `pcm16m` row done but the media
+ * cache holding no current entry of it, and its feed is made again.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "AnalysisFailed".
@@ -3428,17 +3430,21 @@ export interface InvalidArgs {
  * that is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);
  * the worklet's own check sends `{}`. The compositor binding (6F Task 8) names the argument
  * it refused (`field`: `canvasFormat` or `colour` with its `value`, `rgba` with the
- * `expected` and `actual` byte counts, `planJson`).
+ * `expected` and `actual` byte counts, `planJson`). Raised in `fin-compositor` too (6F Task 9's
+ * canvas output), so a media job can end with it: `job`, `asset` and `fix` are relayed.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "InvalidArgument".
  */
 export interface InvalidArgument {
   actual?: number | null;
+  asset?: string | null;
   call?: string | null;
   expected?: number | null;
   field?: string | null;
+  fix?: string | null;
   from?: number | null;
+  job?: string | null;
   sample?: number | null;
   status?: number | null;
   to?: number | null;
@@ -10030,10 +10036,13 @@ export const InvalidArgsSchema = Schema.Struct({
 export const invalidArgsMatches: Same<typeof InvalidArgsSchema.Type, InvalidArgs> = true;
 export const InvalidArgumentSchema = Schema.Struct({
   actual: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   call: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   from: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sample: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   status: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   to: Schema.optionalKey(Schema.NullOr(Schema.Number)),
