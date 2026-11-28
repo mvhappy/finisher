@@ -7,7 +7,8 @@
  * The answers are **hints, not proof**: the WebCodecs specification lets a browser ignore the
  * hardware preference. They only pick a first choice; correctness comes from an actual decode
  * (`DecoderPool`: the first GOP of an H.264 proxy must configure and decode, else the asset is
- * asked for again as AV1 and `codecFallback` is reported). Whether a decode ran in hardware is a
+ * asked for again as AV1 and `codecFallback` is reported; so is a server with no H.264 encoder,
+ * whose `media.proxy` answers `CODEC_UNAVAILABLE`). Whether a decode ran in hardware is a
  * host fact (Chromium's media log, 6F Tasks 24–26), never asserted here.
  */
 

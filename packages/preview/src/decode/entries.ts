@@ -35,7 +35,8 @@ export interface CodecFallback {
   readonly asset: string;
   readonly tier: Tier;
   readonly from: "h264";
-  readonly reason: "configure" | "decode";
+  /** `encode`: the server has no encoder for H.264 (`media.proxy`'s `CODEC_UNAVAILABLE`). */
+  readonly reason: "configure" | "decode" | "encode";
 }
 
 export interface Entry {
@@ -147,6 +148,11 @@ export class ProxyEntries {
         r = await rpc.mediaProxy({ projectId, asset, ...(branch === undefined ? {} : { branch }), tier, codec, wait: false });
       } catch (e) {
         if (isFinError(e) && e.code === "PROXY_UNAVAILABLE") return this.#making(id, asset, tier, (e.details as { job?: unknown } | undefined)?.job);
+        // The server cannot make an H.264 proxy (no encoder): the asset is asked for as AV1.
+        if (codec === "h264" && isFinError(e) && e.code === "CODEC_UNAVAILABLE") {
+          this.fallBack(asset, tier, "encode");
+          continue;
+        }
         throw e;
       }
       if (r.state !== "ready") return this.#making(id, asset, tier, r.job);
