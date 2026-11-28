@@ -103,7 +103,7 @@ fn a_cancel_stops_the_body_and_keeps_the_part_for_resume() {
     let json: serde_json::Value =
         serde_json::from_slice(&fs::read(json_path(dir.path(), &h)).unwrap()).unwrap();
     let kept = json["received"].as_u64().unwrap();
-    assert!(kept >= 100_000 && kept < 600_000, "{json}");
+    assert!((100_000..600_000).contains(&kept), "{json}");
     assert!(part_path(dir.path(), &h).exists());
     // Not cancelled: it resumes where it stopped and completes.
     let part = download(&http, &target(&url, &h, &body), dir.path(), &mut |_, _| {}).unwrap();
