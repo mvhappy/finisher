@@ -1445,7 +1445,8 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
       const role = readFileSync(argv[argv.indexOf("--append-system-prompt-file") + 1]!, "utf8");
       expect(named(w, "framesWithheld")).toEqual(withheld ? [{ harness: "claudeCode", reason: "off" }] : []);
       expect(role.endsWith(FRAMES_CLI_NOTE)).toBe(withheld);
-      if (!withheld) expect(deny).toBeUndefined();
+      // Frames sent: no image rule; the read denies of the unconfined CLI (#189) may be there.
+      if (!withheld) expect((deny ?? []).filter((r) => r.endsWith(".png)"))).toEqual([]);
       else {
         // The CLI runs in the session workspace (its cwd): all of `workspace/`, and the resolved `shared/`.
         const ws = String(w.spawns.at(-1)!.opts.cwd);

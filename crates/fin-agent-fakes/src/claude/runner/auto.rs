@@ -2,7 +2,9 @@
 //! way Claude Code 2.1.321 decides it (plan 2026-11-18-sub-project-7e-auto-modes §2.2), in order:
 //!
 //! 1. a settings `deny` rule naming the tool: refused, no prompt (`permission_denials`, an error
-//!    `tool_result`);
+//!    `tool_result`); a path rule (`Read(//p/**)`, Finisher's frames and read denies) only for a
+//!    call whose file (or, with none, the cwd) it matches, and a `Read` rule covers `Glob` and
+//!    `Grep` too, as the CLI applies it;
 //! 2. `blockWritesOutsideWorkingDirectories` and a write outside the cwd: refused before any
 //!    prompt (`bash.rs`). TODO(7D Task 18): that it holds before the auto branch;
 //! 3. a settings `ask` rule naming the tool: `can_use_tool` with `decision_reason_type: "rule"` in
@@ -68,6 +70,65 @@ fn names(rule: &str, tool: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('('))
 }
 
+/// A rule's glob over an absolute path: `**` any run, `*` any run within a segment, `?` one
+/// character but `/`, `[c]` the one character `c` (the CLI's literal class); the rest literal.
+fn glob(pat: &[u8], path: &[u8]) -> bool {
+    match pat {
+        [] => path.is_empty(),
+        [b'*', b'*', rest @ ..] => (0..=path.len()).any(|i| glob(rest, &path[i..])),
+        [b'*', rest @ ..] => (0..=path.len())
+            .take_while(|&i| i == 0 || path[i - 1] != b'/')
+            .any(|i| glob(rest, &path[i..])),
+        [b'?', rest @ ..] => path.first().is_some_and(|&c| c != b'/') && glob(rest, &path[1..]),
+        [b'[', c, b']', rest @ ..] => path.first() == Some(c) && glob(rest, &path[1..]),
+        [c, rest @ ..] => path.first() == Some(c) && glob(rest, &path[1..]),
+    }
+}
+
+/// A path as the CLI's rules spell it: on Windows `C:\\a\\b` is `/c/a/b`.
+fn rule_form(p: &str) -> String {
+    match p.as_bytes() {
+        [d, b':', ..] if d.is_ascii_alphabetic() => format!(
+            "/{}{}",
+            (*d as char).to_ascii_lowercase(),
+            p[2..].replace('\\', "/")
+        ),
+        _ => p.to_owned(),
+    }
+}
+
+/// Whether a settings `deny` rule refuses this call (module docs, step 1).
+fn denied(settings: &Settings, ask: &Ask) -> bool {
+    let rules = settings
+        .values
+        .get("permissions")
+        .map_or(&Value::Null, |p| &p["deny"])
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let file = std::env::current_dir().ok().map(|cwd| match target(ask) {
+        Some(f) => super::bash::normal(&cwd.join(f)),
+        None => super::bash::normal(&cwd),
+    });
+    rules.iter().any(|r| {
+        let reads = r.starts_with("Read(") && READ_ONLY.contains(&ask.tool.as_str());
+        if !names(r, &ask.tool) && !reads {
+            return false;
+        }
+        let Some(spec) = r.split_once('(').and_then(|(_, s)| s.strip_suffix(')')) else {
+            return true;
+        };
+        match (spec.strip_prefix("//"), &file) {
+            (Some(p), Some(f)) => glob(
+                format!("/{p}").as_bytes(),
+                rule_form(&f.to_string_lossy()).as_bytes(),
+            ),
+            (Some(_), None) => false,
+            (None, _) => names(r, &ask.tool),
+        }
+    })
+}
+
 fn rule_names(settings: &Settings, list: &str, tool: &str) -> bool {
     settings
         .values
@@ -106,7 +167,7 @@ impl Runner {
         if ask.tool == "Bash" && ask.bash && !self.init_tools().iter().any(|t| t == "Bash") {
             script_error("a Bash step, but --tools does not name Bash");
         }
-        if rule_names(&self.settings, "deny", &ask.tool) {
+        if denied(&self.settings, ask) {
             let text = format!(
                 "Permission to use {} has been denied by a settings deny rule.",
                 ask.tool
@@ -247,4 +308,23 @@ pub(super) fn sandbox_status(settings: &Settings, host: SandboxHost) -> Value {
         "filesystemPolicy": "strict", "autoAllowBashIfSandboxed": auto_allow,
         "autoAllowBashIfSandboxedSource": if sb["autoAllowBashIfSandboxed"].is_boolean() { "policy" } else { "default" },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{glob, rule_form};
+
+    #[test]
+    fn path_rules_match_as_the_cli_spells_them() {
+        let m = |p: &str, f: &str| glob(p.as_bytes(), f.as_bytes());
+        assert!(m("/srv/data/**", "/srv/data/auth/local.key"));
+        assert!(m("/srv/data", "/srv/data"));
+        assert!(!m("/srv/data/**", "/srv/database/x"));
+        assert!(!m("/srv/data", "/srv/data/x"));
+        assert!(m("/p/workspace/**/*.png", "/p/workspace/S/a/b.png"));
+        assert!(!m("/p/workspace/**/*.png", "/p/workspace/S/a/b.txt"));
+        assert!(m("/u [(]x[)]/d/**", "/u (x)/d/f"));
+        assert_eq!(rule_form(r"C:\Users\u\.ssh"), "/c/Users/u/.ssh");
+        assert_eq!(rule_form("/home/u"), "/home/u");
+    }
 }

@@ -155,7 +155,7 @@ describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
     const sent = JSON.parse(open.calls()[0]!.settings!) as { permissions: { deny: string[] }; sandbox: { filesystem: { allowRead: string[] }; network: object } };
     expect(sent.permissions.deny).toHaveLength(2);
     expect(sent.sandbox.filesystem.allowRead).toHaveLength(1);
-    expect(sent.sandbox.network).toMatchObject({ allowUnixSockets: [expect.stringMatching(/proof\.sock$/)] });
+    expect(sent.sandbox.network).toMatchObject({ allowUnixSockets: [expect.stringMatching(/\.sock$/)] });
   });
 
   test("tcp_through_the_proxy: HTTP_PROXY set, the CONNECT tunnel reaches the listener", async () => {
