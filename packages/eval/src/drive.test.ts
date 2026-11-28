@@ -16,6 +16,7 @@ import { localHarness } from "./harness/local.ts";
 import { readResults } from "./results.ts";
 import { EVAL_SERVER_ENV, consoleCall, runDirOf, startServer, stopServer } from "./server.ts";
 import { runFin } from "./setup.ts";
+import { catalogFiles, fontPath, readCatalog } from "../../../scripts/fixture-fonts.mjs";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -41,9 +42,10 @@ function findServerFiles(dir: string): string[] {
 
 let n = 0;
 /** A run of `tasks` on `harnesses` in a checkout of its own; answers the run folder and its results. */
-async function runOf(tasks: readonly EvalTask[], harnesses: readonly Harness[], extra: Partial<DriveOptions> = {}) {
+async function runOf(tasks: readonly EvalTask[], harnesses: readonly Harness[], extra: Partial<DriveOptions> = {}, prep?: (cache: string) => void) {
   const { root, cache, tasksDir } = makeRoot(tasks);
   roots.push(root);
+  prep?.(cache);
   const runId = `t${++n}`;
   const runDir = runDirOf(root, "2026-11-19", runId);
   const lines: string[] = [];
@@ -149,6 +151,35 @@ describe("a run on the fake harness and the local preset", () => {
     // `eval.frame`'s own reason: the style's font is not in the eval server's cache.
     for (const b of blocks) expect(b).toEqual({ layout: null, unmeasured: { reason: "fontMissing", keys: [expect.any(String)] } });
     expect(r.score.checks.find((c) => c.id === "fits")).toMatchObject({ pass: false, reason: expect.stringMatching(/unmeasured/i) });
+  }, 120_000);
+
+  it("missing_font_is_skipped: a task font whose file is not in the fixture cache skips the task", async () => {
+    const { results } = await runOf([{ ...CAPTION, fonts: ["inter"] }, FORMAT], [fakeHarness()]);
+    expect(results.map((r) => [r.key, r.score.status, r.reason])).toEqual([
+      ["fake:tiny-caption:1", "skipped", "font inter"],
+      ["fake:tiny-format:1", "ok", undefined],
+    ]);
+  }, 120_000);
+
+  // The real Inter file, from a fixture cache (`pnpm eval fixtures font inter`) or the fonts tests' warm cache.
+  const inter = catalogFiles(readCatalog(), "inter")[0]!.sha256;
+  const interFile = [process.env.FIN_MEDIA_FIXTURES && fontPath(process.env.FIN_MEDIA_FIXTURES, inter), process.env.FIN_FONT_CACHE && join(process.env.FIN_FONT_CACHE, inter)].find((p): p is string => !!p && existsSync(p));
+  if (interFile === undefined) {
+    if (process.env.FIN_REQUIRE_FONTS === "1") throw new Error("FIN_REQUIRE_FONTS=1: Inter is in neither FIN_MEDIA_FIXTURES/fonts nor FIN_FONT_CACHE");
+    process.stderr.write("notice: skipping layouts_measured_with_task_fonts: Inter is in neither FIN_MEDIA_FIXTURES/fonts nor FIN_FONT_CACHE (pnpm eval fixtures font inter)\n");
+  }
+  it.runIf(interFile !== undefined)("layouts_measured_with_task_fonts: the task's fonts seeded into the server's cache, every block is measured and noOverflow passes", async () => {
+    const seed = (cache: string) => {
+      mkdirSync(join(cache, "fonts"), { recursive: true });
+      copyFileSync(interFile!, fontPath(cache, inter));
+    };
+    const { runDir, results } = await runOf([{ ...CAPTION, fonts: ["inter"] }], [fakeHarness()], {}, seed);
+    const r = results[0]!;
+    const layouts = json(join(keyDir(runDir, "fake:tiny-caption:1"), "layouts.json")) as { blocks: Record<string, { layout: { overflow: boolean } | null }> };
+    const blocks = Object.values(layouts.blocks);
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const b of blocks) expect(b.layout).toMatchObject({ overflow: false });
+    expect([r.score.status, r.score.success]).toEqual(["ok", true]);
   }, 120_000);
 
   it("a task naming t3_<tag> runs on the key's tag: setup, oracle, prompt and score from the resolved task", async () => {

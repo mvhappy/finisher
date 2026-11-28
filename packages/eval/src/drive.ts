@@ -1,7 +1,8 @@
 // The run driver (plan 7H Task 7; Decisions 10, 13, 14, 16, 18): one eval server per run, and per
 // key `(cli, task, attempt)`:
 //
-//   fresh project (fixtures from the cache; a missing one: `skipped: fixture`; its tag learnt and
+//   fresh project (fixtures from the cache; a missing one: `skipped: fixture`, a missing font file
+//   `skipped: font`, the run's fonts seeded into the server's font cache at its boot; its tag learnt and
 //   the task resolved to `<key>/task.json` when it names `<tag>`, `setup.ts`) → setup lines
 //   (`setup.ts`) → the replays its `matchesReplay` checks need (`setup.ts`) → [guard] →
 //   `agent.session.start` → `agent.session.wait`, answering every card that opens (Decision 14)
@@ -33,6 +34,7 @@ import { join } from "node:path";
 import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
 import { finSuffix } from "./eval-tag.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
+import { FontMissing, runFonts, taskFonts } from "./fonts.ts";
 import { checkSignIn, GuardError, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
 import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeReference, writeWords } from "./inputs.ts";
@@ -251,7 +253,8 @@ class Driver {
       Object.assign(agents, h.agents?.() ?? {});
     }
     Object.assign(env, scriptsFile(this.o.runDir, queue.scripts));
-    const server = await startServer({ dataDir: this.dataDir, settings: { finPath: this.o.fin, agents }, env, ...(this.o.realClis === undefined ? {} : { realClis: this.o.realClis }) });
+    const fonts = runFonts(this.o.tasks.map((t) => t.task), this.o.env ?? process.env);
+    const server = await startServer({ dataDir: this.dataDir, settings: { finPath: this.o.fin, agents }, env, fonts, ...(this.o.realClis === undefined ? {} : { realClis: this.o.realClis }) });
     this.server = server;
     this.boot = { queue: queue.keys, scripts: queue.scripts, opens: 0 };
     for (const h of this.o.harnesses) await h.afterStart?.(server);
@@ -351,8 +354,10 @@ class Driver {
       fixtures = taskFixtures(task, { root: this.o.root, env: this.o.env ?? process.env });
       if (task.words?.source === "fixture") words = taskFixtures({ ...task, fixtures: [{ ref: task.words.fixture ?? "", as: "words.json" }] }, { root: this.o.root, env: this.o.env ?? process.env })[0]!.path;
       else if (task.words?.source === "transcript") throw new TaskError(`${task.id}: a word table from the project's transcript is not built (Task 12's tasks take theirs from a corpus fixture)`);
+      taskFonts(task, this.o.env ?? process.env); // copied into the server's font cache when it starts (`startServer`)
     } catch (e) {
       if (e instanceof FixtureMissing) return this.skip(p, attempt, `fixture ${e.ref}`);
+      if (e instanceof FontMissing) return this.skip(p, attempt, `font ${e.entry}`);
       throw e;
     }
     const server = await this.ensureServer(i, attempt);

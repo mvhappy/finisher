@@ -60,6 +60,60 @@ describe("AudioClock", () => {
   });
 });
 
+describe("AudioClock on uneven timestamp pairs (6F Task 25)", () => {
+  /**
+   * Windows' pairs as measured (spec §31): a render callback every 10 ms whose `contextTime` is off
+   * the true line by a slow sawtooth of ±5 ms (each step 0.52 ms short, then a catch-up), so a
+   * clock re-anchored on each new pair carries the sawtooth. `jumpAtMs` moves the truth itself by
+   * `jumpMs` (the context really is that much further on from then; the clock never runs backwards,
+   * so only a forward jump can be followed at once).
+   */
+  function sawtoothAudio(o: { jumpAtMs?: number; jumpMs?: number } = {}) {
+    const clock = { now: 1000 };
+    const truth = (ms: number) => 5 + (ms - 1000 + (o.jumpAtMs !== undefined && ms >= o.jumpAtMs ? (o.jumpMs ?? 0) : 0)) / 1000;
+    const src: AudioClockSource = {
+      getOutputTimestamp() {
+        const k = Math.floor((clock.now - 1000) / 10);
+        const at = 1000 + k * 10;
+        const phase = k % 20;
+        const errMs = 4.8 - phase * 0.505; // +4.8 … −4.8, then back up
+        return { contextTime: truth(at) + errMs / 1000, performanceTime: at };
+      },
+    };
+    return { clock, truth, src };
+  }
+
+  it("audio_clock_smooths_uneven_pairs", () => {
+    const { clock, truth, src } = sawtoothAudio();
+    const ac = new AudioClock(src);
+    const err: number[] = [];
+    for (let t = 1000; t <= 6000; t += 1) {
+      clock.now = t;
+      const v = ac.at(t)!;
+      if (t >= 1500) err.push(Math.abs(v - truth(t)) * 1000);
+    }
+    err.sort((a, b) => a - b);
+    // Re-anchoring on each pair would be off by up to 4.8 ms; a windowed estimate keeps within 1.5 ms.
+    expect(err[Math.floor(err.length * 0.99)]!).toBeLessThan(1.5);
+  });
+
+  it("audio_clock_follows_a_real_jump_at_once", () => {
+    const { clock, truth, src } = sawtoothAudio({ jumpAtMs: 3000, jumpMs: 60 });
+    const ac = new AudioClock(src);
+    let worstAfter = 0;
+    let last = -Infinity;
+    for (let t = 1000; t <= 4000; t += 1) {
+      clock.now = t;
+      const v = ac.at(t)!;
+      expect(v).toBeGreaterThanOrEqual(last);
+      last = v;
+      // From two callbacks after the jump the clock is on the new line again (within the sawtooth).
+      if (t >= 3020) worstAfter = Math.max(worstAfter, Math.abs(v - truth(t)) * 1000);
+    }
+    expect(worstAfter).toBeLessThan(6);
+  });
+});
+
 describe("PresentationProbe", () => {
   it("probe_every_30_rafs", () => {
     expect(PROBE_EVERY_RAFS).toBe(30);

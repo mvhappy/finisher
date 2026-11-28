@@ -1,0 +1,149 @@
+// The land check's vitest step and its rerun (scripts/land-check.sh).
+//
+//   node scripts/land-vitest.mjs run <report.json> <vitest args>…
+//   node scripts/land-vitest.mjs rerun <report.json>
+//
+// `run` is `vitest run <args>` (`pnpm exec vitest`; LAND_VITEST_CMD overrides it) with the default
+// reporter and a JSON report at <report.json>; it keeps the output in <report.json>.log and the
+// exit status in <report.json>.exit, and exits with vitest's status.
+// `rerun` runs the files the report lists as failed once more, alone, and passes only when that
+// run exits 0 with each of them passing. It refuses (fails, saying why) when the first run did not
+// pin every failure on a file: no report, no failed file, or an error vitest reports beside the
+// files (its `Unhandled Errors` banner, an `Unhandled Rejection` or `Uncaught Exception`, the
+// `Errors  N error(s)` summary line, `Worker exited unexpectedly`), which a rerun of the failed
+// files would not see again. Each file that passed on the rerun is flaky: a FLAKY block in the log
+// names it with the tests that had failed, and $LAND_FLAKY_FILE gets one line per test (also when
+// another file failed again). Vitest's file filters match by substring, so the rerun may run a
+// few more files than failed; the verdict reads only the failed ones.
+import { spawn } from "node:child_process";
+import { appendFileSync, createWriteStream, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** vitest 5's markers of an error it does not pin on a test file (seen on 5.0.5). */
+export const UNPINNED = [
+  /⎯+ Unhandled Errors? ⎯+/,
+  /⎯+ Unhandled Rejection ⎯+/,
+  /⎯+ Uncaught Exception ⎯+/,
+  /^\s*Errors\s+\d+ errors?\s*$/m,
+  /Worker exited unexpectedly/,
+  /Vitest caught \d+ unhandled errors?/,
+  /⎯+ Unhandled Source Errors? ⎯+/,
+];
+const ANSI = /\u001b\[[0-9;]*m/g;
+
+/** The first marker of an unpinned error in vitest's output, or null. */
+export function unpinned(output) {
+  const text = output.replace(ANSI, "");
+  for (const re of UNPINNED) {
+    const m = re.exec(text);
+    if (m) return m[0].trim();
+  }
+  return null;
+}
+
+/** The failed files of a vitest JSON report and the titles of their failed tests. */
+export function failedFiles(report, cwd = process.cwd()) {
+  return (report.testResults ?? [])
+    .filter((r) => r.status === "failed")
+    .map((r) => ({
+      file: relative(cwd, r.name) || r.name,
+      tests: (r.assertionResults ?? []).filter((a) => a.status === "failed").map((a) => a.fullName ?? a.title),
+    }));
+}
+
+/** `file > test` names of failed files (the file alone when no test is named). */
+export const testNames = (files) => files.flatMap((f) => (f.tests.length ? f.tests.map((t) => `${f.file} > ${t}`) : [f.file]));
+
+/** The rerun's verdict: files that passed now (flaky) and those that did not. A rerun that exited
+ * non-zero, or whose report is missing or does not list a file, passes none of them. */
+export function rerunVerdict(first, second, exit = 0) {
+  if (second === null || exit !== 0) {
+    const passedAnyway = second === null ? new Set() : new Set((second.testResults ?? []).filter((r) => r.status === "passed").map((r) => relative(process.cwd(), r.name) || r.name));
+    // Files that passed still count as flaky for the record; the step fails on the exit status.
+    return { flaky: first.filter((f) => passedAnyway.has(f.file)), failed: first.filter((f) => !passedAnyway.has(f.file)), exitFailed: exit !== 0 };
+  }
+  const again = new Set(failedFiles(second).map((f) => f.file));
+  const ran = new Set((second.testResults ?? []).map((r) => relative(process.cwd(), r.name) || r.name));
+  return { flaky: first.filter((f) => !again.has(f.file) && ran.has(f.file)), failed: first.filter((f) => again.has(f.file) || !ran.has(f.file)), exitFailed: false };
+}
+
+const readJson = (file) => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+};
+
+/** Runs vitest with the JSON report, echoing and keeping its output; resolves its exit status. */
+function vitest(report, args) {
+  return new Promise((done) => {
+    for (const f of [report, `${report}.log`, `${report}.exit`]) rmSync(f, { force: true });
+    const [cmd, ...pre] = (process.env.LAND_VITEST_CMD ?? "pnpm exec vitest").split(" ");
+    const log = createWriteStream(`${report}.log`);
+    const child = spawn(cmd, [...pre, "run", "--reporter=default", "--reporter=json", `--outputFile.json=${report}`, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", (d) => (process.stdout.write(d), log.write(d)));
+    child.stderr.on("data", (d) => (process.stderr.write(d), log.write(d)));
+    child.on("error", (e) => (log.write(`${e.message}\n`), done(127)));
+    child.on("close", (code, signal) => {
+      const status = code ?? (signal ? 128 : 1);
+      log.end(() => {
+        writeFileSync(`${report}.exit`, `${status}\n`);
+        const r = readJson(report);
+        if (r && process.env.LAND_FAILED_FILE) writeFileSync(process.env.LAND_FAILED_FILE, testNames(failedFiles(r)).map((n) => `${n}\n`).join(""));
+        done(status);
+      });
+    });
+  });
+}
+
+async function rerun(report) {
+  const first = readJson(report);
+  if (first === null) {
+    console.log(`land-vitest: no report at ${report} (vitest ended before writing it): nothing to rerun`);
+    return 1;
+  }
+  const log = existsSync(`${report}.log`) ? readFileSync(`${report}.log`, "utf8") : null;
+  if (log === null) {
+    console.log(`land-vitest: no output of the first run at ${report}.log: no rerun`);
+    return 1;
+  }
+  const marker = unpinned(log);
+  if (marker) {
+    console.log(`land-vitest: the first run reported an error outside any test file ("${marker}"): a rerun of the failed files would not see it, so no rerun`);
+    return 1;
+  }
+  const failed = failedFiles(first);
+  if (failed.length === 0) {
+    console.log("land-vitest: the run failed but no test file did (a setup or unhandled error): nothing to rerun");
+    return 1;
+  }
+  const again = `${report}.rerun.json`;
+  console.log(`land-vitest: rerunning ${failed.length} failed file(s), alone: ${failed.map((f) => f.file).join(" ")}`);
+  const exit = await vitest(again, ["--passWithNoTests", ...failed.map((f) => f.file)]);
+  const v = rerunVerdict(failed, readJson(again), exit);
+  const names = testNames(v.flaky);
+  for (const f of v.flaky) {
+    console.log(`\nFLAKY: ${f.file}\n  failed beside the other tests, passed when rerun alone${f.tests.map((t) => `\n  - ${t}`).join("")}`);
+  }
+  for (const f of v.failed) console.log(`land-vitest: FAILED again ${f.file}${f.tests.length ? ` (${f.tests.join("; ")})` : ""}`);
+  if (v.exitFailed) console.log(`land-vitest: the rerun exited ${exit}${unpinned(readFileSync(`${again}.log`, "utf8")) ? " with an error outside any test file" : ""}: it does not pass`);
+  if (process.env.LAND_FLAKY_FILE) appendFileSync(process.env.LAND_FLAKY_FILE, names.map((n) => `${n}\n`).join(""));
+  // The tests that failed for good (land-check.sh's closing block): the vitest rerun's own run wrote
+  // its failures over the first run's; keep just the ones the step fails on.
+  if (process.env.LAND_FAILED_FILE) writeFileSync(process.env.LAND_FAILED_FILE, testNames(v.failed).map((n) => `${n}\n`).join(""));
+  const ok = v.failed.length === 0 && !v.exitFailed;
+  console.log(`land-vitest: rerun: ${v.flaky.length} file(s) passed (flaky), ${v.failed.length} failed again${v.exitFailed ? `, exit ${exit}` : ""}`);
+  return ok ? 0 : 1;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [cmd, file, ...rest] = process.argv.slice(2);
+  const usage = () => {
+    console.error("usage: land-vitest.mjs run <report.json> <vitest args>… | rerun <report.json>");
+    return 2;
+  };
+  const go = cmd === "run" && file ? vitest(file, rest) : cmd === "rerun" && file ? rerun(file) : Promise.resolve(usage());
+  go.then((c) => (process.exitCode = c));
+}

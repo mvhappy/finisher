@@ -12,6 +12,7 @@
 // [`checkoutTarget`], which adds the checkout's id when the cache root is shared between
 // checkouts, so one checkout's rebuild never deletes the copy another's Electron runs from.
 // Test tooling only.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -26,6 +27,30 @@ export const targetRoot = (root = repoRoot(), env = process.env) => resolve(env.
 export const checkoutTarget = (root = repoRoot(), env = process.env) =>
   resolve(env.FIN_PREVIEW_TARGET ?? checkoutPart("preview", { root, env }));
 export const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * The ffmpeg library a running Electron has loaded: on Linux from the process's own mappings
+ * (`maps`, `/proc/self/maps`), on macOS and Windows from the shared objects Node's diagnostic report
+ * lists (`sharedObjects`: the images dyld loaded, the DLLs of the process). `undefined` if none.
+ */
+export function loadedFfmpegPath({ platform = process.platform, maps = "", sharedObjects = [] } = {}) {
+  if (platform === "linux") return /\s(\/\S*libffmpeg\.so)\s*$/m.exec(maps)?.[1];
+  if (platform === "darwin") return sharedObjects.find((p) => p.endsWith("/libffmpeg.dylib"));
+  if (platform === "win32") return sharedObjects.find((p) => /(^|[\\/])ffmpeg\.dll$/i.test(p));
+  return undefined;
+}
+
+/**
+ * Windows: the DLLs loaded by every process running `exe` (Electron's main process never loads
+ * ffmpeg.dll; its renderer, GPU and utility processes do). Read with PowerShell's process modules;
+ * the path is passed as data in the environment. `[]` if that fails.
+ */
+export function windowsModulePaths(exe, spawn = spawnSync) {
+  const script = "Get-Process | Where-Object { $_.Path -eq $env:FIN_MODULES_OF } | ForEach-Object { try { $_.Modules.FileName } catch {} }";
+  const r = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, FIN_MODULES_OF: exe }, encoding: "utf8", timeout: 30_000, windowsHide: true });
+  if (r.status !== 0 || typeof r.stdout !== "string") return [];
+  return r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+}
 
 export function readRecords(root = repoRoot()) {
   return JSON.parse(readFileSync(join(root, "third_party/preview-tools.json"), "utf8"));

@@ -186,9 +186,9 @@ impl Env {
             let k = t.beats() + t.failed_beats();
             self.c.advance(self.beat);
             t.wait_attempts(k + 1);
-            if t.lost().is_none() {
-                t.wait_idle_steps(1);
-            }
+            // That beat's own step 5 (its releases at this clock), however late this looks:
+            // it may have run, and emptied the table, already (#859).
+            t.wait_step_after_attempt(k + 1);
         }
     }
 
