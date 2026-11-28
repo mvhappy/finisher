@@ -116,7 +116,16 @@ fn open(c: &EncoderConfig) -> Option<EncoderSession> {
         }
         Err(e) => panic!("{e:?}"),
     };
-    if s.entry().name != backend_for(c.purpose) {
+    let want = backend_for(c.purpose);
+    // A listed hardware MFT that did not open (the next candidate opened instead): accepted
+    // with a notice, as the probe leaves it out (#493); `FIN_REQUIRE_HW_ENCODER=1` fails.
+    let unopened =
+        (s.fell_back().iter()).any(|n| n.from == want && n.reason == FallbackReason::OpenFailed);
+    if unopened {
+        hw_encoder_did_not_open(&format!("{want} did not open for {:?}", c.purpose));
+        return None;
+    }
+    if s.entry().name != want {
         skip(&format!(
             "no {} here for {:?}",
             backend_for(c.purpose),
@@ -572,11 +581,10 @@ fn config_before_the_first_frame_on_every_adapter() {
             eprintln!("notice: adapter {luid:#x} has no hardware H.264 encoder MFT");
             continue;
         }
-        // Its hardware MFT is there, so it must open (no fallback to Microsoft's), unless it
-        // cannot open at all here, which the probe would leave out (#493).
-        let unopened = s.fell_back().iter().any(|n| {
-            n.from == "mf-hw" && n.to == "mf-ms" && n.reason == FallbackReason::OpenFailed
-        });
+        // Its hardware MFT is there, so it must open (no fallback to the next candidate), unless
+        // it cannot open at all here, which the probe would leave out (#493).
+        let unopened = (s.fell_back().iter())
+            .any(|n| n.from == "mf-hw" && n.reason == FallbackReason::OpenFailed);
         if unopened {
             hw_encoder_did_not_open(&format!(
                 "adapter {luid:#x}'s hardware H.264 encoder MFT did not open"

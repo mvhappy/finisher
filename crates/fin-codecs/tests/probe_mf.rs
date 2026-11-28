@@ -234,19 +234,31 @@ fn n_edition_row() {
 #[test]
 fn hanging_hardware_mft_left_out() {
     let _h = hooks();
-    if !(probe::capabilities().encoders.iter()).any(|e| e.backend == "mf-hw") {
+    // The hardware H.264 encoder MFTs this adapter lists: the GPU vendor's and, since 6E Task
+    // 33, Microsoft's AVC DX12 one.
+    let listed: Vec<String> = (probe::capabilities().encoders.iter())
+        .filter(|e| matches!(e.backend.as_str(), "mf-hw" | "mf-dx12"))
+        .map(|e| e.backend.clone())
+        .collect();
+    if listed.is_empty() {
         return skip("no hardware H.264 encoder MFT on this adapter");
     }
     mf::testing::stall_hardware_encoders(true);
     let r = probe::capabilities();
     mf::testing::stall_hardware_encoders(false);
     print(&r);
-    let out = (r.excluded.iter())
-        .find(|x| x.backend == "mf-hw")
-        .expect("mf-hw left out");
-    assert_eq!((out.codec, out.reason), (H264, ExclusionReason::Hung));
+    for b in &listed {
+        let out = (r.excluded.iter())
+            .find(|x| &x.backend == b)
+            .unwrap_or_else(|| panic!("{b} left out"));
+        assert_eq!(
+            (out.codec, out.reason),
+            (H264, ExclusionReason::Hung),
+            "{b}"
+        );
+        assert!(!r.encoders.iter().any(|e| &e.backend == b), "{b}");
+    }
     assert!(r.provisional);
-    assert!(!r.encoders.iter().any(|e| e.backend == "mf-hw"));
     let h264 = row(&r, H264, 8);
     assert_eq!(names(h264, Direction::Encode), ["mf-ms"]);
     assert!(codes(h264).contains(&GuidanceCode::GpuDriver), "{h264:?}");
