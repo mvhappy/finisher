@@ -13,15 +13,15 @@ Goal: make the slowest vitest files faster without dropping a test or an asserti
   for `onRefresh` (unchanged_registered, racy_hash, failing_watcher_backs_off).
 
 ## Next step
-- On worker2 (this host was at load ~100): `node scripts/gates.mjs`, and workspace-watch with
-  FIN_STRICT_TIMING=1 a few times (one of five runs here stalled, see below).
+- Land through the queue. Codex review owed when codex_o resets (2026-11-29); fix findings in-branch or follow-up.
 
 ## Blockers/questions
 - none
 
 ## Last verification
 - analysis-stage alone, twice, full config: 26/26 passed.
-- workspace-watch, warm setup, interleaved at load 26-10: before 14.21/14.24/13.02 s, after
-  16.80/11.64/11.69 s, 26/26 each; normal 26/26 once more. FIN_STRICT_TIMING=1: before 26/26
-  once; after 26/26 four of five, one run stalled (1115 s, a test at 947 s vs 5 s, 3 failed,
-  racy_hash_not_cached among them, error not captured). Gates stopped unfinished (load 55-93).
+- worker2, a5d6a71f4: `node scripts/gates.mjs` rc 0 (59/59, 1738 s).
+- worker2, workspace-watch FIN_STRICT_TIMING=1 interleaved, 6 runs each side at load 4-15:
+  before 26/26 x6 (vitest 18.9-20.3 s), after 26/26 x6 (16.5-18.8 s); normal after 26/26 x2.
+  No failure or stall either side. Changed tests: racy 1620->1165 ms, unchanged 420->115 ms,
+  backoff 635->70 ms. The earlier pc-worker stall (load ~100) did not reproduce.
