@@ -3,7 +3,7 @@
 - **What:** The end corrector retrained for plan 8C Decision 24's pre-registered end-rule candidates (`corrector`, `corrector±10/20`). It ships in the package so Task 25 can score it; the analyzer uses it only if Task 25's selection picks a corrector rule for some language.
 - **File:** `data/boundary-end-v1.bin`, 551,462 bytes, SHA-256 `d7d5cbdc848dfcae1f9e9d381dde200a48742344ae74c4164e18b8b15fb087b4`. Plan 8C Decision 25's `FINGBT1` format: 325 gradient-boosted trees of depth ≤ 6, base score -20.0 ms, feature set `fin-speech boundary features v1` (hash `0x7a3d2dc23d6b611a`, 56 features); evaluated by `fin_speech::boundary::gbt` in a fixed `f64` order, the same bits on every target.
 - **Licence:** MIT, the Finisher project's own (`LICENSE`); trained by the project. The training data's attributions are below.
-- **Publication:** pending. The owner uploads the file to the project's Hugging Face organisation (`finisher-editor`); until then its `models.lock.json` row is `trained`, `pendingPublication`, and `check-model-age.mjs` fails it. The merge that ships it waits until it is 7 days old at that hash.
+- **Publication:** published in the project's Hugging Face organisation, `finisher-editor/finisher-boundary-v1` at commit `d131b8048f7fb6acb4b81a05105fa8c057004084` (2026-11-28); its `models.lock.json` row is `trained`, `published`, with the file's URL pinned to that commit. `check-model-age.mjs` holds it to the 7-day rule from that date.
 - **Status:** a candidate only: the analyzer does not read it, and the `endRules` param refuses the corrector rules until Task 25 selects one for some language (with a version bump).
 
 ## Training data (permissive only; plan 8C Decision 24)
