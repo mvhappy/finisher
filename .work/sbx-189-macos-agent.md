@@ -12,11 +12,13 @@
 - Then sbx-189-macos-worker from integration.
 
 ## Blockers/questions
-- Owner: confirm ~/.config/mise by file (review S1) amending the 2026-11-26 "whole".
+- Owner: confirm ~/.config/mise by *.toml file + conf.d (review S1, re-check B1) amending the 2026-11-26 "whole".
+- O5 Bash deny rules: answered (owner, #189 c12720), built on sbx-189-claude-bash-deny (in review); #189 stays open after this branch.
 - l4: remove WINDOWS_PENDING in agent-session-keys.test.ts with its Windows tree.
 - Owner: O5 Claude Code (default home) Bash on Linux/macOS has no server-data read denial in Claude Code's own sandbox (spec 7 §25.4); option: write `Read(//<server-data>/**)` deny rules.
 
-## Last verification (2026-11-28, macOS 27, M4; review fixes 5a2772c1c)
+## Last verification (2026-11-28, macOS 27, M4; re-check fixes)
+- Re-check: fin-sandbox 161; 183 files 4195 passed, 7 failed (all fail without the branch too); sandbox:suite agent 55/0/11/25/0; mise which/env/config ls ok confined on macOS (Linux: unit test only).
 - After review fixes: fin-sandbox 161 passed; 183-file agent set 4196 passed, 6 failed outside the row; gates 59/59.
 - cargo test -p fin-sandbox --features test-hooks: 159 passed.
 - pnpm sandbox:suite: agent 55/0/11/25/0, hook 22/0/1/11/0, worker 21/0/1/13/0, plugin 21/0/2/12/0.

@@ -31,18 +31,39 @@ use super::agent::agent_deny_read;
 use crate::inputs::AgentInput;
 use crate::policy::Os;
 
-/// [`user_toolchains_with`] on this host's file system.
+/// [`user_toolchains_in`] on this host's file system.
 pub fn user_toolchains(os: Os, i: &AgentInput, path: &[String]) -> Vec<PathBuf> {
-    user_toolchains_with(os, i, path, &|p| std::fs::canonicalize(p).ok())
+    let files = |d: &Path| -> Vec<PathBuf> {
+        let Ok(rd) = std::fs::read_dir(d) else {
+            return Vec::new();
+        };
+        rd.flatten()
+            .map(|e| e.path())
+            .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file()))
+            .collect()
+    };
+    user_toolchains_in(os, i, path, &|p| std::fs::canonicalize(p).ok(), &files)
 }
 
-/// The read roots the login `PATH` entries `path` and the home list add to `i`'s toolchains on
-/// `os` (module docs), sorted, none inside another; `canonical` stands for the file system.
+/// [`user_toolchains_in`] where no folder lists any file (tests of the other rules).
 pub fn user_toolchains_with(
     os: Os,
     i: &AgentInput,
     path: &[String],
     canonical: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> Vec<PathBuf> {
+    user_toolchains_in(os, i, path, canonical, &|_| Vec::new())
+}
+
+/// The read roots the login `PATH` entries `path` and the home list add to `i`'s toolchains on
+/// `os` (module docs), sorted, none inside another; `canonical` stands for the file system and
+/// `files` for a folder's regular files (a home-list entry `dir/*.toml`).
+pub fn user_toolchains_in(
+    os: Os,
+    i: &AgentInput,
+    path: &[String],
+    canonical: &dyn Fn(&Path) -> Option<PathBuf>,
+    files: &dyn Fn(&Path) -> Vec<PathBuf>,
 ) -> Vec<PathBuf> {
     if os == Os::Windows {
         return Vec::new();
@@ -74,9 +95,16 @@ pub fn user_toolchains_with(
             && !deny.iter().any(|d| p.starts_with(d))
             && !guarded.iter().any(|g| g.starts_with(p))
     };
+    let under_home = |rel: &str| rel.split('/').fold(i.home.clone(), |p, c| p.join(c));
     let listed: Vec<PathBuf> = crate::data::toolchain_home(os)
         .into_iter()
-        .map(|rel| rel.split('/').fold(i.home.clone(), |p, c| p.join(c)))
+        .flat_map(|rel| match rel.strip_suffix("/*.toml") {
+            Some(dir) => files(&under_home(dir))
+                .into_iter()
+                .filter(|f| f.extension().is_some_and(|e| e == "toml"))
+                .collect(),
+            None => vec![under_home(rel)],
+        })
         .collect();
     // Where an install root may not come from a `bin`'s parent: any home (review B2), except
     // inside the home list's own trees.

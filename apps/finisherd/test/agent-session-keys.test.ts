@@ -2,7 +2,8 @@
 // `rotateKeys`' `local.key` and `console.key` under `<server-data>/auth/`, read by a process of a
 // real session sandbox, with the host's real sandbox status.
 // - Linux and macOS: where the `agent` row is in `READY` the session's processes start under the
-//   launcher, whose profile denies server data (Landlock, Seatbelt); elsewhere the case is skipped
+//   launcher, whose profile is deny-default (Landlock, Seatbelt: server data is never granted, and
+//   listed as a denied path too); elsewhere the case is skipped
 //   (a failure under `FIN_REQUIRE_SANDBOX=1` or `FIN_REQUIRE_LANDLOCK=1`).
 // - Windows: the session runs `direct` (O10), each process through `fin-sandbox-exec --restricted`,
 //   a restricted copy of the server's token with the logon SID deny-only, and the keys are granted

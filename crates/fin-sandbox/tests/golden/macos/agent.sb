@@ -109,6 +109,7 @@
 (deny network-outbound
     (remote ip "localhost:*")
     (remote unix-socket))
+(allow network-outbound (remote ip "localhost:*"))
 (allow network-outbound (remote unix-socket (path-literal (param "P74"))))
 (allow mach-lookup
     (global-name "com.apple.cfprefsd.agent")
