@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! groups | child <exe> <op> [args…] | open-file <path> <mask> | open-process <pid> <mask>
-//!        | open-thread <tid> <mask> | alive <pid> | harden-wait | steal-read <pid> <path>
+//!        | open-thread <tid> <mask> | open-token <pid> <mask> | privileges | alive <pid>
+//!        | harden-wait | steal-read <pid> <path>
 //! ```
 //! `open-*` answer `{ok: true}` or the OS error of the open; `child` runs another probe and
 //! answers its JSON line; `harden-wait` hardens this process, starts one more thread, prints
@@ -109,6 +110,64 @@ fn steal_read(pid: u32, path: &str) -> io::Result<String> {
     }
 }
 
+/// Opens process `pid` for limited query, then its token for `mask`.
+fn open_token(op: &str, pid: u32, mask: u32) -> Value {
+    use windows_sys::Win32::System::Threading::OpenProcessToken;
+    // SAFETY: plain handle calls with a valid out-pointer; each handle is closed.
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if p.is_null() {
+            let e = io::Error::last_os_error();
+            return json!({ "op": op, "error": e.raw_os_error(), "message": e.to_string() });
+        }
+        let mut tok: HANDLE = null_mut();
+        let ok = OpenProcessToken(p, mask, &mut tok);
+        let e = io::Error::last_os_error();
+        CloseHandle(p);
+        if ok == 0 {
+            return json!({ "op": op, "error": e.raw_os_error(), "message": e.to_string() });
+        }
+        CloseHandle(tok);
+        json!({ "op": op, "ok": true })
+    }
+}
+
+/// The names of this process's token privileges.
+fn privileges() -> io::Result<Vec<String>> {
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, LookupPrivilegeNameW, TOKEN_PRIVILEGES, TOKEN_QUERY, TokenPrivileges,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // SAFETY: this process's token, buffers of the sizes given; the handle is closed.
+    unsafe {
+        let mut tok: HANDLE = null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut len = 0u32;
+        GetTokenInformation(tok, TokenPrivileges, null_mut(), 0, &mut len);
+        let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
+        let ok = GetTokenInformation(tok, TokenPrivileges, buf.as_mut_ptr().cast(), len, &mut len);
+        let e = io::Error::last_os_error();
+        CloseHandle(tok);
+        if ok == 0 {
+            return Err(e);
+        }
+        let p = buf.as_ptr().cast::<TOKEN_PRIVILEGES>();
+        let list =
+            std::slice::from_raw_parts((*p).Privileges.as_ptr(), (*p).PrivilegeCount as usize);
+        let mut out = vec![];
+        for l in list {
+            let mut name = [0u16; 128];
+            let mut n = name.len() as u32;
+            if LookupPrivilegeNameW(std::ptr::null(), &l.Luid, name.as_mut_ptr(), &mut n) != 0 {
+                out.push(String::from_utf16_lossy(&name[..n as usize]));
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// Runs restricted-tree op `op` (`None`: not one of these).
 pub fn run(op: &str, a: &dyn Fn(usize) -> String, rest: &[String]) -> Option<Value> {
     Some(match op {
@@ -177,6 +236,15 @@ pub fn run(op: &str, a: &dyn Fn(usize) -> String, rest: &[String]) -> Option<Val
             &a(2),
         ) {
             Ok(text) => json!({ "op": op, "ok": text }),
+            Err(e) => json!({ "op": op, "error": e.raw_os_error(), "message": e.to_string() }),
+        },
+        "open-token" => {
+            let pid = a(1).parse().unwrap_or_else(|_| super::usage("a pid"));
+            open_token(op, pid, mask(&a(2)))
+        }
+        // This process's token privileges, by name (the tree keeps SeChangeNotifyPrivilege alone).
+        "privileges" => match privileges() {
+            Ok(p) => json!({ "op": op, "ok": p }),
             Err(e) => json!({ "op": op, "error": e.raw_os_error(), "message": e.to_string() }),
         },
         "harden-wait" => {

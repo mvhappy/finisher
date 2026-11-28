@@ -17,7 +17,7 @@ export type PipeEvent =
 
 /**
  * finisherd's native Windows named-pipe listener (5A Task 11, spec §4.3). Every instance is
- * created with the descriptor `D:P(A;;GA;;;<user SID>)(A;;GA;;;SY)` (plus read and write-data
+ * created with the descriptor `D:P(A;;GA;;;<logon SID>)(A;;GA;;;SY)(A;;0x12008b;;;<user SID>)` (plus read and write-data
  * for each allowed SID), `PIPE_REJECT_REMOTE_CLIENTS`, and `FILE_FLAG_FIRST_PIPE_INSTANCE` on
  * the first, so the constructor throws `PIPE_SQUATTED` when the name exists already. A client
  * whose token is neither this user nor an allowed SID is disconnected before anything is read

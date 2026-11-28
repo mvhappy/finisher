@@ -113,21 +113,54 @@ fn dacl_is_user_and_system_only() {
     let client = open(&n, CLIENT_ACCESS | READ_CONTROL).expect("a client with READ_CONTROL");
     let sddl = dacl_sddl(&client).expect("the pipe's DACL");
     let user = core.user_sid().to_string();
+    let logon = fin_sandbox::windows::sid::logon_sid().unwrap().string();
     assert!(sddl.starts_with("D:P"), "a protected DACL: {sddl}");
     let mut sids = ace_sids(&sddl);
     sids.sort();
-    let mut want = vec![user.clone(), "S-1-5-18".to_string()];
+    let mut want = vec![user.clone(), logon.clone(), "S-1-5-18".to_string()];
     want.sort();
-    assert_eq!(sids, want, "only this user and SYSTEM: {sddl}");
+    assert_eq!(
+        sids, want,
+        "only this user, its logon session and SYSTEM: {sddl}"
+    );
+    // Full access (instances) for the server's logon session, the client rights alone for the
+    // user (#189: the restricted agent CLI tree cannot create an instance).
     assert!(
         aces(&sddl).contains(&SddlAce {
             kind: "A".into(),
             flags: String::new(),
             rights: "FA".into(),
+            sid: logon.clone()
+        }),
+        "full access for the logon session: {sddl}"
+    );
+    assert!(
+        aces(&sddl).contains(&SddlAce {
+            kind: "A".into(),
+            flags: String::new(),
+            rights: "0x12008b".into(),
             sid: user.clone()
         }),
-        "full access for the user: {sddl}"
+        "the client rights for the user: {sddl}"
     );
+    connected(&rx);
+    core.shutdown();
+}
+
+/// The restricted agent CLI tree (#189) connects as a client but cannot create an instance of
+/// the server's pipe (to receive a person's `fin`): the user SID has the client rights alone.
+#[test]
+fn the_restricted_cli_tree_connects_but_cannot_create_an_instance() {
+    let n = name();
+    let (core, rx) = start(&n, Options::default());
+    assert_eq!(
+        with_tree_token(|| create_instance(&n)),
+        Some(5),
+        "ESCAPE? the tree created an instance of the server's pipe"
+    );
+    // The control: the server's own logon session is not refused by the DACL (busy or made).
+    assert_ne!(create_instance(&n), Some(5));
+    with_tree_token(|| open(&n, CLIENT_ACCESS)).expect("the tree connects as a client");
     connected(&rx);
     core.shutdown();
 }
@@ -184,12 +217,20 @@ fn peer_check_matches_user_and_containers() {
         &id("S-1-5-21-9-9-9-1", Some(ac), low)
     ));
     assert_eq!(
-        pipe_sec::sddl(ours, &[]),
+        pipe_sec::sddl_for(ours, None, &[]),
         format!("D:P(A;;GA;;;{ours})(A;;GA;;;SY)")
     );
     assert_eq!(
-        pipe_sec::sddl(ours, &[ac.into()]),
+        pipe_sec::sddl_for(ours, None, &[ac.into()]),
         format!("D:P(A;;GA;;;{ours})(A;;GA;;;SY)(A;;0x12008b;;;{ac})S:(ML;;NW;;;LW)")
+    );
+    // With the server's logon SID (#189): the user may connect, never create an instance.
+    let logon = "S-1-5-5-0-12345";
+    assert_eq!(
+        pipe_sec::sddl_for(ours, Some(logon), &[ac.into()]),
+        format!(
+            "D:P(A;;GA;;;{logon})(A;;GA;;;SY)(A;;0x12008b;;;{ours})(A;;0x12008b;;;{ac})S:(ML;;NW;;;LW)"
+        )
     );
 }
 

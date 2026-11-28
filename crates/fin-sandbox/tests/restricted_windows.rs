@@ -100,6 +100,12 @@ fn the_restricted_tree_holds_the_logon_sid_deny_only() {
 }
 
 #[test]
+fn the_restricted_tree_keeps_no_privilege_but_change_notify() {
+    let p = ok(&restricted(&["privileges"]), "privileges");
+    assert_eq!(p, serde_json::json!(["SeChangeNotifyPrivilege"]), "{p}");
+}
+
+#[test]
 fn a_protected_key_is_read_by_its_logon_session_not_by_the_restricted_tree() {
     let d = tempfile::tempdir().unwrap();
     let key = key(&d);
@@ -187,6 +193,22 @@ fn the_restricted_tree_cannot_open_a_hardened_process_or_its_threads() {
     // What a person's tools need (is it alive, its image name) stays open.
     let m = format!("{:#x}", SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION);
     ok(&restricted(&["open-process", &pid, &m]), "query and wait");
+    // Its token: not to rewrite its DACL, duplicate it or impersonate it (as a key read).
+    const TOKEN_DUPLICATE: u32 = 0x0002;
+    for (mask, what) in [(WRITE_DAC, "WRITE_DAC"), (TOKEN_DUPLICATE, "duplicate")] {
+        let m = format!("{mask:#x}");
+        ok(&unrestricted(&["open-token", &pid, &m]), what);
+        denied(
+            &restricted(&["open-token", &pid, &m]),
+            &format!("the restricted tree opened the server's token to {what} it"),
+        );
+    }
+    let d = tempfile::tempdir().unwrap();
+    let key = key(&d);
+    denied(
+        &restricted(&["steal-read", &pid, s(&key)]),
+        "the restricted tree read a key with the hardened server's token",
+    );
     // Every thread, the one started after the hardening included (the token's default DACL).
     let m = format!("{THREAD_SET_CONTEXT:#x}");
     for t in &h.threads {
@@ -226,6 +248,43 @@ fn the_restricted_tree_still_does_its_normal_work() {
         .unwrap();
     assert_eq!(st.status.code(), Some(7), "{st:?}");
     assert_eq!(String::from_utf8_lossy(&st.stdout).trim(), "hi");
+    // PowerShell, and Git Bash (Claude Code's `Bash` on Windows) where it is installed: each
+    // queries its own token and user at start.
+    let run = |argv: &[&str]| {
+        Command::new(EXEC)
+            .arg("--restricted")
+            .arg("--")
+            .args(argv)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let ps = run(&[
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "[Environment]::UserName; 'ok'",
+    ]);
+    assert!(ps.status.success(), "{ps:?}");
+    assert!(String::from_utf8_lossy(&ps.stdout).contains("ok"), "{ps:?}");
+    let bash = std::path::Path::new(r"C:\Program Files\Git\bin\bash.exe");
+    if bash.is_file() {
+        let b = run(&[bash.to_str().unwrap(), "-c", "id -un >/dev/null && echo ok"]);
+        assert!(b.status.success(), "{b:?}");
+        assert_eq!(String::from_utf8_lossy(&b.stdout).trim(), "ok", "{b:?}");
+    } else {
+        eprintln!(
+            "NOTE: no Git Bash at {}; its case is skipped",
+            bash.display()
+        );
+    }
+    // A batch file is refused (its arguments would be parsed by cmd.exe).
+    let d = tempfile::tempdir().unwrap();
+    let bat = d.path().join("x.cmd");
+    std::fs::write(&bat, "@echo hi\r\n").unwrap();
+    let r = run(&[bat.to_str().unwrap()]);
+    assert_eq!(r.status.code(), Some(78), "{r:?}");
 }
 
 #[test]

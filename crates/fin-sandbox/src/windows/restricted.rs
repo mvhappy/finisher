@@ -6,11 +6,12 @@
 //! ([`super::harden`]). The user SID, the groups and the privileges are unchanged, so the CLI
 //! reads and writes the user's files as before.
 //!
-//! 1. The token: `CreateRestrictedToken` with the logon SID to disable (deny-only), restricting
+//! 1. The token: `CreateRestrictedToken` with every privilege but `SeChangeNotifyPrivilege`
+//!    deleted, the logon SID to disable (deny-only), restricting
 //!    SIDs of the user, its enabled groups and the marker of [`super::secret`] (#189 option (d):
 //!    the secret set denies the marker, so the second access check refuses the tree there, in
 //!    every logon session), and
-//!    a default DACL of the user SID and `SYSTEM` (the source token's names the logon SID, which the tree
+//!    a default DACL of the user SID and `SYSTEM`, which the token object itself gets too (the source token's names the logon SID, which the tree
 //!    could not use, so its own processes could not open each other).
 //! 2. The window station and desktop the launcher runs on admit the logon SID; they get an ACE
 //!    for the user SID too, or user32 fails to start in the tree (the residual of the shared
@@ -27,8 +28,9 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::{
-    CreateRestrictedToken, SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_QUERY,
+    CreateRestrictedToken, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE, SID_AND_ATTRIBUTES,
+    SetKernelObjectSecurity, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
+    TOKEN_QUERY,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -52,6 +54,9 @@ use fin_jobhost::process_dacl::Descriptor;
 /// `WINSTA_ALL_ACCESS` and `DESKTOP` all access (`GENERIC_ALL` is not mapped for USER objects
 /// by `SetEntriesInAclW`).
 const WINSTA_ALL: u32 = 0x037F;
+/// `READ_CONTROL` and `WRITE_DAC`.
+const READ_CONTROL: u32 = 0x0002_0000;
+const WRITE_DAC: u32 = 0x0004_0000;
 const DESKTOP_ALL: u32 = 0x01FF;
 
 /// The SDDL of the tree's default DACL (and of its program's process).
@@ -67,11 +72,21 @@ pub fn token() -> io::Result<OwnedHandle> {
     check(unsafe {
         OpenProcessToken(
             GetCurrentProcess(),
-            TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+            TOKEN_DUPLICATE
+                | TOKEN_QUERY
+                | TOKEN_ASSIGN_PRIMARY
+                | TOKEN_ADJUST_DEFAULT
+                | READ_CONTROL
+                | WRITE_DAC,
             &mut tok,
         )
     })?;
     let tok = owned(tok)?;
+    let tree = Descriptor::parse(&tree_sddl(&current_user()?.string()))?;
+    // This launcher's own default DACL first: the restricted token object and the program's
+    // process take it, and a hardened `finisherd`'s (the logon SID only) would leave the tree
+    // unable to query its own token (#189 review).
+    set_token_default_dacl(&tok, &tree)?;
     let logon = logon_sid()?;
     let disable = [SID_AND_ATTRIBUTES {
         Sid: logon.as_psid(),
@@ -97,11 +112,12 @@ pub fn token() -> io::Result<OwnedHandle> {
         .collect();
     let mut restricted: HANDLE = null_mut();
     // SAFETY: our token, one SID to disable and the restricting SIDs, which outlive the call,
-    // no privileges deleted (flags 0: the user's privileges are kept), a valid out-pointer.
+    // every privilege but `SeChangeNotifyPrivilege` deleted (an elevated `finisherd` would
+    // otherwise hand the tree SeDebug, SeBackup and the rest), a valid out-pointer.
     check(unsafe {
         CreateRestrictedToken(
             raw(&tok),
-            0,
+            DISABLE_MAX_PRIVILEGE,
             1,
             disable.as_ptr(),
             0,
@@ -112,8 +128,12 @@ pub fn token() -> io::Result<OwnedHandle> {
         )
     })?;
     let restricted = owned(restricted)?;
-    let dacl = Descriptor::parse(&tree_sddl(&current_user()?.string()))?;
-    set_token_default_dacl(&restricted, &dacl)?;
+    set_token_default_dacl(&restricted, &tree)?;
+    // The token object itself: the tree may query and duplicate its own token.
+    // SAFETY: our token handle (WRITE_DAC, as the source's) and a parsed descriptor.
+    check(unsafe {
+        SetKernelObjectSecurity(raw(&restricted), DACL_SECURITY_INFORMATION, tree.as_ptr())
+    })?;
     Ok(restricted)
 }
 
@@ -178,8 +198,23 @@ fn job() -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
+/// Whether `program` is a batch file, which `CreateProcess` runs through `cmd.exe` with its
+/// own parsing of the arguments (CVE-2024-27980, "BatBadBut"): refused, as Node refuses it.
+pub fn is_batch(program: &std::ffi::OsStr) -> bool {
+    std::path::Path::new(program)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+}
+
 /// Runs `argv` in the restricted tree (module docs) and answers its exit code.
 pub fn run(argv: &[OsString]) -> io::Result<u32> {
+    if argv.first().is_some_and(|p| is_batch(p)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a batch file is not started (its arguments would be parsed by cmd.exe)",
+        ));
+    }
     let token = token()?;
     admit_desktop()?;
     let job = job()?;

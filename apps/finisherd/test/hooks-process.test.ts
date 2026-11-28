@@ -8,6 +8,7 @@
 // no server data, writes only in its temp. Windows (AppContainer) cases are skipped elsewhere;
 // the grant and revoke of a launch's table run everywhere through a recording broker.
 // `FIN_REQUIRE_LANDLOCK=1` turns a skip of the launcher cases into a failure.
+import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -762,6 +763,14 @@ describe("Windows grants (Decision 12)", () => {
     const marker = `hook-sleeper-${process.pid}-${Math.random().toString(36).slice(2)}`;
     const h = userHook(f, ["--fork-sleeper", marker, "--sleep", "60000"], { timeoutS: 2 });
     expect(await run(h, request(f), await contained(f))).toMatchObject({ kind: "timeout" });
+    // The forked sleeper went with the tree (the container's job), found by the marker in its
+    // command line.
+    const alive = () =>
+      Number(
+        execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${marker}*' -and $_.Name -ne 'powershell.exe' }).Count`], { encoding: "utf8" }).trim(),
+      );
+    await until(() => (alive() === 0 ? true : undefined));
+    expect(alive()).toBe(0);
   });
 });
 

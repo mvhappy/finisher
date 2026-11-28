@@ -206,6 +206,36 @@ pub fn parse_command(args: &[OsString]) -> Result<Command, String> {
     parse_args(args).map(Command::Launch)
 }
 
+/// Runs `--restricted -- <argv>`: `argv` in the Windows agent CLI tree's restricted token
+/// (`windows::restricted`, #189), answering its exit code; why it cannot start, else.
+pub fn restricted(argv: &[OsString]) -> Result<i32, String> {
+    #[cfg(windows)]
+    return crate::windows::restricted::run(argv)
+        .map(|c| c as i32)
+        .map_err(|e| format!("the restricted CLI tree: {e}"));
+    #[cfg(not(windows))]
+    {
+        let _ = argv;
+        Err("--restricted is Windows only".into())
+    }
+}
+
+/// `fin-sandbox-exec --restricted`: exits with the program's code, or with
+/// [`EXIT_UNAVAILABLE`] and a `SANDBOX_UNAVAILABLE` line on stderr (there is no request
+/// channel in this mode).
+pub fn run_restricted(argv: &[OsString]) -> ! {
+    match restricted(argv) {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!(
+                "{}",
+                failure_line("SANDBOX_UNAVAILABLE", Some(Profile::Agent), &e)
+            );
+            std::process::exit(EXIT_UNAVAILABLE)
+        }
+    }
+}
+
 /// The parsed command line of a launch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {

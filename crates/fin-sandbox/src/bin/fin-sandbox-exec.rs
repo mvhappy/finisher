@@ -1,7 +1,7 @@
 //! `fin-sandbox-exec --policy-fd <n> -- <program> [args…]`: confines a program `finisherd` starts
-//! itself (an agent harness, a hook command): on Linux and macOS it forks it and stays its
-//! parent, the session's reaper (`fin_sandbox::linux::reaper`, `fin_sandbox::macos::reaper`);
-//! on Windows it runs it in its container. See `fin_sandbox::launch`.
+//! (an agent harness, a hook command): on Linux and macOS it forks it and stays its parent, the
+//! session's reaper (`fin_sandbox::{linux, macos}::reaper`); on Windows it runs it in its
+//! container, or with `--restricted` in the agent CLI tree's token (#189). See `launch`.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -13,10 +13,9 @@ use fin_sandbox::launch::{
 use fin_sandbox::policy::Profile;
 use fin_sandbox::status::{DisabledReason, Mechanism, mechanism};
 
-/// The request descriptor, kept after reading it (marked close-on-exec with the rest): one of
-/// the launcher's own failures is also written back on it, so the parent can tell the
-/// launcher's exit 78 from the program's (a socketpair; on a plain pipe the write fails and is
-/// ignored). End of file with nothing written means the program was started.
+/// The request descriptor, kept after reading it (close-on-exec with the rest): a launcher's own
+/// failure is written back on it too, telling its exit 78 from the program's (a socketpair; on a
+/// plain pipe the write fails, ignored). End of file with nothing written: the program started.
 static REPORT: Mutex<Option<File>> = Mutex::new(None);
 
 fn fail(exit: i32, code: &str, profile: Option<Profile>, need: &str) -> ! {
@@ -44,7 +43,7 @@ fn main() {
         Ok(launch::Command::Network(op)) => std::process::exit(
             launch::network(op).unwrap_or_else(|e| fail(EXIT_USAGE, "USAGE", None, &e)),
         ),
-        Ok(launch::Command::Restricted(argv)) => restricted(&argv),
+        Ok(launch::Command::Restricted(argv)) => launch::run_restricted(&argv),
         Err(e) => fail(EXIT_USAGE, "USAGE", None, &e),
     };
     if let Some(v) = launch::refused_env(|v| std::env::var_os(v).is_some()) {
@@ -218,26 +217,6 @@ fn start(
         profile,
         &format!("{}: {e}", args.argv[0].to_string_lossy()),
     )
-}
-
-/// `--restricted`: runs `argv` in the Windows agent CLI tree's restricted token and exits with
-/// its code (#189 option B); a failure to start it is `SANDBOX_UNAVAILABLE`, exit 78.
-#[cfg(windows)]
-fn restricted(argv: &[std::ffi::OsString]) -> ! {
-    match fin_sandbox::windows::restricted::run(argv) {
-        Ok(code) => std::process::exit(code as i32),
-        Err(e) => fail(
-            EXIT_UNAVAILABLE,
-            "SANDBOX_UNAVAILABLE",
-            Some(Profile::Agent),
-            &format!("the restricted CLI tree: {e}"),
-        ),
-    }
-}
-
-#[cfg(not(windows))]
-fn restricted(_: &[std::ffi::OsString]) -> ! {
-    fail(EXIT_USAGE, "USAGE", None, "--restricted is Windows only")
 }
 
 /// Writes a `SANDBOX_VIOLATION` line on the request channel, which only the launcher holds (the

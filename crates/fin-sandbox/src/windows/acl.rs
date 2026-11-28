@@ -176,6 +176,52 @@ pub fn add_entry(
     set_dacl(&p, new.0)
 }
 
+/// Whether `path`'s DACL holds an explicit (not inherited) ACE for `sid`, allow or deny, whose
+/// mask covers `mask` and whose inheritance flags are exactly `inheritance` (idempotent
+/// [`add_entry`]: parsed, never matched as SDDL text, whose flag order is the system's).
+pub fn has_entry(
+    path: &Path,
+    sid: &Sid,
+    mask: u32,
+    deny: bool,
+    inheritance: u32,
+) -> io::Result<bool> {
+    let p = wide(path);
+    let (dacl, _sd) = dacl_of(&p)?;
+    if dacl.is_null() {
+        return Ok(false);
+    }
+    let want_type = if deny {
+        ACCESS_DENIED_ACE_TYPE
+    } else {
+        ACCESS_ALLOWED_ACE_TYPE
+    };
+    // SAFETY: the DACL read above; each ACE pointer comes from `GetAce` and is read as the
+    // allow/deny layout (header, mask, SID) only when its type is one of those.
+    unsafe {
+        for i in 0..u32::from((*dacl).AceCount) {
+            let mut ace = null_mut();
+            if GetAce(dacl, i, &mut ace) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let h = ace.cast::<ACE_HEADER>();
+            if (*h).AceType != want_type || u32::from((*h).AceFlags) & INHERITED_ACE != 0 {
+                continue;
+            }
+            let flags = u32::from((*h).AceFlags) & 0x0F;
+            let body = ace.cast::<ACCESS_ALLOWED_ACE>();
+            let who = (&raw mut (*body).SidStart).cast::<std::ffi::c_void>() as PSID;
+            if flags == inheritance
+                && (*body).Mask & mask == mask
+                && EqualSid(who, sid.as_psid()) != 0
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Removes every explicit allow ACE of `sid` on `path`; the number removed.
 pub fn revoke(path: &Path, sid: &Sid) -> io::Result<usize> {
     let p = wide(path);

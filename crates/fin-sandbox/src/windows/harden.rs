@@ -37,7 +37,9 @@ use fin_jobhost::process_dacl::Descriptor;
 const DACL_ACCESS: u32 = 0x0002_0000 | 0x0004_0000;
 /// What the user SID keeps on a hardened process: `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`.
 pub const USER_PROCESS: u32 = 0x0010_0000 | 0x1000;
-/// …and on its threads: `SYNCHRONIZE | THREAD_QUERY_LIMITED_INFORMATION`.
+/// …and on its threads: `SYNCHRONIZE | THREAD_QUERY_LIMITED_INFORMATION`. (The token's default
+/// DACL is the process's descriptor, so a thread made later gives the user `0x101000`, which on
+/// a thread is `SYNCHRONIZE | THREAD_RESUME`: harmless on a running thread.)
 pub const USER_THREAD: u32 = 0x0010_0000 | 0x0800;
 
 /// The SDDL of a hardened object: `full` for the logon SID and `SYSTEM`, `user` for the user
@@ -108,7 +110,9 @@ pub fn current_process() -> io::Result<()> {
         }
         owned(tok)?
     };
-    let token_dacl = Descriptor::parse(&sddl(&logon, &user, "GA", 0))?;
+    // The token: nothing for the user SID, and `OWNER RIGHTS` read-control only (no implicit
+    // `WRITE_DAC` for its owner): the tree cannot rewrite it, duplicate it and impersonate it.
+    let token_dacl = Descriptor::parse(&format!("D:P(A;;GA;;;{logon})(A;;GA;;;SY)(A;;RC;;;OW)"))?;
     set_dacl(raw(&token), &token_dacl)?;
     // SAFETY: the pseudo-handle of this process carries every access, WRITE_DAC included.
     set_dacl(unsafe { GetCurrentProcess() }, &process)?;

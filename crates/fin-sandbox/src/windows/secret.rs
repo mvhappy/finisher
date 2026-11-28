@@ -14,7 +14,9 @@
 //! an inheritable entry, so what is written there later is covered; and the files directly in
 //! server data (`control.db` with the audit log and SQLite's `-wal` and `-shm`, `settings.json`,
 //! the lock and identity files), through an entry on server data itself that its files alone
-//! inherit, never its folders: a session's own folders under `agents/` stay the tree's.
+//! inherit, never its folders: a session's own folders under `agents/` stay the tree's. Server
+//! data itself is closed to change by the tree (no DACL or owner change, no delete, rename or
+//! new entry): it only traverses it.
 //!
 //! **The per-start keys** (`local.key`, `console.key`, B): [`protect`] gives each a protected
 //! DACL through the server's logon SID alone, with the marker's deny: a tree whose restricting
@@ -22,8 +24,8 @@
 //! logon SID (a reboot makes a new one), so they rely on the marker alone.
 //!
 //! What it leaves (spec 7 §25.4): the rest of server data (other sessions' folders, caches,
-//! jobs, plugins) stays readable to the tree, which runs as the user; the tree may still delete
-//! or rename an entry through its parent's grant; and a process it starts outside its token
+//! jobs, plugins) stays readable and writable to the tree, which runs as the user (another
+//! session's credential among them); and a process it starts outside its token
 //! (another unhardened process of the user, a broker) is not the tree.
 
 use std::io;
@@ -79,9 +81,18 @@ pub fn protect(path: &Path) -> io::Result<()> {
     acl::set_sddl(path, &sddl(&logon_sid()?.string()))
 }
 
-/// Whether `path`'s DACL already holds the entry (`D` or `A`, flags, SID) of SDDL `ace`.
-fn holds(path: &Path, ace: &str) -> io::Result<bool> {
-    Ok(acl::sddl(path)?.contains(ace))
+/// What the tree may not do to server data's own folder (it only traverses it): change its DACL
+/// or owner, delete or rename it or an entry in it, or add one (#189 review: through the user's
+/// grant it could otherwise strip the inheritable deny before SQLite's next `-shm`, or rename
+/// `auth/` away).
+const FOLDER: u32 = 0x0004_0000 | 0x0008_0000 | 0x0001_0000 | 0x40 | 0x2 | 0x4;
+
+/// Adds the entry unless an explicit one already holds it (idempotent; parsed ACEs).
+fn ensure(path: &Path, sid: &Sid, mask: u32, deny: bool, inheritance: u32) -> io::Result<()> {
+    if !acl::has_entry(path, sid, mask, deny, inheritance)? {
+        acl::add_entry(path, sid, mask, deny, inheritance)?;
+    }
+    Ok(())
 }
 
 /// Covers the set in `server_data` (module docs); idempotent, run at every start. A folder of
@@ -90,23 +101,18 @@ fn holds(path: &Path, ace: &str) -> io::Result<bool> {
 pub fn protect_server_data(server_data: &Path) -> io::Result<()> {
     let marker = Sid::parse(&marker_sid())?;
     let owner = Sid::parse(OWNER_RIGHTS)?;
-    let m = marker_sid();
     for f in FOLDERS {
         let dir = server_data.join(f);
         std::fs::create_dir_all(&dir)?;
-        if !holds(&dir, &format!("(D;OICI;FA;;;{m})"))? {
-            acl::add_entry(&dir, &marker, ALL, true, OI | CI)?;
-        }
-        if !holds(&dir, "(A;OICI;RC;;;OW)")? {
-            acl::add_entry(&dir, &owner, READ_CONTROL, false, OI | CI)?;
-        }
+        ensure(&dir, &marker, ALL, true, OI | CI)?;
+        ensure(&dir, &owner, READ_CONTROL, false, OI | CI)?;
     }
-    // Server data's own files, not its folders and not server data itself.
-    if !holds(server_data, &format!("(D;OIIONP;FA;;;{m})"))? {
-        acl::add_entry(server_data, &marker, ALL, true, OI | IO | NP)?;
-    }
-    if !holds(server_data, "(A;OIIONP;RC;;;OW)")? {
-        acl::add_entry(server_data, &owner, READ_CONTROL, false, OI | IO | NP)?;
-    }
+    // Server data's own files (not its folders), and server data itself: no change to it but
+    // traversal, and no implicit `WRITE_DAC` for its owner (the user's explicit grant keeps the
+    // server's).
+    ensure(server_data, &marker, ALL, true, OI | IO | NP)?;
+    ensure(server_data, &owner, READ_CONTROL, false, OI | IO | NP)?;
+    ensure(server_data, &marker, FOLDER, true, 0)?;
+    ensure(server_data, &owner, READ_CONTROL, false, 0)?;
     Ok(())
 }

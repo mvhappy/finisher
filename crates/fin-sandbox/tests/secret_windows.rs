@@ -183,8 +183,34 @@ fn the_tree_cannot_open_the_secret_set_and_the_server_can() {
     // The session's own folder stays the tree's.
     let own = s.p("agents/01S1/workspace/notes.txt");
     assert!(granted(&tree, &own, READ | WRITE), "{}", own.display());
-    // Idempotent: a second start changes nothing it relies on.
+    // Server data itself: the tree may not change it, add to it, or delete or rename in it
+    // (it would strip the deny before SQLite's next file, or move `auth/` away).
+    const DELETE_CHILD: u32 = 0x40;
+    const ADD_FILE: u32 = 0x2;
+    const ADD_SUBDIR: u32 = 0x4;
+    for (want, what) in [
+        (WRITE_DAC, "WRITE_DAC"),
+        (DELETE_CHILD, "delete or rename an entry"),
+        (ADD_FILE, "add a file"),
+        (ADD_SUBDIR, "add a folder"),
+    ] {
+        assert!(
+            !granted(&tree, &s.sd, want),
+            "ESCAPE: the tree's token may {what} in server data"
+        );
+        assert!(granted(&server, &s.sd, want), "the server may not {what}");
+    }
+    // Idempotent: a second start adds no entry.
+    let before: Vec<String> = [s.sd.clone(), s.p("auth"), s.p("events")]
+        .iter()
+        .map(|p| acl::sddl(p).unwrap())
+        .collect();
     secret::protect_server_data(&s.sd).unwrap();
+    let after: Vec<String> = [s.sd.clone(), s.p("auth"), s.p("events")]
+        .iter()
+        .map(|p| acl::sddl(p).unwrap())
+        .collect();
+    assert_eq!(before, after, "a second protection changed a DACL");
     assert!(!granted(&tree, &s.p("control.db"), READ));
     assert!(granted(&server, &s.p("control.db"), READ | WRITE));
 }

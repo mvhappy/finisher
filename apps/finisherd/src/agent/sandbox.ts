@@ -384,7 +384,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       }
       // Windows outside the container (O10, or the profile not ready): every process through the
       // launcher's restricted token (#189 option B, module docs).
-      const restricted = mode !== "launcher" && process.platform === "win32" && platform === "win32";
+      const restricted = process.platform === "win32" && platform === "win32";
       const launcher = mode === "launcher" || restricted ? (deps.launcher ?? resolveSandboxExecPath)() : "";
       // A profile that confines nothing anyway keeps its own warning (it says more).
       const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
@@ -459,6 +459,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
                 }
               }
               if (closed.v) throw finError("SESSION_INTERRUPTED", "the session's sandbox is closed", { sessionId: b.id });
+              // Any process of the session not in the container (per spawn, #189 review).
               const run = !launched && restricted ? [launcher, "--restricted", "--", ...argv] : argv;
               const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, run, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
