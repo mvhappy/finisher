@@ -2,7 +2,8 @@
  * The fallback's playback (6F Decision 23; spec §12: "without WebGPU the client plays the `540`
  * proxy in a `<video>` element with no compositing"). At each time the element shows the
  * **topmost clip** of the frame plan, from its asset's `540` proxy (`media.proxy {tier: 540,
- * codec: av1, wait: false}`, `proxy.mp4` through a capability URL), at the clip's source time and
+ * wait: false}`, naming no codec where the element plays H.264 and `av1` where it does not;
+ * `proxy.mp4` through a capability URL), at the clip's source time and
  * speed; the timeline time is read back from the element's `currentTime`. A cut to another clip
  * (or asset) loads that one; where no clip is on screen the time runs on the wall clock with the
  * element hidden. The element plays the clip's own audio (the proxy's Opus track), unmixed.

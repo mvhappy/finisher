@@ -207,7 +207,7 @@ test("dist_loads_without_node_modules: the harness rows' parity build is never i
     assert.deepEqual(distProblems(prod), ['render-worker.js: "./parity-wasm/fin_wasm_parity.js" does not exist in dist/', 'render-worker.js: "parity-wasm/fin_wasm_parity_bg.wasm" does not exist in dist/']);
     assert.ok(moduleGraph(prod, "render-worker.js").problems.some((p) => p.includes("parity-wasm")));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(prod, { recursive: true, force: true });
   }
 });
 

@@ -1837,8 +1837,9 @@ The same numbers in all three shells (2026-11-28, about 02:24 CET).
 | Composite GPU p95 (reference ≤ 4 ms on an iGPU, D31 ≤ 12 ms) | not measured: the `serverFrames` provider | not measured | not measured | owed | owed |
 
 - **Against the reference column** this Mac fails the quantum row in every shell (2,405–2,625 µs against 500 µs, about 5×), Chromium's rAF drop row in every run (0.005–0.0066 against 0.001; the open-codecs shell's full run 0.0017 too), and Chromium's scrub p95 in run 2 (57.7 ms against 50 ms). It passes the other scrub runs (45.6–47.0 ms) and Electron's drop rows.
-- **Against the D31-minimum column** it fails the quantum row in every shell (about 1.7× the 1,500 µs) and Chromium's rAF drop row in run 2 and the full run (0.0066 against 0.005; run 1 is on the bound, 0.005); it passes every scrub run (45.6–57.7 ms against 120 ms) and both Electron shells' drop rows.
+- **Against the D31-minimum column** it fails the quantum row in every shell (about 1.7× the 1,500 µs) and Chromium's rAF drop row in run 2 and the full run (0.0066 against 0.005; run 1, 3 of 600 rAFs missed, is exactly 0.005 and passes the strict gate's ≤); it passes every scrub run (45.6–57.7 ms against 120 ms) and both Electron shells' drop rows.
 - The quantum row's §14 scene is 8 items with effects; with all 8 stretched the player takes `audioPath: mixAhead` (Decision 14; `quantum_budget_and_mix_ahead_switch` switches at 4 stretched items: 1,275–1,320 µs p99). With none stretched the same 8 items cost 105–115 µs.
+- The drop bounds are §14's playback-scene bounds, applied here to the harness's flash/beep project; that playback scene itself is owed (§30.6).
 - With the display asleep, the rAF rows are the compositor's own frame clock, not the panel's vsync. Chromium's second scrub run (cold 83.6 ms, p50 50.2 ms) is out of line with its other runs; every run is recorded.
 
 ### 30.6 Owed
