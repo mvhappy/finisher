@@ -8953,6 +8953,17 @@
               ],
               "description": "`asset.update` refuses the file (OD2b): nothing is committed."
             },
+            "relinkedTo": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshRelink"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`--relink`: the new asset, the commit and the items repointed (their ids kept)."
+            },
             "to": {
               "description": "The file's fingerprint now (what a confirmed call names in `expect`).",
               "type": [
@@ -8991,11 +9002,16 @@
               "const": "nothing",
               "description": "No listed file can be refreshed (unchanged, or refused): nothing asked or sent.",
               "type": "string"
+            },
+            {
+              "const": "relinked",
+              "description": "`--relink`: each file is a new asset, and the items that showed the old one show it.",
+              "type": "string"
             }
           ]
         },
         "AssetRefreshRefusal": {
-          "description": "`asset.update`'s refusal: its `code` and `reason`, the notice (`message`), the refusal's\n`details`, and what a person may do (`keep`; `relink` once it is built).",
+          "description": "`asset.update`'s refusal: its `code` and `reason`, the notice (`message`), the refusal's\n`details`, and what a person may do (`relink`, `keep`).",
           "properties": {
             "actions": {
               "items": {
@@ -9056,6 +9072,35 @@
             "message",
             "reason",
             "actions"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshRelink": {
+          "properties": {
+            "asset": {
+              "description": "The new asset's id.",
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "txId",
+            "rev",
+            "items"
           ],
           "type": "object"
         }

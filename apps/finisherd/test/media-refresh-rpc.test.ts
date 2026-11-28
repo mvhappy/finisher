@@ -3,6 +3,7 @@
 // on its own; a real call binds what the person saw (`expect`); a refusal of `asset.update`
 // commits nothing and offers relink and keep; agents and MCP clients are refused.
 import type { FinError, Principal } from "@finisher/contracts";
+import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import { refusedToSessions, SESSION_REFUSED_RPCS } from "../src/agent/reach.ts";
@@ -106,7 +107,7 @@ describe("media.refresh (6E Task 28)", () => {
     const a = await dry(s);
     expect(a.auto).toBe(false);
     // `relink` joins once `item.relink` lands (OD2d).
-    expect(a.refusal).toEqual({ code: "ASSET_UPDATE_INVALID", reason: "frameRateChanged", notice: "the frame rate changed 25 → 30", actions: ["keep"], from: "25", to: "30" });
+    expect(a.refusal).toEqual({ code: "ASSET_UPDATE_INVALID", reason: "frameRateChanged", notice: "the frame rate changed 25 → 30", actions: ["relink", "keep"], from: "25", to: "30" });
   }, 60_000);
 
   test("too_short_notice_names_the_clips", async () => {
@@ -206,9 +207,52 @@ describe("media.refresh (6E Task 28)", () => {
     expect(refusedToSessions("media.refresh")).toMatchObject({ code: "SCOPE_DENIED", details: { reason: "agentSession" }, fix: "ask a person to run `fin asset refresh <asset>` (or `--all`)" });
   }, 60_000);
 
-  test("relink is not built yet (OD2d)", async () => {
+  test("relink_imports_and_repoints_keeping_ids_and_effects (OD2d)", async () => {
+    // The new file is refused by asset.update (another frame rate): import it as a new asset and relink.
     const s = await setup();
-    expect(await fails(s, { action: "relink" })).toMatchObject({ code: "INVALID_REQUEST", details: { field: "action", reason: "notYet" } });
+    s.rewrite({ fps: 30 });
+    const before = await s.snapshot();
+    const dryRun = await dry(s);
+    expect(dryRun.refusal?.actions).toEqual(["relink", "keep"]);
+    const itemsBefore = JSON.stringify((before.project as unknown as { timelines: unknown }).timelines);
+    const a = await call(s, { action: "relink", expect: [{ asset: s.asset, fingerprint: dryRun.to! }] });
+    const one = a.assets[0]!;
+    expect(one).toMatchObject({ asset: s.asset, to: dryRun.to, relinkedTo: { asset: expect.any(String), txId: expect.any(String), items: [expect.any(String)] } });
+    const fresh = one.relinkedTo!.asset;
+    // One commit: the new asset, and every item that showed the old one now shows it, its id kept.
+    expect(s.commits).toHaveLength(1);
+    expect(s.commits[0]!.ops.map((o) => o.op)).toEqual(["asset.add", "item.relink"]);
+    const after = await s.snapshot();
+    expect(after.project.assets[fresh]).toMatchObject({ fingerprint: dryRun.to, location: before.project.assets[s.asset]!.location });
+    expect(after.project.assets[s.asset]).toEqual(before.project.assets[s.asset]);
+    const timelines = JSON.stringify((after.project as unknown as { timelines: unknown }).timelines);
+    expect(timelines).toBe(itemsBefore.replaceAll(`"asset":"${s.asset}"`, `"asset":"${fresh}"`));
+    // The person confirmed the file: the new asset is vetted; undo restores both.
+    expect(s.vetted.get(s.pid, fresh)).toMatchObject({ fingerprint: dryRun.to, by: "person" });
+    await s.engine.undo(JSON.stringify({ txId: "u1", author: "test", branch: "main" }));
+    const undone = await s.snapshot();
+    expect(undone.project.assets[fresh]).toBeUndefined();
+    expect(JSON.stringify((undone.project as unknown as { timelines: unknown }).timelines)).toBe(itemsBefore);
+  }, 60_000);
+
+  test("relink binds what was seen and refuses a dry run", async () => {
+    const s = await setup();
+    s.rewrite({ fps: 30 });
+    const seen = (await dry(s)).to!;
+    expect(await fails(s, { action: "relink", dryRun: true })).toMatchObject({ code: "INVALID_REQUEST", details: { field: "action", reason: "dryRun" } });
+    s.rewrite({ fps: 30, seconds: 6 });
+    expect(await fails(s, { action: "relink", expect: [{ asset: s.asset, fingerprint: seen }] })).toMatchObject({ code: "INVALID_REQUEST", details: { field: "expect", reason: "changed" } });
+    expect(s.commits).toHaveLength(0);
+  }, 60_000);
+
+  test("a relink that cannot repoint every item commits nothing and says why", async () => {
+    // The video track's clip needs a video stream; the new file has none.
+    const s = await setup();
+    testHooks!.writeFixture("m4a", s.clip);
+    const seen = (await dry(s)).to!;
+    const a = await call(s, { action: "relink", expect: [{ asset: s.asset, fingerprint: seen }] });
+    expect(a.assets[0]).toMatchObject({ asset: s.asset, error: { code: "TRACK_KIND_MISMATCH" } });
+    expect(s.commits).toHaveLength(0);
   }, 60_000);
 
   test("an unchanged file is answered unchanged, and an unknown asset or no asset is refused", async () => {
@@ -234,7 +278,7 @@ describe("the console's listing at project open", () => {
     ).toEqual([
       "3 original(s) changed on disk:",
       "  a1: duration 4 → 5 (refreshes on its own)",
-      "  a2: frameRate 25 → 30 (the frame rate changed 25 → 30: fin asset refresh a2 --keep)",
+      "  a2: frameRate 25 → 30 (the frame rate changed 25 → 30: fin asset refresh a2 --relink or --keep)",
       "  a3: its content (fin asset refresh a3)",
     ]);
   });

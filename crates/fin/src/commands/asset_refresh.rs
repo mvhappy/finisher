@@ -8,10 +8,9 @@
 //! `media.refresh` again with `expect`, each asset's new fingerprint as the dry run showed it
 //! (the server refuses a file changed again since), and `action: keep` for `--keep`.
 //!
-//! - `--relink` (import the file as a new asset and repoint its clips) is not built (OD2d): the
-//!   server refuses it (`INVALID_REQUEST {field: action, reason: notYet}`), so `fin` sends it
-//!   with the dry run and the refusal comes before any question. A refusal's notice offers
-//!   `--keep` only until `item.relink` lands (the server's `actions`).
+//! - `--relink` (OD2d) imports each listed file as a new asset and repoints every item that
+//!   showed the old one (`item.relink`, one commit): the dry run without `action`, the question,
+//!   then `action: relink` with `expect`. Each new asset's id is printed (`relinkedTo.asset`).
 //! - `--keep` runs the dry run without `action` (a keep is never a dry run), then sends `action:
 //!   keep` with `expect`; `kept: false` (no vetted row to keep it on) is said as not saved.
 //! - An asset answered with `error` is listed and the command fails with that error's code (the
@@ -86,8 +85,7 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
         );
     }
     let ask = !g.dry_run && !a.yes;
-    // `--relink` is refused by the server first (OD2d): no terminal is needed to hear it.
-    if ask && !a.relink && !terminal() {
+    if ask && !terminal() {
         return Err(confirmation("noTerminal", "fin asset refresh asks a person to confirm, and no terminal is attached")
             .with_fix("run it in a terminal to see what changed and confirm, pass --yes in a script of your own, or --dry-run to list only"));
     }
@@ -98,13 +96,11 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
     }
     let mut dry = req.clone();
     dry["dryRun"] = json!(true);
-    if a.relink {
-        // Refused by the server before anything (OD2d): asked here, so no one is asked first.
-        dry["action"] = json!("relink");
-    }
     let listed = backend.project_call("media.refresh", dry)?;
     let assets = listed["assets"].as_array().cloned().unwrap_or_default();
-    let can = |x: &&Value| x["to"].is_string() && (a.keep || x.get("refusal").is_none());
+    // A refused file is taken only by an action that answers its refusal (`--keep`, `--relink`).
+    let can =
+        |x: &&Value| x["to"].is_string() && (a.keep || a.relink || x.get("refusal").is_none());
     // Only what the person is asked about is confirmed (review 1): a refused asset is never sent,
     // so it cannot pass between the question and the call (OD2b: nothing changes unasked).
     let expect: Vec<Value> = assets
@@ -128,6 +124,10 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
         let noun = if count == 1 { "asset" } else { "assets" };
         let question = if a.keep {
             format!("Keep the old file of {count} {noun}? [y/N] ")
+        } else if a.relink {
+            format!(
+                "Import the new file of {count} {noun} as a new asset and relink its items? [y/N] "
+            )
         } else {
             format!("Refresh {count} {noun}? [y/N] ")
         };
@@ -141,6 +141,8 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
     req["expect"] = json!(expect);
     if a.keep {
         req["action"] = json!("keep");
+    } else if a.relink {
+        req["action"] = json!("relink");
     }
     let done = backend.project_call("media.refresh", req)?;
     let lines: Vec<String> = done["assets"]
@@ -150,7 +152,13 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
     errored(&[&listed, &done], &lines)?;
     Ok(answer(
         a,
-        if a.keep { Kind::Kept } else { Kind::Refreshed },
+        if a.keep {
+            Kind::Kept
+        } else if a.relink {
+            Kind::Relinked
+        } else {
+            Kind::Refreshed
+        },
         done,
         lines,
     ))
@@ -230,7 +238,9 @@ fn notice(asset: &str, refused: &Value) -> String {
         .flatten()
         .filter_map(Value::as_str)
         .map(|act| match act {
-            "relink" => format!("`fin asset refresh {id} --relink` imports it as a new asset and repoints its clips (not built yet)"),
+            "relink" => format!(
+                "`fin asset refresh {id} --relink` imports it as a new asset and repoints its clips"
+            ),
             "keep" => format!("`fin asset refresh {id} --keep` keeps the old file"),
             other => format!("`fin asset refresh {id} --{other}`"),
         })
@@ -280,6 +290,16 @@ fn done_line(x: &Value) -> String {
     }
     if let Some(r) = x.get("refreshed") {
         return format!("{asset}: refreshed (rev {})", plain(&r["rev"]));
+    }
+    if let Some(r) = x.get("relinkedTo") {
+        let n = r["items"].as_array().map_or(0, Vec::len);
+        return format!(
+            "{asset}: its new file is asset {} now, and {n} item{} show{} it (rev {})",
+            plain(&r["asset"]),
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "s" } else { "" },
+            plain(&r["rev"])
+        );
     }
     if x["kept"] == true {
         return format!("{asset}: the old file is kept; the new one is not offered again");

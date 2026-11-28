@@ -4,13 +4,11 @@
 fin-core op item.relink {item, asset} with inverse and policy checks, schema 13->14 (bump in its own commit), goldens, skew pin, generated types; then (parent) wire media.refresh {action: relink} and fin asset refresh --relink.
 
 ## Status
-- Op reviewed, gap tests added (graphic/nested refusal in every mode, REMOVED beside asset.remove and item.delete).
-- Schema 14 step: pins re-blessed (newer_format, tx_via, schema8_db), regen, SDK public-api entry, skew pin at integration's last schema-13 commit.
-- Review fixes: split touches the item's `asset` (relink beside a split is SAME_PARAM), image item relinks image<->svg, interaction tests (tests/item_relink_concurrent.rs).
-- B1 (owner 2026-11-28, option a): relink no longer checks the source range; plan OD2d note updated.
+- item.relink op + schema 14 done and reviewed; review fixes and owner B1 (a: no range check) in.
+- Task 28 relink wired: media/relink-op.ts, media.refresh {action: relink} -> relinkedTo, fin asset refresh --relink.
 
 ## Next step
-- Parent: wire media.refresh relink and fin asset refresh --relink; review; land; close #824.
+Opus re-check (review fixes + wiring); merge integration; full checks + gates; land with Task: #824; tasks done 824.
 
 ## Blockers/questions
 - None. fin-store lease_branch_folder flakes under load (#859, not this branch).
