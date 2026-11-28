@@ -69,6 +69,13 @@ describe("task fonts", () => {
     expect(() => taskFonts({ id: "t", fonts: ["serif"] }, {}, CATALOG)).toThrow(/t: no font catalog entry serif/);
   });
 
+  it("a cached file of the pinned size but other bytes is FontMissing: the task skips, never runs the agent without its font", () => {
+    const cache = cacheWith(REGULAR);
+    writeFileSync(join(cache, "fonts", sha(BOLD)), Buffer.alloc(BOLD.length, 0x41)); // same size, wrong hash
+    expect(() => taskFonts({ id: "t", fonts: ["sans"] }, { FIN_MEDIA_FIXTURES: cache }, CATALOG)).toThrow(FontMissing);
+    expect(() => taskFonts({ id: "t", fonts: ["sans"] }, { FIN_MEDIA_FIXTURES: cache }, CATALOG)).toThrow(/not its pinned SHA-256/);
+  });
+
   it("runFonts: the run's cached files once each, a task whose fonts are missing left out", () => {
     const cache = cacheWith(REGULAR, BOLD);
     const env = { FIN_MEDIA_FIXTURES: cache };
@@ -89,6 +96,10 @@ describe("task fonts", () => {
     writeFileSync(join(data, "fonts", sha(BOLD)), "torn");
     expect(seedFonts(data, fonts)).toEqual([sha(BOLD)]);
     expect(readFileSync(join(data, "fonts", sha(BOLD)))).toEqual(BOLD);
+    // A copy of the pinned size but other bytes is hashed and replaced.
+    writeFileSync(join(data, "fonts", sha(REGULAR)), Buffer.alloc(REGULAR.length, 0x41));
+    expect(seedFonts(data, fonts)).toEqual([sha(REGULAR)]);
+    expect(readFileSync(join(data, "fonts", sha(REGULAR)))).toEqual(REGULAR);
     expect(seedFonts(data, [])).toEqual([]);
     expect(existsSync(join(data, "fonts", `${sha(BOLD)}.part`))).toBe(false);
   });

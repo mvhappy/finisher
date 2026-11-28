@@ -319,6 +319,11 @@ test("font_fetch_pins_by_catalog: an entry's files land in <cache>/fonts/<sha256
   const before = requests;
   await fetchFont("sans", { cacheDir, root: fixtureRoot({}), catalog });
   assert.equal(requests, before);
+  // A cached file with other bytes is deleted and downloaded again, not refused.
+  writeFileSync(got[1], Buffer.alloc(bold.length, 0x41));
+  const again = await fetchFont("sans", { cacheDir, root: fixtureRoot({}), catalog });
+  assert.deepEqual(again, got);
+  assert.deepEqual(readFileSync(got[1]), bold);
   // Every source serves other bytes: refused, nothing kept.
   const wrong = fontCatalog([fontStyle("bold", bold, [`${base}/sans-bold-wrong.ttf`])]);
   const fresh = outside();

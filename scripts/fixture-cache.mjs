@@ -278,10 +278,12 @@ export async function fetchFont(entry, { cacheDir, root, catalog = readCatalog()
     const dest = fontPath(cacheDir, f.sha256);
     guardDest(dest, root);
     const opts = { fetchFn, label: `font ${entry} (${f.sha256.slice(0, 12)})`, bytes: f.size };
-    if (existsSync(dest)) {
-      out.push(await fetchPinned(f.urls[0], dest, f.sha256, opts)); // verified, never rewritten
+    // A cached file is kept when it hashes right; one with other bytes is deleted and fetched again.
+    if (existsSync(dest) && (await sha256File(dest)) === f.sha256) {
+      out.push(dest);
       continue;
     }
+    rmSync(dest, { force: true });
     const errors = [];
     for (const url of f.urls) {
       const stage = mkdtempSync(join(dirname(dest), ".stage-"));

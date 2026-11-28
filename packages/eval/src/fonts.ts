@@ -8,8 +8,11 @@
 // here into the eval server's font cache `<server data>/fonts/<sha256>` before the server starts
 // (`seedFonts`; the server's measurer may remember a missing file, so never after). The runner
 // never downloads: a file missing from the fixture cache skips the task (`skipped: font <entry>`),
-// as a missing fixture does.
-import { copyFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+// as a missing fixture does; so does a cached file whose SHA-256 is not the pinned one (a broken
+// font is never charged to the agent). Seeding happens once per server boot: a font fetched
+// mid-run, or a resume that attaches to a live server, runs that key without its font.
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { catalogFiles, fontPath, readCatalog } from "../../../scripts/fixture-fonts.mjs";
 import type { EvalTask } from "./generated/eval-types.ts";
@@ -34,6 +37,9 @@ export interface TaskFont {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+/** Whether the file at `path` is `size` bytes with SHA-256 `sha256` (a font is at most a few MB). */
+const pinned = (path: string, sha256: string, size: number): boolean => existsSync(path) && statSync(path).size === size && createHash("sha256").update(readFileSync(path)).digest("hex") === sha256;
+
 /** Each file of `task`'s fonts in the cache (`FIN_MEDIA_FIXTURES`), or `FontMissing` for the first entry with one missing. */
 export function taskFonts(task: Pick<EvalTask, "id" | "fonts">, env: Env, catalog: unknown = readCatalog()): TaskFont[] {
   const out: TaskFont[] = [];
@@ -50,6 +56,7 @@ export function taskFonts(task: Pick<EvalTask, "id" | "fonts">, env: Env, catalo
       if (!cache || !existsSync(path) || statSync(path).size !== f.size) {
         throw new FontMissing(entry, `font ${entry} is not in the fixture cache${cache ? ` ${cache}` : " (FIN_MEDIA_FIXTURES is not set)"}; run: node scripts/fixture-cache.mjs font ${entry}`);
       }
+      if (!pinned(path, f.sha256, f.size)) throw new FontMissing(entry, `font ${entry}: ${path} is not its pinned SHA-256 ${f.sha256}; run: node scripts/fixture-cache.mjs font ${entry}`);
       out.push({ entry, sha256: f.sha256, size: f.size, path });
     }
   }
@@ -71,7 +78,8 @@ export function runFonts(tasks: ReadonlyArray<Pick<EvalTask, "id" | "fonts">>, e
 
 /**
  * Copies each file into `<dataDir>/fonts/<sha256>` (through a temp, so the server never sees half
- * a file) unless it is there at its size; the server verifies the SHA-256 on every use. A copy,
+ * a file) unless it is there with its pinned size and SHA-256 (a copy with other bytes is
+ * replaced); the server verifies the SHA-256 on every use too. A copy,
  * never a link, so the server's cache never reaches into the fixture cache. The hashes copied.
  */
 export function seedFonts(dataDir: string, fonts: readonly TaskFont[]): string[] {
@@ -81,7 +89,7 @@ export function seedFonts(dataDir: string, fonts: readonly TaskFont[]): string[]
   const copied: string[] = [];
   for (const f of fonts) {
     const to = join(dir, f.sha256);
-    if (existsSync(to) && statSync(to).size === f.size) continue;
+    if (pinned(to, f.sha256, f.size)) continue;
     copyFileSync(f.path, `${to}.part`);
     renameSync(`${to}.part`, to);
     copied.push(f.sha256);
