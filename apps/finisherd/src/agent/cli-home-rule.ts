@@ -359,6 +359,12 @@ export interface UnconfinedGuard {
   readonly read: readonly string[];
   readonly write: readonly string[];
   readonly dirs: readonly ScanDir[];
+  /**
+   * The session's own entries its shell reads, each spelling (the profile's `SESSION_READ`,
+   * `credential.json` included for `fin`): the holes in Claude Code's `Read` denies for its own
+   * Bash sandbox (`claude/read-deny.ts`, #189). Never a hole for the file tools.
+   */
+  readonly shell: readonly string[];
 }
 
 /** The `cliHome` rule's paths for one instance (spec §7.4), each as written and as resolved. */

@@ -35,7 +35,7 @@
 // The cache holds no account data (no token source, label or provider): an Effect Schema with
 // excess keys refused validates it on read, and an invalid file is probed over.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, posix, win32 } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect, Schema } from "effect";
@@ -46,6 +46,7 @@ import { sessionDirs } from "../session-dirs.ts";
 import { runBashProof } from "./bash-proof.ts";
 import { parseSandboxStatus, type SandboxProbe, type SandboxProof, type SandboxSettings } from "./bash-sandbox.ts";
 import { claudeFrameRules } from "../cli/frames.ts";
+import { claudeReadDeny, type ReadDenyPaths } from "./read-deny.ts";
 import { APPROVE_TOOL, CLI_TOOLS, type ClaudeMode, cliTools, instancePlan, type LaunchPlan, writeLaunchFiles } from "./launch.ts";
 import { checkInit, checkInitialize, type CheckOptions, mcpReply, versionError } from "./probe-check.ts";
 import type { ProbeResult } from "./probe-types.ts";
@@ -69,6 +70,8 @@ export interface ProbeDeps {
   readonly bashSandboxKeys?: SandboxSettings;
   /** The flags carry the frames' deny rules (#365), for the host sandbox's own workspace. */
   readonly framesWithheld?: true;
+  /** The flags carry the read denies (#189), for the host sandbox's own server data: the proof's canary lies there. */
+  readonly readDeny?: true;
   /** The session's `FIN_SERVER` kind the proof reaches (default: `tcp` where the keys allow a host:port, else `socket`). */
   readonly finServerKind?: "tcp" | "socket";
   /** The Bash sandbox's confinement proof on this host (default `runBashProof`, `bash-proof.ts`; tests replace it). */
@@ -160,6 +163,8 @@ export interface ProbeFlags {
   readonly helpers?: readonly string[];
   /** The settings carry the frames' deny rules (#365): the probe vouches that such a file is applied. */
   readonly framesWithheld?: true;
+  /** The settings carry the read denies (#189): the proof's canary read is refused only under them. */
+  readonly readDeny?: true;
 }
 
 /** The first version verified to have `sandbox status` (2.1.321, the same one-line JSON as 2.1.322 to 2.1.327, run unsigned on Linux, #296). */
@@ -195,13 +200,29 @@ export function sandboxHelpers(pathEnv: string, isFile: (p: string) => boolean):
 export function probeFlagsHash(os: NodeJS.Platform = process.platform, flags: ProbeFlags = {}): string {
   const root = os === "win32" ? "C:\\fin" : "/fin";
   const workspace = (os === "win32" ? win32 : posix).join(root, "workspace", "probe");
-  return flagsHashOf(probePlan("claude", sessionDirs(root, "probe", os), os, "stdio", "00000000-0000-0000-0000-000000000000", flags, workspace), flags.helpers);
+  const dirs = sessionDirs(root, "probe", os);
+  return flagsHashOf(probePlan("claude", dirs, os, "stdio", "00000000-0000-0000-0000-000000000000", flags, workspace, probeReadDeny(dirs, os, [root])), flags.helpers);
+}
+
+/**
+ * The probe's own read denies (#189): its server data `data` (default the agents root's parent,
+ * where the proof's canary lies; given and resolved at a run), the shell's holes its own
+ * folders, as a session's are (`read-deny.ts`).
+ */
+/** Server data of a host sandbox's directories: the agents root's parent. */
+const dataOf = (dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform): string => {
+  const path = os === "win32" ? win32 : posix;
+  return path.dirname(path.dirname(dirs.dir));
+};
+
+export function probeReadDeny(dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, data: readonly string[] = [dataOf(dirs, os)]): ReadDenyPaths {
+  return { roots: [...new Set(data)], holes: [dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git] };
 }
 
 // ---- the process ----
 
 /** The probe instance's plan: every CLI tool Finisher maps (`Bash` too), the canary, a cent of budget. */
-function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, path: "stdio" | "mcp", uuid: string, flags: ProbeFlags, workspace: string): Omit<LaunchPlan, "dropped"> {
+function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, path: "stdio" | "mcp", uuid: string, flags: ProbeFlags, workspace: string, readDeny: ReadDenyPaths): Omit<LaunchPlan, "dropped"> {
   const { tools } = cliTools([...CLI_TOOLS, "fin"]);
   return instancePlan({
     binary,
@@ -213,6 +234,7 @@ function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: Nod
     mode: flags.mode ?? "auto",
     ...(flags.bashSandboxKeys === undefined ? {} : { sandbox: flags.bashSandboxKeys }),
     ...(flags.framesWithheld === true ? { framesDeny: claudeFrameRules({ workspaces: [workspace] }, os) } : {}),
+    ...(flags.readDeny === true ? { readDeny: claudeReadDeny(readDeny, os) } : {}),
     probe: { permissionPath: path },
     model: "default",
     system: "Finisher capability probe.",
@@ -370,7 +392,10 @@ async function runInstance(box: SessionSandbox, detected: string, path: "stdio" 
   const timeoutMs = deps.timeoutMs ?? 30_000;
   const { dirs } = hostDirs(box, os);
   const uuid = randomUUID();
-  const plan = probePlan(deps.binary, dirs, os, path, uuid, deps, box.workspace);
+  // Its server data resolved too (a linked data folder): the canary's read is refused by either name.
+  const data = dataOf(dirs, os);
+  const real = await realpath(data).catch(() => data);
+  const plan = probePlan(deps.binary, dirs, os, path, uuid, deps, box.workspace, probeReadDeny(dirs, os, [data, real]));
   await writeLaunchFiles(plan, os);
   const child = await Effect.runPromise(
     Effect.result(box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, ...(deps.extraRead === undefined ? {} : { extraRead: deps.extraRead }) })),

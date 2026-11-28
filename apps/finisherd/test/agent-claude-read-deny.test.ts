@@ -1,0 +1,146 @@
+// Claude Code's `Read` deny rules for an unconfined CLI (#189, owner 2026-11-28, option (a)
+// widened): generated from the `agent` profile's deny-read list minus the CLI home (the
+// unconfined guard's roots), each path in every spelling the CLI may match (as given, resolved,
+// NFC and NFD, and macOS's `/var`, `/tmp`, `/etc` aliases), as `Read(//p)` and `Read(//p/**)`;
+// the session's own folders `Bash` needs are holes (`sandbox.filesystem.allowRead`). Pure: no
+// CLI runs here (the real CLI's evidence is in spec 7 §8.6.4).
+import type { FinError, Session } from "@finisher/contracts";
+import { describe, expect, test } from "vitest";
+import type { SessionSpec } from "../src/agent/adapter.ts";
+import { sandboxKeys } from "../src/agent/claude/bash-sandbox.ts";
+import { checkSettings, type LaunchContext, launchPlan } from "../src/agent/claude/launch.ts";
+import type { ProbeResult } from "../src/agent/claude/probe-types.ts";
+import { probeFlagsHash, probeReadDeny } from "../src/agent/claude/probe.ts";
+import { claudeReadDeny, pathSpellings, sessionReadDenyPaths } from "../src/agent/claude/read-deny.ts";
+import { sessionDirs } from "../src/agent/session-dirs.ts";
+
+const caught = (f: () => unknown): FinError => {
+  try {
+    f();
+  } catch (e) {
+    return e as FinError;
+  }
+  throw new Error("expected a failure");
+};
+
+describe("path spellings", () => {
+  test("macos_aliases: /var, /tmp and /etc each with and without /private", () => {
+    expect(pathSpellings("/private/var/folders/x/data", "darwin")).toEqual(["/private/var/folders/x/data", "/var/folders/x/data"]);
+    expect(pathSpellings("/tmp/d", "darwin")).toEqual(["/tmp/d", "/private/tmp/d"]);
+    expect(pathSpellings("/etc", "darwin")).toEqual(["/etc", "/private/etc"]);
+    // Only whole components: `/variable` is no alias of anything.
+    expect(pathSpellings("/variable/x", "darwin")).toEqual(["/variable/x"]);
+    expect(pathSpellings("/Users/u/.ssh", "darwin")).toEqual(["/Users/u/.ssh"]);
+  });
+
+  test("no_aliases_off_macos", () => {
+    expect(pathSpellings("/var/lib/fin", "linux")).toEqual(["/var/lib/fin"]);
+  });
+
+  test("nfc_and_nfd: a decomposable name is spelt both ways", () => {
+    const nfc = "/Users/u/caf\u00e9";
+    expect(pathSpellings(nfc, "darwin")).toEqual([nfc, nfc.normalize("NFD")]);
+  });
+});
+
+describe("the rules", () => {
+  test("each_root_as_itself_and_everything_under_it, every spelling, deduplicated", () => {
+    const d = claudeReadDeny({ roots: ["/private/var/d/data", "/var/d/data", "/Users/u/.ssh"], holes: ["/private/var/d/data/agents/S/tmp"] }, "darwin");
+    expect(d.rules).toEqual(["Read(//private/var/d/data)", "Read(//private/var/d/data/**)", "Read(//var/d/data)", "Read(//var/d/data/**)", "Read(//Users/u/.ssh)", "Read(//Users/u/.ssh/**)"]);
+    expect(d.allowRead).toEqual(["/private/var/d/data/agents/S/tmp", "/var/d/data/agents/S/tmp"]);
+  });
+
+  test("linux: as given only, a file root too (`~/.netrc`)", () => {
+    const d = claudeReadDeny({ roots: ["/srv/data", "/home/u/.netrc"], holes: [] }, "linux");
+    expect(d.rules).toEqual(["Read(//srv/data)", "Read(//srv/data/**)", "Read(//home/u/.netrc)", "Read(//home/u/.netrc/**)"]);
+    expect(d.allowRead).toEqual([]);
+  });
+
+  test("windows: the CLI's //c/ form", () => {
+    expect(claudeReadDeny({ roots: ["C:\\Users\\u\\.ssh"], holes: [] }, "win32").rules).toEqual(["Read(//c/Users/u/.ssh)", "Read(//c/Users/u/.ssh/**)"]);
+  });
+
+  test("brackets_are_literal: ( ) [ as one-character classes", () => {
+    expect(claudeReadDeny({ roots: ["/Users/u (x)/data"], holes: [] }, "linux").rules[0]).toBe("Read(//Users/u [(]x[)]/data)");
+  });
+
+  test("unspellable_refuses: fail closed with the reason", () => {
+    const e = caught(() => claudeReadDeny({ roots: ["/srv/a\\b"], holes: [] }, "linux"));
+    expect(e.code).toBe("PROVIDER_UNAVAILABLE");
+    expect(e.details).toMatchObject({ harness: "claudeCode", reason: "readDenyUnwritable" });
+    expect(caught(() => claudeReadDeny({ roots: ["\\\\server\\share\\data"], holes: [] }, "win32")).details).toMatchObject({ reason: "readDenyUnwritable" });
+    expect(caught(() => claudeReadDeny({ roots: ["relative/data"], holes: [] }, "linux")).code).toBe("PROVIDER_UNAVAILABLE");
+  });
+
+  test("no_roots_no_rules", () => {
+    expect(claudeReadDeny({ roots: [], holes: ["/x"] }, "linux")).toEqual({ rules: [], allowRead: ["/x"] });
+  });
+});
+
+describe("the session's paths", () => {
+  test("from_the_unconfined_guard: its roots; the shell's own folders as holes", () => {
+    const guard = { roots: ["/srv/data", "/home/u/.ssh"], read: ["/srv/data/agents/S/tmp"], write: [], dirs: [], shell: ["/srv/data/agents/S/credential.json", "/srv/data/agents/S/tmp"] };
+    expect(sessionReadDenyPaths({ unconfined: guard })).toEqual({ roots: guard.roots, holes: guard.shell });
+  });
+
+  test("no_guard_no_paths: the probe then proves the canary readable", () => {
+    expect(sessionReadDenyPaths(undefined)).toBeUndefined();
+    expect(sessionReadDenyPaths({})).toBeUndefined();
+  });
+});
+
+describe("in the instance's settings", () => {
+  const SID = "01JC8Z5Q3M4N6P7R8S9T0VWXYZ";
+  const session = { id: SID, harness: "claudeCode" } as Session;
+  const PROBE: ProbeResult = { version: "2.1.330", permissionPath: "stdio", tools: [], models: [], capabilities: [] };
+  const TMP = `/Users/x/data/agents/${SID}/tmp`;
+  const spec: SessionSpec = { sessionId: SID, projectId: "P1", model: "default", role: "editor", mode: "draft", system: "role", cwd: `/Users/x/P/workspace/${SID}`, env: { TMPDIR: TMP }, providerRef: null, tools: ["fin", "Read", "Bash"] };
+  const plan = (c: Partial<LaunchContext> = {}) => launchPlan(session, spec, PROBE, "darwin", { binary: "/opt/claude", remainingMoneyMicros: null, planSignIn: true, ...c });
+  const settings = (p: ReturnType<typeof plan>) => JSON.parse(p.files.find((f) => f.path.endsWith("claude.json"))!.body) as { permissions: { deny?: string[] }; sandbox?: { filesystem?: { allowRead: string[] } } };
+  const deny = claudeReadDeny({ roots: ["/Users/x/data", "/Users/x/.ssh"], holes: [TMP, `/Users/x/data/agents/${SID}/credential.json`] }, "darwin");
+  const keys = sandboxKeys("darwin", "/run/fin.sock")!;
+
+  test("rules_in_deny_holes_with_the_sandbox_keys", () => {
+    const s = settings(plan({ readDeny: deny, sandbox: keys }));
+    expect(s.permissions.deny).toEqual(deny.rules);
+    expect(s.sandbox?.filesystem).toEqual({ allowRead: deny.allowRead });
+    expect(checkSettings(s)).toEqual(s);
+  });
+
+  test("no_sandbox_keys_rules_only: Read, Glob and Grep refused still (Windows, the setting off)", () => {
+    const s = settings(plan({ readDeny: deny }));
+    expect(s.permissions.deny).toEqual(deny.rules);
+    expect(s.sandbox).toBeUndefined();
+  });
+
+  test("with_withheld_frames_both_rule_sets", () => {
+    const s = settings(plan({ readDeny: deny, framesWithheld: { workspaces: [spec.cwd] } }));
+    expect(s.permissions.deny!.slice(-deny.rules.length)).toEqual(deny.rules);
+    expect(s.permissions.deny!.length).toBeGreaterThan(deny.rules.length);
+  });
+
+  test("none_unconfined_none_written: launches as before", () => {
+    expect(settings(plan()).permissions.deny).toBeUndefined();
+  });
+
+  test("holes_without_a_deny_never_validate", () => {
+    const s = settings(plan({ readDeny: deny, sandbox: keys }));
+    const { deny: _d, ...permissions } = s.permissions;
+    expect(caught(() => checkSettings({ ...s, permissions })).details).toMatchObject({ issue: "holesWithoutDeny" });
+  });
+
+  test("probe_flags_hash_differs_with_the_read_denies: every version is proved again with its canary", () => {
+    expect(probeFlagsHash("darwin", { mode: "auto", readDeny: true })).not.toBe(probeFlagsHash("darwin", { mode: "auto" }));
+    const k = sandboxKeys("darwin", "/fin/server.sock")!;
+    expect(probeFlagsHash("darwin", { mode: "auto", bashSandboxKeys: k, readDeny: true })).not.toBe(probeFlagsHash("darwin", { mode: "auto", bashSandboxKeys: k }));
+  });
+
+  test("the_probe_denies_its_server_data: its own folders the holes, the canary's folder not one", () => {
+    const dirs = sessionDirs("/private/var/d/data/agents", "host-1", "darwin");
+    expect(probeReadDeny(dirs, "darwin").roots).toEqual(["/private/var/d/data"]);
+    const p = probeReadDeny(dirs, "darwin", ["/private/var/d/data", "/Volumes/D/data"]);
+    expect(p.roots).toEqual(["/private/var/d/data", "/Volumes/D/data"]);
+    expect(p.holes).toEqual([dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git]);
+    expect(p.holes).not.toContain(dirs.dir);
+  });
+});

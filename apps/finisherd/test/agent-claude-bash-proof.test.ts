@@ -1,8 +1,9 @@
 // Claude Code's own Bash sandbox, the probe's proof (Gitea #296, owner Q5): an unsigned
 // `claude --setting-sources user --settings <file> mcp serve` runs the real `Bash` tool with no
 // model turn; the proof writes inside the workspace, writes outside it and reaches a listener of
-// the session's `FIN_SERVER` kind. Here `support/fake-claude-mcp.mjs` plays the CLI (it confines
-// nothing: the confined case is a host directory the proof cannot write).
+// the session's `FIN_SERVER` kind, and reads a canary under the probe's `Read` denies (#189). Here
+// `support/fake-claude-mcp.mjs` plays the CLI (it confines no write: the confined case is a host
+// directory the proof cannot write; it refuses a Node read the settings deny, except in `open`).
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -41,7 +42,7 @@ function deps(): SessionSandboxDeps {
 }
 
 /** The fake as an installed `claude`: a shell wrapper running it in `mode` with this Node. */
-function install(mode: "run" | "refuse" | "exit" | "garble"): { binary: string; calls: () => { argv: string[]; settings: string | null; cwd: string }[] } {
+function install(mode: "run" | "refuse" | "exit" | "garble" | "open"): { binary: string; calls: () => { argv: string[]; settings: string | null; cwd: string }[] } {
   const dir = mkdtempSync(join(tmp, "cli-"));
   copyFileSync(join(import.meta.dirname, "support", "fake-claude-mcp.mjs"), join(dir, "fake.mjs"));
   const binary = join(dir, "claude");
@@ -59,31 +60,43 @@ async function inBox<A>(f: (box: SessionSandbox) => Promise<A>): Promise<A> {
   }
 }
 
-/** The probe plan's parts the proof reads: the binary, its settings file and its environment. */
-function plan(box: SessionSandbox, binary: string, server: string) {
-  const settings = join(dirname(box.env.TMPDIR!), "settings", "claude.json");
+/**
+ * The probe plan's parts the proof reads: the binary, its settings file and its environment;
+ * with `denies`, the probe's read denies over its own folder (`probeReadDeny`), its `tmp/` a hole.
+ */
+function plan(box: SessionSandbox, binary: string, server: string, denies = true) {
+  const host = dirname(box.env.TMPDIR!);
+  const settings = join(host, "settings", "claude.json");
   mkdirSync(dirname(settings), { recursive: true });
-  const body = JSON.stringify({ permissions: { allow: [] }, env: {}, sandbox: sandboxKeys("linux", server) });
+  const read = denies ? { permissions: { deny: [`Read(/${host})`, `Read(/${host}/**)`] } } : { permissions: {} };
+  const body = JSON.stringify({ ...read, env: {}, sandbox: { ...sandboxKeys("linux", server), ...(denies ? { filesystem: { allowRead: [box.env.TMPDIR!] } } : {}) } });
   writeFileSync(settings, body);
   return { argv: [binary, "--settings", settings], env: {}, files: [{ path: settings, body }] };
 }
 
 describe("the proof's verdict", () => {
-  test("verdicts: pass only confined, inside written, listener reached", () => {
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok" }, true)).toBe("pass");
-    expect(proofVerdict({ started: true, a: "ok", b: "ok", c: "ok" }, true)).toBe("fail");
-    expect(proofVerdict({ started: true, a: "ok", b: "EPERM", c: "proxy403" }, false)).toBe("unreached");
+  test("verdicts: pass only confined, inside written, canary refused, listener reached", () => {
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM" }, true)).toBe("pass");
+    expect(proofVerdict({ started: true, a: "ok", b: "ok", c: "ok", d: "EPERM" }, true)).toBe("fail");
+    expect(proofVerdict({ started: true, a: "ok", b: "EPERM", c: "proxy403", d: "EPERM" }, false)).toBe("unreached");
     // The script said it connected, but the listener saw nothing: not reached.
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok" }, false)).toBe("unreached");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM" }, false)).toBe("unreached");
     expect(proofVerdict({ started: true, a: "EROFS", b: "EROFS", c: "ok" }, true)).toBe("refused");
+    // #189: a canary read back is `readable`, over `unreached`; Linux may hide it (ENOENT, or other content): refused.
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ok" }, true)).toBe("readable");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "proxy403", d: "ok" }, false)).toBe("readable");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ENOENT" }, true)).toBe("pass");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "other" }, true)).toBe("pass");
+    // No canary result at all never claims the deny (fail closed).
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok" }, true)).toBe("readable");
     // Review B2: only an error answer is a refusal; an unreadable one proves nothing.
     expect(proofVerdict({ started: false, refused: true }, false)).toBe("refused");
     expect(proofVerdict({ started: false }, false)).toBeUndefined();
   });
 
   test("read_bash_proof: the tool's answer as 2.1.327 gives it; an error answer ran nothing", () => {
-    const text = JSON.stringify({ stdout: 'noise\n{"started":true,"a":"ok","b":"EROFS","c":"ok"}', stderr: "", interrupted: false });
-    expect(readBashProof({ content: [{ type: "text", text }] })).toEqual({ started: true, a: "ok", b: "EROFS", c: "ok" });
+    const text = JSON.stringify({ stdout: 'noise\n{"started":true,"a":"ok","b":"EROFS","c":"ok","d":"EPERM"}', stderr: "", interrupted: false });
+    expect(readBashProof({ content: [{ type: "text", text }] })).toEqual({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM" });
     expect(readBashProof({ content: [{ type: "text", text: "Exit code 71\nsandbox-exec: sandbox_apply: Operation not permitted" }], isError: true })).toEqual({ started: false, refused: true });
     expect(readBashProof(null)).toEqual({ started: false });
     expect(readBashProof({ content: [{ type: "text", text: "not the tool's JSON" }] })).toEqual({ started: false });
@@ -119,7 +132,30 @@ describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
       }
       expect(existsSync(join(box.workspace, ".fin-proof"))).toBe(false);
       expect(existsSync(join(host, "proof-outside"))).toBe(false);
+      expect(existsSync(join(host, "blobs", "proof-canary"))).toBe(false);
     });
+  });
+
+  test.skipIf(process.getuid?.() === 0)("canary_read (#189): a version that applies no read deny is readable, never a pass", async () => {
+    const open = install("open");
+    const run = install("run");
+    await inBox(async (box) => {
+      const host = dirname(box.env.TMPDIR!);
+      chmodSync(host, 0o500);
+      try {
+        expect(await runBashProof({ box, plan: plan(box, open.binary, "/fin/server.sock"), os: "darwin", kind: "socket", timeoutMs: 20_000 })).toBe("readable");
+        // Settings without the read denies: the canary is read, whatever the CLI enforces.
+        expect(await runBashProof({ box, plan: plan(box, run.binary, "/fin/server.sock", false), os: "darwin", kind: "socket", timeoutMs: 20_000 })).toBe("readable");
+      } finally {
+        chmodSync(host, 0o700);
+      }
+      expect(existsSync(join(host, "blobs", "proof-canary"))).toBe(false);
+    });
+    // The proof's settings keep the probe's denies and the shell's holes, the keys re-aimed.
+    const sent = JSON.parse(open.calls()[0]!.settings!) as { permissions: { deny: string[] }; sandbox: { filesystem: { allowRead: string[] }; network: object } };
+    expect(sent.permissions.deny).toHaveLength(2);
+    expect(sent.sandbox.filesystem.allowRead).toHaveLength(1);
+    expect(sent.sandbox.network).toMatchObject({ allowUnixSockets: [expect.stringMatching(/proof\.sock$/)] });
   });
 
   test("tcp_through_the_proxy: HTTP_PROXY set, the CONNECT tunnel reaches the listener", async () => {

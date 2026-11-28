@@ -13,7 +13,8 @@
 //   real path too.
 // - **The session's own folders** stay usable (review 7D opus-r3 S2): `settings/`, `tmp/`
 //   (`CLAUDE_CODE_TMPDIR`), `provider/` and `git/` to read, `tmp/` and `provider/` to write, as the
-//   profile has them; `credential.json` stays refused.
+//   profile has them; `credential.json` stays refused. Claude Code's own Bash sandbox gets them
+//   and `credential.json` as holes in its `Read` denies (`shell`, `claude/read-deny.ts`, #189).
 // - Entries a CLI home's own rule already covers (`~/.claude`, `~/.claude.json`, `~/.codex`) are
 //   left to it, with its exceptions. `<server-data>/auth/` is listed for its keys' inodes.
 import { join } from "node:path";
@@ -25,6 +26,8 @@ import { hostEnv, within } from "./cli-paths.ts";
 /** The session's own folders the `agent` profile lets it read and write (`agent.rs` `SESSION_READ`). */
 const SESSION_READ = ["settings", "tmp", "provider", "git"] as const;
 const SESSION_WRITE = ["tmp", "provider"] as const;
+/** What the session's shell reads of its own folder (`agent.rs` `SESSION_READ`, `fin`'s credential first): Claude Code's Bash holes (#189). */
+const SHELL_READ = ["credential.json", ...SESSION_READ] as const;
 
 export async function unconfinedGuard(input: AgentInput, os: string, home: CliHome, platform: NodeJS.Platform, denyRead: typeof sandboxAgentDenyRead = sandboxAgentDenyRead): Promise<UnconfinedGuard> {
   const env = hostEnv(platform);
@@ -35,5 +38,5 @@ export async function unconfinedGuard(input: AgentInput, os: string, home: CliHo
   const roots = listed.filter((r) => !cliOwn.some((c) => within(r, c, env)));
   const own = (names: readonly string[]) => both(names.map((n) => join(input.sessionDir, n)));
   const auth = await both([join(input.serverData, "auth")]);
-  return { roots, read: await own(SESSION_READ), write: await own(SESSION_WRITE), dirs: auth.map((dir) => ({ dir })) };
+  return { roots, read: await own(SESSION_READ), write: await own(SESSION_WRITE), dirs: auth.map((dir) => ({ dir })), shell: await own(SHELL_READ) };
 }

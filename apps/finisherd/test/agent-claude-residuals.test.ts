@@ -31,6 +31,7 @@ describe("the residuals list", () => {
       ["am-d2a-classifier", "A"],
       ["am-q1b-bash-home", "A"],
       ["am-qa-rc-exports", "A"],
+      ["am-189-extensions", "A"],
       ["am-qb-bash-unconfined", "A"],
     ]);
     const text = CLAUDE_CODE_RESIDUALS.map((r) => r.summary).join(" | ");
@@ -57,7 +58,15 @@ describe("the residuals list", () => {
     expect(w!.message).toContain("am-qb-bash-unconfined (class A): Bash runs unconfined");
     expect(residualsWarning(instanceResiduals(true))!.message).toContain("am-qb-bash-unconfined");
     // Proven on (an instance whose sandbox is on): every other residual stays, this one goes.
-    expect(instanceResiduals(false).map((r) => r.id)).toEqual(["am-d2a-classifier", "am-q1b-bash-home", "am-qa-rc-exports"]);
+    expect(instanceResiduals(false).map((r) => r.id)).toEqual(["am-d2a-classifier", "am-q1b-bash-home", "am-qa-rc-exports", "am-189-extensions"]);
+  });
+
+  test("the read residuals name what stays open (#189): MCP servers and hooks; Bash until its canary is refused", () => {
+    const ext = CLAUDE_CODE_RESIDUALS.find((r) => r.id === "am-189-extensions")!.summary;
+    expect(ext).toMatch(/MCP servers and hooks/);
+    expect(ext).toMatch(/local\.key/);
+    expect(ext).toMatch(/~\/\.ssh/);
+    expect(CLAUDE_CODE_RESIDUALS.find((r) => r.id === "am-qb-bash-unconfined")!.summary).toMatch(/canary read/);
   });
 
   test("unconfined_bash_residual_only_when_the_sandbox_is_not_on", () => {

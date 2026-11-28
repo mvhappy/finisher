@@ -1,0 +1,91 @@
+// Claude Code's `Read` deny rules for an instance whose CLI runs unconfined (Gitea #189, owner
+// decision 2026-11-28, option (a) widened; residual `am-qb-bash-unconfined`). On the user's own
+// home (O5) the CLI and its own `Bash` run outside Finisher's profile, so without these `Bash`
+// could read server data (`auth/` with `local.key`), `~/.ssh`, `~/.aws` and the rest.
+//
+// - **One source:** the unconfined guard's roots (`cli-unconfined.ts`): the `agent` profile's
+//   deny-read list (`sandboxAgentDenyRead`) for this session, minus the CLI home, each entry as
+//   written and resolved. The same list Finisher's own file-tool guard refuses.
+// - **Every spelling** (#262): each path as given, its NFC and NFD forms, and on macOS the
+//   `/var`, `/tmp` and `/etc` vs `/private/…` aliases; each as itself (`Read(//p)`: a file entry
+//   such as `~/.netrc`) and everything under it (`Read(//p/**)`).
+// - **What they cover:** a `Read` deny is decided before auto mode's classifier and outranks any
+//   `allow`; the CLI applies it to `Read`, `Glob` and `Grep`, and merges it into its own Bash
+//   sandbox's `denyRead` (its settings schema says so). Verified on macOS 27 with 2.1.325, 2.1.327
+//   and 2.1.330 (`mcp serve`'s real `Bash`): `cat`, `head`, `python3 open()` and `ls` of a denied
+//   path are refused `Operation not permitted`, by either alias. Only while that sandbox is on:
+//   without it `Bash` reads them all the same, and the per-version proof's canary read
+//   (`bash-proof.ts`) is what lets an instance claim it.
+// - **Holes** (`allowRead`, `sandbox.filesystem.allowRead`: "re-allow reading within denyRead
+//   regions", 2.1.325 to 2.1.330): the session's own folders its shell needs, the profile's
+//   `SESSION_READ` (`credential.json` for `fin`, `settings/`, `tmp/` for `TMPDIR`, `provider/`,
+//   `git/`), each spelling. They lift the sandbox's deny only: `Read`, `Glob` and `Grep` stay
+//   refused there (permission rules have no exceptions). Written only with the sandbox keys.
+// - **Not covered** (spec 7 §25.4): the user's own MCP servers and hooks, processes the CLI starts
+//   outside `Bash` (`am-189-extensions`).
+import { posix, win32 } from "node:path";
+import { finError } from "../../errors.ts";
+import type { CliHomeRule } from "../cli-home.ts";
+import { rulePathOf } from "../cli/rule-path.ts";
+
+/** What the rules are made of: the roots refused, the shell's holes in them. */
+export interface ReadDenyPaths {
+  readonly roots: readonly string[];
+  readonly holes: readonly string[];
+}
+
+/** The settings' parts: `permissions.deny` rules and `sandbox.filesystem.allowRead` holes. */
+export interface ReadDeny {
+  readonly rules: readonly string[];
+  readonly allowRead: readonly string[];
+}
+
+/** macOS's firm links: `/var`, `/tmp`, `/etc` are `/private/…`. */
+const ALIASED = ["/var", "/tmp", "/etc"] as const;
+
+/** `p`'s other name on macOS, if it has one (whole components only). */
+function alias(p: string): string | undefined {
+  for (const a of ALIASED) {
+    if (p === a || p.startsWith(`${a}/`)) return `/private${p}`;
+    const priv = `/private${a}`;
+    if (p === priv || p.startsWith(`${priv}/`)) return p.slice("/private".length);
+  }
+  return undefined;
+}
+
+/** Every spelling of `p` the CLI may match (module docs), as given first, deduplicated. */
+export function pathSpellings(p: string, os: NodeJS.Platform): string[] {
+  const norm = (os === "win32" ? win32 : posix).normalize(p);
+  const named = [p, ...(norm === p ? [] : [norm])];
+  const aliased = os === "darwin" ? named.flatMap((n) => [n, alias(n)].filter((x): x is string => x !== undefined)) : named;
+  return [...new Set(aliased.flatMap((n) => [n, n.normalize("NFC"), n.normalize("NFD")]))];
+}
+
+const unwritable = (why: string) =>
+  finError(
+    "PROVIDER_UNAVAILABLE",
+    `Claude Code's reads of server data and your credential files cannot be denied (${why})`,
+    { harness: "claudeCode", reason: "readDenyUnwritable" },
+    "move server data, or the home folder, to a local path with no backslash or control character",
+  );
+
+/** The rules and holes of `p` (module docs). Throws `PROVIDER_UNAVAILABLE` (`readDenyUnwritable`) for a path the rules cannot spell. */
+export function claudeReadDeny(p: ReadDenyPaths, os: NodeJS.Platform): ReadDeny {
+  const rules = new Set<string>();
+  for (const root of p.roots) {
+    for (const s of pathSpellings(root, os)) {
+      const r = rulePathOf(s, os);
+      if ("why" in r) throw unwritable(r.why);
+      // `//` alone (a root of `/`) is no path to put `/**` after.
+      rules.add(`Read(${r.path})`);
+      rules.add(`Read(${r.path === "//" ? "//**" : `${r.path}/**`})`);
+    }
+  }
+  return { rules: [...rules], allowRead: [...new Set(p.holes.flatMap((h) => pathSpellings(h, os)))] };
+}
+
+/** The session's paths from its CLI-home rule's unconfined guard, or undefined with none. */
+export function sessionReadDenyPaths(rule: Pick<CliHomeRule, "unconfined"> | undefined): ReadDenyPaths | undefined {
+  const g = rule?.unconfined;
+  return g === undefined ? undefined : { roots: g.roots, holes: g.shell };
+}

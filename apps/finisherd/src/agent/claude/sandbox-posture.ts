@@ -9,7 +9,8 @@
 //     allow_all_unix_sockets, network_allowed_domains, …}}`.
 // `classifyPosture` compares it with Finisher's keys (owner Q3): commands that skip the sandbox
 // (`excludedCommands`, a policy's `allowUnsandboxedCommands` or `autoAllowBashIfSandboxed`), extra
-// write folders (`filesystem.allowWrite`) and extra connections (Unix sockets,
+// write folders (`filesystem.allowWrite`), extra read holes (`filesystem.allowRead` beyond
+// Finisher's own, #189: they re-open what its `Read` denies refuse) and extra connections (Unix sockets,
 // `allowAllUnixSockets`, local hosts or ports in `allowedDomains`) are loosened; other domains
 // are extra websites. The answer names no sources, so the managed settings file and its
 // drop-ins are read (`settingsSources`, outside the CLI home); finisherd never reads a file under
@@ -30,6 +31,8 @@ export interface SandboxDialog {
   readonly unsandboxedFallback: boolean;
   readonly excludedCommands: readonly string[];
   readonly allowWrite: readonly string[];
+  /** `fs_allow_read` (2.1.325 to 2.1.330; absent in an older answer): holes in the read denies. */
+  readonly allowRead: readonly string[];
   readonly unixSockets: readonly string[];
   readonly allowAllUnixSockets: boolean;
   readonly allowedDomains: readonly string[];
@@ -48,7 +51,8 @@ export function parseSandboxDialog(body: unknown): SandboxDialog | undefined {
   const write = strings(r.fs_allow_write);
   const sockets = strings(r.unix_sockets);
   const domains = strings(r.network_allowed_domains);
-  if (excluded === undefined || write === undefined || sockets === undefined || domains === undefined) return undefined;
+  const read = r.fs_allow_read === undefined ? [] : strings(r.fs_allow_read);
+  if (read === undefined || excluded === undefined || write === undefined || sockets === undefined || domains === undefined) return undefined;
   return {
     enabled: b.enabled,
     ...(typeof b.unavailable_reason === "string" && b.unavailable_reason !== "" ? { unavailableReason: b.unavailable_reason } : {}),
@@ -56,6 +60,7 @@ export function parseSandboxDialog(body: unknown): SandboxDialog | undefined {
     unsandboxedFallback: b.unsandboxed_fallback === true,
     excludedCommands: excluded,
     allowWrite: write,
+    allowRead: read,
     unixSockets: sockets,
     allowAllUnixSockets: r.allow_all_unix_sockets === true,
     allowedDomains: domains,
@@ -173,12 +178,15 @@ export function classifyPosture(d: SandboxDialog, keys: SandboxSettings, sources
   };
   const ours = new Set([...(keys.network?.allowedDomains ?? []), ...(keys.network?.allowUnixSockets ?? [])]);
   const domains = d.allowedDomains.filter((x) => !ours.has(x));
+  // Finisher's own holes in its `Read` denies (#189); any other re-opens a denied read.
+  const holes = new Set(keys.filesystem?.allowRead ?? []);
   const port = (v: unknown) => typeof v === "number";
   const loosened = [
     ...listed("sandbox.excludedCommands", d.excludedCommands),
     ...flag("sandbox.autoAllowBashIfSandboxed", d.autoAllow),
     ...flag("sandbox.allowUnsandboxedCommands", d.unsandboxedFallback),
     ...listed("sandbox.filesystem.allowWrite", d.allowWrite),
+    ...listed("sandbox.filesystem.allowRead", d.allowRead.filter((x) => !holes.has(x))),
     ...listed("sandbox.network.allowUnixSockets", d.unixSockets.filter((x) => !ours.has(x))),
     ...flag("sandbox.network.allowAllUnixSockets", d.allowAllUnixSockets),
     ...managedOnly("sandbox.network.allowLocalBinding", (v) => v === true),

@@ -141,6 +141,16 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
     expect(p.sites).toEqual(["example.com"]);
   });
 
+  test("read_holes (#189): Finisher's own allowRead is no loosening; any other is, named", () => {
+    const keys = { ...KEYS, filesystem: { allowRead: ["/d/agents/S/tmp", "/d/agents/S/credential.json"] } };
+    expect(classifyPosture(dialog({ r: { fs_allow_read: ["/d/agents/S/tmp"] } }), keys, [])).toEqual({ started: true, loosened: [], sites: [] });
+    expect(classifyPosture(dialog({ r: { fs_allow_read: ["/d/agents/S/tmp", "/u/.ssh"] } }), keys, []).loosened).toEqual([{ setting: "sandbox.filesystem.allowRead", values: ["/u/.ssh"], from: [YOURS] }]);
+    // An answer without the key (before 2.1.325) reads as no holes; a malformed one is no answer.
+    const { fs_allow_read: _r, ...older } = DIALOG.restrictions;
+    expect(parseSandboxDialog({ ...DIALOG, restrictions: older })?.allowRead).toEqual([]);
+    expect(parseSandboxDialog({ ...DIALOG, restrictions: { ...DIALOG.restrictions, fs_allow_read: "x" } })).toBeUndefined();
+  });
+
   test("managed_scalars_the_dialog_hides: local binding, weaker nesting, own proxy ports (review B3)", () => {
     // `--settings` writes these as false and unset; a managed policy outranks it and the dialog does not show them.
     const managed = { file: MANAGED, settings: { sandbox: { enableWeakerNestedSandbox: true, network: { allowLocalBinding: true, httpProxyPort: 8888, socksProxyPort: 1080 } } } };
@@ -245,6 +255,17 @@ describe("the instance's notice after its own check (#296 Q3, Q6)", () => {
     const sb = settleSandbox(unproven, { started: true, loosened: [{ setting: "sandbox.excludedCommands", values: ["docker"], from: [USER] }], sites: [] });
     expect([sb.state, sb.reason]).toEqual(["unavailable", "unproven"]);
     expect(sb.loosened).toHaveLength(1);
+  });
+
+  test("canary_read_is_read_open (#189): never on, the unconfined residual named", () => {
+    const sb = instanceSandbox({ setting: true, os: "darwin", underProfile: false, probe: { enabled: true, proof: "readable" }, finServer: "/x.sock" });
+    expect([sb.state, sb.reason, unconfinedBash(sb)]).toEqual(["unavailable", "readOpen", true]);
+    expect((sandboxNotice(sb) as { details: Record<string, unknown> }).details).toMatchObject({ state: "unavailable", reason: "readOpen", unconfined: true, residual: "am-qb-bash-unconfined" });
+  });
+
+  test("reopened_reads_are_unconfined (#189): a user's allowRead beyond Finisher's holes", () => {
+    const sb = settleSandbox(proved(), { started: true, loosened: [{ setting: "sandbox.filesystem.allowRead", values: ["/u/.ssh"], from: [USER] }], sites: [] });
+    expect([sb.state, sb.reason, unconfinedBash(sb)]).toEqual(["unavailable", "loosened", true]);
   });
 
   test("no_keys_no_check: the notice stays what the start said", () => {
