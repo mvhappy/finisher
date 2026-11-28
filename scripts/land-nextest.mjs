@@ -8,7 +8,10 @@
 // build is the one `land-rust-tests.mjs build` already made (a no-op), and nextest runs those
 // binaries, each test in its own process, many at once, through .cargo/config.toml's runner. The
 // `land` profile (.config/nextest.toml) is the default one plus a JUnit report, from which the
-// failed tests are recorded as (binary id, test name). `rerun` runs exactly those, one at a time
+// failed tests are recorded as (binary id, test name). Only a run that failed with nextest's code
+// for failed tests (100) and pinned every failure on a named <failure> case may be rerun; any other
+// exit, no report, an <error> case or an error outside the cases fails for good (rerunRefusal).
+// `rerun` runs exactly those, one at a time
 // (`-j 1`), and passes only when nextest exits 0 and each of them passed. Doc tests are not
 // nextest's: the plan's "doc tests" step runs them. Failed tests are also written to
 // $LAND_FAILED_FILE (land-check.sh lists them at the end of its output).
@@ -102,9 +105,32 @@ export function parseJunit(xml) {
       return a ? unxml(a[1]) : undefined;
     };
     const body = m[3] ?? "";
-    out.push({ binaryId: attr("classname"), name: attr("name"), ok: !/<(failure|error)\b/.test(body) });
+    const kind = /<failure\b/.test(body) ? "failure" : /<error\b/.test(body) ? "error" : null;
+    out.push({ binaryId: attr("classname"), name: attr("name"), ok: kind === null, ...(kind === "error" ? { error: true } : {}) });
   }
   return out;
+}
+
+/** nextest's exit code for a run whose only problem is failed tests (its others: 4 no tests,
+ * 96 setup error, 101 build failed, 104 test list creation failed, …). */
+export const TEST_RUN_FAILED = 100;
+
+/**
+ * Why a failed nextest run must not be rerun, or null when every failure is a named test case
+ * with a <failure> (a panic, an abort or a signal in that test's own process): another exit code,
+ * no report, an <error> case (nextest could not run the test: a binary-level problem), an error
+ * the report holds outside any test case, or a failed run whose report names no failed case.
+ */
+export function rerunRefusal(status, xml) {
+  if (status === 0) return null;
+  if (status !== TEST_RUN_FAILED) return `cargo nextest exited ${status}, not ${TEST_RUN_FAILED} (its code for failed tests): a build, listing or setup error`;
+  if (xml === null) return "cargo nextest wrote no JUnit report";
+  const cases = parseJunit(xml);
+  const err = cases.find((c) => c.error);
+  if (err) return `nextest could not run ${label(err)} (a JUnit <error>, not a test's failure): a binary-level problem`;
+  if (/<error\b/.test(xml.replace(/<testcase\b[\s\S]*?(\/>|<\/testcase>)/g, ""))) return "the JUnit report holds an error outside any test case";
+  if (!cases.some((c) => !c.ok)) return `cargo nextest exited ${status} but its report names no failed test`;
+  return null;
 }
 
 const readJunit = (targetDir) => (existsSync(junitPath(targetDir)) ? parseJunit(readFileSync(junitPath(targetDir), "utf8")) : null);
@@ -118,12 +144,16 @@ export function nextestRun(crates, { targetDir, failedFile, root, spawn = spawnS
   if (!reuse) console.log("land-rust-tests: no reuse-build metadata from the build step: nextest builds (a no-op) before it runs");
   const r = spawn("cargo", nextestArgs(selection(crates), { targetDir, reuse }), { cwd: root, stdio: "inherit" });
   const status = r.status ?? 1;
-  const cases = readJunit(targetDir);
+  const xml = existsSync(junitPath(targetDir)) ? readFileSync(junitPath(targetDir), "utf8") : null;
+  const cases = xml === null ? null : parseJunit(xml);
   const failed = (cases ?? []).filter((c) => !c.ok).map(({ binaryId, name }) => ({ binaryId, name }));
-  writeFileSync(failedFile, `${JSON.stringify({ runner: "nextest", tests: failed }, null, 1)}\n`);
+  // A rerun can only absorb failures pinned on test cases; anything else fails for good (it is
+  // recorded, and `rerun` refuses, saying why).
+  const refuse = rerunRefusal(status, xml);
+  writeFileSync(failedFile, `${JSON.stringify({ runner: "nextest", tests: failed, refuse }, null, 1)}\n`);
   for (const f of failed) console.log(`land-rust-tests: FAILED ${label(f)}`);
-  recordFailed(failed.map(label));
-  if (status !== 0 && failed.length === 0) console.log(`land-rust-tests: cargo nextest exited ${status} with no failed test in its report (a build error, a binary that would not list its tests): no rerun can help`);
+  recordFailed([...failed.map(label), ...(refuse ? [`(not a test) ${refuse}`] : [])]);
+  if (refuse) console.log(`land-rust-tests: ${refuse}: no rerun can help`);
   console.log(`land-rust-tests: nextest over ${crates.length} crates: ${cases ? cases.length : "no"} tests reported, ${failed.length} failed, exit ${status}`);
   return status === 0 ? 0 : 1;
 }
