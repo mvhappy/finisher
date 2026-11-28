@@ -146,7 +146,8 @@ pub fn mode(l: &Layer) -> Scaled {
 }
 
 /// One caption's raster, uncached: `request` shaped over `fonts`, drawn at `scale` as `scaled`
-/// says, within [`MAX_RASTER_PIXELS`] (the cache serves exactly this raster). Errors as [`Captions::picture`]'s issues.
+/// says, within [`MAX_RASTER_PIXELS`] (the cache serves exactly this raster). Errors as
+/// [`Captions::picture`]'s issues.
 pub fn raster(
     plan: &CaptionPlan,
     request: &TextRequest,
