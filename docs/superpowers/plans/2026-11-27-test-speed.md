@@ -97,9 +97,11 @@ default threads usually 8 s wall, 30 s CPU, 4.2 GB peak; `--singleThreaded` 14-2
 `--checkers 2` 33 s (one run); but default runs also stalled: 618 s wall on 73 s CPU, and others of
 25-37 min (olhapi-t3code's worst: 64 min). `GOMEMLIMIT=2GiB` thrashes the collector (692 s, 506 s
 CPU): the live heap is above 2 GB. So running the gate's configs in parallel would multiply the
-peak and is dropped. Next: catch a stall (CPU, RSS, major faults, MemAvailable, other tsc processes)
-to confirm or rule out memory pressure, then decide between `--singleThreaded` under low memory and
-a lock that keeps one heavy tsc per machine. Pitfall found: `--checkers 2` placed after
+peak and is dropped. No stall in 2 h of sampling on pc-worker-ubuntu; the worst ones were on the
+low-memory olhapi-t3code. So the gate now runs each tsc `--singleThreaded` when less than
+`FIN_TYPECHECK_MIN_FREE_GIB` (default 6) is available, and logs any tsc slower than
+`FIN_TYPECHECK_SLOW_S` (default 120) with the free memory before and after, so the next stall leaves
+evidence. Whole gate on idle pc-worker-ubuntu: 17 s default, 23 s single-threaded. Pitfall found: `--checkers 2` placed after
 `-p <config>` makes tsc check nothing and exit 0 in 0.03 s (before `-p` it works; `--singleThreaded`
 works either way); the gate passes `-p` last.
 

@@ -5,9 +5,17 @@
 // root outside git lists the directory. A package without a tsconfig.json, or a workspace that
 // lists none, fails the gate; so does any diagnostic (TYPECHECK_FAILED). Uses
 // the repository's own TypeScript.
+//
+// Memory (test-speed Task 4): tsc's default checkers peak at about 4.2 GB on apps/finisherd, and
+// runs on a machine short of memory stalled for 10-64 min on about a minute of CPU. Below
+// FIN_TYPECHECK_MIN_FREE_GIB of available memory (default 6) each tsc runs `--singleThreaded`
+// (about 2.1 GB, 14-21 s instead of 8 s); the diagnostics are the same. A run slower than
+// FIN_TYPECHECK_SLOW_S (default 120) prints its time and the free memory before and after, so a
+// stall leaves evidence in the gate log. The single-threaded note prints for the first run only.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { freemem } from "node:os";
 import { join } from "node:path";
 import { report, rootArg } from "./walk.mjs";
 
@@ -69,6 +77,12 @@ const tsc = join(createRequire(import.meta.url).resolve("typescript/package.json
 const projects = workspacePackages(root);
 const tracked = isRepoTop(root);
 
+const GIB = 2 ** 30;
+const minFreeGib = Number(process.env.FIN_TYPECHECK_MIN_FREE_GIB ?? 6);
+const slowS = Number(process.env.FIN_TYPECHECK_SLOW_S ?? 120);
+const gib = (bytes) => (bytes / GIB).toFixed(1);
+let notedSingle = false; // the single-threaded note prints once per gate run
+
 const violations = [];
 if (projects.length === 0) violations.push("TYPECHECK_FAILED: pnpm-workspace.yaml lists no package");
 for (const dir of projects) {
@@ -78,9 +92,20 @@ for (const dir of projects) {
   }
   const extra = extraConfigs(root, dir, tracked);
   for (const config of ["tsconfig.json", ...extra]) {
-    const run = spawnSync(process.execPath, [tsc, "--noEmit", "-p", join(root, dir, config)], { cwd: root, encoding: "utf8" });
+    const name = config === "tsconfig.json" ? dir : `${dir}/${config}`;
+    const freeBefore = freemem();
+    const single = freeBefore < minFreeGib * GIB;
+    const args = [tsc, "--noEmit", ...(single ? ["--singleThreaded"] : []), "-p", join(root, dir, config)];
+    const started = Date.now();
+    const run = spawnSync(process.execPath, args, { cwd: root, encoding: "utf8" });
+    const seconds = (Date.now() - started) / 1000;
+    const mode = single ? `single-threaded, ${gib(freeBefore)} GiB free < ${minFreeGib}` : "default threads";
+    if ((single && !notedSingle) || seconds >= slowS) {
+      notedSingle ||= single;
+      const slow = seconds >= slowS ? ` slow: ${seconds.toFixed(0)} s, free ${gib(freeBefore)} -> ${gib(freemem())} GiB;` : "";
+      process.stderr.write(`typecheck: ${name}:${slow} ${mode}\n`);
+    }
     if (run.status !== 0) {
-      const name = config === "tsconfig.json" ? dir : `${dir}/${config}`;
       violations.push(`TYPECHECK_FAILED: ${name}\n${(run.stdout + run.stderr).trim()}`);
     }
   }

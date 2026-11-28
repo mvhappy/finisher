@@ -10,14 +10,13 @@ Status:
 - Done: #858 measurement script (Claude + Codex), #853 gates parallel (lane b).
 
 Next step:
-- Option A staged on pc-worker-ubuntu + worker2 (dotfiles d1391f4). On orch's go: lift the hostname
-  gate for all hosts (Windows has no wrapper setting; land-runner.service unsets the launchers).
+- Option A on every machine (dotfiles e70680a); orch to have each machine run chezmoi update.
 - Real-work pilot comparison: too little lane build activity since 06:56 CET; redo when lanes build.
 - Land-check per-entry time before/after A + nextest (L4 wiring): from L4's runner logs.
   Before: fu-849-tip-rest 97m53s (rust build 30m, rust tests 21m, vitest 14m, gates 12m).
 - Release incremental: inconclusive here (load 17-38); L4 to A/B on the runner's entries.
-- #854: no tsc stall in 2 h of sampling; keep the gate serial.
+- #854: gate goes --singleThreaded below 6 GiB free and logs slow tsc runs; in the land queue.
 
-Blockers/questions: orch's go for the fleet-wide gate lift.
+Blockers/questions: none (waiting on L4's runner-log summary).
 
-Last verification: land-check passed for 0f966194f; node --test scripts/dev/ 6/6.
+Last verification: node --test check-typecheck + gate-runner 20/20; typecheck gate 17 s / 23 s single.
