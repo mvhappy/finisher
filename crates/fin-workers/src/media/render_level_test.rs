@@ -149,7 +149,12 @@ fn level_raised_warning_is_typed() {
         ..written
     };
     let (_, w) = report_level(Some(L40), Some(&own));
-    assert_eq!(w.unwrap().details["limit"], json!("record"));
+    let w = w.unwrap();
+    assert_eq!(w.details["limit"], json!("record"));
+    // Nothing was measured against the derived level: the warning says the encoder signalled
+    // it, not that the stream breaks it (review of 6E Task 35).
+    assert!(w.message.contains("signals level 4.1"), "{}", w.message);
+    assert!(!w.message.contains("breaks"), "{}", w.message);
     assert_eq!(
         report_level(Some(L41), Some(&written)).1.map(|w| w.code),
         None

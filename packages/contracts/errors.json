@@ -24060,7 +24060,7 @@
       "feature": "store"
     },
     {
-      "class": "unavailable",
+      "class": "internal",
       "code": "LEVEL_RAISED",
       "details": {
         "$ref": "#/$defs/LevelRaised"

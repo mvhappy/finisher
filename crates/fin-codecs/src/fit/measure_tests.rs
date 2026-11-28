@@ -114,6 +114,9 @@ fn the_measure_fails_past_5_1() {
         ),
         (&Value::Null, &json!("5.1"), &json!(1))
     );
+    // The ceiling is the highest level measured; the level that broke last is its own detail
+    // (MinCR does not rise with the level, so the two can differ; review of 6E Task 35).
+    assert_eq!(e.details["broke"], json!("5.1"));
     assert!(e.message.contains("5.1"), "{}", e.message);
     assert!(e.fix.as_deref().unwrap_or("").contains("av1-web"), "{e:?}");
     let mut m = social();
@@ -156,6 +159,7 @@ fn a_record_above_5_1_is_its_own_ceiling() {
         ),
         (&Value::Null, &json!("5.2"), &json!("5.2"))
     );
+    assert_eq!(e.details["broke"], json!("5.2"));
 }
 
 /// Review finding 3: a stream whose SPS may code fields (`frame_mbs_only_flag` 0) is refused

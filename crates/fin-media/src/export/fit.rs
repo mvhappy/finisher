@@ -357,13 +357,20 @@ pub fn level_raised_warning(
     limit: &str,
 ) -> Option<CoreError> {
     (written > derived).then(|| {
-        CoreError::new(
-            "LEVEL_RAISED",
+        // `record`: the encoder signalled more itself, and nothing was measured against the
+        // derived level (review of 6E Task 35).
+        let message = if limit == "record" {
+            format!(
+                "the export's H.264 encoder signals level {written}, above the {derived} its \
+                 template derives; the stream is held to {written}"
+            )
+        } else {
             format!(
                 "the export's H.264 stream breaks level {derived}, which its template derives \
                  ({limit}), so it signals {written}, the smallest level it fits"
-            ),
-        )
+            )
+        };
+        CoreError::new("LEVEL_RAISED", message)
         .with_details(json!({
             "derived": derived.to_string(),
             "written": written.to_string(),

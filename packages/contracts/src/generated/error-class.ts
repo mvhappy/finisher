@@ -203,7 +203,7 @@ export const ERROR_CLASS = {
   LEASE_CHECK: "internal",
   LEASE_LOST: "conflict",
   LEASE_TAKEOVER_REFUSED: "conflict",
-  LEVEL_RAISED: "unavailable",
+  LEVEL_RAISED: "internal",
   LIBRARY_BATCH_INVALID: "internal",
   LIBRARY_BATCH_REFUSED: "internal",
   LIBRARY_ID_TAKEN: "validation",

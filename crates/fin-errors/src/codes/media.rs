@@ -105,8 +105,9 @@ pub const CODES: &[Entry] = &[
     // `av1-web`), and an export's encode or verification failed.
     Entry::typed::<ExportTemplateUnsupported>(F, Unavailable),
     // 6E Task 35 (owner decision 2026-11-28): an H.264 export written at a level above the one
-    // its template derives, the smallest its measured stream fits (a warning in the report).
-    Entry::typed::<LevelRaised>(F, Unavailable),
+    // its template derives, the smallest its measured stream fits (a warning in the report,
+    // classed as the other report warnings are).
+    Entry::typed::<LevelRaised>(F, Internal),
     // Open (Task 4c): its ~40 sites (the fin-codecs backends, the worker's verify and I/O
     // wrappers) disagree on field types: `cause` is a code string (`proxy_audio.rs`) or a nested
     // error's details (`render.rs`, `render_verify.rs`); `video`/`audio` are booleans for

@@ -202,7 +202,7 @@ impl Measure {
             }
         });
         match (self.open.is_empty(), last) {
-            (true, Some((ceiling, broke))) => Err(past_ceiling(self, ceiling, broke)),
+            (true, Some((last, broke))) => Err(past_ceiling(self, last, broke)),
             _ => Ok(()),
         }
     }
@@ -229,26 +229,29 @@ pub fn nal_bytes(sample: &[u8], length: usize) -> u64 {
     sum
 }
 
-/// `ENCODE_FAILED {reason: level}` for a stream no level up to `ceiling` admits (6E Task 35):
-/// `level` (the one its record signals), `fits` null, `ceiling`, `limit` (`hrd`: the ceiling's
-/// reference decoder underflowed; `minCr`: an access unit past its compression ratio),
-/// `accessUnit` (where), `worstSecondBits` and `measuredAccessUnits` (the message says so too).
-fn past_ceiling(m: &Measure, ceiling: H264Level, broke: Broke) -> CoreError {
+/// `ENCODE_FAILED {reason: level}` for a stream no level up to the ceiling admits (6E Task 35):
+/// `level` (the one its record signals), `fits` null, `ceiling` (5.1, or the signalled level
+/// when higher), `broke` (the level that broke last: MinCR does not rise with the level, so it
+/// need not be the ceiling), `limit` (`hrd`: that level's reference decoder underflowed;
+/// `minCr`: an access unit past its compression ratio), `accessUnit` (where),
+/// `worstSecondBits` and `measuredAccessUnits` (the message says so too).
+fn past_ceiling(m: &Measure, last: H264Level, broke: Broke) -> CoreError {
+    let ceiling = m.signalled.max(H264_EXPORT_CEILING);
     let mbit = |bits: u64| bits as f64 / 1e6;
     let worst = worst_second(&m.aus, m.shape.timescale);
     let (at, why) = match broke {
         Broke::Hrd(u) => (
             u.index,
             format!(
-                "its worst second holds {:.1} Mbit and level {ceiling} reads {:.1} Mbit a second",
+                "its worst second holds {:.1} Mbit and level {last} reads {:.1} Mbit a second",
                 mbit(worst),
-                mbit(ceiling.max_bitrate(m.shape.profile).unwrap_or(0))
+                mbit(last.max_bitrate(m.shape.profile).unwrap_or(0))
             ),
         ),
         Broke::MinCr(o) => (
             o.index,
             format!(
-                "access unit {} holds {:.2} Mbit, past level {ceiling}'s {:.2}",
+                "access unit {} holds {:.2} Mbit, past level {last}'s {:.2}",
                 o.index,
                 mbit(o.bits),
                 mbit(o.limit)
@@ -270,6 +273,7 @@ fn past_ceiling(m: &Measure, ceiling: H264Level, broke: Broke) -> CoreError {
         "level": m.signalled.to_string(),
         "fits": null,
         "ceiling": ceiling.to_string(),
+        "broke": last.to_string(),
         "limit": broke.limit(),
         "accessUnit": at,
         "worstSecondBits": worst,

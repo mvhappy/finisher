@@ -11,6 +11,12 @@
 //! level over another can neither make nor unmake an emulation prevention byte (each needs the
 //! level byte to be zero), so a level of zero is refused too ([`Unpatchable::Level`]). Nothing
 //! else changes: the rest stays byte-equal.
+//!
+//! Assumed, not rewritten (review of 6E Task 35): an SPS's own `nal_hrd_parameters` (its bit
+//! rate and CPB size) stay as the encoder wrote them, which a higher level still admits; no
+//! export backend writes them in its VBR modes. Level 1b (`level_idc` 11 with
+//! `constraint_set3_flag` in Baseline or Main) keeps its flag when raised, harmless above 1.1,
+//! and no export derives 1b.
 
 use fin_media::export::fit::H264Level;
 
