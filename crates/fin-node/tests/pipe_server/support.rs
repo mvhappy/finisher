@@ -275,7 +275,17 @@ pub fn with_restricted_token<T>(f: impl FnOnce() -> T) -> T {
             },
         ];
         assert_ne!(
-            CreateRestrictedToken(token, 0, 2, disable.as_ptr(), 0, null(), 0, null(), &mut restricted),
+            CreateRestrictedToken(
+                token,
+                0,
+                2,
+                disable.as_ptr(),
+                0,
+                null(),
+                0,
+                null(),
+                &mut restricted
+            ),
             0,
             "CreateRestrictedToken: {}",
             io::Error::last_os_error()
