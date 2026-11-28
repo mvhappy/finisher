@@ -3,7 +3,8 @@
 // plans; `plugin.install` and `plugin.admin`, human-only, for the owner's changes; `plugin.suggest`
 // with `project.read` for suggestions). Every change is audited with ids and words only
 // (Decision 28): `registry.add|remove|forget`, `registry.verifyFail` for a refresh whose signed
-// data did not verify, `plugin.install|update|remove|enable|disable|revoke|grant`.
+// data did not verify, `plugin.install|update|remove|enable|disable|revoke|grant`, and
+// `plugin.agents` for "agents may call this plugin unasked" (8J Task 2).
 //
 // A registry's folder `path`, and every other location on the server, is shown to people
 // (`human` principals) only: `local` is not a person (Decision 20; an agent in a shell
@@ -12,6 +13,7 @@
 import type {
   FinError,
   PluginContentGetRequest,
+  PluginAgentsSetRequest,
   PluginContentResult,
   PluginInfoResult,
   PluginInstallRequest,
@@ -117,6 +119,7 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
       ...(done.thirdPartyCode === undefined ? {} : { thirdPartyCode: done.thirdPartyCode }),
     });
     if (added > 0) record(by, "plugin.grant", "ok", { ...base, permissionsAdded: added, ...(auto ? { auto: true } : {}) });
+    if (done.agents !== undefined) record(by, "plugin.agents", "ok", { pluginId: p.plugin.id, version: p.plugin.version, ...done.agents, ...(auto ? { auto: true } : {}) });
   };
 
   const handlers = {
@@ -236,6 +239,8 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
       guard("plugin.enable", Effect.map(audited(askerOf(options), "plugin.enable", { pluginId: id }, lifecycle.enable(id)), (plugin) => ({ plugin }))),
     "plugin.disable": ({ id }: { readonly id: string }, options: Options) =>
       guard("plugin.disable", Effect.map(audited(askerOf(options), "plugin.disable", { pluginId: id }, lifecycle.disable(id)), (plugin) => ({ plugin }))),
+    "plugin.agents.set": ({ id, unasked }: PluginAgentsSetRequest, options: Options) =>
+      guard("plugin.agents.set", Effect.map(audited(askerOf(options), "plugin.agents", { pluginId: id, unasked }, lifecycle.setAgents(id, unasked)), (plugin) => ({ plugin }))),
     "plugin.suggest": (req: { readonly id: string; readonly reason: string; readonly projectId: string }, options: Options) =>
       guard("plugin.suggest", lifecycle.suggest(req, askerOf(options))),
   };

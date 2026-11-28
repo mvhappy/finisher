@@ -36,6 +36,12 @@ export type PluginPlanResult = InstallPlan;
 export const PluginAcceptSchema = Schema.Struct({
   copyleft: Schema.optional(Schema.Boolean),
   thirdPartyCode: Schema.optional(Schema.Boolean),
+  /**
+   * The plan's tick "agents may call this plugin unasked" (8J Task 2): only when the plan offers
+   * it (`agentAccess.offered`; else `INVALID_REQUEST {reason: notOffered}`). Absent on a first
+   * install records ask; on an update it keeps the installed record unless the plan resets it.
+   */
+  agentsUnasked: Schema.optional(Schema.Boolean),
 });
 
 /**
@@ -76,6 +82,13 @@ export const PluginRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
 /** `plugin.enable` / `plugin.disable` (`plugin.admin`, owner), per server: the id and the console's challenge code. */
 export const PluginStatePayload = Schema.Struct({ id: PluginIdSchema, challenge: ChallengeField });
 export const PluginStateSuccess = Schema.Struct({ plugin: InstalledRowSchema }).pipe(Schema.encodeKeys({ plugin: "installed" }));
+
+/**
+ * `plugin.agents.set` (`plugin.admin`, owner): "agents may call this plugin unasked" for a plugin
+ * holding `net` or `secrets` (8J Task 2), `unasked: false` to ask again. Audited `plugin.agents`.
+ */
+export const PluginAgentsSetPayload = Schema.Struct({ id: PluginIdSchema, unasked: Schema.Boolean, challenge: ChallengeField });
+export type PluginAgentsSetRequest = typeof PluginAgentsSetPayload.Type;
 
 /**
  * `plugin.suggest` (`plugin.suggest` and `project.read`): an agent suggests a plugin for a

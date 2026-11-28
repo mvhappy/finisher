@@ -134,6 +134,11 @@ export const InstalledRowSchema = Schema.Struct({
   problem: Schema.optional(Schema.String),
   /** Code plugins in `plugin.list`: whether its processes start under 7C's `plugin` profile (false until it is enforced). */
   confined: Schema.optional(Schema.Boolean),
+  /**
+   * "Agents may call this plugin unasked" (8J Task 2): `true` unasked, `false` ask; absent when
+   * the plugin holds neither `net` nor `secrets`, so the question does not arise.
+   */
+  agentsUnasked: Schema.optional(Schema.Boolean),
 });
 export type InstalledRow = typeof InstalledRowSchema.Type;
 
