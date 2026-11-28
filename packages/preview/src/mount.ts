@@ -50,7 +50,7 @@ function audioAssets(project: Project): AudioTarget["assets"] {
 }
 
 /** What the compositor provider reads of the project at mount: each asset's kind, a video's display size, the font pins. */
-function pictureContext(project: Project | undefined): { assets: Record<string, AssetInfo>; fontPins: string } {
+export function pictureContext(project: Project | undefined): { assets: Record<string, AssetInfo>; fontPins: string } {
   const assets: Record<string, AssetInfo> = {};
   for (const [id, a] of Object.entries(project?.assets ?? {}) as Array<[string, Asset]>) {
     const v = a.video;
