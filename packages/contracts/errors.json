@@ -11693,7 +11693,7 @@
     },
     "ModelDownloadFailed": {
       "additionalProperties": false,
-      "description": "`MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is\n`fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,\n`tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).",
+      "description": "`MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is\n`fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,\n`tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …), `io` (the model's directory) or\n`cancelled` (8C Task 29: its choice was taken back while it downloaded; what arrived is kept,\nso choosing it again resumes).",
       "properties": {
         "asset": {
           "type": [

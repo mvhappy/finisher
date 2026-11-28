@@ -5,7 +5,7 @@ mod support;
 
 use std::fs;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,6 +27,7 @@ fn target<'a>(url: &'a str, sha256: &'a str, body: &[u8]) -> Target<'a> {
         url,
         sha256,
         size: body.len() as u64,
+        cancel: None,
     }
 }
 
@@ -67,6 +68,52 @@ fn resumes_with_range() {
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].range, None);
     assert_eq!(hits[1].range.as_deref(), Some("bytes=100000-"));
+}
+
+#[test]
+fn a_cancel_stops_the_body_and_keeps_the_part_for_resume() {
+    // 8C Task 29 review optional 6: unchoosing a model stops its download; the next attempt
+    // resumes from `part.json` with a Range request.
+    let srv = Server::https();
+    let body = bytes(7, 600_000);
+    let h = sha(&body);
+    srv.route("/m.onnx", Route::new(body.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    let http = model_any(&srv);
+    let url = srv.url("/m.onnx");
+    let stop = AtomicBool::new(false);
+    let t = Target {
+        cancel: Some(&stop),
+        ..target(&url, &h, &body)
+    };
+    let f = fail(download_with_retry(
+        &http,
+        &t,
+        dir.path(),
+        &BACKOFF,
+        &mut |_| panic!("a cancel is never retried"),
+        &mut |r, _| {
+            if r >= 100_000 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        },
+    ));
+    assert_eq!(f.reason, "cancelled", "{f:?}");
+    assert!(!f.retry);
+    let json: serde_json::Value =
+        serde_json::from_slice(&fs::read(json_path(dir.path(), &h)).unwrap()).unwrap();
+    let kept = json["received"].as_u64().unwrap();
+    assert!(kept >= 100_000 && kept < 600_000, "{json}");
+    assert!(part_path(dir.path(), &h).exists());
+    // Not cancelled: it resumes where it stopped and completes.
+    let part = download(&http, &target(&url, &h, &body), dir.path(), &mut |_, _| {}).unwrap();
+    assert_eq!(fs::read(&part).unwrap(), body);
+    let hits = srv.hits("/m.onnx");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(
+        hits[1].range.as_deref(),
+        Some(format!("bytes={kept}-").as_str())
+    );
 }
 
 #[test]

@@ -112,7 +112,10 @@ export class ModelManager {
    * start sweep, so their downloads resume.
    */
   static openStore(serverData: string, db: DatabaseSync): ModelStore {
-    const keep = (db.prepare("SELECT sha256 FROM models WHERE state IN ('fetching', 'verifying')").all() as Array<{ sha256: string }>).map((r) => r.sha256);
+    // A download stopped by an unchoice keeps its parts too, so choosing it again resumes (8C Task 29).
+    const keep = (
+      db.prepare("SELECT sha256 FROM models WHERE state IN ('fetching', 'verifying') OR (state = 'failed' AND error LIKE '%\"reason\":\"cancelled\"%')").all() as Array<{ sha256: string }>
+    ).map((r) => r.sha256);
     return ModelStore.open(join(serverData, "plugins", "models"), { keep, serverData });
   }
 
@@ -285,6 +288,8 @@ export class ModelManager {
       if (chosen) this.#q.choose.run(plugin, sha, this.#now());
       else this.#q.unchoose.run(plugin, sha);
       if (chosen) this.#start(k!);
+      // No plugin chooses it any more: a running download stops, what arrived kept (review optional 6).
+      else if (!this.#chosenByAny(k!) && this.#inFlight(sha) === "fetching") this.#deps.store.cancel(sha);
       if (was !== chosen) {
         // Every watcher sees it, whichever client chose (review optional 5).
         for (const w of this.#watchers) w({ sha256: sha, id: k!.spec.id, plugin, chosen });

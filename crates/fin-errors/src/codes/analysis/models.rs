@@ -33,7 +33,9 @@ impl Details for ModelHashMismatch {
 
 /// `MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is
 /// `fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,
-/// `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).
+/// `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …), `io` (the model's directory) or
+/// `cancelled` (8C Task 29: its choice was taken back while it downloaded; what arrived is kept,
+/// so choosing it again resumes).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ModelDownloadFailed {

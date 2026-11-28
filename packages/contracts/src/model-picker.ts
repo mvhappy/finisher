@@ -71,6 +71,9 @@ export function pickerApply(s: PickerModel, e: ModelWatchEvent): PickerModel {
   return { ...s, models: new Map(s.models).set(e.sha256, next) };
 }
 
+/** Whether `m` failed only because its choice was taken back while it downloaded (its part kept). */
+const stopped = (m: ModelInfo): boolean => m.state === "failed" && (m.error as { details?: { reason?: unknown } } | undefined)?.details?.reason === "cancelled";
+
 /** The rows, by id, then plugin (a model no enabled plugin names has none). */
 export function pickerRows(s: PickerModel): PickerRow[] {
   return [...s.models.values()]
@@ -87,9 +90,9 @@ export function pickerRows(s: PickerModel): PickerRow[] {
       licence: m.licence,
       ...(m.attribution == null ? {} : { attribution: m.attribution }),
       chosen: (m.chosenBy ?? []).includes(plugin),
-      state: m.state == null ? "notDownloaded" : (STATES[m.state] ?? "notDownloaded"),
+      state: m.state == null || stopped(m) ? "notDownloaded" : (STATES[m.state] ?? "notDownloaded"),
       progress: m.bytes === 0 ? 0 : Math.min(1, m.received / m.bytes),
-      ...(m.state === "failed" && m.error != null ? { error: (m.error as { code: string }).code } : {}),
+      ...(m.state === "failed" && m.error != null && !stopped(m) ? { error: (m.error as { code: string }).code } : {}),
       pending: s.pending.has(keyOf(plugin, m.sha256)),
     }));
 }

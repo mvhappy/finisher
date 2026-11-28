@@ -125,4 +125,10 @@ describe("the models picker", () => {
       process.env.FIN_STRICT_ERRORS = was;
     }
   });
+
+  test("a download stopped by an unchoice shows as not downloaded, with what arrived (review optional 6)", () => {
+    const stopped = info({ id: "big", state: "failed", received: 1_000, bytes: 4_000, error: { code: "MODEL_DOWNLOAD_FAILED", message: "cancelled", details: { model: "big", reason: "cancelled" } } as never });
+    expect(pickerRows(pickerInit({ models: [stopped] }))[0]).toMatchObject({ state: "notDownloaded", progress: 0.25 });
+    expect(pickerRows(pickerInit({ models: [stopped] }))[0]!.error).toBeUndefined();
+  });
 });

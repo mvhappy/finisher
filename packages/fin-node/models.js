@@ -39,6 +39,10 @@ export class ModelStore {
     sync(() => this.#native.afterJob(JSON.stringify(spec), verified));
   }
 
+  cancel(sha256) {
+    return sync(() => this.#native.cancel(sha256));
+  }
+
   remove(sha256) {
     sync(() => this.#native.remove(sha256));
   }

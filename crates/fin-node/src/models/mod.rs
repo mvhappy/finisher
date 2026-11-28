@@ -287,6 +287,13 @@ impl ModelStore {
             .map_err(reject)
     }
 
+    /// Stops a model's running download, keeping what arrived for the next fetch to resume
+    /// (8C Task 29: its choice taken back). Whether one was running.
+    #[napi(catch_unwind)]
+    pub fn cancel(&self, sha256: String) -> bool {
+        self.fetcher.cancel(&sha256)
+    }
+
     /// Deletes a model's files (the caller has checked that nothing uses it).
     #[napi(catch_unwind)]
     pub fn remove(&self, sha256: String) -> Result<()> {

@@ -31,6 +31,8 @@ let ca = "";
 const bodies = new Map<string, Buffer>();
 const hits = new Map<string, number>();
 const redirects = new Map<string, string>();
+/** Each request's `Range` header, by path (8C Task 29: a resumed download). */
+const ranges = new Map<string, Array<string | undefined>>();
 
 beforeAll(async () => {
   const id = generateIdentityKey();
@@ -47,9 +49,14 @@ beforeAll(async () => {
       res.writeHead(404, { "content-length": 0 }).end();
       return;
     }
-    res.writeHead(200, { "content-length": body.length });
-    // Slowly, so progress shows: 16 KiB every 10 ms.
+    ranges.set(req.url ?? "", [...(ranges.get(req.url ?? "") ?? []), req.headers.range]);
+    const from = /^bytes=(\d+)-$/.exec(req.headers.range ?? "");
     let at = 0;
+    if (from !== null && Number(from[1]) < body.length) {
+      at = Number(from[1]);
+      res.writeHead(206, { "content-length": body.length - at, "content-range": `bytes ${at}-${body.length - 1}/${body.length}` });
+    } else res.writeHead(200, { "content-length": body.length });
+    // Slowly, so progress shows: 16 KiB every 10 ms.
     const next = () => {
       if (at >= body.length) return void res.end();
       res.write(body.subarray(at, at + 16384));
@@ -117,6 +124,7 @@ function unprotect(dir: string): void {
 
 beforeEach(() => {
   hits.clear();
+  ranges.clear();
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-models-")));
   mkdirSync(join(tmp, "sd"), { recursive: true, mode: 0o700 });
   control = openControlStore(join(tmp, "sd"), { serverId: "sid-test", checkpoint: false });
@@ -542,6 +550,33 @@ describe("the model choice (8C Task 29)", () => {
     expect(manager.list()[0]!.chosenBy).toEqual([]);
     off();
   });
+
+  test("unchoosing stops a running download and keeps what arrived for resume (review optional 6)", async () => {
+    const big = model("big", 3_000_000);
+    manager.register(P, "bundled", [big]);
+    manager.register("@acme/other", "registry", [big]);
+    let received = 0;
+    manager.watch((e) => void ("received" in e && (received = Math.max(received, e.received))));
+    await run(manager.choose(P, "big", true));
+    await until(() => received > 200_000);
+    // Another plugin still choosing it: the download goes on.
+    await run(manager.choose("@acme/other", "big", true));
+    await run(manager.choose("@acme/other", "big", false));
+    expect(stateOf("big")).toBe("fetching");
+    // The last choice taken back: stopped, its part kept.
+    await run(manager.choose(P, "big", false));
+    await until(() => stateOf("big") === "failed");
+    const row = manager.list()[0]!;
+    expect(row.error).toMatchObject({ code: "MODEL_DOWNLOAD_FAILED", details: { model: "big", reason: "cancelled" } });
+    const partDir = join(tmp, "sd", "plugins", "models", `.tmp-${big.sha256}`);
+    expect(readdirSync(partDir).some((n) => n.endsWith(".part"))).toBe(true);
+    // Chosen again: it resumes with a Range request and lands.
+    await run(manager.choose(P, "big", true));
+    await until(() => stateOf("big") === "ready");
+    const asked = ranges.get("/big.onnx")!;
+    expect(asked[0]).toBeUndefined();
+    expect(asked.at(-1)).toMatch(/^bytes=\d+-$/);
+  }, 60_000);
 
   test("models_choose_human_only", async () => {
     manager.register(P, "bundled", [model("vad", 10_000)]);

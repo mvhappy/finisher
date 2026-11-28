@@ -21,6 +21,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -184,6 +185,8 @@ enum Op {
 struct Job {
     spec: ModelSpec,
     op: Op,
+    /// Set by [`Fetcher::cancel`]: the body stops between reads, its part kept (8C Task 29).
+    cancel: AtomicBool,
     status: Mutex<ModelStatus>,
     done: Mutex<bool>,
     cv: Condvar,
@@ -342,6 +345,7 @@ impl Shared {
                 url: &f.url,
                 sha256: &f.sha256,
                 size: f.bytes,
+                cancel: Some(&job.cancel),
             };
             let mut progress = |r: u64, size: u64| {
                 let at = done + r;
@@ -427,6 +431,7 @@ impl Fetcher {
                 status: Mutex::new(ModelStatus::new(&spec, first, 0)),
                 spec,
                 op,
+                cancel: AtomicBool::new(false),
                 done: Mutex::new(false),
                 cv: Condvar::new(),
             });
@@ -463,6 +468,20 @@ impl Fetcher {
             finish(&self.shared, &job, end);
         }
         Handle { job }
+    }
+
+    /// Stops `sha256`'s running download (a check is left to end): it ends `failed`
+    /// (`MODEL_DOWNLOAD_FAILED {reason: cancelled}`) with what arrived kept in its temp
+    /// directory, so the next fetch resumes. Whether a download was running.
+    pub fn cancel(&self, sha256: &str) -> bool {
+        let running = lock(&self.shared.running);
+        match running.get(sha256) {
+            Some(j) if matches!(j.op, Op::Fetch) => {
+                j.cancel.store(true, Ordering::Relaxed);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The models being fetched or checked now.
