@@ -138,7 +138,6 @@
         "required": true,
         "accepted": true,
         "acceptedOn": "2026-11-27",
-        "owedBy": "owner",
         "note": "Downloads go through the Mozilla Data Collective with an account, under its terms of use (which forbid trying to identify the speakers). The owner accepted them on 2026-11-27 and downloaded Corpus 27.0 for uk and pt; both archives match the pinned SHA-256 and were imported with speech-fixtures.mjs import. Nothing was downloaded in Task 1."
       },
       "archives": [
@@ -1068,7 +1067,7 @@
           "path": "music/fma/music-fma-0058.wav",
           "licence": "CC-BY-3.0",
           "licenceText": "Audionautix: Acoustic by Jason Shaw is licensed under a Attribution 3.0 United States License. Permissions beyond the scope of this license may be available at http://audionautix.com/index.",
-          "source": "",
+          "source": "http://audionautix.com/index",
           "sha256": "cdeadcd65d50392be39a53ccd02a7db212ad431827ad3f448987e42e3d6fecb4",
           "bytes": 4908556,
           "credit": "“ACOUSTIC BLUES” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw"
@@ -1077,7 +1076,7 @@
           "path": "music/fma/music-fma-0059.wav",
           "licence": "CC-BY-3.0",
           "licenceText": "Audionautix: Acoustic by Jason Shaw is licensed under a Attribution 3.0 United States License. Permissions beyond the scope of this license may be available at http://audionautix.com/index.",
-          "source": "",
+          "source": "http://audionautix.com/index",
           "sha256": "6137c195bbfc603dd5eec8103e2caa38029fde85499c78f6a3a039b5b697dc68",
           "bytes": 4893510,
           "credit": "“HOEDOWN” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw"
@@ -1086,7 +1085,7 @@
           "path": "music/fma/music-fma-0060.wav",
           "licence": "CC-BY-3.0",
           "licenceText": "Audionautix: Acoustic by Jason Shaw is licensed under a Attribution 3.0 United States License. Permissions beyond the scope of this license may be available at http://audionautix.com/index.",
-          "source": "",
+          "source": "http://audionautix.com/index",
           "sha256": "8d45ceb346cb54e50040e91203ee4ec864c3f8ac96b7d89505bda8572e9d3792",
           "bytes": 4269916,
           "credit": "“WORDS” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw"
@@ -1095,7 +1094,7 @@
           "path": "music/fma/music-fma-0061.wav",
           "licence": "CC-BY-3.0",
           "licenceText": "Audionautix: Acoustic by Jason Shaw is licensed under a Attribution 3.0 United States License. Permissions beyond the scope of this license may be available at http://audionautix.com/index.",
-          "source": "",
+          "source": "http://audionautix.com/index",
           "sha256": "23f0c44d9ed96adb7603a26f567233bd77274a3b3c00ca6c1f2d4f2fba0c570a",
           "bytes": 4977938,
           "credit": "Audionautix: Acoustic by Jason Shaw"
@@ -1356,7 +1355,7 @@
           "path": "music/fma/music-fma-0112.wav",
           "licence": "CC-BY-3.0",
           "licenceText": "Holly And The Ivy by Three Jolly Rogues is licensed under a Attribution 3.0 United States License.",
-          "source": "",
+          "source": null,
           "sha256": "4e41043bea4c70f80920c2a80949f761ffada65e5276ea098f437e0d4ddc059d",
           "bytes": 7349438,
           "credit": "Holly And The Ivy by Three Jolly Rogues"

@@ -4,7 +4,7 @@
 - **File:** `data/boundary-start-v1.bin`, 417,476 bytes, SHA-256 `76a1909214d1c5f32ce3e3d932d548405dbb35119fcd684b01831de849f28851`. Plan 8C Decision 25's `FINGBT1` format: 250 gradient-boosted trees of depth ≤ 6, base score -80.0 ms, feature set `fin-speech boundary features v1` (hash `0x7a3d2dc23d6b611a`, 56 features); evaluated by `fin_speech::boundary::gbt` in a fixed `f64` order, the same bits on every target.
 - **Licence:** MIT, the Finisher project's own (`LICENSE`); trained by the project. The training data's attributions are below.
 - **Publication:** pending. The owner uploads the file to the project's Hugging Face organisation (`finisher-editor`); until then its `models.lock.json` row is `trained`, `pendingPublication`, and `check-model-age.mjs` fails it. The merge that ships it waits until it is 7 days old at that hash.
-- **Status:** in use: the analyzer corrects every aligned word's start with it (`fin_analyze::speech::START_CORRECTOR`, analyzer version `0.2.0+s5`). It is read under the job's `pkg` handle (the installed package folder) before any work, and it is required: a missing, unreadable or invalid file fails the job as `ANALYSIS_FAILED {stage: boundary, reason: corrector}`. Transcripts name it `finisher/boundary-start` in `models.corrector`. No language is offered yet (`appliesTo.languages` is empty until Task 25's gate), and the package stays off by default until then.
+- **Status:** in use: the analyzer corrects every aligned word's start with it (`fin_analyze::speech::START_CORRECTOR`, analyzer version `0.2.0+s5`). It is read under the job's `pkg` handle (the installed package folder) before any input is read or output written, and it is required: a missing, unreadable or invalid file fails the job as `ANALYSIS_FAILED {stage: boundary, reason: corrector}`. Transcripts name it `finisher/boundary-start` in `models.corrector`. No language is offered yet (`appliesTo.languages` is empty until Task 25's gate), and the package stays off by default until then.
 
 ## Training data (permissive only; plan 8C Decision 24)
 
@@ -161,10 +161,10 @@ Credits as each file's MUSAN LICENSE entry gives them (title, work and artist, c
 | `music/fma/music-fma-0045.wav` | CC-BY | “Race With Time (Prod. Joel Johnston)” (by Hi-Rez); Lost Time by Hi-Rez | http://freemusicarchive.org/music/Hi-Rez/Lost_Time |
 | `music/fma/music-fma-0046.wav` | CC-BY | “Better Place (Prod. by Instinctz Beats)” (by Hi-Rez); Lost Time by Hi-Rez | http://freemusicarchive.org/music/Hi-Rez/Lost_Time |
 | `music/fma/music-fma-0047.wav` | CC-BY | Lost Time by Hi-Rez | http://freemusicarchive.org/music/Hi-Rez/Lost_Time |
-| `music/fma/music-fma-0058.wav` | CC-BY-3.0 | “ACOUSTIC BLUES” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw | (none in its LICENSE entry) |
-| `music/fma/music-fma-0059.wav` | CC-BY-3.0 | “HOEDOWN” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw | (none in its LICENSE entry) |
-| `music/fma/music-fma-0060.wav` | CC-BY-3.0 | “WORDS” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw | (none in its LICENSE entry) |
-| `music/fma/music-fma-0061.wav` | CC-BY-3.0 | Audionautix: Acoustic by Jason Shaw | (none in its LICENSE entry) |
+| `music/fma/music-fma-0058.wav` | CC-BY-3.0 | “ACOUSTIC BLUES” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw | http://audionautix.com/index |
+| `music/fma/music-fma-0059.wav` | CC-BY-3.0 | “HOEDOWN” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw | http://audionautix.com/index |
+| `music/fma/music-fma-0060.wav` | CC-BY-3.0 | “WORDS” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw | http://audionautix.com/index |
+| `music/fma/music-fma-0061.wav` | CC-BY-3.0 | Audionautix: Acoustic by Jason Shaw | http://audionautix.com/index |
 | `music/fma/music-fma-0067.wav` | CC-BY | “The Pawnbroker's Stepdaughter” (by Josh Woodward); Crawford Street by Josh Woodward | http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street |
 | `music/fma/music-fma-0068.wav` | CC-BY | “Shower Scene (Instrumental Version)” (by Josh Woodward); Crawford Street by Josh Woodward | http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street |
 | `music/fma/music-fma-0069.wav` | CC-BY | “Thanks For Coming” (by Josh Woodward); Crawford Street by Josh Woodward | http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street |
