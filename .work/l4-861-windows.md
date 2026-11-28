@@ -11,7 +11,7 @@ p3b lands second with `--task 861`.
   on-demand leases (failed open takes none). Now expects the close's record unchanged.
 
 ## Next step
-- Verify that case on Linux and Windows (PC: needs a ~75 min slot to build fin-node), resubmit.
+- Verify that case on Windows (PC: needs a ~75 min slot to build fin-node), then resubmit.
 - Land; then tick the fin-store/fin-wasm half in #861's body.
 
 ## Blockers/questions
@@ -22,3 +22,4 @@ p3b lands second with `--task 861`.
   commits); touched targets 313/313 and lottie_frame 8/8 at head; clippy -D warnings clean
   (fin-store, fin-probe, all targets).
 - Linux: touched fin-store targets 349/349, lottie_frame 8/8, fin-probe 147; clippy, fmt clean.
+- Linux: apps/finisherd projects.test.ts 33/33 (test-hooks build); finisherd tsc clean.
