@@ -24,7 +24,9 @@
 // sandbox's helpers (`bwrap`, `socat` on `PATH`: in the flags hash, so one appearing probes again).
 // Where it starts, the probe proves it (Gitea #296, owner Q5: `bash-proof.ts`, an unsigned
 // `claude mcp serve` running the real `Bash` tool, no model turn, no sign-in): cached with the
-// rest, per version, flags (the `FIN_SERVER` kind is in them) and OS.
+// rest, per version, flags (the `FIN_SERVER` kind is in them) and OS. Since #189 the flags carry
+// the instance's `Read` denies (`readDeny`) and the proof reads a canary under the probe's own:
+// a result says `canary: true`, and only such a `pass` lets the providers line drop the residual.
 //
 // The permission path (Decision 10): `stdio` first; a version that refuses the value (it exits
 // before answering `initialize`, naming `--permission-prompt-tool`) is probed again with the
@@ -102,7 +104,7 @@ const CachedResult = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Str, displayName: Str, isDefault: Schema.Boolean, resolvedModel: Schema.optionalKey(Str) })),
   capabilities: Schema.Array(Str),
   restricted: Schema.optionalKey(Schema.Boolean),
-  bashSandbox: Schema.optionalKey(Schema.Struct({ enabled: Schema.Boolean, reason: Schema.optionalKey(Str), proof: Schema.optionalKey(Schema.Literals(["pass", "fail", "refused", "unreached"])) })),
+  bashSandbox: Schema.optionalKey(Schema.Struct({ enabled: Schema.Boolean, reason: Schema.optionalKey(Str), proof: Schema.optionalKey(Schema.Literals(["pass", "fail", "refused", "unreached", "readable"])), canary: Schema.optionalKey(Schema.Literal(true)) })),
   initPending: Schema.optionalKey(Schema.Literal(true)),
   autoPending: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -418,7 +420,8 @@ async function runInstance(box: SessionSandbox, detected: string, path: "stdio" 
     // The sandbox's posture here, cost-free (`bash-sandbox.ts`); and its proof, where one can run.
     const found = deps.bashSandboxKeys === undefined ? undefined : sandboxStatusKnown(detected) ? await sandboxStatus(box, plan, deps) : { enabled: false, reason: "noStatusCommand" };
     const proof = found?.enabled === true ? await proveSandbox(box, plan, deps) : undefined;
-    const bashSandbox = found === undefined ? {} : { bashSandbox: { ...found, ...(proof === undefined ? {} : { proof }) } };
+    // `canary`: proved with #189's refused canary read (an older cache's `pass` was not).
+    const bashSandbox = found === undefined ? {} : { bashSandbox: { ...found, ...(proof === undefined ? {} : { proof, canary: true as const }) } };
     const base = { version: detected, permissionPath: path, models: facts.models, ...bashSandbox };
     // Anything but exactly the unsigned account: no user line, ever; the first real instance completes the probe.
     if (!facts.unsigned) return { kind: "done", result: { ...base, tools: [], capabilities: [...facts.capabilities], initPending: true } };

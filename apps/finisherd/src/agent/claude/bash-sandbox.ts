@@ -77,6 +77,8 @@ export interface SandboxProbe {
   readonly reason?: string;
   /** The probe's confinement proof (module docs), when one ran. */
   readonly proof?: SandboxProof;
+  /** The proof read #189's canary (`bash-proof.ts` target (d)); an older cache's result did not. */
+  readonly canary?: true;
 }
 
 /** The state an instance reports (`notice {bashSandbox}`). */
