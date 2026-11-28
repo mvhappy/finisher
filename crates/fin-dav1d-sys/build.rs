@@ -318,8 +318,14 @@ fn base_build(t: &Target, root: &Path, gen_dir: &Path) -> cc::Build {
         b.define("_GNU_SOURCE", None);
     }
     if t.msvc {
-        // dav1d's replacement for MSVC, which has no <stdatomic.h> in C mode.
-        b.include(root.join("include/compat/msvc"));
+        // MSVC's own C11 atomics (VS 2022 17.5 and newer; upstream dav1d bb20d70 builds this
+        // way and drops its compat header, which MSVC 14.52 refuses: `__has_include_next` is
+        // C7780 there). Older MSVC keeps dav1d's replacement <stdatomic.h>.
+        if b.is_flag_supported("/experimental:c11atomics").unwrap_or(false) {
+            b.flag("/std:c11").flag("/experimental:c11atomics");
+        } else {
+            b.include(root.join("include/compat/msvc"));
+        }
         for w in ["/wd4028", "/wd4090", "/wd4996", "/wd5287"] {
             b.flag(w);
         }
