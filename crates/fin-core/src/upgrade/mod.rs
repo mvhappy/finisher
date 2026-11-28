@@ -31,7 +31,10 @@
 //! changes meaning): its record step ([`record_v12`], frozen) writes the internal `keepSource:
 //! true` on every stored merge so it replays as written, its snapshot step is the shared
 //! identity, the client-op step from 12 ([`client_ops_v12`]) refuses a client's
-//! `caption.merge`, and the floor is 13.
+//! `caption.merge`, and the floor is 13. Version 14 (`item.relink`, plan 6E Task 28, owner
+//! decision OD2d) is breaking (the op changes the asset of an item older readers know), with the
+//! shared identity as its record and snapshot steps; the client-op step from 13
+//! ([`client_ops_v13`]) refuses a client's `item.relink` (new in 14), and the floor is 14.
 //! Adding version
 //! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, class, .. }` to each
 //! table in [`steps`], with a golden test (frozen old shape in, expected new shape out). The
@@ -43,6 +46,7 @@
 mod ahead;
 pub mod client_ops;
 mod client_ops_v12;
+mod client_ops_v13;
 mod client_ops_v8;
 mod committed;
 mod diff_v1;
@@ -232,9 +236,10 @@ mod tests {
             .filter(|&v| v < real)
             .collect();
         assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9, 10, 11]);
-        assert_eq!(real, 13, "decide the step from {}", real - 1);
+        assert_eq!(real, 14, "decide the step from {}", real - 1);
         assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
-        // No older tx is one at 13: every schema below crosses the non-identity step from 12
+        // No older tx is one at 14: every schema below crosses the non-identity step from 13
+        // (no client at 13 wrote an `item.relink`, 6E Task 28), those below 13 the one from 12
         // (a client's `caption.merge` there kept a source, #728), and those below 9 the one
         // from 8 as well.
         assert!((1..real).all(|v| !client_tx_upgrades(v)));

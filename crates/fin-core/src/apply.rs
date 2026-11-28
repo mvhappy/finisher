@@ -250,7 +250,7 @@ impl<'e> Applier<'e> {
             .with_details(json!({ "op": op.name() }))
             .with_fix(
                 "use asset.add, item.insert, item.trim (ripple, roll or overwrite), item.delete, \
-                 item.slip, item.split, item.move, item.slide, item.link, item.unlink, \
+                 item.slip, item.relink, item.split, item.move, item.slide, item.link, item.unlink, \
                  transition.set, transition.remove, track.add, track.remove, track.move, \
                  track.set, track.closeRange, timeline.add, timeline.set, timeline.remove, marker.add, \
                  marker.set, marker.remove, bin.add, bin.move, bin.remove, asset.move, \

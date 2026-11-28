@@ -15,6 +15,8 @@
 //!   (High: `cpbBrVclFactor` 1250) admit the frame, its macroblock rate and the bitrate.
 //! - [`h264_peak`]: an H.264 export's peak bitrate over one second (6E Task 20: VideoToolbox's
 //!   data-rate limit), 1.5 × the average and never past the level's MaxBR.
+//! - [`H264Level::max_bitrate`] and [`H264Level::max_cpb`]: a level's hypothetical reference
+//!   decoder (High: × 1250), which `fin_codecs::fit` holds an export's measured stream to.
 //! - [`h264_level_within`]: a level no candidate encoder signals is a level refusal
 //!   (VideoToolbox names High 3.0 to 5.2 only, [`h264_ceiling`]).
 
@@ -24,6 +26,7 @@ use serde_json::json;
 
 use super::template::{FormatTemplate, RcRule, SizeRule};
 use crate::Size;
+use crate::jobs::Profile;
 
 /// Where the rendered picture sits in the template's frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,25 +223,121 @@ const LEVELS: [(u8, u64, u64, u64); 19] = [
     (62, 16_711_680, 139_264, 800_000),
 ];
 
-/// High profile's `cpbBrVclFactor` (Table A-2): MaxBR counts in units of 1250 bit/s.
+/// High profile's `cpbBrVclFactor` (Table A-2): MaxBR counts in units of 1250 bit/s there.
 const HIGH_BR_FACTOR: u64 = 1250;
 
+/// `cpbBrVclFactor` of an H.264 profile, the units of Table A-1's MaxBR and MaxCPB (review B2;
+/// H.264 (06/2026) Table A-2 for the High family, A.3.1 (i) for Baseline, Main and Extended:
+/// 1000). A profile that is not H.264's counts as High.
+pub fn cpb_br_vcl_factor(profile: Profile) -> u64 {
+    match profile {
+        Profile::Baseline | Profile::Main => 1000,
+        Profile::High10 => 3000,
+        Profile::High422 => 4000,
+        _ => HIGH_BR_FACTOR,
+    }
+}
+
 impl H264Level {
-    /// The level's MaxBR for High profile in bit/s (Table A-1 × 1250); `None` for an
-    /// `idc` the table has no row for.
-    pub fn max_bitrate(self) -> Option<u64> {
+    /// The level's MaxBR in bit/s for `profile` (Table A-1 × [`cpb_br_vcl_factor`]); `None` for
+    /// an `idc` the table has no row for.
+    pub fn max_bitrate(self, profile: Profile) -> Option<u64> {
         (LEVELS.iter())
             .find(|l| l.0 == self.idc)
-            .map(|l| l.3 * HIGH_BR_FACTOR)
+            .map(|l| l.3 * cpb_br_vcl_factor(profile))
     }
+
+    /// The level's MaxMBPS (macroblocks a second, Table A-1).
+    pub fn max_mbps(self) -> Option<u64> {
+        LEVELS.iter().find(|l| l.0 == self.idc).map(|l| l.1)
+    }
+
+    /// The level's MinCR (Table A-1).
+    pub fn min_cr(self) -> Option<u64> {
+        MIN_CR.iter().find(|l| l.0 == self.idc).map(|l| l.1)
+    }
+
+    /// The denominator of the frame-rate limit fR of A.3 for a frame: 300 at levels 6, 6.1 and
+    /// 6.2, else 172 (Finisher's exports are progressive).
+    pub fn fr_frames_per_second(self) -> u64 {
+        if self.idc >= 60 { 300 } else { 172 }
+    }
+
+    /// The level's MaxCPB in bits for `profile` (Table A-1 × [`cpb_br_vcl_factor`]): the coded
+    /// picture buffer of its hypothetical reference decoder (6E Task 33); `None` as
+    /// [`Self::max_bitrate`].
+    pub fn max_cpb(self, profile: Profile) -> Option<u64> {
+        (MAX_CPB.iter())
+            .find(|l| l.0 == self.idc)
+            .map(|l| l.1 * cpb_br_vcl_factor(profile))
+    }
+}
+
+/// ITU-T H.264 Table A-1's MaxCPB per `level_idc`, in cpbBrVclFactor bit units (the rows of
+/// [`LEVELS`]).
+const MAX_CPB: [(u8, u64); 19] = [
+    (10, 175),
+    (11, 500),
+    (12, 1_000),
+    (13, 2_000),
+    (20, 2_000),
+    (21, 4_000),
+    (22, 4_000),
+    (30, 10_000),
+    (31, 14_000),
+    (32, 20_000),
+    (40, 25_000),
+    (41, 62_500),
+    (42, 62_500),
+    (50, 135_000),
+    (51, 240_000),
+    (52, 240_000),
+    (60, 240_000),
+    (61, 480_000),
+    (62, 800_000),
+];
+
+/// Table A-1's MinCR per `level_idc` (H.264 (06/2026)): the minimum compression ratio that bounds
+/// each access unit's size (A.3.1 c and d, A.3.3 i and j).
+const MIN_CR: [(u8, u64); 19] = [
+    (10, 2),
+    (11, 2),
+    (12, 2),
+    (13, 2),
+    (20, 2),
+    (21, 2),
+    (22, 2),
+    (30, 2),
+    (31, 4),
+    (32, 4),
+    (40, 4),
+    (41, 2),
+    (42, 2),
+    (50, 2),
+    (51, 2),
+    (52, 2),
+    (60, 2),
+    (61, 2),
+    (62, 2),
+];
+
+/// Whether MinCR bounds `profile`'s access units: Baseline, Main and Extended (A.3.1 c, d) and
+/// High (A.3.3 i, j); not High 10, High 4:2:2 or the 4:4:4 profiles (A.3.3 notes 3 and 4).
+pub fn min_cr_applies(profile: Profile) -> bool {
+    matches!(profile, Profile::Baseline | Profile::Main | Profile::High)
+}
+
+/// Every level of Table A-1 (but 1b), lowest first.
+pub fn h264_levels() -> impl Iterator<Item = H264Level> {
+    LEVELS.iter().map(|l| H264Level { idc: l.0 })
 }
 
 /// An H.264 export's peak bitrate at the average `bps` and `level`, over any one second:
 /// 1.5 × `bps` (headroom for hard frames around a VBR average), never past the level's MaxBR,
 /// so the stream stays within the level it signals.
-pub fn h264_peak(level: H264Level, bps: u32) -> u64 {
+pub fn h264_peak(level: H264Level, bps: u32, profile: Profile) -> u64 {
     let peak = u64::from(bps) * 3 / 2;
-    level.max_bitrate().map_or(peak, |max| peak.min(max))
+    level.max_bitrate(profile).map_or(peak, |max| peak.min(max))
 }
 
 /// The highest H.264 level (`level_idc`): Table A-1 ends at 6.2.
@@ -279,7 +378,12 @@ pub fn h264_level_within(level: H264Level, backends: &[&str]) -> Result<(), Core
 }
 
 /// The smallest H.264 level (High profile) for `size` at `rate` and `bps`.
-pub fn h264_level(size: Size, rate: Rational, bps: u32) -> Result<H264Level, CoreError> {
+pub fn h264_level(
+    size: Size,
+    rate: Rational,
+    bps: u32,
+    profile: Profile,
+) -> Result<H264Level, CoreError> {
     let (w_mb, h_mb) = (
         u64::from(size.width.div_ceil(16)),
         u64::from(size.height.div_ceil(16)),
@@ -293,7 +397,7 @@ pub fn h264_level(size: Size, rate: Rational, bps: u32) -> Result<H264Level, Cor
             && w_mb * w_mb <= 8 * max_fs
             && h_mb * h_mb <= 8 * max_fs
             && u128::from(fs) * num <= u128::from(max_mbps) * den
-            && u64::from(bps) <= max_br * HIGH_BR_FACTOR;
+            && u64::from(bps) <= max_br * cpb_br_vcl_factor(profile);
         if fits {
             return Ok(H264Level { idc });
         }

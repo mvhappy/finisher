@@ -616,6 +616,9 @@ export type Op =
   | (MaskDrop & {
       op: "mask.drop";
     })
+  | (ItemRelink & {
+      op: "item.relink";
+    })
   | {
       asset: string;
       at: Rational;
@@ -5760,6 +5763,18 @@ export interface MaskMove {
 export interface MaskDrop {
   item: string;
   mask: string;
+}
+/**
+ * `item.relink`: points `item` (a clip or an image item) at `asset`, another asset of the
+ * kind it shows; its id, place, source range, effects and keyframes stay. The source range
+ * fitting the new asset is policy.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ItemRelink".
+ */
+export interface ItemRelink {
+  asset: string;
+  item: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -15911,4 +15926,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
