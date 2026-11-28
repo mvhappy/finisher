@@ -225,14 +225,20 @@ describe("after an automatic refresh", () => {
     const s = await setup();
     const { was, txId, to } = await refreshed(s);
     // A new server run: its aftermath never saw the refresh, and no pin outlived the last run.
-    const r = await restarted(s);
+    const r = await restarted(s, [was.fingerprint]);
     try {
       await r.revert(txId);
       expect((await s.read()).fingerprint).toBe(was.fingerprint);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
-      expect(r.fresh.holds(txId)).toBe(false);
-      expect(await r.c.pins()).toEqual({ media: [], analysis: [] });
+      // The person's undo of that revert, in the same run: the refresh this run never saw is back,
+      // its old content pinned for it (the revert took nothing back this run knew of).
+      await r.history("undo", "v1");
+      expect((await s.read()).fingerprint).toBe(to);
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
+      expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+      expect(r.fresh.holds(txId)).toBe(true);
+      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([`refresh:${txId}`]));
     } finally {
       await r.c.close();
     }
