@@ -24,9 +24,11 @@ import {
   parseVersion,
   resolveClaudePath,
   signinCommands,
+  signinLines,
 } from "../src/agent/claude/detect.ts";
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
-import { claudeFallbacks, claudeSearch, locateClaude, registryPathOf } from "../src/agent/claude/locate.ts";
+import { claudeFallbacks, claudeSearch, locateClaude } from "../src/agent/claude/locate.ts";
+import { registryPathOf } from "../src/sandbox/registry-path.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { findGitBash, gitBashMissing } from "../src/agent/claude/git-bash.ts";
 import { providerLine } from "../src/agent/console.ts";
@@ -659,6 +661,17 @@ describe("where the CLI is looked for (#874)", () => {
     const d = sandboxDeps();
     writeFileSync(join(d.serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { path: "~/.local/bin/claude" } } }));
     expect(readAgentSettings(d.serverData).settings.claudeCode.path).toBe(join(homedir(), ".local", "bin", "claude"));
+  });
+
+  test("signin_lines_name_the_cli_the_server_finds (#874)", async () => {
+    const isFile = set("/login/bin/claude", "/h/.local/bin/claude");
+    const settings = { enabled: true };
+    const lines = await signinLines(tmp, "login", { platform: "linux", pathEnv: "/usr/bin:/bin", isFile, settings, search: { loginPath: async () => "/login/bin" } });
+    expect(lines).toContain("'/login/bin/claude' auth login");
+    expect(lines.join("\n")).toContain("login shell's PATH");
+    // No login PATH: the fallback folder's, as the server would run.
+    const fallback = await signinLines(tmp, "logout", { platform: "linux", pathEnv: "/usr/bin", isFile, settings, search: claudeSearch("linux", { home: "/h" }) });
+    expect(fallback).toContain("'/h/.local/bin/claude' auth logout");
   });
 
   test("version_probe_waits_20_s", () => {

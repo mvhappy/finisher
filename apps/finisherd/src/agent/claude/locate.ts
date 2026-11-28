@@ -17,18 +17,16 @@
 //   A shim whose own package holds the native build (`node_modules\@anthropic-ai\claude-code\bin\claude.exe`
 //   beside it) is that build; any other shim is passed over for a native build later on `PATH` or
 //   in a fallback folder, and refused `npmShim` ("install the native build") when there is none.
-import { execFile } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { finError } from "../../errors.ts";
 import { INTERACTIVE_TIMEOUT_MS, mergePath } from "../../sandbox/login-path.ts";
+import { readRegistryPath } from "../../sandbox/registry-path.ts";
 import { expandHome } from "../settings.ts";
 
 /** How long the search waits for the login `PATH` (the resolver's own limits are shorter). */
 export const LOGIN_WAIT_MS = INTERACTIVE_TIMEOUT_MS + 5_000;
-/** How long PowerShell may take to read the registry's `Path`. */
-const REGISTRY_TIMEOUT_MS = 10_000;
 
 export interface ResolveInput {
   /** `agents.claudeCode.path`. */
@@ -163,31 +161,6 @@ function keptRegistry(read: () => Promise<string | undefined>): () => Promise<st
     });
     return r;
   };
-}
-
-/** PowerShell's two lines (Machine, then User `Path`) as one `;` list; blanks and repeats dropped. */
-export function registryPathOf(out: string): string | undefined {
-  const entries = out
-    .split(/\r?\n/)
-    .flatMap((l) => l.split(";"))
-    .map((e) => e.trim())
-    .filter((e) => e !== "");
-  return entries.length === 0 ? undefined : [...new Set(entries)].join(";");
-}
-
-/** The registry's Machine and User `Path`, expanded, through this Windows's own PowerShell. */
-export function readRegistryPath(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
-  const ps = win32.join(env.SystemRoot ?? env.windir ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const script = "[Environment]::GetEnvironmentVariable('Path','Machine'); [Environment]::GetEnvironmentVariable('Path','User')";
-  return new Promise((resolve) => {
-    try {
-      execFile(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], { timeout: REGISTRY_TIMEOUT_MS, windowsHide: true, maxBuffer: 1 << 20 }, (err, stdout) =>
-        resolve(err === null ? registryPathOf(String(stdout)) : undefined),
-      );
-    } catch {
-      resolve(undefined);
-    }
-  });
 }
 
 /**
