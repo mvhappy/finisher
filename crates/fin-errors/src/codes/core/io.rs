@@ -49,7 +49,8 @@ details_type! {
     /// that is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);
     /// the worklet's own check sends `{}`. The compositor binding (6F Task 8) names the argument
     /// it refused (`field`: `canvasFormat` or `colour` with its `value`, `rgba` with the
-    /// `expected` and `actual` byte counts, `planJson`).
+    /// `expected` and `actual` byte counts, `planJson`). Raised in `fin-compositor` too (6F Task 9's
+    /// canvas output), so a media job can end with it: `job`, `asset` and `fix` are relayed.
     "INVALID_ARGUMENT" InvalidArgument {} ? {
         sample: f64,
         from: f64,
@@ -60,5 +61,8 @@ details_type! {
         value: String,
         expected: u64,
         actual: u64,
+        job: String,
+        asset: String,
+        fix: String,
     }
 }

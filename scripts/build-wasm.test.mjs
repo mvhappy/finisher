@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { BUDGETS, WASM_PROFILE, builtWasm, cargoArgs, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
+import { BUDGETS, PARITY_WASM, WASM_PROFILE, builtWasm, cargoArgs, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, parityDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
 import { loadMain, rasterHashesEqualUnderWasm } from "../crates/fin-wasm/tests/node/t0.mjs";
 import { loadWorklet } from "../crates/fin-wasm/tests/node/a0.mjs";
 
@@ -211,4 +211,20 @@ test("cargo_toml_defines_wasm_release_and_leaves_release_symbols_alone", () => {
   assert.match(wasm, /^strip = "symbols"$/m);
   // Native release builds keep their symbols (check-release-binaries.mjs fails a stripped release).
   assert.doesNotMatch(section("release") ?? "", /strip/);
+});
+
+// 6F Task 21: the parity build (the CPU reference in the page) is the harness's alone: it lands
+// outside the checkout's `dist/` and is refused there, and its features are `parity`.
+test("parity_build_never_in_dist", () => {
+  const root = repoRoot();
+  const dist = join(root, "packages/preview/dist");
+  const dir = parityDir(root, { ...process.env, FIN_PARITY_WASM_DIR: undefined });
+  assert.ok(!dir.startsWith(dist), `${dir} is under dist/`);
+  assert.notEqual(dir, outDir(root, { ...process.env, FIN_WASM_DIR: undefined }));
+  for (const bad of [dist, join(dist, "wasm"), join(dist, "parity")]) assert.throws(() => parityDir(root, { FIN_PARITY_WASM_DIR: bad }), /must not go into/);
+  assert.equal(parityDir(root, { FIN_PARITY_WASM_DIR: join(root, "..", "elsewhere") }), join(root, "..", "elsewhere"));
+  assert.equal(PARITY_WASM, "fin_wasm_parity_bg.wasm");
+  const args = cargoArgs(["--features", "parity"]);
+  assert.deepEqual(args.slice(-2), ["--features", "parity"]);
+  assert.ok(!args.includes("--no-default-features"), "parity is the main build plus the reference");
 });
