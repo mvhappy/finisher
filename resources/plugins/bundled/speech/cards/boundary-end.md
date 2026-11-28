@@ -4,7 +4,7 @@
 - **File:** `data/boundary-end-v1.bin`, 551,462 bytes, SHA-256 `d7d5cbdc848dfcae1f9e9d381dde200a48742344ae74c4164e18b8b15fb087b4`. Plan 8C Decision 25's `FINGBT1` format: 325 gradient-boosted trees of depth ≤ 6, base score -20.0 ms, feature set `fin-speech boundary features v1` (hash `0x7a3d2dc23d6b611a`, 56 features); evaluated by `fin_speech::boundary::gbt` in a fixed `f64` order, the same bits on every target.
 - **Licence:** MIT, the Finisher project's own (`LICENSE`); trained by the project. The training data's attributions are below.
 - **Publication:** pending. The owner uploads the file to the project's Hugging Face organisation (`finisher-editor`); until then its `models.lock.json` row is `trained`, `pendingPublication`, and `check-model-age.mjs` fails it. The merge that ships it waits until it is 7 days old at that hash.
-- **Status:** a candidate only; no default `endRules` value names a corrector rule.
+- **Status:** a candidate only: the analyzer does not read it, and the `endRules` param refuses the corrector rules until Task 25 selects one for some language (with a version bump).
 
 ## Training data (permissive only; plan 8C Decision 24)
 

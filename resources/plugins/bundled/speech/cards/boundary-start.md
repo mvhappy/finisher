@@ -4,7 +4,7 @@
 - **File:** `data/boundary-start-v1.bin`, 417,476 bytes, SHA-256 `76a1909214d1c5f32ce3e3d932d548405dbb35119fcd684b01831de849f28851`. Plan 8C Decision 25's `FINGBT1` format: 250 gradient-boosted trees of depth ≤ 6, base score -80.0 ms, feature set `fin-speech boundary features v1` (hash `0x7a3d2dc23d6b611a`, 56 features); evaluated by `fin_speech::boundary::gbt` in a fixed `f64` order, the same bits on every target.
 - **Licence:** MIT, the Finisher project's own (`LICENSE`); trained by the project. The training data's attributions are below.
 - **Publication:** pending. The owner uploads the file to the project's Hugging Face organisation (`finisher-editor`); until then its `models.lock.json` row is `trained`, `pendingPublication`, and `check-model-age.mjs` fails it. The merge that ships it waits until it is 7 days old at that hash.
-- **Status:** the file ships; the analyzer still applies raw CTC starts (`fin_analyze::speech::START_CORRECTOR` is `Identity`) until the change that switches it to this file and bumps the analyzer's version. No language is offered yet (`appliesTo.languages` is empty until Task 25's gate).
+- **Status:** in use: the analyzer corrects every aligned word's start with it (`fin_analyze::speech::START_CORRECTOR`, analyzer version `0.2.0+s5`). It is read under the job's `pkg` handle (the installed package folder) before any work, and it is required: a missing, unreadable or invalid file fails the job as `ANALYSIS_FAILED {stage: boundary, reason: corrector}`. Transcripts name it `finisher/boundary-start` in `models.corrector`. No language is offered yet (`appliesTo.languages` is empty until Task 25's gate), and the package stays off by default until then.
 
 ## Training data (permissive only; plan 8C Decision 24)
 
