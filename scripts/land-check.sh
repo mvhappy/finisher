@@ -27,7 +27,7 @@
 # Rust tests run through cargo-nextest when it is installed (scripts/land-nextest.mjs), for speed:
 # the binaries are CI's, but each test runs in its own process, which can differ from CI's
 # `cargo test` for tests that share in-process state. LAND_RUST_RUNNER=cargo runs the binaries
-# themselves, CI's exact runner.
+# themselves, CI's exact runner; LAND_RUST_RUNNER=nextest requires nextest (no fallback).
 # Reruns: when `rust tests` or `vitest` fails, what failed (those test binaries, those test files)
 # runs again once, serially, after the group, with nothing else running; the step passes if all
 # of it passes then and the rerun exits 0. A vitest run that reported an error outside any test
@@ -47,6 +47,27 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 die() { echo "land-check: $*" >&2; exit 1; }
 fmt() { local s=$1; if [ "$s" -lt 60 ]; then echo "${s}s"; else printf '%dm%02ds' $((s / 60)) $((s % 60)); fi; }
+
+# The tools every check needs, before anything runs: a missing one is the machine's fault (a
+# runner started without the user's PATH), and the lane must see that it is not its branch (exit 2).
+# The plan alone needs node and cargo. cargo-deny is skipped with FIN_SKIP_DENY=1, as the gates do;
+# cargo-nextest only when LAND_RUST_RUNNER=nextest demands it (otherwise its absence falls back).
+# The shell's own tests (LAND_CHECK_STEPS) check nothing unless LAND_CHECK_PREFLIGHT=1.
+preflight() {
+  local tools=(git node cargo) t missing=()
+  if [ "${LAND_CHECK_PLAN:-0}" != 1 ]; then
+    tools+=(rustc pnpm)
+    [ "${FIN_SKIP_DENY:-0}" = 1 ] || tools+=(cargo-deny)
+    [ "${LAND_RUST_RUNNER:-}" != nextest ] || tools+=(cargo-nextest)
+  fi
+  for t in "${tools[@]}"; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
+  [ ${#missing[@]} -eq 0 ] && return 0
+  for t in "${missing[@]}"; do
+    echo "land-check: $t not found on PATH ($PATH): the queue machine's environment is broken, not this branch" >&2
+  done
+  exit 2
+}
+if [ -z "${LAND_CHECK_STEPS:-}" ] || [ "${LAND_CHECK_PREFLIGHT:-0}" = 1 ]; then preflight; fi
 
 LAND_HEAD=${LAND_HEAD:-$(git rev-parse HEAD)}
 if [ -z "${LAND_BASE:-}" ]; then

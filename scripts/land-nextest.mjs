@@ -24,9 +24,11 @@ export function hasNextest(run = spawnSync) {
   return r.status === 0;
 }
 
-/** Which runner `run` uses: nextest when installed, unless LAND_RUST_RUNNER=cargo. */
+/** Which runner `run` uses: nextest when installed, unless LAND_RUST_RUNNER=cargo; with
+ * LAND_RUST_RUNNER=nextest a missing nextest is the machine's fault ("none"). */
 export function runnerChoice(env, installed) {
   if (env.LAND_RUST_RUNNER === "cargo") return { runner: "cargo" };
+  if (env.LAND_RUST_RUNNER === "nextest" && !installed()) return { runner: "none", note: `land-check: cargo-nextest not found on PATH (${env.PATH}): the queue machine's environment is broken, not this branch` };
   if (!installed()) return { runner: "cargo", note: "land-rust-tests: cargo-nextest is not installed: running the test binaries directly (LAND_RUST_RUNNER=cargo)" };
   return { runner: "nextest" };
 }

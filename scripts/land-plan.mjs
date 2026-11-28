@@ -409,7 +409,8 @@ export function changedFiles(root, { base, head = "HEAD", changedFile }) {
 export function load(root, opts = {}) {
   const changed = changedFiles(root, opts);
   const m = spawnSync("cargo", ["metadata", "-q", "--format-version", "1", "--no-deps", "--offline"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 });
-  if (m.status !== 0) throw new Error(`cargo metadata failed: ${m.stderr}`);
+  if (m.error?.code === "ENOENT") throw new Error(`land-check: cargo not found on PATH (${process.env.PATH}): the queue machine's environment is broken, not this branch`);
+  if (m.error || m.status !== 0) throw new Error(`cargo metadata failed: ${m.error?.message ?? m.stderr}`);
   const crates = cratesOf(JSON.parse(m.stdout));
   const packages = pnpmPackages(root);
   const gm = join(root, ".gitmodules");

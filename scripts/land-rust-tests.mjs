@@ -158,6 +158,7 @@ async function run(crates, jobs) {
   if (missing.length) console.log(`land-rust-tests: no test binaries for ${missing.join(", ")} (none built in the default members)`);
   const choice = runnerChoice(process.env, () => hasNextest());
   if (choice.note) console.log(choice.note);
+  if (choice.runner === "none") return 2;
   if (choice.runner === "nextest") {
     const has = crates.filter((c) => !missing.includes(c));
     if (has.length === 0) {

@@ -146,3 +146,12 @@ test(".config/nextest.toml has the land profile's JUnit report", () => {
   const toml = readFileSync(new URL("../.config/nextest.toml", import.meta.url), "utf8");
   assert.match(toml, /^\[profile\.land\]\nretries = 0\n\n\[profile\.land\.junit\]\npath = "junit\.xml"$/m);
 });
+
+test("LAND_RUST_RUNNER=nextest without nextest is the machine's fault: run exits 2, no fallback", { skip: SKIP }, () => {
+  assert.equal(runnerChoice({ LAND_RUST_RUNNER: "nextest", PATH: "/x" }, () => false).runner, "none");
+  const s = setup({ installed: false });
+  const r = s.go(["run", "fin-a"], { LAND_RUST_RUNNER: "nextest" });
+  assert.equal(r.status, 2);
+  assert.match(r.stdout, /cargo-nextest not found on PATH .*: the queue machine's environment is broken, not this branch/);
+  assert.ok(!s.calls().some((c) => c.startsWith("binary")), "no fallback");
+});

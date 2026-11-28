@@ -262,3 +262,56 @@ test("the closing blocks are capped (20 failed, 10 flaky) so the summary and bot
   assert.equal((end.match(/ {2}FLAKY: /g) ?? []).length, 10);
   assert.match(end, / {2}… and 2 more: see the FLAKY blocks in the log$/);
 });
+
+/** A PATH holding only `tools` (links to the real git, fakes for the rest): no cargo, node… unless named. */
+function onlyTools(tools) {
+  const dir = fixtureRoot({});
+  for (const t of tools) {
+    if (t === "git") spawnSync("ln", ["-s", spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim(), join(dir, "git")]);
+    else {
+      writeFileSync(join(dir, t), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(dir, t), 0o755);
+    }
+  }
+  return dir;
+}
+const BASH = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim();
+const broken = (path, env = {}) => {
+  const s = setup();
+  return spawnSync(BASH, ["-e", "-o", "pipefail", "scripts/land-check.sh"], { cwd: s.root, encoding: "utf8", env: { HOME: process.env.HOME, PATH: path, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", ...env } });
+};
+const MACHINE = (t) => new RegExp(`^land-check: ${t} not found on PATH \\(.*\\): the queue machine's environment is broken, not this branch$`, "m");
+
+test("a tool missing from PATH fails at once, exit 2, before any step, blaming the machine, not the branch", { skip: SKIP }, () => {
+  const r = broken(onlyTools(["git"]));
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  for (const t of ["node", "cargo", "rustc", "pnpm", "cargo-deny"]) assert.match(r.stderr, MACHINE(t), t);
+  assert.doesNotMatch(r.stdout, /===/, "no step ran");
+  // The plan alone needs node and cargo only.
+  const p = broken(onlyTools(["git", "node"]), { LAND_CHECK_PLAN: "1" });
+  assert.equal(p.status, 2);
+  assert.match(p.stderr, MACHINE("cargo"));
+  assert.doesNotMatch(p.stderr, /pnpm not found/);
+});
+
+test("cargo-deny is not needed with FIN_SKIP_DENY=1; cargo-nextest only with LAND_RUST_RUNNER=nextest", { skip: SKIP }, () => {
+  const base = ["git", "node", "cargo", "rustc", "pnpm"];
+  const steps = join(fixtureRoot({ "s.tsv": "x\t-\ttrue\t-\n" }), "s.tsv");
+  const env = { LAND_CHECK_STEPS: steps, LAND_CHECK_PREFLIGHT: "1", LAND_CHECK_SKIP_SETUP: "1" };
+  const skip = broken(onlyTools(base), { ...env, FIN_SKIP_DENY: "1" });
+  assert.doesNotMatch(skip.stderr, /not found on PATH/, skip.stderr);
+  const deny = broken(onlyTools(base), env);
+  assert.equal(deny.status, 2);
+  assert.match(deny.stderr, MACHINE("cargo-deny"));
+  const nx = broken(onlyTools([...base, "cargo-deny"]), { ...env, LAND_RUST_RUNNER: "nextest" });
+  assert.equal(nx.status, 2);
+  assert.match(nx.stderr, MACHINE("cargo-nextest"));
+  const auto = broken(onlyTools([...base, "cargo-deny"]), env);
+  assert.doesNotMatch(auto.stderr, /cargo-nextest not found/, "without the demand a missing nextest falls back");
+});
+
+test("land-plan.mjs without cargo says so instead of `cargo metadata failed: undefined`", () => {
+  const r = spawnSync(process.execPath, [new URL("./land-plan.mjs", import.meta.url).pathname, "--changed", "/dev/null"], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", env: { PATH: onlyTools([]) } });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /^land-check: cargo not found on PATH \(.*\): the queue machine's environment is broken, not this branch$/m);
+});
