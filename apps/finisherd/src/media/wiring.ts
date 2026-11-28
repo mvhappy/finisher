@@ -92,7 +92,7 @@ import { AutoRefresh, changedOfJob } from "./refresh.ts";
 import { DeclinedFiles } from "./declined.ts";
 import { assetUpdates, type Refreshed, RefreshAftermath } from "./refresh-after.ts";
 import type { RefreshPolicy } from "./refresh-wiring.ts";
-import { libraryCanonicalRoot } from "@finisher/fin-node";
+import { type AnalysisCache, libraryCanonicalRoot } from "@finisher/fin-node";
 import type { VolumeIdentity } from "@finisher/core-types";
 import type { MediaHashKindDeps } from "../jobs/kinds/media.hash.ts";
 // `main.ts` registers the kind after the `library` family it runs on.
@@ -171,7 +171,7 @@ export function commitGateOf(vetted: Pick<VettedOriginals, "claimFolders" | "che
   return vetted === undefined ? gate : Object.assign(gate, { dry: ((_p, _r, tx) => vetted.checkFolders(tx)) satisfies CommitCheck });
 }
 
-export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions, audit?: Pick<Audit, "append">): MediaWiring {
+export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions, audit?: Pick<Audit, "append">, analysis?: () => AnalysisCache | undefined): MediaWiring {
   const capTokens = new CapTokens();
   // The limiter for originals (#218) logs a mount stuck and answering again, path and mount included.
   ORIGINAL_FS.setLog(log);
@@ -245,7 +245,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   // 6E Task 28: the files a person kept the old one over, for any asset (media migration 0004).
   const declined = control === undefined ? undefined : new DeclinedFiles(control);
   // 6E Task 29: a refresh's notice, `fin status`'s list, its old caches pinned, an undo's decline.
-  const aftermath = new RefreshAftermath({ cache: () => mediaCache.cache, declined, vetted, log });
+  const aftermath = new RefreshAftermath({ cache: () => mediaCache.cache, analysis, declined, vetted, log });
   const makeRefresh = (): void => {
     if (autoRefresh !== undefined || refreshPolicy === undefined || refreshRegistry === undefined || vetted === undefined || control === undefined) return;
     autoRefresh = new AutoRefresh({ ...refreshPolicy, registry: refreshRegistry, mediaProbes, vetted, ...(declined === undefined ? {} : { declined }), unconfined: new UnconfinedSessions(control), log, refreshed: (d) => aftermath.done(d) });
@@ -332,7 +332,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         if (proxies === undefined || pcm === undefined) early.add(id);
         else {
           void proxies.changed(id, updated, committed.tx.branch);
-          void pcm.used(id, undefined, committed.tx.branch);
+          void pcm.changed(id, updated, committed.tx.branch);
         }
       }
       const added = committed.diff.changes.filter((c) => c.kind === "asset" && c.change === "added").map((c) => c.id);

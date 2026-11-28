@@ -14,7 +14,8 @@ import { AutoRefresh, type AutoRefreshDeps } from "../../src/media/refresh.ts";
 import { fileIdOf, UnconfinedSessions, VettedOriginals } from "../../src/media/vetted.ts";
 import { DeclinedFiles } from "../../src/media/declined.ts";
 import { RefreshAftermath } from "../../src/media/refresh-after.ts";
-import type { MediaCache } from "@finisher/fin-node";
+import type { MediaRefreshDeps } from "../../src/media/refresh-rpc.ts";
+import type { AnalysisCache, MediaCache } from "@finisher/fin-node";
 
 export let work: string;
 const engines: Engine[] = [];
@@ -106,9 +107,11 @@ export async function setup(opts: Setup = {}) {
   // 6E Task 29: what follows a refresh (the notice, the status list, the pins, an undo's decline).
   const logs: string[] = [];
   let mediaCache: MediaCache | undefined;
-  const after = new RefreshAftermath({ cache: () => mediaCache, declined, vetted, log: (m) => logs.push(m), clock });
-  const useCache = (c: MediaCache) => {
+  let analysisCache: AnalysisCache | undefined;
+  const after = new RefreshAftermath({ cache: () => mediaCache, analysis: () => analysisCache, declined, vetted, log: (m) => logs.push(m), clock });
+  const useCache = (c: MediaCache, a?: AnalysisCache) => {
     mediaCache = c;
+    analysisCache = a;
   };
   const writeRoots: string[] = [];
   const protectedIds: string[] = [];
@@ -149,6 +152,7 @@ export async function setup(opts: Setup = {}) {
         }),
       dirOf: () => dir,
       rootsOf: () => roots,
+      historyLog: (_: string, b: string, before: number | undefined, limit: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.log(b, before, limit)), catch: toFinError }),
     },
     projects,
     vetted,
@@ -160,12 +164,12 @@ export async function setup(opts: Setup = {}) {
     clock,
     log: (m: string) => logs.push(m),
     refreshed: (d: Parameters<RefreshAftermath["done"]>[0]) => after.done(d),
-  } as unknown as AutoRefreshDeps;
+  } as unknown as AutoRefreshDeps & { readonly registry: MediaRefreshDeps["registry"] };
   const auto = new AutoRefresh(deps);
-  const snapshot = async () => JSON.parse(await engine.snapshot("main")) as { rev: number; project: { assets: Record<string, AssetJson> } };
-  const read = async (): Promise<AssetJson> => (await snapshot()).project.assets[asset]!;
+  const snapshot = async (branch = "main") => JSON.parse(await engine.snapshot(branch)) as { rev: number; project: { assets: Record<string, AssetJson> } };
+  const read = async (branch = "main"): Promise<AssetJson> => (await snapshot(branch)).project.assets[asset]!;
   const rewrite = (f: Fixture) => testHooks!.writeFixtureMp4(clip, { seconds: 4, fps: 25, audio: true, sampleRate: 48_000, ...f });
-  const consider = () => auto.consider(engine.projectId, "main", [asset]);
+  const consider = (branch = "main") => auto.consider(engine.projectId, branch, [asset]);
   const tick = (ms = 1_000) => {
     now += ms;
   };

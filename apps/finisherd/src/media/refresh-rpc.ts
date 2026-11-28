@@ -15,6 +15,8 @@
 //   `keep` declines the new fingerprint for any asset (`declined.ts`, Task 27 condition 7), so it
 //   is not refreshed to on its own nor offered again; `relink` imports the file as a new asset and
 //   repoints every item that showed the old one, in one commit (`relink-op.ts`, OD2d).
+// - `undo` (owner, 2026-11-28): reverts the asset's latest automatic refresh still in effect, as
+//   the person (`refresh-undo.ts`); one asset, never `all`, and `dryRun` lists what it would undo.
 // - An agent session's or an MCP principal's call is refused (`SCOPE_DENIED {reason:
 //   agentSession}`; sessions also by `SESSION_REFUSED_RPCS`).
 import type { FinError, Principal, Probe } from "@finisher/contracts";
@@ -22,6 +24,7 @@ import { personOnly } from "../agent/reach.ts";
 import { Effect } from "effect";
 import { canonicalPath } from "../chain/resolve.ts";
 import type { CallMeta } from "../diagnostics.ts";
+import type { ProjectRegistryShape } from "../projects.ts";
 import { finError, toFinError } from "../errors.ts";
 import { type AutoRefresh, fileHolds } from "./refresh.ts";
 import { type AssetRecord, type RefreshDeps, type RefreshOutcome, refreshOp } from "./refresh-op.ts";
@@ -29,6 +32,7 @@ import { assetFile } from "./roots.ts";
 import { fileIdOf, type VettedOriginals, vettedBy } from "./vetted.ts";
 import type { DeclinedFiles } from "./declined.ts";
 import { RELINK_REASONS, type RelinkOutcome, relinkable, relinkOp } from "./relink-op.ts";
+import { undoRefresh } from "./refresh-undo.ts";
 
 export interface MediaRefreshRequest {
   readonly projectId: string;
@@ -37,11 +41,13 @@ export interface MediaRefreshRequest {
   readonly all?: boolean | undefined;
   readonly expect?: ReadonlyArray<{ readonly asset: string; readonly fingerprint: string }> | undefined;
   readonly dryRun?: boolean | undefined;
-  readonly action?: "keep" | "relink" | undefined;
+  readonly action?: "keep" | "relink" | "undo" | undefined;
   readonly author?: string | undefined;
 }
 
 export interface MediaRefreshDeps extends RefreshDeps {
+  /** The log too: `undo` finds the refresh there (`refresh-undo.ts`). */
+  readonly registry: RefreshDeps["registry"] & Pick<ProjectRegistryShape, "historyLog">;
   readonly vetted?: Pick<VettedOriginals, "refreshed">;
   /** Where a keep is remembered (`declined.ts`); without it a keep is refused as unavailable. */
   readonly declined?: Pick<DeclinedFiles, "add">;
@@ -92,6 +98,7 @@ export interface MediaRefreshAssetAnswer {
   readonly relinkedTo?: { readonly asset: string; readonly txId: string; readonly rev: number; readonly items: ReadonlyArray<string> };
   readonly unchanged?: true;
   readonly kept?: boolean;
+  readonly refreshUndone?: { readonly refreshTxId: string; readonly txId?: string; readonly rev?: number };
   readonly changed?: true;
   readonly error?: { readonly code: string; readonly message: string; readonly details?: Record<string, unknown> };
 }
@@ -173,12 +180,17 @@ export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | unde
     if (req.action === "keep" && req.dryRun === true) return yield* Effect.fail(finError("INVALID_REQUEST", "keep is a decision, not a dry run", { field: "action", reason: "dryRun" }, "run the dry run without --keep, then keep what it lists"));
     if (req.action === "relink" && req.dryRun === true) return yield* Effect.fail(finError("INVALID_REQUEST", "relink is a decision, not a dry run", { field: "action", reason: "dryRun" }, "run the dry run without --relink, then relink what it lists"));
     const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch);
+    const author = req.author ?? (principal === undefined ? "local" : `${principal.kind}:${principal.id}`);
+    if (req.action === "undo") {
+      if (req.asset === undefined) return yield* Effect.fail(finError("INVALID_REQUEST", "an undo names one asset", { field: "asset", reason: "missing" }, "pass the asset whose refresh to undo: fin asset refresh <asset> --undo"));
+      const undone = yield* undoRefresh(deps, { projectId: req.projectId, branch, asset: req.asset, author, meta, dryRun: req.dryRun, expect: req.expect?.find((e) => e.asset === req.asset)?.fingerprint });
+      return req.dryRun === true ? { assets: [undone], dryRun: true } : { assets: [undone] };
+    }
     const snap = yield* deps.registry.snapshot(req.projectId, branch);
     const records = ((snap.project ?? {}) as { assets?: Record<string, AssetRecord> }).assets ?? {};
     const assets = yield* assetsOf(deps, req, branch, records);
     const recordOf = (a: string) => records[a] as AssetRecord & { fingerprint: string };
     const expected = new Map((req.expect ?? []).map((e) => [e.asset, e.fingerprint]));
-    const author = req.author ?? (principal === undefined ? "local" : `${principal.kind}:${principal.id}`);
     if (req.dryRun !== true) yield* checkExpect(deps, req.projectId, assets, records, expected);
     if (req.action === "keep") {
       const declined = deps.declined;

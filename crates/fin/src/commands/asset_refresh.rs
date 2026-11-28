@@ -1,4 +1,4 @@
-//! `fin asset refresh <aN> | --all [--yes] [--keep] [--relink] [--json]` (6E plan Task 28,
+//! `fin asset refresh <aN> | --all [--yes] [--keep] [--relink] [--undo] [--json]` (6E plan Task 28,
 //! OD2a, OD2b): a person refreshes the originals that changed on disk. `fin` first asks the
 //! server for `media.refresh {dryRun: true}` and lists each asset: what differs, whether it
 //! would refresh on its own (and why not), and when `asset.update` refuses the file the notice
@@ -13,6 +13,11 @@
 //!   then `action: relink` with `expect`. Each new asset's id is printed (`relinkedTo.asset`).
 //! - `--keep` runs the dry run without `action` (a keep is never a dry run), then sends `action:
 //!   keep` with `expect`; `kept: false` (no vetted row to keep it on) is said as not saved.
+//! - `--undo` (owner, 2026-11-28) reverts the asset's latest automatic refresh still in effect, as
+//!   the person: the dry run (`action: undo, dryRun`) names the refresh, the question, then
+//!   `action: undo` with `expect` (the record's fingerprint as shown, refused as `changed` if it
+//!   moved). A second `--undo` goes one refresh further back; with none left the server's
+//!   `INVALID_REQUEST {field: action, reason: nothingToUndo}` is the answer.
 //! - An asset answered with `error` is listed and the command fails with that error's code (the
 //!   other assets are still answered, and listed in its message).
 //! - Under an agent's or an MCP client's credential `fin` refuses first (`SCOPE_DENIED {reason:
@@ -60,10 +65,14 @@ pub struct RefreshArgs {
     #[arg(long, conflicts_with = "relink")]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep: bool,
-    /// Import the file as a new asset and repoint its clips (not built yet).
+    /// Import the file as a new asset and repoint its clips.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub relink: bool,
+    /// Undo the asset's latest automatic refresh: back to the file it held before.
+    #[arg(long, conflicts_with_all = ["keep", "relink", "all"])]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undo: bool,
     /// Answer the assets alone, without the lines for a person.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -90,6 +99,9 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
             .with_fix("run it in a terminal to see what changed and confirm, pass --yes in a script of your own, or --dry-run to list only"));
     }
     let mut req = json!({ "branch": target_branch(backend, g)? });
+    if a.undo {
+        return undo(backend, g, a, req, ask);
+    }
     match &a.asset {
         Some(asset) => req["asset"] = json!(asset),
         None => req["all"] = json!(true),
@@ -170,6 +182,50 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
         done,
         lines,
     ))
+}
+
+/// `--undo` (module docs): the dry run names the refresh, the person confirms, then it is undone.
+fn undo(
+    backend: &dyn Backend,
+    g: &Globals,
+    a: &RefreshArgs,
+    mut req: Value,
+    ask: bool,
+) -> Result<Value, CoreError> {
+    let asset = a.asset.clone().unwrap_or_default();
+    req["asset"] = json!(asset);
+    req["action"] = json!("undo");
+    let mut dry = req.clone();
+    dry["dryRun"] = json!(true);
+    let listed = backend.project_call("media.refresh", dry)?;
+    let first = &listed["assets"][0];
+    let tx = plain(&first["refreshUndone"]["refreshTxId"]);
+    let line = format!(
+        "{}: its automatic refresh {tx} goes back to the file it held before; the file on disk now is not refreshed to again",
+        quote(&asset)
+    );
+    if g.dry_run {
+        return Ok(answer(a, Kind::Planned, listed, vec![line]));
+    }
+    if ask
+        && !confirmed(
+            std::slice::from_ref(&line),
+            &format!("Undo the refresh {tx} of {}? [y/N] ", quote(&asset)),
+        )
+    {
+        return Err(
+            confirmation("cancelled", "you did not answer y, so nothing was changed")
+                .with_fix("run fin asset refresh --undo again and answer y to go ahead"),
+        );
+    }
+    req["expect"] = json!([{ "asset": asset, "fingerprint": first["fingerprint"] }]);
+    let done = backend.project_call("media.refresh", req)?;
+    let rev = plain(&done["assets"][0]["refreshUndone"]["rev"]);
+    let lines = vec![format!(
+        "{}: the refresh {tx} is undone (rev {rev}); the file on disk now is not refreshed to again",
+        quote(&asset)
+    )];
+    Ok(answer(a, Kind::Undone, done, lines))
 }
 
 fn answer(a: &RefreshArgs, kind: Kind, rpc: Value, lines: Vec<String>) -> Value {

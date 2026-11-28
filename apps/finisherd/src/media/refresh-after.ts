@@ -6,23 +6,31 @@
 // - **lists it for `fin status`** (`project.status`'s `autoRefreshed`): every `system:refresh` record
 //   committed since the project opened on this server, from the registry's `onCommitted`,
 //   oldest first (at most `REFRESHED_MAX` per project, the oldest dropped);
-// - **pins the old content** in the media cache (proxies, thumbnails, waveforms, PCM feeds: every
-//   entry made from the old fingerprint) for `refresh:<txId>`, so an undo finds its caches. The
-//   pin goes once the refresh can no longer be undone: when it is undone, or a record removes
-//   its asset on that branch. fin-store keeps no undo horizon (a unit stays on its stack while
-//   the branch lives), so otherwise the pin lasts the server run: no media cache pin outlives a
-//   run;
+// - **pins the old content** in the media cache (proxies, thumbnails, waveforms, PCM feeds) and
+//   the analysis cache (every artifact made from the old fingerprint) for `refresh:<txId>`, so an
+//   undo finds its caches. The pin goes once the refresh can no longer be undone: when it is
+//   undone, or a record removes its asset on that branch. fin-store keeps no undo horizon (a unit
+//   stays on its stack while the branch lives), so otherwise the pin lasts the server run: no
+//   cache pin outlives a run. A redo of the undo pins the old content again;
 // - **declines what an undo took back**: an `undo` record that takes back a refresh (one on the
 //   `system:refresh` stack: `Tx.stack`, which only server code names) adds the refreshed file's
-//   fingerprint to `declined_files` for that asset (`declined.ts`), so
-//   Task 27 never refreshes to it again (condition 7) and it is not offered again; the asset reads
-//   `changed` while the file on disk is the new one. A refresh this run did not see (one before a
-//   restart) is recognised by the vetted row (`how: refresh`, `by: system`) whose fingerprint the
-//   undo moved the asset off.
+//   fingerprint to `declined_files` for that asset (`declined.ts`), so Task 27 never refreshes to
+//   it again (condition 7) and it is not offered again; the asset reads `changed` while the file
+//   on disk is the new one. The vetted row follows the asset back to the old fingerprint (and
+//   forward again on a redo), so a later change of the file is still refreshed on its own
+//   (condition 1) and a second undo declines the right file. A refresh this run did not see (one
+//   before a restart) is recognised by the vetted row (`how: refresh`, `by: system`) whose
+//   fingerprint the undo moved the asset off.
+// A person's `fin asset refresh <asset> --undo` (owner, 2026-11-28; `refresh-undo.ts`) is a revert
+// record by that person, txId `refresh-undo-<ulid>.<txId>`: it is taken as an undo of that refresh here
+// (declined, the row back, the pins released), and the person's own undo of it as a redo.
+// Only `system:refresh` records are this module's: a person's confirmed refresh (Task 28, `by:
+// person`) is that person's edit, undone on their own stack, and is neither noticed, listed nor
+// declined here (spec 6 §31.2).
 // The new content's caches are queued by the media wiring's `onCommitted`, as for a new asset.
 import { basename } from "node:path";
 import type { CommittedTx } from "@finisher/core-types";
-import type { MediaCache } from "@finisher/fin-node";
+import type { AnalysisCache, MediaCache } from "@finisher/fin-node";
 import type { DeclinedFiles } from "./declined.ts";
 import type { VettedOriginals } from "./vetted.ts";
 
@@ -57,8 +65,10 @@ export interface RefreshDone {
 
 export interface RefreshAfterDeps {
   readonly cache: () => Pick<MediaCache, "pinFingerprint" | "release"> | undefined;
+  /** The analysis cache (its artifacts of the old content are pinned too). */
+  readonly analysis?: (() => Pick<AnalysisCache, "pinFingerprint" | "release"> | undefined) | undefined;
   readonly declined?: Pick<DeclinedFiles, "add"> | undefined;
-  readonly vetted?: Pick<VettedOriginals, "get"> | undefined;
+  readonly vetted?: Pick<VettedOriginals, "get" | "followed"> | undefined;
   /** The server's log: the notice and what could not be done. */
   readonly log: (message: string) => void;
   readonly clock?: () => number;
@@ -69,8 +79,11 @@ interface Held {
   readonly projectId: string;
   readonly branch: string;
   readonly asset: string;
+  readonly from: string;
   readonly to: string;
 }
+
+type Pinner = Pick<MediaCache | AnalysisCache, "pinFingerprint" | "release">;
 
 const holderOf = (txId: string): string => `refresh:${txId}`;
 
@@ -90,9 +103,24 @@ export function assetUpdates(c: Pick<CommittedTx, "tx">): Array<{ asset: string;
   return out;
 }
 
-/** The txIds an `undo` record takes back; none for any other record. */
-function takenBack(c: Pick<CommittedTx, "link">): string[] {
-  return c.link?.kind === "undo" ? [...c.link.undoes] : [];
+/** The txId prefix of a person's revert of a refresh (`fin asset refresh --undo`): `refresh-undo-<ulid>.<txId>`. */
+export const REFRESH_UNDO_PREFIX = "refresh-undo-";
+
+/** The txId of a person's revert of refresh `txId` (a new one each time: a txId names one record). */
+export const revertTxId = (unique: string, txId: string): string => `${REFRESH_UNDO_PREFIX}${unique}.${txId}`;
+
+/** The refresh a person's revert record takes back, if it is one. */
+export function revertedBy(c: Pick<CommittedTx, "link" | "tx">): string | undefined {
+  if ((c.link !== undefined && c.link.kind !== "edit") || c.tx.author === REFRESH_AUTHOR || !c.tx.txId.startsWith(REFRESH_UNDO_PREFIX)) return undefined;
+  const rest = c.tx.txId.slice(REFRESH_UNDO_PREFIX.length);
+  const dot = rest.indexOf(".");
+  return dot < 0 ? undefined : rest.slice(dot + 1);
+}
+
+/** The txIds an `undo` record takes back, or the refresh a person's revert does; none for any other record. */
+function takenBack(c: Pick<CommittedTx, "link" | "tx">): string[] {
+  const reverted = revertedBy(c);
+  return reverted !== undefined ? [reverted] : c.link?.kind === "undo" ? [...c.link.undoes] : [];
 }
 
 export class RefreshAftermath {
@@ -102,6 +130,10 @@ export class RefreshAftermath {
   readonly #listed = new Map<string, Refreshed[]>();
   /** txId → the refresh whose old content is pinned. */
   readonly #held = new Map<string, Held>();
+  /** An undo's txId → the refreshes it took back this run (what its redo puts back). */
+  readonly #undoneBy = new Map<string, Array<readonly [string, Held]>>();
+  /** A redo's txId → the refreshes it put back: a later undo may name either. */
+  readonly #alias = new Map<string, string[]>();
 
   constructor(deps: RefreshAfterDeps) {
     this.#deps = deps;
@@ -127,10 +159,15 @@ export class RefreshAftermath {
   async done(d: RefreshDone): Promise<void> {
     const duration = d.fromDuration === d.toDuration ? `duration ${d.toDuration ?? "unknown"}` : `duration ${d.fromDuration ?? "unknown"} → ${d.toDuration ?? "unknown"}`;
     this.#deps.log(`asset ${d.asset} refreshed: its file changed on disk; ${duration} (${basename(d.path)})`);
-    this.#held.set(d.txId, { projectId: d.projectId, branch: d.branch, asset: d.asset, to: d.to });
-    const cache = this.#deps.cache();
-    if (cache === undefined) return;
-    await cache.pinFingerprint(d.from, holderOf(d.txId)).catch((e: unknown) => this.#deps.log(`media: the old caches of asset ${d.asset} were not kept for an undo: ${e instanceof Error ? e.message : String(e)}`));
+    const h = { projectId: d.projectId, branch: d.branch, asset: d.asset, from: d.from, to: d.to };
+    this.#held.set(d.txId, h);
+    await this.#pin(d.txId, h);
+  }
+
+  /** The old content of refresh `txId` pinned in both caches (each best effort, logged). */
+  async #pin(txId: string, h: Held): Promise<void> {
+    const pin = (c: Pinner | undefined, what: string) => c?.pinFingerprint(h.from, holderOf(txId)).catch((e: unknown) => this.#deps.log(`media: the old ${what} of asset ${h.asset} were not kept for an undo: ${e instanceof Error ? e.message : String(e)}`));
+    await Promise.all([pin(this.#deps.cache(), "caches"), pin(this.#deps.analysis?.(), "analysis artifacts")]);
   }
 
   /** Any record written (the registry's `onCommitted`): the status list, an undo of a refresh, a removed asset. */
@@ -138,6 +175,7 @@ export class RefreshAftermath {
     try {
       this.#note(projectId, c);
       this.#undone(projectId, c);
+      this.#redone(projectId, c);
       this.#removed(projectId, c);
     } catch (e) {
       this.#deps.log(`media: a refresh's aftermath was not updated for a record: ${e instanceof Error ? e.message : String(e)}`);
@@ -152,23 +190,53 @@ export class RefreshAftermath {
     if (list.length > REFRESHED_MAX) list.splice(0, list.length - REFRESHED_MAX);
   }
 
-  /** An `undo` that took a refresh back: its fingerprint declined, its pin released. */
+  /** An `undo` that took a refresh back: its fingerprint declined, the vetted row back on the old one, its pin released. */
   #undone(projectId: string, c: CommittedTx): void {
-    const ids = takenBack(c);
+    const named = takenBack(c);
+    if (named.length === 0) return;
+    // A person's undo of their own revert of a refresh puts the refresh back, as a redo would.
+    const reverts = named.filter((n) => n.startsWith(REFRESH_UNDO_PREFIX));
+    for (const r of reverts) this.#reapply(projectId, r, c.tx.txId);
+    const ids = named.filter((n) => !n.startsWith(REFRESH_UNDO_PREFIX)).flatMap((n) => this.#alias.get(n) ?? [n]);
     if (ids.length === 0) return;
     const done = new Set<string>();
+    const undone: Array<readonly [string, Held]> = [];
     for (const id of ids) {
       const h = this.#held.get(id);
       if (h === undefined || h.projectId !== projectId) continue;
       this.#decline(projectId, h.asset, h.to);
+      this.#deps.vetted?.followed(projectId, h.asset, h.to, h.from);
       done.add(h.asset);
+      undone.push([id, h]);
       this.#release(id);
     }
+    if (undone.length > 0) this.#undoneBy.set(c.tx.txId, undone);
     // A refresh this run did not see: the vetted row it moved, which the undo moved the asset off.
+    if (reverts.length > 0) return;
     for (const u of assetUpdates(c)) {
       if (done.has(u.asset) || u.fingerprint === undefined) continue;
       const row = this.#deps.vetted?.get(projectId, u.asset);
-      if (row !== undefined && row.how === "refresh" && row.by === "system" && row.fingerprint !== u.fingerprint) this.#decline(projectId, u.asset, row.fingerprint);
+      if (row === undefined || row.how !== "refresh" || row.by !== "system" || row.fingerprint === u.fingerprint) continue;
+      this.#decline(projectId, u.asset, row.fingerprint);
+      this.#deps.vetted?.followed(projectId, u.asset, row.fingerprint, u.fingerprint);
+    }
+  }
+
+  /** A `redo` of an undo that took refreshes back: each is held (its old content pinned) and the vetted row follows it again. */
+  #redone(projectId: string, c: CommittedTx): void {
+    if (c.link?.kind === "redo") this.#reapply(projectId, c.link.redoes, c.tx.txId);
+  }
+
+  /** Record `byTxId` took back `undoTxId`, which had taken refreshes back: they are in effect again. */
+  #reapply(projectId: string, undoTxId: string, byTxId: string): void {
+    const undone = this.#undoneBy.get(undoTxId);
+    if (undone === undefined || undone[0]?.[1].projectId !== projectId) return;
+    this.#undoneBy.delete(undoTxId);
+    this.#alias.set(byTxId, undone.map(([id]) => id));
+    for (const [id, h] of undone) {
+      this.#held.set(id, h);
+      this.#deps.vetted?.followed(projectId, h.asset, h.from, h.to);
+      void this.#pin(id, h);
     }
   }
 
@@ -186,9 +254,6 @@ export class RefreshAftermath {
 
   #release(txId: string): void {
     this.#held.delete(txId);
-    void this.#deps
-      .cache()
-      ?.release(holderOf(txId))
-      .catch(() => undefined);
+    for (const c of [this.#deps.cache(), this.#deps.analysis?.()]) void c?.release(holderOf(txId)).catch(() => undefined);
   }
 }

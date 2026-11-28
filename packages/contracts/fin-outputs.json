@@ -8932,6 +8932,17 @@
               },
               "type": "array"
             },
+            "refreshUndone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshUndone"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`--undo`: the refresh taken back and the record that undid it (absent in a dry run); `to`\nis the fingerprint the asset goes back to."
+            },
             "refreshed": {
               "anyOf": [
                 {
@@ -9006,6 +9017,11 @@
             {
               "const": "relinked",
               "description": "`--relink`: each file is a new asset, and the items that showed the old one show it.",
+              "type": "string"
+            },
+            {
+              "const": "undone",
+              "description": "`--undo`: the asset's latest automatic refresh is undone, by the person.",
               "type": "string"
             }
           ]
@@ -9101,6 +9117,32 @@
             "txId",
             "rev",
             "items"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshUndone": {
+          "description": "`--undo`: the automatic refresh taken back, and the person's record that undid it.",
+          "properties": {
+            "refreshTxId": {
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "refreshTxId"
           ],
           "type": "object"
         }

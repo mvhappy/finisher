@@ -1,36 +1,62 @@
 // 6E plan Task 29: what follows an automatic refresh (`media/refresh-after.ts`): the notice, the
-// status list, an undo that restores the old file and declines the new one, the old caches
-// pinned while the refresh can be undone and the new content's caches queued. Real files in a
-// temp folder, the real engine and probe (`support/refresh-harness.ts`).
-import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+// status list (`project.status`), an undo that restores the old file and declines the new one, a
+// redo, the old caches (media and analysis) pinned while the refresh can be undone and the new
+// content's caches queued. Real files in a temp folder, the real engine and probe
+// (`support/refresh-harness.ts`).
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JobView } from "@finisher/contracts";
-import { type ProxyParams, SCHEMA_VERSION } from "@finisher/core-types";
-import { MediaCache, probe } from "@finisher/fin-node";
+import { type CommittedTx, type Recipe, SCHEMA_VERSION } from "@finisher/core-types";
+import { AnalysisCache, analysisArtifactRef, blake3Hex, MediaCache, probe, testHooks } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { describe, expect, test, vi } from "vitest";
+import type { HandlerCtx } from "../src/handler-ctx.ts";
 import { MEDIA_CAPABILITIES } from "../src/jobs/kinds/media.capabilities.ts";
+import { MEDIA_PCM } from "../src/jobs/kinds/media.pcm.ts";
+import { MEDIA_PROXY } from "../src/jobs/kinds/media.proxy.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { fileHolds, REFRESH_AUTHOR } from "../src/media/refresh.ts";
+import { RefreshAftermath } from "../src/media/refresh-after.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
+import { rpcHandlers } from "../src/project-rpc.ts";
 import { makeProjectRegistry } from "../src/projects.ts";
 import { writeEntry } from "./support/media-entry.ts";
 import { inProject, makeAv1Fixture, projectLocation } from "./support/media.ts";
-import { setup, useRefreshHarness, work, type S } from "./support/refresh-harness.ts";
+import { setup, tx, useRefreshHarness, work, type S } from "./support/refresh-harness.ts";
 
 useRefreshHarness();
 
-/** A refreshed project: the clip rewritten 5 s long and refreshed on its own. */
-async function refreshed(s: S) {
-  const was = await s.read();
-  s.rewrite({ seconds: 5 });
-  const [r] = await s.consider();
+/** The clip rewritten `seconds` long and refreshed on its own on `branch`. */
+async function refreshed(s: S, seconds = 5, branch = "main") {
+  const was = await s.read(branch);
+  s.rewrite({ seconds });
+  const [r] = await s.consider(branch);
   if (r === undefined || !("refreshed" in r)) throw new Error(`expected a refresh, got ${JSON.stringify(r)}`);
   return { was, txId: r.refreshed.txId, to: r.refreshed.fingerprint };
 }
 
-/** The undo a person's rollback of the refresh would record: on the refresh's own stack. */
-const undoRefresh = (s: S, txId = "u1") => s.history("undo", { txId, author: "test", stack: REFRESH_AUTHOR });
+/** A history call on the refresh's own stack (what a person's rollback of it would record). */
+const onRefreshStack = (s: S, op: "undo" | "redo", txId: string, branch = "main") => s.history(op, { txId, author: "test", stack: REFRESH_AUTHOR, branch });
+
+/** A person's own commit, told to the aftermath as the registry's `onCommitted` would. */
+async function personCommits(s: S, txId: string, ops: unknown[], branch = "main"): Promise<CommittedTx> {
+  const head = await s.snapshot(branch);
+  const done = JSON.parse(await s.engine.commit(JSON.stringify({ ...JSON.parse(tx(txId, head.rev, ops)), branch }))) as CommittedTx;
+  s.after.committed(s.pid, done);
+  return done;
+}
+
+/** A track added by a person: an edit that has nothing to do with the refresh. */
+async function personAddsTrack(s: S, txId: string, branch = "main"): Promise<CommittedTx> {
+  const snap = (await s.snapshot(branch)) as unknown as { project: { timelines: Array<{ id: string }> } };
+  return personCommits(s, txId, [{ op: "track.add", id: "$t", timeline: snap.project.timelines[0]!.id, kind: "video" }], branch);
+}
+
+/** `project.status` through its handler (`project-rpc.ts`, where `autoRefreshed` is merged in). */
+async function projectStatus(s: S, after: RefreshAftermath = s.after): Promise<{ autoRefreshed: unknown[] }> {
+  const ctx = { registry: { status: () => Effect.succeed({ projectId: s.pid }) }, mediaProxy: { refreshed: (id: string) => after.list(id) }, guard: (_tag: string, e: unknown) => e } as unknown as HandlerCtx;
+  return (await Effect.runPromise(rpcHandlers(ctx)["project.status"]({ projectId: s.pid } as never) as never)) as { autoRefreshed: unknown[] };
+}
 
 /** Every file under `dir`, recursively. */
 function filesUnder(dir: string): string[] {
@@ -38,6 +64,32 @@ function filesUnder(dir: string): string[] {
     const p = join(dir, n);
     return statSync(p).isDirectory() ? filesUnder(p) : [p];
   });
+}
+
+/** A media cache entry and an analysis artifact made from `fingerprint` (the old content's caches). */
+async function oldCaches(s: S, fingerprint: string) {
+  const cache = await MediaCache.open(s.serverData);
+  const analysis = await AnalysisCache.open(s.serverData);
+  s.useCache(cache, analysis);
+  const out = join(s.base, `job-${fingerprint.slice(-8)}`);
+  mkdirSync(out, { recursive: true });
+  const entry = writeEntry(out, fingerprint, { "p.bin": "old" });
+  await cache.commit(out, entry, []);
+  const recipe: Recipe = {
+    spec: { analyzer: "transcribe", analyzerVersion: "1.0.0+s1", models: ["a".repeat(64)], params: { language: "en" } },
+    input: { fingerprint, stream: 0, feed: { recipe: "pcm16m", recipeVersion: 1, renderVersion: 1, audioVersion: 1, decoderClass: "ffmpeg-7" } },
+    runtime: { ort: "1.22.0", provider: "cpu" },
+  };
+  const text = JSON.stringify({ language: "en", models: { asr: "parakeet", aligner: "wav2vec2", corrector: "boundary-start" }, words: [{ text: "Hi", startMs: 0, endMs: 400, conf: 0.9, timing: "aligned", filler: false }], segments: [{ startMs: 0, endMs: 400, words: [0, 1] }], silences: [] });
+  writeFileSync(join(out, "artifact.json"), text);
+  const artifact = analysisArtifactRef(recipe, "transcript");
+  await analysis.commit({ outDir: out, file: "artifact.json", bytes: Buffer.byteLength(text), contentBlake3: blake3Hex(Buffer.from(text)), artifact, recipe, durationMs: 4000, projects: [] });
+  const pins = async () => ({ media: await cache.pinsOf(entry), analysis: await analysis.pinsOf(artifact) });
+  const close = async () => {
+    await cache.close();
+    await analysis.close();
+  };
+  return { cache, analysis, entry, artifact, pins, close };
 }
 
 describe("after an automatic refresh", () => {
@@ -49,18 +101,25 @@ describe("after an automatic refresh", () => {
     const notices = s.logs.filter((l) => l.startsWith(`asset ${s.asset} refreshed`));
     expect(notices).toEqual([`asset ${s.asset} refreshed: its file changed on disk; duration 4 → 5 (clip.mp4)`]);
     expect(s.logs.join("\n")).not.toContain(s.real);
-    // `fin status`'s list: the `system:refresh` record, since the project opened.
-    expect(s.after.list(s.pid)).toEqual([{ asset: s.asset, refreshedAt: expect.any(Number), txId, branch: "main" }]);
-    // A person's own edit is not listed; the list starts again when the project opens again.
+    // A person's own `asset.update` of the same asset (the file changed again) is not listed:
+    // only `system:refresh` records are.
+    s.rewrite({ seconds: 6 });
+    const p = JSON.parse(await probe(s.clip)) as Record<string, unknown>;
+    const { location } = (await s.read()) as unknown as { location: unknown };
+    await personCommits(s, "t-person", [{ op: "asset.update", id: s.asset, kind: "media", location, fingerprint: p.fingerprint, duration: p.duration, video: p.video, audio: p.audio }]);
+    expect((await s.read()).fingerprint).toBe(p.fingerprint);
+    // `project.status` (what `fin status` reads): the refresh, since the project opened.
+    expect((await projectStatus(s)).autoRefreshed).toEqual([{ asset: s.asset, refreshedAt: expect.any(Number), txId, branch: "main" }]);
+    // The list starts again when the project opens again.
     s.after.opened(s.pid);
-    expect(s.after.list(s.pid)).toEqual([]);
+    expect((await projectStatus(s)).autoRefreshed).toEqual([]);
   }, 60_000);
 
   test("undo_restores_old_fingerprint_and_streams", async () => {
     const s = await setup();
     const { was, to } = await refreshed(s);
     expect((await s.read()).fingerprint).toBe(to);
-    const undone = await undoRefresh(s);
+    const undone = await onRefreshStack(s, "undo", "u1");
     expect(undone.committed).toHaveLength(1);
     expect(await s.read()).toEqual(was);
   }, 60_000);
@@ -68,7 +127,7 @@ describe("after an automatic refresh", () => {
   test("undo_declines_that_fingerprint", async () => {
     const s = await setup();
     const { was, to } = await refreshed(s);
-    await undoRefresh(s);
+    await onRefreshStack(s, "undo", "u1");
     expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
     // The asset reads changed again (the file on disk is the new one), and is not refreshed to it
     // again nor offered: nothing committed.
@@ -78,65 +137,163 @@ describe("after an automatic refresh", () => {
     expect(s.commits).toHaveLength(commits);
     expect(await s.auto.changedOn(s.pid, "main")).toEqual([]);
     expect((await s.read()).fingerprint).toBe(was.fingerprint);
+    // The vetted row followed the asset back: a later change of the file is refreshed on its own.
+    expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
+    const again = await refreshed(s, 6);
+    expect(again.to).not.toBe(to);
+    expect((await s.read()).fingerprint).toBe(again.to);
   }, 60_000);
 
-  test("undo_declines_a_refresh_from_before_a_restart", async () => {
+  test("undo_after_a_restart_declines_each_refresh_in_turn", async () => {
     const s = await setup();
-    const { to } = await refreshed(s);
-    // A new server run: the aftermath never saw the refresh; the vetted row it moved tells it.
-    const { RefreshAftermath } = await import("../src/media/refresh-after.ts");
+    // A → B, then B → C.
+    const first = await refreshed(s, 5);
+    const second = await refreshed(s, 6);
+    // A new server run: the aftermath never saw either refresh; the vetted row tells it.
     const fresh = new RefreshAftermath({ cache: () => undefined, declined: s.declined, vetted: s.vetted, log: () => undefined });
-    const r = JSON.parse(await s.engine.undo(JSON.stringify({ txId: "u2", author: "test", branch: "main", stack: REFRESH_AUTHOR }))) as { committed: never[] };
-    for (const c of r.committed) fresh.committed(s.pid, c);
+    const undo = async (txId: string) => {
+      const r = JSON.parse(await s.engine.undo(JSON.stringify({ txId, author: "test", branch: "main", stack: REFRESH_AUTHOR }))) as { committed: CommittedTx[] };
+      for (const c of r.committed) fresh.committed(s.pid, c);
+    };
+    await undo("u1");
+    expect((await s.read()).fingerprint).toBe(second.was.fingerprint);
+    expect(s.declined.list(s.pid, s.asset)).toEqual([second.to]);
+    expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(first.to);
+    await undo("u2");
+    expect((await s.read()).fingerprint).toBe(first.was.fingerprint);
+    expect([...s.declined.list(s.pid, s.asset)].sort()).toEqual([first.to, second.to].sort());
+    expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(first.was.fingerprint);
+  }, 60_000);
+
+  test("two_refreshes_of_one_asset", async () => {
+    const s = await setup();
+    s.after.opened(s.pid);
+    const c = await oldCaches(s, (await s.read()).fingerprint);
+    try {
+      const first = await refreshed(s, 5);
+      const second = await refreshed(s, 6);
+      expect((await projectStatus(s)).autoRefreshed).toEqual([
+        { asset: s.asset, refreshedAt: expect.any(Number), txId: first.txId, branch: "main" },
+        { asset: s.asset, refreshedAt: expect.any(Number), txId: second.txId, branch: "main" },
+      ]);
+      // A's caches held for the first refresh; the second's old content (B) has none yet.
+      expect(await c.pins()).toEqual({ media: [`refresh:${first.txId}`], analysis: [`refresh:${first.txId}`] });
+      expect(s.after.holds(first.txId) && s.after.holds(second.txId)).toBe(true);
+      // Undone newest first: C declined and the second's pin gone, the first still held.
+      await onRefreshStack(s, "undo", "u1");
+      expect(s.declined.list(s.pid, s.asset)).toEqual([second.to]);
+      expect([s.after.holds(first.txId), s.after.holds(second.txId)]).toEqual([true, false]);
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(first.to);
+      await onRefreshStack(s, "undo", "u2");
+      expect([...s.declined.list(s.pid, s.asset)].sort()).toEqual([first.to, second.to].sort());
+      await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
+      expect((await s.read()).fingerprint).toBe(first.was.fingerprint);
+    } finally {
+      await c.close();
+    }
+  }, 60_000);
+
+  test("undo_redo_undo", async () => {
+    const s = await setup();
+    const c = await oldCaches(s, (await s.read()).fingerprint);
+    try {
+      const { was, txId, to } = await refreshed(s);
+      const held = { media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] };
+      expect(await c.pins()).toEqual(held);
+      await onRefreshStack(s, "undo", "u1");
+      await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
+      // The redo puts the refresh back: its old content pinned again, the row on the new file.
+      await onRefreshStack(s, "redo", "r1");
+      expect((await s.read()).fingerprint).toBe(to);
+      expect(s.after.holds(txId)).toBe(true);
+      await vi.waitFor(async () => expect(await c.pins()).toEqual(held));
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
+      // Undone again: back on the old file, the pin released, the row back too.
+      await onRefreshStack(s, "undo", "u2");
+      expect(await s.read()).toEqual(was);
+      expect(s.after.holds(txId)).toBe(false);
+      await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
+      expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+    } finally {
+      await c.close();
+    }
+  }, 60_000);
+
+  test("undo_of_an_unrelated_edit_changes_nothing", async () => {
+    const s = await setup();
+    const c = await oldCaches(s, (await s.read()).fingerprint);
+    try {
+      const { txId, to } = await refreshed(s);
+      await personAddsTrack(s, "t-track");
+      // The person's own undo takes back their own edit, not the refresh.
+      const r = await s.history("undo", { txId: "u1", author: "test" });
+      expect(r.committed).toHaveLength(1);
+      expect((await s.read()).fingerprint).toBe(to);
+      expect(s.declined.list(s.pid, s.asset)).toEqual([]);
+      expect(s.after.holds(txId)).toBe(true);
+      expect(await c.pins()).toEqual({ media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] });
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
+    } finally {
+      await c.close();
+    }
+  }, 60_000);
+
+  test("refresh_on_another_branch", async () => {
+    const s = await setup();
+    s.after.opened(s.pid);
+    const made = JSON.parse(await s.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branchInfo: { id: string } };
+    const branch = made.branchInfo.id;
+    const main = await s.read();
+    const { was, txId, to } = await refreshed(s, 5, branch);
+    expect(was.fingerprint).toBe(main.fingerprint);
+    // Refreshed there only; listed with that branch (`fin status` shows a branch's own).
+    expect((await s.read(branch)).fingerprint).toBe(to);
+    expect((await s.read()).fingerprint).toBe(main.fingerprint);
+    expect((await projectStatus(s)).autoRefreshed).toEqual([{ asset: s.asset, refreshedAt: expect.any(Number), txId, branch }]);
+    // Its undo, on that branch, restores and declines.
+    await onRefreshStack(s, "undo", "u1", branch);
+    expect(await s.read(branch)).toEqual(was);
     expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+    expect(s.after.holds(txId)).toBe(false);
   }, 60_000);
 
   test("old_caches_pinned_until_undo_closes", async () => {
     const s = await setup();
-    const cache = await MediaCache.open(s.serverData);
+    const c = await oldCaches(s, (await s.read()).fingerprint);
     try {
-      s.useCache(cache);
-      const was = await s.read();
-      const out = join(s.base, "job-out");
-      mkdirSync(out);
-      const old = writeEntry(out, was.fingerprint, { "p.bin": "old" });
-      await cache.commit(out, old, []);
       const { txId } = await refreshed(s);
-      expect(await cache.pinsOf(old)).toEqual([`refresh:${txId}`]);
+      // Every entry of the old content, media and analysis, held for the refresh.
+      expect(await c.pins()).toEqual({ media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] });
       expect(s.after.holds(txId)).toBe(true);
       // Held against eviction while the refresh can be undone.
-      await cache.gc(0);
-      expect(await cache.lookup(old)).not.toBeNull();
-      // Undone: the pin goes.
-      await undoRefresh(s);
-      await vi.waitFor(async () => expect(await cache.pinsOf(old)).toEqual([]));
+      await c.cache.gc(0);
+      await c.analysis.gc(0);
+      expect(await c.cache.lookup(c.entry)).not.toBeNull();
+      expect(await c.analysis.get(c.artifact)).not.toBeNull();
+      // Undone: the pins go.
+      await onRefreshStack(s, "undo", "u1");
+      await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
       expect(s.after.holds(txId)).toBe(false);
     } finally {
-      await cache.close();
+      await c.close();
     }
   }, 60_000);
 
   test("old_caches_released_when_the_asset_is_removed", async () => {
     const s = await setup();
-    const cache = await MediaCache.open(s.serverData);
+    const c = await oldCaches(s, (await s.read()).fingerprint);
     try {
-      s.useCache(cache);
-      const was = await s.read();
-      const out = join(s.base, "job-out");
-      mkdirSync(out);
-      const old = writeEntry(out, was.fingerprint, { "p.bin": "old" });
-      await cache.commit(out, old, []);
       const { txId } = await refreshed(s);
-      expect(await cache.pinsOf(old)).toEqual([`refresh:${txId}`]);
+      expect(await c.pins()).toEqual({ media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] });
       // The asset's items go first (an asset in use cannot be removed), then the asset.
-      const snap = (await s.snapshot()) as unknown as { rev: number; project: { timelines: Array<{ tracks: Array<{ items: Array<{ id: string }> }> }> } };
+      const snap = (await s.snapshot()) as unknown as { project: { timelines: Array<{ tracks: Array<{ items: Array<{ id: string }> }> }> } };
       const items = snap.project.timelines.flatMap((t) => t.tracks.flatMap((tr) => tr.items.map((i) => i.id)));
-      const t = { txId: "t-rm", author: "test", branch: "main", baseRev: snap.rev, schemaVersion: SCHEMA_VERSION, ops: [...items.map((id) => ({ op: "item.delete", item: id, mode: "lift" })), { op: "asset.remove", id: s.asset }] };
-      const done = JSON.parse(await s.engine.commit(JSON.stringify(t)));
-      s.after.committed(s.pid, done);
-      await vi.waitFor(async () => expect(await cache.pinsOf(old)).toEqual([]));
+      await personCommits(s, "t-rm", [...items.map((id) => ({ op: "item.delete", item: id, mode: "lift" })), { op: "asset.remove", id: s.asset }]);
+      await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
     } finally {
-      await cache.close();
+      await c.close();
     }
   }, 60_000);
 
@@ -160,16 +317,28 @@ describe("the new content's caches", () => {
   test("new_caches_built_in_background", async () => {
     const sd = join(work, "wiring");
     mkdirSync(join(sd, "p"), { recursive: true });
-    // A real AV1 file in the project (`media-proxy.test.ts`' fixture), and a capability answer with software AV1.
-    const file = join(sd, "p", "m.mp4");
-    makeAv1Fixture(file, 12, "160x90");
+    // A real AV1 file on a video track (its 1080 proxy) and a WAV on an audio track (its pcm48),
+    // and a capability answer with software AV1.
+    const film = join(sd, "p", "m.mp4");
+    const sound = join(sd, "p", "s.wav");
+    makeAv1Fixture(film, 12, "160x90");
+    testHooks!.writeFixture("wav", sound);
     const report = { codecs: { video: [{ codec: "av1", decode: "software", encode: "software", backends: ["dav1d", "svt-av1"] }] }, gpu: null, worker: { version: "0", renderVersion: 2 } };
-    const submitted: ProxyParams[] = [];
+    // Each submission, and a wait for the one a test expects (no fixed time: a loaded host is slow).
+    const submitted: Array<{ kind: string; fingerprint: string; params: Record<string, unknown> }> = [];
+    const waiters: Array<() => void> = [];
+    const until = (kind: string, fingerprint: string) =>
+      new Promise<void>((resolve) => {
+        const check = () => submitted.some((j) => j.kind === kind && j.fingerprint === fingerprint) && (resolve(), true);
+        if (!check()) waiters.push(() => void check());
+      });
     const engine = {
       submit: (_: unknown, req: { kind: string; params: unknown }) =>
         Effect.sync(() => {
           if (req.kind === MEDIA_CAPABILITIES) return { id: "caps", state: "queued" } as JobView;
-          submitted.push(req.params as ProxyParams);
+          const params = req.params as Record<string, unknown>;
+          submitted.push({ kind: req.kind, fingerprint: params.fingerprint as string, params });
+          for (const w of waiters) w();
           return { id: `j${submitted.length}`, state: "queued" } as JobView;
         }),
       wait: () => Effect.succeed([{ id: "caps", state: "succeeded", result: report } as unknown as JobView]),
@@ -183,24 +352,45 @@ describe("the new content's caches", () => {
       const r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(sd, { onOpened: media.onOpened, onCommitted: media.onCommitted })));
       media.start(engine as never, { registerStage: () => {}, registry: { list: () => [], onRootsChanged: () => () => undefined } } as never, r);
       const { projectId } = await Effect.runPromise(r.create(join(sd, "p"), "Reg", "30"));
-      // The file probed for its fields; then rewritten longer, as a refresh finds it.
-      const probed = async () => {
-        const p = JSON.parse(await probe(file)) as { fingerprint: string; duration: string; video: unknown; audio?: unknown };
-        return { fingerprint: p.fingerprint, duration: p.duration, video: p.video, ...(p.audio == null ? {} : { audio: p.audio }) };
+      const fields = async (file: string) => {
+        const p = JSON.parse(await probe(file)) as { fingerprint: string; duration: string; video?: unknown; audio?: unknown };
+        return { fingerprint: p.fingerprint, duration: p.duration, ...(p.video == null ? {} : { video: p.video }), ...(p.audio == null ? {} : { audio: p.audio }) };
       };
-      const first = await probed();
-      const location = projectLocation(inProject(join(sd, "p"), file));
-      const added = await Effect.runPromise(r.commit(projectId, { txId: "t1", author: "test", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [{ op: "asset.add", id: "$a", kind: "media", location, ...first }] }));
-      const asset = added.bindings["$a"]!;
-      await vi.waitFor(() => expect(submitted.map((p) => p.fingerprint), wiringLog.join("\n")).toEqual([first.fingerprint]), { timeout: 10_000 });
-      // The refresh's `asset.update`: the new content gets its proxy in the background, as a new asset would.
-      makeAv1Fixture(file, 24, "160x90");
-      const second = await probed();
-      await Effect.runPromise(r.commit(projectId, { txId: "t2", author: REFRESH_AUTHOR, branch: "main", baseRev: added.rev, schemaVersion: SCHEMA_VERSION, ops: [{ op: "asset.update", id: asset, kind: "media", location, ...second }] }));
-      await vi.waitFor(() => expect(submitted.map((p) => p.fingerprint)).toEqual([first.fingerprint, second.fingerprint]), { timeout: 10_000 });
-      expect(submitted[1]).toMatchObject({ tier: "1080", projectId, branch: "main" });
+      const filmAt = projectLocation(inProject(join(sd, "p"), film));
+      const soundAt = projectLocation(inProject(join(sd, "p"), sound));
+      const [f1, s1] = [await fields(film), await fields(sound)];
+      const added = await Effect.runPromise(r.commit(projectId, { txId: "t1", author: "test", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [{ op: "asset.add", id: "$f", kind: "media", location: filmAt, ...f1 }, { op: "asset.add", id: "$s", kind: "media", location: soundAt, ...s1 }] }));
+      const [filmId, soundId] = [added.bindings["$f"]!, added.bindings["$s"]!];
+      const snap = (await Effect.runPromise(r.snapshot(projectId, "main"))) as unknown as { rev: number; project: { timelines: Array<{ id: string }> } };
+      const used = await Effect.runPromise(
+        r.commit(projectId, {
+          txId: "t2",
+          author: "test",
+          branch: "main",
+          baseRev: snap.rev,
+          schemaVersion: SCHEMA_VERSION,
+          ops: [
+            { op: "track.add", id: "$a", timeline: snap.project.timelines[0]!.id, kind: "audio" },
+            { op: "item.insert", id: "$i", track: "$a", at: "0", duration: "1/2", mode: "overwrite", kind: "clip", asset: soundId, sourceIn: "0" },
+          ],
+        }),
+      );
+      await until(MEDIA_PROXY, f1.fingerprint);
+      await until(MEDIA_PCM, s1.fingerprint);
+      // The refresh's `asset.update`s: the new content of each gets its proxy and its pcm48 in
+      // the background, as a new asset would.
+      makeAv1Fixture(film, 24, "160x90");
+      testHooks!.writeFixture("wav:2", sound);
+      const [f2, s2] = [await fields(film), await fields(sound)];
+      await Effect.runPromise(r.commit(projectId, { txId: "t3", author: REFRESH_AUTHOR, branch: "main", baseRev: used.rev, schemaVersion: SCHEMA_VERSION, ops: [{ op: "asset.update", id: filmId, kind: "media", location: filmAt, ...f2 }, { op: "asset.update", id: soundId, kind: "media", location: soundAt, ...s2 }] }));
+      await until(MEDIA_PROXY, f2.fingerprint);
+      await until(MEDIA_PCM, s2.fingerprint);
+      expect(submitted.find((j) => j.kind === MEDIA_PROXY && j.fingerprint === f2.fingerprint)?.params, wiringLog.join("\n")).toMatchObject({ tier: "1080", projectId, branch: "main" });
+      expect(submitted.find((j) => j.kind === MEDIA_PCM && j.fingerprint === s2.fingerprint)?.params).toMatchObject({ recipe: "pcm48", asset: soundId, projectId, branch: "main" });
+      // The film is on no audio track: no pcm48 of it.
+      expect(submitted.filter((j) => j.kind === MEDIA_PCM && (j.fingerprint === f1.fingerprint || j.fingerprint === f2.fingerprint))).toEqual([]);
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
-  }, 60_000);
+  }, 600_000);
 });
