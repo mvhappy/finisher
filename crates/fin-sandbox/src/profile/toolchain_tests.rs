@@ -17,6 +17,7 @@ fn input(harness: Harness) -> AgentInput {
         library_roots: vec![PathBuf::from("/media/lib")],
         session_dir: data.join("agents").join("s1"),
         cli_home: vec![],
+        secret_files: vec![],
         toolchains: vec![],
         server_data: data,
         home: PathBuf::from("/h"),
@@ -246,7 +247,9 @@ fn a_named_manager_root_is_granted_whole_when_the_path_lies_in_it() {
         // brew's openssl reads its certificates and its config here; the rest of its `etc`
         // (service configs, `redis.conf`'s password; openssl's own `private/`) is never
         // granted (re-review round 3; re-check of #189). `cert.pem` is a link into
-        // `ca-certificates/`, which is granted: the link itself is left out.
+        // `ca-certificates/`, which is granted; on Linux the link needs no grant (Landlock checks
+        // only the target) and is left out; macOS grants it as the link (re-check 2, the
+        // macOS test file).
         (
             "/home/linuxbrew/.linuxbrew/etc/openssl@3",
             "/home/linuxbrew/.linuxbrew/etc/openssl@3",
@@ -262,6 +265,10 @@ fn a_named_manager_root_is_granted_whole_when_the_path_lies_in_it() {
         (
             "/home/linuxbrew/.linuxbrew/etc/openssl@3/cert.pem",
             "/home/linuxbrew/.linuxbrew/etc/ca-certificates/cert.pem",
+        ),
+        (
+            "/home/linuxbrew/.linuxbrew/etc/ca-certificates",
+            "/home/linuxbrew/.linuxbrew/etc/ca-certificates",
         ),
         (
             "/home/linuxbrew/.linuxbrew/etc/openssl@3/private",
@@ -318,6 +325,7 @@ fn a_named_manager_root_is_granted_whole_when_the_path_lies_in_it() {
             // Homebrew's tool subtrees that exist, never its prefix (`var/`).
             "/home/linuxbrew/.linuxbrew/Cellar",
             "/home/linuxbrew/.linuxbrew/bin",
+            "/home/linuxbrew/.linuxbrew/etc/ca-certificates",
             "/home/linuxbrew/.linuxbrew/etc/openssl@3/certs",
             "/home/linuxbrew/.linuxbrew/etc/openssl@3/openssl.cnf",
             "/home/linuxbrew/.linuxbrew/opt",
@@ -469,5 +477,63 @@ fn mise_config_files_are_read_never_its_folder_or_its_key() {
                 .contains(&PathBuf::from("/h/.config/mise/age.txt")),
             "{os:?}"
         );
+    }
+}
+
+/// On the real file system: only regular `*.toml` files with one link are listed: a folder named
+/// `sub.toml` is not a file, and a hard-linked `*.toml` (`nlink > 1`) could name a file the deny
+/// list knows by another path, so neither is granted (re-check 2 of #189).
+#[test]
+fn the_mise_listing_takes_single_link_regular_files_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = std::fs::canonicalize(dir.path()).unwrap();
+    let mise = home.join(".config/mise");
+    std::fs::create_dir_all(mise.join("sub.toml")).unwrap();
+    std::fs::write(mise.join("config.toml"), "[tools]\n").unwrap();
+    std::fs::write(home.join("secret"), "s").unwrap();
+    std::fs::hard_link(home.join("secret"), mise.join("linked.toml")).unwrap();
+    let mut i = input(Harness::Codex);
+    i.home = home.clone();
+    for os in [Os::Linux, Os::Macos] {
+        let got = user_toolchains(os, &i, &[]);
+        let mise_grants: Vec<&PathBuf> = got.iter().filter(|p| p.starts_with(&mise)).collect();
+        assert_eq!(mise_grants, [&mise.join("config.toml")], "{os:?} {got:?}");
+    }
+}
+
+/// sops's age keys are denied on both OSes (orchestration decision on #189): its default key
+/// file (`~/.config/sops/age/keys.txt`; macOS also `~/Library/Application Support/sops/age/`)
+/// and the one the login environment names (`SOPS_AGE_KEY_FILE`, `AgentInput.secret_files`); a
+/// mise `*.toml` that is a link to one is not granted.
+#[test]
+fn sops_age_keys_are_denied_and_never_granted_through_mise() {
+    for os in [Os::Linux, Os::Macos] {
+        let mut i = input(Harness::Codex);
+        i.secret_files = vec![PathBuf::from("/keys/age.txt")];
+        let deny = super::super::agent::agent_deny_read(os, &i);
+        for want in ["/h/.config/sops/age/keys.txt", "/keys/age.txt"] {
+            assert!(
+                deny.contains(&PathBuf::from(want)),
+                "{os:?} {want} {deny:?}"
+            );
+        }
+        if os == Os::Macos {
+            let p = PathBuf::from("/h/Library/Application Support/sops/age/keys.txt");
+            assert!(deny.contains(&p), "{deny:?}");
+        }
+        let fs = fs(&[
+            ("/h/.config/mise", "/h/.config/mise"),
+            ("/h/.config/mise/config.toml", "/h/.config/mise/config.toml"),
+            ("/h/.config/mise/k.toml", "/keys/age.txt"),
+            ("/h/.config/mise/s.toml", "/h/.config/sops/age/keys.txt"),
+        ]);
+        let files = |d: &Path| -> Vec<PathBuf> {
+            ["config.toml", "k.toml", "s.toml"]
+                .iter()
+                .map(|f| d.join(f))
+                .collect()
+        };
+        let got = user_toolchains_in(os, &i, &[], &fs, &files);
+        assert_eq!(strs(&got), ["/h/.config/mise/config.toml"], "{os:?}");
     }
 }

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use fin_core::events::payloads::agent::{AgentMode, Harness};
-use fin_sandbox::profile::{for_os, user_toolchains_with};
+use fin_sandbox::profile::{for_os, user_toolchains_in, user_toolchains_with};
 use fin_sandbox::{AgentInput, Os};
 
 fn input(harness: Harness) -> AgentInput {
@@ -24,6 +24,7 @@ fn input(harness: Harness) -> AgentInput {
         library_roots: vec![],
         session_dir: data.join("agents").join("s1"),
         cli_home: vec![],
+        secret_files: vec![],
         toolchains: vec![],
         server_data: data,
         home: PathBuf::from("/Users/u"),
@@ -206,5 +207,83 @@ fn usr_local_go_and_homebrews_library_are_granted_mysql_is_not() {
             "/usr/local/mysql/bin",
         ],
         "{got:?}"
+    );
+}
+
+/// Seatbelt follows a link only with `file-read-metadata` on the link itself (re-check 2 of #189:
+/// Homebrew's `openssl@3/cert.pem` → `../ca-certificates/cert.pem`, `openssl verify` error 18
+/// confined): on macOS a link subtree, or a listed `*.toml` link (a stow-style mise config),
+/// whose target lies in another granted root is granted as the link itself; a link whose target
+/// is denied (a secret, server data) or ungranted is not.
+#[test]
+fn a_link_whose_target_is_granted_is_granted_itself_on_macos() {
+    let fs = fs(&[
+        ("/opt/homebrew", "/opt/homebrew"),
+        ("/opt/homebrew/bin", "/opt/homebrew/bin"),
+        (
+            "/opt/homebrew/etc/ca-certificates",
+            "/opt/homebrew/etc/ca-certificates",
+        ),
+        ("/opt/homebrew/etc/openssl@3", "/opt/homebrew/etc/openssl@3"),
+        (
+            "/opt/homebrew/etc/openssl@3/certs",
+            "/opt/homebrew/etc/openssl@3/certs",
+        ),
+        // Homebrew's current openssl (`OPENSSLDIR` `etc/openssl@4`), the same layout.
+        ("/opt/homebrew/etc/openssl@4", "/opt/homebrew/etc/openssl@4"),
+        (
+            "/opt/homebrew/etc/openssl@4/cert.pem",
+            "/opt/homebrew/etc/ca-certificates/cert.pem",
+        ),
+        (
+            "/opt/homebrew/etc/openssl@3/cert.pem",
+            "/opt/homebrew/etc/ca-certificates/cert.pem",
+        ),
+        ("/Users/u/.config/mise", "/Users/u/.config/mise"),
+        (
+            "/Users/u/.config/mise/config.toml",
+            "/Users/u/dotfiles/mise/config.toml",
+        ),
+        (
+            "/Users/u/.config/mise/evil.toml",
+            "/Users/u/.ssh/id_ed25519",
+        ),
+        (
+            "/Users/u/.config/mise/data.toml",
+            "/Users/u/Library/Application Support/Finisher/auth/local.key",
+        ),
+    ]);
+    let files = |d: &Path| -> Vec<PathBuf> {
+        if d != Path::new("/Users/u/.config/mise") {
+            return vec![];
+        }
+        ["config.toml", "evil.toml", "data.toml"]
+            .iter()
+            .map(|f| d.join(f))
+            .collect()
+    };
+    let path = vec!["/opt/homebrew/bin".to_owned()];
+    let got = user_toolchains_in(Os::Macos, &input(Harness::Codex), &path, &fs, &files);
+    assert_eq!(
+        strs(&got),
+        [
+            // The stow target and its link (mise opens the link).
+            "/Users/u/.config/mise/config.toml",
+            "/Users/u/dotfiles/mise/config.toml",
+            "/opt/homebrew/bin",
+            "/opt/homebrew/etc/ca-certificates",
+            "/opt/homebrew/etc/openssl@3/cert.pem",
+            "/opt/homebrew/etc/openssl@3/certs",
+            "/opt/homebrew/etc/openssl@4/cert.pem",
+        ],
+        "{got:?}"
+    );
+    // Linux needs no link grant (Landlock checks the target alone): the link is left out.
+    let linux = user_toolchains_in(Os::Linux, &input(Harness::Codex), &path, &fs, &files);
+    assert!(
+        !strs(&linux)
+            .iter()
+            .any(|p| p.ends_with("openssl@3/cert.pem")),
+        "{linux:?}"
     );
 }

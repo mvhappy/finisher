@@ -54,7 +54,7 @@ function enforced(name: string): boolean {
 }
 
 /** A session sandbox on `home` whose user's login `PATH` is `login` (finisherd's own: `/usr/bin:/bin`). */
-async function open(home: string, login: string): Promise<{ box: SessionSandbox; scope: Scope.Closeable }> {
+async function open(home: string, login: string, secrets: readonly string[] = []): Promise<{ box: SessionSandbox; scope: Scope.Closeable }> {
   const data = join(tmp, "data");
   const dir = join(tmp, "P");
   for (const d of [data, dir]) mkdirSync(d, { recursive: true });
@@ -62,7 +62,7 @@ async function open(home: string, login: string): Promise<{ box: SessionSandbox;
   const parent = { ...process.env, HOME: home, PATH: "/usr/bin:/bin" };
   const box = await Effect.runPromise(
     Scope.provide(scope)(
-      openSessionSandbox(SESSION, "fake", { serverData: data, projectDirOf: () => dir, finPath: FIN, localEndpoint: join(data, "run", "fin.sock"), agentListener: async () => "tcp:127.0.0.1:9", parent, loginPath: async () => login, killGraceMs: 2000 }),
+      openSessionSandbox(SESSION, "fake", { serverData: data, projectDirOf: () => dir, finPath: FIN, localEndpoint: join(data, "run", "fin.sock"), agentListener: async () => "tcp:127.0.0.1:9", parent, loginPath: async () => login, loginSecrets: () => secrets, killGraceMs: 2000 }),
     ),
   );
   return { box, scope };
@@ -207,5 +207,34 @@ describe.skipIf(process.platform === "win32")("the session's PATH names what the
     const input = { toolchains: [] } as unknown as Parameters<typeof withUserToolchains>[1];
     const got = await withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => `${tools}:${join(tmp, "bin")}`, userToolchains: () => [tools] }, process.platform);
     expect(got.env.PATH).toBe(`${tools}:/usr/bin`);
+  });
+});
+
+// The secret file the login shell names (`SOPS_AGE_KEY_FILE`, #189) is denied; a toolchain tree
+// that holds it is not granted at all (a root holding a denied path never is: Landlock cannot
+// carve a file out of a granted tree), and the other trees stay readable.
+describe.skipIf(!CONFINED_OS)("a named secret file is denied (#189)", () => {
+  test("the_login_shells_sops_key_file_is_unreadable_in_the_session", async () => {
+    if (!enforced("the_login_shells_sops_key_file_is_unreadable_in_the_session")) return;
+    const home = join(tmp, "home");
+    const key = join(home, ".nvm", "age-key.txt");
+    mkdirSync(dirname(key), { recursive: true });
+    writeFileSync(key, "AGE-SECRET-KEY-1\n");
+    const control = join(home, ".local", "share", "mise", "readable.txt");
+    mkdirSync(dirname(control), { recursive: true });
+    writeFileSync(control, "ok\n");
+    const { box, scope } = await open(home, "/usr/bin:/bin", [key]);
+    try {
+      expect(await sh(box, `cat ${control}`)).toMatchObject({ code: 0, out: "ok\n" });
+      // `~/.nvm` holds the key: not granted, so neither the key nor the tree is readable.
+      for (const f of [key, join(home, ".nvm")]) {
+        const r = await sh(box, `cat ${f}`);
+        expect(r.code, f).not.toBe(0);
+        expect(r.out, f).toBe("");
+      }
+      expect((await sh(box, `cat ${key}`)).err).toMatch(DENIED);
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
   });
 });

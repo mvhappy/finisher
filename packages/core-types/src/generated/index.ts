@@ -3796,6 +3796,11 @@ export interface AgentInput {
   libraryRoots?: string[];
   mode: AgentMode;
   projectDir: string;
+  /**
+   * Secret files the user's environment names, denied like the sensitive home paths (#189:
+   * `SOPS_AGE_KEY_FILE` from the login shell, read when the session opens). Absolute.
+   */
+  secretFiles?: string[];
   serverData: string;
   /**
    * `<serverData>/agents/<sessionId>`.

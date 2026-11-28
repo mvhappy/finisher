@@ -20,6 +20,8 @@ import { TOOLCHAIN_ROOT_ENV } from "./sandbox-env.ts";
 export interface UserToolchainDeps {
   /** The user's login `PATH` (the server's `loginPathResolver`); absent or `undefined`: `finisherd`'s own. */
   readonly loginPath?: () => Promise<string | undefined>;
+  /** The secret files the login shell named (`SOPS_AGE_KEY_FILE`, #189), denied to the session. */
+  readonly loginSecrets?: () => readonly string[];
   /** The reads it adds (default: fin-node's `sandboxUserToolchains`; tests). */
   readonly userToolchains?: (input: AgentInput, path: readonly string[]) => string[];
 }
@@ -33,6 +35,11 @@ export async function withUserToolchains(
 ): Promise<{ readonly env: Record<string, string>; readonly input: AgentInput }> {
   if (platform === "win32" || platform !== process.platform) return { env, input };
   const path = mergePath(await deps.loginPath?.(), env.PATH);
+  // The named secret files, as given and where their links lead, join the deny list first, so no
+  // grant below holds one (`agent_deny_read`).
+  const namedSecrets = (deps.loginSecrets?.() ?? []).flatMap((f) => [f, realOrUndefined(f)]).filter((f): f is string => f !== undefined);
+  const secrets = [...new Set([...(input.secretFiles ?? []), ...namedSecrets])];
+  if (secrets.length > 0) input = { ...input, secretFiles: secrets };
   const extra = (deps.userToolchains ?? sandboxUserToolchains)(input, (path ?? "").split(":"));
   const toolchains = [...new Set([...(input.toolchains ?? []), ...extra])];
   const named = path === undefined ? undefined : pathThroughGrants(path, toolchains);

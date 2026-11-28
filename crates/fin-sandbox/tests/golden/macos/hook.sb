@@ -50,33 +50,33 @@
 (deny file-read* file-write* process-exec* (subpath (param "P40")))
 (allow file-read* file-write* (subpath (param "P41")))
 (deny file-read* file-write* process-exec* (subpath (param "P42")))
-(allow file-read* file-write-data file-ioctl (literal (param "P43")))
-(allow file-read* file-write-data file-ioctl (literal (param "P44")))
-(allow file-read* (literal (param "P45")))
-(allow file-read* (literal (param "P46")))
-(allow file-read* file-write-data file-ioctl (literal (param "P47")))
+(deny file-read* file-write* process-exec* (subpath (param "P43")))
+(deny file-read* file-write* process-exec* (subpath (param "P44")))
+(allow file-read* file-write-data file-ioctl (literal (param "P45")))
+(allow file-read* file-write-data file-ioctl (literal (param "P46")))
+(allow file-read* (literal (param "P47")))
+(allow file-read* (literal (param "P48")))
+(allow file-read* file-write-data file-ioctl (literal (param "P49")))
 (deny file-write-unlink file-write-create (literal (param "P41")))
 (allow file-read-metadata
-    (literal (param "P48"))
-    (literal (param "P49"))
     (literal (param "P50"))
     (literal (param "P51"))
     (literal (param "P52"))
-    (literal (param "P5"))
     (literal (param "P53"))
     (literal (param "P54"))
+    (literal (param "P5"))
     (literal (param "P55"))
     (literal (param "P56"))
-    (literal (param "P4"))
     (literal (param "P57"))
-    (literal (param "P58")))
+    (literal (param "P58"))
+    (literal (param "P4"))
+    (literal (param "P59"))
+    (literal (param "P60")))
 (allow process-fork)
 (allow signal (target same-sandbox))
-(allow network-outbound (remote unix-socket (path-literal (param "P59"))))
+(allow network-outbound (remote unix-socket (path-literal (param "P61"))))
 (allow sysctl-read)
 (deny process-exec*
-    (literal (param "P60"))
-    (literal (param "P61"))
     (literal (param "P62"))
     (literal (param "P63"))
     (literal (param "P64"))
@@ -88,7 +88,9 @@
     (literal (param "P70"))
     (literal (param "P71"))
     (literal (param "P72"))
-    (literal (param "P73")))
+    (literal (param "P73"))
+    (literal (param "P74"))
+    (literal (param "P75")))
 ;; parameters
 ;; P0 = /
 ;; P1 = /bin
@@ -132,35 +134,37 @@
 ;; P39 = /u/home/Library/Application Support/Firefox
 ;; P40 = /u/home/Library/Application Support/Microsoft Edge
 ;; P41 = /u/data/agents/s1/tmp/hook
-;; P42 = /u/home/Library/Application Support/Google/Chrome
-;; P43 = /dev/full
-;; P44 = /dev/null
-;; P45 = /dev/random
-;; P46 = /dev/urandom
-;; P47 = /dev/zero
-;; P48 = /System
-;; P49 = /dev
-;; P50 = /etc
-;; P51 = /tmp
-;; P52 = /u
-;; P53 = /u/data/agents
-;; P54 = /u/data/agents/s1
-;; P55 = /u/data/agents/s1/tmp
-;; P56 = /u/data/run
-;; P57 = /u/proj/.hooks
-;; P58 = /var
-;; P59 = /u/data/run/fin.sock
-;; P60 = /usr/bin/open
-;; P61 = /usr/bin/osascript
-;; P62 = /usr/bin/osacompile
-;; P63 = /bin/launchctl
-;; P64 = /usr/bin/security
-;; P65 = /usr/bin/sudo
-;; P66 = /usr/bin/su
-;; P67 = /usr/bin/login
-;; P68 = /usr/bin/newgrp
-;; P69 = /usr/bin/at
-;; P70 = /usr/bin/batch
-;; P71 = /usr/bin/crontab
-;; P72 = /usr/libexec/authopen
-;; P73 = /usr/libexec/security_authtrampoline
+;; P42 = /u/home/.config/sops/age/keys.txt
+;; P43 = /u/home/Library/Application Support/Google/Chrome
+;; P44 = /u/home/Library/Application Support/sops/age/keys.txt
+;; P45 = /dev/full
+;; P46 = /dev/null
+;; P47 = /dev/random
+;; P48 = /dev/urandom
+;; P49 = /dev/zero
+;; P50 = /System
+;; P51 = /dev
+;; P52 = /etc
+;; P53 = /tmp
+;; P54 = /u
+;; P55 = /u/data/agents
+;; P56 = /u/data/agents/s1
+;; P57 = /u/data/agents/s1/tmp
+;; P58 = /u/data/run
+;; P59 = /u/proj/.hooks
+;; P60 = /var
+;; P61 = /u/data/run/fin.sock
+;; P62 = /usr/bin/open
+;; P63 = /usr/bin/osascript
+;; P64 = /usr/bin/osacompile
+;; P65 = /bin/launchctl
+;; P66 = /usr/bin/security
+;; P67 = /usr/bin/sudo
+;; P68 = /usr/bin/su
+;; P69 = /usr/bin/login
+;; P70 = /usr/bin/newgrp
+;; P71 = /usr/bin/at
+;; P72 = /usr/bin/batch
+;; P73 = /usr/bin/crontab
+;; P74 = /usr/libexec/authopen
+;; P75 = /usr/libexec/security_authtrampoline

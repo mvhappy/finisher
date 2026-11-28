@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { SandboxStatus } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { agentWarnings } from "../src/agent/warnings.ts";
-import { LOGIN_RETRY_MAX_MS, LOGIN_RETRY_MIN_MS, loginPathResolver, loginPathWarning, loginShell, mergePath, parseLoginPath, pushLoginPathWarningSource, resolveLoginPath } from "../src/sandbox/login-path.ts";
+import { LOGIN_RETRY_MAX_MS, LOGIN_RETRY_MIN_MS, loginPathResolver, loginPathWarning, loginShell, mergePath, parseLoginFiles, parseLoginPath, pushLoginPathWarningSource, resolveLoginEnv, resolveLoginPath } from "../src/sandbox/login-path.ts";
 
 const WIN = process.platform === "win32";
 let tmp: string;
@@ -334,5 +334,27 @@ describe("the login PATH's parse and merge", () => {
     expect(mergePath("/h/.local/bin:/usr/bin", "/usr/bin:/opt/own/bin:")).toBe("/h/.local/bin:/usr/bin:/opt/own/bin");
     expect(mergePath(undefined, "/usr/bin")).toBe("/usr/bin");
     expect(mergePath(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe("the secret files the login shell names (#189)", () => {
+  test.skipIf(WIN)("sops_age_key_file_is_read_with_the_path", async () => {
+    const sh = fakeShell("zsh");
+    const env = await resolveLoginEnv({ parent: { SHELL: sh, PATH: "/usr/bin:/bin", SOPS_AGE_KEY_FILE: "/keys/age.txt" } });
+    expect(env).toEqual({ path: "/opt/interactive/bin:/usr/bin:/bin", secretFiles: ["/keys/age.txt"] });
+    const none = await resolveLoginEnv({ parent: { SHELL: sh, PATH: "/usr/bin:/bin" } });
+    expect(none?.secretFiles).toEqual([]);
+    const once = loginPathResolver({ parent: { SHELL: sh, PATH: "/usr/bin:/bin", SOPS_AGE_KEY_FILE: "/keys/age.txt" } });
+    expect(once.secretFiles()).toEqual([]);
+    await once();
+    expect(once.secretFiles()).toEqual(["/keys/age.txt"]);
+  });
+
+  test("only_an_absolute_single_line_file_is_taken", () => {
+    const m = "M";
+    expect(parseLoginFiles(`${m}/bin${m}/k.txt\n${m}`, m)).toEqual(["/k.txt"]);
+    expect(parseLoginFiles(`${m}/bin${m}rel.txt${m}`, m)).toEqual([]);
+    expect(parseLoginFiles(`${m}/bin${m}${m}`, m)).toEqual([]);
+    expect(parseLoginFiles(`${m}/bin${m}`, m)).toEqual([]);
   });
 });
