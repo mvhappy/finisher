@@ -333,6 +333,21 @@ test("land-check.sh runs a group's steps at the same time, every step after a fa
   assert.match(summary, /land-check: FAILED \(exit 1\)/);
 });
 
+test("land-check.sh scopes the gate env to the gates step, as CI does: the gate tests never see it", { skip: process.platform === "win32" && "bash runner" }, () => {
+  const dir = fixtureRoot({});
+  const probe = '[ -z "${FIN_SKEW_PIN_MAINLINE:-}" ] && [ -z "${FIN_GATE_BASE:-}" ] && [ -z "${FIN_GATE_HEAD:-}" ] && [ "$LAND_SKEW_PIN_MAINLINE" = 1 ]';
+  const r = runShell(shellRepo(), [["probe", "-", probe]], dir, { LAND_ENTRIES: "1" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const quiet = runShell(shellRepo(), [["probe", "-", '[ -z "$LAND_SKEW_PIN_MAINLINE" ]']], dir, { LAND_ENTRIES: "" });
+  assert.equal(quiet.status, 0, "by hand (no LAND_ENTRIES) the mainline rule stays off");
+});
+
+test("the gates step carries CI's gate env; the gate tests step does not", () => {
+  const p = run(["scripts/gates.mjs"]);
+  assert.equal(cmd(p, "gates"), 'FIN_GATE_BASE="$LAND_BASE" FIN_GATE_HEAD="$LAND_HEAD" FIN_SKEW_PIN_MAINLINE="$LAND_SKEW_PIN_MAINLINE" pnpm gates');
+  assert.doesNotMatch(cmd(p, "gate tests"), /FIN_GATE|FIN_SKEW/);
+});
+
 test("LAND_CHECK_SERIAL=1 runs a group's steps one after another", { skip: process.platform === "win32" && "bash runner" }, () => {
   const dir = fixtureRoot({});
   const mark = (n) => `date +%s%N > ${join(dir, n)}`;
