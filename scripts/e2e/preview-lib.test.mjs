@@ -282,7 +282,8 @@ test("the browser's flags: SwiftShader WebGPU on Linux, none (and WebGPU refused
   // macOS and Windows: the headless shell has no WebGPU adapter (Windows) or takes SwiftShader
   // (macOS) unless its GPU is enabled (6F Tasks 24–25: Metal, D3D12 with it).
   assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--enable-gpu"]);
-  assert.deepEqual(browserArgs({ webgpu: true, platform: "win32", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--enable-gpu"]);
+  // Windows: the headless shell ships no dxcompiler.dll, so Dawn's D3D12 device compiles with the OS's FXC (6F Task 25).
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "win32", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--enable-gpu", "--disable-dawn-features=use_dxc"]);
   assert.ok(browserArgs({ webgpu: true, platform: "win32", env: { FIN_HARNESS_SWIFTSHADER: "1" } }).includes("--use-webgpu-adapter=swiftshader"));
   assert.ok(browserArgs({ webgpu: true, platform: "darwin", env: { FIN_HARNESS_SWIFTSHADER: "1" } }).includes("--use-webgpu-adapter=swiftshader"));
   assert.deepEqual(browserArgs({ webgpu: false, platform: "linux", env: {} }), ["--disable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);

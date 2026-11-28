@@ -271,7 +271,11 @@ export function browserArgs({ webgpu, platform = process.platform, env = process
   // macOS and Windows: the headless shell keeps its GPU off unless it is enabled (WebGPU falls
   // back to SwiftShader on macOS and has no adapter on Windows); with `--enable-gpu` the adapter is
   // the machine's own (Metal, 6F Task 24; D3D12, Task 25).
-  else if (platform === "darwin" || platform === "win32") args.push("--enable-gpu");
+  else if (platform === "darwin") args.push("--enable-gpu");
+  // Windows: the headless shell ships no dxcompiler.dll (Chrome and Electron do), so Dawn's D3D12
+  // device fails to open (`DynamicLib.Open: dxcompiler.dll`) unless it compiles with the OS's FXC
+  // (`D3DCompiler_47.dll`). Task 25.
+  else if (platform === "win32") args.push("--enable-gpu", "--disable-dawn-features=use_dxc");
   return args;
 }
 
