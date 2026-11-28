@@ -47,11 +47,13 @@ export interface MediaRefreshRequest {
 
 export interface MediaRefreshDeps extends RefreshDeps {
   /** The log too: `undo` finds the refresh there (`refresh-undo.ts`). */
-  readonly registry: RefreshDeps["registry"] & Pick<ProjectRegistryShape, "historyLog" | "snapshotAt">;
+  readonly registry: RefreshDeps["registry"] & Pick<ProjectRegistryShape, "historyLog" | "snapshotAt" | "txGet">;
   readonly vetted?: Pick<VettedOriginals, "refreshed">;
   /** Where a keep is remembered (`declined.ts`); without it a keep is refused as unavailable. */
   readonly declined?: Pick<DeclinedFiles, "add">;
   readonly auto?: Pick<AutoRefresh, "reasonsFor" | "changedOn" | "forget">;
+  /** The refresh aftermath's reconciles of the project done (`refresh-after.ts`): awaited before a call reads, and after an undo writes. */
+  readonly settled?: (projectId: string) => Promise<void>;
 }
 
 /** One thing that differs, each side as text (contracts' `MediaRefreshDiffer`). */
@@ -179,6 +181,9 @@ export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | unde
     if (principal !== undefined && vettedBy(principal) !== "person") return yield* Effect.fail(refusedToAgents(principal));
     if (req.action === "keep" && req.dryRun === true) return yield* Effect.fail(finError("INVALID_REQUEST", "keep is a decision, not a dry run", { field: "action", reason: "dryRun" }, "run the dry run without --keep, then keep what it lists"));
     if (req.action === "relink" && req.dryRun === true) return yield* Effect.fail(finError("INVALID_REQUEST", "relink is a decision, not a dry run", { field: "action", reason: "dryRun" }, "run the dry run without --relink, then relink what it lists"));
+    // What earlier records declined and moved is current (the aftermath reconciles after commit).
+    const settle = Effect.promise(() => deps.settled?.(req.projectId).catch(() => undefined) ?? Promise.resolve());
+    yield* settle;
     const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch);
     const author = req.author ?? (principal === undefined ? "local" : `${principal.kind}:${principal.id}`);
     if (req.action === "undo") {
@@ -187,6 +192,8 @@ export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | unde
       // A real undo binds what the dry run showed, as a refresh, a keep and a relink do.
       if (req.dryRun !== true && seen === undefined) return yield* Effect.fail(finError("INVALID_REQUEST", `expect names nothing for asset ${req.asset}`, { field: "expect", reason: "missing", asset: req.asset }, "run fin asset refresh <asset> --undo --dry-run and pass what it lists"));
       const undone = yield* undoRefresh(deps, { projectId: req.projectId, branch, asset: req.asset, author, meta, dryRun: req.dryRun, expect: seen?.fingerprint, expectRefresh: seen?.refreshTxId });
+      // The revert's decline and the vetted row's move are done when the call answers.
+      if (req.dryRun !== true) yield* settle;
       return req.dryRun === true ? { assets: [undone], dryRun: true } : { assets: [undone] };
     }
     const snap = yield* deps.registry.snapshot(req.projectId, branch);

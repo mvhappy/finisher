@@ -68,6 +68,8 @@ export interface AutoRefreshDeps extends RefreshDeps {
   readonly clock?: () => number;
   /** Task 29: a refresh committed (its notice, the old content pinned: `refresh-after.ts`). */
   readonly refreshed?: (done: RefreshDone) => Promise<void> | void;
+  /** Task 29: the refresh aftermath's reconciles of the project done (declined files and the vetted row current), awaited before each run. */
+  readonly settled?: (projectId: string) => Promise<void>;
 }
 
 /** An asset a refresh did not take on its own, and why (Task 28 lists it). */
@@ -253,7 +255,11 @@ export class AutoRefresh {
 
   #serial<T>(projectId: string, f: () => Promise<T>): Promise<T> {
     const before = this.#runs.get(projectId) ?? Promise.resolve();
-    const run = before.then(f, f);
+    const settled = async () => {
+      await this.#deps.settled?.(projectId).catch(() => undefined);
+      return f();
+    };
+    const run = before.then(settled, settled);
     const tail = run.catch(() => undefined);
     this.#runs.set(projectId, tail);
     void tail.then(() => {

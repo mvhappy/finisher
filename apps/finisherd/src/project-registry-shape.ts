@@ -172,7 +172,7 @@ export interface RegistryOptions {
   /** Asked before `commit` takes the commit lock; a failure commits nothing (6D Decision 27: `media/template-gate.ts`). */
   readonly commitGate?: CommitGate;
   /**
-   * A txId the server keeps for itself (6E Task 29: a refresh's revert, `media/refresh-after.ts`):
+   * A txId the server keeps for itself (6E Task 29: a refresh's revert, `media/refresh-revert.ts`):
    * asked first of every `commit` (dry too) and `history` request, whoever sends it; its error
    * refuses the request, nothing written.
    */

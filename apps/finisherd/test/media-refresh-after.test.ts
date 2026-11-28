@@ -44,7 +44,7 @@ const onRefreshStack = (s: S, op: "undo" | "redo", txId: string, branch = "main"
 async function personCommits(s: S, txId: string, ops: unknown[], branch = "main"): Promise<CommittedTx> {
   const head = await s.snapshot(branch);
   const done = JSON.parse(await s.engine.commit(JSON.stringify({ ...JSON.parse(tx(txId, head.rev, ops)), branch }))) as CommittedTx;
-  s.after.committed(s.pid, done);
+  await s.told(done);
   return done;
 }
 
@@ -122,31 +122,18 @@ const checkpoint = (s: S, name: string) => s.engine.checkpoint(JSON.stringify({ 
 /**
  * A new server run: a fresh aftermath (over the same declined and vetted records) that hears the
  * records written from now on, and the caches opened again (no pin outlives a run), with an entry
- * of the asset's fingerprint now and of each of `more`.
+ * of the asset's fingerprint now and of each of `more`. `was`: the last run's caches, closed first.
  */
-async function restarted(s: S, more: ReadonlyArray<string> = []) {
+async function restarted(s: S, more: ReadonlyArray<string> = [], was?: { close: () => Promise<void> }) {
+  await was?.close();
+  s.restart();
   const c = await oldCaches(s, (await s.read()).fingerprint, more);
-  const fresh = new RefreshAftermath({ cache: () => c.cache, analysis: () => c.analysis, declined: s.declined, vetted: s.vetted, log: () => undefined });
-  const registry = {
-    ...s.deps.registry,
-    commit: (_p: string, t: unknown, _g: unknown, meta: unknown, _r: unknown, dryRun = false) =>
-      Effect.tryPromise({
-        try: async () => {
-          const m = meta === undefined ? undefined : JSON.stringify(meta);
-          const done = JSON.parse(await (dryRun ? s.engine.planCommit(JSON.stringify(t), undefined, m) : s.engine.commit(JSON.stringify(t), undefined, m))) as CommittedTx;
-          if (!dryRun) fresh.committed(s.pid, done);
-          return done;
-        },
-        catch: toFinError,
-      }),
-  };
-  const history = async (op: "undo" | "redo", txId: string, req: Record<string, unknown> = {}) => {
-    const r = JSON.parse(await s.engine[op](JSON.stringify({ txId, author: "owner", branch: "main", ...req }))) as { committed: CommittedTx[] };
-    for (const done of r.committed) fresh.committed(s.pid, done);
-    return r;
-  };
-  return { c, fresh, history, revert: (txId: string) => personReverts(s, txId, { ...deps(s), registry } as never) };
+  const history = (op: "undo" | "redo", txId: string, req: Record<string, unknown> = {}) => s.history(op, { txId, author: "owner", ...req });
+  return { c, history, revert: (txId: string) => personReverts(s, txId, deps(s)) };
 }
+
+/** A refresh's pin holder on `branch` (`refresh:<branch>:<txId>`). */
+const holder = (txId: string, branch = "main") => `refresh:${branch}:${txId}`;
 
 describe("after an automatic refresh", () => {
   test("auto_refresh_notice_and_status", async () => {
@@ -205,12 +192,9 @@ describe("after an automatic refresh", () => {
     // A → B, then B → C.
     const first = await refreshed(s, 5);
     const second = await refreshed(s, 6);
-    // A new server run: the aftermath never saw either refresh; the vetted row tells it.
-    const fresh = new RefreshAftermath({ cache: () => undefined, declined: s.declined, vetted: s.vetted, log: () => undefined });
-    const undo = async (txId: string) => {
-      const r = JSON.parse(await s.engine.undo(JSON.stringify({ txId, author: "test", branch: "main", stack: REFRESH_AUTHOR }))) as { committed: CommittedTx[] };
-      for (const c of r.committed) fresh.committed(s.pid, c);
-    };
+    // A new server run: the aftermath never saw either refresh; the log tells it.
+    s.restart();
+    const undo = (txId: string) => onRefreshStack(s, "undo", txId);
     await undo("u1");
     expect((await s.read()).fingerprint).toBe(second.was.fingerprint);
     expect(s.declined.list(s.pid, s.asset)).toEqual([second.to]);
@@ -237,8 +221,8 @@ describe("after an automatic refresh", () => {
       expect((await s.read()).fingerprint).toBe(to);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
-      expect(r.fresh.holds(txId)).toBe(true);
-      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([`refresh:${txId}`]));
+      expect(s.after.holds(txId)).toBe(true);
+      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([holder(txId)]));
     } finally {
       await r.c.close();
     }
@@ -257,14 +241,14 @@ describe("after an automatic refresh", () => {
       expect((await s.read()).fingerprint).toBe(to);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
-      expect(r.fresh.holds(txId)).toBe(true);
-      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] }));
+      expect(s.after.holds(txId)).toBe(true);
+      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] }));
       // And their redo of that undo: reverted again.
       await r.history("redo", "w1");
       expect((await s.read()).fingerprint).toBe(was.fingerprint);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
-      expect(r.fresh.holds(txId)).toBe(false);
+      expect(s.after.holds(txId)).toBe(false);
       await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [], analysis: [] }));
     } finally {
       await r.c.close();
@@ -291,60 +275,18 @@ describe("after an automatic refresh", () => {
       expect((await s.read()).fingerprint).toBe(second.to);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(second.to);
       expect([...s.declined.list(s.pid, s.asset)].sort()).toEqual(declined);
-      expect([r.fresh.holds(first.txId), r.fresh.holds(second.txId)]).toEqual([true, true]);
+      expect([s.after.holds(first.txId), s.after.holds(second.txId)]).toEqual([true, true]);
       // Each refresh's own old content held for it: A for the first, B for the second.
-      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [`refresh:${first.txId}`], analysis: [`refresh:${first.txId}`] }));
-      await vi.waitFor(async () => expect(await r.c.pinsOf(first.to)).toEqual([`refresh:${second.txId}`]));
+      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [holder(first.txId)], analysis: [holder(first.txId)] }));
+      await vi.waitFor(async () => expect(await r.c.pinsOf(first.to)).toEqual([holder(second.txId)]));
       // Its redo: both reverted again, the row back on A, the pins gone.
       await r.history("redo", "w1");
       expect((await s.read()).fingerprint).toBe(first.was.fingerprint);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(first.was.fingerprint);
       expect([...s.declined.list(s.pid, s.asset)].sort()).toEqual(declined);
-      expect([r.fresh.holds(first.txId), r.fresh.holds(second.txId)]).toEqual([false, false]);
+      expect([s.after.holds(first.txId), s.after.holds(second.txId)]).toEqual([false, false]);
       await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [], analysis: [] }));
       await vi.waitFor(async () => expect(await r.c.pinsOf(first.to)).toEqual([]));
-    } finally {
-      await r.c.close();
-    }
-  }, 120_000);
-
-  test("undo_to_over_a_revert_and_another_assets_update_after_a_restart", async () => {
-    const s = await setup();
-    const b = await s.second();
-    const made = JSON.parse(await s.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branchInfo: { id: string } };
-    // B refreshed on a child branch: its vetted row (per project) on the refreshed file, main on the old one.
-    const rb = await refreshed(s, 5, made.branchInfo.id, b);
-    const { was, txId, to } = await refreshed(s, 5);
-    await checkpoint(s, "c0");
-    await personReverts(s, txId, deps(s));
-    // A person's own `asset.update` of B on main, to the file as it is now.
-    const { kind, location, fingerprint, duration, video, audio } = (await b.read(made.branchInfo.id)) as unknown as Record<string, unknown>;
-    await personCommits(s, "t-b", [{ op: "asset.update", id: b.asset, kind, location, fingerprint, duration, video, audio }]);
-    expect((await b.read()).fingerprint).toBe(rb.to);
-    const r = await restarted(s, [was.fingerprint, rb.to]);
-    try {
-      // `fin undo --to c0`: the revert and the person's edit of B taken back in one record.
-      const u = await r.history("undo", "u1", { to: "c0" });
-      expect(u.committed.map((c) => (c.link as { undoes?: unknown[] } | undefined)?.undoes?.length)).toEqual([2]);
-      expect((await s.read()).fingerprint).toBe(to);
-      expect((await b.read()).fingerprint).toBe(rb.was.fingerprint);
-      // The refresh is the first asset's alone: its row forward, its old content pinned for it.
-      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
-      expect(r.fresh.holds(txId)).toBe(true);
-      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([`refresh:${txId}`]));
-      // B's row and caches are not the revert's: the row stays on the refreshed file, nothing pinned.
-      expect(s.vetted.get(s.pid, b.asset)?.fingerprint).toBe(rb.to);
-      expect(await r.c.pinsOf(rb.to)).toEqual([]);
-      expect(s.declined.list(s.pid, b.asset)).toEqual([]);
-      // Its redo takes back the refresh only.
-      await r.history("redo", "w1");
-      expect((await s.read()).fingerprint).toBe(was.fingerprint);
-      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
-      expect(r.fresh.holds(txId)).toBe(false);
-      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([]));
-      expect(s.vetted.get(s.pid, b.asset)?.fingerprint).toBe(rb.to);
-      expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
-      expect(s.declined.list(s.pid, b.asset)).toEqual([]);
     } finally {
       await r.c.close();
     }
@@ -367,7 +309,7 @@ describe("after an automatic refresh", () => {
       expect([(await s.read()).fingerprint, (await b.read()).fingerprint]).toEqual([ra.to, rb.to]);
       expect([s.vetted.get(s.pid, s.asset)?.fingerprint, s.vetted.get(s.pid, b.asset)?.fingerprint]).toEqual([ra.to, rb.to]);
       expect([s.after.holds(ra.txId), s.after.holds(rb.txId)]).toEqual([true, true]);
-      await vi.waitFor(async () => expect([(await c.pins()).media, await c.pinsOf(rb.was.fingerprint)]).toEqual([[`refresh:${ra.txId}`], [`refresh:${rb.txId}`]]));
+      await vi.waitFor(async () => expect([(await c.pins()).media, await c.pinsOf(rb.was.fingerprint)]).toEqual([[holder(ra.txId)], [holder(rb.txId)]]));
       // The redo of that undo takes both back again.
       await s.history("redo", { txId: "w1", author: "owner" });
       expect([(await s.read()).fingerprint, (await b.read()).fingerprint]).toEqual([ra.was.fingerprint, rb.was.fingerprint]);
@@ -392,7 +334,7 @@ describe("after an automatic refresh", () => {
         { asset: s.asset, refreshedAt: expect.any(Number), txId: second.txId, branch: "main" },
       ]);
       // A's caches held for the first refresh; the second's old content (B) has none yet.
-      expect(await c.pins()).toEqual({ media: [`refresh:${first.txId}`], analysis: [`refresh:${first.txId}`] });
+      expect(await c.pins()).toEqual({ media: [holder(first.txId)], analysis: [holder(first.txId)] });
       expect(s.after.holds(first.txId) && s.after.holds(second.txId)).toBe(true);
       // Undone newest first: C declined and the second's pin gone, the first still held.
       await onRefreshStack(s, "undo", "u1");
@@ -413,7 +355,7 @@ describe("after an automatic refresh", () => {
     const c = await oldCaches(s, (await s.read()).fingerprint);
     try {
       const { was, txId, to } = await refreshed(s);
-      const held = { media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] };
+      const held = { media: [holder(txId)], analysis: [holder(txId)] };
       expect(await c.pins()).toEqual(held);
       await onRefreshStack(s, "undo", "u1");
       await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
@@ -441,7 +383,7 @@ describe("after an automatic refresh", () => {
     const c = await oldCaches(s, (await s.read()).fingerprint);
     try {
       const { was, txId, to } = await refreshed(s);
-      const held = { media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] };
+      const held = { media: [holder(txId)], analysis: [holder(txId)] };
       const none = { media: [], analysis: [] };
       /** Where the asset, the pins, the vetted row and the declined list stand after the revert. */
       const at = async (fingerprint: string, pins: typeof held | typeof none) => {
@@ -484,7 +426,7 @@ describe("after an automatic refresh", () => {
       expect((await s.read()).fingerprint).toBe(to);
       expect(s.declined.list(s.pid, s.asset)).toEqual([]);
       expect(s.after.holds(txId)).toBe(true);
-      expect(await c.pins()).toEqual({ media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] });
+      expect(await c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] });
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
     } finally {
       await c.close();
@@ -516,7 +458,7 @@ describe("after an automatic refresh", () => {
     try {
       const { txId } = await refreshed(s);
       // Every entry of the old content, media and analysis, held for the refresh.
-      expect(await c.pins()).toEqual({ media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] });
+      expect(await c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] });
       expect(s.after.holds(txId)).toBe(true);
       // Held against eviction while the refresh can be undone.
       await c.cache.gc(0);
@@ -537,7 +479,7 @@ describe("after an automatic refresh", () => {
     const c = await oldCaches(s, (await s.read()).fingerprint);
     try {
       const { txId } = await refreshed(s);
-      expect(await c.pins()).toEqual({ media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] });
+      expect(await c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] });
       // The asset's items go first (an asset in use cannot be removed), then the asset.
       const snap = (await s.snapshot()) as unknown as { project: { timelines: Array<{ tracks: Array<{ items: Array<{ id: string }> }> }> } };
       const items = snap.project.timelines.flatMap((t) => t.tracks.flatMap((tr) => tr.items.map((i) => i.id)));

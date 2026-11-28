@@ -12,7 +12,7 @@ import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe, testHooks } from "@finisher/fin-node";
 import { Effect, Exit as EffectExit, Scope } from "effect";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { reservedTxId, serverRevert } from "../src/media/refresh-after.ts";
+import { reservedTxId, serverRevert } from "../src/media/refresh-revert.ts";
 import { makeProjectRegistry } from "../src/projects.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { commit, type Exit, generationOf, minted, ok, tx } from "./support/ndjson-client.ts";

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import { REFRESH_AUTHOR } from "../src/media/refresh.ts";
-import { reservedTxId, serverRevert } from "../src/media/refresh-after.ts";
+import { reservedTxId, serverRevert } from "../src/media/refresh-revert.ts";
 import { type MediaRefreshAnswer, type MediaRefreshRequest, mediaRefresh } from "../src/media/refresh-rpc.ts";
 import { writeEntry } from "./support/media-entry.ts";
 import { type S, setup, tx, useRefreshHarness } from "./support/refresh-harness.ts";
@@ -65,7 +65,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
       const entry = writeEntry(out, old, { "p.bin": "old" });
       await cache.commit(out, entry, []);
       const { was, txId, to } = await refreshed(s, 5);
-      expect(await cache.pinsOf(entry)).toEqual([`refresh:${txId}`]);
+      expect(await cache.pinsOf(entry)).toEqual([`refresh:main:${txId}`]);
       const a = await undo(s);
       expect(a.assets).toEqual([{ asset: s.asset, fingerprint: to, to: was.fingerprint, refreshUndone: { refreshTxId: txId, txId: expect.stringMatching(new RegExp(`^refresh-undo-[^.]+\\.${s.asset}\\.${txId}$`)), rev: expect.any(Number) } }]);
       // The old fields and streams back, by a record of the person's (not the refresh's stack).
