@@ -252,8 +252,8 @@
 
 ---
 
-## Owner questions
+## Decided here (2026-11-28)
 
-1. **The server pack's id.** Answer 3 names the layer `server` "in files, RPCs and UI"; the spec body and §2.3 still write `@local/workspace` and `<server-data>/workspace/`. (a) **Recommended:** `@local/server` in `<server-data>/server/`, matching answer 3 and avoiding a clash with the existing agent `workspace` feature (`packages/contracts/src/rpc/workspace.ts`); the body is rewritten by Task 19. (b) Keep `@local/workspace` as the pack id and call only the layer `server`. The plan builds (a); one constant changes for (b).
-2. **What acknowledges a host-made disable** (fc §4.6 part 3 says "until a person acknowledges it" and names no act). (a) **Recommended:** a person's own `plugin.disable` or `plugin.remove`, which records `disabledBy: person` and lifts the guards (no new RPC; the `HOOK_BLOCKED` fix names it). (b) A separate `plugin.ack <id>` that keeps the row's `disabledBy` and only lifts the guards. The plan builds (a).
-3. **Design addition 1 (2026-11-18): `customise.propose` and agents writing unguarded class-N content directly.** It is adopted but not written into the body, and it changes agent authority over person layers. (a) **Recommended:** a later task of 8I, planned once fc §4 specifies it (the drafted pack's location, review flow and audit); 8I's write RPCs stay human-only. (b) Add it to this plan now with `customise.propose` drafting into `<server-data>/user/drafts/` and a review in the console.
+1. **The server person-pack is `@local/server`** in `<server-data>/server/`: owner answer 3 names the layer `server` in files, RPCs and UI, and the name avoids the agent `workspace` feature. fc §2.3 and §4.2 still say `@local/workspace`; Task 19's spec amendment renames them.
+2. **A person acknowledges a host-made disable** by their own `plugin.disable` or `plugin.remove`; no new RPC.
+3. **Design addition 1** (`customise.propose`, agents writing unguarded content) is not in this plan: fc §4 does not specify it yet. It is added as a later 8I task once the spec designs it; until then 8I's write RPCs are human-only, which is the safe side.
