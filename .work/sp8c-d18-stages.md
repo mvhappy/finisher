@@ -4,14 +4,14 @@
 8C Task 18: a library stage per analyzer and the `transcripts` catalog extension (plan 8C, Task 18, Decision 21).
 
 ## Status
-- Done and ticked: stages, catalog extension, 5D additions, `PluginTables.onChange`, `ModelsTag`, `analyzeOutcome` fix; merged `home/sp4c-edit-breadth`.
-- Review fixes done (B1, B2, optional 1-7), each test first; As-built note updated.
+- Done and ticked: stages, catalog extension, 5D additions, review fixes (B1, B2, optional 1-7).
+- Re-check fixes done (O2, O7, findings 1-5), each test first; merged `origin/sp4c-edit-breadth` (3e4af0a29).
 
 ## Next step
 - Review and landing (lane p3b).
 
 ## Blockers/questions
-- None.
+- None. `cargo test -p fin-errors` `job_codes` fails on integration alone (reported to its owner; not this branch).
 
 ## Last verification
-- tsc pass; vitest analysis-*, library/, plugins-calls*, plugins-lifecycle, plugins-bundled*, analysis-models* 473/473; `cargo test -p fin-errors` pass; clippy pass; `node scripts/gates.mjs`: all 58 passed.
+- See the verification commit's message and the lane report (tsc, vitest set, fin-errors, gates after the merge).
