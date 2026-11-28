@@ -109,6 +109,7 @@ async function decode(file: string, hardwareAcceleration: HardwareAcceleration):
       for (let n = 0; n < demux.samples; n++) {
         if (demux.chunk(n, false) !== undefined) throw new Error(`${file}: sample ${n} is not held`);
         const c = demux.take()!;
+        // Stamped with the presentation time: with B-frames the output comes in that order.
         pts.push(c.ptsUs);
         decoder.decode(new EncodedVideoChunk({ type: c.key ? "key" : "delta", timestamp: c.ptsUs, duration: c.durUs, data: c.data }));
         (c as { free?: () => void }).free?.();
