@@ -1053,7 +1053,7 @@ mod windows_h264 {
     }
 
     /// 6E Task 33 (the judge's ruling of 2026-11-28): a social export (High 4.0) of a second of
-    /// heavy grain (±48, kept by a CRF 4 source) through Microsoft's MFT is a stream that breaks
+    /// heavy grain (±48, kept by a CRF 8 source) through Microsoft's MFT is a stream that breaks
     /// 4.0's reference decoder, so it never reports level 4.0: with the interim rule it fails
     /// `ENCODE_FAILED {reason: level}` naming 4.0, and no export file is left.
     #[test]
@@ -1064,7 +1064,7 @@ mod windows_h264 {
         let (_dir, root) = dir();
         let size = Size::new(1080, 1920);
         let path = root.join("grain.mp4");
-        crate::render_support::av1_clip_crf(&path, size, q("30"), 30, 4, |i| grain(size, i, 48));
+        crate::render_support::av1_clip_crf(&path, size, q("30"), 30, 8, |i| grain(size, i, 48));
         let p = project(
             q("30"),
             size,
