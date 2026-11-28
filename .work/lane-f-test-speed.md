@@ -10,12 +10,14 @@ Status:
 - Done: #858 measurement script (Claude + Codex), #853 gates parallel (lane b).
 
 Next step:
-- Pilot started 28 Nov 06:56 CET; ~4 h later compare transcripts on pc-worker
-  (before snapshot: 25.8 h test/build of 72 h active), then drop the hostname gate (all machines),
-  check the Windows profile script, tell L4 the nextest command; close #851 #855 #857.
-- Lane a: fin-store nextest trial on the Mac once chezmoi update + mise install ran there.
-- #854: catch a tsc stall (wall >> CPU): CPU, RSS, major faults, MemAvailable, other tsc.
+- Option A staged on pc-worker-ubuntu + worker2 (dotfiles d1391f4). On orch's go: lift the hostname
+  gate for all hosts (Windows has no wrapper setting; land-runner.service unsets the launchers).
+- Real-work pilot comparison: too little lane build activity since 06:56 CET; redo when lanes build.
+- Land-check per-entry time before/after A + nextest (L4 wiring): from L4's runner logs.
+  Before: fu-849-tip-rest 97m53s (rust build 30m, rust tests 21m, vitest 14m, gates 12m).
+- Release incremental: inconclusive here (load 17-38); L4 to A/B on the runner's entries.
+- #854: no tsc stall in 2 h of sampling; keep the gate serial.
 
-Blockers/questions: none (owner said yes to nextest and A).
+Blockers/questions: orch's go for the fleet-wide gate lift.
 
 Last verification: land-check passed for 0f966194f; node --test scripts/dev/ 6/6.
