@@ -24,3 +24,5 @@ not (spec 7 §25.4) with a guard keeping `local.key` out of an agent's reach (ow
 ## Last verification
 - clippy -D warnings: fin-sandbox (windows-gnu + linux), fin-workers tests (windows-gnu), fin, fin-node (linux).
 - finisherd tsc ok; fin-sandbox status test 6/6; launch unit tests ok.
+- Linux vitest (FIN_REQUIRE_LANDLOCK=1): agent-session-keys 2+1 skip, auth-keys-secret, hooks-process,
+  fin-node exports(-pin), keys, agent-keys-reach: all pass.
