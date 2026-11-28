@@ -57,6 +57,8 @@ type CreateMediaType = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
 type CreateSample = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
 type CreateMemoryBuffer = unsafe extern "system" fn(u32, *mut *mut c_void) -> HRESULT;
 type CreateDeviceManager = unsafe extern "system" fn(*mut u32, *mut *mut c_void) -> HRESULT;
+type CreateSurfaceBuffer =
+    unsafe extern "system" fn(*const GUID, *mut c_void, u32, i32, *mut *mut c_void) -> HRESULT;
 
 /// The `mfplat.dll` functions Finisher calls.
 pub(crate) struct Mfplat {
@@ -67,6 +69,7 @@ pub(crate) struct Mfplat {
     create_sample: CreateSample,
     create_memory_buffer: CreateMemoryBuffer,
     create_device_manager: CreateDeviceManager,
+    create_surface_buffer: CreateSurfaceBuffer,
 }
 
 /// The process's `mfplat`, or why there is none.
@@ -104,6 +107,7 @@ fn load() -> Result<Mfplat, Missing> {
         create_sample: proc(lib, b"MFCreateSample\0")?,
         create_memory_buffer: proc(lib, b"MFCreateMemoryBuffer\0")?,
         create_device_manager: proc(lib, b"MFCreateDXGIDeviceManager\0")?,
+        create_surface_buffer: proc(lib, b"MFCreateDXGISurfaceBuffer\0")?,
     };
     let start: Startup = proc(lib, b"MFStartup\0")?;
     // SAFETY: once per process (the `OnceLock`), on a thread in the MTA ([`startup`]); flags 1
@@ -173,6 +177,25 @@ impl Mfplat {
         let mut raw = std::ptr::null_mut();
         // SAFETY: `raw` is a valid out-pointer.
         adopt(unsafe { (self.create_memory_buffer)(len, &mut raw) }, raw)
+    }
+
+    /// A media buffer over subresource 0 of the D3D11 texture `tex` (`MFCreateDXGISurfaceBuffer`),
+    /// its length set to the whole picture.
+    pub(crate) fn surface_buffer(
+        &self,
+        tex: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    ) -> Result<IMFMediaBuffer, Hr> {
+        let iid = <windows::Win32::Graphics::Direct3D11::ID3D11Texture2D as Interface>::IID;
+        let mut raw = std::ptr::null_mut();
+        // SAFETY: a live texture (its raw `IUnknown` borrowed for the call, which takes its own
+        // reference), its interface id, a valid out-pointer.
+        let hr = unsafe { (self.create_surface_buffer)(&iid, tex.as_raw(), 0, 0, &mut raw) };
+        let b: IMFMediaBuffer = adopt(hr, raw)?;
+        // SAFETY: a plain read of a live buffer.
+        let max = unsafe { b.GetMaxLength() }.map_err(|e| e.code().0)?;
+        // SAFETY: the buffer's own maximum length.
+        unsafe { b.SetCurrentLength(max) }.map_err(|e| e.code().0)?;
+        Ok(b)
     }
 
     /// A DXGI device manager and its reset token.

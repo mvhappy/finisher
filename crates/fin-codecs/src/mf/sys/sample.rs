@@ -56,6 +56,28 @@ pub(crate) fn input(
     Ok(s)
 }
 
+/// A sample holding `nv12` (a tight NV12 picture of `w` × `h`) in a D3D11 texture of `d3d`'s
+/// device, at `time` for `duration`: for a hardware encoder MFT that takes only textures.
+pub(crate) fn texture_input(
+    mf: &Mfplat,
+    d3d: &D3d,
+    nv12: &[u8],
+    (w, h): (u32, u32),
+    time: i64,
+    duration: i64,
+) -> Result<IMFSample, Hr> {
+    let tex = d3d.nv12_texture(nv12, w, h)?;
+    let b = mf.surface_buffer(&tex)?;
+    let s = mf.sample()?;
+    // SAFETY: a live sample and buffer; plain attribute writes.
+    unsafe {
+        s.AddBuffer(&b).map_err(hr)?;
+        s.SetSampleTime(time).map_err(hr)?;
+        s.SetSampleDuration(duration.max(1)).map_err(hr)?;
+    }
+    Ok(s)
+}
+
 /// A sample's time, if it has one.
 pub(crate) fn time(s: &IMFSample) -> Option<i64> {
     // SAFETY: a live sample.

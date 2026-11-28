@@ -13,10 +13,11 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-    D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
-    ID3D11Texture2D, ID3D11VideoDevice,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ, D3D11_CPU_ACCESS_WRITE,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAP_READ,
+    D3D11_MAP_WRITE, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
+    ID3D11Multithread, ID3D11Texture2D, ID3D11VideoDevice,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
 use windows::Win32::Graphics::Dxgi::{
@@ -299,6 +300,78 @@ impl D3d {
         // SAFETY: mapped above.
         unsafe { self.context.Unmap(&staging, 0) };
         Ok((luma, chroma))
+    }
+}
+
+impl D3d {
+    /// A D3D11 NV12 texture of `w` × `h` holding `nv12` (tight: `w` × `h` luma bytes, then the
+    /// interleaved chroma rows), written through a staging texture: what a hardware MFT that
+    /// takes only textures is given (AMD's on the RX 9070 XT, 6E Task 33).
+    pub(crate) fn nv12_texture(&self, nv12: &[u8], w: u32, h: u32) -> Result<ID3D11Texture2D, Hr> {
+        let (wu, hu) = (w as usize, h as usize);
+        if nv12.len() < wu * hu + wu * hu.div_ceil(2) {
+            return Err(windows::Win32::Foundation::E_INVALIDARG.0);
+        }
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_NV12,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let staging_desc = D3D11_TEXTURE2D_DESC {
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+            ..desc
+        };
+        let (mut tex, mut staging) = (None, None);
+        // SAFETY: valid descriptions and out-pointers.
+        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut tex)) }
+            .map_err(|e| e.code().0)?;
+        // SAFETY: as above.
+        unsafe {
+            self.device
+                .CreateTexture2D(&staging_desc, None, Some(&mut staging))
+        }
+        .map_err(|e| e.code().0)?;
+        let tex = tex.ok_or(windows::Win32::Foundation::E_POINTER.0)?;
+        let staging = staging.ok_or(windows::Win32::Foundation::E_POINTER.0)?;
+        let _held = Held::enter(&self.lock);
+        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: a staging texture with CPU write access, subresource 0.
+        unsafe {
+            self.context
+                .Map(&staging, 0, D3D11_MAP_WRITE, 0, Some(&mut map))
+        }
+        .map_err(|e| e.code().0)?;
+        let (pitch, base) = (map.RowPitch as usize, map.pData as *mut u8);
+        if pitch < wu || base.is_null() {
+            // SAFETY: mapped above.
+            unsafe { self.context.Unmap(&staging, 0) };
+            return Err(windows::Win32::Foundation::E_INVALIDARG.0);
+        }
+        // NV12 in a mapping: `h` luma rows of `pitch` bytes, then `⌈h/2⌉` chroma rows.
+        for (row, src) in (0..hu).map(|y| (y, &nv12[y * wu..(y + 1) * wu])).chain(
+            (0..hu.div_ceil(2)).map(|y| (hu + y, &nv12[wu * hu + y * wu..wu * hu + (y + 1) * wu])),
+        ) {
+            // SAFETY: row `row < h + ⌈h/2⌉` of the mapping, `wu ≤ pitch` bytes (checked).
+            unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), base.add(row * pitch), wu) };
+        }
+        // SAFETY: mapped above; both textures live, of one format and size.
+        unsafe {
+            self.context.Unmap(&staging, 0);
+            self.context.CopyResource(&tex, &staging);
+        }
+        Ok(tex)
     }
 }
 
