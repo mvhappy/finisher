@@ -145,7 +145,7 @@ func sessionState(display: CGDirectDisplayID = CGMainDisplayID()) -> SessionStat
 
 func findWindow(_ content: SCShareableContent, title: String?, pid: pid_t?) -> SCWindow? {
   let matches = content.windows.filter { w in
-    (title == nil || w.title == title) && (pid == nil || w.owningApplication?.processID == pid) && w.windowLayer == 0
+    (title == nil || (w.title ?? "").contains(title!)) && (pid == nil || w.owningApplication?.processID == pid) && w.windowLayer == 0
   }
   return matches.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
 }
@@ -222,6 +222,8 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
   var frames = 0
   var audioBuffers = 0
   var onError: ((String) -> Void)?
+  /** Set on `queue` once the files are closed: a late sample buffer is dropped, never written. */
+  var closed = false
 
   init(dir: URL, regions: [Region], windowSize: CGSize) throws {
     let fm = FileManager.default
@@ -239,6 +241,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
 
   /** On `queue` only. */
   func write(_ o: [String: Any]) {
+    if closed { return }
     pending.append((jsonLine(o) + "\n").data(using: .utf8)!)
     if pending.count > 64 * 1024 { flush() }
   }
@@ -250,7 +253,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
 
   func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
     let arrival = hostNs()
-    guard sb.isValid, let pts = cmNs(sb.presentationTimeStamp) else { return }
+    guard !closed, sb.isValid, let pts = cmNs(sb.presentationTimeStamp) else { return }
     switch type {
     case .screen: video(sb, pts: pts, arrival: arrival)
     case .audio: audio(sb, pts: pts, arrival: arrival)
@@ -368,7 +371,9 @@ func capture(_ a: Args) async {
   config.width = Int(w.frame.width * scale)
   config.height = Int(w.frame.height * scale)
   config.pixelFormat = kCVPixelFormatType_32BGRA
-  config.minimumFrameInterval = CMTime(value: 1_000_000, timescale: CMTimeScale(refresh * 1_000_000))
+  // Half a refresh: never the limit (frames come only when the window changes), so no refresh is
+  // dropped when the capture's clock and the display's beat against each other.
+  config.minimumFrameInterval = CMTime(value: 1_000_000, timescale: CMTimeScale(2 * refresh * 1_000_000))
   config.queueDepth = 8
   config.showsCursor = false
   config.capturesAudio = a.audio == "window"
@@ -426,6 +431,7 @@ func capture(_ a: Args) async {
       cap.queue.sync {
         cap.write(["type": "stop", "hostNs": hostNs(), "reason": reason, "frames": cap.frames, "audioBuffers": cap.audioBuffers, "samples": cap.samples])
         cap.flush()
+        cap.closed = true
         try? cap.log.close()
         try? cap.pcm.close()
       }

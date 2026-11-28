@@ -200,9 +200,11 @@ async function electronExecutable(shell: Shell): Promise<string> {
 
 async function open(shell: Shell, url: string, visible = false): Promise<{ opened: Opened; close(): Promise<void> }> {
   if (shell === "chromium") {
-    const browser = await chromium.launch({ headless: !visible, args: gpuArgs() });
+    // A visible window (the glass capture) keeps the window's own size and scale: no emulated
+    // viewport, which would pin the content to a guessed inset at a device pixel ratio of 1.
+    const browser = await chromium.launch({ headless: !visible, args: [...gpuArgs(), ...(visible ? ["--window-size=1280,860"] : [])] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(visible ? { viewport: null } : {});
       await page.goto(url);
       return { opened: { page }, close: () => browser.close() };
     } catch (e) {

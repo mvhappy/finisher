@@ -9,6 +9,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { chromium } from "@playwright/test";
 import { checkoutTarget } from "../../../../scripts/fetch-electron-ffmpeg.mjs";
 import { buildTool, check } from "../glass-run.ts";
 
@@ -46,6 +47,11 @@ const step = (what, cmd, args, opts = {}) => {
 };
 
 const tool = buildTool(join(checkoutTarget(), "glass"));
+// The run needs Playwright's full (headed) Chromium, not only the headless shell the other rows use.
+if (values.shell === "chromium" && !existsSync(chromium.executablePath())) {
+  console.error(`glass: Playwright's Chromium is missing (${chromium.executablePath()}): run \`pnpm --filter @finisher/preview exec playwright install chromium\``);
+  process.exit(2);
+}
 if (!values.prepare) {
   const c = check(tool);
   if (!c.ok) {

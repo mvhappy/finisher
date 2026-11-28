@@ -57,6 +57,11 @@ void app.whenReady().then(async () => {
   const shown = process.platform === "win32" && !glass;
   const win = new BrowserWindow({ show: false, width: 1280, height: 720, ...(shown ? { skipTaskbar: true, focusable: false } : {}), webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
   if (shown) win.showInactive();
-  if (glass) win.show();
+  if (glass) {
+    win.show();
+    // macOS: an app launched from a terminal does not come forward on its own.
+    if (process.platform === "darwin") app.focus({ steal: true });
+    win.focus();
+  }
   await win.loadURL(url);
 });

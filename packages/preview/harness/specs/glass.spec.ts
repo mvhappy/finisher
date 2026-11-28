@@ -14,7 +14,7 @@ import type {} from "../harness.ts";
 import { flashBeepProject, record } from "../budgets.ts";
 import { rationalSeconds } from "../flash-beep.ts";
 import { clockMapping } from "../glass.ts";
-import { analyseRunDir, buildTool, check, type Check, type PageRecord, startCapture } from "../glass-run.ts";
+import { analyseRunDir, buildTool, check, type Check, checkClock, type PageRecord, startCapture } from "../glass-run.ts";
 import { expect, test } from "../fixtures.ts";
 
 const GLASS = process.env.FIN_GLASS === "1";
@@ -37,6 +37,9 @@ test.describe("A/V on the glass", () => {
     const tool = process.env.FIN_GLASS_TOOL ?? buildTool(join(target, "glass"));
     const pre = check(tool);
     if (!pre.ok) throw new Error(`the glass capture cannot run: ${pre.problem}`);
+    // The page's clock is mapped to the capture's through Node's `hrtime`: both must be `mach_absolute_time`.
+    const clock = checkClock(tool);
+    if (!clock.ok) throw new Error(`Node's hrtime is not the capture tool's host clock (${clock.outsideMs} ms apart)`);
     const out = process.env.FIN_GLASS_OUT ?? join(target, "glass-runs", `${new Date().toISOString().replace(/[:.]/g, "-")}-${info.project.name}`);
     mkdirSync(out, { recursive: true });
     console.log(`glass run: raw data in ${out}`);
@@ -53,17 +56,22 @@ test.describe("A/V on the glass", () => {
     await page.evaluate((o) => window.__harness.budgets.mount(o), { ws: `${harness.origin.replace(/^http/, "ws")}/rpc`, projectId: p.projectId, timeline: p.timeline, width: W, height: H });
     await page.bringToFront();
 
-    // The window, once the window server lists it uncovered.
+    // The window, once the window server lists it uncovered (a minute, saying what covers it).
     let found: Check | undefined;
-    for (const until = Date.now() + 15_000; Date.now() < until; await page.waitForTimeout(250)) {
+    let said: string | undefined;
+    for (const until = Date.now() + 60_000; Date.now() < until; await page.waitForTimeout(500)) {
       found = check(tool, title);
       if (found.ok) break;
+      if (found.problem !== said) console.log(`glass: waiting for the player window: ${(said = found.problem)}`);
+      await page.bringToFront();
     }
     if (found?.ok !== true || found.window === undefined) throw new Error(`the glass capture cannot run: ${found?.problem ?? "no check"}`);
     // Regions in points from the window's top-left: the page's content is the window's bottom
-    // `innerHeight` (the title bar and toolbar above it); the middle half of each, so a point or
-    // two of misplacement never reaches an edge.
-    const inner = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    // `innerHeight` (the title bar and toolbar above it; the page has no emulated viewport in a
+    // visible window, `fixtures.ts`); the middle half of each, so a point or two of misplacement
+    // never reaches an edge.
+    const inner = await page.evaluate(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio }));
+    if (inner.w < MARK.left + MARK.size || inner.h < H) throw new Error(`the page is ${inner.w} × ${inner.h}: the canvas and the marker need ${MARK.left + MARK.size} × ${H}`);
     const top = found.window.frame[3] - inner.h;
     const regions = [`canvas:${W / 4},${top + H / 4},${W / 2},${H / 2}`, `marker:${MARK.left + MARK.size / 4},${top + MARK.top + MARK.size / 4},${MARK.size / 2},${MARK.size / 2}`];
 
@@ -82,7 +90,7 @@ test.describe("A/V on the glass", () => {
     const cap = await startCapture(tool, ["--title", title, "--out", out, "--seconds", `${Math.ceil(RUNS * (seconds + 8) + 120)}`, "--audio", AUDIO, "--video", VIDEO, ...regions.flatMap((r) => ["--region", r])]);
     let code: number | null;
     const runs: PageRecord["runs"] = [];
-    let marks: PageRecord["marks"];
+    let marks: PageRecord["marks"] | undefined;
     let display: PageRecord["display"] | undefined;
     try {
       // The marker: a fresh `elementtiming` text element (Element Timing reports a first paint
@@ -127,6 +135,8 @@ test.describe("A/V on the glass", () => {
       }, MARK);
 
       for (let k = 0; k < RUNS; k++) {
+        const ended = cap.ended();
+        if (ended !== undefined) throw new Error(`the capture tool ended before run ${k + 1} of ${RUNS} (${ended}); raw data so far in ${out}`);
         const r = await page.evaluate((s) => window.__harness.budgets.play(s), seconds);
         const s = r.report.scheduler;
         if (s !== undefined) display = { os: s.display.os, browser: s.display.browser, offsetMs: s.display.offsetMs, measured: s.display.measured };
@@ -137,20 +147,41 @@ test.describe("A/V on the glass", () => {
     } finally {
       code = await cap.stop();
       await page.evaluate(() => window.__harness.budgets.close()).catch(() => undefined);
+      // The page's half of the raw data, kept whatever happened, so the folder can be analysed again.
+      const after = await mapping().catch(() => before);
+      const ev = p.tl.events;
+      const rec: PageRecord = {
+        shell: info.project.name,
+        userAgent: await page.evaluate(() => navigator.userAgent).catch(() => ""),
+        title,
+        display: display ?? { os: "unknown", browser: "unknown", offsetMs: 0, measured: false },
+        mapping: { before, after },
+        runs,
+        marks: marks ?? [],
+        canvasRegion: "canvas",
+        markerRegion: "marker",
+        timeline: { firstMs: ev[0]!.seconds * 1000, periodMs: (ev[1]!.seconds - ev[0]!.seconds) * 1000 },
+      };
+      writeFileSync(join(out, "page.json"), JSON.stringify(rec, null, 2));
     }
-    const after = await mapping();
-    expect(code, "the capture tool's exit (3: the session locked or the display slept; 4: the stream failed)").toBe(0);
+    // Analysed before the run is judged, so a failed run still leaves its result beside its data.
+    let res: ReturnType<typeof analyseRunDir> | undefined;
+    let failed: unknown;
+    try {
+      res = analyseRunDir(out);
+      writeFileSync(join(out, "result.json"), JSON.stringify(res, null, 2));
+    } catch (e) {
+      failed = e;
+    }
+    expect(code, `the capture tool's exit (3: the session locked or the display slept; 4: the stream failed): ${cap.ended() ?? ""}; ${out}`).toBe(0);
     if (display === undefined) throw new Error("the player reported no scheduler (the fallback player ran: no WebGPU?)");
-
-    const rec: PageRecord = { shell: info.project.name, userAgent: await page.evaluate(() => navigator.userAgent), title, display, mapping: { before, after }, runs, marks, canvasRegion: "canvas", markerRegion: "marker" };
-    writeFileSync(join(out, "page.json"), JSON.stringify(rec, null, 2));
-    const res = analyseRunDir(out);
-    writeFileSync(join(out, "result.json"), JSON.stringify(res, null, 2));
+    if (res === undefined) throw new Error(`the analysis of ${out} failed: ${failed instanceof Error ? failed.message : String(failed)}`);
     const a = res.analysis;
     const v = record(info, "glass", res.rows, {
       out,
       refreshHz: found.refreshHz,
       window: found.window,
+      page: inner,
       audio: AUDIO,
       video: VIDEO,
       display,
