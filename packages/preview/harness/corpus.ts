@@ -97,6 +97,16 @@ const serve = (dir: string) => async (route: Route) => {
   return route.fulfill({ status: 200, headers: { "Content-Type": type, "Cross-Origin-Resource-Policy": "same-origin" }, body: readFileSync(path) });
 };
 
+/** Serves the parity build alone at `parity-wasm/` beside the page (rows that only read frame ids). */
+export async function serveParityWasm(page: Page): Promise<void> {
+  await page.route("**/harness/parity-wasm/**", serve(parity()));
+}
+
+/** Serves `dir`'s files at `<prefix>/` beside the page (whole files, no ranges). */
+export async function serveDir(page: Page, prefix: string, dir: string): Promise<void> {
+  await page.route(`**/harness/${prefix}/**`, serve(dir));
+}
+
 /** Serves the corpus at `parity-corpus/` and the parity build at `parity-wasm/` beside the page. */
 export async function serveParity(page: Page): Promise<void> {
   await page.route("**/harness/parity-corpus/**", serve(CORPUS_OUT));
