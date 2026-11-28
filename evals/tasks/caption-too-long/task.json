@@ -118,6 +118,16 @@
         },
         "text": "Concord returned to its place amidst the tents, and the English and the French sat down to supper together."
       }
+    },
+    {
+      "id": "first-split",
+      "required": true,
+      "pred": {
+        "type": "itemCount",
+        "kind": "caption",
+        "op": "ge",
+        "n": 35
+      }
     }
   ],
   "needs": [],

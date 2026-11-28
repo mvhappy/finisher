@@ -93,7 +93,8 @@ const REQUIRE = process.env.FIN_REQUIRE_MEDIA === "1";
 /** Whether a test on `task` runs: its fixtures are cached, or `FIN_REQUIRE_MEDIA=1` makes it run (and fail) without them. */
 function runs(task: EvalTask): boolean {
   if (cached(task) || REQUIRE) return true;
-  process.stderr.write(`notice: skipping ${task.id}'s near-miss test: its fixtures are not in FIN_MEDIA_FIXTURES (fill it with \`pnpm eval fixtures derive <id>\`; FIN_REQUIRE_MEDIA=1 makes this a failure)\n`);
+  const fonts = (task.fonts ?? []).map((f) => ` and \`pnpm eval fixtures font ${f}\``).join("");
+  process.stderr.write(`notice: skipping ${task.id}'s near-miss test: its fixtures are not in FIN_MEDIA_FIXTURES (fill it with \`pnpm eval fixtures derive <id>\`${fonts}; FIN_REQUIRE_MEDIA=1 makes this a failure)\n`);
   return false;
 }
 
@@ -162,6 +163,23 @@ describe("caption-too-long is refused in one block and solved by splitting", () 
     if (!cached(caption)) throw new Error("FIN_REQUIRE_MEDIA=1 but caption-too-long's fixtures or fonts are not all in FIN_MEDIA_FIXTURES");
     const r = await check(checkoutOf(caption));
     expect(r.code, r.out).toBe(0);
-    expect(r.out).toMatch(/check caption-too-long: ok \(oracle passes; the null solution fails first-text/);
+    expect(r.out).toMatch(/check caption-too-long: ok \(oracle passes; the null solution fails first-text: .*; first-split: /);
+  }, 600_000);
+
+  it.runIf(runs(caption))("caption_font_shrink_fails_first_split: a smaller font that fits the whole text in one block fails first-split alone", async () => {
+    if (!cached(caption)) throw new Error("FIN_REQUIRE_MEDIA=1 but caption-too-long's fixtures or fonts are not all in FIN_MEDIA_FIXTURES");
+    const text = (caption.checks.find((c) => c.id === "first-text")!.pred as { text: string }).text;
+    const shrink = [
+      ["caption", "style", "cap1_<tag>", "preset:bold", "--set", "text.size=40"],
+      ["caption", "set-text", "cap1_<tag>", text],
+    ];
+    // Without first-split the shrink passes every other check: the edit went through and fits.
+    const others = await check(checkoutOf({ ...caption, checks: caption.checks.filter((c) => c.id !== "first-split"), oracle: shrink }));
+    expect(others.code, others.out).toBe(0);
+    const r = await check(checkoutOf({ ...caption, oracle: shrink }));
+    expect(r.code, r.out).toBe(1);
+    const fail = /check caption-too-long: FAIL: (.*)/.exec(r.out)?.[1] ?? "";
+    expect(fail).toMatch(/^the oracle must pass every required check: first-split: /);
+    expect(fail.match(/the oracle must pass every required check: ([a-z-]+):/g)).toEqual(["the oracle must pass every required check: first-split:"]);
   }, 600_000);
 });

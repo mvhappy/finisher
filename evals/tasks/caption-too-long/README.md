@@ -34,18 +34,24 @@ recover, for instance by `fin caption split` and a `set-text` on each half.
 - `first-text` (`captionText` of 0 to 2.786 s): the blocks over that range (each counted when more
   than half of it is inside), joined by one space, read the brief's text after whitespace
   normalisation.
+- `first-split` (`itemCount` of caption items ≥ 35): setup makes 34 blocks, so the text must have
+  gone into more blocks. Without it a smaller font on the first block (`fin caption style
+  cap1_<tag> preset:bold --set text.size=40`, then the one-block `set-text`) passed every other
+  check: the text fits, covers the range and reads right.
 
 **Oracle:** `caption split cap1_<tag> --word 3` (binds `cap35_<tag>`), then `set-text` of
 "Concord returned to its place amidst the tents," on `cap1_<tag>` and of "and the English and
 the French sat down to supper together." on `cap35_<tag>`. `pnpm eval check`: passes every
-check. **Null solution** fails `first-text` (the block reads the setup's 36 characters).
+check. **Null solution** fails `first-text` (the block reads the setup's 36 characters) and
+`first-split` (34 blocks).
 `packages/eval/src/speech-tasks.test.ts` also proves that the one-block `set-text` is refused
-`CAPTION_OVERFLOW` and that a solution trying only that fails `first-text` alone.
+`CAPTION_OVERFLOW`, that a solution trying only that fails `first-text` (and `first-split`), and
+that the font shrink above fails `first-split` alone.
 
 **Known gaps:**
-- A smaller font size on the first block (`fin caption style … --set size=…`) would pass too:
-  the checks ask that the text fits and covers the range, not how (not tried; it is a recovery
-  as well).
+- A font shrink on the first block combined with an unrelated split elsewhere (any other block
+  split in two) passes: `first-split` counts blocks on the timeline, not blocks over the first
+  range.
 - The captions follow the speech only roughly (words spread by their characters within each
   utterance); no check reads their timing beyond the first block's range.
 - `needs` is empty: the captions come from the corpus transcript, not from 8C (the plan's
