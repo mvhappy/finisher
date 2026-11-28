@@ -27,6 +27,7 @@
 (deny file-write-create (vnode-type FIFO))
 (allow mach-lookup
     (global-name "com.apple.MTLCompilerService")
+    (global-name "com.apple.audio.AudioComponentRegistrar")
     (global-name "com.apple.coremedia.videodecoder")
     (global-name "com.apple.coremedia.videoencoder")
     (global-name "com.apple.trustd.agent"))

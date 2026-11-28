@@ -12,3 +12,7 @@ com.apple.MTLCompilerService
 com.apple.coremedia.videodecoder
 com.apple.coremedia.videoencoder
 com.apple.trustd.agent
+# AudioToolbox's component registry (#189): without it AudioToolbox knows no AAC codec under the
+# profile, and an export's AAC encoder fails to open (`CODEC_UNAVAILABLE {backend:
+# audiotoolbox}`, the e2e render scenario's social template).
+com.apple.audio.AudioComponentRegistrar
