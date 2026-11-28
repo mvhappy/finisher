@@ -342,7 +342,7 @@ for (const [name, launch] of ENGINES) {
 
   test(`prefills_from_a_seed_${name}`, async (t) => {
     const words = "one two three four five six".split(" ");
-    const seed = { clip: "c1", source: "mfa-3.4.4/english_mfa", words: words.map((text, k) => (k === 5 ? { text } : { text, startMs: 500 + k * 500, endMs: 800 + k * 500 })) };
+    const seed = { clip: "c1", source: "mfa-3.4.4/english_mfa-v3.1.0", words: words.map((text, k) => (k === 5 ? { text } : { text, startMs: 500 + k * 500, endMs: 800 + k * 500 })) };
     const page = await open(t, name, launch, {}, { marks: null, seed });
     if (!page) return;
     assert.ok(await page.isVisible("#prefill"), "the marks are shown as pre-filled");
@@ -356,7 +356,7 @@ for (const [name, launch] of ENGINES) {
     await page.click("#words span >> nth=0");
     await page.keyboard.press("]");
     assert.equal(await page.getAttribute("#words span >> nth=0", "title"), "505–800 ms");
-    assert.equal(await page.evaluate(() => localStorage.getItem("speech-label:en:c1:seed")), JSON.stringify("mfa-3.4.4/english_mfa"));
+    assert.equal(await page.evaluate(() => localStorage.getItem("speech-label:en:c1:seed")), JSON.stringify("mfa-3.4.4/english_mfa-v3.1.0"));
     await page.reload();
     await page.waitForFunction(() => document.getElementById("clipname").textContent === "c1");
     assert.equal(await page.getAttribute("#words span >> nth=0", "title"), "505–800 ms", "the draft, not the seed");
@@ -368,13 +368,13 @@ for (const [name, launch] of ENGINES) {
     await page.keyboard.press("s");
     await page.keyboard.press("Control+s");
     await page.waitForFunction(() => /^saved/.test(document.getElementById("msg").textContent));
-    assert.equal(await savedSeed(), "mfa-3.4.4/english_mfa");
+    assert.equal(await savedSeed(), "mfa-3.4.4/english_mfa-v3.1.0");
     assert.equal(await page.evaluate(() => localStorage.getItem("speech-label:en:c1:seed")), null, "the save drops the draft's seed");
   });
 
   test(`a_draft_from_before_the_seed_wins_${name}`, async (t) => {
     const words = "one two three four five six".split(" ");
-    const seed = { clip: "c1", source: "mfa-3.4.4/english_mfa", words: words.map((text, k) => ({ text, startMs: 500 + k * 500, endMs: 800 + k * 500 })) };
+    const seed = { clip: "c1", source: "mfa-3.4.4/english_mfa-v3.1.0", words: words.map((text, k) => ({ text, startMs: 500 + k * 500, endMs: 800 + k * 500 })) };
     const own = words.map((_, k) => ({ startMs: 400 + k * 500, endMs: 700 + k * 500 }));
     const page = await open(t, name, launch, {}, { marks: own, seed });
     if (!page) return;

@@ -19,7 +19,8 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clipFixtures, fetchFixtures, readLists } from "../speech-fixtures.mjs";
-import { LABELLER, SEED, TOOL, keyOf, outcome, readClips, readLabels, readSeed, validateLabel, wordsOf } from "../speech-labels.mjs";
+import { seedsDir, validateSeed } from "../speech-seeds.mjs";
+import { LABELLER, SEED, TOOL, keyOf, outcome, readClips, readLabels, validateLabel, wordsOf } from "../speech-labels.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ID = /^[A-Za-z0-9._-]+$/;
@@ -76,6 +77,16 @@ function parseOrigin(text) {
  * `lang`): the languages served, the first the default; `files`: Map clip id → its audio in the
  * cache (checked by hash before this is called); `token`: a fixed token (else a random one);
  * `publicOrigin`: the origin a proxy in front answers on, accepted besides the loopback one. */
+/** The valid seed for `clip` of `lang` under `root`, or undefined (none, unreadable or invalid). */
+function readSeed(root, lang, clip) {
+  try {
+    const seed = JSON.parse(readFileSync(join(seedsDir(root), lang, `${clip.id}.json`), "utf8"));
+    return validateSeed(seed, clip).length ? undefined : seed;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function startServer({ root, lang, langs = lang ? [lang] : [], doc, files, token = randomBytes(32).toString("hex"), publicOrigin, toolVersion = "unknown", port = 0, today = () => new Date().toISOString().slice(0, 10) }) {
   if (!langs.length) throw new Error("no language to serve");
   const byLang = new Map();

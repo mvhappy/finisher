@@ -413,7 +413,7 @@ test("fallback_wav_leads_with_silence", () => {
   assert.equal(v.getInt16(44 + 2 * lead, true), 16384, "the span follows it");
 });
 
-const SOURCE = "mfa-3.4.4/english_mfa";
+const SOURCE = "mfa-3.4.4/english_mfa-v3.1.0";
 /** Writes Lane E's seed for `id`: `testdata/speech-gate/seeds/<lang>/<id>.json`. */
 function writeSeed(root, id, seed, lang = "en") {
   const dir = join(root, "testdata/speech-gate/seeds", lang);
@@ -448,11 +448,11 @@ test("a_saved_label_records_its_seed_and_hides_it_after", async (t) => {
   rmSync(join(s.root, "testdata/speech-gate/seeds"), { recursive: true });
   assert.equal((await post(s, "c1", words, {}, { seed: SOURCE })).status, 200);
   assert.equal(JSON.parse(readFileSync(out, "utf8")).seed, SOURCE);
-  for (const other of [null, "mfa-3.4.4/other_model"]) assert.equal((await post(s, "c1", words, {}, { seed: other })).status, 400, `a re-save keeps the saved seed, not ${other}`);
+  for (const other of [null, "mfa-3.4.4/other_model-v1.0.0"]) assert.equal((await post(s, "c1", words, {}, { seed: other })).status, 400, `a re-save keeps the saved seed, not ${other}`);
   // A draft that started from a seed stays saveable after the seed file was re-made or removed.
   const c2 = [{ text: "four", startMs: 0, endMs: 10 }, { text: "five", startMs: 10, endMs: 20 }];
-  assert.equal((await post(s, "c2", c2, {}, { seed: "mfa-3.4.3/english_us_arpa" })).status, 200);
-  assert.equal(JSON.parse(readFileSync(join(s.root, "testdata/speech-gate/labels/en/c2.json"), "utf8")).seed, "mfa-3.4.3/english_us_arpa");
+  assert.equal((await post(s, "c2", c2, {}, { seed: "mfa-3.4.3/english_us_arpa-v3.0.0" })).status, 200);
+  assert.equal(JSON.parse(readFileSync(join(s.root, "testdata/speech-gate/labels/en/c2.json"), "utf8")).seed, "mfa-3.4.3/english_us_arpa-v3.0.0");
   // Without a seed the label says null.
   const s2 = await start(t);
   assert.equal((await post(s2, "c2", c2)).status, 200);
