@@ -408,6 +408,19 @@ impl Index {
         Ok(true)
     }
 
+    /// Pins every entry made from `fingerprint` for `holder`; how many it did not hold already.
+    pub fn pin_fingerprint(&self, fingerprint: &str, holder: &str) -> Result<u64, CoreError> {
+        let n = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO pins (ref, holder) \
+                 SELECT ref, ?2 FROM entries WHERE fingerprint = ?1",
+                params![fingerprint, holder],
+            )
+            .map_err(db)?;
+        Ok(n as u64)
+    }
+
     /// Removes `holder`'s pin of `artifact`, or with `None` every pin of `holder`; how many.
     pub fn unpin(&self, artifact: Option<&str>, holder: &str) -> Result<u64, CoreError> {
         let n = match artifact {

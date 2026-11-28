@@ -9,7 +9,8 @@
 //!   (Decision 14, `commit.rs`); resolves to `{entry, existed}`.
 //! - `get(ref, projectId?)`, `find(fingerprint, kind, runtimeJson?, projectId?)` (both touch the
 //!   last use; with a project, only an artifact serving it), `serve(projectId, ref)`,
-//!   `projectsOf(ref)`, `pin`/`unpin(ref, holder)`, `release(holder)`, `pinsOf(ref)`,
+//!   `projectsOf(ref)`, `pin`/`unpin(ref, holder)`, `pinFingerprint(fingerprint, holder)`,
+//!   `release(holder)`, `pinsOf(ref)`,
 //!   `status()`, `gc(targetBytes?)`, `setCap(capBytes?)`, `fileOf(ref)`.
 //! - `transcriptPage(ref, cursor, maxBytes, expect?)`, `transcriptMarks(ref, set, fromMs, toMs,
 //!   maxMarks)`, `listing(fingerprints, projectId?)`: the read side (8C Task 17, `read.rs`),
@@ -29,6 +30,7 @@ mod index;
 #[cfg_attr(test, allow(dead_code))] // called from JS only
 mod pcm_copy;
 mod read;
+mod retain;
 mod store;
 
 use std::path::PathBuf;
@@ -313,7 +315,7 @@ impl AnalysisCache {
         self.run(env, move |c| c.projects_of(&artifact))
     }
 
-    /// Pins `ref` for `holder` (`job:<id>`, `project:<id>`); false when there is no such entry.
+    /// Pins `ref` for `holder` (`job:<id>`, `project:<id>`, `refresh:<txId>`); false when there is no such entry.
     #[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
     pub fn pin<'e>(&self, env: &'e Env, artifact: String, holder: String) -> Result<Object<'e>> {
         self.run(env, move |c| c.pin(&artifact, &holder))
@@ -322,6 +324,20 @@ impl AnalysisCache {
     #[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
     pub fn unpin<'e>(&self, env: &'e Env, artifact: String, holder: String) -> Result<Object<'e>> {
         self.run(env, move |c| c.unpin(&artifact, &holder))
+    }
+
+    /// Pins every entry made from the content `fingerprint` for `holder` (`refresh:<txId>`, 6E
+    /// Task 29); how many it newly pinned.
+    #[napi(catch_unwind, ts_return_type = "Promise<number>")]
+    pub fn pin_fingerprint<'e>(
+        &self,
+        env: &'e Env,
+        fingerprint: String,
+        holder: String,
+    ) -> Result<Object<'e>> {
+        self.run(env, move |c| {
+            c.pin_fingerprint(&fingerprint, &holder).map(|n| n as f64)
+        })
     }
 
     /// Removes every pin of `holder`; how many.
