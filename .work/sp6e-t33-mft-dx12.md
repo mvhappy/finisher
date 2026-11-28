@@ -19,4 +19,7 @@ after the per-machine quality check; an H.264 export never signals a level its s
 - The owner decision above (spec 6 §6.1, plan Task 33 note).
 
 ## Last verification
-- See the push of 2026-11-28 after the review fixes (report).
+- Windows (FIN_REQUIRE_PLATFORM_CODECS=1): release check w/o testing, policy, codecs lib mf::,
+  mf_encode 16/16, probe_mf 4/4, media_render_t5 windows_h264 10/10, platform 1/1.
+- Linux: fin-codecs/fin-media/fin-errors (only base export_severity_6d fails), no-testing
+  checks, workspace clippy, gates 59/59, vitest media-encoder-quality 21/21.
