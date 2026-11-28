@@ -17,8 +17,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fetchPinned, sha256File, sha256Hex } from "./archive.mjs";
+import { Readable } from "node:stream";
+import { extractTarGz, extractZip, fetchPinned, sha256File, sha256Hex } from "./archive.mjs";
 import { MANIFEST, checkManifest } from "./check-eval-fixtures.mjs";
+import { RUN, wav } from "./fixture-recipes.mjs";
+
+export { RUN, wav };
 
 /** Hex digits of the SHA-256 that name an item's cache folder. */
 export const PREFIX = 16;
@@ -115,6 +119,7 @@ export async function fetchItem(m, id, { cacheDir, root, fetchFn = fetch }) {
   checkDestination(cacheDir, root);
   const it = itemOf(m, id);
   if (it.derived) throw new Error(`${id} is derived, never fetched: run \`node scripts/fixture-cache.mjs derive ${id}\``);
+  if (it.member) return (await fetchMembers(m, [id], { cacheDir, root, fetchFn }))[0];
   const dest = cachePath(cacheDir, it);
   guardDest(dest, root);
   const opts = { fetchFn, label: id, bytes: it.bytes };
@@ -131,6 +136,109 @@ export async function fetchItem(m, id, { cacheDir, root, fetchFn = fetch }) {
   }
 }
 
+/** How the body is cut up on its way to the unpacker, and how far a read may run ahead of a
+ * member's end before that member's own `within` counts as passed. */
+const PIECE = 16 * 1024;
+const SLACK = 256 * 1024;
+
+/** The body of `res`, ended once more than `within` bytes would pass (`state.cut` says so); `state.read` counts what passed. */
+async function* boundedBody(res, within, state) {
+  let n = 0;
+  const reader = res.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      // In pieces of at most PIECE bytes, so the unpacking never runs far behind `state.read`.
+      for (let at = 0; at < value.length; at += PIECE) {
+        const piece = value.subarray(at, at + PIECE);
+        if (n + piece.length > within) {
+          state.cut = true;
+          state.read = within;
+          yield Buffer.from(piece.subarray(0, within - n));
+          return;
+        }
+        n += piece.length;
+        state.read = n;
+        yield Buffer.from(piece);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+/**
+ * Fetches the `member` items `ids` (each one file inside the archive at its `url`) that are not
+ * in the cache, reading each archive once for all of them: a `.tar.gz` is streamed and the read
+ * stops after the last listed member, a `.zip` is downloaded whole into a stage first. Either
+ * read stops at the largest `within` of the group, and each member is held to its own (see
+ * `own` below), so a member that is not where its pin says never pulls a whole corpus. Each member must have its pinned SHA-256 and size; a cached file with
+ * another hash is deleted. Returns the cached paths, in the order of `ids`.
+ */
+export async function fetchMembers(m, ids, { cacheDir, root, fetchFn = fetch }) {
+  checkDestination(cacheDir, root);
+  const out = new Map();
+  const groups = new Map();
+  for (const id of ids) {
+    const it = itemOf(m, id);
+    if (!it.member) throw new Error(`${id} is not an archive member`);
+    const dest = cachePath(cacheDir, it);
+    guardDest(dest, root);
+    if (existsSync(dest)) {
+      if ((await sha256File(dest)) === it.sha256) {
+        out.set(id, dest);
+        continue;
+      }
+      rmSync(dest, { force: true });
+    }
+    if (!groups.has(it.url)) groups.set(it.url, []);
+    groups.get(it.url).push(it);
+  }
+  for (const [url, group] of groups) {
+    const within = Math.max(...group.map((it) => it.member.within));
+    const label = group.map((it) => it.id).join(", ");
+    mkdirSync(cacheDir, { recursive: true });
+    const stage = mkdtempSync(join(cacheDir, ".stage-"));
+    try {
+      const state = { cut: false, read: 0 };
+      // Each member is held to its own `within`: in a `.tar.gz`, by the bytes read when it is
+      // written (the read runs up to SLACK ahead of the unpacking, which is allowed); a `.zip`
+      // is read whole, so its size must be within every member's.
+      const own = (it, read, slack = SLACK) => {
+        if (read > it.member.within + slack) throw new Error(`${it.id}: read ${read} bytes of ${url} before it was complete, more than its within (${it.member.within} bytes)`);
+      };
+      const want = new Map(group.map((it, i) => [it.member.path, { dest: join(stage, `${i}-${it.file}`), sha256: it.sha256, bytes: it.bytes, onEnd: () => own(it, state.read) }]));
+      const res = await fetchFn(url, { redirect: "follow" });
+      if (!res.ok || !res.body) throw new Error(`${label}: HTTP ${res.status}`);
+      try {
+        if (/\.zip$/i.test(new URL(url).pathname)) {
+          const chunks = [];
+          for await (const c of boundedBody(res, within, state)) chunks.push(c);
+          if (state.cut) throw new Error("cut");
+          for (const it of group) own(it, state.read, 0);
+          writeFileSync(join(stage, "archive.zip"), Buffer.concat(chunks), { flag: "wx" });
+          extractZip(join(stage, "archive.zip"), want);
+        } else await extractTarGz(Readable.from(boundedBody(res, within, state), { highWaterMark: 1 }), want);
+      } catch (e) {
+        if (state.cut) throw new Error(`${label}: read more than the pinned within (${within} bytes) of ${url} without the listed members`);
+        throw new Error(e.message.includes(url) ? e.message : `${label}: ${e.message}`);
+      }
+      group.forEach((it, i) => {
+        const staged = join(stage, `${i}-${it.file}`);
+        if (statSync(staged).size !== it.bytes) throw new Error(`${it.id}: ${statSync(staged).size} bytes, the pin says ${it.bytes}`);
+        const dest = cachePath(cacheDir, it);
+        guardDest(dest, root);
+        renameSync(staged, dest);
+        out.set(it.id, dest);
+      });
+    } finally {
+      rmSync(stage, { recursive: true, force: true });
+    }
+  }
+  return ids.map((id) => out.get(id));
+}
+
 /** Builds `id` from its sources by its recipe (a `url` item is fetched). */
 export async function deriveItem(m, id, opts) {
   checkDestination(opts.cacheDir, opts.root);
@@ -140,8 +248,11 @@ export async function deriveItem(m, id, opts) {
   guardDest(dest, opts.root);
   if (existsSync(dest) && (await sha256File(dest)) === it.sha256) return dest;
   const from = typeof it.derived.from === "string" ? [it.derived.from] : it.derived.from;
+  // Members of one archive are read together, in one pass, before the sources are resolved.
+  const members = from.filter((f) => itemOf(m, f).member);
+  if (members.length) await fetchMembers(m, members, opts);
   const inputs = [];
-  for (const f of from) inputs.push({ id: f, bytes: readFileSync(await deriveItem(m, f, opts)) });
+  for (const f of from) inputs.push({ id: f, file: itemOf(m, f).file, bytes: readFileSync(await deriveItem(m, f, opts)) });
   const out = RUN[it.derived.recipe.kind](it, inputs);
   const got = sha256Hex(out);
   if (got !== it.sha256 || out.length !== it.bytes) {
@@ -155,103 +266,6 @@ export async function deriveItem(m, id, opts) {
   renameSync(part, dest);
   return dest;
 }
-
-/** RIFF WAVE, PCM or float, as the recipes read and write it. `encode` writes the canonical
- * 44-byte header (only `fmt ` and `data`), so an output depends on the samples alone. */
-export const wav = {
-  decode(buf) {
-    if (buf.length < 12 || buf.toString("latin1", 0, 4) !== "RIFF" || buf.toString("latin1", 8, 12) !== "WAVE") throw new Error("not a WAV file");
-    let fmt;
-    let data;
-    for (let at = 12; at + 8 <= buf.length; ) {
-      const id = buf.toString("latin1", at, at + 4);
-      const size = buf.readUInt32LE(at + 4);
-      const body = buf.subarray(at + 8, Math.min(buf.length, at + 8 + size));
-      if (id === "fmt ") {
-        const tag = body.readUInt16LE(0);
-        fmt = { format: tag === 0xfffe ? body.readUInt16LE(24) : tag, channels: body.readUInt16LE(2), rate: body.readUInt32LE(4), bits: body.readUInt16LE(14) };
-      } else if (id === "data") data = body;
-      at += 8 + size + (size & 1);
-    }
-    if (!fmt || !data) throw new Error("a WAV file without fmt or data");
-    if (fmt.format !== 1 && fmt.format !== 3) throw new Error(`WAV format ${fmt.format} is neither PCM nor float`);
-    if (!fmt.channels || !fmt.bits || fmt.bits % 8) throw new Error("a WAV file with no whole-byte frames");
-    return { fmt, data };
-  },
-  encode({ format, channels, rate, bits }, data) {
-    const h = Buffer.alloc(44);
-    const block = (channels * bits) / 8;
-    h.write("RIFF", 0, "latin1");
-    h.writeUInt32LE(36 + data.length, 4);
-    h.write("WAVEfmt ", 8, "latin1");
-    h.writeUInt32LE(16, 16);
-    h.writeUInt16LE(format, 20);
-    h.writeUInt16LE(channels, 22);
-    h.writeUInt32LE(rate, 24);
-    h.writeUInt32LE(rate * block, 28);
-    h.writeUInt16LE(block, 32);
-    h.writeUInt16LE(bits, 34);
-    h.write("data", 36, "latin1");
-    h.writeUInt32LE(data.length, 40);
-    return Buffer.concat([h, data, data.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0)]);
-  },
-};
-
-const sameFmt = (a, b) => a.format === b.format && a.channels === b.channels && a.rate === b.rate && a.bits === b.bits;
-/** The first frame at or after `us` (exact: integer microseconds times an integer rate). */
-const frameAt = (us, rate) => Number((BigInt(us) * BigInt(rate) + 999_999n) / 1_000_000n);
-
-const XML_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-const unescapeXml = (s) =>
-  s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
-    if (e[0] !== "#") return XML_ENTITIES[e] ?? all;
-    return String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
-  });
-const attrs = (s) => Object.fromEntries([...s.matchAll(/([\w:.-]+)\s*=\s*"([^"]*)"/g)].map((a) => [a[1], unescapeXml(a[2])]));
-const secondsToUs = (s, at) => {
-  if (!/^\d+(\.\d+)?$/.test(s ?? "")) throw new Error(`${at}: a word without a start or end time`);
-  return Math.round(Number(s) * 1e6);
-};
-
-/** Each recipe kind: `(item, [{id, bytes}]) → Buffer`. Pure functions of the sources' bytes. */
-export const RUN = {
-  segment(it, [src]) {
-    const { fmt, data } = wav.decode(src.bytes);
-    const block = (fmt.channels * fmt.bits) / 8;
-    const frames = Math.floor(data.length / block);
-    const [a, b] = [frameAt(it.segment.startUs, fmt.rate), frameAt(it.segment.endUs, fmt.rate)];
-    if (b > frames) throw new Error(`${it.id}: the segment ends after ${src.id} (${frames} frames)`);
-    return wav.encode(fmt, data.subarray(a * block, b * block));
-  },
-  concat(it, inputs) {
-    const parts = inputs.map((x) => ({ id: x.id, ...wav.decode(x.bytes) }));
-    const fmt = parts[0].fmt;
-    for (const p of parts) if (!sameFmt(p.fmt, fmt)) throw new Error(`${it.id}: the format differs between ${parts[0].id} and ${p.id}`);
-    return wav.encode(fmt, Buffer.concat(parts.map((p) => p.data)));
-  },
-  amiWords(it, inputs) {
-    const { asset, speakers, fillers = [] } = it.derived.recipe;
-    const filler = new Set(fillers.map((f) => f.toLowerCase()));
-    const rows = [];
-    for (const x of inputs) {
-      const head = x.bytes.toString("latin1", 0, 200);
-      const text = x.bytes.toString(/encoding="(ISO-8859-1|latin-?1)"/i.test(head) ? "latin1" : "utf8");
-      for (const w of text.matchAll(/<w\b([^>]*?)>([^<]*)<\/w>/g)) {
-        const a = attrs(w[1]);
-        if (a.punc === "true") continue;
-        const id = a["nite:id"];
-        if (!id) throw new Error(`${x.id}: a word without nite:id`);
-        const word = unescapeXml(w[2]).trim();
-        const row = { asset, id, startUs: secondsToUs(a.starttime, id), endUs: secondsToUs(a.endtime, id), text: word };
-        if (filler.has(word.toLowerCase())) row.filler = true;
-        row.speaker = speakers[x.id];
-        rows.push(row);
-      }
-    }
-    rows.sort((p, q) => p.startUs - q.startUs || p.endUs - q.endUs || (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
-    return Buffer.from(`${JSON.stringify(rows)}\n`);
-  },
-};
 
 function arg(argv, flag) {
   const i = argv.indexOf(flag);

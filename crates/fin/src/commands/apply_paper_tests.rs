@@ -20,7 +20,7 @@ fn no_transcript_names_fin_transcript() {
     assert!(e.message.contains("clip c1"), "{e:?}");
     let fix = e.fix.as_deref().unwrap();
     assert!(fix.contains("fin transcript show c1"), "{e:?}");
-    assert!(fix.contains(NO_ANALYZER_FIX), "{e:?}");
+    assert!(fix.contains(NOT_ANALYZED_FIX), "{e:?}");
     // Any other refusal is the server's, unchanged.
     let e = missing(CoreError::new("SERVER_UNAVAILABLE", "down"), "c1");
     assert_eq!((e.code.as_str(), e.fix), ("SERVER_UNAVAILABLE", None));

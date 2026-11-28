@@ -1,5 +1,5 @@
-//! The `analysis` and `models` groups' answers (arch D54 outputs; plan 8C Task 20a), as the
-//! read RPCs send them (`packages/contracts/src/analysis.ts`, `analysis-models.ts`): stored
+//! The `analysis` and `models` groups' answers (arch D54 outputs; plan 8C Tasks 20a, 20b), as
+//! the RPCs send them (`packages/contracts/src/analysis.ts`, `analysis-models.ts`): stored
 //! types are `fin_core`'s (`Transcript`, `Mark`, `MarkSet`) and `fin-plugin-api`'s (`ModelInfo`).
 
 use std::collections::BTreeMap;
@@ -52,7 +52,7 @@ resolved! {
     }
 
     /// `fin analysis status`: what the project can read (`ready`), the analyses in progress
-    /// (`making`, empty until 8C's run half), and with `--cache` the cache's totals.
+    /// (`making`), and with `--cache` the cache's totals.
     AnalysisStatusOutput {
         pub ready: Vec<AnalysisReady>,
         pub making: Vec<AnalysisMaking>,
@@ -73,9 +73,29 @@ resolved! {
         pub last_use_at: UnixMs,
     }
 
-    /// An analysis in progress (none until 8C's run half).
+    /// An analysis this server is making for the project: `feed` while the input's `pcm16m`
+    /// feed is made, then its `plugin.analyze` job's state; the analyzer by its qualified id.
     AnalysisMaking {
         pub artifact: String,
+        pub kind: String,
+        pub analyzer: String,
+        pub fingerprint: String,
+        pub assets: Vec<String>,
+        pub state: MakingState,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
+        pub job: Option<String>,
+        pub started_at: UnixMs,
+    }
+
+    /// A model a run fetches before the analysis runs (8C Decision 11): its size, licence and
+    /// attribution.
+    RunModel {
+        pub id: String,
+        pub bytes: u64,
+        pub licence: String,
+        #[serde(default)]
+        pub attribution: Option<String>,
     }
 
     /// The cache's totals.
@@ -93,3 +113,64 @@ resolved! {
         pub models: Vec<ModelInfo>,
     }
 }
+
+/// Where an analysis in progress is.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum MakingState {
+    Feed,
+    Queued,
+    Running,
+    Paused,
+}
+
+/// `analysis.run`'s `state`: `ready` (cached: `analysis.get` answers it) or `making`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum RunState {
+    Ready,
+    Making,
+}
+
+/// The one `state` of a run still `making` (`fin transcript show --no-wait`'s answer).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Making {
+    Making,
+}
+
+/// `analysis.run`'s (`analysis.runLibrary`'s) answer, `state` one of `S`: the artifact of `kind`
+/// (absent from a library run whose feed is still to make), the analyzer by its qualified id,
+/// the input's `fingerprint`, the forced `language` (absent: detected), whether it was `cached`
+/// before the call, the `job` making it (`null`: none, a hit, the models or the feed first),
+/// the `models` downloading first, and the `asset` (a project's run) or `library` it is of.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    rename_all = "camelCase",
+    deny_unknown_fields,
+    bound(deserialize = "S: Deserialize<'de>")
+)]
+pub struct RunReply<S> {
+    pub state: S,
+    pub kind: String,
+    pub analyzer: String,
+    pub analyzer_version: String,
+    pub fingerprint: String,
+    #[serde(default)]
+    pub language: Option<String>,
+    pub cached: bool,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
+    pub job: Option<String>,
+    #[serde(default)]
+    pub models: Option<Vec<RunModel>>,
+    #[serde(default)]
+    pub artifact: Option<String>,
+    #[serde(default)]
+    pub asset: Option<String>,
+    #[serde(default)]
+    pub library: Option<String>,
+}
+
+/// `fin analysis run`: the run's answer as the server sent it.
+pub type AnalysisRunOutput = RunReply<RunState>;

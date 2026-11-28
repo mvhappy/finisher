@@ -58,7 +58,8 @@ sha2 = { version = "0.11", optional = true }
 wasm-bindgen = { version = "=0.2.129", optional = true }
 wasm-bindgen-futures = { version = "=0.4.79", optional = true }
 js-sys = { version = "=0.3.106", optional = true }
-web-sys = { version = "=0.3.106", optional = true }
+# The canvas and the external copies of Task 9 (`attachCanvas`, `importVideoFrame`, `importBitmap`).
+web-sys = { version = "=0.3.106", optional = true, features = ["ImageBitmap", "OffscreenCanvas", "VideoFrame"] }
 
 [dev-dependencies]
 # The error catalogue's rows, to check the compositor binding's refusals against (Task 8);
@@ -88,6 +89,12 @@ tempfile = "3"
 # The pending-ops properties (`tests/pending_props.rs`); already in the tree through fin-core's
 # tests, the same version and features.
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+
+[[example]]
+# Writes the ingest harness's AV1 clip, dav1d's planes and the CPU reference of each frame
+# (`packages/preview/harness/specs/ingest.spec.ts`, Task 9).
+name = "ingest_fixtures"
+required-features = ["parity"]
 
 [[example]]
 # Writes the A0 corpus's plans and sources for the Node run of the worklet module, and checks

@@ -32,13 +32,17 @@ export interface StagePendingFile {
   readonly state: string;
 }
 
+/** Fingerprints a `pending` read leaves out (`notFps`). */
+export const PENDING_NOT_FPS_MAX = 10_000;
+
 /**
  * The stage branch of `pending {stage, version, limit ≤ 1000, maxAttempts?, dependsOn?,
- * hydrate?, retryBefore?, fps? ≤ 256}`: present (with `hydrate`, also `cloudOnly`) fingerprinted files,
+ * hydrate?, retryBefore?, fps? ≤ 256, notFps? ≤ 10,000}`: present (with `hydrate`, also `cloudOnly`) fingerprinted files,
  * one per fingerprint (its lowest live id), whose row for `stage` is absent, at another
  * version, `stale`, or `failed` with attempts left and failed no later than `retryBefore`;
  * each of `dependsOn` (`[{stage, version}]`) must be `done` at its version; with `fps`, only
- * those fingerprints (a prioritized one). Oldest change first.
+ * those fingerprints (a prioritized one); `notFps` are left out (files the pump passes over
+ * for now, so they do not fill its window). Oldest change first.
  */
 export function pendingStage(db: DatabaseSync, a: Record<string, unknown>): { files: StagePendingFile[] } {
   if (!isStr(a.version)) throw bad("pending", "version");
@@ -48,6 +52,7 @@ export function pendingStage(db: DatabaseSync, a: Record<string, unknown>): { fi
   const deps = a.dependsOn ?? [];
   if (!Array.isArray(deps) || deps.length > 16 || !deps.every((d) => isObj(d) && isStr(d.stage) && isStr(d.version))) throw bad("pending", "dependsOn");
   if (a.fps !== undefined && !strList(a.fps, 256)) throw bad("pending", "fps");
+  if (a.notFps !== undefined && !strList(a.notFps, PENDING_NOT_FPS_MAX)) throw bad("pending", "notFps");
   const max = (a.maxAttempts as number | undefined) ?? 3;
   const before = (a.retryBefore as number | undefined) ?? Number.MAX_SAFE_INTEGER;
   const states = JSON.stringify(a.hydrate === true ? ["present", "cloudOnly"] : ["present"]);
@@ -61,11 +66,13 @@ export function pendingStage(db: DatabaseSync, a: Record<string, unknown>): { fi
     "AND (s.fp IS NULL OR s.version != ? OR s.state = 'stale' OR (s.state = 'failed' AND s.attempts < ? AND s.at <= ?))" +
     depSql +
     (a.fps === undefined ? "" : ` AND f.fp IN (SELECT ${fpStored("value")} FROM json_each(?))`) +
+    (a.notFps === undefined ? "" : ` AND f.fp NOT IN (SELECT ${fpStored("value")} FROM json_each(?))`) +
     " AND f.id = (SELECT min(g.id) FROM files g WHERE g.fp = f.fp AND g.state IN (SELECT value FROM json_each(?))) " +
     "ORDER BY f.lastChange, f.id LIMIT ?";
   const params: Array<string | number> = [a.stage as string, states, a.version, max, before];
   for (const d of deps as Array<{ stage: string; version: string }>) params.push(d.stage, d.version);
   if (a.fps !== undefined) params.push(JSON.stringify(a.fps));
+  if (a.notFps !== undefined) params.push(JSON.stringify(a.notFps));
   params.push(states, a.limit as number);
   const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
   const chains = new DirChains(db);

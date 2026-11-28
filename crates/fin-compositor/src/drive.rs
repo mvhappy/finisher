@@ -125,15 +125,7 @@ impl Compositor {
     }
 
     /// The render the browser's driver runs: `plan` at `out` from `start`, its scopes and readback
-    /// awaited: the browser's driver (and the `testing` hooks' natively).
-    // Natively only the `testing` hooks drive it (the native render keeps its own steps).
-    #[cfg_attr(
-        not(any(
-            all(target_arch = "wasm32", not(target_os = "wasi")),
-            feature = "testing"
-        )),
-        allow(dead_code)
-    )]
+    /// awaited: the browser's driver (natively, `warm_web` and the `testing` hooks drive it).
     pub(crate) async fn render_async(
         &mut self,
         gpu: &Gpu,
@@ -181,6 +173,20 @@ impl Compositor {
     ) -> Result<RenderOutput, CoreError> {
         self.render_async(gpu, plan, src, out, Start::OpaqueBlack)
             .await
+    }
+
+    /// [`Compositor::render_readback`] from `start` (a group's transparent start too): the
+    /// browser parity runs' driver for the picture cases (6F Task 21).
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    pub async fn render_readback_with(
+        &mut self,
+        gpu: &Gpu,
+        plan: &FramePlan,
+        src: &mut dyn PictureProvider,
+        out: Size,
+        start: Start,
+    ) -> Result<RenderOutput, CoreError> {
+        self.render_async(gpu, plan, src, out, start).await
     }
 }
 

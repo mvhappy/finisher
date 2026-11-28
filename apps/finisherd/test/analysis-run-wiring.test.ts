@@ -4,17 +4,21 @@
 // no catalogue: the live check was the run's evidence); an agent's job carries its session's
 // branch; an analyzer's models are registered with the manager before `need`; the source lists
 // only enabled, active code plugins and marks the bundled ones.
-import { type Principal, SCOPES, type Session } from "@finisher/contracts";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { type FinError, type Mode, type Principal, SCOPES, type Session } from "@finisher/contracts";
 import type { JobRights } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
+import { agentJobPolicy } from "../src/agent/job-policy.ts";
 import { setAnalyzerSource } from "../src/analysis/choose.ts";
-import type { ModelManager } from "../src/analysis/models.ts";
+import type { MakingModels, ModelManager } from "../src/analysis/models.ts";
 import { analysisRunsOf } from "../src/analysis/run-wiring.ts";
 import { analyzerSourceOf } from "../src/analysis/run-wiring.ts";
 import type { AnalysisRunRequest } from "../src/analysis/run.ts";
 import type { LibraryService } from "../src/library/service.ts";
 import type { PcmService } from "../src/media/pcm.ts";
+import { finError } from "../src/errors.ts";
 import { LOCAL } from "../src/principal.ts";
 import { refusedErrors } from "../src/strict-errors.ts";
 import { RUN_ANALYZER } from "./support/analysis-run-rig.ts";
@@ -32,7 +36,7 @@ afterEach(async () => {
   await closeAnalysisRigs();
 });
 
-async function wired(o: { models?: boolean; ready?: boolean } = {}) {
+async function wired(o: { models?: boolean; ready?: boolean; mode?: Mode } = {}) {
   const analyzer = o.models === true ? { ...RUN_ANALYZER, models: [VAD.id] } : RUN_ANALYZER;
   const r = await analysisRig({ manifest: { contributes: { analyzers: [analyzer] }, ...(o.models === true ? { models: [VAD] } : {}) } });
   r.cold.tables.setGrants(ID, VERSION, [...GRANTS, { perm: "jobs:submit" }].map((g) => JSON.stringify(g)), "test", 1);
@@ -47,8 +51,14 @@ async function wired(o: { models?: boolean; ready?: boolean } = {}) {
   } as unknown as Pick<PcmService, "planFeed" | "request">;
   const manager = {
     register: (plugin: string, source: string, refs: ReadonlyArray<{ id: string }>) => void calls.push(`register:${plugin}:${source}:${refs.map((m) => m.id).join(",")}`),
-    need: (plugin: string, ids: ReadonlyArray<string>) =>
-      Effect.sync(() => (calls.push(`need:${plugin}:${ids.join(",")}`), o.ready === true ? { state: "ready" as const } : { state: "making" as const, models: [{ id: MODEL.id, bytes: MODEL.bytes, licence: MODEL.license }] })),
+    // As the manager answers (`analysis-models.test.ts`): `fetch: false` starts nothing and fails MODEL_MISSING.
+    need: (plugin: string, ids: ReadonlyArray<string>, opts?: { fetch?: boolean }) =>
+      Effect.suspend((): Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> => {
+        calls.push(`need:${plugin}:${ids.join(",")}${opts?.fetch === false ? ":nofetch" : ""}`);
+        if (o.ready === true) return Effect.succeed({ state: "ready" as const });
+        if (opts?.fetch === false) return Effect.fail(finError("MODEL_MISSING", "not ready", { models: [...ids] }));
+        return Effect.succeed({ state: "making" as const, models: [{ id: MODEL.id, bytes: MODEL.bytes, licence: MODEL.license }] });
+      }),
   } as unknown as ModelManager;
   const runs = analysisRunsOf({
     analyses: r.analyses,
@@ -61,7 +71,7 @@ async function wired(o: { models?: boolean; ready?: boolean } = {}) {
     project: (projectId, branch) => Effect.succeed({ assets: r.world.assets[projectId]?.[branch] ?? {} }),
     // The live check was the run's evidence: nothing a job could look up again.
     reach: (ask) => Effect.succeed(new Set(ask.live ? ask.assets.map((a) => a.fingerprint) : [])),
-    sessionOf: (p) => (p.id === AGENT.id ? ({ rootBranch: "main", mode: "edit", base: { branch: "main" } } as unknown as Session) : undefined),
+    sessionOf: (p) => (p.id === AGENT.id ? ({ rootBranch: "main", mode: o.mode ?? "draft", base: { branch: "main" } } as unknown as Session) : undefined),
     ort: () => ({ dir: r.cold.ortDir, version: "1.31.0" }),
   });
   const run = (req: Partial<AnalysisRunRequest>, principal: Principal = LOCAL) => Effect.runPromise(Effect.result(runs.run(principal, { projectId: P1, asset: "a1", kind: "transcript", analyzer: `${ID}:transcribe`, ...req })));
@@ -108,6 +118,48 @@ describe("analysisRunsOf", () => {
     const got = await run({});
     expect(got._tag === "Success" && got.success).toMatchObject({ state: "making", job: null, models: [{ id: MODEL.id }] });
     expect(calls).toEqual([`register:${ID}:registry:${MODEL.id}`, `need:${ID}:${MODEL.id}`]);
+  });
+});
+
+/** A session's principal, the agent the wired sessions know. */
+const agent: Principal = { kind: "agent", id: AGENT.id, scopes: [...SCOPES] as never, projects: "*", branches: "*", human: false };
+
+// Owner decision 2026-11-27: transcription is plan-mode perception, but a plan session never
+// downloads a model. The mode is the server's own session record (`sessionOf`), never the request's.
+describe("a plan session's analysis", () => {
+  test("models not ready: no fetch starts, and the run is MODEL_MISSING naming them", async () => {
+    const { run, calls } = await wired({ models: true, mode: "plan" });
+    const got = await run({}, agent);
+    if (got._tag === "Success") throw new Error(JSON.stringify(got.success));
+    expect(got.failure).toMatchObject({ code: "MODEL_MISSING", details: { models: [MODEL.id] } });
+    expect(got.failure.fix).toMatch(/draft or auto session, or the user/);
+    expect(got.failure.fix).toContain(`fin models fetch ${MODEL.id}`);
+    expect(calls).toEqual([`register:${ID}:registry:${MODEL.id}`, `need:${ID}:${MODEL.id}:nofetch`]);
+    expect(refusedErrors({ code: got.failure.code, message: got.failure.message, details: got.failure.details })).toEqual([]);
+  });
+
+  test("models ready: the job is submitted past the plan job policy and the transcript is served", async () => {
+    const { r, run, calls } = await wired({ models: true, ready: true, mode: "plan" });
+    const dir = join(r.cold.serverData, "plugins", "models", MODEL.sha256);
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    const plan = { id: AGENT.id, mode: "plan" } as unknown as Session;
+    r.cold.engine.admit(agentJobPolicy({ get: (id) => (id === AGENT.id ? plan : undefined) }));
+    const got = await run({ params: reads }, agent);
+    if (got._tag === "Failure") throw new Error(JSON.stringify(got.failure));
+    expect(got.success).toMatchObject({ state: "ready", cached: false });
+    const job = await Effect.runPromise(r.cold.engine.get(got.success.job!));
+    expect(job).toMatchObject({ kind: "plugin.analyze", owner: AGENT, state: "succeeded" });
+    expect(calls.at(-1)).toBe(`need:${ID}:${MODEL.id}:nofetch`);
+  });
+
+  test("a draft or auto session's same request still starts the fetch: making, with the models", async () => {
+    for (const mode of ["draft", "auto"] as const) {
+      const { run, calls } = await wired({ models: true, mode });
+      const got = await run({}, agent);
+      expect(got._tag === "Success" && got.success, mode).toMatchObject({ state: "making", job: null, models: [{ id: MODEL.id }] });
+      expect(calls.at(-1), mode).toBe(`need:${ID}:${MODEL.id}`);
+      await closeAnalysisRigs();
+    }
   });
 });
 

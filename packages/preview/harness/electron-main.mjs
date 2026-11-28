@@ -12,17 +12,32 @@ if (!url) throw new Error("FIN_HARNESS_URL is not set");
 // A profile of this launch only: nothing (GPU cache, code cache) carries over from an earlier run.
 if (process.env.FIN_HARNESS_USER_DATA) app.setPath("userData", process.env.FIN_HARNESS_USER_DATA);
 app.commandLine.appendSwitch("enable-unsafe-webgpu");
-if (process.platform === "linux" || process.env.FIN_HARNESS_SWIFTSHADER === "1") app.commandLine.appendSwitch("use-webgpu-adapter", "swiftshader");
+if (process.platform === "linux" || process.env.FIN_HARNESS_SWIFTSHADER === "1") {
+  app.commandLine.appendSwitch("use-webgpu-adapter", "swiftshader");
+  // A WebGPU canvas needs Vulkan and ANGLE on SwiftShader there (6F Task 9; fixtures.ts `gpuArgs`).
+  app.commandLine.appendSwitch("enable-features", "Vulkan");
+  app.commandLine.appendSwitch("use-angle", "swiftshader");
+  app.commandLine.appendSwitch("use-vulkan", "swiftshader");
+}
 app.commandLine.appendSwitch("enable-unsafe-swiftshader");
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 // (Headless Ozone, for a Linux box with no display server, is a command-line flag: fixtures.ts passes it.)
 
-/** The ffmpeg library this process has loaded (Linux: from the process's own mappings). */
+/**
+ * The ffmpeg library this process has loaded: on Linux from the process's own mappings, on macOS
+ * from the shared objects Node's diagnostic report lists (the images dyld loaded, 6F Task 24).
+ */
 function loadedFfmpeg() {
-  if (process.platform !== "linux") return { path: undefined, sha256: undefined, note: "only read on Linux" };
-  const maps = readFileSync("/proc/self/maps", "utf8");
-  const path = /\s(\/\S*libffmpeg\.so)\s*$/m.exec(maps)?.[1];
-  if (path === undefined) return { path: undefined, sha256: undefined, note: "no libffmpeg.so mapped" };
+  let path;
+  if (process.platform === "linux") {
+    const maps = readFileSync("/proc/self/maps", "utf8");
+    path = /\s(\/\S*libffmpeg\.so)\s*$/m.exec(maps)?.[1];
+  } else if (process.platform === "darwin") {
+    path = (process.report.getReport().sharedObjects ?? []).find((p) => p.endsWith("/libffmpeg.dylib"));
+  } else {
+    return { path: undefined, sha256: undefined, note: "read on Linux and macOS only" };
+  }
+  if (path === undefined) return { path: undefined, sha256: undefined, note: "no libffmpeg loaded" };
   return { path, sha256: createHash("sha256").update(readFileSync(path)).digest("hex") };
 }
 

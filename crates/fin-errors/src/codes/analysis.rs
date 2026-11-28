@@ -31,6 +31,10 @@ pub const CODES: &[Entry] = &[
     // `details.stage` (a library stage, `analyze:<plugin>:<analyzer>`); of a model being
     // fetched or checked: `details.reason` (`fetching` or `verifying`) instead.
     Entry::typed::<ModelInUse>(F, Unavailable),
+    // The models an analysis needs are still downloading (8C Decision 11, Task 20b): `fin
+    // transcript`'s waiting read, from `analysis.run`'s `making` answer naming them; run it
+    // again once they are ready (`fin models ls` shows them).
+    Entry::typed::<ModelsFetching>(F, Unavailable),
     Entry::typed::<ArtifactNotFound>(F, Validation),
     Entry::typed::<ArtifactStale>(F, Conflict),
     Entry::typed::<WordRangeInvalid>(F, Validation),
@@ -69,6 +73,9 @@ pub struct ArtifactNotFound {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retryable: Option<bool>,
+    /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 impl Details for ArtifactNotFound {
@@ -106,6 +113,9 @@ pub struct ArtifactStale {
     pub asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 impl Details for ArtifactStale {
@@ -145,6 +155,9 @@ pub struct WordRangeInvalid {
     pub asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 impl Details for WordRangeInvalid {
@@ -192,9 +205,11 @@ impl Details for AnalysisLanguageUnsupported {
 /// `assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its
 /// `reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the
 /// transcript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its
-/// bytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`
-/// (`analysis.runLibrary`, 8C Task 17-run): the library's `pcm16m` stage failed or skipped the
-/// file, its row's code as `reason`.
+/// bytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`: the
+/// library's `pcm16m` stage failed or skipped the file (`analysis.runLibrary`, 8C Task 17-run),
+/// that row's code as `reason`. `reason: feedMissing` is never a job's end: it is why a library
+/// stage's job was not submitted (logged; 8C Task 18), the file's `pcm16m` row done but the media
+/// cache holding no current entry of it, and its feed is made again.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AnalysisFailed {
@@ -209,6 +224,9 @@ pub struct AnalysisFailed {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact: Option<String>,
+    /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 impl Details for AnalysisFailed {

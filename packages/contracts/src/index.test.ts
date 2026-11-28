@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import type { CommittedTx } from "@finisher/core-types";
 import { RpcSchema } from "effect/rpc";
 import { expect, test } from "vitest";
+import { ERROR_CLASS, ERROR_DETAILS_SCHEMA } from "./generated/errors.ts";
 import { FEATURE_RPCS } from "./generated/rpc-index.ts";
 import { checkDetails, type DetailsArgs, detailsOf, type ErrorCode, type ErrorDetails, FinError, FinRpcs, MERGE_INCLUDE_MAX, PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY, PluginCommandRunPayload, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
 
@@ -226,6 +227,13 @@ test("an unknown code decodes: the code is an open string", () => {
   expect(detailsOf(e, "LIBRARY_ID_TAKEN")).toBeUndefined();
 });
 
+/** A code still untyped (no details schema): D51 types codes one group at a time (#323), so a
+ * fixed name goes stale; once none is left, the untyped-code assertions below go too. */
+const OPEN_CODE = Object.keys(ERROR_CLASS).find((c) => !Object.hasOwn(ERROR_DETAILS_SCHEMA, c)) as ErrorCode;
+test("an untyped code is left for the untyped-code assertions", () => {
+  expect(OPEN_CODE, "every code is typed: drop the untyped-code assertions").toBeDefined();
+});
+
 test("detailsOf: typed details for a known code, undefined for another code or a mismatch", () => {
   const taken = typed("LIBRARY_ID_TAKEN", "taken", { id: "lib-1" });
   const d: ErrorDetails["LIBRARY_ID_TAKEN"] | undefined = detailsOf(taken, "LIBRARY_ID_TAKEN");
@@ -236,8 +244,8 @@ test("detailsOf: typed details for a known code, undefined for another code or a
   expect(detailsOf(new FinError({ code: "LIBRARY_ID_TAKEN", message: "m", details: { id: 4 } }), "LIBRARY_ID_TAKEN")).toBeUndefined();
   expect(detailsOf(new FinError({ code: "LIBRARY_ID_TAKEN", message: "m", details: null }), "LIBRARY_ID_TAKEN")).toBeUndefined();
   // An untyped (`Open`) code's details are any object.
-  expect(detailsOf(new FinError({ code: "CONFLICT", message: "m", details: { reason: "x" } }), "CONFLICT")).toEqual({ reason: "x" });
-  expect(detailsOf(new FinError({ code: "CONFLICT", message: "m", details: [1] }), "CONFLICT")).toBeUndefined();
+  expect(detailsOf(new FinError({ code: OPEN_CODE, message: "m", details: { reason: "x" } }), OPEN_CODE)).toEqual({ reason: "x" });
+  expect(detailsOf(new FinError({ code: OPEN_CODE, message: "m", details: [1] }), OPEN_CODE)).toBeUndefined();
   expect(detailsOf({ code: "REV_GAP", details: { have: 3, got: 5 } }, "REV_GAP")).toEqual({ have: 3, got: 5 });
 });
 
@@ -246,9 +254,9 @@ test("checkDetails: writers are strict (an undeclared field is refused), unknown
   expect(checkDetails("LIBRARY_ID_TAKEN", { id: "x", extra: 1 })).toMatch(/extra/);
   expect(checkDetails("LIBRARY_ID_TAKEN", {})).toMatch(/id/);
   expect(checkDetails("REV_GAP", { have: 1.5, got: 2 })).toBeDefined();
-  expect(checkDetails("CONFLICT", { anything: [1] })).toBeUndefined();
-  expect(checkDetails("CONFLICT", null)).toMatch(/object/);
-  expect(checkDetails("CONFLICT", [1])).toMatch(/object/);
+  expect(checkDetails(OPEN_CODE, { anything: [1] })).toBeUndefined();
+  expect(checkDetails(OPEN_CODE, null)).toMatch(/object/);
+  expect(checkDetails(OPEN_CODE, [1])).toMatch(/object/);
   expect(checkDetails("A_CODE_FROM_A_NEWER_SERVER", { any: 1 })).toBeUndefined();
 });
 

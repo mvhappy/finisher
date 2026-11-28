@@ -17,9 +17,11 @@
 //! ([`check_page`]), then the whole transcript. A failure is `ANALYSIS_FAILED {stage: read,
 //! rule, at?, artifact}`, as the server's own read answers, with no text of the artifact in it.
 //!
-//! No analysis is ever started here: with no cached transcript the answer is the server's
-//! `ARTIFACT_NOT_FOUND {asset, kind}`, its fix saying no analyzer is enabled on this server
-//! (until 8C's run half, nothing produces a transcript: "read works, nothing produces").
+//! No analysis is started here: with no cached transcript the answer is the server's
+//! `ARTIFACT_NOT_FOUND {asset, kind}` with [`NOT_ANALYZED_FIX`]. `fin transcript` starts one on
+//! that miss (`crate::commands::analysis_run::transcript`, 8C Task 20b), then reads it here by ref; the
+//! other readers (`fin caption import --from-transcript`, `fin caption resync`, `fin apply`'s
+//! paper edits) only read.
 
 use fin_core::CoreError;
 use fin_core::analysis::{ArtifactRef, MAX_JSON_BYTES, Segment, Transcript};
@@ -52,10 +54,10 @@ pub struct Fetched {
     pub transcript: Transcript,
 }
 
-/// The fix of a missing transcript: nothing on this server makes one yet.
-pub const NO_ANALYZER_FIX: &str = "no analyzer is enabled on this server, so no transcript is \
-     made for this asset: fin reads transcripts but never starts an analysis (fin analysis \
-     status lists the ones there are)";
+/// The fix of a missing transcript for a command that only reads.
+pub const NOT_ANALYZED_FIX: &str = "no transcript of this asset is cached: fin transcript show \
+     <clip|asset> (or fin analysis run) analyzes it first; fin analysis status lists the ones \
+     there are";
 
 /// `ANALYSIS_FAILED {stage: read, rule, at?, artifact}`: what `fin` will not use.
 pub fn read_failed(artifact: &str, rule: &str, at: Option<&Value>, message: String) -> CoreError {
@@ -226,10 +228,12 @@ pub fn fetch(backend: &dyn Backend, of: TranscriptOf<'_>) -> Result<Fetched, Cor
     Err(out_of_step(&artifact, "too many pages"))
 }
 
-/// The server's miss by asset, with [`NO_ANALYZER_FIX`]; anything else as it came.
+/// The server's miss by asset, with [`NOT_ANALYZED_FIX`]; anything else as it came.
 fn missing(e: CoreError, of: TranscriptOf<'_>) -> CoreError {
     match of {
-        TranscriptOf::Asset { .. } if e.code == "ARTIFACT_NOT_FOUND" => e.with_fix(NO_ANALYZER_FIX),
+        TranscriptOf::Asset { .. } if e.code == "ARTIFACT_NOT_FOUND" => {
+            e.with_fix(NOT_ANALYZED_FIX)
+        }
         _ => e,
     }
 }

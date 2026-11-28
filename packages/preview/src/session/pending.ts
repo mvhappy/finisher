@@ -43,7 +43,7 @@
  * - **Becoming partial.** Once the copy may no longer write (`writable()`: `NEWER_FORMAT`, the
  *   final `SERVER_TOO_OLD`), the queued txs drop with that error; the sent one waits for its own.
  * - **Drags** (Task 6): `setTransient` and `clearTransient` pass to the core (drawn, never sent,
- *   in neither hash) and are set again on a new handle.
+ *   in neither hash) and are set again on a new handle; `p<n>` keys are `Presence`'s (refused).
  * - **Close.** `close()`, or the session's own close, rejects every unsettled `settled` with
  *   `PREVIEW_SESSION_CLOSED`, withdraws the queued txs and the drags from the core (the sent one
  *   stays, as the server may still commit it), and stops every send and backoff; a `propose` or
@@ -216,6 +216,7 @@ export class PendingQueue<S extends PendingHandle = PendingHandle> {
   /** Sets the drag overlay `key` (`"self"` for the local drag) to `ops`: drawn, never sent. */
   setTransient(key: string, ops: readonly unknown[]): void {
     this.#open();
+    if (/^p\d+$/.test(key)) throw finError("INVALID_REQUEST", `the overlay key ${key} is Presence's (others' drags by rank)`, { key }, 'use "self" for the local drag');
     const json = JSON.stringify(ops);
     this.#o.session.current().setTransient(key, json);
     this.#transients.set(key, json);

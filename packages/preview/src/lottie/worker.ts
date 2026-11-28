@@ -66,6 +66,8 @@ export interface LayerError {
   readonly message: string;
   readonly details: Record<string, unknown>;
   readonly fix?: string;
+  /** The refusal came after the look's size gate (#238) let the raster through (`slots.ts` `LottieLayer.draw`). */
+  readonly pastGate?: true;
 }
 
 export interface FrameReply {
@@ -89,7 +91,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 /** A refusal the engine answered (`{code, message, details}`), as opposed to a crash. */
 export function asRefusal(e: unknown): LayerError | undefined {
   if (!isObj(e) || typeof e.code !== "string" || typeof e.message !== "string") return undefined;
-  return { code: e.code, message: e.message, details: isObj(e.details) ? (e.details as Record<string, unknown>) : {}, ...(typeof e.fix === "string" ? { fix: e.fix } : {}) };
+  return { code: e.code, message: e.message, details: isObj(e.details) ? (e.details as Record<string, unknown>) : {}, ...(typeof e.fix === "string" ? { fix: e.fix } : {}), ...(e.pastGate === true ? { pastGate: true as const } : {}) };
 }
 
 /** The worker's state: templates by key (most recently used last), the fetched fonts. */

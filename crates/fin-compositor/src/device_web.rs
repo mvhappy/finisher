@@ -4,6 +4,10 @@
 //! apply here: the adapter's `info` is reported, never chosen. The device is asked for what a
 //! native one is (`device::device_descriptor`) and gets the same lost and uncaptured-error
 //! hooks (`Gpu::assemble`). Nothing is blocked on: a blocked worker never sees WebGPU's promises.
+//!
+//! [`Canvas`] is the render worker's transferred `OffscreenCanvas` as a surface (6F Decision 5):
+//! configured with the format the device was opened for and `alphaMode: opaque`, reconfigured
+//! when its owner resizes it (from the intended pixel size, arch §27.10).
 
 use fin_core::CoreError;
 use fin_core::events::payloads::{AdapterPick, AdapterPinSource};
@@ -42,5 +46,95 @@ impl Gpu {
             None,
             Some(canvas_format),
         ))
+    }
+}
+
+/// A canvas the compositor draws onto ([`crate::Compositor::render_to_canvas`]).
+pub struct Canvas {
+    canvas: web_sys::OffscreenCanvas,
+    surface: wgpu::Surface<'static>,
+    format: wgpu::TextureFormat,
+    /// The size last configured.
+    size: (u32, u32),
+}
+
+impl Canvas {
+    /// `canvas` as a surface of `gpu`'s canvas format (`Gpu::open_web`'s), `alphaMode: opaque`.
+    /// `INVALID_ARGUMENT {field: canvas}` when WebGPU cannot make one of it.
+    pub fn new(gpu: &Gpu, canvas: web_sys::OffscreenCanvas) -> Result<Canvas, CoreError> {
+        let format = gpu
+            .canvas_format()
+            .unwrap_or(wgpu::TextureFormat::Bgra8Unorm);
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::BROWSER_WEBGPU;
+        desc.flags = wgpu::InstanceFlags::empty();
+        let surface = wgpu::Instance::new(desc)
+            .create_surface(wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone()))
+            .map_err(|e| {
+                CoreError::new(
+                    "INVALID_ARGUMENT",
+                    format!("the canvas gives no WebGPU context: {e}"),
+                )
+                .with_details(serde_json::json!({ "field": "canvas" }))
+            })?;
+        let mut c = Canvas {
+            canvas,
+            surface,
+            format,
+            size: (0, 0),
+        };
+        c.configure(gpu);
+        Ok(c)
+    }
+
+    /// Configures the surface again when the canvas's size changed (at least 1 px a side).
+    fn configure(&mut self, gpu: &Gpu) {
+        let size = (self.canvas.width().max(1), self.canvas.height().max(1));
+        if size == self.size {
+            return;
+        }
+        self.surface.configure(
+            gpu.device(),
+            &wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: self.format,
+                width: size.0,
+                height: size.1,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                // The canvas's default (`srgb`): the output is display-encoded Rec.709.
+                color_space: wgpu::SurfaceColorSpace::Auto,
+                view_formats: Vec::new(),
+            },
+        );
+        self.size = size;
+    }
+
+    /// The canvas's texture for the next frame, at its current size; the caller draws onto it
+    /// and presents it. `GPU_DEVICE_LOST` after a lost device, `INTERNAL` when the browser gives
+    /// none.
+    pub fn current(&mut self, gpu: &Gpu) -> Result<wgpu::SurfaceTexture, CoreError> {
+        gpu.check_lost()?;
+        self.configure(gpu);
+        match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Ok(t),
+            other => {
+                let why = match other {
+                    wgpu::CurrentSurfaceTexture::Timeout => "timeout",
+                    wgpu::CurrentSurfaceTexture::Occluded => "occluded",
+                    wgpu::CurrentSurfaceTexture::Outdated => "outdated",
+                    wgpu::CurrentSurfaceTexture::Lost => "lost",
+                    _ => "other",
+                };
+                // Configured again on the next frame.
+                self.size = (0, 0);
+                Err(
+                    CoreError::new("INTERNAL", format!("the canvas gave no texture ({why})"))
+                        .with_details(serde_json::json!({ "where": "canvas" })),
+                )
+            }
+        }
     }
 }

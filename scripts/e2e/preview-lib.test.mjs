@@ -16,6 +16,7 @@ import {
   comparePictures,
   pictureTolerance,
   pictureDistance,
+  lottieDrawProblems,
   distProblems,
   expectedIdProblems,
   moduleGraph,
@@ -189,6 +190,27 @@ test("dist_loads_without_node_modules: the module graph of a worker is its relat
   }
 });
 
+test("dist_loads_without_node_modules: the harness rows' parity build is never in dist/ and is not a problem", () => {
+  // The parity build (6F Task 21) is test-only: `build-wasm.mjs` refuses to put it under dist/, and
+  // the specs serve it beside the page by route. The harness rows that name it are not missing files.
+  const parityRefs = `const G = "./parity-wasm/fin_wasm_parity.js";\nconst w = new URL("parity-wasm/fin_wasm_parity_bg.wasm", import.meta.url);\n`;
+  const dir = dist({ ...GOOD, "parity-rows.js": parityRefs });
+  try {
+    assert.deepEqual(distProblems(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // Only a harness page module (a `packages/preview/harness/*.ts` of the checkout) may: a
+  // production module naming the parity build is still a missing file.
+  const prod = dist({ ...GOOD, "render-worker.js": `${GOOD["render-worker.js"]}${parityRefs}` });
+  try {
+    assert.deepEqual(distProblems(prod), ['render-worker.js: "./parity-wasm/fin_wasm_parity.js" does not exist in dist/', 'render-worker.js: "parity-wasm/fin_wasm_parity_bg.wasm" does not exist in dist/']);
+    assert.ok(moduleGraph(prod, "render-worker.js").problems.some((p) => p.includes("parity-wasm")));
+  } finally {
+    rmSync(prod, { recursive: true, force: true });
+  }
+});
+
 test("dist_loads_without_node_modules: a bare specifier, an escape, a node_modules path or a missing file is a problem", () => {
   const dir = dist({
     ...GOOD,
@@ -255,8 +277,11 @@ test("the browser is required or skipped with a notice, by FIN_REQUIRE_BROWSER",
 });
 
 test("the browser's flags: SwiftShader WebGPU on Linux, none (and WebGPU refused) for the no-WebGPU run", () => {
-  assert.deepEqual(browserArgs({ webgpu: true, platform: "linux", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--use-webgpu-adapter=swiftshader"]);
-  assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
+  // A WebGPU canvas on SwiftShader also needs Vulkan, ANGLE and Vulkan's compositing on SwiftShader (6F Task 9).
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "linux", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader"]);
+  // macOS: the headless shell takes SwiftShader unless its GPU is enabled (6F Task 24: Metal with it).
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--enable-gpu"]);
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "win32", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
   assert.ok(browserArgs({ webgpu: true, platform: "darwin", env: { FIN_HARNESS_SWIFTSHADER: "1" } }).includes("--use-webgpu-adapter=swiftshader"));
   assert.deepEqual(browserArgs({ webgpu: false, platform: "linux", env: {} }), ["--disable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
 });
@@ -289,9 +314,8 @@ test("dist_loads_without_node_modules: the built dist/ holds none (checked when 
 test("picture_tolerance_is_per_provider", () => {
   // Measured for the server's own frames only (both sides are the server's render).
   assert.equal(pictureTolerance("serverFrames"), 1);
-  // No bound is measured for the browser compositor against fin look: it fails, naming the provider,
-  // until 6F Task 9 measures one and records it here.
-  assert.throws(() => pictureTolerance("compositor"), /no measured picture tolerance for provider compositor/);
+  // Measured for the browser compositor by 6F Task 9 (the same frame 0.32, a frame off 1.72).
+  assert.equal(pictureTolerance("compositor"), 1);
   assert.throws(() => pictureTolerance("other"), /provider other/);
 });
 
@@ -300,4 +324,17 @@ test("picture_mismatch_names_the_provider", () => {
   const other = bands(360, 640, () => 200);
   const d = pictureDistance(look, other).toFixed(1);
   assert.deepEqual(comparePictures(["49/5"], [look], [other], 1, "serverFrames"), [`at 49/5: the look's still and the player's canvas (provider serverFrames) differ by ${d} (at most 1 allowed)`]);
+});
+
+test("lottie_draw_evidence_for_the_compositor", () => {
+  // The compositor with client Lottie on must have taken the reel's Lottie layer past the size gate
+  // (drawn, or answered with the look's own verdict for it), and no size refusal may follow.
+  assert.deepEqual(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 12, pastSizeGate: 12, sizeRefusedAfterPass: 0 } }), []);
+  assert.deepEqual(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 0, pastSizeGate: 40, sizeRefusedAfterPass: 0 } }), []);
+  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 0, pastSizeGate: 0, sizeRefusedAfterPass: 0 } }).join(), /never got past the size gate/);
+  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client", lottieDraws: { drawn: 3, pastSizeGate: 3, sizeRefusedAfterPass: 2 } }).join(), /2 size refusals after/);
+  assert.match(lottieDrawProblems({ provider: "compositor", lottie: "client" }).join(), /no lottieDraws/);
+  // Nothing is asked of server frames, or of the compositor with client Lottie off.
+  assert.deepEqual(lottieDrawProblems({ provider: "serverFrames", lottie: "server" }), []);
+  assert.deepEqual(lottieDrawProblems({ provider: "compositor", lottie: "server" }), []);
 });

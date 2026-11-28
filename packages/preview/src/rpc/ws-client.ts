@@ -22,7 +22,7 @@
  *   retry with the same txId. Streams have no timeout. The client sends no `Ping`: a connection
  *   that dies without closing is noticed by a unary call's timeout alone, and a stream on it
  *   waits until the socket closes.
- * - **Streams** (`opsSubscribe`, `patchesSubscribe`) acknowledge a chunk once the consumer took
+ * - **Streams** (`opsSubscribe`, `patchesSubscribe`, `presenceSubscribe`) acknowledge a chunk once the consumer took
  *   its last value and asks for more (back-pressure reaches the server), end on a clean `Exit`,
  *   throw the `FinErrorLike` of a failed one, and on `signal` (or a consumer that stops) end and
  *   send `Interrupt`, at once even while the consumer holds a value.
@@ -417,11 +417,14 @@ export function connect(opts: ConnectOptions): WireClient {
     mediaUrl: (params) => call("media.url", params),
     mediaPreviewFrames: (params) => call("media.previewFrames", params),
     mediaTemplateVerdict: (params) => call("media.templateVerdict", params),
+    fontsUrl: (params) => call("fonts.url", params),
     mediaProxy: (params) => call("media.proxy", params),
     mediaPcm: (params) => call("media.pcm", params),
     jobsWatch: (params, signal) => stream("jobs.watch", params, signal),
     opsSubscribe: (params, signal) => stream("ops.subscribe", params, signal),
     patchesSubscribe: (params, signal) => stream("patches.subscribe", params, signal),
+    presenceSubscribe: (params, signal) => stream("presence.subscribe", params, signal),
+    presenceUpdate: (params) => call("presence.update", params),
     stats: () => ({ skipped, protocol: live?.protocol, calls: live?.calls ?? 0 }),
     close: () => {
       closed = true;

@@ -15,6 +15,8 @@ export interface MountOptions {
   height: number;
   /** Mount the no-WebGPU player directly. */
   fallback?: boolean;
+  /** The providers to try (`PlayerOptions.providers`; default the player's). */
+  providers?: Array<"compositor" | "serverFrames">;
 }
 
 export interface FrameSeen {
@@ -66,7 +68,7 @@ async function mountPlayer(o: MountOptions): Promise<PlayerReport> {
   Object.assign(canvas.style, { position: "fixed", left: "0", top: "0", width: `${o.width / 2}px`, height: `${o.height / 2}px` });
   canvas.id = "player";
   document.body.append(canvas);
-  const opts = { canvas, rpc: client, projectId: o.projectId, branch: "main", timeline: o.timeline };
+  const opts = { canvas, rpc: client, projectId: o.projectId, branch: "main", timeline: o.timeline, ...(o.providers === undefined ? {} : { providers: o.providers }) };
   const player = o.fallback === true ? await mountFallback(opts) : await mount(opts);
   const frames: FrameSeen[] = [];
   const notices: unknown[] = [];

@@ -88,7 +88,7 @@ pub fn waiting(backend: &dyn Backend, tag: &str, mut req: Value) -> Result<Value
 }
 
 /// One call on its own connection, read for at most `timeout` (a spent wait asks nothing).
-fn long(tag: &str, payload: Value, timeout: Duration) -> Result<Value, CoreError> {
+pub(crate) fn long(tag: &str, payload: Value, timeout: Duration) -> Result<Value, CoreError> {
     if timeout.is_zero() {
         return Err(CoreError::new("SERVER_TIMEOUT", "fin's wait is spent"));
     }
@@ -98,7 +98,7 @@ fn long(tag: &str, payload: Value, timeout: Duration) -> Result<Value, CoreError
 }
 
 /// The job a `wait: false` answer names: `{job: {id}}` (`media.listen`) or `{job: <id>}`.
-fn job_id(answer: &Value) -> Option<String> {
+pub(crate) fn job_id(answer: &Value) -> Option<String> {
     answer["job"]["id"]
         .as_str()
         .or_else(|| answer["job"].as_str())
@@ -152,7 +152,7 @@ fn job_error(view: &Value, id: &str) -> CoreError {
 }
 
 /// This run's own command line after `fin`, quoted: the re-run.
-fn rerun() -> String {
+pub(crate) fn rerun() -> String {
     let words: Vec<String> = std::env::args()
         .skip(1)
         .map(|w| crate::follow::quote(&w))
@@ -170,7 +170,7 @@ fn no_wait(rerun: &str) -> String {
 }
 
 /// The `WAIT_TIMEOUT` when the server did not even say which job it started.
-fn unlearned(ms: u64, rerun: &str) -> CoreError {
+pub(crate) fn unlearned(ms: u64, rerun: &str) -> CoreError {
     CoreError::new(
         "WAIT_TIMEOUT",
         format!("the server did not answer within {} s", ms / 1000),

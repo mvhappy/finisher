@@ -62,7 +62,7 @@ fn fill(file: &mut std::fs::File, len: u64, src: &mut impl Read) -> Result<(), F
         file.write_all(&buf[..n]).map_err(Fail::io)?;
         at += n as u64;
     }
-    file.sync_all().map_err(Fail::io)
+    crate::sync::sync_file(file).map_err(Fail::io)
 }
 
 /// `path` read whole through [`crate::checked_open`] (no link at any segment, a regular file

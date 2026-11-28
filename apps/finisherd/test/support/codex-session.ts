@@ -8,7 +8,7 @@ import type { Node, ProviderEvent, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Cause, Effect, Exit, Scope, Stream } from "effect";
 import { expect } from "vitest";
-import type { ProviderSession, SessionSpec } from "../../src/agent/adapter.ts";
+import type { CallGate, ProviderSession, SessionSpec } from "../../src/agent/adapter.ts";
 import { CodexAdapter, type CodexDeps, type CodexRequests } from "../../src/agent/codex/adapter.ts";
 import type { CodexDetection } from "../../src/agent/codex/detect.ts";
 import { CodexModelCache } from "../../src/agent/codex/models.ts";
@@ -114,7 +114,7 @@ function ownHome(ctx: Ctx): void {
   });
 }
 
-export async function codexServer(ctx: Ctx, script: Record<string, unknown>, opts: { status?: () => SandboxStatus; enabled?: boolean; guardian?: boolean } = {}): Promise<Running> {
+export async function codexServer(ctx: Ctx, script: Record<string, unknown>, opts: { status?: () => SandboxStatus; enabled?: boolean; guardian?: boolean; codex?: Record<string, unknown>; agents?: Record<string, unknown> } = {}): Promise<Running> {
   const previous = setSandboxStatusSource(opts.status ?? NOT_READY);
   ctx.restore ??= previous;
   ownHome(ctx);
@@ -123,8 +123,8 @@ export async function codexServer(ctx: Ctx, script: Record<string, unknown>, opt
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
   const fake = installFake(ctx, script);
   process.env.FIN_CODEX_BIN = fake.bin;
-  const codex = { enabled: opts.enabled ?? true, ...(opts.guardian === undefined ? {} : { guardian: opts.guardian }) };
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { codex, ...(existsSync(FIN) ? { finPath: FIN } : {}) } }));
+  const codex = { enabled: opts.enabled ?? true, ...(opts.guardian === undefined ? {} : { guardian: opts.guardian }), ...opts.codex };
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { codex, ...(existsSync(FIN) ? { finPath: FIN } : {}), ...opts.agents } }));
   ctx.server = new AgentServer(serverData, { timers: false });
   await ctx.server.start();
   const local = await ctx.server.local();
@@ -190,6 +190,8 @@ export interface WatchOptions {
   readonly idleCloseMs?: number;
   readonly requests?: CodexRequests;
   readonly deps?: Partial<CodexDeps>;
+  /** The runtime's budget gate (`SessionSpec.gate`). */
+  readonly gate?: CallGate;
   readonly mayFail?: true;
 }
 
@@ -274,6 +276,7 @@ export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opt
     providerRef: opts.thread === undefined ? null : { kind: "codex", id: opts.thread },
     tools: opts.tools ?? ["Bash", "Edit"],
     sandbox: watched,
+    ...(opts.gate === undefined ? {} : { gate: opts.gate }),
   };
   const scope = await Effect.runPromise(Scope.make());
   const exit = await Effect.runPromiseExit(Scope.provide(scope)(adapter.open(spec)));

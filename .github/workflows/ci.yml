@@ -65,7 +65,7 @@ jobs:
         if: runner.os == 'Linux'
         # mesa-vulkan-drivers is lavapipe (the software Vulkan adapter FIN_GPU=software picks);
         # libvulkan1 is the loader the `ash` crate opens at run time.
-        run: sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1
       - name: Check cmake (every runner image ships it; SVT-AV1 is built with it)
         if: runner.os != 'Linux'
         shell: bash
@@ -81,20 +81,23 @@ jobs:
       - name: Release binaries (no H.264 or HEVC symbol, no libva, 6B-2 OD1/OD10)
         # The shipped artifacts, checked where the step above built them and before `build:test`
         # below overwrites target/release with the test-hooks build: the media worker and the 7C
-        # launcher (copy-workers.mjs builds each with `-p` alone) and the napi library. The `fin`
+        # launcher (copy-workers.mjs builds each with `-p` alone) and the napi library (under
+        # target/<host triple>/release: napi always passes --target). The `fin`
         # CLI links no codec crate, so it is not checked. Fails when an artifact is missing, its
         # symbol listing is empty or holds a `cros_codecs::codec::h264`/`h265` symbol (`nm -C`;
         # `llvm-pdbutil dump -publics` over the Windows PDB) or, on Linux, it needs libva, libgbm
         # or libdrm. llvm-pdbutil comes with the Windows runner's LLVM: PATH first.
         shell: bash
         run: |
+          # napi builds with an explicit --target, so the library is under target/<host triple>/.
+          triple=$(rustc -vV | sed -n 's/^host: //p')
           case "$RUNNER_OS" in
             Windows)
               pdbutil=llvm-pdbutil
               command -v llvm-pdbutil >/dev/null 2>&1 || pdbutil="C:/Program Files/LLVM/bin/llvm-pdbutil.exe"
-              node scripts/check-release-binaries.mjs --pdbutil "$pdbutil" --artifact target/release/fin-workers.exe --artifact target/release/fin-sandbox-exec.exe --artifact target/release/fin_node.dll ;;
-            macOS) node scripts/check-release-binaries.mjs --artifact target/release/fin-workers --artifact target/release/fin-sandbox-exec --artifact target/release/libfin_node.dylib ;;
-            *) node scripts/check-release-binaries.mjs --artifact target/release/fin-workers --artifact target/release/fin-sandbox-exec --artifact target/release/libfin_node.so ;;
+              node scripts/check-release-binaries.mjs --pdbutil "$pdbutil" --artifact target/release/fin-workers.exe --artifact target/release/fin-sandbox-exec.exe --artifact "target/$triple/release/fin_node.dll" ;;
+            macOS) node scripts/check-release-binaries.mjs --artifact target/release/fin-workers --artifact target/release/fin-sandbox-exec --artifact "target/$triple/release/libfin_node.dylib" ;;
+            *) node scripts/check-release-binaries.mjs --artifact target/release/fin-workers --artifact target/release/fin-sandbox-exec --artifact "target/$triple/release/libfin_node.so" ;;
           esac
       - name: Build fin-node with test hooks (the fin online tests and the finisherd suites that drive fakes load test/native)
         run: pnpm --filter @finisher/fin-node build:test
@@ -145,7 +148,7 @@ jobs:
         run: cargo test --release -p fin-fetch
       - name: fin-registry's test hooks (the fixtures' unsynced writes, #556)
         # Alone, as fin-fetch's line: `test-hooks` must not unify into the default members' build.
-        run: cargo test --release -p fin-registry --features test-hooks --lib atomic::
+        run: "cargo test --release -p fin-registry --features test-hooks --lib atomic::"
       - name: Plugin conformance (both example plugins through `fin-plugin test --profile command`; the harness's tests)
         # The plugin tooling and the examples are outside the default members, so they are tested
         # here: the Rust example runs from its build output (`--exec`), the TypeScript one from
