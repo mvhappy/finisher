@@ -8,10 +8,12 @@ Goal: make the slowest vitest files faster without dropping a test or an asserti
 - analysis-catalog, analysis-api, media-encoder-quality: under 1 s of tests each; the rest is
   vitest's global setup (build:test, fresh-bins), which is L4's and lane b's. No in-file win.
 - speech-tasks: one test, 3.5 s of real work (finisherd + check on the cached fixture). No win.
+- workspace-watch (#846 merged in): 26 tests sum 8.6 s; the 17 min run was global setup (addon
+  release build 8.5 min under IO pressure). Seven settles that waited on a refresh's end now wait
+  for `onRefresh` (unchanged_registered, racy_hash, failing_watcher_backs_off).
 
 ## Next step
-- workspace-watch: wait for #846 on integration, merge integration in, then profile its waits
-  (b's `waitFor` default and the refresh-lag guard stay as b left them).
+- workspace-watch: finish the interleaved A/B and FIN_STRICT_TIMING=1 runs, gates, push.
 
 ## Blockers/questions
 - none
