@@ -1,14 +1,15 @@
 /**
  * The capability probe that chooses the proxy codec (6F Decision 8, spec §12, owner decision 2,
  * provisional). `probeCodecs` asks `VideoDecoder.isConfigSupported` for the two proxy codecs
- * with `prefer-hardware` and `prefer-software`; `preferredCodec` turns the answers into the
- * codec the client asks `media.proxy` for.
+ * with `prefer-hardware` and `prefer-software`; `preferredCodec` turns the answers into whether
+ * the client accepts the server's H.264 (`h264`: it asks `media.proxy` for the server's own proxy,
+ * H.264 where the server has a hardware encoder, else AV1) or asks for AV1 by name (`av1`).
  *
  * The answers are **hints, not proof**: the WebCodecs specification lets a browser ignore the
  * hardware preference. They only pick a first choice; correctness comes from an actual decode
  * (`DecoderPool`: the first GOP of an H.264 proxy must configure and decode, else the asset is
- * asked for again as AV1 and `codecFallback` is reported; so is a server with no H.264 encoder,
- * whose `media.proxy` answers `CODEC_UNAVAILABLE`). Whether a decode ran in hardware is a
+ * asked for again as AV1 and `codecFallback` is reported; so is a server whose `media.proxy`
+ * refuses H.264 with `CODEC_UNAVAILABLE`). Whether a decode ran in hardware is a
  * host fact (Chromium's media log, 6F Tasks 24–26), never asserted here.
  */
 
@@ -60,6 +61,8 @@ export async function probeCodecs(isConfigSupported: IsConfigSupported | undefin
 }
 
 /**
+ * Whether the client accepts the server's H.264 proxies (`h264`; the server still picks: its own
+ * proxy is AV1 without a hardware H.264 encoder, 6F Task 25), or asks for AV1 (`av1`).
  * H.264 only where `prefer-hardware` is supported, and in the Electron open-codecs shell only
  * then as well (its ffmpeg has no software H.264); everywhere else AV1 (decoded in hardware where
  * the device has it, else by the browser's dav1d). Software H.264 never picks H.264: the desktop
@@ -85,9 +88,10 @@ export function shellOf(userAgent: string | undefined): Shell {
 }
 
 /**
- * The codec this realm asks `media.proxy` for (the render worker's, once per provider): the
+ * Whether this realm accepts the server's H.264 (the render worker's, once per provider): the
  * probe's answers through `preferredCodec`. A server that makes H.264 proxies (a hardware encoder,
- * e.g. VideoToolbox on macOS) has them ready for a client that decodes H.264 in hardware.
+ * e.g. VideoToolbox on macOS) gives them to a client that decodes H.264 in hardware; one that makes
+ * AV1 (no hardware H.264 encoder, Windows' software-only Media Foundation H.264) gives it AV1.
  */
 export async function proxyCodecHere(
   isConfigSupported: IsConfigSupported | undefined = defaultIsConfigSupported(),

@@ -266,7 +266,7 @@ pub fn job(duration_ms: u64, language: Option<&str>, params: Value) -> AnalyzeRu
         "analyzer": "speech",
         "artifact": "ar:transcript:0123456789abcdef",
         "recipe": {
-            "spec": { "analyzer": "speech", "analyzerVersion": "0.1.0+s5", "models": [sha], "params": params },
+            "spec": { "analyzer": "speech", "analyzerVersion": format!("{}+s{}", fin_analyze::speech::ANALYZER_VERSION, fin_speech::SPEECH_VERSION), "models": [sha], "params": params },
             "input": {
                 "fingerprint": "fp-speech",
                 "stream": 0,

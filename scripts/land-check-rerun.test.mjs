@@ -7,6 +7,10 @@ import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { failedFiles, rerunVerdict, unpinned } from "./land-vitest.mjs";
 
+// The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
+// setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_")));
+
 const SKIP = process.platform === "win32" && "bash runner";
 const here = (f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
 
@@ -48,7 +52,7 @@ function check({ root, target }, steps, env = {}) {
   const file = join(fixtureRoot({ "steps.tsv": `${steps.map((s) => s.join("\t")).join("\n")}\n` }), "steps.tsv");
   return spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
-    env: { ...process.env, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: target, CARGO_TARGET_DIR: target, LAND_RUST_RUNNER: "cargo", ...env },
+    env: { ...baseEnv, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: target, CARGO_TARGET_DIR: target, LAND_RUST_RUNNER: "cargo", ...env },
   });
 }
 
@@ -365,7 +369,7 @@ test("packages/fin-node/test/build.ts under FIN_NODE_TEST_PREBUILT=1: no build, 
     writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> ${log}\n`);
     chmodSync(join(bin, "pnpm"), 0o755);
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(build)}); ${code}`], {
-      encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env },
+      encoding: "utf8", env: { ...baseEnv, PATH: `${bin}:${process.env.PATH}`, ...env },
     });
     let calls = "";
     try {

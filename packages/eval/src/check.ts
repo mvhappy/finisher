@@ -5,7 +5,8 @@
 //   1. `fin-eval check-task <dir>` (the schema and the format's rules);
 //   2. the kit's own rules: the id is its folder's; a `reference` is a file inside the task's own
 //      folder; every `needs` is one the harness knows (an unknown one would skip the task forever);
-//      every `--generate` setup line names a kind `media.ts` writes; no other task names the same
+//      every `fonts` entry is in the built-in font catalog; every `--generate` setup line names a
+//      kind `media.ts` writes; no other task names the same
 //      `catches` (compared after case and whitespace normalisation, across every task);
 //   3. the fixture gate (`scripts/check-eval-fixtures.mjs`) over the checkout;
 //   4. one run on the fake harness, on its own eval server under `archive/evals/` (git-ignored):
@@ -20,6 +21,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkEvalFixtures } from "../../../scripts/check-eval-fixtures.mjs";
+import { catalogFiles, readCatalog } from "../../../scripts/fixture-fonts.mjs";
 import { findBinary, newRunId } from "./attempts.ts";
 import { drive, type LoadedTask, MET_NEEDS } from "./drive.ts";
 import type { EvalTask } from "./generated/eval-types.ts";
@@ -28,8 +30,12 @@ import { GENERATE, mediaKind } from "./media.ts";
 import type { ResultEntry } from "./results.ts";
 import { berlinDate, checkRunDir, removeServerData, runDirOf } from "./server.ts";
 
-/** Every need a task may name: what the harness can tell met from unmet (`drive.ts` `MET_NEEDS`). */
-export const KNOWN_NEEDS: ReadonlySet<string> = new Set(["8C", ...MET_NEEDS]);
+/**
+ * Every need a task may name: what the harness can tell met from unmet (`drive.ts` `MET_NEEDS`).
+ * `speakerLabels` (who said each word, in fin's own transcript) is known but not met: 8C v1 has
+ * no diarization, so a task that needs it (`ami-one-speaker`) is skipped until it exists.
+ */
+export const KNOWN_NEEDS: ReadonlySet<string> = new Set(["8C", "speakerLabels", ...MET_NEEDS]);
 
 export interface Out {
   log(s: string): void;
@@ -63,6 +69,13 @@ export function taskProblems(dir: string, finEval: string): { task?: EvalTask; p
     if (isAbsolute(task.reference) || rel === "" || rel.startsWith("..") || isAbsolute(rel)) problems.push(`reference ${JSON.stringify(task.reference)} is outside the task's folder: a reference sits beside task.json`);
   }
   for (const n of task.needs ?? []) if (!KNOWN_NEEDS.has(n)) problems.push(`unknown need ${JSON.stringify(n)} (known: ${[...KNOWN_NEEDS].join(", ")})`);
+  for (const f of task.fonts ?? []) {
+    try {
+      catalogFiles(readCatalog(), f);
+    } catch (e) {
+      problems.push(`fonts: ${(e as Error).message}`);
+    }
+  }
   task.setup.forEach((line, i) => {
     if (line[0] === GENERATE && (line.length !== 3 || !mediaKind(line[1] ?? ""))) problems.push(`setup line ${i + 1}: no generated media kind ${JSON.stringify(line[1] ?? "")} (${GENERATE} <mp4:s|wav:s|dotlottie|png> <path>)`);
   });

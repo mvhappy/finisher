@@ -13,7 +13,7 @@
 // - **clean** stops a server the run left running (`stopRunServer`, wherever its data is) and
 //   removes the run's server data kept outside `archive/` (`server.ts` `removeServerData`);
 //   `run` and `resume` remove it themselves once every key is scored.
-// - **CLIs** (`--cli claude[:<model>]`, Task 9; `--cli codex:<model>`, Task 10, which needs a model): `--model
+// - **CLIs** (`--cli claude[:<model>]`, Task 9; `--cli codex[:<model>]`, Task 10): `--model
 //   <model>` names the model of the one bare `--cli claude` or `--cli codex` (stored in `run.json`
 //   as `<cli>:<model>`, so a resume runs the same variant), `--claude-path` the Claude Code binary
 //   (else `claude` on `PATH`), `--codex-bin` a `fake-codex` install in place of the bundled Codex
@@ -36,6 +36,7 @@ import { claudeCodeHarness } from "./harness/claude-code.ts";
 import { codexHarness } from "./harness/codex.ts";
 import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRecord, GuardError, needsSignIn, preflight, type ProviderInfo, type SignInCheck, stopDeadRunServer, SubscriptionGuard } from "./guard.ts";
 import { ledgerDir, readLedger, readLockHolder, runIdCounted } from "./ledger.ts";
+import { FontMissing, taskFonts } from "./fonts.ts";
 import { GENERATE_BUILD, generateBuild, generates } from "./media.ts";
 import { findRunDir, readResults } from "./results.ts";
 import { type AgentCli, attachServer, berlinDate, type EvalServer, checkRunDir, checkServerLink, consoleCall, portablePath, removeServerData, resolvePortable, runDirOf, scrubEnv, serverDataPlace, shortServerData, shownPath, startServer, stopRunServer, stopServer } from "./server.ts";
@@ -232,9 +233,11 @@ async function prepare(o: { root: string; clis: readonly string[]; endpoint?: st
     }
     try {
       taskFixtures(task, { root: o.root, env: process.env });
+      taskFonts(task, process.env);
     } catch (e) {
-      if (!(e instanceof FixtureMissing)) throw e;
-      skipped.push({ task: task.id, reason: `fixture ${e.ref}` });
+      if (e instanceof FixtureMissing) skipped.push({ task: task.id, reason: `fixture ${e.ref}` });
+      else if (e instanceof FontMissing) skipped.push({ task: task.id, reason: `font ${e.entry}` });
+      else throw e;
     }
   }
   const runnable = tasks.map((t) => t.task.id).filter((id) => !skipped.some((s) => s.task === id));

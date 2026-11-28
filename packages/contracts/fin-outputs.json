@@ -77130,7 +77130,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the leases and the beat,\nread-only state, last export, unmerged branches and warnings too; offline\n(`FIN_OFFLINE_SNAPSHOT`, a dry run): `server: false` and only the snapshot's parts. A list\ncut to [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest,\n`<key>Next`. `beat`, `readOnly` and the font entries are the server's `project.status` parts\nas it sends them (`ProjectStatusView` in `@finisher/contracts`); `leases` is its `leases` as\na table ([`LeaseRow`]); `readOnly` is the project's, else the branch's own\n`branches[].readOnly` (`{reason, scope}`: a fork or conflict copy in its subtree, another\ndevice's branch, or its lease's reason).",
+      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the leases and the beat,\nread-only state, last export, unmerged branches and warnings too; offline\n(`FIN_OFFLINE_SNAPSHOT`, a dry run): `server: false` and only the snapshot's parts. A list\ncut to [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest,\n`<key>Next`. `beat`, `readOnly` and the font entries are the server's `project.status` parts\nas it sends them (`ProjectStatusView` in `@finisher/contracts`); `leases` is its `leases` as\na table ([`LeaseRow`]); `readOnly` is the project's, else the branch's own\n`branches[].readOnly` (`{reason, scope}`: a fork or conflict copy in its subtree, another\ndevice's branch, or its lease's reason). `warnings` leads with the server's sandbox warnings.",
       "properties": {
         "assets": {
           "items": {

@@ -200,6 +200,13 @@ export interface EvalTask {
   catches: string;
   checks: Check[];
   fixtures: FixtureUse[];
+  /**
+   * Font catalog entries (`crates/fin-fonts/catalog/catalog.json` ids) whose pinned files the
+   * runner copies from the fixture cache into the eval server's font cache before it starts,
+   * so the task's captions are measured (the server never fetches a font). A file missing
+   * from the fixture cache skips the task, as a missing fixture does.
+   */
+  fonts?: string[];
   id: string;
   kind: TaskKind;
   mode: string;

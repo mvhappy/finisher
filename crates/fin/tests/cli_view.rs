@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use support::fontserver::{self, CatalogFile, FontServer};
+use support::scripted::{Reply, Scripted, basics};
 use support::{Server, assert_error, fin, offline, ok};
 
 fn golden_dir() -> PathBuf {
@@ -610,4 +611,106 @@ fn status_online_fields() {
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();
+}
+
+/// A host where the sandbox is disabled (Landlock off; the test hook stands for it): `fin status`
+/// carries the server's persistent `SANDBOX_DISABLED` warnings, as `server.status` does (spec 6
+/// §3.5.1, follow-up decision F2; #864). No code plugin is enabled, so no `PLUGINS_UNCONFINED`.
+#[test]
+fn status_shows_the_sandbox_disabled_warning() {
+    // The test-hooks addon reads the hook (`fin_sandbox::status::TEST_ENV`).
+    let env = vec![
+        (
+            "FIN_NODE_BINARY_DIR".to_string(),
+            fontserver::test_native_dir().into(),
+        ),
+        (
+            "FIN_TEST_SANDBOX_STATUS".to_string(),
+            OsString::from("disabled"),
+        ),
+    ];
+    let Some(server) = Server::start_with(
+        "status_sandbox_disabled",
+        env,
+        fontserver::why_no_test_hooks(),
+    ) else {
+        return;
+    };
+    let (sd, root) = (&server.sd, &server.root);
+    ok(fin(
+        sd,
+        root,
+        &["project", "create", "film", "--name", "Film"],
+    ));
+    let status = ok(fin(sd, &root.join("film"), &["status"]));
+    let disabled = |ws: &Value| -> Vec<Value> {
+        let ws = ws.as_array().cloned().unwrap_or_default();
+        ws.into_iter()
+            .filter(|w| w["code"] == "SANDBOX_DISABLED" || w["code"] == "PLUGINS_UNCONFINED")
+            .collect()
+    };
+    let shown = disabled(&status["warnings"]);
+    assert!(
+        shown
+            .iter()
+            .any(|w| w["code"] == "SANDBOX_DISABLED" && w["details"]["profile"] == "worker"),
+        "{status}"
+    );
+    // First, so the summary's cap never cuts them.
+    assert_eq!(
+        status["warnings"].as_array().unwrap()[..shown.len()],
+        shown[..],
+        "{status}"
+    );
+    // The same warnings as the server's own status, each with its message and fix.
+    let mut console = support::console::Console::open(&server);
+    let st = console.call("server.status", json!({}));
+    assert_eq!(st["_tag"], "Success", "{st}");
+    assert_eq!(shown, disabled(&st["value"]["warnings"]), "{status}");
+    assert!(
+        shown
+            .iter()
+            .all(|w| w["message"].is_string() && w["fix"].is_string()),
+        "{status}"
+    );
+}
+
+/// `fin status` takes from `server.status` only its unconfined-sandbox warnings, ahead of the
+/// project's; a `server.status` it may not read adds none and the status still answers (#864).
+#[test]
+fn status_takes_only_the_servers_sandbox_warnings() {
+    let w = |code: &str| json!({ "code": code, "message": "m", "fix": "f" });
+    let server = json!({ "warnings": [w("SECRETS_FILE_STORE"), w("PLUGINS_UNCONFINED"), w("SANDBOX_DISABLED")] });
+    let cases = [
+        (
+            Reply::Ok(server),
+            vec!["PLUGINS_UNCONFINED", "SANDBOX_DISABLED", "FONT_MISSING"],
+        ),
+        (Reply::fail("SCOPE_DENIED", json!({})), vec!["FONT_MISSING"]),
+    ];
+    for (answer, expected) in cases {
+        let project = json!({
+            "branches": [{ "branch": "main", "head": 1 }], "lease": null, "readOnly": null,
+            "lastExportMs": null, "fonts": {}, "warnings": [w("FONT_MISSING")],
+        });
+        let fake = Scripted::start(move |tag, _| {
+            basics(tag).unwrap_or_else(|| match tag {
+                "server.status" => answer.clone(),
+                "project.status" => Reply::Ok(project.clone()),
+                "branch.list" => Reply::Ok(json!({ "branches": [
+                    { "id": "main", "name": "main", "display": "main", "state": "active", "head": 1 },
+                ] })),
+                "fonts.status" => Reply::Ok(json!({ "files": [] })),
+                _ => Reply::fail("NOT_FOUND", json!({ "unexpected": tag })),
+            })
+        });
+        let status = ok(fake.run(&["status"]));
+        let codes: Vec<&str> = status["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|w| w["code"].as_str())
+            .collect();
+        assert_eq!(codes, expected, "{status}");
+    }
 }
