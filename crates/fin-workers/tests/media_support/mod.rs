@@ -139,6 +139,22 @@ pub fn worker_env() -> Vec<(&'static str, String)> {
 /// run names a driver (a software one on a host without a GPU): what a worker has before
 /// `finisherd`'s first capability answer pins it (the probe's own job runs so).
 pub fn host_env() -> Vec<(&'static str, String)> {
+    // On Windows also what `finisherd` gives every child (`apps/finisherd/src/env.ts`
+    // `ALLOWED_WINDOWS`): without `SystemRoot` and the rest, Microsoft's AVC DX12 encoder MFT is
+    // not found in the worker (6E Task 33, measured), though a worker `finisherd` starts has it.
+    let windows: &[&'static str] = if cfg!(windows) {
+        &[
+            "Path",
+            "USERPROFILE",
+            "SYSTEMROOT",
+            "SystemRoot",
+            "TEMP",
+            "TMP",
+            "LOCALAPPDATA",
+        ]
+    } else {
+        &[]
+    };
     [
         "FIN_GPU",
         "FIN_GPU_ADAPTER",
@@ -147,6 +163,7 @@ pub fn host_env() -> Vec<(&'static str, String)> {
         "VK_ADD_DRIVER_FILES",
     ]
     .into_iter()
+    .chain(windows.iter().copied())
     .filter_map(|k| std::env::var(k).ok().map(|v| (k, v)))
     .collect()
 }
