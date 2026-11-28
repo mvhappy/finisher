@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classify, codexCommands, measureTranscript } from "./measure-agent-test-time.mjs";
+import { classify, codexCommands, codexPolls, codexResults, measureTranscript } from "./measure-agent-test-time.mjs";
 
 const at = (s) => `2026-11-27T10:00:${String(s).padStart(2, "0")}.000Z`;
 
@@ -39,4 +39,25 @@ test("a Codex call is timed to its output by call_id, and --cwd filters sessions
   assert.deepEqual(measureTranscript(lines).runs.map((r) => [r.cat, r.ms]), [["cargo clippy", 7000]]);
   assert.deepEqual(measureTranscript(lines, { cwdFilter: /finisher/ }).runs.length, 1);
   assert.deepEqual(measureTranscript(lines, { cwdFilter: /other-repo/ }).runs, []);
+});
+
+test("a Codex command that yields while running is timed to the poll that returns its exit code", () => {
+  const out = (s, call_id, obj) => ({ type: "response_item", timestamp: at(s), payload: { type: "custom_tool_call_output", call_id, output: [{ type: "input_text", text: "Script completed" }, { type: "input_text", text: JSON.stringify(obj) }] } });
+  const call = (s, call_id, input) => ({ type: "response_item", timestamp: at(s), payload: { type: "custom_tool_call", call_id, input } });
+  const lines = [
+    { type: "session_meta", timestamp: at(0), payload: { cwd: "/w/finisher" } },
+    call(1, "c1", "text(await tools.exec_command({cmd: `cargo test -p fin-workers`, yield_time_ms: 1000}));"),
+    out(2, "c1", { chunk_id: "a", session_id: 7 }),
+    call(10, "c2", "text(await tools.write_stdin({session_id:7,chars:\"\",yield_time_ms:1000}));"),
+    out(11, "c2", { chunk_id: "b", session_id: 7 }),
+    call(30, "c3", "text(await tools.write_stdin({session_id:7,chars:\"\"}));"),
+    out(55, "c3", { chunk_id: "c", exit_code: 0 }),
+  ];
+  assert.deepEqual(measureTranscript(lines).runs.map((r) => [r.cat, r.ms]), [["cargo test -p fin-workers", 54_000]]);
+});
+
+test("the plain-text Codex output form is read too", () => {
+  assert.deepEqual(codexResults("Chunk ID: x\nProcess running with session ID 12\nOutput:"), [{ session_id: 12 }]);
+  assert.deepEqual(codexResults("Process exited with code 0\nOutput:\nok"), [{ exit_code: 0 }]);
+  assert.deepEqual(codexPolls({ type: "function_call", name: "write_stdin", arguments: JSON.stringify({ session_id: 12 }) }), [12]);
 });

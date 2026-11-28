@@ -65,6 +65,37 @@ export function codexCommands(payload) {
   return [];
 }
 
+/** The session ids a Codex call polls with `write_stdin`. */
+export function codexPolls(payload) {
+  if (payload.type === "function_call") {
+    if (payload.name !== "write_stdin") return [];
+    try { return [JSON.parse(payload.arguments ?? "{}").session_id].filter(Number.isInteger); } catch { return []; }
+  }
+  if (payload.type === "custom_tool_call" && typeof payload.input === "string") {
+    return [...payload.input.matchAll(/write_stdin\(\s*\{[^}]*?session_id\s*:\s*(\d+)/g)].map((m) => Number(m[1]));
+  }
+  return [];
+}
+
+/** The JSON result objects in a Codex call's output (a string, or a list of text items). */
+export function codexResults(output) {
+  const texts = typeof output === "string" ? [output] : Array.isArray(output) ? output.map((o) => o?.text ?? "") : [];
+  const out = [];
+  for (const text of texts) {
+    try {
+      const v = JSON.parse(text);
+      if (v && typeof v === "object") out.push(v);
+    } catch {
+      // The plain-text form: "Process running with session ID N" / "Process exited with code N".
+      const run = text.match(/Process running with session ID (\d+)/);
+      const exit = text.match(/Process exited with code (-?\d+)/);
+      if (run) out.push({ session_id: Number(run[1]) });
+      else if (exit) out.push({ exit_code: Number(exit[1]) });
+    }
+  }
+  return out;
+}
+
 /**
  * Test and build runs in one transcript's parsed records (Claude or Codex, told apart by Codex's
  * `session_meta`), and its active time (gaps over 15 min between records count as idle).
@@ -87,6 +118,9 @@ export function measureTranscript(lines, { since = 0, cwdFilter = null } = {}) {
   const meta = lines.find((d) => d.type === "session_meta");
   if (meta) {
     if (cwdFilter && !cwdFilter.test(meta.payload?.cwd ?? "")) return { runs, activeMs };
+    // A command still running when its call yields returns a `session_id`; later `write_stdin`
+    // polls of that session end it when one returns an `exit_code`.
+    const sessions = new Map();
     for (const d of lines) {
       if (!d.timestamp || d.type !== "response_item") continue;
       const t = Date.parse(d.timestamp);
@@ -94,12 +128,25 @@ export function measureTranscript(lines, { since = 0, cwdFilter = null } = {}) {
       const p = d.payload ?? {};
       if (p.type === "function_call" || p.type === "custom_tool_call") {
         const cmds = codexCommands(p);
-        if (cmds.length) pending.set(p.call_id, { t, cmd: cmds.join(" ; ") });
+        const polls = codexPolls(p);
+        if (cmds.length || polls.length) pending.set(p.call_id, { t, cmd: cmds.join(" ; "), polls });
       } else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
         const q = pending.get(p.call_id);
         if (!q) continue;
         pending.delete(p.call_id);
-        record(q.cmd, q.t, t, false);
+        const results = codexResults(p.output);
+        const exited = results.some((r) => "exit_code" in r && !("session_id" in r));
+        for (const sid of q.polls) {
+          const s = sessions.get(sid);
+          if (s && exited) {
+            sessions.delete(sid);
+            record(s.cmd, s.t, t, true);
+          }
+        }
+        if (!q.cmd) continue;
+        const running = results.find((r) => "session_id" in r && !("exit_code" in r));
+        if (running) sessions.set(running.session_id, { t: q.t, cmd: q.cmd });
+        else record(q.cmd, q.t, t, false);
       }
     }
     return { runs, activeMs };
