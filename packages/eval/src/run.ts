@@ -34,6 +34,7 @@ import { type DriveResult, drive, type Harness, type LoadedTask, MET_NEEDS } fro
 import { finSuffix, RUN_ID, variantProblem } from "./eval-tag.ts";
 import { claudeCodeHarness } from "./harness/claude-code.ts";
 import { codexHarness } from "./harness/codex.ts";
+import { finReach } from "./fin-reach.ts";
 import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRecord, GuardError, needsSignIn, preflight, type ProviderInfo, type SignInCheck, stopDeadRunServer, SubscriptionGuard } from "./guard.ts";
 import { ledgerDir, readLedger, readLockHolder, runIdCounted } from "./ledger.ts";
 import { FontMissing, taskFonts } from "./fonts.ts";
@@ -250,6 +251,10 @@ async function prepare(o: { root: string; clis: readonly string[]; endpoint?: st
   const signIns = signing.map((h) => (noBuild === undefined ? checkSignIn(h.harness, providers) : { harness: h.harness, ok: false, notChecked: "the test-hooks build is missing" }));
   const p = preflight({ harnesses, tasks: runnable, skipped, signIns, removed, caps: o.caps, ledgerDir: ledgerDir(o.root) });
   if (noBuild !== undefined) p.refused.push(noBuild);
+  // A CLI session runs `fin` by name: its PATH must find this one (#831).
+  const noFin = harnesses.some((h) => needsSignIn(h.harness)) ? finReach(fin) : undefined;
+  p.lines.push(`  fin: ${noFin === undefined ? "on the sessions' PATH" : "not on the sessions' PATH"} (${fin})`);
+  if (noFin !== undefined) p.refused.push(noFin);
   p.lines.push(`  server data: ${shownPath(serverDataPlace(o.runDir))} (holds the sessions' content; removed once every key is scored, or by pnpm eval clean)`);
   return { harnesses, tasks, removed, signIns, lines: p.lines, refused: p.refused, fin, finEval, realClis };
 }
