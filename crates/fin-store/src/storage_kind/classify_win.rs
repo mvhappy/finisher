@@ -5,6 +5,21 @@ use super::classify::{home_folder_provider, provider_from_name};
 use crate::conflict_names::Provider;
 
 pub const DRIVE_REMOTE: u32 = 4;
+const DRIVE_REMOVABLE: u32 = 2;
+const DRIVE_FIXED: u32 = 3;
+const DRIVE_CDROM: u32 = 5;
+const DRIVE_RAMDISK: u32 = 6;
+
+/// Whether a volume of `GetDriveTypeW` type `t` is network storage: `DRIVE_REMOTE` (a mapped
+/// drive) is, a removable, fixed, optical or RAM disk is not, and an unknown type or a path
+/// with no volume root cannot be told (`None`, never a guess; #861).
+pub fn drive_is_network(t: u32) -> Option<bool> {
+    match t {
+        DRIVE_REMOTE => Some(true),
+        DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_CDROM | DRIVE_RAMDISK => Some(false),
+        _ => None,
+    }
+}
 pub const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
 pub const FILE_ATTRIBUTE_PINNED: u32 = 0x0008_0000;
 pub const FILE_ATTRIBUTE_UNPINNED: u32 = 0x0010_0000;
