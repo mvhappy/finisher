@@ -10,5 +10,5 @@ land-runner-blame (deploy after both land).
 
 Blockers/questions: none.
 
-Last verification: node --test scripts/land-*.test.mjs (95 pass); shellcheck scripts/land-check.sh;
+Last verification: node --test scripts/land-*.test.mjs (94 pass); shellcheck scripts/land-check.sh;
 node scripts/check-file-size.mjs; node scripts/check-commit-messages.mjs.
