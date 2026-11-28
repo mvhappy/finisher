@@ -13,9 +13,12 @@
 //!    every logon session), and
 //!    a default DACL of the user SID and `SYSTEM`, which the token object itself gets too (the source token's names the logon SID, which the tree
 //!    could not use, so its own processes could not open each other).
-//! 2. The window station and desktop the launcher runs on admit the logon SID; they get an ACE
-//!    for the user SID too, or user32 fails to start in the tree (the residual of the shared
-//!    desktop, spec 7 §25.4).
+//! 2. A private window station and desktop ([`super::desktop::PrivateDesktop`], as a container
+//!    gets) that admit the user SID: the user's own admit the logon SID, and a token whose
+//!    logon SID is deny-only or which has restricting SIDs fails user32's start on them
+//!    (`STATUS_DLL_INIT_FAILED`, measured on Windows 11 even with an ACE for the user SID added,
+//!    #189). So the tree has a clipboard and window messages of its own, and a window it opens
+//!    is on a desktop nobody sees.
 //! 3. The program starts suspended in a kill-on-close job of the launcher's (no breakaway), with
 //!    the launcher's standard handles alone and its environment, then runs; the launcher waits
 //!    and exits with its code. When the launcher ends, killed or not, the job ends the tree.
@@ -37,30 +40,26 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject,
 };
-use windows_sys::Win32::System::StationsAndDesktops::{GetProcessWindowStation, GetThreadDesktop};
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetCurrentThreadId, GetExitCodeProcess,
-    INFINITE, OpenProcessToken, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION,
-    ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, WaitForSingleObject,
+    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
+    OpenProcessToken, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResumeThread,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, WaitForSingleObject,
 };
 
 use super::apply::{AttrList, command_line, std_handles};
+use super::desktop::PrivateDesktop;
 use super::secret;
 use super::sid::{
     SE_GROUP_ENABLED, SE_GROUP_LOGON_ID, SE_GROUP_USE_FOR_DENY_ONLY, Sid, current_user, logon_sid,
     token_groups,
 };
-use super::{acl, check, owned, raw};
+use super::{check, owned, raw};
 use fin_jobhost::process_dacl::Descriptor;
 
-/// `WINSTA_ALL_ACCESS` and `DESKTOP` all access (`GENERIC_ALL` is not mapped for USER objects
-/// by `SetEntriesInAclW`).
-const WINSTA_ALL: u32 = 0x037F;
 /// `READ_CONTROL` and `WRITE_DAC`.
 const READ_CONTROL: u32 = 0x0002_0000;
 const WRITE_DAC: u32 = 0x0004_0000;
-const DESKTOP_ALL: u32 = 0x01FF;
 
 /// The SDDL of the tree's default DACL (and of its program's process).
 fn tree_sddl(user: &str) -> String {
@@ -185,26 +184,6 @@ fn set_token_default_dacl(token: &OwnedHandle, d: &Descriptor) -> io::Result<()>
     })
 }
 
-/// Gives the user SID access to the window station and desktop this process runs on (they
-/// admit its logon SID; module docs, step 2). Idempotent.
-pub fn admit_desktop() -> io::Result<()> {
-    let user = current_user()?;
-    // SAFETY: handles of this process's own window station and thread desktop (not to be
-    // closed); `grant_object` needs READ_CONTROL and WRITE_DAC, which the logon SID has there.
-    unsafe {
-        let ws = GetProcessWindowStation();
-        if ws.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        acl::grant_object(ws as HANDLE, &user, WINSTA_ALL)?;
-        let desk = GetThreadDesktop(GetCurrentThreadId());
-        if desk.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        acl::grant_object(desk as HANDLE, &user, DESKTOP_ALL)
-    }
-}
-
 /// A kill-on-close job without breakaway.
 fn job() -> io::Result<OwnedHandle> {
     // SAFETY: an unnamed job with the default descriptor.
@@ -242,7 +221,10 @@ pub fn run(argv: &[OsString]) -> io::Result<u32> {
         ));
     }
     let token = token()?;
-    admit_desktop()?;
+    // Its own window station and desktop (module docs, step 2); kept until the program ends.
+    let desktop = PrivateDesktop::new(&current_user()?.string())
+        .map_err(|e| io::Error::new(e.kind(), format!("the private desktop: {e}")))?;
+    let desk = super::sid::wide(desktop.name());
     let job = job()?;
     let dacl = Descriptor::parse(&tree_sddl(&current_user()?.string()))?;
     let sa = dacl.attributes();
@@ -263,6 +245,7 @@ pub fn run(argv: &[OsString]) -> io::Result<u32> {
     si.StartupInfo.hStdInput = std[0];
     si.StartupInfo.hStdOutput = std[1];
     si.StartupInfo.hStdError = std[2];
+    si.StartupInfo.lpDesktop = desk.as_ptr().cast_mut();
     si.lpAttributeList = list.ptr();
     // SAFETY: a plain C struct, filled by the call.
     let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
@@ -308,7 +291,9 @@ pub fn run(argv: &[OsString]) -> io::Result<u32> {
     let mut code = 0u32;
     // SAFETY: our process handle and a valid out-pointer.
     check(unsafe { GetExitCodeProcess(raw(&process), &mut code) })?;
-    // The job closes with the launcher: what the program left running ends with it.
+    // The job closes with the launcher: what the program left running ends with it, and the
+    // desktop after it.
     drop(job);
+    drop(desktop);
     Ok(code)
 }

@@ -180,7 +180,7 @@ pub fn run(op: &str, a: &dyn Fn(usize) -> String, rest: &[String]) -> Option<Val
         },
         "child" => {
             let out = std::process::Command::new(a(1))
-                .args(rest.iter().skip(2))
+                .args(rest.iter().skip(1))
                 .stdin(std::process::Stdio::piped())
                 .output();
             match out {
