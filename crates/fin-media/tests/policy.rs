@@ -175,6 +175,22 @@ fn backend_names_are_unique_and_in_the_journal_table() {
     assert!(backend("ffmpeg-lgpl").is_none());
 }
 
+/// 6E Task 33 (6B-1 OD2): Microsoft's AVC DX12 encoder MFT is its own backend, `mf-dx12`, of
+/// class `gpu` (the GPU encodes through Direct3D 12 video), H.264 encode only; the journal's
+/// closed table names it with the same class.
+#[test]
+fn dx12_encoder_is_a_gpu_backend() {
+    let dx12 = backend("mf-dx12").expect("mf-dx12 is listed");
+    assert_eq!(dx12.class, VendorClass::Gpu);
+    assert_eq!(dx12.encode, &[VideoCodec::H264]);
+    assert!(dx12.decode.is_empty());
+    assert!(MEDIA_BACKENDS.get("mf-dx12").is_some());
+    assert_eq!(backend_class("mf-dx12"), BackendClass::Gpu);
+    // A GPU encoder: no export without the machine's check (the chooser's rule), never a matte.
+    assert!(encoder_allowed(VendorClass::Gpu, VideoCodec::H264, EncodePurpose::Export).is_ok());
+    assert!(encoder_allowed(VendorClass::Gpu, VideoCodec::H264, EncodePurpose::Matte).is_err());
+}
+
 #[test]
 fn the_backend_table_as_planned() {
     let row = |n: &str| backend(n).unwrap_or_else(|| panic!("{n}"));

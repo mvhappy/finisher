@@ -21,9 +21,10 @@
 //   (the server's own, one at a time; a failed job is not retried this run). `requalify` (`fin
 //   media caps --requalify`) drops the current entries and checks again (the capability cache
 //   asks for a fresh answer first, so an update since its probe reaches the key).
-// - **Which.** A hardware encoder is one of class `gpu`, or one with `hw: true`; software
-//   encoders never get `exportQuality` (the export chooser needs none for them), nor does
-//   `mf-hw` until 6E Task 33 (#146; `qualifiable`).
+// - **Which.** A hardware encoder is one of class `gpu`, or one with `hw: true` (a GPU vendor's
+//   Media Foundation MFT `mf-hw` and Microsoft's AVC DX12 one `mf-dx12` since 6E Task 33, whose
+//   exports signal their level and keep their peak within it); software encoders never get
+//   `exportQuality` (the export chooser needs none for them).
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FinError, type JobOwner } from "@finisher/contracts";
@@ -62,19 +63,6 @@ export interface QualityEntry {
 /** A hardware encoder: a GPU vendor's, or one that runs on hardware. */
 export function hardware(e: Pick<EncoderCaps, "class" | "hw">): boolean {
   return e.class === "gpu" || e.hw;
-}
-
-/**
- * Hardware encoders the check does not qualify yet. `mf-hw` (a GPU vendor's Media Foundation
- * MFT): `fin-codecs`' MF encoder has no H.264 level or peak-rate handling and render
- * verification does not check the level, so Windows exports stay on `mf-ms`. 6E Task 33 (#146)
- * lifts it.
- */
-const NOT_QUALIFIABLE: ReadonlySet<string> = new Set(["mf-hw"]);
-
-/** A hardware encoder the check may qualify: its rows are checked and carry `exportQuality`. */
-export function qualifiable(e: Pick<EncoderCaps, "backend" | "class" | "hw">): boolean {
-  return hardware(e) && !NOT_QUALIFIABLE.has(e.backend);
 }
 
 /** The key of `row` in `answer`; `undefined` when the worker has no check (an older one) or the row no `envId` (unread environment). */
@@ -224,14 +212,14 @@ export function encoderQuality(deps: {
   const current = (key: QualityKey): QualityEntry | undefined => entries.find((e) => sameKey(e.key, key));
   const rows = (answer: MediaCapabilities): Array<{ row: EncoderCaps; key: QualityKey }> =>
     answer.encoders.flatMap((row) => {
-      const key = qualifiable(row) ? keyOf(row, answer) : undefined;
+      const key = hardware(row) ? keyOf(row, answer) : undefined;
       return key === undefined ? [] : [{ row, key }];
     });
   const annotate = (answer: MediaCapabilities): MediaCapabilities => ({
     ...answer,
     encoders: answer.encoders.map((row) => {
       const { exportQuality: _, ...plain } = row;
-      const key = qualifiable(row) ? keyOf(row, answer) : undefined;
+      const key = hardware(row) ? keyOf(row, answer) : undefined;
       const e = key === undefined ? undefined : current(key);
       return e === undefined ? plain : { ...plain, exportQuality: quality(e) };
     }),

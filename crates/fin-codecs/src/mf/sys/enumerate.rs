@@ -94,6 +94,33 @@ pub(crate) fn enumerate(
     if software {
         flags |= MFT_ENUM_FLAG_SYNCMFT.0 | MFT_ENUM_FLAG_ASYNCMFT.0 | MFT_ENUM_FLAG_LOCALMFT.0;
     }
+    with_flags(mf, category, subtype, side, flags, luid)
+}
+
+/// The hardware MFTs of `category` making or taking `subtype` on the adapter `luid` names,
+/// unsorted and unfiltered, asynchronous ones asked for by name: Microsoft's AVC DX12 encoder,
+/// which 6E Task 33 opens, is listed only so (measured on Windows 11 build 26300 with an AMD
+/// adapter: `SORTANDFILTER` or `HARDWARE` alone leave it out).
+pub(crate) fn all_hardware(
+    mf: &Mfplat,
+    category: &GUID,
+    subtype: &GUID,
+    side: Side,
+    luid: Option<u64>,
+) -> Result<Vec<Found>, Hr> {
+    let flags = MFT_ENUM_FLAG_HARDWARE.0 | MFT_ENUM_FLAG_ASYNCMFT.0;
+    with_flags(mf, category, subtype, side, flags, luid)
+}
+
+fn with_flags(
+    mf: &Mfplat,
+    category: &GUID,
+    subtype: &GUID,
+    side: Side,
+    flags: i32,
+    luid: Option<u64>,
+) -> Result<Vec<Found>, Hr> {
+    let hardware = flags & MFT_ENUM_FLAG_HARDWARE.0 != 0;
     let ty = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
         guidSubtype: *subtype,

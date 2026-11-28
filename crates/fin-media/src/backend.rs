@@ -231,6 +231,14 @@ pub static BACKENDS: &[BackendEntry] = &[
         decode: &[H264, Hevc, Av1, Vp9],
         encode: &[H264],
     },
+    // Microsoft's AVC DX12 encoder MFT (`VEN_1414`, 6B-1 OD2, 6E Task 33): H.264 encode on the
+    // GPU through Direct3D 12 video; proxies after the GPU vendor's MFT, exports once qualified.
+    BackendEntry {
+        name: "mf-dx12",
+        class: VendorClass::Gpu,
+        decode: &[],
+        encode: &[H264],
+    },
     // Stateless D3D11VA decode (6B-2): VP9 and AV1 only, no encode API in D3D11 (OD1, OD15).
     BackendEntry {
         name: "d3d11va",

@@ -88,3 +88,79 @@ fn vt_hardware_qualification_recorded() {
         .collect();
     assert_eq!(video, [("videotoolbox", true, true)]);
 }
+
+/// The names of `env.ts`'s `ALLOWED_WINDOWS` array: from the `[` after its `=` to the `]`,
+/// across lines, each name in either quote style, `//` comments dropped; `Err` naming what is
+/// not as expected.
+fn allowed_windows(text: &str) -> Result<Vec<String>, String> {
+    let decl = (text.find("const ALLOWED_WINDOWS")).ok_or("no `const ALLOWED_WINDOWS`")?;
+    // The value's `[`, after the `=` (a type annotation, `string[]`, has brackets of its own).
+    let rest = &text[decl..];
+    let rest = &rest[rest
+        .find('=')
+        .ok_or("no `=` after `const ALLOWED_WINDOWS`")?..];
+    let open = rest
+        .find('[')
+        .ok_or("no `[` after `const ALLOWED_WINDOWS =`")?;
+    let close = rest[open..]
+        .find(']')
+        .ok_or("no `]` closing `ALLOWED_WINDOWS`")?;
+    let body: String = (rest[open + 1..open + close].lines())
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut names = Vec::new();
+    for item in body.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        let quoted = ['"', '\''].iter().find_map(|&q| {
+            (item.len() >= 2 && item.starts_with(q) && item.ends_with(q))
+                .then(|| &item[1..item.len() - 1])
+        });
+        names.push(
+            quoted
+                .ok_or_else(|| format!("`{item}` is not a quoted name"))?
+                .to_string(),
+        );
+    }
+    Ok(names)
+}
+
+/// Review finding 5: the Windows variables a test's worker starts with are exactly the ones
+/// `finisherd` passes every child (`ALLOWED_WINDOWS` in `apps/finisherd/src/env.ts`), so a
+/// change on either side fails here instead of drifting (on every OS: the list is read as text).
+#[test]
+fn windows_child_env_is_finisherds() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../apps/finisherd/src/env.ts"
+    );
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let names = allowed_windows(&text).unwrap_or_else(|why| {
+        panic!("env.ts has drifted from this test's reading of ALLOWED_WINDOWS ({path}): {why}")
+    });
+    assert_eq!(
+        names,
+        media_support::WINDOWS_CHILD_ENV,
+        "env.ts's ALLOWED_WINDOWS and media_support::WINDOWS_CHILD_ENV have drifted apart"
+    );
+}
+
+/// Review of e9887ebe5, finding 5: the reading takes the array across lines and in either
+/// quote style, and a shape it does not know is a drift message, not a panic in `unwrap`.
+#[test]
+fn allowed_windows_is_read_across_lines_and_quotes() {
+    let multi = "export const ALLOWED_WINDOWS: readonly string[] = [\n  'SystemRoot', // the OS\n  \"PATH\",\n];";
+    assert_eq!(allowed_windows(multi).unwrap(), ["SystemRoot", "PATH"]);
+    let one = r#"const ALLOWED_WINDOWS = ["TEMP", 'TMP'];"#;
+    assert_eq!(allowed_windows(one).unwrap(), ["TEMP", "TMP"]);
+    for (text, why) in [
+        ("const OTHER = [];", "no `const ALLOWED_WINDOWS`"),
+        ("const ALLOWED_WINDOWS = ['TEMP',", "no `]`"),
+        (
+            "const ALLOWED_WINDOWS = [...BASE, 'TEMP'];",
+            "`...BASE` is not a quoted name",
+        ),
+    ] {
+        let e = allowed_windows(text).unwrap_err();
+        assert!(e.contains(why), "{text}: {e}");
+    }
+}
