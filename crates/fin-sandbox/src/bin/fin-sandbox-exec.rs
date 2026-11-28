@@ -44,6 +44,7 @@ fn main() {
         Ok(launch::Command::Network(op)) => std::process::exit(
             launch::network(op).unwrap_or_else(|e| fail(EXIT_USAGE, "USAGE", None, &e)),
         ),
+        Ok(launch::Command::Restricted(argv)) => restricted(&argv),
         Err(e) => fail(EXIT_USAGE, "USAGE", None, &e),
     };
     if let Some(v) = launch::refused_env(|v| std::env::var_os(v).is_some()) {
@@ -217,6 +218,26 @@ fn start(
         profile,
         &format!("{}: {e}", args.argv[0].to_string_lossy()),
     )
+}
+
+/// `--restricted`: runs `argv` in the Windows agent CLI tree's restricted token and exits with
+/// its code (#189 option B); a failure to start it is `SANDBOX_UNAVAILABLE`, exit 78.
+#[cfg(windows)]
+fn restricted(argv: &[std::ffi::OsString]) -> ! {
+    match fin_sandbox::windows::restricted::run(argv) {
+        Ok(code) => std::process::exit(code as i32),
+        Err(e) => fail(
+            EXIT_UNAVAILABLE,
+            "SANDBOX_UNAVAILABLE",
+            Some(Profile::Agent),
+            &format!("the restricted CLI tree: {e}"),
+        ),
+    }
+}
+
+#[cfg(not(windows))]
+fn restricted(_: &[std::ffi::OsString]) -> ! {
+    fail(EXIT_USAGE, "USAGE", None, "--restricted is Windows only")
 }
 
 /// Writes a `SANDBOX_VIOLATION` line on the request channel, which only the launcher holds (the

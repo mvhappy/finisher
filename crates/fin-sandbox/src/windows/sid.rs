@@ -133,3 +133,56 @@ pub fn current_user() -> io::Result<Sid> {
     // SAFETY: the call filled a TOKEN_USER whose SID lies in `buf`.
     unsafe { Sid::copy_of((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
 }
+
+/// `SE_GROUP_LOGON_ID` and `SE_GROUP_USE_FOR_DENY_ONLY` (winnt.h; windows-sys puts them behind
+/// `Win32_System_SystemServices`).
+pub const SE_GROUP_LOGON_ID: u32 = 0xC000_0000;
+pub const SE_GROUP_USE_FOR_DENY_ONLY: u32 = 0x10;
+
+/// The logon SID of this process's token (`S-1-5-5-x-y`, one per logon session) and its
+/// attributes there (deny-only in a restricted CLI tree, #189).
+pub fn logon_group() -> io::Result<(Sid, u32)> {
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TOKEN_GROUPS, TOKEN_QUERY, TokenGroups,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut tok = null_mut();
+    // SAFETY: the pseudo-handle of this process and a valid out-pointer.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let tok = super::owned(tok)?;
+    let mut len = 0u32;
+    // SAFETY: a size query.
+    unsafe { GetTokenInformation(super::raw(&tok), TokenGroups, null_mut(), 0, &mut len) };
+    let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
+    // SAFETY: a buffer of at least `len` bytes.
+    let ok = unsafe {
+        GetTokenInformation(
+            super::raw(&tok),
+            TokenGroups,
+            buf.as_mut_ptr().cast(),
+            len,
+            &mut len,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call wrote a TOKEN_GROUPS whose array and SIDs lie in `buf`.
+    unsafe {
+        let g = buf.as_ptr().cast::<TOKEN_GROUPS>();
+        let groups = std::slice::from_raw_parts((*g).Groups.as_ptr(), (*g).GroupCount as usize);
+        for a in groups {
+            if a.Attributes & SE_GROUP_LOGON_ID == SE_GROUP_LOGON_ID {
+                return Ok((Sid::copy_of(a.Sid)?, a.Attributes));
+            }
+        }
+    }
+    Err(io::Error::other("the token has no logon SID"))
+}
+
+/// The logon SID of this process's token.
+pub fn logon_sid() -> io::Result<Sid> {
+    logon_group().map(|(s, _)| s)
+}

@@ -8,6 +8,7 @@
 //! - a process `windows::harden::current_process` hardened (`finisherd`, `fin`): opening it to
 //!   read its memory, duplicate its handles or change its DACL, and opening its threads (one
 //!   made after the hardening too) to set their context.
+//!
 //! And what it still does: write and read the user's files, start children (restricted in turn),
 //! load user32 on the desktop it was given, pass its exit code, and die with its launcher.
 #![cfg(windows)]
@@ -62,7 +63,11 @@ fn ok(v: &Value, what: &str) -> Value {
 }
 
 fn denied(v: &Value, what: &str) {
-    assert_eq!(v["error"].as_i64(), Some(ACCESS_DENIED), "ESCAPE? {what}: {v}");
+    assert_eq!(
+        v["error"].as_i64(),
+        Some(ACCESS_DENIED),
+        "ESCAPE? {what}: {v}"
+    );
 }
 
 /// A protected key in a fresh `auth/` of a user-owned temp folder.
@@ -88,7 +93,10 @@ fn the_restricted_tree_holds_the_logon_sid_deny_only() {
     assert_eq!(g["logonSid"].as_str(), Some(logon.as_str()), "{g}");
     assert_eq!(g["logonDenyOnly"], true, "{g}");
     // The control: this process's own token has it enabled.
-    assert_eq!(ok(&unrestricted(&["groups"]), "groups")["logonDenyOnly"], false);
+    assert_eq!(
+        ok(&unrestricted(&["groups"]), "groups")["logonDenyOnly"],
+        false
+    );
 }
 
 #[test]
@@ -97,8 +105,14 @@ fn a_protected_key_is_read_by_its_logon_session_not_by_the_restricted_tree() {
     let key = key(&d);
     // The server (this process) and the user's own `fin` (an unrestricted process) read it.
     assert_eq!(std::fs::read_to_string(&key).unwrap(), "secret\n");
-    assert_eq!(ok(&unrestricted(&["read", s(&key)]), "unrestricted read"), "secret\n");
-    denied(&restricted(&["read", s(&key)]), "the restricted tree read local.key");
+    assert_eq!(
+        ok(&unrestricted(&["read", s(&key)]), "unrestricted read"),
+        "secret\n"
+    );
+    denied(
+        &restricted(&["read", s(&key)]),
+        "the restricted tree read local.key",
+    );
     // Nor through a child of the tree, nor by taking the DACL over (owner rights).
     let child = ok(
         &restricted(&["child", PROBE, "read", s(&key)]),
@@ -199,7 +213,14 @@ fn the_restricted_tree_still_does_its_normal_work() {
     assert_eq!(ok(&g, "the child's groups")["logonDenyOnly"], true, "{g}");
     // The shell runs, and the exit code passes through.
     let st = Command::new(EXEC)
-        .args(["--restricted", "--", "cmd.exe", "/d", "/c", "echo hi& exit 7"])
+        .args([
+            "--restricted",
+            "--",
+            "cmd.exe",
+            "/d",
+            "/c",
+            "echo hi& exit 7",
+        ])
         .stdin(Stdio::null())
         .output()
         .unwrap();

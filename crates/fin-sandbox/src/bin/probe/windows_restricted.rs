@@ -1,0 +1,154 @@
+//! The probe's ops for the restricted CLI tree (#189 option B, `tests/restricted_windows.rs`):
+//!
+//! ```text
+//! groups | child <exe> <op> [args…] | open-file <path> <mask> | open-process <pid> <mask>
+//!        | open-thread <tid> <mask> | alive <pid> | harden-wait
+//! ```
+//! `open-*` answer `{ok: true}` or the OS error of the open; `child` runs another probe and
+//! answers its JSON line; `harden-wait` hardens this process, starts one more thread, prints
+//! `{ok: {pid, threads}}` and waits for its stdin to close.
+
+use std::io::{self, Read, Write};
+use std::ptr::null_mut;
+
+use serde_json::{Value, json};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, OpenThread, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+};
+
+use fin_sandbox::windows::sid::{SE_GROUP_USE_FOR_DENY_ONLY, logon_group, wide};
+
+fn mask(s: &str) -> u32 {
+    u32::from_str_radix(s.trim_start_matches("0x"), 16)
+        .unwrap_or_else(|_| super::usage("a hex mask"))
+}
+
+fn opened(op: &str, h: HANDLE) -> Value {
+    if h.is_null() || h == INVALID_HANDLE_VALUE {
+        let e = io::Error::last_os_error();
+        return json!({ "op": op, "error": e.raw_os_error(), "message": e.to_string() });
+    }
+    // SAFETY: the handle just opened.
+    unsafe { CloseHandle(h) };
+    json!({ "op": op, "ok": true })
+}
+
+/// The threads of process `pid`.
+fn threads_of(pid: u32) -> Vec<u32> {
+    let mut out = vec![];
+    // SAFETY: a snapshot of every thread; closed below.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snap == INVALID_HANDLE_VALUE {
+        return out;
+    }
+    // SAFETY: a plain C struct; zeros are its defaults.
+    let mut e: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    e.dwSize = size_of::<THREADENTRY32>() as u32;
+    // SAFETY: our snapshot and a sized entry.
+    let mut more = unsafe { Thread32First(snap, &mut e) } != 0;
+    while more {
+        if e.th32OwnerProcessID == pid {
+            out.push(e.th32ThreadID);
+        }
+        // SAFETY: as above.
+        more = unsafe { Thread32Next(snap, &mut e) } != 0;
+    }
+    // SAFETY: our snapshot.
+    unsafe { CloseHandle(snap) };
+    out
+}
+
+/// Runs restricted-tree op `op` (`None`: not one of these).
+pub fn run(op: &str, a: &dyn Fn(usize) -> String, rest: &[String]) -> Option<Value> {
+    Some(match op {
+        "groups" => match logon_group() {
+            Ok((sid, attrs)) => json!({ "op": op, "ok": {
+                "logonSid": sid.string(),
+                "logonDenyOnly": attrs & SE_GROUP_USE_FOR_DENY_ONLY != 0,
+            } }),
+            Err(e) => json!({ "op": op, "error": e.raw_os_error(), "message": e.to_string() }),
+        },
+        "child" => {
+            let out = std::process::Command::new(a(1))
+                .args(rest.iter().skip(2))
+                .stdin(std::process::Stdio::piped())
+                .output();
+            match out {
+                Ok(o) => {
+                    let text = String::from_utf8_lossy(&o.stdout);
+                    let line = text.lines().last().unwrap_or_default();
+                    json!({ "op": op, "ok": serde_json::from_str::<Value>(line).unwrap_or(json!(line)) })
+                }
+                Err(e) => json!({ "op": op, "error": e.raw_os_error(), "message": e.to_string() }),
+            }
+        }
+        "open-file" => {
+            let p = wide(a(1));
+            // SAFETY: a NUL-terminated path; the handle is closed by `opened`.
+            let h = unsafe {
+                CreateFileW(
+                    p.as_ptr(),
+                    mask(&a(2)),
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    null_mut(),
+                )
+            };
+            opened(op, h)
+        }
+        "open-process" => {
+            let pid = a(1).parse().unwrap_or_else(|_| super::usage("a pid"));
+            // SAFETY: plain open; closed by `opened`.
+            opened(op, unsafe { OpenProcess(mask(&a(2)), 0, pid) })
+        }
+        "open-thread" => {
+            let tid = a(1).parse().unwrap_or_else(|_| super::usage("a thread id"));
+            // SAFETY: plain open; closed by `opened`.
+            opened(op, unsafe { OpenThread(mask(&a(2)), 0, tid) })
+        }
+        "alive" => {
+            let pid = a(1).parse().unwrap_or_else(|_| super::usage("a pid"));
+            // SAFETY: plain open and wait; closed below.
+            let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | 0x0010_0000, 0, pid) };
+            let alive = !h.is_null() && unsafe { WaitForSingleObject(h, 0) } == WAIT_TIMEOUT;
+            if !h.is_null() {
+                // SAFETY: the handle just opened.
+                unsafe { CloseHandle(h) };
+            }
+            json!({ "op": op, "ok": alive })
+        }
+        "harden-wait" => {
+            if let Err(e) = fin_sandbox::windows::harden::current_process() {
+                return Some(
+                    json!({ "op": op, "error": e.raw_os_error(), "message": e.to_string() }),
+                );
+            }
+            // A thread made after the hardening: it gets the token's new default DACL.
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            let t = std::thread::spawn(move || {
+                let _ = rx.recv();
+            });
+            let pid = std::process::id();
+            println!(
+                "{}",
+                json!({ "op": op, "ok": { "pid": pid, "threads": threads_of(pid) } })
+            );
+            let _ = io::stdout().flush();
+            let mut sink = Vec::new();
+            let _ = io::stdin().read_to_end(&mut sink);
+            drop(tx);
+            let _ = t.join();
+            json!({ "op": op, "ok": true })
+        }
+        _ => return None,
+    })
+}

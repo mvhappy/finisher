@@ -149,6 +149,9 @@ pub enum Command {
     Probe,
     /// `--network <op>`: the Windows no-network WFP filter (#441; `windows::wfp`).
     Network(NetworkOp),
+    /// `--restricted -- <program> [args…]`: the Windows agent CLI tree outside the container
+    /// (#189 option B; `windows::restricted`). No request: the restriction is the token alone.
+    Restricted(Vec<OsString>),
 }
 
 /// What `--network` does (Windows only; every op but `status` needs an administrator).
@@ -192,6 +195,12 @@ pub fn parse_command(args: &[OsString]) -> Result<Command, String> {
             (Some("status"), 2, _) => Ok(Command::Network(NetworkOp::Status)),
             (Some("hold"), 3, Some(s)) if s > 0 => Ok(Command::Network(NetworkOp::Hold(s))),
             _ => Err("--network install | uninstall | status | hold <seconds>".into()),
+        };
+    }
+    if args.first().is_some_and(|a| a == "--restricted") {
+        return match args.get(1) {
+            Some(d) if d == "--" && args.len() > 2 => Ok(Command::Restricted(args[2..].to_vec())),
+            _ => Err("--restricted -- <program> [args…]".into()),
         };
     }
     parse_args(args).map(Command::Launch)
@@ -332,6 +341,17 @@ mod tests {
             assert!(parse_command(&s(bad)).is_err(), "{bad:?}");
         }
         assert!(parse_command(&s(&["--probe", "--", "sh"])).is_err());
+        assert_eq!(
+            parse_command(&s(&["--restricted", "--", "cmd.exe", "/c"])),
+            Ok(Command::Restricted(s(&["cmd.exe", "/c"])))
+        );
+        for bad in [
+            &["--restricted"][..],
+            &["--restricted", "--"],
+            &["--restricted", "cmd"],
+        ] {
+            assert!(parse_command(&s(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[cfg(unix)]
