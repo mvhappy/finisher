@@ -296,6 +296,9 @@ impl ModelStore {
 
     /// The bytes a stopped download kept for resume (8C Task 29); 0 when none.
     #[napi(catch_unwind)]
+    // The model store's own temp directory under server data, never a library path (the
+    // crate's clippy-allow.json lists `src/models`).
+    #[allow(clippy::disallowed_methods)]
     pub fn partial_bytes(&self, sha256: String) -> f64 {
         // Its `.part` files and the whole files beside them, not the `part.json` notes.
         let Ok(entries) = std::fs::read_dir(self.fetcher.store().tmp_dir(&sha256)) else {
