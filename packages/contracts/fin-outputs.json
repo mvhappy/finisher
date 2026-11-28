@@ -59290,6 +59290,46 @@
     },
     "plugin.disable": {
       "$defs": {
+        "CrashLoopCode": {
+          "description": "A crash loop's code: `PLUGIN_CRASH_LOOP` alone.",
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project (`projectId`: `plugin enable <id> --project <projectId>` ends\nit) or one library (`libraryId`: only the server-wide `plugin enable <id>` ends it, and\nevery other loop of the plugin with it) (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "When the loop began, milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
@@ -59327,6 +59367,17 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "default": null,
+              "description": "`plugin.list` and `plugin.info`: its crash loops in one project or one library (8J Task\n1); the server-wide one is `state: crashLoop`.",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -59438,6 +59489,46 @@
     },
     "plugin.enable": {
       "$defs": {
+        "CrashLoopCode": {
+          "description": "A crash loop's code: `PLUGIN_CRASH_LOOP` alone.",
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project (`projectId`: `plugin enable <id> --project <projectId>` ends\nit) or one library (`libraryId`: only the server-wide `plugin enable <id>` ends it, and\nevery other loop of the plugin with it) (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "When the loop began, milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
@@ -59475,6 +59566,17 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "default": null,
+              "description": "`plugin.list` and `plugin.info`: its crash loops in one project or one library (8J Task\n1); the server-wide one is `state: crashLoop`.",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -59594,6 +59696,46 @@
           ],
           "type": "string"
         },
+        "CrashLoopCode": {
+          "description": "A crash loop's code: `PLUGIN_CRASH_LOOP` alone.",
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project (`projectId`: `plugin enable <id> --project <projectId>` ends\nit) or one library (`libraryId`: only the server-wide `plugin enable <id>` ends it, and\nevery other loop of the plugin with it) (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "When the loop began, milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "FeatureId": {
           "description": "A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from\nany string so a manifest's `requires` reports a bad entry at its index\n(`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and\n`is_valid` check the grammar.",
           "type": "string"
@@ -59635,6 +59777,17 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "default": null,
+              "description": "`plugin.list` and `plugin.info`: its crash loops in one project or one library (8J Task\n1); the server-wide one is `state: crashLoop`.",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -59989,6 +60142,46 @@
     },
     "plugin.install": {
       "$defs": {
+        "CrashLoopCode": {
+          "description": "A crash loop's code: `PLUGIN_CRASH_LOOP` alone.",
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project (`projectId`: `plugin enable <id> --project <projectId>` ends\nit) or one library (`libraryId`: only the server-wide `plugin enable <id>` ends it, and\nevery other loop of the plugin with it) (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "When the loop began, milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstallAction": {
           "description": "What an install did (`PluginInstallSuccess.action`).",
           "enum": [
@@ -60035,6 +60228,17 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "default": null,
+              "description": "`plugin.list` and `plugin.info`: its crash loops in one project or one library (8J Task\n1); the server-wide one is `state: crashLoop`.",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -60196,6 +60400,46 @@
           ],
           "type": "object"
         },
+        "CrashLoopCode": {
+          "description": "A crash loop's code: `PLUGIN_CRASH_LOOP` alone.",
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project (`projectId`: `plugin enable <id> --project <projectId>` ends\nit) or one library (`libraryId`: only the server-wide `plugin enable <id>` ends it, and\nevery other loop of the plugin with it) (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "When the loop began, milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstalledProblem": {
           "description": "An installed plugin whose contributions are not in use, and why.",
           "properties": {
@@ -60260,6 +60504,17 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "default": null,
+              "description": "`plugin.list` and `plugin.info`: its crash loops in one project or one library (8J Task\n1); the server-wide one is `state: crashLoop`.",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -60780,6 +61035,46 @@
     },
     "plugin.update": {
       "$defs": {
+        "CrashLoopCode": {
+          "description": "A crash loop's code: `PLUGIN_CRASH_LOOP` alone.",
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project (`projectId`: `plugin enable <id> --project <projectId>` ends\nit) or one library (`libraryId`: only the server-wide `plugin enable <id>` ends it, and\nevery other loop of the plugin with it) (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "When the loop began, milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstallAction": {
           "description": "What an install did (`PluginInstallSuccess.action`).",
           "enum": [
@@ -60826,6 +61121,17 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "default": null,
+              "description": "`plugin.list` and `plugin.info`: its crash loops in one project or one library (8J Task\n1); the server-wide one is `state: crashLoop`.",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },

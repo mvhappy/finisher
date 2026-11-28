@@ -191,6 +191,32 @@ pub struct InstalledRow {
     /// Code plugins in `plugin.list`: whether its processes start confined.
     #[serde(default)]
     pub confined: Option<bool>,
+    /// `plugin.list` and `plugin.info`: its crash loops in one project or one library (8J Task
+    /// 1); the server-wide one is `state: crashLoop`.
+    #[serde(default)]
+    pub problems: Option<Vec<CrashLoopProblem>>,
+}
+
+/// A crash loop in one project (`projectId`: `plugin enable <id> --project <projectId>` ends
+/// it) or one library (`libraryId`: only the server-wide `plugin enable <id>` ends it, and
+/// every other loop of the plugin with it) (`CrashLoopProblemSchema`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CrashLoopProblem {
+    pub code: CrashLoopCode,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub library_id: Option<String>,
+    /// When the loop began, milliseconds since the Unix epoch.
+    pub started_at: UnixMs,
+}
+
+/// A crash loop's code: `PLUGIN_CRASH_LOOP` alone.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub enum CrashLoopCode {
+    #[serde(rename = "PLUGIN_CRASH_LOOP")]
+    PluginCrashLoop,
 }
 
 /// Where an installed plugin came from (`PluginSourceSchema`).

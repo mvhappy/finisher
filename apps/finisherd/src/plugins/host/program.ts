@@ -10,7 +10,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { Manifest } from "@finisher/core-types";
 import { finError, toFinError } from "../../errors.ts";
-import { SERVER_SCOPE, scopeDetails, scopeOfJob } from "../../jobs/job-scope.ts";
+import { SERVER_SCOPE, scopeDetails, scopesOfJob } from "../../jobs/job-scope.ts";
 import type { InstalledFull } from "../tables.ts";
 import { viaPlugin } from "./keys.ts";
 import { type NodeArgv, nodeArgs } from "./node-runtime.ts";
@@ -31,29 +31,37 @@ export function splitVia(plugin: string): { readonly id: string; readonly versio
   return { id: plugin.slice(0, at), version: plugin.slice(at + 1) };
 }
 
-/** `PLUGIN_CRASH_LOOP {plugin, projectId | libraryId}` for a loop in `scope` (the server's: `{plugin}`). */
+/**
+ * `PLUGIN_CRASH_LOOP {plugin, projectId | libraryId}` for a loop in `scope` (the server's: `{plugin}`).
+ * A project's loop ends by `plugin enable <id> --project <projectId>`; a library's has no
+ * enable of its own (8J Task 1): only the server-wide `plugin enable <id>` ends it, which also
+ * ends the plugin's crash loop in every project and library, so its fix says so.
+ */
 export function crashLoopError(plugin: string, scope: string = SERVER_SCOPE): ReturnType<typeof finError> {
   const where = scopeDetails(scope);
   const fix =
     where.projectId !== undefined
       ? `fix the plugin's crash and enable it again for the project (finisherd plugin enable ${plugin} --project ${where.projectId})`
-      : `fix the plugin's crash and enable it again (finisherd plugin enable ${plugin})`;
+      : where.libraryId !== undefined
+        ? `fix the plugin's crash and enable it again (finisherd plugin enable ${plugin}); this also ends its crash loop in every project and library`
+        : `fix the plugin's crash and enable it again (finisherd plugin enable ${plugin})`;
   const in_ = where.projectId !== undefined ? ` in project ${where.projectId}` : where.libraryId !== undefined ? ` for library ${where.libraryId}` : "";
   return finError("PLUGIN_CRASH_LOOP", `${plugin} kept crashing${in_} and is stopped there until a person enables it`, { plugin, ...where }, fix);
 }
 
 /**
- * Why `row` may not start a process for a job of `scope` (`scopeOfJob`), as the error its job
+ * Why `row` may not start a process for a job of `scopes` (`scopesOfJob`), as the error its job
  * fails with, or `undefined`. The server-wide crash loop is the row's state; a project's or a
- * library's is `looped` (8J Task 1).
+ * library's is `looped` (8J Task 1): any one of the job's scopes in a loop refuses it.
  */
-export function unusable(row: InstalledFull, scope: string = SERVER_SCOPE, looped?: LoopedOf): ReturnType<typeof finError> | undefined {
+export function unusable(row: InstalledFull, scopes: readonly string[] = [SERVER_SCOPE], looped?: LoopedOf): ReturnType<typeof finError> | undefined {
   const plugin = row.id;
   if (row.kind !== "code") return finError("PLUGIN_RUNTIME_UNAVAILABLE", `${plugin} is not a code plugin`, { plugin, reason: "notCode" });
   if (row.state === "revoked") return finError("PLUGIN_REVOKED", `${plugin} is revoked`, { plugin });
   if (row.state === "crashLoop") return crashLoopError(plugin);
   if (!row.enabled || row.state !== "active") return finError("PLUGIN_DISABLED", `${plugin} is disabled`, { plugin });
-  if (scope !== SERVER_SCOPE && looped?.(plugin, scope) === true) return crashLoopError(plugin, scope);
+  const hit = looped === undefined ? undefined : scopes.find((scope) => scope !== SERVER_SCOPE && looped(plugin, scope));
+  if (hit !== undefined) return crashLoopError(plugin, hit);
   return undefined;
 }
 
@@ -120,7 +128,7 @@ export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf):
     if (row === undefined) return { error: finError("PLUGIN_NOT_FOUND", `${id} is not installed`, { plugin: id }) };
     // Jobs of another version (an update switched the row) never start the new one's code.
     if (row.version !== version) return { error: finError("PLUGIN_NOT_FOUND", `${id}@${version} is not the installed version`, { plugin: id, version, installed: row.version }) };
-    const refused = unusable(row, scopeOfJob(job), looped);
+    const refused = unusable(row, scopesOfJob(job), looped);
     return refused === undefined ? { row } : { error: refused };
   } catch (e) {
     return { error: toFinError(e) };

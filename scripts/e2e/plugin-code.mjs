@@ -18,7 +18,8 @@
 //      none of its memory or temp marker, but its tree's pluginData, which the child reads too:
 //      arch D53, #310); the session's end retires the new ones and leaves the data to the next start;
 //   7. the probe's process killed during three runs in Other: Other's crash loop alone (8J Task 1)
-//      and its audit row; Film still runs it; the person's `plugin.enable {projectId}` ends it;
+//      and its audit row; Film still runs it; `plugin.list` shows it; the person's
+//      `plugin.enable {projectId}` ends it;
 //   8. disable with work running and queued: the queued run fails `PLUGIN_DISABLED`;
 //   9. `PLUGINS_UNCONFINED` counts what is still enabled and active;
 //  10. the journal holds `plugin.command`, `plugin.exit` and `worker.exit` kv 2 with a keyed
@@ -283,8 +284,11 @@ export async function run() {
     const refused = raw(other, [probe.id, "run", "--op", "marker"]);
     assertEqual([failed(refused, "a run in the looped project"), refused.json?.error?.details?.projectId], ["PLUGIN_CRASH_LOOP", otherId], "a run in Other after its crash loop");
     need(raw(film, [probe.id, "run", "--op", "marker"]).status === 0, "the probe no longer runs in Film");
+    // `plugin.list` shows the loop as a problem of the row, Other's alone.
+    assertEqual(((await row(probe.id)).problems ?? []).map((p) => [p.code, p.projectId, typeof p.startedAt]), [["PLUGIN_CRASH_LOOP", otherId, "number"]], "the probe's problems after Other's crash loop");
     await asPerson("plugin.enable", { id: probe.id, projectId: otherId });
     need(raw(other, [probe.id, "run", "--op", "marker"]).status === 0, "the person's enable for Other did not end its loop");
+    assertEqual((await row(probe.id)).problems, undefined, "the probe's problems after the person's enable for Other");
 
     step(8, "disable with work running and queued: the queued run fails PLUGIN_DISABLED");
     const slow = () => finAsync(FIN, sd, film, [ts.id, "fetch-title", "--url", `https://${API}/slow`]);

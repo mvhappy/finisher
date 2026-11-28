@@ -16,7 +16,10 @@ import { plugins0007 } from "../control/migrations/plugins/0007.ts";
 import { plugins0008 } from "../control/migrations/plugins/0008.ts";
 import { plugins0009 } from "../control/migrations/plugins/0009.ts";
 
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009], { formatVersion: 9, minReaderVersion: 1 });
+// `minReaderVersion: 9` (8J Task 1): a server before 0009 would run a project's or a library's
+// crash-looped plugin again (it never reads `plugin_crash_loops`), so it refuses this database
+// (`CONTROL_DB_TOO_NEW`): fail closed.
+registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009], { formatVersion: 9, minReaderVersion: 9 });
 
 /** `<kind>:<id>` of a principal, as stored in `addedBy`, `installedBy` and `lastRefreshBy`. */
 export const actorOf = (p: { readonly kind: string; readonly id: string }): string => `${p.kind}:${p.id}`;

@@ -1,7 +1,7 @@
 // The crash loop (sp8 spec §3.3; sp8b plan Decision 15; 8J Task 1, Decision 1): three
-// `PLUGIN_CRASHED` job ends of one plugin in one scope (`scopeOfJob`: the job's project, else
-// `library:<id>`, else the server's `""`) within ten minutes loop that scope only. Crashes in
-// different scopes never sum.
+// `PLUGIN_CRASHED` job ends of one plugin in one scope (`scopesOfJob`: the job's project, else
+// `library:<id>` for each library it reaches, else the server's `""`) within ten minutes loop
+// that scope only. Crashes in different scopes never sum.
 //
 // - The **server's** scope (a system job: no project, no library) is today's loop: the row's
 //   `state: crashLoop` and `problem: PLUGIN_CRASH_LOOP`, every process stopped, every project
@@ -20,7 +20,7 @@
 // crash-looped plugin, since only the owner's enable clears it (Decision 15).
 import type { JobView } from "@finisher/contracts";
 import type { Audit } from "../../control/audit.ts";
-import { SERVER_SCOPE, scopeDetails, scopeOfJob } from "../../jobs/job-scope.ts";
+import { SERVER_SCOPE, scopeDetails, scopesOfJob } from "../../jobs/job-scope.ts";
 import type { PluginTables } from "../tables.ts";
 import { splitVia } from "./program.ts";
 
@@ -41,6 +41,34 @@ export interface CrashLoopDeps {
 export function makeCrashLoop(d: CrashLoopDeps): { onDone(job: JobView): void; clear(id: string, scope?: string): void } {
   const crashes = new Map<string, number[]>();
   const keyOf = (id: string, scope: string): string => `${id}\0${scope}`;
+  const count = (id: string, scope: string): void => {
+    const key = keyOf(id, scope);
+    const now = d.clock();
+    const recent = [...(crashes.get(key) ?? []).filter((t) => now - t < CRASH_LOOP_WINDOW_MS), now];
+    if (recent.length < CRASH_LOOP_CRASHES) {
+      crashes.set(key, recent);
+      return;
+    }
+    crashes.delete(key);
+    const row = d.tables.installedOne(id);
+    if (row === undefined || row.state !== "active") return;
+    if (scope === SERVER_SCOPE) {
+      d.tables.store.tx(() => {
+        d.tables.setState(id, row.enabled, "crashLoop", now);
+        d.tables.setProblem(id, "PLUGIN_CRASH_LOOP");
+      });
+    } else if (!d.tables.crashLoops.add(id, scope, now)) return;
+    d.audit?.append({
+      kind: "plugin.crashLoop",
+      principal: { kind: "system", id: "plugins" },
+      outcome: "ok",
+      code: "PLUGIN_CRASH_LOOP",
+      // `auto`: the host stopped it, no person (spec §11; sp8b Task 15).
+      details: { pluginId: id, version: row.version, count: CRASH_LOOP_CRASHES, code: "PLUGIN_CRASH_LOOP", auto: true, ...scopeDetails(scope) },
+    });
+    if (scope === SERVER_SCOPE) d.stop(id);
+    else d.stopScope(id, scope);
+  };
   return {
     clear: (id, scope) => {
       if (scope !== undefined) return void crashes.delete(keyOf(id, scope));
@@ -54,33 +82,8 @@ export function makeCrashLoop(d: CrashLoopDeps): { onDone(job: JobView): void; c
       } catch {
         return;
       }
-      const scope = scopeOfJob(job);
-      const key = keyOf(id, scope);
-      const now = d.clock();
-      const recent = [...(crashes.get(key) ?? []).filter((t) => now - t < CRASH_LOOP_WINDOW_MS), now];
-      if (recent.length < CRASH_LOOP_CRASHES) {
-        crashes.set(key, recent);
-        return;
-      }
-      crashes.delete(key);
-      const row = d.tables.installedOne(id);
-      if (row === undefined || row.state !== "active") return;
-      if (scope === SERVER_SCOPE) {
-        d.tables.store.tx(() => {
-          d.tables.setState(id, row.enabled, "crashLoop", now);
-          d.tables.setProblem(id, "PLUGIN_CRASH_LOOP");
-        });
-      } else if (!d.tables.crashLoops.add(id, scope, now)) return;
-      d.audit?.append({
-        kind: "plugin.crashLoop",
-        principal: { kind: "system", id: "plugins" },
-        outcome: "ok",
-        code: "PLUGIN_CRASH_LOOP",
-        // `auto`: the host stopped it, no person (spec §11; sp8b Task 15).
-        details: { pluginId: id, version: row.version, count: CRASH_LOOP_CRASHES, code: "PLUGIN_CRASH_LOOP", auto: true, ...scopeDetails(scope) },
-      });
-      if (scope === SERVER_SCOPE) d.stop(id);
-      else d.stopScope(id, scope);
+      // A job reaching several libraries counts in each (`scopesOfJob`).
+      for (const scope of scopesOfJob(job)) count(id, scope);
     },
   };
 }

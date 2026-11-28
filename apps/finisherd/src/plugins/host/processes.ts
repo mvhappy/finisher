@@ -37,7 +37,7 @@ import { makePluginHooks } from "./hooks.ts";
 import { RETIRE_GRACE_MS } from "../../jobs/warm-worker.ts";
 import type { PluginTables } from "../tables.ts";
 import { makeCrashLoop } from "./crash-loop.ts";
-import { scopeOfJob } from "../../jobs/job-scope.ts";
+import { scopesOfJob } from "../../jobs/job-scope.ts";
 import { PLUGIN_FAMILY, registerPluginFamily } from "./family.ts";
 import { type Authority, type AuthorityGenerations, authorityOfWarmKey, classSlug, jobAuthority, storedGenerations } from "./authority.ts";
 import { endsWithCredential, holderLive, holderOfClass, type HolderView, holderView, type LiveCredentials, migratePluginData, sweepHolderData, sweepReport } from "./plugin-data.ts";
@@ -184,14 +184,24 @@ export function makePluginHost(d: PluginHostDeps) {
     return live === false || (live === undefined && endedHolders.has(holder));
   };
   /**
-   * The crash-loop scopes (`scopeOfJob`) of the jobs each warm key was computed for: a scope's
-   * loop stops the processes that served it, never by the key's project slot (8J Task 1).
+   * The crash-loop scopes (`scopesOfJob`) of the jobs each warm key was computed for: a scope's
+   * loop stops the processes that served it, never by the key's project slot (8J Task 1). An
+   * entry goes with its key (`forgetKey`, wherever `keys` drops one: a stop, a class's drain),
+   * and one whose key never started a process goes at the next stop or drain that covers it.
    */
   const scopesOfKey = new Map<string, Set<string>>();
   const onJobKey = (key: string, job: JobView): void => {
     const set = scopesOfKey.get(key) ?? new Set<string>();
-    set.add(scopeOfJob(job));
+    for (const scope of scopesOfJob(job)) set.add(scope);
     scopesOfKey.set(key, set);
+  };
+  const forgetKey = (key: string): void => {
+    keys.delete(key);
+    scopesOfKey.delete(key);
+  };
+  /** Drops the scopes of keys `covered` names that no longer run: not in `keys`, no live process. */
+  const pruneScopes = (covered: (key: string) => boolean, live: ReadonlySet<string>): void => {
+    for (const key of [...scopesOfKey.keys()]) if (!keys.has(key) && !live.has(key) && covered(key)) scopesOfKey.delete(key);
   };
   /** Cold processes' keys and plugins by job (their calls and stderr), until the job ends. */
   const cold = new Map<string, { readonly key: string; readonly plugin: string }>();
@@ -241,7 +251,7 @@ export function makePluginHost(d: PluginHostDeps) {
       // `scope` (a project's or a library's crash loop): only the jobs of that scope, and the
       // processes whose key served one (`scopesOfKey`).
       const scope = opts.scope;
-      const mine = (j: JobView): boolean => j.via !== undefined && ofPlugin(j.via.plugin) && (scope === undefined || scopeOfJob(j) === scope);
+      const mine = (j: JobView): boolean => j.via !== undefined && ofPlugin(j.via.plugin) && (scope === undefined || scopesOfJob(j).includes(scope));
       const ofKey = (key: string) => ofPlugin(keyPlugin(key).split("|")[0] ?? "") && (scope === undefined || scopesOfKey.get(bareKey(key))?.has(scope) === true);
       const each = (state: ReadonlyArray<JobState>, f: (id: string) => Effect.Effect<unknown, FinError>) =>
         Effect.gen(function* () {
@@ -270,13 +280,13 @@ export function makePluginHost(d: PluginHostDeps) {
       const still = new Set(live().map((w) => bareKey(w.key)));
       for (const key of [...keys]) {
         if (!ofKey(key) || still.has(key)) continue;
-        keys.delete(key);
-        scopesOfKey.delete(key);
+        forgetKey(key);
         // One attempt, in the same step as the liveness check above (no sleep a re-enable could
         // come through): Windows may still hold it (a closing handle), and then it is a leftover
         // that `keyTmpReady` removes before the key runs again (#497).
         if (!removeKeyTmp(keyTmpDir(d.serverData, key))) serverLog("warning", "a retired plugin key's temporary directory is still in use; it is removed before the key runs again");
       }
+      pruneScopes(ofKey, still);
     });
 
   /** One drain per class at a time (a later bump joins it; `close` interrupts them all). */
@@ -330,9 +340,10 @@ export function makePluginHost(d: PluginHostDeps) {
           const still = new Set(e?.workers().warm.map((w) => bareKey(w.key)) ?? []);
           for (const key of [...keys]) {
             if (!older(key, target) || still.has(key)) continue;
-            keys.delete(key);
+            forgetKey(key);
             removeKeyTmp(keyTmpDir(d.serverData, key));
           }
+          pruneScopes((key) => older(key, target), still);
           return true;
         });
         if (done) return;
@@ -535,6 +546,8 @@ export function makePluginHost(d: PluginHostDeps) {
         cursor = l.next;
       }
     },
+    /** The warm keys whose crash-loop scopes the host remembers (tests: the map never outgrows its keys). */
+    scopedKeys: (): readonly string[] => [...scopesOfKey.keys()],
     hooks: { stop, enabled: (id: string, scope?: string) => crashLoop.clear(id, scope), confined: () => engine?.workers().caps.profiles.plugin === "enforced" } satisfies PluginHostHooks,
   };
   return host;

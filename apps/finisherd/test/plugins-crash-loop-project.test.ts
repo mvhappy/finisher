@@ -4,32 +4,36 @@
 // before); a project's or a library's is a `plugin_crash_loops` row, and the plugin stays
 // `active` everywhere else. The runtime tests run the test-only probe (`fixtures/plugins/probe`)
 // on a job engine of their own; every process here is one this test's engine started.
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type HookEvent, type JobOwner, type JobView, type Principal, requiredScopes } from "@finisher/contracts";
+import { type HookEvent, type JobOwner, type JobView, PluginEnablePayload, type Principal, requiredScopes } from "@finisher/contracts";
 import type { PluginHookRequest } from "@finisher/core-types";
-import { Effect, Layer } from "effect";
+import { Effect, Exit, Layer, Schema } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { checkScopes } from "../src/chain/authorize.ts";
+import { infoLines, loopLines } from "../src/console/plugin-render.ts";
 import { Audit } from "../src/control/audit.ts";
-import { ControlStoreTag } from "../src/control/db.ts";
+import { ControlStoreTag, openControlStore } from "../src/control/db.ts";
+import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
+import { CrashLoops } from "../src/plugins/crash-loops.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import { type HookAt, hookBlockedError } from "../src/hooks/engine.ts";
 import type { JobEngine } from "../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
-import { scopeOfJob } from "../src/jobs/job-scope.ts";
+import { scopesOfJob } from "../src/jobs/job-scope.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
 import { makeCrashLoop } from "../src/plugins/host/crash-loop.ts";
 import { jobFailure, makePluginHooks } from "../src/plugins/host/hooks.ts";
 import { bareKey, pluginWarmKey } from "../src/plugins/host/keys.ts";
 import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
-import { jobRow } from "../src/plugins/host/program.ts";
+import { crashLoopError, jobRow } from "../src/plugins/host/program.ts";
 import { libraryOnlyRights, rightsFor } from "../src/plugins/host/rights.ts";
 import { type InstalledFull, PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE as CONSOLE_P, LOCAL as LOCAL_P } from "../src/principal.ts";
-import { as, CONSOLE, code, plugins, run } from "./support/plugins-fixture.ts";
+import { as, CONSOLE, code, failure, plugins, run } from "./support/plugins-fixture.ts";
 
 const PROBE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe", "main.mjs"), "utf8");
 const ID = "@acme/tool";
@@ -43,7 +47,11 @@ const PERSON: JobOwner = { kind: "local", id: "local" };
 const ECHO: KindSpec = { kind: "test.echo", version: 1, family: "plugin", scopes: [], resources: [], warm: true, defaultPriority: "interactive", qos: "normal", timeoutS: 60, maxAttempts: 1 };
 const probe = (version: string) => ({ ...code(ID, version), files: { "dist/plugin.mjs": PROBE } });
 const PERSON_RIGHTS = () => rightsFor({ invoker: { ...PERSON, scopes: ["library.read"], projects: "*" }, grants: [{ perm: "media:read" }] as never, class: "person" });
-type RunOpts = { project?: string; library?: string; priority?: "interactive" | "normal"; version?: string };
+/**
+ * `library`/`libraries`: library-only rights (as `analysis.runLibrary`'s); `libraryField`: the
+ * job's own `library` with the person's full rights (a system job's warm key).
+ */
+type RunOpts = { project?: string; library?: string; libraries?: string[]; libraryField?: string; priority?: "interactive" | "normal"; version?: string };
 
 const f = plugins();
 const engines: JobEngine[] = [];
@@ -94,9 +102,10 @@ async function rig(): Promise<Rig> {
           params: { value: op },
           via: { plugin: `${ID}@${o.version ?? "1.0.0"}` },
           // A library-only job carries library reach alone (as `analysis.runLibrary`'s, `libraryOnlyRights`).
-          rights: o.library === undefined ? PERSON_RIGHTS() : libraryOnlyRights(PERSON_RIGHTS(), [o.library]),
+          rights: o.library === undefined && o.libraries === undefined ? PERSON_RIGHTS() : libraryOnlyRights(PERSON_RIGHTS(), o.libraries ?? [o.library!]),
           priority: o.priority ?? "interactive",
           ...(o.project === undefined ? {} : { project: o.project }),
+          ...(o.libraryField === undefined ? {} : { library: o.libraryField }),
         }),
       ),
     async submit(op, o = {}) {
@@ -160,7 +169,7 @@ describe("the key", () => {
 
   test("media_look_job_keyed_by_params_project: the scope is the warm key's project", () => {
     const job = { id: "j", owner: PERSON, via: { plugin: `${ID}@1.0.0` }, params: { projectId: PL }, rights: PERSON_RIGHTS() } as unknown as JobView;
-    expect(scopeOfJob(job)).toBe(PL);
+    expect(scopesOfJob(job)).toEqual([PL]);
     expect(pluginWarmKey(job).split("|")[1]).toBe(PL);
     const { marks, loop } = counter();
     for (let i = 0; i < 3; i++) loop.onDone(crashed({ params: { projectId: PL } }));
@@ -168,9 +177,28 @@ describe("the key", () => {
   });
 
   test("a library-only job's scope is its library, a system job's the server's", () => {
-    expect(scopeOfJob({ rights: libraryOnlyRights(PERSON_RIGHTS(), [L1]) } as unknown as JobView)).toBe(`library:${L1}`);
-    expect(scopeOfJob({ library: L2 } as unknown as JobView)).toBe(`library:${L2}`);
-    expect(scopeOfJob({ rights: PERSON_RIGHTS() } as unknown as JobView)).toBe("");
+    expect(scopesOfJob({ rights: libraryOnlyRights(PERSON_RIGHTS(), [L1]) } as unknown as JobView)).toEqual([`library:${L1}`]);
+    expect(scopesOfJob({ library: L2 } as unknown as JobView)).toEqual([`library:${L2}`]);
+    expect(scopesOfJob({ rights: PERSON_RIGHTS() } as unknown as JobView)).toEqual([""]);
+  });
+
+  test("a job reaching two libraries counts in each: one loop per library, never `library:A,B`", () => {
+    const two = libraryOnlyRights(PERSON_RIGHTS(), [L2, L1]);
+    expect(scopesOfJob({ rights: two } as unknown as JobView)).toEqual([`library:${L1}`, `library:${L2}`]);
+    const { marks, loop } = counter();
+    loop.onDone(crashed({ rights: libraryOnlyRights(PERSON_RIGHTS(), [L1]) }));
+    for (let i = 0; i < 2; i++) loop.onDone(crashed({ rights: two }));
+    expect(marks).toEqual([`loop:library:${L1}`, `stop:library:${L1}`]);
+    loop.onDone(crashed({ rights: two }));
+    expect(marks).toEqual([`loop:library:${L1}`, `stop:library:${L1}`, `loop:library:${L2}`, `stop:library:${L2}`]);
+  });
+
+  test("a library's loop error names one library, and its fix warns the plain enable ends every loop", () => {
+    const e = crashLoopError(ID, `library:${L1}`);
+    expect(e.details).toEqual({ plugin: ID, libraryId: L1 });
+    expect(e.fix).toContain(`finisherd plugin enable ${ID})`);
+    expect(e.fix).toContain("also ends its crash loop in every project and library");
+    expect(crashLoopError(ID, PA).fix).toContain(`--project ${PA}`);
   });
 });
 
@@ -253,14 +281,100 @@ describe("runtime", () => {
     expect(await pidOf(r, { project: PB })).toBeGreaterThan(0);
   });
 
-  test("project_loop_survives_restart: the row persists in control.db", { timeout: 30_000 }, async () => {
+  test("project_loop_survives_restart: the row persists in control.db across a close and a reopen", { timeout: 30_000 }, async () => {
     const r = await rig();
     await r.loop({ project: PA }, () => looped(r, PA));
-    // A server started again reads the same database: a fresh table reader still refuses.
+    // The server stops: its engine, then its control store; a new one opens the same file.
+    await run(r.engine.close());
+    engines.splice(engines.indexOf(r.engine), 1);
+    await f.control.close();
+    f.control = openControlStore(f.serverData, { serverId: "sid-1", checkpoint: false });
     const again = new PluginTables(f.control);
-    const job = { id: "j", via: { plugin: `${ID}@1.0.0` }, project: PA } as unknown as JobView;
-    const found = jobRow((id) => again.installedFull(id), job, (id, scope) => again.crashLoops.looped(id, scope));
-    expect("error" in found && found.error).toMatchObject({ code: "PLUGIN_CRASH_LOOP", details: { projectId: PA } });
+    expect(again.crashLoops.of(ID)).toMatchObject([{ scope: PA }]);
+    const job = (project: string) => ({ id: "j", via: { plugin: `${ID}@1.0.0` }, project }) as unknown as JobView;
+    const of = (project: string) => jobRow((id) => again.installedFull(id), job(project), (id, scope) => again.crashLoops.looped(id, scope));
+    expect("error" in of(PA) && of(PA)).toMatchObject({ error: { code: "PLUGIN_CRASH_LOOP", details: { projectId: PA } } });
+    expect("row" in of(PB)).toBe(true);
+  });
+
+  test("two_libraries_loop_each: a job reaching both loops each, and each audit row keeps its details", { timeout: 30_000 }, async () => {
+    const r = await rig();
+    await r.loop({ libraries: [L1, L2] }, () => looped(r, `library:${L1}`) && looped(r, `library:${L2}`));
+    const rows = r.s.rows().filter((x) => x.kind === "plugin.crashLoop");
+    expect(rows.map((x) => x.details.libraryId).sort()).toEqual([L1, L2]);
+    for (const x of rows) expect(x.details).toMatchObject({ pluginId: ID, auto: true, code: "PLUGIN_CRASH_LOOP" });
+    // Each library's job is refused alone, naming its library; a third library's runs.
+    expect((await r.submit({ op: "pid" }, { library: L2 })).error).toMatchObject({ code: "PLUGIN_CRASH_LOOP", details: { libraryId: L2 } });
+    expect(await pidOf(r, { library: "01library30000000000000000" })).toBeGreaterThan(0);
+  });
+
+  test("one warm key serves a library-scoped and a system job: a library's loop stops that process, the system job runs on", { timeout: 30_000 }, async () => {
+    const r = await rig();
+    // A job naming its library but carrying the person's full rights has the system job's key.
+    const system = await pidOf(r, {});
+    expect(await pidOf(r, { libraryField: L1 })).toBe(system);
+    expect(r.engine.workers().warm.filter((w) => w.family === "plugin")).toHaveLength(1);
+    await r.loop({ libraryField: L1 }, () => looped(r, `library:${L1}`));
+    expect(r.s.tables.installedOne(ID)?.state).toBe("active");
+    expect((await r.submit({ op: "pid" }, { libraryField: L1 })).error).toMatchObject({ code: "PLUGIN_CRASH_LOOP", details: { libraryId: L1 } });
+    expect(await pidOf(r, {})).toBeGreaterThan(0);
+  });
+
+  test("scope_records_go_with_their_keys: a stop leaves no key's scopes behind", { timeout: 30_000 }, async () => {
+    const r = await rig();
+    await pidOf(r, { project: PA });
+    await pidOf(r, { library: L1 });
+    expect(r.host.scopedKeys().length).toBeGreaterThan(0);
+    await run(r.s.h["plugin.disable"]({ id: ID }, as(CONSOLE)));
+    for (let i = 0; i < 100 && r.host.scopedKeys().length > 0; i++) await new Promise((x) => setTimeout(x, 20));
+    expect(r.host.scopedKeys()).toEqual([]);
+  });
+
+  test("plugin.list and plugin.info show each project's and library's loop as a problem", { timeout: 30_000 }, async () => {
+    const r = await rig();
+    expect((await run(r.s.h["plugin.list"]())).plugins.find((p) => p.id === ID)?.problems).toBeUndefined();
+    await r.loop({ project: PA }, () => looped(r, PA));
+    await r.loop({ library: L1 }, () => looped(r, `library:${L1}`));
+    // By scope: a project's id sorts before `library:`.
+    const problems = [
+      { code: "PLUGIN_CRASH_LOOP", projectId: PA, startedAt: expect.any(Number) },
+      { code: "PLUGIN_CRASH_LOOP", libraryId: L1, startedAt: expect.any(Number) },
+    ];
+    const listed = (await run(r.s.h["plugin.list"]())).plugins.find((p) => p.id === ID)!;
+    expect(listed.problems).toEqual(problems);
+    const info = await run(r.s.h["plugin.info"]({ id: ID }));
+    expect(info.installed?.problems).toEqual(problems);
+    // The console's lines: what ends each loop.
+    const lines = loopLines(listed);
+    expect(lines[0]).toContain(`finisherd plugin enable ${ID} --project ${PA}`);
+    expect(lines[1]).toContain(`crash loop for library ${L1}`);
+    expect(lines[1]).toContain("ends every crash loop of it");
+    expect(infoLines(ID, info.installed, [])).toEqual(expect.arrayContaining(lines.map((l) => `  ${l}`)));
+  });
+
+  test("project_enable_says_what_is_true: no loop, no such project, a disabled or server-looped plugin", { timeout: 30_000 }, async () => {
+    const r = await rig();
+    const enable = (projectId: string) => failure(r.s.h["plugin.enable"]({ id: ID, projectId }, as(CONSOLE)));
+    f.projects.add(PB);
+    expect(await enable(PB)).toMatchObject({ code: "INVALID_REQUEST", details: { field: "projectId", reason: "noCrashLoop", projectId: PB } });
+    expect(await enable(PA)).toMatchObject({ code: "INVALID_REQUEST", details: { reason: "unknownProject", projectId: PA } });
+    // The audit row of a refused enable keeps its details (the id is a project's).
+    expect(r.s.rows().filter((x) => x.kind === "plugin.enable" && x.outcome !== "ok").map((x) => x.details)).toMatchObject([
+      { pluginId: ID, projectId: PB, code: "INVALID_REQUEST" },
+      { pluginId: ID, projectId: PA, code: "INVALID_REQUEST" },
+    ]);
+    // A loop of a project the server no longer knows still ends.
+    await r.loop({ project: PA }, () => looped(r, PA));
+    expect((await run(r.s.h["plugin.enable"]({ id: ID, projectId: PA }, as(CONSOLE)))).plugin.state).toBe("active");
+    expect(looped(r, PA)).toBe(false);
+    await run(r.s.h["plugin.disable"]({ id: ID }, as(CONSOLE)));
+    expect(await enable(PB)).toMatchObject({ code: "PLUGIN_DISABLED", fix: `enable it (finisherd plugin enable ${ID})` });
+    await run(r.s.h["plugin.enable"]({ id: ID }, as(CONSOLE)));
+    await r.loop({}, () => r.s.tables.installedOne(ID)?.state === "crashLoop");
+    const server = await enable(PB);
+    expect(server).toMatchObject({ code: "PLUGIN_CRASH_LOOP", details: { plugin: ID } });
+    expect(server?.fix).toContain(`finisherd plugin enable ${ID})`);
+    expect(r.s.tables.installedOne(ID)?.state).toBe("crashLoop");
   });
 
   test("remove_clears_project_loops, and update_keeps_project_loops", { timeout: 60_000 }, async () => {
@@ -275,6 +389,56 @@ describe("runtime", () => {
     expect((await r.submit({ op: "pid" }, { project: PA, version: "1.1.0" })).error?.code).toBe("PLUGIN_CRASH_LOOP");
     await run(r.s.life.remove(ID, false));
     expect(r.s.tables.crashLoops.of(ID)).toEqual([]);
+  });
+});
+
+describe("the payload and the database", () => {
+  test("enable_project_id_is_a_project_id: `typo` and `library:<id>` are refused by the payload's schema", () => {
+    const decode = (projectId: string) => Exit.isSuccess(Schema.decodeUnknownExit(PluginEnablePayload)({ id: ID, projectId, challenge: "c" }));
+    expect(decode(PA)).toBe(true);
+    for (const bad of ["typo", `library:${L1}`, "", `${PA}x`]) expect(decode(bad), bad).toBe(false);
+  });
+
+  const chains = (upTo: number, minReaderVersion?: number): ChainRegistry => {
+    const r = new ChainRegistry();
+    const core = CONTROL_CHAINS.get("core")!;
+    r.register("core", core.migrations, core);
+    const plugins = CONTROL_CHAINS.get("plugins")!;
+    r.register("plugins", plugins.migrations.slice(0, upTo), upTo === plugins.migrations.length ? plugins : { minReaderVersion: minReaderVersion ?? 1 });
+    return r;
+  };
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  const fresh = (): string => {
+    const d = mkdtempSync(join(tmpdir(), "finisherd-crash-loops-"));
+    dirs.push(d);
+    return d;
+  };
+
+  test("migration_0009_on_a_version_8_database: the table is added, the rows kept, and readers before 9 refused", async () => {
+    const dir = fresh();
+    const old = openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: chains(8) });
+    old.db.prepare("INSERT INTO plugins (id, version, source, kind, enabled, state, autoUpdate, installedBy, installedAt, updatedAt, treeHash, dir) VALUES (?, '1.0.0', 'registry', 'code', 1, 'active', 0, 'console:console', 1, 1, 't', 'd')").run(ID);
+    expect(old.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'plugin_crash_loops'").get()).toBeUndefined();
+    await old.close();
+    const now = openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: chains(9) });
+    const loops = new CrashLoops(now);
+    expect(loops.add(ID, PA, 7)).toBe(true);
+    expect(loops.add(ID, PA, 8)).toBe(false);
+    expect(loops.of(ID)).toEqual([{ scope: PA, since: 7 }]);
+    expect(now.db.prepare("SELECT id FROM plugins").all().map((x) => ({ ...x }))).toEqual([{ id: ID }]);
+    expect(now.db.prepare("SELECT value FROM meta WHERE key = 'minReaderVersion.plugins'").get()).toMatchObject({ value: "9" });
+    await now.close();
+    // A server before 0009 would run a looped project's plugin again: it refuses the database.
+    let err: unknown;
+    try {
+      openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: chains(8) });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toMatchObject({ code: "CONTROL_DB_TOO_NEW", details: { chains: [{ chain: "plugins", minReaderVersion: 9, readerVersion: 8 }] } });
   });
 });
 

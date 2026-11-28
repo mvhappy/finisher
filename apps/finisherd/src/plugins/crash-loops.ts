@@ -5,7 +5,9 @@
 // project's (`clear(id, scope)`), a plain enable every one (`clear(id)`); `plugin.remove` and
 // a developer plugin's removal drop the plugin's (`dropPlugin`); an update keeps them.
 import type { StatementSync } from "node:sqlite";
+import type { CrashLoopProblem } from "@finisher/contracts";
 import type { ControlStore } from "../control/db.ts";
+import { scopeDetails } from "../jobs/job-scope.ts";
 
 export interface CrashLoopRow {
   readonly scope: string;
@@ -34,6 +36,11 @@ export class CrashLoops {
   /** `id`'s looped scopes, by scope. */
   of(id: string): readonly CrashLoopRow[] {
     return this.#s.of.all(id) as unknown as CrashLoopRow[];
+  }
+
+  /** `id`'s loops as `plugin.list` and `plugin.info` show them: `{code, projectId | libraryId, startedAt}`. */
+  problemsOf(id: string): readonly CrashLoopProblem[] {
+    return this.of(id).map((r) => ({ code: "PLUGIN_CRASH_LOOP", ...scopeDetails(r.scope), startedAt: Number(r.since) }));
   }
 
   /** Records `scope`'s loop; `false` when it already was one. */

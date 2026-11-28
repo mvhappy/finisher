@@ -1,13 +1,13 @@
 # p5-8j-t1-crash-loop
 
-Goal: 8J Task 1, crash loops counted and blocking per project (plan `2026-11-28-sub-project-8j-agent-content.md` on `p5-plan-8j`, Decisions 1-3).
+Goal: 8J Task 1, crash loops counted and blocking per project (plan `2026-11-28-sub-project-8j-agent-content.md` on `p5-plan-8j`, Decisions 1-3); review fixes of #871.
 
-Status: implemented, error catalogue regenerated, all listed checks pass on Linux; ready for review.
+Status: review fixes implemented (projectId id schema and refusals, one loop per library, `problems` in plugin.list/info, scope-record pruning, minReaderVersion 9, tests).
 
 Next step:
-- Review and land.
+- Run the six finisherd test files, `node scripts/gates.mjs`, `pnpm e2e -- plugin-code`; then delete this file in the final commit.
 
 Blockers/questions:
-- Open point (plan): show project loops in `plugin.list` as `problems: [{code, projectId}]`; not built (left to the reviewer/controller).
+- Host disk hovers under 25 GB (other lanes' builds).
 
-Last verification (2026-11-28, Linux): `pnpm regen` clean after commit; `cargo clippy -p fin -p fin-errors --all-targets -- -D warnings` ok; `cargo test -p fin-errors` ok; `FIN_REQUIRE_SERVER=1 cargo test -p fin --test plugin_enable_project` 1/1; vitest (root config, strict errors) `plugins-crash-loop-project`, `plugins-hooks`, `plugins-runtime-lifecycle`, `plugins-lifecycle`, `hooks-engine`, `console-plugin` 168/168; `node scripts/gates.mjs` 59/59; `pnpm e2e -- plugin-code` ok.
+Last verification (2026-11-28, Linux): `pnpm regen` ok; clippy `-p fin -p fin-errors` ok; `cargo test -p fin --test plugin_enable_project` 1/1; `cargo test -p fin --bin fin plugin::out` 4/4; `plugins-crash-loop-project` 28 tests (3 fixed after the first run, re-run pending in the full set).
