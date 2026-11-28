@@ -99,3 +99,23 @@ test("no step that runs cargo is parallel, and typecheck runs alone", async () =
   assert.ok(steps.some(([, , o]) => o?.parallel), "some step is parallel");
   assert.deepEqual(steps.filter(([, , o]) => o?.alone).map(([, a]) => a[0]), ["scripts/check-typecheck.mjs"]);
 });
+
+test("the first unfinished step streams live; later steps wait, and order holds", async () => {
+  const out = [];
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const run = async ([name], onChunk) => {
+    onChunk(Buffer.from(`${name}:1\n`));
+    if (name === "slow") await gate;
+    else await new Promise((r) => setTimeout(r, 5));
+    onChunk(Buffer.from(`${name}:2\n`));
+    return { status: 0, output: Buffer.alloc(0) };
+  };
+  const steps = [["slow", [], P], ["quick", [], P]];
+  const done = runSteps(steps, { jobs: 3, run, write: (c) => out.push(c.toString()), print: (s, r) => out.push(r.output.toString()) });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(out, ["slow:1\n"], "the head step's output is written before it ends; quick's waits");
+  release();
+  await done;
+  assert.equal(out.join(""), "slow:1\nslow:2\nquick:1\nquick:2\n");
+});
