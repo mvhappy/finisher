@@ -250,6 +250,22 @@ impl H264Level {
     /// The level's MaxCPB in bits for `profile` (Table A-1 × [`cpb_br_vcl_factor`]): the coded
     /// picture buffer of its hypothetical reference decoder (6E Task 33); `None` as
     /// [`Self::max_bitrate`].
+    /// The level's MaxMBPS (macroblocks a second, Table A-1).
+    pub fn max_mbps(self) -> Option<u64> {
+        LEVELS.iter().find(|l| l.0 == self.idc).map(|l| l.1)
+    }
+
+    /// The level's MinCR (Table A-1).
+    pub fn min_cr(self) -> Option<u64> {
+        MIN_CR.iter().find(|l| l.0 == self.idc).map(|l| l.1)
+    }
+
+    /// The denominator of the frame-rate limit fR of A.3 for a frame: 300 at levels 6, 6.1 and
+    /// 6.2, else 172 (Finisher's exports are progressive).
+    pub fn fr_frames_per_second(self) -> u64 {
+        if self.idc >= 60 { 300 } else { 172 }
+    }
+
     pub fn max_cpb(self, profile: Profile) -> Option<u64> {
         (MAX_CPB.iter())
             .find(|l| l.0 == self.idc)
@@ -280,6 +296,36 @@ const MAX_CPB: [(u8, u64); 19] = [
     (61, 480_000),
     (62, 800_000),
 ];
+
+/// Table A-1's MinCR per `level_idc` (H.264 (06/2026)): the minimum compression ratio that bounds
+/// each access unit's size (A.3.1 c and d, A.3.3 i and j).
+const MIN_CR: [(u8, u64); 19] = [
+    (10, 2),
+    (11, 2),
+    (12, 2),
+    (13, 2),
+    (20, 2),
+    (21, 2),
+    (22, 2),
+    (30, 2),
+    (31, 4),
+    (32, 4),
+    (40, 4),
+    (41, 2),
+    (42, 2),
+    (50, 2),
+    (51, 2),
+    (52, 2),
+    (60, 2),
+    (61, 2),
+    (62, 2),
+];
+
+/// Whether MinCR bounds `profile`'s access units: Baseline, Main and Extended (A.3.1 c, d) and
+/// High (A.3.3 i, j); not High 10, High 4:2:2 or the 4:4:4 profiles (A.3.3 notes 3 and 4).
+pub fn min_cr_applies(profile: Profile) -> bool {
+    matches!(profile, Profile::Baseline | Profile::Main | Profile::High)
+}
 
 /// Every level of Table A-1 (but 1b), lowest first.
 pub fn h264_levels() -> impl Iterator<Item = H264Level> {

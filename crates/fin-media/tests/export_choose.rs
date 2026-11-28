@@ -169,6 +169,54 @@ fn bitrate_unvalidated_min_above_max_does_not_panic() {
     assert_eq!(fit::bitrate(&bad, size(1920, 1080), r(30, 1)), 3_000_000);
 }
 
+/// Review finding 1 (H.264 (06/2026) Table A-1, A.3): MaxMBPS and MinCR per level, fR's frame
+/// rate (300 at level 6 and above, else 172), and the profiles MinCR bounds (not High 10 or
+/// High 4:2:2).
+#[test]
+fn h264_level_min_cr_of_the_table() {
+    let l = |idc| fit::H264Level { idc };
+    let cr: Vec<_> = fit::h264_levels()
+        .map(|l| (l.idc, l.min_cr().unwrap()))
+        .collect();
+    assert_eq!(
+        cr,
+        [
+            (10, 2),
+            (11, 2),
+            (12, 2),
+            (13, 2),
+            (20, 2),
+            (21, 2),
+            (22, 2),
+            (30, 2),
+            (31, 4),
+            (32, 4),
+            (40, 4),
+            (41, 2),
+            (42, 2),
+            (50, 2),
+            (51, 2),
+            (52, 2),
+            (60, 2),
+            (61, 2),
+            (62, 2)
+        ]
+    );
+    assert_eq!(l(40).max_mbps(), Some(245_760));
+    assert_eq!(l(52).max_mbps(), Some(2_073_600));
+    assert_eq!(l(39).min_cr(), None);
+    assert_eq!(
+        (l(52).fr_frames_per_second(), l(60).fr_frames_per_second()),
+        (172, 300)
+    );
+    for p in [Profile::High, Profile::Main, Profile::Baseline] {
+        assert!(fit::min_cr_applies(p), "{p:?}");
+    }
+    for p in [Profile::High10, Profile::High422] {
+        assert!(!fit::min_cr_applies(p), "{p:?}");
+    }
+}
+
 /// Review B2 (Table A-2): MaxBR and MaxCPB count in the profile's `cpbBrVclFactor` units, 1250
 /// for High and 1000 for Main and Baseline, so the same level admits less under Main: 4.0 is 25
 /// Mb/s through 31.25 Mbit for High and 20 Mb/s through 25 Mbit for Main; 1080p30 at 22 Mb/s
