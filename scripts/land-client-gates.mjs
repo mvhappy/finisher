@@ -19,8 +19,8 @@
 // build: what the run reads, built beside the check's own builds (which it never rebuilds: `fin`,
 //   fin-node, the wasm and its preview are the plan's steps before this one):
 //   the fixture writer (`make_fixture`, as CI builds it); the harness page (build-preview.mjs);
-//   the pinned previous client (build-skew-client.mjs: built once per pin and recipe, as CI keys
-//   it, re-checked after; its old tree's target dir goes as in CI, other pins' builds go); the
+//   the pinned previous client (build-skew-client.mjs, its old tree installed online, so this
+//   machine's pnpm can check the packages' age: built once per pin and recipe, as CI keys it, re-checked after; its old tree's target dir goes as in CI, other pins' builds go); the
 //   servers one synthetic step ahead (build-skew-next.mjs, each class kept under a key of what CI's
 //   cache keys it by plus the root manifest, cargo's config and third_party/, so a range that
 //   changes none of it reuses them; their own target dirs stay, so a rebuild is incremental, and
@@ -168,21 +168,10 @@ function buildSkewClient(env) {
   if (pin.commit && existsSync(join(dir, pin.commit, "built.json")) && (!existsSync(keyFile) || readFileSync(keyFile, "utf8").trim() !== key)) {
     run(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env });
   }
-  if (pin.commit && !existsSync(join(dir, pin.commit, "built.json"))) {
-    freeDisk(dir, env);
-    const lock = mkdtempSync(join(tmpdir(), "fin-skew-lock-"));
-    try {
-      for (const f of ["pnpm-lock.yaml", "pnpm-workspace.yaml"]) {
-        const r = spawnSync("git", ["show", `${pin.commit}:${f}`], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28 });
-        if (r.status !== 0) throw new Error(`git show ${pin.commit}:${f} failed: ${r.stderr}`);
-        writeFileSync(join(lock, f), r.stdout);
-      }
-      run("pnpm", ["fetch", "--loglevel", "error"], { cwd: lock, env });
-    } finally {
-      rmSync(lock, { recursive: true, force: true });
-    }
-  }
-  run(process.execPath, ["scripts/build-skew-client.mjs"], { env });
+  if (pin.commit && !existsSync(join(dir, pin.commit, "built.json"))) freeDisk(dir, env);
+  // Online (CI seeds the store and installs offline): this machine's pnpm checks each package's
+  // release age, which needs metadata that `pnpm fetch` does not cache (ERR_PNPM_NO_OFFLINE_META).
+  run(process.execPath, ["scripts/build-skew-client.mjs"], { env: { ...env, FIN_SKEW_CLIENT_ONLINE: "1" } });
   if (keyFile && existsSync(join(dir, pin.commit, "built.json"))) writeFileSync(keyFile, `${key}\n`);
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {

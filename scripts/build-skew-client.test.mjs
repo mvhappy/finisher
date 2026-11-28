@@ -177,6 +177,14 @@ test("builds_into_target_subdir_only", () => {
   assert.equal(git(root, "status", "--porcelain"), "");
 });
 
+test("FIN_SKEW_CLIENT_ONLINE=1 installs the old tree online, still from its frozen lockfile", () => {
+  const { root } = repo();
+  const e = env({ FIN_SKEW_CLIENT_ONLINE: "1" });
+  const r = run(root, e);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(logLines(e)[0], "pnpm install --frozen-lockfile");
+});
+
 test("a node under a path with spaces runs the node build steps (#738)", () => {
   const { root } = repo();
   const e = env();
