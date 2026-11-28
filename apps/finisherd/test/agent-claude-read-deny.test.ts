@@ -92,6 +92,14 @@ describe("the rules", () => {
     expect(caught(() => claudeReadDeny({ roots: ["relative/data"], holes: [] }, "linux")).code).toBe("PROVIDER_UNAVAILABLE");
   });
 
+  test("holes_with_glob_characters_refuse (review S3): allowRead paths are written unescaped", () => {
+    for (const hole of ["/d/a[b]/tmp", "/d/a]b/tmp", "/d/a*/tmp", "/d/a?/tmp"]) {
+      expect(caught(() => claudeReadDeny({ roots: ["/d"], holes: [hole] }, "linux")).details).toMatchObject({ reason: "readDenyUnwritable" });
+    }
+    // Parentheses are literal there.
+    expect(claudeReadDeny({ roots: ["/d"], holes: ["/d/a (b)/tmp"] }, "linux").allowRead).toEqual(["/d/a (b)/tmp"]);
+  });
+
   test("no_roots_no_rules", () => {
     expect(claudeReadDeny({ roots: [], holes: ["/x"] }, "linux")).toEqual({ rules: [], allowRead: ["/x"] });
   });
@@ -103,9 +111,8 @@ describe("the session's paths", () => {
     expect(sessionReadDenyPaths({ unconfined: guard })).toEqual({ roots: guard.roots, holes: guard.shell });
   });
 
-  test("no_guard_no_paths: the probe then proves the canary readable", () => {
-    expect(sessionReadDenyPaths(undefined)).toBeUndefined();
-    expect(sessionReadDenyPaths({})).toBeUndefined();
+  test("no_guard_refuses (review S4): an unconfined instance never starts without its denies", () => {
+    for (const rule of [undefined, {}]) expect(caught(() => sessionReadDenyPaths(rule)).details).toMatchObject({ harness: "claudeCode", reason: "readDenyUnwritable" });
   });
 });
 

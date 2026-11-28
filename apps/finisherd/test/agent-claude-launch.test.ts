@@ -612,7 +612,7 @@ describe("Claude Code launch plan", () => {
 
 describe("Claude Code's own Bash sandbox (AM-18, owner Q-B and Q-W)", () => {
   const AVAILABLE = { enabled: true } as const;
-  const sandboxed = (os: Os, finServer: string) => instanceSandbox({ setting: true, os, underProfile: false, probe: { ...AVAILABLE, proof: "pass" }, finServer });
+  const sandboxed = (os: Os, finServer: string) => instanceSandbox({ setting: true, os, underProfile: false, probe: { ...AVAILABLE, proof: "pass", canary: true }, finServer });
 
   test("bash_sandbox_keys_written_by_default", () => {
     for (const os of ["linux", "darwin"] as const) {
@@ -624,7 +624,7 @@ describe("Claude Code's own Bash sandbox (AM-18, owner Q-B and Q-W)", () => {
   });
 
   test("bash_sandbox_off_by_setting", () => {
-    const sb = instanceSandbox({ setting: false, os: "linux", underProfile: false, probe: { ...AVAILABLE, proof: "pass" } });
+    const sb = instanceSandbox({ setting: false, os: "linux", underProfile: false, probe: { ...AVAILABLE, proof: "pass", canary: true } });
     expect(sb).toEqual({ state: "off", reason: "setting" });
     expect(settingsOf(plan("linux")).sandbox).toBeUndefined();
     expect(unconfinedBash(sb)).toBe(true);
@@ -668,7 +668,7 @@ describe("Claude Code's own Bash sandbox (AM-18, owner Q-B and Q-W)", () => {
     // macOS: a failed apply refuses Bash (it never runs unconfined); confined but `fin` cut off.
     expect([of("refused").state, of("refused").reason, unconfinedBash(of("refused"))]).toEqual(["unavailable", "bashRefused", false]);
     expect([of("unreached").state, of("unreached").reason, unconfinedBash(of("unreached"))]).toEqual(["unavailable", "finUnreachable", false]);
-    expect(instanceSandbox({ setting: true, os: "linux", underProfile: false, probe: { ...AVAILABLE, proof: "pass" }, finServer: "tcp:127.0.0.1:9" }).state).toBe("on");
+    expect(instanceSandbox({ setting: true, os: "linux", underProfile: false, probe: { ...AVAILABLE, proof: "pass", canary: true }, finServer: "tcp:127.0.0.1:9" }).state).toBe("on");
   });
 
   test("bash_sandbox_silent_fallback_detected", () => {
@@ -692,7 +692,7 @@ describe("Claude Code's own Bash sandbox (AM-18, owner Q-B and Q-W)", () => {
 
   test("windows_writes_no_sandbox_keys", () => {
     expect(sandboxKeys("win32", "\\\\.\\pipe\\fin")).toBeUndefined();
-    const sb = instanceSandbox({ setting: true, os: "win32", underProfile: false, probe: { ...AVAILABLE, proof: "pass" } });
+    const sb = instanceSandbox({ setting: true, os: "win32", underProfile: false, probe: { ...AVAILABLE, proof: "pass", canary: true } });
     expect(sb.keys).toBeUndefined();
     expect(settingsOf(plan("win32")).sandbox).toBeUndefined();
   });
@@ -715,7 +715,7 @@ describe("Claude Code's own Bash sandbox (AM-18, owner Q-B and Q-W)", () => {
   test("under_finishers_profile_no_keys (#259)", () => {
     // The CLI process under Finisher's launcher (`CLAUDE_CONFIG_DIR` on Linux): its profile
     // confines `Bash`, and its seccomp filter refuses what Claude Code's sandbox needs.
-    const sb = instanceSandbox({ setting: true, os: "linux", underProfile: true, probe: { ...AVAILABLE, proof: "pass" } });
+    const sb = instanceSandbox({ setting: true, os: "linux", underProfile: true, probe: { ...AVAILABLE, proof: "pass", canary: true } });
     expect(sb).toEqual({ state: "unavailable", reason: "finisherProfile" });
     expect(unconfinedBash(sb)).toBe(false);
   });

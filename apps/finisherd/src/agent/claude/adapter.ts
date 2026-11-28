@@ -223,8 +223,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         const workspaces = [...new Set([spec.cwd, box.workspaceGiven, box.workspace].filter((w): w is string => typeof w === "string" && w !== ""))];
         // #189: where the CLI runs unconfined, `Read` denies of the profile's deny-read list minus the
         // CLI home (a path they cannot spell refuses the start); the probe proves them with its canary.
-        const readPaths = underProfile ? undefined : sessionReadDenyPaths(box.cliHome);
-        const readDeny = readPaths === undefined ? undefined : yield* attempt(() => claudeReadDeny(readPaths, os));
+        const readDeny = underProfile ? undefined : yield* attempt(() => claudeReadDeny(sessionReadDenyPaths(box.cliHome), os));
         const flags = {
           mode,
           ...(probeKeys === undefined ? {} : { bashSandboxKeys: probeKeys }),

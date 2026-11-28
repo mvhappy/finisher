@@ -100,11 +100,19 @@ export function claudeReadDeny(p: ReadDenyPaths, os: NodeJS.Platform): ReadDeny 
       rules.add(`Read(${r.path === "//" ? "//**" : `${r.path}/**`})`);
     }
   }
-  return { rules: [...rules], allowRead: [...new Set(p.holes.flatMap((h) => pathSpellings(h, os)))] };
+  const allowRead = [...new Set(p.holes.flatMap((h) => pathSpellings(h, os)))];
+  // Holes are written as plain paths (review S3): one the sandbox could read as a glob is refused.
+  const glob = allowRead.find((h) => /[[\]*?]/.test(h));
+  if (glob !== undefined) throw unwritable("a [, ], * or ? in a folder of the session's own");
+  return { rules: [...rules], allowRead };
 }
 
-/** The session's paths from its CLI-home rule's unconfined guard, or undefined with none. */
-export function sessionReadDenyPaths(rule: Pick<CliHomeRule, "unconfined"> | undefined): ReadDenyPaths | undefined {
+/**
+ * The session's paths from its CLI-home rule's unconfined guard. Throws `PROVIDER_UNAVAILABLE`
+ * (`readDenyUnwritable`) with none (review S4): an unconfined instance never starts without them.
+ */
+export function sessionReadDenyPaths(rule: Pick<CliHomeRule, "unconfined"> | undefined): ReadDenyPaths {
   const g = rule?.unconfined;
-  return g === undefined ? undefined : { roots: g.roots, holes: g.shell };
+  if (g === undefined) throw unwritable("the session's deny-read list is not known");
+  return { roots: g.roots, holes: g.shell };
 }

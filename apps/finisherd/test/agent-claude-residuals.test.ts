@@ -70,7 +70,7 @@ describe("the residuals list", () => {
   });
 
   test("unconfined_bash_residual_only_when_the_sandbox_is_not_on", () => {
-    const on = instanceSandbox({ setting: true, os: "linux", underProfile: false, probe: { enabled: true, proof: "pass" }, finServer: "/x.sock" });
+    const on = instanceSandbox({ setting: true, os: "linux", underProfile: false, probe: { enabled: true, proof: "pass", canary: true }, finServer: "/x.sock" });
     expect(on.state).toBe("on");
     expect(instanceResiduals(unconfinedBash(on)).map((r) => r.id)).not.toContain(UNCONFINED_BASH_RESIDUAL.id);
     for (const sb of [

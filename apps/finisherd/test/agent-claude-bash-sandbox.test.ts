@@ -223,7 +223,7 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
 });
 
 describe("the instance's notice after its own check (#296 Q3, Q6)", () => {
-  const proved = (os: NodeJS.Platform = "linux"): InstanceSandbox => instanceSandbox({ setting: true, os, underProfile: false, probe: { enabled: true, proof: "pass" }, finServer: "tcp:127.0.0.1:4100" });
+  const proved = (os: NodeJS.Platform = "linux"): InstanceSandbox => instanceSandbox({ setting: true, os, underProfile: false, probe: { enabled: true, proof: "pass", canary: true }, finServer: "tcp:127.0.0.1:4100" });
 
   test("on_with_the_extra_sites_listed", () => {
     const sb = settleSandbox(proved(), { started: true, loosened: [], sites: ["example.com"] });
@@ -266,6 +266,11 @@ describe("the instance's notice after its own check (#296 Q3, Q6)", () => {
     const sb = settleSandbox(unproven, { started: true, loosened: [{ setting: "sandbox.excludedCommands", values: ["docker"], from: [USER] }], sites: [] });
     expect([sb.state, sb.reason]).toEqual(["unavailable", "unproven"]);
     expect(sb.loosened).toHaveLength(1);
+  });
+
+  test("a_pass_without_the_canary_is_unproven (review S4): never on", () => {
+    const sb = instanceSandbox({ setting: true, os: "darwin", underProfile: false, probe: { enabled: true, proof: "pass" }, finServer: "/x.sock" });
+    expect([sb.state, sb.reason, unconfinedBash(sb)]).toEqual(["unavailable", "unproven", true]);
   });
 
   test("canary_read_is_read_open (#189): never on, the unconfined residual named", () => {

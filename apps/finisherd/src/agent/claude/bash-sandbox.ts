@@ -166,7 +166,9 @@ export function instanceSandbox(i: SandboxInputs): InstanceSandbox {
   if (i.probe === undefined || !i.probe.enabled) return { state: "unavailable", reason: "notStarting", ...(i.probe?.reason === undefined ? {} : { detail: i.probe.reason }) };
   const keys = sandboxKeys(i.os, i.finServer);
   const k = keys === undefined ? {} : { keys };
-  if (i.probe.proof === "pass") return { ...k, state: "on" };
+  // Only a pass proved with the refused canary read (#189, review S4): an older cache's is unproven.
+  if (i.probe.proof === "pass" && i.probe.canary === true) return { ...k, state: "on" };
+  if (i.probe.proof === "pass") return { ...k, state: "unavailable", reason: "unproven" };
   return { ...k, state: "unavailable", reason: PROOF_REASON[i.probe.proof ?? "none"] };
 }
 
