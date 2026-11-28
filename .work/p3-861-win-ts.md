@@ -19,5 +19,5 @@
 - The two Codex items above are owner decisions.
 
 ## Last verification
-- Windows 11 (SSH session, 0df85a484): the 29 files: 23 pass, 6 failed before the last fix; media-refresh and media-vetted then passed (51 passed, 4 skipped). Left: codex probe, projects lease, plugins-sdk-e2e (above).
-- Linux (worker1): the 29 files + media-http pass (one run at 33ed2050; the next had #862's flake and a login-path name flake, since fixed); `node scripts/gates.mjs`: all 59 passed.
+- Windows 11 (SSH session, 547eaf124): media-no-follow, media-http, font-url, managed-settings, media-original-fs-callers, media-refresh, agent-claude-account: 106 passed, 1 skipped (media-http link swap, as before); managed-settings 3/3 more runs; one rename over a held file fails EPERM without the retry. Earlier (0df85a484): 23 of the 29 files passed; media-refresh and media-vetted then passed. Left: codex probe, projects lease, plugins-sdk-e2e (above).
+- Linux (worker1, 547eaf124): the same 7 files, 107 passed; `node scripts/gates.mjs`: all 59 passed.
