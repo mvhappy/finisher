@@ -190,7 +190,7 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     const folderDirs = () => Object.fromEntries([...vetted.ledger.pending(), ...folders.list()].map((f) => [f.id, f.root]));
     const remove = addLogRootSource(serverRootDirs(() => [], () => ({ libraries: {}, folders: folderDirs() })), changed.subscribe);
     try {
-      expect(scrubLogText(`open ${take}`)).toBe("open <path> Shoot/take.png");
+      expect(scrubLogText(`open ${take}`)).toBe(`open <path> ${join("Shoot", "take.png")}`);
       const p = await probeAs(CONSOLE, take);
       expect(vetted.ledger.pending().map((f) => f.root)).toEqual([shoot]);
       // No other change: the next line loses the pending folder whole.
@@ -203,7 +203,7 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
       now += PROBE_LEDGER_TTL_MS + 1;
       expect(vetted.ledger.size).toBe(0);
       expect(bumps).toBe(before + 1);
-      expect(scrubLogText(`open ${take}`)).toBe("open <path> Shoot/take.png");
+      expect(scrubLogText(`open ${take}`)).toBe(`open <path> ${join("Shoot", "take.png")}`);
       // Probed again and committed: registered, so still a root after its entry is taken.
       const again = await probeAs(CONSOLE, take);
       expect(scrubLogText(`open ${take}`)).toBe("open <path>");

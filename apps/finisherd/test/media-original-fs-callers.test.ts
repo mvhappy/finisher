@@ -71,8 +71,9 @@ describe("a media job's read grants", () => {
     mkdirSync(healthy, { recursive: true });
     writeFileSync(join(healthy, "ok.mov"), "x");
     const originals = new OriginalFs({ budget: 2, deadlines: { meta: 100 }, mounts: () => [mount, healthy] });
-    // A call on the share's mount point marks the share.
-    void originals.call(mount, never).catch(() => undefined);
+    // A call on a file in the share marks the folder holding it, the share: on Windows too, where
+    // a folder of the system drive is never a mount of its own (lanes are shares and other drives).
+    void originals.call(join(mount, "held.mov"), never).catch(() => undefined);
     await until(() => originals.stuck().length === 1);
 
     const e = (await canonicalPaths([join(healthy, "ok.mov"), join(mount, "clip.mov")], originals).catch((x: unknown) => x)) as FinError;

@@ -1002,8 +1002,9 @@ describe("the CLI's own home", () => {
       setSandboxStatusSource(previous);
     }
     expect(spy.touched.some((t) => t.path.startsWith(join(serverData, "agents")))).toBe(true);
-    // The check ran: the session's notice names what the user's settings loosened.
-    expect(firstTurn).toContain("sandbox.excludedCommands");
+    // The check ran: the session's notice names what the user's settings loosened. Windows has no
+    // Bash sandbox to loosen (`instanceSandbox`: unavailable, `windows`): the notice names its Bash unconfined.
+    expect(firstTurn).toContain(process.platform === "win32" ? "am-qb-bash-unconfined" : "sandbox.excludedCommands");
     expectUntouched();
   });
 

@@ -151,11 +151,14 @@ describe("a failed read", () => {
     const answers: Array<string | undefined> = [undefined, undefined, "/opt/x/bin:/bin"];
     let reads = 0;
     const logged: string[] = [];
-    const get = loginPathResolver({ parent: { SHELL: "/bin/zsh" }, now: () => now, log: (m) => logged.push(m), read: async () => answers[reads++] });
+    // A shell on disk, as `loginShell` names only one that exists (there is no `/bin/zsh` on Windows).
+    const zsh = join(tmp, "zsh");
+    writeFileSync(zsh, "#!/bin/sh\n");
+    const get = loginPathResolver({ parent: { SHELL: zsh }, now: () => now, log: (m) => logged.push(m), read: async () => answers[reads++] });
     // The first read: the caller waits for it.
     expect(await get()).toBeUndefined();
     expect(reads).toBe(1);
-    expect(get.warning()).toMatchObject({ code: "LOGIN_PATH_UNREAD", details: { shell: "/bin/zsh", attempts: 1, retryInMs: LOGIN_RETRY_MIN_MS } });
+    expect(get.warning()).toMatchObject({ code: "LOGIN_PATH_UNREAD", details: { shell: zsh, attempts: 1, retryInMs: LOGIN_RETRY_MIN_MS } });
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatch(/LOGIN_PATH_UNREAD/);
     // Within the backoff no shell is started, and the warning counts down.
