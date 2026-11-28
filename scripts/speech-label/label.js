@@ -44,7 +44,11 @@
   const draftKey = (id) => `speech-label:${lang}:${id}`;
   const seedKey = (id) => `speech-label:${lang}:${id}:seed`; // the seed a draft started from
   const snapshot = () => { undo.push(JSON.stringify(clip.marks)); if (undo.length > 200) undo.shift(); };
-  const changed = () => { store.set(draftKey(clip.id), clip.marks); draw(); words(); };
+  const changed = () => {
+    store.set(draftKey(clip.id), clip.marks);
+    if (clip.seed) store.set(seedKey(clip.id), clip.seed); else store.drop(seedKey(clip.id));
+    draw(); words();
+  };
 
   async function loadList(pick) {
     const at = lang;
@@ -113,7 +117,6 @@
     else if (fromSaved.length) { marks = fromSaved; seed = savedSeed; }
     else if (c.body.seed) { marks = c.body.seed.words.map((w) => ({ ...w })); seed = c.body.seed.source; }
     else { marks = c.body.words.map(() => ({})); seed = null; }
-    if (!fromSaved.length) { if (seed) store.set(seedKey(id), seed); else store.drop(seedKey(id)); }
     stop(); // a span of the previous clip played while this one loaded
     clip = { id, words: c.body.words, marks, buffer, mono: mono(buffer), seed };
     $("prefill").hidden = !(seed && !fromSaved.length);

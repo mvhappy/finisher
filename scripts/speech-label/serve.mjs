@@ -198,11 +198,12 @@ export async function startServer({ root, lang, langs = lang ? [lang] : [], doc,
       } catch {
         return send(400, { errors: ["the body is not JSON"] });
       }
-      // The seed the marks started from: the one this clip is served, or the one its saved label
-      // already names; anything else is refused.
+      // The seed the marks started from. A saved clip's marks start from its saved label, so a
+      // re-save keeps that label's seed. An unsaved clip names an MFA source (the schema checks
+      // its form): a draft keeps the seed it started from even if the seed file changed since.
       const labels = saved(L);
       const seed = body?.seed ?? null;
-      if (seed !== null && seed !== readSeed(root, L.lang, byId.get(id))?.source && seed !== labels.get(id)?.seed) return send(400, { errors: [`${id} was not given the seed ${JSON.stringify(seed)}`] });
+      if (labels.has(id) && seed !== (labels.get(id).seed ?? null)) return send(400, { errors: [`${id} is saved with seed ${JSON.stringify(labels.get(id).seed ?? null)}; a re-save keeps it`] });
       const label = { clip: id, words: body?.words, labeller: LABELLER, tool: TOOL, toolVersion, date: today(), seed };
       const errors = validateLabel(label, byId.get(id));
       if (errors.length) return send(400, { errors });

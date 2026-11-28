@@ -436,7 +436,7 @@ test("a_saved_label_records_its_seed_and_hides_it_after", async (t) => {
   const s = await start(t);
   writeSeed(s.root, "c1", seedC1);
   const words = [{ text: "one", startMs: 110, endMs: 300 }, { text: "two", startMs: 300, endMs: 390 }, { text: "three", startMs: 400, endMs: 640 }];
-  assert.equal((await post(s, "c1", words, {}, { seed: "mfa-3.4.4/other_model" })).status, 400, "a seed this clip was not given is refused");
+  assert.equal((await post(s, "c1", words, {}, { seed: "whisper/large" })).status, 400, "a seed not from MFA is refused");
   assert.equal((await post(s, "c1", words, {}, { seed: SOURCE })).status, 200);
   const out = join(s.root, "testdata/speech-gate/labels/en/c1.json");
   assert.equal(JSON.parse(readFileSync(out, "utf8")).seed, SOURCE, "the label says which seed it started from");
@@ -448,9 +448,15 @@ test("a_saved_label_records_its_seed_and_hides_it_after", async (t) => {
   rmSync(join(s.root, "testdata/speech-gate/seeds"), { recursive: true });
   assert.equal((await post(s, "c1", words, {}, { seed: SOURCE })).status, 200);
   assert.equal(JSON.parse(readFileSync(out, "utf8")).seed, SOURCE);
+  for (const other of [null, "mfa-3.4.4/other_model"]) assert.equal((await post(s, "c1", words, {}, { seed: other })).status, 400, `a re-save keeps the saved seed, not ${other}`);
+  // A draft that started from a seed stays saveable after the seed file was re-made or removed.
+  const c2 = [{ text: "four", startMs: 0, endMs: 10 }, { text: "five", startMs: 10, endMs: 20 }];
+  assert.equal((await post(s, "c2", c2, {}, { seed: "mfa-3.4.3/english_us_arpa" })).status, 200);
+  assert.equal(JSON.parse(readFileSync(join(s.root, "testdata/speech-gate/labels/en/c2.json"), "utf8")).seed, "mfa-3.4.3/english_us_arpa");
   // Without a seed the label says null.
-  assert.equal((await post(s, "c2", [{ text: "four", startMs: 0, endMs: 10 }, { text: "five", startMs: 10, endMs: 20 }])).status, 200);
-  assert.equal(JSON.parse(readFileSync(join(s.root, "testdata/speech-gate/labels/en/c2.json"), "utf8")).seed, null);
+  const s2 = await start(t);
+  assert.equal((await post(s2, "c2", c2)).status, 200);
+  assert.equal(JSON.parse(readFileSync(join(s2.root, "testdata/speech-gate/labels/en/c2.json"), "utf8")).seed, null);
 });
 
 test("a_bad_seed_is_not_served", async (t) => {

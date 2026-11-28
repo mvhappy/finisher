@@ -362,6 +362,28 @@ for (const [name, launch] of ENGINES) {
     assert.equal(await page.getAttribute("#words span >> nth=0", "title"), "505–800 ms", "the draft, not the seed");
     assert.ok(await page.isVisible("#prefill"), "still shown as started from the seed");
     assert.equal(edited, "not marked");
+    // Saved (word 6 skipped): the label names the seed, and the clip reopens as the owner's.
+    const savedSeed = async () => page.evaluate(async () => (await (await fetch("/api/clip/c1", { headers: { "x-label-token": document.querySelector('meta[name="label-token"]').content } })).json()).savedSeed);
+    await page.click("#words span >> nth=5");
+    await page.keyboard.press("s");
+    await page.keyboard.press("Control+s");
+    await page.waitForFunction(() => /^saved/.test(document.getElementById("msg").textContent));
+    assert.equal(await savedSeed(), "mfa-3.4.4/english_mfa");
+    assert.equal(await page.evaluate(() => localStorage.getItem("speech-label:en:c1:seed")), null, "the save drops the draft's seed");
+  });
+
+  test(`a_draft_from_before_the_seed_wins_${name}`, async (t) => {
+    const words = "one two three four five six".split(" ");
+    const seed = { clip: "c1", source: "mfa-3.4.4/english_mfa", words: words.map((text, k) => ({ text, startMs: 500 + k * 500, endMs: 800 + k * 500 })) };
+    const own = words.map((_, k) => ({ startMs: 400 + k * 500, endMs: 700 + k * 500 }));
+    const page = await open(t, name, launch, {}, { marks: own, seed });
+    if (!page) return;
+    assert.equal(await page.isVisible("#prefill"), false, "not shown as pre-filled");
+    assert.equal(await page.getAttribute("#words span >> nth=1", "title"), "900–1200 ms", "the owner's draft, not the seed");
+    await page.keyboard.press("Control+s");
+    await page.waitForFunction(() => /^saved/.test(document.getElementById("msg").textContent));
+    const c = await page.evaluate(async () => (await (await fetch("/api/clip/c1", { headers: { "x-label-token": document.querySelector('meta[name="label-token"]').content } })).json()));
+    assert.equal(c.savedSeed, null, "and its label says it started from no seed");
   });
 
 }
