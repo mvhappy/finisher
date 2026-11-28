@@ -47,6 +47,12 @@ globalThis.__finHarness = { loadedFfmpeg, versions: { electron: process.versions
 app.on("window-all-closed", () => app.quit());
 // No top-level await: Playwright's launch waits for the main module to finish evaluating.
 void app.whenReady().then(async () => {
-  const win = new BrowserWindow({ show: false, width: 1280, height: 720, webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  // Windows: a window never shown gets about one frame a second once its page draws a canvas (2D or
+  // WebGPU; `backgroundThrottling: false` and Chromium's occlusion and backgrounding switches do not
+  // change it), which starved every playback row there (6F Task 25). It is shown without taking focus
+  // or a taskbar button instead; elsewhere it stays hidden.
+  const shown = process.platform === "win32";
+  const win = new BrowserWindow({ show: false, width: 1280, height: 720, ...(shown ? { skipTaskbar: true, focusable: false } : {}), webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  if (shown) win.showInactive();
   await win.loadURL(url);
 });
