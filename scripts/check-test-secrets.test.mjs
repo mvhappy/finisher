@@ -58,9 +58,9 @@ test("a helper whose TypeScript return type is an object type still resolves its
   }
 });
 
-test("checked: test tooling, not the server, vitest files or docs", () => {
-  for (const p of ["scripts/e2e/lib.mjs", "packages/preview/harness/run-env.ts", "packages/eval/src/server.ts", "crates/fin/tests/support/mod.rs", "apps/finisherd/scripts/capture-rpc-fixtures.ts"]) assert.ok(checked(p), p);
-  for (const p of ["apps/finisherd/src/main.ts", "apps/finisherd/test/server.test.ts", "packages/eval/src/drive.test.ts", "docs/x.md", "scripts/check-test-secrets.mjs"]) assert.ok(!checked(p), p);
+test("checked: test tooling (vitest files too), never the server or docs", () => {
+  for (const p of ["scripts/e2e/lib.mjs", "packages/preview/harness/run-env.ts", "packages/eval/src/server.ts", "crates/fin/tests/support/mod.rs", "apps/finisherd/scripts/capture-rpc-fixtures.ts", "apps/finisherd/test/server.test.ts", "packages/eval/src/drive.test.ts"]) assert.ok(checked(p), p);
+  for (const p of ["apps/finisherd/src/main.ts", "docs/x.md", "scripts/check-test-secrets.mjs"]) assert.ok(!checked(p), p);
 });
 
 test("check: helpers' callers, started-by entries and every vitest config", () => {
@@ -82,7 +82,7 @@ test("check: helpers' callers, started-by entries and every vitest config", () =
     put("apps/finisherd/test/support/other.ts", 'const MAIN = join(here, "..", "..", "src", "main.ts");\nexport function boot() { return spawn(process.execPath, [MAIN], { env: process.env }); }');
     put("apps/finisherd/scripts/uses-other.ts", 'import { boot } from "../test/support/other.ts";\nboot();');
     const out = check(root, Object.keys(files));
-    assert.ok(out.includes("TEST_SECRETS apps/finisherd/test/x.vitest.config.ts: a vitest config that does not pin FIN_SECRETS=file in its env"), out.join("\n"));
+    assert.ok(out.includes("TEST_SECRETS apps/finisherd/test/x.vitest.config.ts: a vitest config that does not pin FIN_SECRETS=file in its env (nor extends one that does)"), out.join("\n"));
     assert.ok(out.some((l) => l.startsWith("TEST_SECRETS apps/finisherd/scripts/capture.ts:")), "a caller of a helper that does not pin");
     assert.ok(!out.some((l) => l.includes("apps/finisherd/scripts/pinned.ts")), out.join("\n"));
     assert.ok(!out.some((l) => l.includes("subagents-server.mjs")), "started by a pinned launcher");
@@ -91,4 +91,86 @@ test("check: helpers' callers, started-by entries and every vitest config", () =
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+/** A checkout under a temp root with `files`; returns `check`'s findings over them. */
+function run(files) {
+  const root = mkdtempSync(join(tmpdir(), "fin-test-secrets-"));
+  try {
+    for (const [p, text] of Object.entries({ "vitest.config.ts": 'export default { test: { env: { FIN_SECRETS: "file" } } };', ...files })) {
+      mkdirSync(dirname(join(root, p)), { recursive: true });
+      writeFileSync(join(root, p), text);
+    }
+    return check(root, ["vitest.config.ts", ...Object.keys(files)]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+const MAIN_DEF = 'const MAIN = join(ROOT, "apps", "finisherd", "src", "main.ts");\n';
+
+test("scope: shipped code is never checked, test tooling is", () => {
+  for (const p of ["scripts/e2e/lib.mjs", "crates/fin/tests/support/mod.rs", "packages/preview/harness/fixtures.ts", "packages/eval/src/server.ts", "apps/finisherd/scripts/capture-rpc-fixtures.ts", "apps/finisherd/test/support/ndjson-client.ts"]) assert.ok(checked(p), p);
+  for (const p of ["apps/finisherd/src/main.ts", "apps/desktop/src/main.ts", "packages/preview/src/player.ts", "packages/contracts/src/x.ts", "crates/fin/src/main.rs", "docs/x.md"]) assert.ok(!checked(p), p);
+  assert.deepEqual(run({ "apps/desktop/src/spawn.ts": `${MAIN_DEF}spawn(process.execPath, [MAIN], { env: process.env });` }), []);
+});
+
+test("an env passed by parameter: a local helper whose callers all pin", () => {
+  const helper = `${MAIN_DEF}function launch(dir, env) {\n  return spawn(process.execPath, [MAIN, "--server-data", dir], { env });\n}\n`;
+  assert.deepEqual(run({ "scripts/a.mjs": `${helper}launch("a", { ...process.env, FIN_SECRETS: "file" });\nlaunch("b", { ...process.env, FIN_SECRETS: "file" });` }), []);
+  const out = run({ "scripts/a.mjs": `${helper}launch("a", { ...process.env, FIN_SECRETS: "file" });\nlaunch("b", process.env);` });
+  assert.equal(out.length, 1, out.join("\n"));
+  assert.match(out[0], /scripts\/a\.mjs/);
+});
+
+test("an env in an options object", () => {
+  assert.deepEqual(run({ "scripts/a.mjs": `${MAIN_DEF}const opts = { stdio: "ignore", env: { ...process.env, FIN_SECRETS: "file" } };\nspawn(process.execPath, [MAIN], opts);` }), []);
+  assert.equal(run({ "scripts/a.mjs": `${MAIN_DEF}const opts = { stdio: "ignore", env: process.env };\nspawn(process.execPath, [MAIN], opts);` }).length, 1);
+});
+
+test("a listed helper's caller pins with the env argument", () => {
+  const ndjson = 'const MAIN = fileURLToPath(new URL("../../src/main.ts", import.meta.url));\nexport async function startServer(serverData, timeoutMs = 15_000, env = process.env, args = []) {\n  return spawn(process.execPath, [MAIN, "--server-data", serverData, ...args], { stdio: ["ignore", "pipe", "pipe"], env });\n}';
+  const files = (call) => ({ "apps/finisherd/test/support/ndjson-client.ts": ndjson, "apps/finisherd/scripts/c.ts": `import { startServer } from "../test/support/ndjson-client.ts";\nawait ${call};` });
+  assert.deepEqual(run(files('startServer(dir, 5000, { ...process.env, FIN_SECRETS: "file" })')), []);
+  const out = run(files("startServer(dir, 5000)"));
+  assert.ok(out.some((l) => l.startsWith("TEST_SECRETS apps/finisherd/scripts/c.ts:")), out.join("\n"));
+  assert.match(out.find((l) => l.includes("c.ts")), /accepted:/, "the finding lists the accepted forms");
+  // Under vitest the suites' config pins process.env, so the helper's own default is pinned there.
+  assert.ok(!out.some((l) => l.includes("ndjson-client.ts:")), out.join("\n"));
+});
+
+test("a vitest config that extends a pinning one passes", () => {
+  const ext = 'import { mergeConfig } from "vitest/config";\nimport root from "../../../vitest.config.ts";\nexport default mergeConfig(root, { test: { include: ["x"] } });';
+  assert.deepEqual(run({ "apps/finisherd/test/x.vitest.config.ts": ext }), []);
+  const out = run({ "apps/finisherd/test/x.vitest.config.ts": ext, "vitest.config.ts": "export default { test: { env: {} } };" });
+  assert.ok(out.some((l) => l.includes("x.vitest.config.ts")), "extending a config that does not pin is not a pin");
+});
+
+test("--help starts no server; --version does (finisherd serves on any leading flag)", () => {
+  assert.deepEqual(run({ "scripts/a.mjs": `${MAIN_DEF}spawnSync(process.execPath, [MAIN, "--help"], { env: process.env });` }), []);
+  assert.equal(run({ "scripts/a.mjs": `${MAIN_DEF}spawnSync(process.execPath, [MAIN, "--version"], { env: process.env });` }).length, 1);
+});
+
+test("an unlisted helper beside finisherd's sources that builds its path relative to its folder is seen", () => {
+  const other = 'const MAIN = fileURLToPath(new URL("../../src/main.ts", import.meta.url));\nexport function boot() { return spawn(process.execPath, [MAIN], { env: { ...process.env } }); }';
+  const out = run({ "apps/finisherd/test/support/boot.ts": other, "apps/finisherd/scripts/u.ts": 'import { boot } from "../test/support/boot.ts";\nboot();' });
+  assert.ok(out.some((l) => l.startsWith("TEST_SECRETS apps/finisherd/scripts/u.ts:") && l.includes("HELPERS")), out.join("\n"));
+});
+
+test("in a vitest file, the rest of process.env without some keys is pinned, unless FIN_SECRETS is one of them", () => {
+  const MAINREL = 'const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));\n';
+  const body = (removed) => `${MAINREL}function env() {\n  const { DO_NOT_TRACK: _d, ${removed}...rest } = process.env;\n  return rest;\n}\nspawn(process.execPath, [MAIN, "serve"], { stdio: "ignore", env: env() });`;
+  assert.deepEqual(run({ "apps/finisherd/test/c.test.ts": body("") }), []);
+  assert.equal(run({ "apps/finisherd/test/c.test.ts": body("FIN_SECRETS: _s, ") }).length, 1);
+  const local = `${MAINREL}const { FIN_DIAGNOSTICS: _f, ...env } = process.env;\nspawn(process.execPath, [MAIN, "serve"], { env });`;
+  assert.deepEqual(run({ "apps/finisherd/test/d.test.ts": local }), []);
+  assert.equal(run({ "scripts/d.mjs": local.replace('"../src/main.ts"', '"../apps/finisherd/src/main.ts"') }).length, 1, "outside vitest process.env is not pinned");
+});
+
+test("a listed helper that stops pinning fails its started-by entries and its callers", () => {
+  const lib = (v) => `export function serverEnv(env = {}) {\n  return { ...process.env, ...env, FIN_SECRETS: "${v}" };\n}\nexport function startServer(sd, env = {}) {\n  const [cmd, args] = serverCommand(sd);\n  return spawn(cmd, args, { env: serverEnv(env) });\n}`;
+  const files = (v) => ({ "scripts/e2e/lib.mjs": lib(v), "scripts/e2e/subagents-server.mjs": 'const { serve } = await import(src("main.ts"));', "scripts/e2e/basic.mjs": 'import { startServer } from "./lib.mjs";\nawait startServer(sd);' });
+  assert.deepEqual(run(files("file")), []);
+  const out = run(files("auto"));
+  assert.ok(out.some((l) => l.startsWith("TEST_SECRETS scripts/e2e/subagents-server.mjs:")), out.join("\n"));
+  assert.ok(out.some((l) => l.startsWith("TEST_SECRETS scripts/e2e/basic.mjs:")), out.join("\n"));
 });
