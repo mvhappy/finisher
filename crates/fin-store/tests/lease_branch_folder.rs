@@ -170,7 +170,9 @@ impl Env {
     }
 
     /// The project folder renamed away and another project's folder `Q`, its `main` held by
-    /// another server, put at its path: that lease and its record.
+    /// another server, put at its path: that lease and its record (for the tests of the moved
+    /// folder found through its handle, Linux and macOS).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn other_project_at_the_path(&self) -> (Box<dyn HeldLease>, BranchRecord) {
         move_folder(&self.p, self.away()).unwrap();
         let (_, qdot) = project(self.tmp.path(), "Q");
