@@ -109,6 +109,16 @@ export declare function sandboxProjectContainer(projectDir: string): string;
 /** The SID of the AppContainer `name` on Windows; `null` elsewhere. */
 export declare function sandboxContainerSid(name: string): string | null;
 
+/**
+ * Gives the key file `path` the DACL of a per-start secret: on Windows granted through this
+ * process's logon SID alone, so the restricted agent CLI tree cannot open it (#189 option B); a
+ * no-op elsewhere. Call it on the empty file, then write the key through a descriptor opened before.
+ */
+export declare function sandboxProtectSecret(path: string): void;
+
+/** Closes this process, its token and its threads to the user SID on Windows (#189 option B); a no-op elsewhere. */
+export declare function sandboxHardenProcess(): void;
+
 /** @internal Test builds only: deletes a suite's AppContainer profile (a no-op off Windows). */
 export declare function sandboxContainerDeleteForTest(name: string): void;
 

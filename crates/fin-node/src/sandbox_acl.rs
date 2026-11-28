@@ -240,6 +240,37 @@ pub fn sandbox_container_sid(name: String) -> Result<Option<String>> {
     }
 }
 
+/// Gives the key file `path` the DACL of a per-start secret (Windows: through this process's
+/// logon SID alone, `fin_sandbox::windows::secret`, #189 option B); a no-op off Windows. Call it
+/// on the empty file, then write the key through a descriptor opened before.
+#[napi(catch_unwind)]
+pub fn sandbox_protect_secret(path: String) -> Result<()> {
+    #[cfg(windows)]
+    fin_sandbox::windows::secret::protect(std::path::Path::new(&path)).map_err(|e| {
+        reject(CoreError::new(
+            "SANDBOX_UNAVAILABLE",
+            format!("cannot protect {path}: {e}"),
+        ))
+    })?;
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
+}
+
+/// Closes this process, its token and its threads to the user SID (Windows:
+/// `fin_sandbox::windows::harden`, #189 option B); a no-op off Windows.
+#[napi(catch_unwind)]
+pub fn sandbox_harden_process() -> Result<()> {
+    #[cfg(windows)]
+    fin_sandbox::windows::harden::current_process().map_err(|e| {
+        reject(CoreError::new(
+            "SANDBOX_UNAVAILABLE",
+            format!("cannot harden the server's process: {e}"),
+        ))
+    })?;
+    Ok(())
+}
+
 /// Deletes the AppContainer profile `name` (a suite's own containers; a no-op off Windows).
 /// Test hooks only.
 #[cfg(feature = "test-hooks")]

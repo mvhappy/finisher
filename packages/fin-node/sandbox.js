@@ -79,6 +79,14 @@ export function sandboxContainerSid(name) {
   return sync(() => native.sandboxContainerSid(name)) ?? null;
 }
 
+export function sandboxProtectSecret(path) {
+  sync(() => native.sandboxProtectSecret(path));
+}
+
+export function sandboxHardenProcess() {
+  sync(() => native.sandboxHardenProcess());
+}
+
 /** @internal Test builds only: deletes a suite's AppContainer profile (a no-op off Windows). */
 export function sandboxContainerDeleteForTest(name) {
   if (!native.sandboxContainerDeleteForTest) throw new Error("fin-node was built without the test-hooks feature");

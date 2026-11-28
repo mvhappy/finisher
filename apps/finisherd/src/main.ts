@@ -17,7 +17,7 @@ import {
   socketPath,
   writeServerInfo,
 } from "./config.ts";
-import { serverIdentity } from "@finisher/fin-node";
+import { sandboxHardenProcess, serverIdentity } from "@finisher/fin-node";
 import { canonicalEndpoint } from "./auth/crypto.ts";
 import { isEntry } from "./entry.ts";
 import { Handshake, HandshakeTag } from "./auth/handshake.ts";
@@ -121,6 +121,10 @@ export const serve = ({
 }: ServeOptions) =>
   Effect.scoped(
     Effect.gen(function* () {
+      // Windows: this process, its token and its threads closed to the user SID before any secret
+      // is read, so the restricted agent CLI tree cannot read the keys from its memory (#189 option
+      // B; a no-op elsewhere). A failure fails the start.
+      yield* Effect.try({ try: () => sandboxHardenProcess(), catch: startFailure });
       yield* Effect.try({ try: () => ensureServerData(serverData), catch: startFailure });
       // Held until shutdown, before touching the socket: claim + listen is then race-free.
       yield* withServerLock(serverData);

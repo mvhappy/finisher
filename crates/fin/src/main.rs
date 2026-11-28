@@ -566,7 +566,9 @@ fn main() {
     // `FIN_TEST_PANIC` (test builds only) before anything else; the overall deadline
     // (5A Decision 36) bounds the command, not D6's recording, which has its own budget.
     diag::test_panic();
-    let result = deadline::start().and_then(|()| run(std::env::args_os().collect()));
+    let result = harden()
+        .and_then(|()| deadline::start())
+        .and_then(|()| run(std::env::args_os().collect()));
     let code = match &result {
         // Ctrl-C while following a job (`fin render`, 6E Decision 21): 130 whatever the answer,
         // also when the job had already finished and its report is printed.
@@ -583,6 +585,23 @@ fn main() {
     };
     diag::finish(&result, code);
     std::process::exit(code);
+}
+
+/// Windows, a person's `fin` (no `FIN_CREDENTIAL`, so it may read `local.key`): this process,
+/// its token and its threads closed to the user SID before the key is read, so the restricted
+/// agent CLI tree cannot read it from this process's memory (#189 option B). A session's or a
+/// hook's `fin` holds its own credential only and is left as it is.
+fn harden() -> Result<(), CoreError> {
+    #[cfg(windows)]
+    if std::env::var_os("FIN_CREDENTIAL").is_none() {
+        fin_sandbox::windows::harden::current_process().map_err(|e| {
+            CoreError::new(
+                "SANDBOX_UNAVAILABLE",
+                format!("cannot protect this process before it reads the local key: {e}"),
+            )
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
