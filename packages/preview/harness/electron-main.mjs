@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { app, BrowserWindow } from "electron";
-import { loadedFfmpegPath } from "../../../scripts/fetch-electron-ffmpeg.mjs";
+import { loadedFfmpegPath, windowsModulePaths } from "../../../scripts/fetch-electron-ffmpeg.mjs";
 
 const url = process.env.FIN_HARNESS_URL;
 if (!url) throw new Error("FIN_HARNESS_URL is not set");
@@ -26,7 +26,8 @@ app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
 /**
  * The ffmpeg library this process has loaded (`loadedFfmpegPath`): on Linux from the process's own
- * mappings, on macOS (6F Task 24) and Windows (Task 25) from the shared objects of Node's report.
+ * mappings, on macOS (6F Task 24) from the shared objects of Node's report, on Windows (Task 25) from
+ * the modules of every process of this executable.
  */
 function loadedFfmpeg() {
   const platform = process.platform;
@@ -34,7 +35,8 @@ function loadedFfmpeg() {
   const path = loadedFfmpegPath({
     platform,
     maps: platform === "linux" ? readFileSync("/proc/self/maps", "utf8") : "",
-    sharedObjects: platform === "linux" ? [] : (process.report.getReport().sharedObjects ?? []),
+    // Windows: the main process never loads ffmpeg.dll; the shell's other processes (renderer, GPU) do.
+    sharedObjects: platform === "linux" ? [] : [...(process.report.getReport().sharedObjects ?? []), ...(platform === "win32" ? windowsModulePaths(process.execPath) : [])],
   });
   if (path === undefined) return { path: undefined, sha256: undefined, note: "no libffmpeg loaded" };
   return { path, sha256: createHash("sha256").update(readFileSync(path)).digest("hex") };

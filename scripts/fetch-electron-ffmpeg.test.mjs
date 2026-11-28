@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assetFor, copyDist, distOf, fetchElectronFfmpeg, libraryPath, loadedFfmpegPath, readRecords, sha256Of, verifySha256 } from "./fetch-electron-ffmpeg.mjs";
+import { assetFor, copyDist, distOf, fetchElectronFfmpeg, libraryPath, loadedFfmpegPath, readRecords, windowsModulePaths, sha256Of, verifySha256 } from "./fetch-electron-ffmpeg.mjs";
 import { NO_LINKS } from "./gate-helpers.mjs";
 
 test("assetFor reads the record of the platform and builds the release URL", () => {
@@ -89,4 +89,17 @@ test("loadedFfmpegPath: the loaded library from the mappings (Linux) or Node's r
   assert.equal(loadedFfmpegPath({ platform: "win32", sharedObjects: win }), win[2]);
   assert.equal(loadedFfmpegPath({ platform: "win32", sharedObjects: ["C:\\e\\notffmpeg.dll"] }), undefined);
   assert.equal(loadedFfmpegPath({ platform: "freebsd", sharedObjects: win }), undefined);
+});
+
+test("windowsModulePaths: the DLLs of every process running the executable (the renderer and GPU process load ffmpeg.dll)", () => {
+  const calls = [];
+  const spawn = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    return { status: 0, stdout: "C:\\e\\ffmpeg.dll\r\nC:\\Windows\\System32\\ntdll.dll\r\n\r\n" };
+  };
+  assert.deepEqual(windowsModulePaths("C:\\e\\electron.exe", spawn), ["C:\\e\\ffmpeg.dll", "C:\\Windows\\System32\\ntdll.dll"]);
+  assert.equal(calls[0][0], "powershell.exe");
+  // The executable's path reaches PowerShell as data (an environment variable), never inside the command text.
+  assert.ok(!calls[0].join(" ").includes("electron.exe"));
+  assert.deepEqual(windowsModulePaths("C:\\e\\electron.exe", () => ({ status: 1, stdout: "" })), []);
 });
