@@ -17,13 +17,12 @@
 // holds a failed test file. When the summary is `other`, names nothing, or names a failure no
 // entry's plan selects (the integration branch red on its own), every entry is printed and it
 // exits 3: the runner retries them one at a time. Exit 2: unreadable input.
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SEPARATE_LINES } from "./land-plan.mjs";
 import { unpinned } from "./land-vitest.mjs";
 
-export const EMPTY = Object.freeze({ steps: [], rustCrates: [], vitestFiles: [], other: false });
 const RUST_STEP = "rust tests";
 const VITEST_STEP = "vitest";
 /** CI's separate lines of one crate (land-plan.mjs's `rust <crate>` steps). */
@@ -103,8 +102,12 @@ function main(argv) {
     const text = `${JSON.stringify(f)}\n`;
     if (!out) return process.stdout.write(text), 0;
     // Atomic: a check killed while writing it leaves no half a summary for the runner to read.
-    writeFileSync(`${out}.tmp`, text);
-    renameSync(`${out}.tmp`, out);
+    try {
+      writeFileSync(`${out}.tmp`, text);
+      renameSync(`${out}.tmp`, out);
+    } finally {
+      rmSync(`${out}.tmp`, { force: true });
+    }
     return 0;
   }
   if (cmd === "suspects") {

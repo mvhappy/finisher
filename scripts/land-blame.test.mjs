@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { crateOf, EMPTY, failuresOf, suspects } from "./land-blame.mjs";
+import { crateOf, failuresOf, suspects } from "./land-blame.mjs";
+
+const EMPTY = { steps: [], rustCrates: [], vitestFiles: [], other: false };
 
 const SCRIPT = new URL("./land-blame.mjs", import.meta.url).pathname;
 
@@ -128,4 +130,13 @@ test("the CLI's `failures` writes the summary JSON atomically", () => {
   const r = cli(["failures", dir, "--rc", "1", "--out", out]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), { steps: ["rust tests"], rustCrates: ["fin-core"], vitestFiles: [], other: false });
+});
+
+test("the CLI's `failures` leaves no temporary file when the rename fails", () => {
+  const dir = results([["001", "gates", 1]]);
+  const out = join(fixtureRoot({}), "taken");
+  mkdirSync(join(out, "x"), { recursive: true });
+  const r = cli(["failures", dir, "--rc", "1", "--out", out]);
+  assert.equal(r.status, 2);
+  assert.equal(existsSync(`${out}.tmp`), false);
 });
