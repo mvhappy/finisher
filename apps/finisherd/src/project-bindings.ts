@@ -41,6 +41,11 @@ export class ProjectBindings {
    * A binding of `branch` on `p` (open now): resolved once its engine binding is made, or once
    * it waits for a client's long call or a reopen. A branch the engine cannot bind
    * (`BRANCH_NOT_FOUND`, …) rejects and leaves no record.
+   *
+   * `release()` ends an engine binding it holds at once. A bind still on its way (a retry after
+   * a long call, a rebind on a reopened engine) cannot be called back: the engine makes the
+   * binding on the libuv pool before the call returns it, so the branch reads bound meanwhile,
+   * and that binding is released when its call returns (`#attach`). By design, not a leak.
    */
   async add(p: OpenProject, branch: string): Promise<{ release(): void }> {
     const projectId = p.engine.projectId;
