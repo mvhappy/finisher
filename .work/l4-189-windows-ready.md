@@ -22,4 +22,5 @@ defence in depth (owner options B and (d)); a boundary design note (spec 7 §25.
 ## Last verification
 - Windows 11: restricted_windows 6+1 ignored, secret_windows 3, pipe_server 12, container_windows
   20, escape_windows 10/11 (credential control, host session), vitest set 151 passed.
-- Linux: clippy -D warnings (windows-gnu: fin-sandbox, fin-shm, fin-workers tests).
+- Linux: clippy -D warnings (windows-gnu: fin-sandbox, fin-shm, fin-workers tests); fin-sandbox
+  test-hooks suites ok; vitest set 94 passed; pnpm gates (worker2): fmt fixed in e4eff8c67.
