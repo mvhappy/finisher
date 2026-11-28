@@ -54,7 +54,10 @@ fn manifest_model_languages_validated() {
         json!(["uk", "de", "es", "fr", "pt"]),
     );
     let m = run(&v).unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!(m.models[1].languages.as_deref(), Some(&["en".to_string()][..]));
+    assert_eq!(
+        m.models[1].languages.as_deref(),
+        Some(&["en".to_string()][..])
+    );
     assert_eq!(m.models[0].languages, None, "absent stays absent");
     let back = serde_json::to_value(&m).unwrap();
     assert_eq!(back["models"][1]["languages"], json!(["en"]));
@@ -70,7 +73,10 @@ fn manifest_model_languages_validated() {
         let v = with_languages(speech(all.clone()), 1, bad.clone());
         assert_eq!(
             reasons_at(&v),
-            vec![("modelLanguage".to_string(), "/models/1/languages".to_string())],
+            vec![(
+                "modelLanguage".to_string(),
+                "/models/1/languages".to_string()
+            )],
             "{bad}"
         );
     }
@@ -106,7 +112,9 @@ fn model_languages_within_analyzer_languages() {
         json!(["silero-vad", "parakeet-tdt-0.6b-v2", "wav2vec2-base-960h"]);
     let errs = run(&v).err().unwrap_or_default();
     assert!(
-        !errs.iter().any(|e| e.reason() == Some("modelLanguageOutside")),
+        !errs
+            .iter()
+            .any(|e| e.reason() == Some("modelLanguageOutside")),
         "{errs:?}"
     );
 }

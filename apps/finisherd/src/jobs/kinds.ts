@@ -147,13 +147,6 @@ export interface KindSpec<P = unknown, R = unknown> {
    */
   readonly workerParams?: (params: P) => unknown;
   /**
-   * A worker's own error answer (`t: error`) as this kind reads it, before the family's
-   * `workerError`: an answer is the host's own error, made from what the host knows, and takes
-   * the family's place (8C Task 29: the analyze kind's detected language whose models are not
-   * chosen); `undefined` leaves the answer to the family.
-   */
-  readonly workerError?: (e: JobErrorMsg, job: JobView & { params: P }) => JobErrorMsg | undefined;
-  /**
    * The variables this kind's (cold) processes get in place of the family's `spawnExtras`, from
    * the job's directory (`media.shaderCache`: Mesa's cache pointed at its `out/`).
    */
@@ -312,9 +305,9 @@ export interface FamilySpec {
   /**
    * A worker's own error answer (`t: error`) as the family accepts it, when it is read (before
    * the retry policy and `mapError`): the `plugin` family keeps a plugin from answering with the
-   * host's codes (sp8b, `plugin-errors.ts`). Errors the engine makes never pass through it.
+   * host's codes (sp8b, `plugin-errors.ts`), its cold kinds read theirs first (8C Task 29). Errors the engine makes never pass through it.
    */
-  readonly workerError?: (e: JobErrorMsg) => JobErrorMsg;
+  readonly workerError?: (e: JobErrorMsg, job: JobView) => JobErrorMsg;
 }
 
 /** Variables and read grants a family adds to a process at spawn (`FamilySpec.spawnExtras`). */

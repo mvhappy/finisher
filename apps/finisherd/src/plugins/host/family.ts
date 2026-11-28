@@ -21,7 +21,7 @@ import { scrubLogText } from "./log.ts";
 import { pluginAnswerError } from "./plugin-errors.ts";
 import { nodeRuntimeEnv } from "./node-runtime.ts";
 import { type InstalledOf, jobRow, resolveRuntime } from "./program.ts";
-import { coldRootEnv, coldSpawnOf } from "./cold.ts";
+import { coldRootEnv, coldSpawnOf, coldWorkerError } from "./cold.ts";
 import { join } from "node:path";
 
 export const PLUGIN_FAMILY = "plugin";
@@ -191,7 +191,8 @@ export function pluginFamily(deps: PluginFamilyDeps): FamilySpec {
     ...(deps.onStderr === undefined ? {} : { onStderr: deps.onStderr }),
     memory: { interactive: PLUGIN_MEMORY, batch: PLUGIN_MEMORY },
     mapError: mapPluginError,
-    workerError: pluginAnswerError,
+    // A cold kind reads its own answers first (8C Task 29); the rest keep only the codes a plugin may pass on.
+    workerError: (e, job) => coldWorkerError(e, job) ?? pluginAnswerError(e),
   };
 }
 

@@ -39,14 +39,12 @@ fn fin_models_ls_shows_languages_size_licence_and_chosen() {
 #[test]
 fn fin_has_no_models_choose() {
     // A person's choice: `fin` would only ever be refused `HUMAN_ONLY`, so it is not a command.
-    let fake = Scripted::start(|t, _| basics(t).unwrap_or_else(|| Reply::fail("INTERNAL", json!({}))));
+    let fake =
+        Scripted::start(|t, _| basics(t).unwrap_or_else(|| Reply::fail("INTERNAL", json!({}))));
     let r = fake.run(&["models", "choose", "parakeet-tdt-0.6b-v2"]);
     assert_error(&r, 2, "USAGE");
     assert!(
-        !fake
-            .requests()
-            .iter()
-            .any(|q| q["tag"] == "models.choose"),
+        !fake.requests().iter().any(|q| q["tag"] == "models.choose"),
         "nothing is sent"
     );
 }

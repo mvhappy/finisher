@@ -125,11 +125,20 @@ fn languages(m: &Manifest, path: &str, model: &crate::manifest::ModelRef, out: &
         ));
         return;
     }
-    for a in m.contributes.analyzers.iter().filter(|a| a.models.contains(&model.id)) {
+    for a in m
+        .contributes
+        .analyzers
+        .iter()
+        .filter(|a| a.models.contains(&model.id))
+    {
         let Some(allowed) = a.applies_to.languages.as_ref().filter(|l| !l.is_empty()) else {
             continue;
         };
-        let outside: Vec<String> = list.iter().filter(|l| !allowed.contains(l)).cloned().collect();
+        let outside: Vec<String> = list
+            .iter()
+            .filter(|l| !allowed.contains(l))
+            .cloned()
+            .collect();
         if !outside.is_empty() {
             out.push(
                 Invalid::manifest(

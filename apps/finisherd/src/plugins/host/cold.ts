@@ -16,7 +16,7 @@
 // job `PLUGIN_CRASHED`, which the crash loop counts.
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
-import type { PluginContext } from "@finisher/core-types";
+import type { JobError as JobErrorMsg, PluginContext } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { BatchSpec, ItemOutcome, KindSpec, MemoryRule, PoolName } from "../../jobs/kinds.ts";
@@ -58,8 +58,13 @@ export interface ColdKindSpec<P, R> {
   /** The kind's checks and extra handles, before the process starts (each attempt). */
   readonly prepareCold?: (job: JobView & { params: P }) => Effect.Effect<ColdPrepared, FinError>;
   /** After the process exited: the answer checked and committed from `outDir` (the host's path). */
-  /** The kind's reading of the plugin's error answer (`KindSpec.workerError`). */
-  readonly workerError?: KindSpec<P, R>["workerError"];
+  /**
+   * The kind's reading of the plugin's error answer (`t: error`), before the family's
+   * `pluginAnswerError`: an answer is the host's own error, made from what the host knows (8C
+   * Task 29: the analyze kind's detected language whose models are not chosen); `undefined`
+   * leaves it to the family ([`coldWorkerError`]).
+   */
+  readonly workerError?: (e: JobErrorMsg, job: JobView & { params: P }) => JobErrorMsg | undefined;
   readonly onOutput: (ctx: { readonly job: JobView & { params: P }; readonly result: unknown; readonly outDir: string }) => Effect.Effect<R, FinError>;
 }
 
@@ -132,8 +137,17 @@ export function itemFailure(items: ReadonlyMap<string, ItemOutcome>): FinError |
   return undefined;
 }
 
+/** Each cold kind's reading of its plugin's error answers (`ColdKindSpec.workerError`). */
+const workerErrors = new Map<string, (e: JobErrorMsg, job: JobView & { params: never }) => JobErrorMsg | undefined>();
+
+/** A cold job's error answer as its kind reads it, or `undefined` (the plugin family's `workerError` asks first). */
+export function coldWorkerError(e: JobErrorMsg, job: JobView): JobErrorMsg | undefined {
+  return workerErrors.get(job.kind)?.(e, job as JobView & { params: never });
+}
+
 export function coldPluginKind<P, R>(spec: ColdKindSpec<P, R>): KindSpec<P, R> {
   COLD_KINDS.add(spec.kind);
+  if (spec.workerError !== undefined) workerErrors.set(spec.kind, spec.workerError as (e: JobErrorMsg, job: JobView & { params: never }) => JobErrorMsg | undefined);
   return {
     kind: spec.kind,
     version: spec.version,
@@ -150,7 +164,6 @@ export function coldPluginKind<P, R>(spec: ColdKindSpec<P, R>): KindSpec<P, R> {
     ...(spec.crashRestarts === undefined ? {} : { crashRestarts: spec.crashRestarts }),
     ...(spec.dedupe === undefined ? {} : { dedupe: spec.dedupe }),
     ...(spec.memory === undefined ? {} : { memory: spec.memory }),
-    ...(spec.workerError === undefined ? {} : { workerError: spec.workerError }),
     files: [
       { name: "in/", mode: "read" },
       { name: "out/", mode: "write" },

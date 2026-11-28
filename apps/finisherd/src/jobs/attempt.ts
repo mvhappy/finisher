@@ -312,7 +312,7 @@ export abstract class AttemptBase {
         for (const ie of msg.itemErrors ?? []) {
           if (!this.#takeItem(ie.item, { error: jobErr(ie.error) }, outcomeBytes(undefined, ie.error))) return;
         }
-        this.answered({ error: this.a.kind.workerError?.(msg.error, row as never) ?? family.workerError?.(msg.error) ?? msg.error, retry: msg.error.retry ?? "never" });
+        this.answered({ error: family.workerError?.(msg.error, row) ?? msg.error, retry: msg.error.retry ?? "never" });
         return;
       case "diag":
         if (this.#diagnostics && (family.diagKinds ?? []).includes(msg.kind)) {

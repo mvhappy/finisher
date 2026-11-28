@@ -5,20 +5,16 @@ The model choice: per-model `languages`, `models.choose`, nothing fetched until 
 on the chosen subset for the run's language, stages per chosen language, `fin models`, picker.
 
 ## Status
-- done: fin-plugin-api `ModelRef.languages`, validation, `field:models[].languages`; `ModelInfo.languages|chosen`; `ANALYSIS_LANGUAGE_NOT_CHOSEN`
-- written (untested yet): plugins 0009, manager choice, models.choose, model-choice.ts, run/run-library,
-  prepare + job.submit subset, KindSpec.workerError, stages, console choose, picker, speech languages
-- written: plan tick + As-built note (re-check against test results)
-- todo: run vitest list, cargo tests, clippy, gates; fix fallout
+- implemented and verified; Task 29 ticked, As-built note written
+- awaiting the owner's review and landing (not landed here)
 
-## Owner decisions (2026-11-28)
-- picker: headless view-model in packages/contracts; apps/web wiring is open
-- feature id required; older host refuses (plan's "ignores" was wrong)
-- models.choose: plugin.admin; add `finisherd models choose`; fixes name picker + console
-- detect run: 1 available language forced; ≥2 detect on the union; outside: typed error
+## Blockers/questions
+- open (As-built): apps/web wiring of the headless picker; detected language inferred from the lacked model
 
 ## Next step
-run the vitest list (binaries building), then cargo/clippy/gates.
+Owner review; on landing, the merge deletes this file.
 
-## Last verification
-cargo test -p fin-plugin-api: pass.
+## Last verification (2026-11-28)
+- finisherd tsc: pass; vitest list (analysis-, library/, plugins-, models, agent-jobs-modes, picker): 841 pass
+- cargo test -p fin-plugin-api -p fin -p fin-errors (FIN_REQUIRE_SERVER=1): pass
+- cargo clippy --workspace --all-targets -D warnings: pass; node scripts/gates.mjs: see final run
