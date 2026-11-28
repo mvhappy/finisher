@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { loadToken, options, startServer } from "./speech-label/serve.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
@@ -75,7 +76,7 @@ test("serves_loopback_only_with_token", async (t) => {
   const other = await start(t);
   assert.notEqual(other.token, s.token);
   assert.equal(s.url, `http://127.0.0.1:${s.port}/?token=${s.token}`);
-  for (const path of ["/", "/label.js", "/api/clips", "/api/clip/c1", "/api/audio/c1"]) {
+  for (const path of ["/", "/label.js", "/play.js", "/sound.js", "/api/clips", "/api/clip/c1", "/api/audio/c1"]) {
     assert.equal((await call(s, path)).status, 403, `${path} without the token`);
     assert.equal((await call(s, `${path}?token=${"f".repeat(64)}`)).status, 403, `${path} with a wrong token`);
     assert.equal((await call(s, tok(s, path))).status, 200, `${path} with the token`);
@@ -156,7 +157,7 @@ test("page_shows_no_times_before_labelling", async (t) => {
   const clip = JSON.parse((await call(s, tok(s, "/api/clip/c1"))).body.toString());
   assert.deepEqual(clip.words, ["one", "two", "three"], "only the reference words, in order");
   assert.equal(clip.half, undefined, "the half is not shown to the labeller");
-  for (const path of ["/", "/label.js"]) {
+  for (const path of ["/", "/label.js", "/play.js", "/sound.js"]) {
     const r = await call(s, tok(s, path));
     assert.doesNotMatch(r.body.toString(), /durationMs|9876|"startMs"\s*:\s*\d/, path);
   }
@@ -318,4 +319,95 @@ test("options_from_argv", () => {
   assert.throws(() => options(["--langs", "en,../x"], {}), /language/);
   assert.throws(() => options(["--langs", "en", "--token-file"], {}), /--token-file needs a value/, "a flag with no value is not ignored");
   assert.throws(() => options(["--langs", "en", "--token-file", "--port", "8737"], {}), /--token-file needs a value/, "nor does it eat the next flag");
+});
+
+/** play.js, run as the page runs it (a classic script that sets one global). */
+function playJs() {
+  const box = {};
+  box.globalThis = box;
+  runInNewContext(readFileSync(new URL("./speech-label/play.js", import.meta.url), "utf8"), box);
+  return box.SpeechLabelPlay;
+}
+
+test("play_span_is_an_exact_pcm_wav", () => {
+  const { wav } = playJs();
+  const rate = 16000;
+  const samples = Float32Array.from({ length: rate * 2 }, (_, i) => (i === 8000 ? 1 : i === 8001 ? -1 : i === 8002 ? 0.5 : i === 8003 ? 2 : 0));
+  const out = wav(samples, rate, 500, 1500);
+  const v = new DataView(out.buffer);
+  const tag = (at) => String.fromCharCode(...out.slice(at, at + 4));
+  assert.deepEqual([tag(0), tag(8), tag(12), tag(36)], ["RIFF", "WAVE", "fmt ", "data"]);
+  assert.equal(v.getUint32(4, true), out.length - 8);
+  assert.deepEqual([v.getUint16(20, true), v.getUint16(22, true), v.getUint32(24, true), v.getUint32(28, true), v.getUint16(32, true), v.getUint16(34, true)], [1, 1, rate, rate * 2, 2, 16], "16-bit mono PCM at the given rate");
+  assert.equal(v.getUint32(40, true), 2 * rate, "500–1500 ms is exactly 16000 samples");
+  assert.equal(out.length, 44 + 2 * rate);
+  // Sample 8000 (500 ms) is the span's first: full scale both ways, a half, a clipped overshoot.
+  assert.deepEqual([0, 1, 2, 3, 4].map((k) => v.getInt16(44 + 2 * k, true)), [32767, -32768, 16384, 32767, 0]);
+  assert.equal(wav(samples, rate, 1500, 9000).length, 44 + 2 * 8000, "clamped to the clip's end");
+  assert.equal(wav(samples, rate, -100, 0).length, 44, "nothing before the clip");
+  assert.equal(wav(samples, rate, 900, 800).length, 44, "a reversed span is empty, not an error");
+});
+
+test("space_plays_a_word_or_from_where_an_unmarked_one_starts", () => {
+  const play = playJs();
+  const spaceSpan = (...a) => [...play.spaceSpan(...a)]; // out of the script's realm
+  assert.deepEqual(spaceSpan({ startMs: 120, endMs: 480 }, [0, 9000]), [120, 480], "a marked word is played itself");
+  assert.deepEqual(spaceSpan({}, [480, 9000]), [480, 3480], "an unmarked word: 3 s from the end of the previous marked word");
+  assert.deepEqual(spaceSpan({}, [480, 1200]), [480, 1200], "never into the next marked word");
+  assert.deepEqual(spaceSpan({ skip: true, reason: "noise" }, [480, 1200]), [480, 1200], "a skipped word is unmarked here");
+});
+
+test("sound_line_says_what_the_player_does", () => {
+  const { soundText } = playJs();
+  assert.equal(soundText({ loaded: false }), "sound: no clip loaded");
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, audio: "running" }), /^sound: ready \(9\.9 s\) · audio running · ▶ clip, or Space/);
+  assert.equal(soundText({ loaded: true, playing: true, durMs: 9876, audio: "running" }), "sound: playing (9.9 s) · audio running");
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, audio: "none" }), /audio starts on the first click or key press/);
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, audio: "suspended" }), /audio suspended: click the page or press a key/);
+  assert.equal(soundText({ error: "could not decode the audio of c1 (EncodingError: bad)" }), "sound: could not decode the audio of c1 (EncodingError: bad)");
+});
+
+test("page_has_its_player_and_view_controls", async (t) => {
+  const s = await start(t);
+  const page = (await call(s, tok(s, "/"))).body.toString();
+  assert.match(page, /<button id="playclip"[^>]*>/, "a visible Play clip button");
+  assert.match(page, /<div id="sound">/, "a sound line that shows the output's state and errors");
+  assert.match(page, /<input type="checkbox" id="context" autocomplete="off">/, "context around a word, off by default");
+  assert.match(page, /<div id="scroller"[^>]*><div id="thumb">/, "a scrollbar under the picture");
+  const at = (f) => page.indexOf(`/${f}?token=${s.token}`);
+  assert.ok(at("play.js") !== -1 && at("play.js") < at("sound.js") && at("sound.js") < at("label.js"), "play.js, sound.js, then label.js");
+  for (const f of ["play.js", "sound.js"]) {
+    const r = await call(s, tok(s, `/${f}`));
+    assert.equal(r.status, 200, f);
+    assert.match(r.headers["content-type"], /^text\/javascript/);
+    assert.equal((await call(s, `/${f}`)).status, 403, `${f} needs the token`);
+  }
+  assert.match((await call(s, tok(s, "/"))).headers["content-security-policy"], /media-src 'self' blob:/, "the <audio> fallback's WAV blob may play");
+});
+
+test("wheel_deltas_are_normalised_to_pixels_on_the_time_axis", () => {
+  const { wheelPx } = playJs();
+  const W = 960; // the picture's width in CSS pixels
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: 100 }, W), 100, "a pixel wheel step as it is");
+  assert.equal(wheelPx({ deltaMode: 1, deltaX: 0, deltaY: 3 }, W), 48, "Firefox's line mode: 3 lines are 48 px, not 3");
+  assert.equal(wheelPx({ deltaMode: 2, deltaX: 0, deltaY: 1 }, W), W, "a page is the picture's width");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 40, deltaY: 4 }, W), 40, "a mostly horizontal swipe scrolls by its horizontal part");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: -2, deltaY: 30 }, W), 30, "a mostly vertical wheel scrolls along time too");
+  assert.equal(wheelPx({ deltaMode: 1, deltaX: 3, deltaY: 0, shiftKey: true }, W), 48, "Firefox's shift+wheel arrives as deltaX lines");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: -100, shiftKey: true }, W), -100, "Chromium's shift+wheel arrives as deltaY");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: 0 }, W), 0);
+});
+
+test("fallback_wav_leads_with_silence", () => {
+  const { wav } = playJs();
+  const rate = 16000;
+  const samples = Float32Array.from({ length: rate }, () => 0.5);
+  const out = wav(samples, rate, 0, 500, 250);
+  const v = new DataView(out.buffer);
+  const lead = 250 * 16, body = 500 * 16;
+  assert.equal(out.length, 44 + 2 * (lead + body), "250 ms of silence, then the span");
+  assert.equal(v.getUint32(4, true), out.length - 8, "RIFF size counts the lead-in");
+  assert.equal(v.getUint32(40, true), 2 * (lead + body), "and so does the data size");
+  assert.equal(v.getInt16(44 + 2 * (lead - 1), true), 0, "the lead-in is silent");
+  assert.equal(v.getInt16(44 + 2 * lead, true), 16384, "the span follows it");
 });
