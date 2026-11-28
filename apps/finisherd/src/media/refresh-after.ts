@@ -6,8 +6,9 @@
 // - **lists it for `fin status`** (`project.status`'s `autoRefreshed`): every `system:refresh` record
 //   committed since the project opened on this server, from the registry's `onCommitted`,
 //   oldest first (at most `REFRESHED_MAX` per project, the oldest dropped);
-// - **reconciles the asset with its log** after every record that updates, removes or adds it (a
-//   refresh, an undo or redo, which carry the inverse ops, a person's revert, a merge): its
+// - **reconciles the asset with its log** after every record that updates or removes it, or adds
+//   it other than by a plain edit (a refresh, an undo or redo, which carry the inverse ops, a
+//   person's revert, a merge or pick; an import adds an asset with no refreshes): its
 //   refreshes on that branch are read from the log (`refresh-chain.ts`, the reader `fin asset
 //   refresh --undo` uses too), and from them, nothing kept in memory across records:
 //   - the **old content** of each refresh in effect (the asset's fingerprint at the rev before it,
@@ -166,8 +167,10 @@ export class RefreshAftermath {
     try {
       this.#note(projectId, c);
       this.#drop(projectId, c);
-      // Removed, or added (an undo of a removal puts the asset and its refreshes back).
-      const comeOrGone = c.diff.changes.filter((ch) => ch.kind === "asset" && (ch.change === "removed" || ch.change === "added")).map((ch) => ch.id);
+      // Removed, or added by anything but a plain edit (an undo of a removal, a redo, a revert or a
+      // copy may put the asset back with its refreshes; an import adds one that has none).
+      const readd = c.link !== undefined && c.link.kind !== "edit";
+      const comeOrGone = c.diff.changes.filter((ch) => ch.kind === "asset" && (ch.change === "removed" || (readd && ch.change === "added"))).map((ch) => ch.id);
       const touched = [...new Set([...assetUpdates(c).map((u) => u.asset), ...comeOrGone])];
       if (touched.length > 0) void this.#enqueue(projectId, c.tx.branch, touched);
     } catch (e) {

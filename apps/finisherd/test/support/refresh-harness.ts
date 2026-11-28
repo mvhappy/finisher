@@ -108,7 +108,7 @@ export async function setup(opts: Setup = {}) {
   const logs: string[] = [];
   let mediaCache: MediaCache | undefined;
   let analysisCache: AnalysisCache | undefined;
-  // What the aftermath reads, straight from the engine (not `deps.registry`, whose snapshots the tests count).
+  // What the aftermath reads, straight from the engine (not `deps.registry`, whose snapshots the tests count); a test may wrap its calls.
   const aftermathRegistry = {
     snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)), catch: toFinError }),
     snapshotAt: (_: string, b: string, rev: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshotAt(b, rev)), catch: toFinError }),
@@ -215,7 +215,7 @@ export async function setup(opts: Setup = {}) {
     return after;
   };
   return {
-    deps, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, second, tick, setOnSnapshot, serverData, logs, useCache, history, told, restart,
+    deps, aftermathRegistry, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, second, tick, setOnSnapshot, serverData, logs, useCache, history, told, restart,
     /** The aftermath of this server run (`restart` makes a new one). */
     get after() {
       return after;

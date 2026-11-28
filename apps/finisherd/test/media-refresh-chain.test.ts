@@ -628,16 +628,43 @@ describe("merges, drops and long logs", () => {
     for (let n = 0; n < 600; n++) await s.engine.commit(tx(`t-mute-${n}`, rev++, [{ op: "track.set", track, path: "mute", value: n % 2 === 0 }]));
     let read = 0;
     const count = <A extends unknown[]>(f: (...a: A) => Effect.Effect<unknown, unknown>) => (...a: A) => f(...a).pipe(Effect.tap((l) => Effect.sync(() => (read += (l as { records: unknown[] }).records.length))));
-    const r0 = s.deps.registry as unknown as Record<"assetLog" | "historyLog", (...a: unknown[]) => Effect.Effect<unknown, unknown>>;
-    r0.assetLog = count(r0.assetLog);
-    r0.historyLog = count(r0.historyLog);
+    // Both readers: `--undo`'s (the registry's) and the aftermath's.
+    for (const r0 of [s.deps.registry, s.aftermathRegistry] as unknown as Array<Record<"assetLog" | "historyLog", (...a: unknown[]) => Effect.Effect<unknown, unknown>>>) {
+      r0.assetLog = count(r0.assetLog);
+      r0.historyLog = count(r0.historyLog);
+    }
     const r = await refreshed(s, 5);
     expect(s.after.holds(s.pid, r.txId, "main")).toBe(true);
     expect(await revert(s)).toBe(r.txId);
     expect((await s.read()).fingerprint).toBe(r.was);
     expect(s.declined.list(s.pid, s.asset)).toEqual([r.to]);
     expect(s.logs.filter((l) => l.includes("not reconciled"))).toEqual([]);
-    // The dry run and the call each read the asset's add, its clip, the refresh: a handful, not 600.
-    expect(read).toBeLessThan(20);
+    // The aftermath (after the refresh and the revert), the dry run and the call each read the
+    // asset's add, its clip, the refresh (and the revert): a handful, not 600.
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThan(30);
   }, 120_000);
+
+  // Review 5, item 4: an asset added by a plain edit (an import) has no refreshes to reconcile:
+  // its log is not read. An add by an undo, redo, revert or copy is (it may put refreshes back).
+  test("a_plain_import_reads_no_log", async () => {
+    const s = await setup();
+    const reads: string[] = [];
+    const r0 = s.aftermathRegistry as unknown as Record<"assetLog", (...a: unknown[]) => Effect.Effect<unknown, unknown>>;
+    const assetLog = r0.assetLog;
+    r0.assetLog = (...a: unknown[]) => {
+      reads.push(a[2] as string);
+      return assetLog(...a);
+    };
+    const { location: _, id: _id, ...fields } = (await s.read()) as unknown as Record<string, unknown>;
+    const add = { op: "asset.add", id: "$n", ...fields, location: { root: { kind: "project" }, path: "media/new.mp4" } };
+    const done = JSON.parse(await s.engine.commit(tx("t-import", (await s.snapshot()).rev, [add]))) as CommittedTx;
+    await s.told(done);
+    expect(reads).toEqual([]);
+    // Its removal undone (an add by an undo) is read.
+    const id = done.bindings["$n"]!;
+    await s.told(JSON.parse(await s.engine.commit(tx("t-rm", (await s.snapshot()).rev, [{ op: "asset.remove", id }]))) as CommittedTx);
+    await s.history("undo", { txId: "u-rm", author: "test" });
+    expect(reads).toEqual([id]);
+  }, 60_000);
 });
