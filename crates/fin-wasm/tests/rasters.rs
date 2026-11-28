@@ -486,13 +486,28 @@ fn jpeg_raster_per_architecture_informational() {
     }
 }
 
-/// Captions rasterise in `fin-wasm` (`fin-captions`) once 6D Task 20 gives that crate its
-/// raster; until then this row is a skip with a notice (6F plan Task 10).
+/// Captions (#860): the compositor's caption pictures ([`fin_wasm::core::captions`]) are the look
+/// worker's (`fin-workers` `media/captions_src.rs`, copied in `caption_t0::worker`) byte for
+/// byte, for the 4C caption cases (17: a Hebrew fallback; 22: every animation preset, its pops as
+/// quads) at three output sizes and layer transforms, through the session's requests as JSON.
+/// `tests/golden/captions.json` holds the cases and each raster's BLAKE3 so `tests/node/t0.mjs`
+/// draws the same under wasm32 (fin-captions is T0: scalar integer and `libm` code).
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
-#[ignore = "6D Task 20: fin-captions has no raster yet (preview captions are CAPTIONS_UNMEASURED-skipped and reported until then)"]
 fn caption_raster_t0() {
-    unimplemented!("rasterise the caption corpus through fin-captions once 6D Task 20 lands");
+    caption_t0::run();
 }
+
+/// The issues and the budget of the compositor's caption pictures.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn caption_issues_and_budget() {
+    caption_t0::issues_and_budget();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "support/caption_t0.rs"]
+mod caption_t0;
 
 fn issue(e: &fin_core::CoreError) -> (&str, Option<&str>, Option<&str>) {
     (

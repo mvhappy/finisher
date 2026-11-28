@@ -329,3 +329,53 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   for (const line of rasterHashesEqualUnderWasm(wasm)) console.log(line);
   console.log("raster_hashes_equal_under_wasm: ok");
 }
+
+// #860: `caption_rasters_equal_under_wasm`: the caption cases of `tests/rasters.rs` (their pinned
+// projects and raster hashes in `tests/golden/captions.json`, the font files in `fonts.json`),
+// measured by the session, requested through `captionRequestsJson` and drawn by `rasterCaption`
+// at each golden scale: every block and word quad equals its committed BLAKE3 (T0).
+export const captionsGolden = () => JSON.parse(readFileSync(resolve(here, "../golden/captions.json"), "utf8"));
+
+/** One line per case; throws on the first mismatch. */
+export function captionRastersEqualUnderWasm(wasm, golden = captionsGolden()) {
+  const files = JSON.parse(readFileSync(resolve(here, "../golden/fonts.json"), "utf8")).fonts;
+  const fonts = new wasm.FetchedFonts();
+  const lines = [];
+  try {
+    for (const f of files) fonts.insert(f.sha256, new Uint8Array(Buffer.from(f.bytes, "base64")));
+    for (const c of golden.cases) {
+      const s = wasm.Session.fromSnapshot(JSON.stringify(c.project), 1, undefined);
+      try {
+        s.setFonts(fonts);
+        let n = 0;
+        for (const e of golden.rasters.filter((r) => r.case === c.case)) {
+          const planJson = s.frameJson(c.timeline, e.t);
+          const layer = JSON.parse(planJson).layers.find((l) => l.item === e.item);
+          const request = JSON.parse(s.captionRequestsJson(planJson))[e.item];
+          if (layer === undefined || request === undefined) throw new Error(`${c.case} t=${e.t} ${e.item}: no measured caption`);
+          const r = wasm.rasterCaption(JSON.stringify(layer.caption), JSON.stringify(request), fonts, e.scale, e.quads);
+          const at = `${c.case} t=${e.t} ${e.item} scale ${e.scale}`;
+          if (r.width !== e.width || r.height !== e.height) throw new Error(`${at}: ${r.width}×${r.height}, the golden has ${e.width}×${e.height}`);
+          if (r.origin[0] !== e.origin[0] || r.origin[1] !== e.origin[1]) throw new Error(`${at}: origin ${r.origin}, the golden has ${e.origin}`);
+          const hash = wasm.blake3Hex(r.rgba);
+          if (hash !== e.blake3) throw new Error(`caption_rasters_equal_under_wasm: ${at}: ${hash}, the committed T0 hash is ${e.blake3}`);
+          const quads = r.quads.map((q) => wasm.blake3Hex(q.rgba));
+          if (JSON.stringify(quads) !== JSON.stringify(e.quadHashes)) throw new Error(`${at}: word quads ${quads}, the golden has ${e.quadHashes}`);
+          n += 1;
+        }
+        lines.push(`ok ${c.case} ${n} caption rasters T0`);
+      } finally {
+        s.free();
+      }
+    }
+  } finally {
+    fonts.free();
+  }
+  return lines;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const wasm = await loadMain();
+  for (const line of captionRastersEqualUnderWasm(wasm)) console.log(line);
+  console.log("caption_rasters_equal_under_wasm: ok");
+}

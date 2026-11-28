@@ -136,6 +136,18 @@ impl Session {
         self.0.set_fonts(fonts.0.clone());
     }
 
+    /// The request each measured caption of `plan_json` (this session's `frameJson`) was measured
+    /// with, by item, as JSON: what the compositor's `setCaptions` takes before it draws that plan
+    /// (#860). Over the drawn state (pending txs and overlays included), as the plan was.
+    #[wasm_bindgen(js_name = captionRequestsJson)]
+    pub fn caption_requests_json(&self, plan_json: &str) -> Result<String, JsValue> {
+        let plan = crate::core::compositor::plan(plan_json).map_err(|e| throw(&e))?;
+        Ok(json_of(&crate::core::captions::requests(
+            self.0.drawn(),
+            &plan,
+        )))
+    }
+
     /// The project's state hash: the hash the tests compare with fin-store's head (no server RPC
     /// exposes one). The committed state's, pending transactions excluded.
     #[wasm_bindgen(js_name = stateHash)]

@@ -59,6 +59,51 @@ pub fn raster_svg(bytes: &[u8], verdict: Option<String>, scale: f64) -> Result<J
     answer(&meta, &r.rgba)
 }
 
+/// A caption's raster, uncached (#860; the compositor draws the same through its cache):
+/// `caption_json` the layer's `CaptionPlan`, `request_json` its `TextRequest` (an entry of
+/// `Session.captionRequestsJson`), shaped over `fonts` and drawn at `scale` output px per frame px,
+/// scaled words as quads when `quads` (else into the block): `{width, height, origin, rgba,
+/// quads: [{word, rect, centre, width, height, rgba}]}`. For the T0 runs and diagnostics.
+#[wasm_bindgen(js_name = rasterCaption)]
+pub fn raster_caption(
+    caption_json: &str,
+    request_json: &str,
+    fonts: &super::fonts::FetchedFonts,
+    scale: f64,
+    quads: bool,
+) -> Result<JsValue, JsValue> {
+    let bad = |what: &str, e: serde_json::Error| {
+        thrown(
+            &CoreError::new("INVALID_FORMAT", format!("the {what} does not decode: {e}"))
+                .with_details(json!({ "what": what, "reason": e.to_string() })),
+        )
+    };
+    let plan = serde_json::from_str(caption_json).map_err(|e| bad("caption", e))?;
+    let request = serde_json::from_str(request_json).map_err(|e| bad("request", e))?;
+    let scaled = if quads {
+        fin_captions::Scaled::Quads
+    } else {
+        fin_captions::Scaled::Inline
+    };
+    let r = crate::core::captions::raster(&plan, &request, &fonts.0, scale, scaled)
+        .map_err(|e| thrown(&e))?;
+    let meta = json!({ "width": r.size.width, "height": r.size.height, "origin": r.origin });
+    let o = answer(&meta, &r.rgba8)?;
+    let list = js_sys::Array::new();
+    for q in &r.quads {
+        let m = json!({
+            "word": q.word,
+            "rect": q.rect,
+            "centre": q.centre,
+            "width": q.size.width,
+            "height": q.size.height,
+        });
+        list.push(&answer(&m, &q.rgba8)?);
+    }
+    Reflect::set(&o, &JsValue::from_str("quads"), &list)?;
+    Ok(o)
+}
+
 /// The BLAKE3 (hex) of `bytes`: what an SVG verdict names.
 #[wasm_bindgen(js_name = blake3Hex)]
 pub fn blake3_hex(bytes: &[u8]) -> String {
