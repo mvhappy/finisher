@@ -169,8 +169,8 @@ fn replaying_a_newer_intent_is_newer_format() {
     apply_committed(&project(), &r.intent, &r.bindings).unwrap();
 }
 
-/// The breaking 12 → 13 (#728) raised the floor to the version, so a record written now
-/// carries none again (it carried 11 at 12, after the additive 11 → 12, #314, and 9 at 10,
+/// The breaking 13 → 14 (`item.relink`, 6E Task 28), as 12 → 13 (#728) before it, keeps the
+/// floor at the version, so a record written now carries none (it carried 11 at 12, after the additive 11 → 12, #314, and 9 at 10,
 /// after the additive 9 → 10, #316); an older version's floor is not this code's to write. The
 /// project JSON never holds one: a snapshot's floor is beside it (`SNAPSHOT_FLOOR_KEY`, in the
 /// store's row or a `.fsnap` header).
@@ -183,16 +183,16 @@ fn the_floor_is_omitted_while_it_equals_the_version() {
     assert_eq!(r.min_schema_version, None);
     let text = String::from_utf8(encode_record(&r)).unwrap();
     assert!(
-        text.contains("\"schemaVersion\":13,\"parentHash\"") && !text.contains("minSchemaVersion"),
+        text.contains("\"schemaVersion\":14,\"parentHash\"") && !text.contains("minSchemaVersion"),
         "{text}"
     );
-    // So a reader at 12 refuses what this code writes as breaking (the floor read as the
+    // So a reader at 13 refuses what this code writes as breaking (the floor read as the
     // version).
     let e = newer_format(
         "record",
         r.schema_version,
         r.min_schema_version.unwrap_or(r.schema_version),
-        12,
+        13,
     );
     assert_eq!(
         e.details,
