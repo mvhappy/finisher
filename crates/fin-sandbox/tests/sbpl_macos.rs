@@ -152,7 +152,7 @@ fn hostile_path_names_are_parameters_and_newlines_are_refused() {
 }
 
 #[test]
-fn the_agent_reaches_only_fins_socket_and_the_resolver() {
+fn the_agent_reaches_only_fins_socket_and_the_resolver_and_any_tcp() {
     let (_, policy) = policies().remove(0);
     let r = rules(&policy, &id).unwrap();
     let sockets: Vec<&PathBuf> = r
@@ -171,15 +171,16 @@ fn the_agent_reaches_only_fins_socket_and_the_resolver() {
             &p("/private/var/run/mDNSResponder")
         ]
     );
-    // Open egress unfiltered, loopback and every other Unix socket refused by a filtered deny
-    // (which wins over the unfiltered allow), no loopback port reopened (no listener on macOS).
+    // Open egress unfiltered; every other Unix socket refused by a filtered deny (which wins
+    // over the unfiltered allow); every loopback port reopened by a filtered allow, as on Linux
+    // (owner answer O11: local MCP servers connect, #189).
     let text = render(&policy, &id).unwrap().text;
     assert!(text.contains("(allow network-outbound)\n"));
     assert!(text.contains(
         "(deny network-outbound\n    (remote ip \"localhost:*\")\n    (remote unix-socket))"
     ));
     assert!(!text.contains("(remote ip \"*:*\")"));
-    assert!(!text.contains("(allow network-outbound (remote ip \"localhost:"));
+    assert!(text.contains("(allow network-outbound (remote ip \"localhost:*\"))"));
 }
 
 /// Seatbelt's evaluation: the last rule whose operation and filter match decides; none denies.

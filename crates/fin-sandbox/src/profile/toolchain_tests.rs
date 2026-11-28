@@ -243,11 +243,29 @@ fn a_named_manager_root_is_granted_whole_when_the_path_lies_in_it() {
             "/home/linuxbrew/.linuxbrew/etc",
             "/home/linuxbrew/.linuxbrew/etc",
         ),
-        // brew's openssl reads its certificates here; the rest of `etc` (service configs,
-        // `redis.conf`'s password) is never granted (re-review round 3).
+        // brew's openssl reads its certificates and its config here; the rest of its `etc`
+        // (service configs, `redis.conf`'s password; openssl's own `private/`) is never
+        // granted (re-review round 3; re-check of #189). `cert.pem` is a link into
+        // `ca-certificates/`, which is granted: the link itself is left out.
         (
             "/home/linuxbrew/.linuxbrew/etc/openssl@3",
             "/home/linuxbrew/.linuxbrew/etc/openssl@3",
+        ),
+        (
+            "/home/linuxbrew/.linuxbrew/etc/openssl@3/certs",
+            "/home/linuxbrew/.linuxbrew/etc/openssl@3/certs",
+        ),
+        (
+            "/home/linuxbrew/.linuxbrew/etc/openssl@3/openssl.cnf",
+            "/home/linuxbrew/.linuxbrew/etc/openssl@3/openssl.cnf",
+        ),
+        (
+            "/home/linuxbrew/.linuxbrew/etc/openssl@3/cert.pem",
+            "/home/linuxbrew/.linuxbrew/etc/ca-certificates/cert.pem",
+        ),
+        (
+            "/home/linuxbrew/.linuxbrew/etc/openssl@3/private",
+            "/home/linuxbrew/.linuxbrew/etc/openssl@3/private",
         ),
         (
             "/home/linuxbrew/.linuxbrew/opt",
@@ -300,7 +318,8 @@ fn a_named_manager_root_is_granted_whole_when_the_path_lies_in_it() {
             // Homebrew's tool subtrees that exist, never its prefix (`var/`).
             "/home/linuxbrew/.linuxbrew/Cellar",
             "/home/linuxbrew/.linuxbrew/bin",
-            "/home/linuxbrew/.linuxbrew/etc/openssl@3",
+            "/home/linuxbrew/.linuxbrew/etc/openssl@3/certs",
+            "/home/linuxbrew/.linuxbrew/etc/openssl@3/openssl.cnf",
             "/home/linuxbrew/.linuxbrew/opt",
         ],
         "{got:?}"
@@ -362,7 +381,8 @@ fn the_manager_roots_are_named() {
     let (root, subtrees) = manager_root(brew);
     assert_eq!(root, "/home/linuxbrew/.linuxbrew");
     let subtrees = subtrees.expect("Homebrew's subtrees");
-    assert!(subtrees.contains(&"Cellar") && subtrees.contains(&"etc/openssl@3"));
+    assert!(subtrees.contains(&"Cellar") && subtrees.contains(&"etc/openssl@3/certs"));
+    assert!(!subtrees.contains(&"etc/openssl@3"), "{subtrees:?}");
     assert!(!subtrees.contains(&"var") && !subtrees.contains(&"etc"));
     let pixi = roots.iter().find(|r| r.starts_with("~/.pixi")).unwrap();
     assert_eq!(manager_root(pixi).1, Some(vec!["bin", "envs"]));
@@ -390,30 +410,57 @@ fn windows_has_no_list_yet() {
 }
 
 /// mise's configuration folder holds its sops age key (`age.txt`) beside the tool configuration:
-/// only the files mise resolves tools from are granted, never the folder (review S1, #189).
+/// every regular `*.toml` file directly in it (`config.toml`, `mise.toml`, `config.<env>.toml`,
+/// their `.local` forms; mise 2026.11's `mise config ls`) and `conf.d/` are granted, each file by
+/// itself, never the folder, the key or any other file (review S1, re-check B1, #189).
 #[test]
 fn mise_config_files_are_read_never_its_folder_or_its_key() {
     for os in [Os::Linux, Os::Macos] {
         let list = crate::data::toolchain_home(os);
         assert!(!list.contains(&".config/mise"), "{os:?} {list:?}");
-        for f in [".config/mise/config.toml", ".config/mise/conf.d"] {
+        for f in [".config/mise/*.toml", ".config/mise/conf.d"] {
             assert!(list.contains(&f), "{os:?} {f} {list:?}");
         }
         assert!(!list.iter().any(|e| e.contains("age")), "{os:?} {list:?}");
-        let mut i = input(Harness::Codex);
-        if os == Os::Macos {
-            i.home = PathBuf::from("/h");
-        }
+        let i = input(Harness::Codex);
         let fs = fs(&[
             ("/h/.config/mise", "/h/.config/mise"),
             ("/h/.config/mise/config.toml", "/h/.config/mise/config.toml"),
+            ("/h/.config/mise/mise.toml", "/h/.config/mise/mise.toml"),
+            (
+                "/h/.config/mise/config.dev.toml",
+                "/h/.config/mise/config.dev.toml",
+            ),
             ("/h/.config/mise/conf.d", "/h/.config/mise/conf.d"),
             ("/h/.config/mise/age.txt", "/h/.config/mise/age.txt"),
+            ("/h/.config/mise/notes.md", "/h/.config/mise/notes.md"),
+            ("/h/.config/mise/sub.toml", "/h/.config/mise/sub.toml"),
         ]);
-        let got = user_toolchains_with(os, &i, &[], &fs);
+        // `sub.toml` is a folder: only regular files are listed.
+        let list_dir = |d: &Path| -> Vec<PathBuf> {
+            if d != Path::new("/h/.config/mise") {
+                return vec![];
+            }
+            [
+                "config.toml",
+                "mise.toml",
+                "config.dev.toml",
+                "age.txt",
+                "notes.md",
+            ]
+            .iter()
+            .map(|f| d.join(f))
+            .collect()
+        };
+        let got = user_toolchains_in(os, &i, &[], &fs, &list_dir);
         assert_eq!(
             strs(&got),
-            ["/h/.config/mise/conf.d", "/h/.config/mise/config.toml"],
+            [
+                "/h/.config/mise/conf.d",
+                "/h/.config/mise/config.dev.toml",
+                "/h/.config/mise/config.toml",
+                "/h/.config/mise/mise.toml",
+            ],
             "{os:?}"
         );
         // And the key is denied outright, as a second layer.
