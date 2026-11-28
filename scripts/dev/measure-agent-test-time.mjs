@@ -1,34 +1,18 @@
 #!/usr/bin/env node
-// Dev-only: measures how long agent sessions spent on test and build commands, from Claude Code
-// transcripts. Pairs each Bash tool_use with its tool_result (foreground) or with the
-// <task-notification> naming the same tool-use id (background), classifies the command and
-// prints totals per category. Times include waiting on a loaded machine.
+// Dev-only: measures how long agent sessions spent on test and build commands, from their
+// transcripts, and prints totals per category. Times are wall time and include waiting on a
+// loaded machine.
+// - Claude Code (`~/.claude*/projects/...`): each Bash tool_use paired with its tool_result
+//   (foreground) or with the <task-notification> naming the same tool-use id (background).
+// - Codex (`~/.codex*/sessions/...`): each shell call paired with its output by call_id, for
+//   sessions whose working directory matches `--cwd`.
+// T3 child threads run as such sessions, or as Claude projects of their own worktree.
 //
-// Usage: node scripts/dev/measure-agent-test-time.mjs [--hours 24] [--json] <transcript dirs or files...>
-// Example: node scripts/dev/measure-agent-test-time.mjs ~/.claude*/projects/*finisher*
+// Usage: node scripts/dev/measure-agent-test-time.mjs [--hours 24] [--json] [--cwd <regex>] <dirs or files...>
+// Example: node scripts/dev/measure-agent-test-time.mjs --cwd finisher ~/.claude*/projects/*finisher* ~/.codex*/sessions
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-
-const args = process.argv.slice(2);
-let hours = 24;
-let json = false;
-const roots = [];
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === "--hours") hours = Number(args[++i]);
-  else if (args[i] === "--json") json = true;
-  else roots.push(args[i]);
-}
-if (roots.length === 0) {
-  console.error("usage: measure-agent-test-time.mjs [--hours N] [--json] <dirs|files...>");
-  process.exit(2);
-}
-const since = Date.now() - hours * 3600e3;
-
-function files(p) {
-  const s = statSync(p);
-  if (s.isFile()) return p.endsWith(".jsonl") ? [p] : [];
-  return readdirSync(p).flatMap((n) => files(join(p, n)));
-}
+import { fileURLToPath } from "node:url";
 
 // Ordered: the first matching rule names the category.
 const RULES = [
@@ -53,7 +37,9 @@ const RULES = [
 // Only segments that run a tool count: `grep gates.mjs` or `cat x.test.ts` must not.
 const RUNNERS = /^(node|pnpm|npx|cargo|bash|sh|scripts\/|\.\/scripts\/|vitest)/;
 const PREFIX = /^(?:\w+=\S*\s+|rtk\s+|nice(?:\s+-n\s*-?\d+)?\s+|timeout\s+\S+\s+|fnox exec --\s+|time\s+|env\s+|export\s+[^;&|]*?(?=$))+/;
-function classify(cmd) {
+
+/** The category of a shell command line, or null when it runs no test or build. */
+export function classify(cmd) {
   for (const seg of cmd.split(/&&|\|\||;|\||\n/)) {
     const s = seg.trim().replace(PREFIX, "");
     if (!RUNNERS.test(s)) continue;
@@ -62,60 +48,142 @@ function classify(cmd) {
   return null;
 }
 
-const runs = [];
-let activeMs = 0;
-for (const root of roots) {
-  for (const f of files(root)) {
-    const pending = new Map(); // tool_use id -> {t, cmd, bg}
-    let lastT = null;
-    for (const line of readFileSync(f, "utf8").split("\n")) {
-      if (!line.startsWith("{")) continue;
-      let d;
-      try { d = JSON.parse(line); } catch { continue; }
-      if (!d.timestamp || !d.message) continue;
+/**
+ * The command strings a Codex call ran: a `function_call`'s `cmd`/`command` argument (a string or
+ * an argv list), or the `cmd:` string literals of a code-mode `custom_tool_call` script.
+ */
+export function codexCommands(payload) {
+  if (payload.type === "function_call") {
+    let a;
+    try { a = JSON.parse(payload.arguments ?? "{}"); } catch { return []; }
+    const c = a.cmd ?? a.command;
+    return [Array.isArray(c) ? c.join(" ") : c].filter((x) => typeof x === "string");
+  }
+  if (payload.type === "custom_tool_call" && typeof payload.input === "string") {
+    return [...payload.input.matchAll(/\bcmd:\s*(?:`([^`]*)`|"((?:[^"\\]|\\.)*)"|'([^']*)')/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+  }
+  return [];
+}
+
+/**
+ * Test and build runs in one transcript's parsed records (Claude or Codex, told apart by Codex's
+ * `session_meta`), and its active time (gaps over 15 min between records count as idle).
+ */
+export function measureTranscript(lines, { since = 0, cwdFilter = null } = {}) {
+  const runs = [];
+  let activeMs = 0;
+  let lastT = null;
+  const active = (t) => {
+    if (t < since) return false;
+    if (lastT !== null && t - lastT < 15 * 60e3) activeMs += t - lastT;
+    lastT = t;
+    return true;
+  };
+  const record = (cmd, start, end, bg) => {
+    const cat = classify(cmd);
+    if (cat) runs.push({ cat, ms: end - start, bg, cmd: cmd.slice(0, 300) });
+  };
+  const pending = new Map();
+  const meta = lines.find((d) => d.type === "session_meta");
+  if (meta) {
+    if (cwdFilter && !cwdFilter.test(meta.payload?.cwd ?? "")) return { runs, activeMs };
+    for (const d of lines) {
+      if (!d.timestamp || d.type !== "response_item") continue;
       const t = Date.parse(d.timestamp);
-      if (t < since) continue;
-      if (lastT !== null && t - lastT < 15 * 60e3) activeMs += t - lastT;
-      lastT = t;
-      const content = d.message.content;
-      if (d.type === "assistant" && Array.isArray(content)) {
-        for (const c of content) {
-          if (c.type === "tool_use" && c.name === "Bash" && c.input?.command) {
-            pending.set(c.id, { t, cmd: c.input.command, bg: !!c.input.run_in_background });
-          }
+      if (!active(t)) continue;
+      const p = d.payload ?? {};
+      if (p.type === "function_call" || p.type === "custom_tool_call") {
+        const cmds = codexCommands(p);
+        if (cmds.length) pending.set(p.call_id, { t, cmd: cmds.join(" ; ") });
+      } else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
+        const q = pending.get(p.call_id);
+        if (!q) continue;
+        pending.delete(p.call_id);
+        record(q.cmd, q.t, t, false);
+      }
+    }
+    return { runs, activeMs };
+  }
+  for (const d of lines) {
+    if (!d.timestamp || !d.message) continue;
+    const t = Date.parse(d.timestamp);
+    if (!active(t)) continue;
+    const content = d.message.content;
+    if (d.type === "assistant" && Array.isArray(content)) {
+      for (const c of content) {
+        if (c.type === "tool_use" && c.name === "Bash" && c.input?.command) {
+          pending.set(c.id, { t, cmd: c.input.command, bg: !!c.input.run_in_background });
         }
-      } else if (d.type === "user") {
-        const items = typeof content === "string" ? [{ type: "text", text: content }] : content ?? [];
-        for (const c of items) {
-          let id = null;
-          let viaNotify = false;
-          if (c.type === "tool_result") id = c.tool_use_id;
-          const text = typeof c.text === "string" ? c.text : "";
-          const m = text.match(/<task-notification>[\s\S]*?<tool-use-id>(\S+?)<\/tool-use-id>/);
-          if (m) { id = m[1]; viaNotify = true; }
-          const p = id && pending.get(id);
-          if (!p) continue;
-          if (p.bg && !viaNotify) continue; // the immediate "started in background" result
-          pending.delete(id);
-          const cat = classify(p.cmd);
-          if (cat) runs.push({ cat, ms: t - p.t, bg: p.bg, file: f, cmd: p.cmd.slice(0, 300) });
-        }
+      }
+    } else if (d.type === "user") {
+      const items = typeof content === "string" ? [{ type: "text", text: content }] : content ?? [];
+      for (const c of items) {
+        let id = c.type === "tool_result" ? c.tool_use_id : null;
+        const text = typeof c.text === "string" ? c.text : "";
+        const m = text.match(/<task-notification>[\s\S]*?<tool-use-id>(\S+?)<\/tool-use-id>/);
+        if (m) id = m[1];
+        const p = id && pending.get(id);
+        if (!p || (p.bg && !m)) continue; // a background run's immediate "started" result
+        pending.delete(id);
+        record(p.cmd, p.t, t, p.bg);
       }
     }
   }
+  return { runs, activeMs };
 }
 
-const by = new Map();
-for (const r of runs) {
-  const e = by.get(r.cat) ?? { n: 0, ms: 0, fg: 0, bg: 0, max: 0 };
-  e.n++; e.ms += r.ms; e.max = Math.max(e.max, r.ms);
-  if (r.bg) e.bg += r.ms; else e.fg += r.ms;
-  by.set(r.cat, e);
+function files(p) {
+  const s = statSync(p);
+  if (s.isFile()) return p.endsWith(".jsonl") ? [p] : [];
+  return readdirSync(p).flatMap((n) => files(join(p, n)));
 }
-const rows = [...by.entries()].sort((a, b) => b[1].ms - a[1].ms);
-if (json) {
-  console.log(JSON.stringify({ hours, activeH: activeMs / 3600e3, rows: Object.fromEntries(rows), runs }, null, 1));
-} else {
+
+function parseLines(f) {
+  const out = [];
+  for (const line of readFileSync(f, "utf8").split("\n")) {
+    if (!line.startsWith("{")) continue;
+    try { out.push(JSON.parse(line)); } catch { /* a torn last line */ }
+  }
+  return out;
+}
+
+function main(args) {
+  let hours = 24;
+  let json = false;
+  let cwdFilter = null;
+  const roots = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--hours") hours = Number(args[++i]);
+    else if (args[i] === "--json") json = true;
+    else if (args[i] === "--cwd") cwdFilter = new RegExp(args[++i]);
+    else roots.push(args[i]);
+  }
+  if (roots.length === 0) {
+    console.error("usage: measure-agent-test-time.mjs [--hours N] [--json] [--cwd <regex>] <dirs|files...>");
+    process.exit(2);
+  }
+  const since = Date.now() - hours * 3600e3;
+  const runs = [];
+  let activeMs = 0;
+  for (const root of roots) {
+    for (const f of files(root)) {
+      const r = measureTranscript(parseLines(f), { since, cwdFilter });
+      runs.push(...r.runs.map((x) => ({ ...x, file: f })));
+      activeMs += r.activeMs;
+    }
+  }
+  const by = new Map();
+  for (const r of runs) {
+    const e = by.get(r.cat) ?? { n: 0, ms: 0, fg: 0, bg: 0, max: 0 };
+    e.n++; e.ms += r.ms; e.max = Math.max(e.max, r.ms);
+    if (r.bg) e.bg += r.ms; else e.fg += r.ms;
+    by.set(r.cat, e);
+  }
+  const rows = [...by.entries()].sort((a, b) => b[1].ms - a[1].ms);
+  if (json) {
+    console.log(JSON.stringify({ hours, activeH: activeMs / 3600e3, rows: Object.fromEntries(rows), runs }, null, 1));
+    return;
+  }
   const h = (ms) => (ms / 3600e3).toFixed(2);
   const m = (ms) => (ms / 60e3).toFixed(1);
   const total = runs.reduce((s, r) => s + r.ms, 0);
@@ -125,3 +193,5 @@ if (json) {
     console.log(k.slice(0, 44).padEnd(44), String(e.n).padStart(4), h(e.ms).padStart(8), h(e.fg).padStart(6), h(e.bg).padStart(6), m(e.ms / e.n).padStart(8), m(e.max).padStart(8));
   }
 }
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
