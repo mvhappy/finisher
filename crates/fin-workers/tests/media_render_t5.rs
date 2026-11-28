@@ -722,7 +722,8 @@ fn ids_exact(fx: &Fx, params: &RenderParams, out: &Path) {
 
 /// Windows 11 (6E Tasks 21 and 33): H.264 exports through Microsoft's H.264 encoder MFT
 /// (`mf-ms`, class `os`, software) unless a hardware MFT passed this machine's quality check (OD4):
-/// the GPU vendor's (`mf-hw`) before Microsoft's AVC DX12 encoder (`mf-dx12`), both class `gpu`.
+/// the GPU vendor's (`mf-hw`, class `gpu`). Microsoft's AVC DX12 encoder (`mf-dx12`, class
+/// `gpu`) is checked too but held back from exports (`choose::EXPORT_HELD_BACK`).
 /// Each is decoded back by Media Foundation for T5, and signals the level the export derives.
 #[cfg(windows)]
 mod windows_h264 {
@@ -968,18 +969,28 @@ mod windows_h264 {
         );
     }
 
-    /// 6E Task 33: the social template through Microsoft's AVC DX12 encoder when it is the
-    /// qualified one (the vendor's MFT left unchecked).
+    /// 6E Task 33: Microsoft's AVC DX12 encoder, qualified here (the vendor's MFT left
+    /// unchecked), is held back from exports until the owner rules on the level
+    /// (`choose::EXPORT_HELD_BACK`): the social export takes Microsoft's software MFT, which
+    /// passes T5 and signals the level it derives.
     #[test]
-    fn t5_h264_dx12_social() {
-        t5_hardware(
-            "h264_dx12_social",
-            "mf-dx12",
-            "social-9x16-1080p",
-            "0",
-            "4",
-            40,
-        );
+    fn t5_h264_dx12_held_back_social() {
+        let row = "h264_dx12_held_back_social";
+        if !h264_or_skip(row) {
+            return;
+        }
+        let Some(caps) = checked_keeping("mf-dx12") else {
+            return;
+        };
+        let fx = two_cuts();
+        let params = planned(params(&fx.p, "social-9x16-1080p", q("0"), q("4")), &caps);
+        assert!(params.qualified.is_empty(), "{:?}", params.qualified);
+        let (job, report) = render(&fx.p, &params);
+        assert_ms_mft(row, &report);
+        let out = job.out().join("export.mp4");
+        t5(row, &fx, &params, &out, &report);
+        ids_exact(&fx, &params, &out);
+        assert_level(row, &out, &report, 40);
     }
 
     /// 6E Task 33: with no hardware MFT qualified (unchecked, or a failed check) the export takes

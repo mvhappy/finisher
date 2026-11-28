@@ -1195,3 +1195,31 @@ fn aspect_fit_warning_shape() {
     let same = fit::fit_inside(timeline, Size::new(1280, 720));
     assert!(fit::aspect_fit_warning(timeline, &same, "x").is_none());
 }
+
+/// 6E Task 33, until the owner rules on re-signalling the level (spec 6 §6.1): an export (and
+/// the QA render that follows it) never takes Microsoft's AVC DX12 encoder, qualified or not;
+/// a vendor MFT that passed its check still comes first.
+#[test]
+fn an_export_never_takes_the_held_back_dx12_encoder() {
+    let social = t("social-9x16-1080p");
+    let rows = || {
+        v2(
+            vec![h264_row(vec![
+                encoder("mf-dx12", VendorClass::Gpu),
+                encoder("mf-hw", VendorClass::Gpu),
+                be("mf-ms", VendorClass::Os, Direction::Encode, false),
+            ])],
+            vec![vo_aacenc()],
+        )
+    };
+    let dx12 = checked(rows(), "mf-dx12", true);
+    for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
+        let e = choose::encoders_for(social, &CapsView::V2(&dx12), Os::Windows, purpose).unwrap();
+        assert_eq!(backends(&e).0, vec!["mf-ms"], "{purpose:?}");
+        assert!(e.video.qualified().is_empty(), "{purpose:?}");
+    }
+    let both = checked(checked(rows(), "mf-dx12", true), "mf-hw", true);
+    let e = choose::encoders(social, &CapsView::V2(&both), Os::Windows).unwrap();
+    assert_eq!(backends(&e).0, vec!["mf-hw", "mf-ms"]);
+    assert_eq!(choose::EXPORT_HELD_BACK, ["mf-dx12"]);
+}
