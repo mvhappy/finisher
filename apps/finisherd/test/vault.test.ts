@@ -525,3 +525,66 @@ describe.skipIf(process.platform !== "darwin")("a start waits through fin-node o
     expect(rotations()).toBe(0);
   });
 });
+
+// #865: on a first start `auto` takes the keychain when its probe answers, but a keychain that
+// then refuses a write (Windows' Credential Manager full: "Not enough memory resources") is a
+// failing keychain too, so the start falls back to the file store instead of exiting.
+describe("auto falls back to files when a fresh keychain refuses writes (#865)", () => {
+  afterEach(() => keychainFakeForTest!(undefined));
+
+  const startDeps = (env: NodeJS.ProcessEnv = { FIN_SECRETS: "auto" }): OpenSecretsDeps & { store: ControlStore } => {
+    const clock = manualClock();
+    store ??= openControlStore(serverData, { serverId: "sid-1", checkpoint: false, clock: clock.now });
+    const audit = new Audit(store, clock.now);
+    return { serverData, store, audit, devices: new DeviceStore(store, audit, clock.now), env };
+  };
+  const meta = (key: string) => (store!.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+  const rotations = () => (store!.db.prepare("SELECT count(*) AS n FROM audit WHERE kind = 'identity.rotate'").get() as { n: number }).n;
+
+  test("a refused identity write: the file store, said so, and it sticks", () => {
+    keychainFakeForTest!({ slow: [], refuseWrites: ["identity"], delayMs: 0, deadlineMs: 1000 });
+    const deps = startDeps();
+    const secrets = openSecrets(deps);
+    expect(secrets.backend).toEqual({ kind: "file", reason: "keychainError" });
+    expect(secrets.identity?.created).toBe(true);
+    expect(secrets.warnings()[0]).toMatchObject({ code: "SECRETS_FILE_STORE", details: { reason: "keychainError", wrapped: false } });
+    expect(meta(SECRETS_BACKEND_META)).toBe("file");
+    expect(meta(IDENTITY_SPKI_META)).toBe(secrets.identity!.spki);
+    expect(spkiPin(openVault(serverData, deps.store.envId, fileEnv).get("identity")!.toString())).toBe(secrets.identity!.spki);
+    // A first start, not a lost key.
+    expect(rotations()).toBe(0);
+    // The box seals in the file store.
+    expect(openVault(serverData, deps.store.envId, fileEnv).get(DEK_NAME)).toBeDefined();
+    // The next start stays on the files with the same key, whatever the keychain does now.
+    keychainFakeForTest!({ slow: [], delayMs: 0, deadlineMs: 1000 });
+    const again = openSecrets(startDeps());
+    expect(again.backend.kind).toBe("file");
+    expect(again.identity).toMatchObject({ spki: secrets.identity!.spki, created: false });
+    expect(rotations()).toBe(0);
+  });
+
+  test("a refused data-key write: the identity written to the keychain is removed, files hold both", () => {
+    keychainFakeForTest!({ slow: [], refuseWrites: [DEK_NAME], delayMs: 0, deadlineMs: 1000 });
+    const deps = startDeps();
+    const secrets = openSecrets(deps);
+    expect(secrets.backend).toEqual({ kind: "file", reason: "keychainError" });
+    const env = deps.store.envId;
+    expect(keychainFakeCallsForTest!()).toContain(`delete:${env}:identity`);
+    expect(spkiPin(openVault(serverData, env, fileEnv).get("identity")!.toString())).toBe(secrets.identity!.spki);
+    expect(rotations()).toBe(0);
+  });
+
+  test("a keychain asked for still refuses the start", () => {
+    keychainFakeForTest!({ slow: [], refuseWrites: ["identity"], delayMs: 0, deadlineMs: 1000 });
+    expect(codeOf(() => openSecrets(startDeps({ FIN_SECRETS: "keychain" })))).toBe("SECRET_STORE_UNAVAILABLE");
+  });
+
+  test("a server data whose secrets are in the keychain never moves them silently", () => {
+    keychainFakeForTest!({ slow: [], delayMs: 0, deadlineMs: 1000 });
+    const first = openSecrets(startDeps());
+    expect(first.backend.kind).toBe("keychain");
+    keychainFakeForTest!({ slow: [], refuseWrites: ["identity"], delayMs: 0, deadlineMs: 1000 });
+    expect(codeOf(() => openSecrets(startDeps()))).toBe("SECRET_STORE_UNAVAILABLE");
+    expect(meta(SECRETS_BACKEND_META)).toBe("keychain");
+  });
+});
