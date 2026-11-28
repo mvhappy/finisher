@@ -24,7 +24,12 @@ export interface VideoElementLike {
   pause(): void;
   removeAttribute(name: string): void;
   load(): void;
+  /** `HTMLMediaElement.canPlayType`: whether the `540` proxy may be H.264 (else it is asked for as AV1). */
+  canPlayType?(type: string): string;
 }
+
+/** The H.264 profile the proxies use, as the element is asked about it. */
+const H264_MP4 = 'video/mp4; codecs="avc1.640028"';
 
 export interface VideoPlaybackOptions {
   readonly video: VideoElementLike;
@@ -116,7 +121,11 @@ export class VideoPlayback {
     if (known !== undefined) return known;
     this.#asked.set(asset, this.#now());
     u = (async () => {
-      const p = await this.#o.rpc.mediaProxy({ projectId: this.#o.projectId, asset, branch: this.#o.branch, tier: "540", codec: "av1", wait: false });
+      // Where the element plays H.264, the server's own proxy (H.264 where a hardware encoder made it,
+      // 6F Task 24); else AV1, which every engine's element plays. On macOS every shell's element
+      // plays H.264, Electron's open-codecs build included (VideoToolbox).
+      const codec = (this.#o.video.canPlayType?.(H264_MP4) ?? "") === "" ? { codec: "av1" as const } : {};
+      const p = await this.#o.rpc.mediaProxy({ projectId: this.#o.projectId, asset, branch: this.#o.branch, tier: "540", ...codec, wait: false });
       if (p.state !== "ready") {
         this.#o.onNotice?.({ code: "PROXY_UNAVAILABLE", message: `the 540 proxy of asset ${asset} is being made`, details: { asset, tier: "540", ...(p.job ? { job: p.job } : {}) } });
         return undefined;
