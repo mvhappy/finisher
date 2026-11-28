@@ -10,12 +10,14 @@
 //
 // The row's answer is recorded as JSON test output (`h264.json`) in every shell. It gates: every
 // frame back in order with its own id wherever the shell decodes H.264 at all; under
-// `FIN_REQUIRE_HW_DECODE=1`, a platform (hardware) decoder in Chromium and the default Electron.
-// The open-codecs Electron build is the question spec §12 asks, so its answer is recorded, not
-// required: a "no" means the desktop app takes AV1 proxies only.
+// `FIN_REQUIRE_HW_DECODE=1`, a platform (hardware) decoder in every shell, the open-codecs Electron
+// build included (spec §12's question, answered yes on macOS by 6F Task 24: a "no" there would mean
+// the desktop app takes AV1 proxies only).
 //
-// A host with no OS H.264 encoder (Linux until 6B-2) skips. A cold build of the example can outlast
-// the test: build it first (`cargo build --release -p fin-codecs --features testing --example make_fixture`).
+// A host with no OS H.264 encoder (Linux until 6B-2; a Windows host whose Media Foundation has no
+// H.264 encoder: `make_fixture` answers `CODEC_UNAVAILABLE`) skips, and fails under
+// `FIN_REQUIRE_HW_DECODE=1`. A cold build of the example can outlast the test: build it first
+// (`cargo build --release -p fin-codecs --features testing --example make_fixture`).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -38,15 +40,23 @@ const CLIPS = [
 
 const osEncoder = process.platform === "darwin" || process.platform === "win32";
 
-let made = false;
-function makeClips(): void {
-  if (made) return;
+/** Made once per run: `{noEncoder}` when the OS has no H.264 encoder (the row then skips). */
+let made: { noEncoder?: string } | undefined;
+function makeClips(): { noEncoder?: string } {
+  if (made !== undefined) return made;
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });
   for (const c of CLIPS) {
-    execFileSync("cargo", ["run", "-q", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", join(OUT, c.file), "--codec", "h264", ...c.args], { cwd: repo, stdio: ["ignore", "ignore", "inherit"], timeout: 1_200_000 });
+    try {
+      execFileSync("cargo", ["run", "-q", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", join(OUT, c.file), "--codec", "h264", ...c.args], { cwd: repo, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: 1_200_000 });
+    } catch (e) {
+      const stderr = String((e as { stderr?: unknown }).stderr ?? "");
+      const refusal = /CODEC_UNAVAILABLE[^\n]*/.exec(stderr)?.[0];
+      if (refusal === undefined) throw new Error(`make_fixture --codec h264 failed: ${stderr || (e as Error).message}`);
+      return (made = { noEncoder: refusal });
+    }
   }
-  made = true;
+  return (made = {});
 }
 
 interface DecoderSeen {
@@ -93,7 +103,9 @@ test.describe("h264", () => {
   });
 
   test("h264_hardware_decode", async ({ opened, shell }, info) => {
-    makeClips();
+    const { noEncoder } = makeClips();
+    if (noEncoder !== undefined && process.env.FIN_REQUIRE_HW_DECODE === "1") throw new Error(`FIN_REQUIRE_HW_DECODE=1, but no H.264 clip can be made here: ${noEncoder}`);
+    test.skip(noEncoder !== undefined, `no OS H.264 encoder to make the clip: ${noEncoder}`);
     const { page } = opened;
     await serveParityWasm(page);
     await serveDir(page, "h264-fixtures", OUT);
@@ -123,7 +135,7 @@ test.describe("h264", () => {
     const verdict = rows.map((r) => `${r.file} ${r.hardwareAcceleration}: ${r.report.error ?? (r.report.inOrder ? "decoded" : "wrong frames")}, decoder ${r.decoders.map((d) => `${d.name}${d.platform ? " (platform)" : ""}`).join(", ") || "none logged"}`);
     info.annotations.push({ type: "h264", description: verdict.join("; ") });
     console.log(`h264 [${shell}]\n  ${verdict.join("\n  ")}`);
-    if (process.env.FIN_REQUIRE_HW_DECODE === "1" && shell !== "electron-open-codecs") {
+    if (process.env.FIN_REQUIRE_HW_DECODE === "1") {
       // `prefer-software` is recorded only: whether the shell has a software H.264 decoder to fall back on.
       for (const r of rows.filter((x) => x.hardwareAcceleration !== "prefer-software")) {
         expect(r.report.error, `${shell} ${r.file} ${r.hardwareAcceleration}`).toBeNull();

@@ -72,7 +72,8 @@ test.describe("harness smoke", () => {
     // shell takes without `--enable-gpu` (6F Task 24), unless SwiftShader is asked for.
     if (process.platform === "darwin" && process.env.FIN_HARNESS_SWIFTSHADER !== "1") {
       expect(report.adapter?.isFallbackAdapter, JSON.stringify(report.adapter)).toBe(false);
-      expect(report.adapter?.vendor).toBe("apple");
+      // Apple silicon's GPU; an Intel Mac's is Intel's or AMD's.
+      if (process.arch === "arm64") expect(report.adapter?.vendor).toBe("apple");
     }
     // On Linux CI there is no GPU: the adapter is SwiftShader, a fallback adapter (Task 2's findings).
     if (process.platform === "linux" && process.env.FIN_HARNESS_EXPECT_GPU !== "1") {
