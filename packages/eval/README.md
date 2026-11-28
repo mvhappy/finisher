@@ -43,10 +43,10 @@ repository), which is where `evals/tasks/` and `archive/evals/` are.
 - `claude` or `claude:<model>` (or `--cli claude --model <model>`): Claude Code on the owner's
   sign-in. `--claude-path <path>` names the binary (default `claude` on `PATH`; give it again to
   `resume`).
-- `codex:<model>` (or `--cli codex --model <model>`): the Codex Finisher bundles, on the owner's
-  ChatGPT sign-in (`~/.codex`, or `CODEX_HOME`). **The model must be named** (an id of Codex's
-  `model/list`): a fresh eval server learns that list only once a session has opened, so a bare
-  `--cli codex` and `codex:default` are usage errors (#834). Its sessions are bounded by the token
+- `codex` or `codex:<model>` (or `--cli codex --model <model>`): the Codex Finisher bundles, on the
+  owner's ChatGPT sign-in (`~/.codex`, or `CODEX_HOME`). The model is Codex's own default (its
+  `model/list`'s `isDefault`; the variant `codex:default`) unless one is named (an id of that
+  list). Its sessions are bounded by the token
   budget (Codex's turns are budget-checked once each). `--codex-bin <path>` runs a `fake-codex`
   install instead (tests and CI; nothing else is taken; give it again to `resume`).
 - `openrouter`: refused (`EVAL_PAID_PROVIDER`).

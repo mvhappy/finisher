@@ -123,6 +123,44 @@ describe("models from the app-server", () => {
     expect(await failure(planner({ access: async () => codexAccess(info({ version: "9.9.8", problem: { code: "PROVIDER_VERSION", message: "x" } }), w.cache) }).plan(start(), PEOPLE))).toMatchObject({ code: "PROVIDER_VERSION", details: { harness: "codex", version: "9.9.8" } });
   });
 
+  test("unnamed_model_seeds_from_probe (#834): on fresh server data an unnamed model plans on the probe's isDefault; one probe for planners at once, none for a named model", async () => {
+    const i = { harness: "codex", detected: true, enabled: true, signedIn: true, version: "9.9.9", accountHash: "aaaaaaaa", authMethod: "chatgpt", capabilities: {} } as unknown as ProviderInfo;
+    let probes = 0;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const w = codexWiring(async () => i, dir, () => false, async () => {
+      probes += 1;
+      await held;
+      seedProbe("9.9.9", [{ id: "synth-z", displayName: "Z", isDefault: false }, { id: "synth-a", displayName: "A", isDefault: true }]);
+    });
+    const p = planner({ access: w.planning });
+    // A named model plans as before (nothing discovered accepts it): no probe.
+    expect(await p.plan(start({ model: "synth-named" }), PEOPLE)).toMatchObject({ model: "synth-named" });
+    expect(probes).toBe(0);
+    const both = [p.plan(start(), PEOPLE), p.plan(start(), PEOPLE)];
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    expect(await Promise.all(both)).toMatchObject([{ harness: "codex", model: "synth-a", weights: "closed" }, { model: "synth-a" }]);
+    expect(probes).toBe(1);
+    // The probe's cache answers from now on.
+    expect(await p.plan(start(), PEOPLE)).toMatchObject({ model: "synth-a" });
+    expect(probes).toBe(1);
+  });
+
+  test("unnamed_model_seeds_from_probe (#834): a failed probe is the planner's answer, and the next start probes again", async () => {
+    const i = { harness: "codex", detected: true, enabled: true, signedIn: true, version: "9.9.9", accountHash: "aaaaaaaa", authMethod: "chatgpt", capabilities: {} } as unknown as ProviderInfo;
+    let probes = 0;
+    const w = codexWiring(async () => i, dir, () => false, async () => {
+      probes += 1;
+      if (probes === 1) throw Object.assign(new Error("Codex lacks something"), { code: "PROVIDER_VERSION", details: { harness: "codex", missing: "x" } });
+    });
+    const p = planner({ access: w.planning });
+    expect(await failure(p.plan(start(), PEOPLE))).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "x" } });
+    // A probe that lists nothing (signed in by other means: `initPending`) leaves the old answer.
+    expect(await failure(p.plan(start(), PEOPLE))).toMatchObject({ code: "MODEL_UNKNOWN", details: { harness: "codex", reason: "noDefault" } });
+    expect(probes).toBe(2);
+  });
+
   test("unknown_model_refused: MODEL_UNKNOWN {harness: codex}; a listed model or id is accepted", async () => {
     const p = planner({ access: access() });
     for (const model of ["synth-a", "synth-b-2026", "synth-c"]) {

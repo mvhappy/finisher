@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, win32 } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
-import { Effect, Schema } from "effect";
+import { Effect, type Exit, Schema } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { SessionSpec } from "../adapter.ts";
 import { discoverCodexModels } from "../catalogue/cli-models.ts";
@@ -324,6 +324,32 @@ export function probeCodex(deps: CodexProbeDeps): Effect.Effect<CodexProbeResult
     return result;
   });
 }
+/** A probe of `binary` in `mode` (`probeCodex` with the server's sandbox). */
+export type CodexProbeRun = (binary: string, mode: CodexMode) => Effect.Effect<CodexProbeResult, FinError>;
+
+/**
+ * `probe` with one run at a time per `(binary, mode)`: callers at once (planning's seed, #834, and
+ * a session's open) share it, then each later call reads the cache as before.
+ */
+export function sharedCodexProbe(probe: CodexProbeRun): CodexProbeRun {
+  const flights = new Map<string, Promise<Exit.Exit<CodexProbeResult, FinError>>>();
+  return (binary, mode) =>
+    Effect.gen(function* () {
+      const key = `${binary}\0${mode}`;
+      let flight = flights.get(key);
+      if (flight === undefined) {
+        const started = Effect.runPromiseExit(probe(binary, mode));
+        flight = started;
+        flights.set(key, started);
+        void started.finally(() => {
+          if (flights.get(key) === started) flights.delete(key);
+        });
+      }
+      const r = yield* Effect.promise(() => flight);
+      return yield* r;
+    });
+}
+
 /**
  * Completes a probe left `initPending` from the first real instance: `checkInstance` on its facts
  * against its plan, then the entry loses the mark. The entry keeps the probe's own (signed-out)
