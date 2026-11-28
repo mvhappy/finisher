@@ -123,9 +123,9 @@ Linux-only.
 ### Task 7: incremental builds for the edit-test loop
 
 Owner chose option A (2026-11-28): dev-profile incremental, sccache for C/C++ only (no
-`RUSTC_WRAPPER`), one persistent target dir per lane (Task 5). Findings that shaped it: sccache
-refuses incremental compiles, and refuses even C compiles when `CARGO_INCREMENTAL` is in the
-environment, so incremental comes from dropping the dotfiles' `[build] incremental = false` (which
+`RUSTC_WRAPPER`), one persistent target dir per lane (Task 5). Findings that shaped it: sccache only
+passes incremental rustc compiles through (uncached), and refuses every compile, C included, when
+`CARGO_INCREMENTAL` is in the environment, so incremental comes from dropping the dotfiles' `[build] incremental = false` (which
 overrides every profile); sccache is the host triple's `CC_<triple>`/`CXX_<triple>` so wasm builds
 keep their own compiler. Paired on pc-worker-ubuntu (`cargo test -p fin --no-run`, alternating in
 one load window, load 7-17): a fin-core edit 62-81 s -> 37-45 s; a `crates/fin` edit 22-29 s ->
