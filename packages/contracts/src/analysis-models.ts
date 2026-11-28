@@ -1,7 +1,7 @@
 // The model manager's payloads (plan 8C Task 13, Decision 10); its RPCs, rules and streams are
 // the models feature module's (`rpc/models.ts`, #230). Rows and events
 // are fin-plugin-api's generated `ModelInfo` and `ModelEvent`.
-import type { ModelEvent, ModelInfo } from "@finisher/core-types";
+import type { ModelChoiceEvent, ModelEvent, ModelInfo } from "@finisher/core-types";
 import { Schema } from "effect";
 import { stored } from "./generated/schemas.ts";
 
@@ -28,10 +28,14 @@ export const ModelsFetchPayload = Schema.Struct({ models: Models });
  */
 export const MODEL_WATCHES_MAX = 16;
 
-/** `models.watch {}`: every model's state change and progress, as they happen (`MODEL_WATCHES_MAX` open per principal). */
+/** `models.watch {}`: every model's state change and progress, and every choice made or taken back, as they happen (`MODEL_WATCHES_MAX` open per principal). */
 export const ModelsWatchPayload = Schema.Struct({});
 export { ModelEventWire as ModelEventSchema } from "./rpc-results.ts";
-export type ModelWatchEvent = Omit<ModelEvent, "verified">;
+/** A model's state and progress, or a choice made or taken back (8C Task 29, `models.choose` from any client). */
+export type ModelWatchEvent = Omit<ModelEvent, "verified"> | ModelChoiceEvent;
+
+/** Whether `e` is a choice (`models.choose`), not a state change. */
+export const isChoiceEvent = (e: ModelWatchEvent): e is ModelChoiceEvent => "plugin" in e && "chosen" in e;
 
 /**
  * `models.rm {models}` (human-only, `plugin.admin`, with the console's challenge): deletes the

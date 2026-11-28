@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { ModelManager } from "../src/analysis/models.ts";
 import { modelHandlers } from "../src/analysis/models-rpc.ts";
 import { lazyModels } from "../src/analysis/wiring.ts";
+import { makeModelPicker } from "@finisher/contracts";
 import { openControlStore, type ControlStore } from "../src/control/db.ts";
 import "../src/plugins/tables.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -165,7 +166,7 @@ describe("models", () => {
     expect(Exit.isSuccess(exit)).toBe(true);
     const rows = (exit as Exit.Success<{ models: ModelInfo[] }>).value.models;
     expect(rows.map((r) => r.id)).toEqual(["asr", "vad"]);
-    expect(rows[0]).toEqual({ id: "asr", sha256: asr.sha256, bytes: 30_000, licence: "CC-BY-4.0", attribution: "ASR by NVIDIA, CC BY 4.0", provenance: "upstream", plugins: ["@finisher/speech"], chosen: false, received: 0 });
+    expect(rows[0]).toEqual({ id: "asr", sha256: asr.sha256, bytes: 30_000, licence: "CC-BY-4.0", attribution: "ASR by NVIDIA, CC BY 4.0", provenance: "upstream", plugins: ["@finisher/speech"], chosen: false, chosenBy: [], received: 0 });
     expect(rows[1]!.plugins).toEqual(["@acme/other", "@finisher/speech"]);
     expect(rows[1]!.licence).toBe("MIT");
     expect(rows[1]!.attribution).toBe("vad by its authors, MIT");
@@ -290,8 +291,9 @@ describe("models", () => {
     registered(manager, "@finisher/speech", "bundled", [big]);
     const h = rpc({ 1: LOCAL, 2: agent(["jobs.submit"]) });
     const handlers = modelHandlers({ manager, guard: (_t, s) => s });
-    const seen: ModelWatchEvent[] = [];
-    const fiber = Effect.runFork(Stream.runForEach(handlers["models.watch"]({}, { client: { id: 1 } }), (e) => Effect.sync(() => seen.push(e))));
+    const seen: ModelEvent[] = [];
+    // State changes only (a choice is a `ModelChoiceEvent`, Task 29).
+    const fiber = Effect.runFork(Stream.runForEach(handlers["models.watch"]({}, { client: { id: 1 } }), (e) => Effect.sync(() => void ("state" in e && seen.push(e as ModelEvent)))));
     await new Promise((r) => setTimeout(r, 20));
     expect(errorOf(await h.call(2, "models.fetch", { models: ["big"] }))).toBeUndefined();
     await until(() => seen.some((e) => e.state === "ready"));
@@ -518,6 +520,27 @@ describe("the model choice (8C Task 29)", () => {
     // Gone again, the other two remain.
     manager.unregister("@acme/third");
     expect(manager.list()[0]!.languages).toEqual(["de", "en"]);
+  });
+
+  test("a choice from the console moves an open picker's row (review optional 5)", async () => {
+    manager.register(P, "bundled", [model("vad", 10_000)]);
+    const picker = makeModelPicker({ choose: () => Promise.reject(new Error("not this client")) });
+    picker.load({ models: manager.list() });
+    const events: unknown[] = [];
+    const off = manager.watch((e) => {
+      events.push(e);
+      picker.event(e);
+    });
+    const h = rpc({ 3: CONSOLE });
+    const sha = manager.list()[0]!.sha256;
+    expect(errorOf(await h.call(3, "models.choose", { plugin: P, model: "vad", chosen: true, challenge: h.challenge(3) }))).toBeUndefined();
+    expect(events).toContainEqual({ sha256: sha, id: "vad", plugin: P, chosen: true });
+    expect(picker.rows()[0]).toMatchObject({ plugin: P, chosen: true });
+    expect(errorOf(await h.call(3, "models.choose", { plugin: P, model: "vad", chosen: false, challenge: h.challenge(3) }))).toBeUndefined();
+    expect(picker.rows()[0]).toMatchObject({ plugin: P, chosen: false });
+    // `models.list` names who chose it.
+    expect(manager.list()[0]!.chosenBy).toEqual([]);
+    off();
   });
 
   test("models_choose_human_only", async () => {

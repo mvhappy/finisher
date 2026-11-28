@@ -58405,6 +58405,14 @@
               "description": "A person chose it on this server for one of its plugins (`models.choose`, Task 29): only\nchosen models are fetched and analyses run on them alone.",
               "type": "boolean"
             },
+            "chosenBy": {
+              "default": [],
+              "description": "The plugins it is chosen for (a choice is per plugin and model), sorted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "anyOf": [
                 {
@@ -58584,6 +58592,14 @@
               "default": false,
               "description": "A person chose it on this server for one of its plugins (`models.choose`, Task 29): only\nchosen models are fetched and analyses run on them alone.",
               "type": "boolean"
+            },
+            "chosenBy": {
+              "default": [],
+              "description": "The plugins it is chosen for (a choice is per plugin and model), sorted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "anyOf": [

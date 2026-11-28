@@ -16495,6 +16495,31 @@
       ],
       "type": "object"
     },
+    "ModelChoiceEvent": {
+      "additionalProperties": false,
+      "description": "A `models.watch` event for a choice made or taken back (`models.choose`, plan 8C Task 29),\nfrom any client: the model, the plugin it was chosen for, and whether it is chosen now.",
+      "properties": {
+        "chosen": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "id",
+        "plugin",
+        "chosen"
+      ],
+      "type": "object"
+    },
     "ModelEvent": {
       "additionalProperties": false,
       "description": "One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.",
@@ -16618,6 +16643,14 @@
           "default": false,
           "description": "A person chose it on this server for one of its plugins (`models.choose`, Task 29): only\nchosen models are fetched and analyses run on them alone.",
           "type": "boolean"
+        },
+        "chosenBy": {
+          "default": [],
+          "description": "The plugins it is chosen for (a choice is per plugin and model), sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "error": {
           "$ref": "#/$defs/CoreError"

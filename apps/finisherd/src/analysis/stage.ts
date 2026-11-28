@@ -418,7 +418,7 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
         if (m === undefined) return;
         modelsWatched = true;
         subs.push(
-          m.watch((e) => void (e.state === "ready" && sync())),
+          m.watch((e) => void ("state" in e && e.state === "ready" && sync())),
           m.onFailed(() => void sync()),
           // A choice made or taken back: the stage's subset moves, a new chosen model is asked for.
           m.onChosen(() => {

@@ -59,6 +59,9 @@ pub struct ModelInfo {
     /// chosen models are fetched and analyses run on them alone.
     #[serde(default)]
     pub chosen: bool,
+    /// The plugins it is chosen for (a choice is per plugin and model), sorted.
+    #[serde(default)]
+    pub chosen_by: Vec<String>,
     /// Absent: never fetched on this server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ModelState>,
@@ -68,4 +71,15 @@ pub struct ModelInfo {
     /// When a job last used it (Unix ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<i64>,
+}
+
+/// A `models.watch` event for a choice made or taken back (`models.choose`, plan 8C Task 29),
+/// from any client: the model, the plugin it was chosen for, and whether it is chosen now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelChoiceEvent {
+    pub sha256: String,
+    pub id: String,
+    pub plugin: String,
+    pub chosen: bool,
 }

@@ -1,11 +1,13 @@
 // The models picker's view model (plan 8C Task 29; owner, 2026-11-28: headless, framework-free):
 // what the client's settings panel shows and does, built on the models RPCs. Its input is
-// `models.list` and then `models.watch`'s events; its output is one row per model (the languages
-// it serves, its size, licence and attribution, its download state) and the choose action
-// (`models.choose`, a person's: one call per plugin naming the model). Nothing here renders;
+// `models.list` and then `models.watch`'s events (state changes, and choices made by any client);
+// its output is one row per plugin and model (a choice is a plugin's: a model two plugins name
+// has two rows), with the languages it serves, its size, licence and attribution, whether that
+// plugin chose it and its download state, and the choose action (`models.choose`, a person's:
+// one call per row). Nothing here renders;
 // wiring it into the web client is for whoever lands that client.
 import type { ModelInfo } from "@finisher/core-types";
-import type { ModelWatchEvent, ModelsChoose, ModelsList } from "./analysis-models.ts";
+import { isChoiceEvent, type ModelWatchEvent, type ModelsChoose, type ModelsList } from "./analysis-models.ts";
 
 /** A row's download state: never fetched here, downloading, being checked, usable, or failed. */
 export type PickerState = "notDownloaded" | "downloading" | "checking" | "ready" | "failed";
@@ -13,7 +15,9 @@ export type PickerState = "notDownloaded" | "downloading" | "checking" | "ready"
 export interface PickerRow {
   readonly id: string;
   readonly sha256: string;
-  /** The plugins whose manifests name it (a choice is made for each). */
+  /** The plugin this row stands for (its choice is this plugin's). */
+  readonly plugin: string;
+  /** Every plugin whose manifest names it. */
   readonly plugins: ReadonlyArray<string>;
   /** The languages it serves; `all`: every language its analyzers cover. */
   readonly languages: ReadonlyArray<string> | "all";
@@ -28,7 +32,7 @@ export interface PickerRow {
   readonly progress: number;
   /** The code of the last failure, while failed. */
   readonly error?: string;
-  /** A choice of it is on its way to the server. */
+  /** This row's choice is on its way to the server. */
   readonly pending: boolean;
 }
 
@@ -39,6 +43,9 @@ export interface PickerModel {
 
 const MIB = 2 ** 20;
 const sizeOf = (bytes: number): string => (bytes >= 1024 * MIB ? `${(bytes / (1024 * MIB)).toFixed(2)} GiB` : `${(bytes / MIB).toFixed(1)} MiB`);
+
+/** The key of a row, and of its pending request: the plugin and the model. */
+const keyOf = (plugin: string, sha256: string): string => `${plugin}\u0000${sha256}`;
 
 const STATES: Readonly<Record<string, PickerState>> = { fetching: "downloading", verifying: "checking", ready: "ready", failed: "failed" };
 
@@ -51,42 +58,50 @@ export function pickerInit(list: ModelsList): PickerModel {
 export function pickerApply(s: PickerModel, e: ModelWatchEvent): PickerModel {
   const m = s.models.get(e.sha256);
   if (m === undefined) return s;
+  if (isChoiceEvent(e)) {
+    // A choice, from this client or another (8C Task 29 review optional 5).
+    const by = new Set(m.chosenBy ?? []);
+    if (e.chosen) by.add(e.plugin);
+    else by.delete(e.plugin);
+    const chosenBy = [...by].sort();
+    return { ...s, models: new Map(s.models).set(e.sha256, { ...m, chosenBy, chosen: chosenBy.length > 0 }) };
+  }
   const { error: _old, ...rest } = m;
   const next: ModelInfo = { ...rest, state: e.state, received: e.received, ...(e.error == null ? {} : { error: e.error }) };
   return { ...s, models: new Map(s.models).set(e.sha256, next) };
 }
 
-/** The rows, by id. */
+/** The rows, by id, then plugin (a model no enabled plugin names has none). */
 export function pickerRows(s: PickerModel): PickerRow[] {
   return [...s.models.values()]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : a.sha256 < b.sha256 ? -1 : 1))
-    .map((m) => ({
+    .flatMap((m) => [...m.plugins].sort().map((plugin) => [m, plugin] as const))
+    .map(([m, plugin]) => ({
       id: m.id,
       sha256: m.sha256,
+      plugin,
       plugins: m.plugins,
       languages: m.languages == null ? ("all" as const) : m.languages,
       bytes: m.bytes,
       size: sizeOf(m.bytes),
       licence: m.licence,
       ...(m.attribution == null ? {} : { attribution: m.attribution }),
-      chosen: m.chosen === true,
+      chosen: (m.chosenBy ?? []).includes(plugin),
       state: m.state == null ? "notDownloaded" : (STATES[m.state] ?? "notDownloaded"),
       progress: m.bytes === 0 ? 0 : Math.min(1, m.received / m.bytes),
       ...(m.state === "failed" && m.error != null ? { error: (m.error as { code: string }).code } : {}),
-      pending: s.pending.has(m.sha256),
+      pending: s.pending.has(keyOf(plugin, m.sha256)),
     }));
 }
 
-/** The `models.choose` requests that choose `row` (or take it back), one per plugin naming it. */
-export function chooseRequests(row: Pick<PickerRow, "sha256" | "plugins">, chosen: boolean): Array<{ plugin: string; model: string; chosen: boolean }> {
-  return row.plugins.map((plugin) => ({ plugin, model: row.sha256, chosen }));
+/** The `models.choose` request that chooses `row` (or takes it back): its plugin's alone. */
+export function chooseRequests(row: Pick<PickerRow, "sha256" | "plugin">, chosen: boolean): Array<{ plugin: string; model: string; chosen: boolean }> {
+  return [{ plugin: row.plugin, model: row.sha256, chosen }];
 }
 
 /** A `models.choose` reply applied: the server's row. */
 export function pickerChosen(s: PickerModel, reply: ModelsChoose): PickerModel {
-  const pending = new Set(s.pending);
-  pending.delete(reply.model.sha256);
-  return { models: new Map(s.models).set(reply.model.sha256, reply.model), pending };
+  return { ...s, models: new Map(s.models).set(reply.model.sha256, reply.model) };
 }
 
 export interface ModelPickerDeps {
@@ -110,19 +125,18 @@ export function makeModelPicker(d: ModelPickerDeps) {
       if (next !== s) set(next);
     },
     rows: () => pickerRows(s),
-    /** Chooses the model (or takes it back) for every plugin naming it; a refusal leaves its row as it was. */
-    async choose(sha256: string, chosen: boolean): Promise<void> {
-      const row = pickerRows(s).find((r) => r.sha256 === sha256);
+    /** Chooses `plugin`'s model (or takes it back); a refusal leaves its row as it was. */
+    async choose(plugin: string, sha256: string, chosen: boolean): Promise<void> {
+      const row = pickerRows(s).find((r) => r.plugin === plugin && r.sha256 === sha256);
       if (row === undefined) return;
-      set({ ...s, pending: new Set(s.pending).add(sha256) });
+      const key = keyOf(plugin, sha256);
+      set({ ...s, pending: new Set(s.pending).add(key) });
       try {
         for (const req of chooseRequests(row, chosen)) set(pickerChosen(s, await d.choose(req)));
       } finally {
-        if (s.pending.has(sha256)) {
-          const pending = new Set(s.pending);
-          pending.delete(sha256);
-          set({ ...s, pending });
-        }
+        const pending = new Set(s.pending);
+        pending.delete(key);
+        set({ ...s, pending });
       }
     },
   };

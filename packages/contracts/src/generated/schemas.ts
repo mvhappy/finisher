@@ -1051,6 +1051,13 @@ export const MergeReportSchema = Schema.Struct({
   sourceState: BranchStateSchema,
 });
 export const mergeReportMatches: Same<typeof MergeReportSchema.Type, T.MergeReport> = true;
+export const ModelChoiceEventSchema = Schema.Struct({
+  chosen: Schema.Boolean,
+  id: Schema.String,
+  plugin: Schema.String,
+  sha256: Schema.String,
+});
+export const modelChoiceEventMatches: Same<typeof ModelChoiceEventSchema.Type, T.ModelChoiceEvent> = true;
 export const ModelStateSchema = Schema.Literals(["fetching", "verifying", "ready", "failed"]);
 export const modelStateMatches: Same<typeof ModelStateSchema.Type, T.ModelState> = true;
 export const ModelEventSchema = Schema.Struct({

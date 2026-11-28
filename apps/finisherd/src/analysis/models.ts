@@ -191,7 +191,7 @@ export class ModelManager {
     return () => this.#failed.delete(f);
   }
 
-  /** Every model event as it happens (`models.watch`); returns the unsubscribe. */
+  /** Every model event as it happens, and every choice made or taken back by any client (`models.watch`); returns the unsubscribe. */
   watch(f: (e: ModelWatchEvent) => void): () => void {
     this.#watchers.add(f);
     return () => this.#watchers.delete(f);
@@ -214,6 +214,7 @@ export class ModelManager {
       plugins: [...(k?.plugins ?? [])].sort(),
       ...(k === undefined || languagesOf(k) === undefined ? {} : { languages: languagesOf(k)! }),
       chosen: k !== undefined && this.#chosenByAny(k),
+      chosenBy: k === undefined ? [] : [...k.plugins].filter((p) => this.isChosen(p, sha256)).sort(),
       ...(row === undefined ? {} : { state: row.state }),
       received: row?.received ?? 0,
       ...(row?.error == null ? {} : { error: JSON.parse(row.error) }),
@@ -266,7 +267,7 @@ export class ModelManager {
     return this.#row(sha256)?.state === "ready" && this.#inFlight(sha256) === undefined;
   }
 
-  /** Called with each choice made or taken back (the stages sync, the picker's rows move). */
+  /** Called with each choice made or taken back (the stages sync); watchers get it as a `ModelChoiceEvent`. */
   onChosen(f: (plugin: string, sha256: string, chosen: boolean) => void): () => void {
     this.#choices.add(f);
     return () => this.#choices.delete(f);
@@ -284,7 +285,11 @@ export class ModelManager {
       if (chosen) this.#q.choose.run(plugin, sha, this.#now());
       else this.#q.unchoose.run(plugin, sha);
       if (chosen) this.#start(k!);
-      if (was !== chosen) for (const f of this.#choices) f(plugin, sha, chosen);
+      if (was !== chosen) {
+        // Every watcher sees it, whichever client chose (review optional 5).
+        for (const w of this.#watchers) w({ sha256: sha, id: k!.spec.id, plugin, chosen });
+        for (const f of this.#choices) f(plugin, sha, chosen);
+      }
       return this.list().find((r) => r.sha256 === sha)!;
     });
   }

@@ -12430,6 +12430,19 @@ export interface MergeReport {
   sourceState: BranchState;
 }
 /**
+ * A `models.watch` event for a choice made or taken back (`models.choose`, plan 8C Task 29),
+ * from any client: the model, the plugin it was chosen for, and whether it is chosen now.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelChoiceEvent".
+ */
+export interface ModelChoiceEvent {
+  chosen: boolean;
+  id: string;
+  plugin: string;
+  sha256: string;
+}
+/**
  * One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -12466,6 +12479,10 @@ export interface ModelInfo {
    * chosen models are fetched and analyses run on them alone.
    */
   chosen?: boolean;
+  /**
+   * The plugins it is chosen for (a choice is per plugin and model), sorted.
+   */
+  chosenBy?: string[];
   error?: CoreError;
   id: string;
   /**
