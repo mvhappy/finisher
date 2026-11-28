@@ -152,8 +152,11 @@ pub struct Shape {
     pub p: [f64; 2],
 }
 
+/// Which fade a [`Shape`] is. Named `AudioShapeKind` in the schema: a mask's outline is the
+/// model's `ShapeKind` (one name per definition, or schemars numbers the second).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "AudioShapeKind")]
 pub enum ShapeKind {
     FadeIn,
     FadeOut,

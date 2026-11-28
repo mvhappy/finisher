@@ -32352,6 +32352,16 @@
           ],
           "type": "object"
         },
+        "AudioShapeKind": {
+          "description": "Which fade a [`Shape`] is. Named `AudioShapeKind` in the schema: a mask's outline is the\nmodel's `ShapeKind` (one name per definition, or schemars numbers the second).",
+          "enum": [
+            "fadeIn",
+            "fadeOut",
+            "crossIn",
+            "crossOut"
+          ],
+          "type": "string"
+        },
         "Curve": {
           "enum": [
             "linear",
@@ -32709,7 +32719,7 @@
               "$ref": "#/$defs/Curve"
             },
             "kind": {
-              "$ref": "#/$defs/ShapeKind"
+              "$ref": "#/$defs/AudioShapeKind"
             },
             "p": {
               "items": {
@@ -32727,15 +32737,6 @@
             "p"
           ],
           "type": "object"
-        },
-        "ShapeKind": {
-          "enum": [
-            "fadeIn",
-            "fadeOut",
-            "crossIn",
-            "crossOut"
-          ],
-          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
