@@ -26,6 +26,10 @@ export interface ClockStepReport {
   monotonic: boolean;
   /** The line's slope: context seconds per performance second (1 when the device clock keeps time). */
   slope: number;
+  /** Each step point's `performanceTime − contextTime` against the line's, ms (the pairs' own jitter): p50 / p99 / max of |·|. */
+  pairJitterMs: { p50: number; p99: number; max: number };
+  /** The step points as read, for a look: `[query time, performanceTime, contextTime × 1000]` (ms), at most 1,000. */
+  points: Array<[number, number, number]>;
 }
 
 const quantile = (xs: readonly number[], p: number): number => {
@@ -95,6 +99,8 @@ async function steps(seconds = 5): Promise<ClockStepReport> {
       interpolatedResidualMs: stats(reads.map((r) => Math.abs(r.interp - line(r.now)) * 1000)),
       monotonic,
       slope: Math.round(slopeMs * 1000 * 1e6) / 1e6,
+      pairJitterMs: stats(pts.map((p) => Math.abs(p.ctx - line(p.perf)) * 1000)),
+      points: pts.slice(0, 1000).map((p) => [r3(p.now), r3(p.perf), r3(p.ctx * 1000)]),
     };
   } finally {
     await ctx.close();
