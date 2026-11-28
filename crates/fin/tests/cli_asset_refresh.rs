@@ -18,9 +18,9 @@ fn changed(asset: &str) -> Value {
         "asset": asset,
         "fingerprint": format!("fp-{asset}-old"),
         "to": format!("fp-{asset}-new"),
-        "differs": { "duration": { "from": 10, "to": 12 } },
+        "differs": [{ "what": "duration", "from": "10", "to": "12" }],
         "auto": false,
-        "reasons": [{ "reason": "noVettedRow" }],
+        "holds": [{ "reason": "noVettedRow" }],
     })
 }
 
@@ -30,13 +30,14 @@ fn refused(asset: &str) -> Value {
         "asset": asset,
         "fingerprint": format!("fp-{asset}-old"),
         "to": format!("fp-{asset}-new"),
-        "differs": { "frameRate": { "from": "30", "to": "25" } },
+        "differs": [{ "what": "frameRate", "from": "30", "to": "25" }],
         "auto": false,
-        "reasons": [],
-        "refused": {
+        "holds": [],
+        "refusal": {
             "code": "ASSET_UPDATE_INVALID",
             "reason": "frameRateChanged",
-            "details": { "reason": "frameRateChanged", "from": "30", "to": "25" },
+            "from": "30",
+            "to": "25",
             "notice": "the frame rate changed 30 → 25",
             "actions": ["keep"],
         },
@@ -345,7 +346,7 @@ fn fin_asset_refresh_keep_not_saved_is_said() {
             return Reply::Ok(json!({ "assets": [refused("a1")], "dryRun": true }));
         }
         Reply::Ok(
-            json!({ "assets": [{ "asset": "a1", "fingerprint": "old", "to": "fp-a1-new", "kept": false, "reasons": [{ "reason": "noVettedRow" }] }] }),
+            json!({ "assets": [{ "asset": "a1", "fingerprint": "old", "to": "fp-a1-new", "kept": false, "holds": [{ "reason": "noVettedRow" }] }] }),
         )
     });
     let run = s.run(&["asset", "refresh", "a1", "--keep", "--yes"]);
