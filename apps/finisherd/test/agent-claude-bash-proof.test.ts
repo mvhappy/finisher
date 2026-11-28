@@ -41,7 +41,7 @@ function deps(data = join(tmp, "data")): SessionSandboxDeps {
 }
 
 /** The fake as an installed `claude`: a shell wrapper running it in `mode` with this Node. */
-function install(mode: "run" | "refuse" | "exit" | "garble" | "open"): { binary: string; calls: () => { argv: string[]; settings: string | null; cwd: string }[] } {
+function install(mode: "run" | "refuse" | "exit" | "garble" | "open" | "noholes"): { binary: string; calls: () => { argv: string[]; settings: string | null; cwd: string }[] } {
   const dir = mkdtempSync(join(tmp, "cli-"));
   copyFileSync(join(import.meta.dirname, "support", "fake-claude-mcp.mjs"), join(dir, "fake.mjs"));
   const binary = join(dir, "claude");
@@ -75,27 +75,33 @@ function plan(box: SessionSandbox, binary: string, server: string, denies = true
 
 describe("the proof's verdict", () => {
   test("verdicts: pass only confined, inside written, canary refused, listener reached", () => {
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM" }, true)).toBe("pass");
-    expect(proofVerdict({ started: true, a: "ok", b: "ok", c: "ok", d: "EPERM" }, true)).toBe("fail");
-    expect(proofVerdict({ started: true, a: "ok", b: "EPERM", c: "proxy403", d: "EPERM" }, false)).toBe("unreached");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok" }, true)).toBe("pass");
+    expect(proofVerdict({ started: true, a: "ok", b: "ok", c: "ok", d: "EPERM", e: "ok" }, true)).toBe("fail");
+    expect(proofVerdict({ started: true, a: "ok", b: "EPERM", c: "proxy403", d: "EPERM", e: "ok" }, false)).toBe("unreached");
     // The script said it connected, but the listener saw nothing: not reached.
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM" }, false)).toBe("unreached");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok" }, false)).toBe("unreached");
     expect(proofVerdict({ started: true, a: "EROFS", b: "EROFS", c: "ok" }, true)).toBe("refused");
     // #189: a canary read back is `readable`, over `unreached`; Linux may hide it (ENOENT, or other content): refused.
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ok" }, true)).toBe("readable");
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "proxy403", d: "ok" }, false)).toBe("readable");
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ENOENT" }, true)).toBe("pass");
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "other" }, true)).toBe("pass");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ok", e: "ok" }, true)).toBe("readable");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "proxy403", d: "ok", e: "ok" }, false)).toBe("readable");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ENOENT", e: "ok" }, true)).toBe("pass");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "other", e: "ok" }, true)).toBe("pass");
     // No canary result at all never claims the deny (fail closed).
     expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok" }, true)).toBe("readable");
+    // Review S1: the shell's own hole (its `tmp/`) unread is a refusal: `fin` could not read its folders
+    // (a CLI before `allowRead`, 2.1.321 to 2.1.324); a canary read back still wins (it is the leak).
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "EPERM" }, true)).toBe("refused");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "other" }, true)).toBe("refused");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM" }, true)).toBe("refused");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ok", e: "EPERM" }, true)).toBe("readable");
     // Review B2: only an error answer is a refusal; an unreadable one proves nothing.
     expect(proofVerdict({ started: false, refused: true }, false)).toBe("refused");
     expect(proofVerdict({ started: false }, false)).toBeUndefined();
   });
 
   test("read_bash_proof: the tool's answer as 2.1.327 gives it; an error answer ran nothing", () => {
-    const text = JSON.stringify({ stdout: 'noise\n{"started":true,"a":"ok","b":"EROFS","c":"ok","d":"EPERM"}', stderr: "", interrupted: false });
-    expect(readBashProof({ content: [{ type: "text", text }] })).toEqual({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM" });
+    const text = JSON.stringify({ stdout: 'noise\n{"started":true,"a":"ok","b":"EROFS","c":"ok","d":"EPERM","e":"ok"}', stderr: "", interrupted: false });
+    expect(readBashProof({ content: [{ type: "text", text }] })).toEqual({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok" });
     expect(readBashProof({ content: [{ type: "text", text: "Exit code 71\nsandbox-exec: sandbox_apply: Operation not permitted" }], isError: true })).toEqual({ started: false, refused: true });
     expect(readBashProof(null)).toEqual({ started: false });
     expect(readBashProof({ content: [{ type: "text", text: "not the tool's JSON" }] })).toEqual({ started: false });
@@ -149,6 +155,18 @@ describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
         chmodSync(host, 0o700);
       }
       expect(existsSync(join(host, "blobs", "proof-canary"))).toBe(false);
+    });
+    // Review S1: a CLI that denies but opens no hole (before `allowRead`) is refused, never a pass.
+    const noholes = install("noholes");
+    await inBox(async (box) => {
+      const host = dirname(box.env.TMPDIR!);
+      chmodSync(host, 0o500);
+      try {
+        expect(await runBashProof({ box, plan: plan(box, noholes.binary, "/fin/server.sock"), os: "darwin", kind: "socket", timeoutMs: 20_000 })).toBe("refused");
+      } finally {
+        chmodSync(host, 0o700);
+      }
+      expect(existsSync(join(box.env.TMPDIR!, "proof-hole"))).toBe(false);
     });
     // The proof's settings keep the probe's denies and the shell's holes, the keys re-aimed.
     const sent = JSON.parse(open.calls()[0]!.settings!) as { permissions: { deny: string[] }; sandbox: { filesystem: { allowRead: string[] }; network: object } };

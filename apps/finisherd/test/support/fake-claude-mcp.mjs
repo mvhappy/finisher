@@ -5,7 +5,8 @@
 // cannot start), `refuse` answers the call `isError` (what macOS does when Seatbelt's apply
 // fails), `exit` leaves before answering anything, `garble` runs it as `run` does but answers
 // text that is not the tool's JSON, `open` runs it as `run` does but applies no read deny (a CLI
-// version that does not merge `Read` denies into its Bash sandbox, #189). `run` and `garble` refuse
+// version that does not merge `Read` denies into its Bash sandbox, #189), `noholes` as `run` but
+// applies no `allowRead` hole (a version before 2.1.325). `run` and `garble` refuse
 // a Node `fs.readFileSync` of a path the settings' `Read(//p)` / `Read(//p/**)` denies cover outside
 // `sandbox.filesystem.allowRead` (`EPERM`, as Seatbelt answers): a preload in `NODE_OPTIONS`.
 import { execFileSync } from "node:child_process";
@@ -26,7 +27,7 @@ function readDenies(body) {
     const m = /^Read\(\/(\/.*?)(\/\*\*)?\)$/.exec(r);
     return m === null || m[1].includes("*") ? [] : [[m[1], m[2] !== undefined]];
   });
-  return { deny, allow: o.sandbox?.filesystem?.allowRead ?? [] };
+  return { deny, allow: mode === "noholes" ? [] : (o.sandbox?.filesystem?.allowRead ?? []) };
 }
 const here = dirname(fileURLToPath(import.meta.url));
 const preload = join(here, "deny-preload.mjs");
