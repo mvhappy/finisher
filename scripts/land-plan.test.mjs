@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { cargoTestInvocations, WORKFLOW } from "./check-ci-tests.mjs";
 import {
-  changedFiles, CI_STEPS, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
+  changedFiles, CI_STEPS, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
@@ -93,7 +93,7 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   ]);
   // The tests run side by side, after every build they need.
   assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["rust tests", "tests"], ["vitest", "tests"]]);
-  assert.equal(cmd(p, "vitest"), "FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE=\"$FIN_LAND_FONT_CACHE\" FIN_REQUIRE_FONTS=1 pnpm exec vitest run --passWithNoTests packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd");
+  assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN} packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd`);
   assert.equal(cmd(p, "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-node"], CLIPPY_HOOK_LINES["fin-workers"]].join(" && "));
   assert.ok(!p.steps.some((s) => s.run.includes("fin-store-xhost")), "the cross-host harness is never tested, as in CI");
 });
@@ -166,7 +166,7 @@ test("global triggers select everything", () => {
   for (const f of ["pnpm-lock.yaml", "package.json", "vitest.config.ts", "tsconfig.base.json", "pnpm-workspace.yaml"]) {
     const p = run([f]);
     assert.equal(p.packages.length, PACKAGES.length, f);
-    assert.equal(cmd(p, "vitest"), "FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE=\"$FIN_LAND_FONT_CACHE\" FIN_REQUIRE_FONTS=1 pnpm exec vitest run --passWithNoTests", f);
+    assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN}`, f);
   }
 });
 

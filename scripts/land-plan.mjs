@@ -6,7 +6,7 @@
 // Changed files: `--changed` (or LAND_CHANGED_FILES) together with `git diff --name-only --no-renames
 // base head` (base: `--base` or LAND_BASE; head: `--head`, LAND_HEAD, else HEAD), so a rename names
 // its old path too. Prints the plan for a person; `--json` the whole plan; `--steps` one
-// `<name>\t<group or ->\t<bash command>` line per step (land-check.sh runs a run of steps that
+// `<name>\t<group or ->\t<bash command>\t<rerun command or ->` line per step (land-check.sh runs a run of steps that
 // share a group at the same time).
 //
 // Selection (pure functions below, tested in land-plan.test.mjs), computed to a fixpoint:
@@ -79,6 +79,8 @@ export const CLIPPY_HOOK_LINES = {
   "fin-jobhost": "cargo clippy -p fin-jobhost --all-targets --features test-hooks -- -D warnings",
   "fin-workers": "cargo clippy -p fin-workers --all-targets --features test-hooks -- -D warnings",
 };
+/** The land check's vitest run (land-vitest.mjs): vitest with a JSON report and its output kept for the rerun. */
+export const VITEST_RUN = 'node scripts/land-vitest.mjs run "$LAND_VITEST_JSON" --passWithNoTests';
 /** Members CI builds but never tests (`cargo build --release -p fin-store-xhost`). */
 export const UNTESTED = new Set(["fin-store-xhost"]);
 /** What the real-font and server tests read (ci.yml "Rust tests"); the cache path is the runner's. */
@@ -288,7 +290,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
  */
 export function steps(sel, { crates, packages }) {
   const out = [];
-  const add = (name, run, group = "") => out.push({ name, group, run });
+  const add = (name, run, group = "", rerun = "") => out.push({ name, group, run, rerun });
   const picked = new Set(sel.crates);
   const defaults = crates.filter((c) => c.isDefault && !UNTESTED.has(c.name)).map((c) => c.name);
   const defaultPicked = defaults.filter((n) => picked.has(n));
@@ -319,11 +321,15 @@ export function steps(sel, { crates, packages }) {
   }
   if (sel.packages.includes(SERVER_PACKAGE)) add("codex pin", "pnpm codex:pin --check");
   // The test binaries take no cargo lock, so vitest (whose setup's builds are no-ops by now) runs beside them.
-  if (defaultPicked.length > 0) add("rust tests", `${RUST_ENV} node scripts/land-rust-tests.mjs run ${defaultPicked.join(" ")}`, "tests");
+  // Each test step names its rerun: only what failed, once, serially, after the group (land-check.sh).
+  if (defaultPicked.length > 0) {
+    add("rust tests", `${RUST_ENV} node scripts/land-rust-tests.mjs run ${defaultPicked.join(" ")}`, "tests", `${RUST_ENV} node scripts/land-rust-tests.mjs rerun`);
+  }
   if (tsTests) {
     const dirs = sel.allPackages ? "" : ` ${packages.filter((p) => sel.packages.includes(p.name)).map((p) => p.dir).join(" ")}`;
-    const wasmEnv = sel.wasm ? "FIN_REQUIRE_WASM=1 " : "";
-    add("vitest", `${wasmEnv}FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 pnpm exec vitest run --passWithNoTests${dirs}`, "tests");
+    const env = `${sel.wasm ? "FIN_REQUIRE_WASM=1 " : ""}FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 `;
+    // The JSON report beside the default output names the failed files for the rerun.
+    add("vitest", `${env}${VITEST_RUN}${dirs}`, "tests", `${env}node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"`);
   }
   // Every default member's doc tests: a `-p` subset would resolve other features (and rebuild).
   if (defaultPicked.length > 0) add("doc tests", `${RUST_ENV} cargo test --release --doc`);
@@ -404,7 +410,8 @@ export function changedFiles(root, { base, head = "HEAD", changedFile }) {
 export function load(root, opts = {}) {
   const changed = changedFiles(root, opts);
   const m = spawnSync("cargo", ["metadata", "-q", "--format-version", "1", "--no-deps", "--offline"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 });
-  if (m.status !== 0) throw new Error(`cargo metadata failed: ${m.stderr}`);
+  if (m.error?.code === "ENOENT") throw new Error(`land-check: cargo not found on PATH (${process.env.PATH}): the queue machine's environment is broken, not this branch`);
+  if (m.error || m.status !== 0) throw new Error(`cargo metadata failed: ${m.error?.message ?? m.stderr}`);
   const crates = cratesOf(JSON.parse(m.stdout));
   const packages = pnpmPackages(root);
   const gm = join(root, ".gitmodules");
@@ -424,7 +431,7 @@ export function describe(p, changedCount) {
     `  packages: ${list(p.packages, p.allPackages)}`,
     `  wasm: ${p.wasm ? "yes" : "no"}, plugin tooling: ${p.plugins ? "yes" : "no"}`,
     "  steps:",
-    ...p.steps.map((s) => `    ${s.name}${s.group ? ` [with the other ${s.group}]` : ""}: ${s.run}`),
+    ...p.steps.map((s) => `    ${s.name}${s.group ? ` [with the other ${s.group}]` : ""}: ${s.run}${s.rerun ? `\n      (what fails reruns once, serially: ${s.rerun})` : ""}`),
   ].join("\n");
 }
 
@@ -436,7 +443,7 @@ function main(argv = process.argv) {
     changedFile: arg(argv, "--changed") ?? process.env.LAND_CHANGED_FILES,
   });
   if (argv.includes("--json")) console.log(JSON.stringify(p, null, 2));
-  else if (argv.includes("--steps")) for (const s of p.steps) console.log(`${s.name}\t${s.group || "-"}\t${s.run}`);
+  else if (argv.includes("--steps")) for (const s of p.steps) console.log(`${s.name}\t${s.group || "-"}\t${s.run}\t${s.rerun || "-"}`);
   else console.log(describe(p, input.changed.length));
 }
 
