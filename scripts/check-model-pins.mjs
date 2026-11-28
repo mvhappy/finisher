@@ -46,7 +46,8 @@
 //   package may offer a language the row is needed for (`MODEL_PIN_UNPUBLISHED`). `published`: the
 //   owner's repository (`host` huggingface | github, `repo`, 40-hex `commit`), a `commitDate`,
 //   and the file's URL commit-pinned there; `check-model-age.mjs` fails a pending row and
-//   holds a published one to the same age and licence rules as a published conversion.
+//   holds a published one to the same date and licence rules as a published conversion (no
+//   minimum age for our own publications: owner decision 2026-11-28).
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";

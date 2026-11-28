@@ -1,6 +1,7 @@
 // Model, ONNX Runtime and corpus age gate (8C Task 1; network, NOT part of `pnpm gates`, like
-// `check-dep-age.mjs`). Every pinned model commit, the ONNX Runtime release and every corpus
-// release must be at least N days old (default 7) at the exact pinned commit or release, and
+// `check-dep-age.mjs`). Every pinned upstream model commit, the ONNX Runtime release and every
+// corpus release must be at least N days old (default 7) at the exact pinned commit or release
+// (our own publications are dated but not aged: owner decision 2026-11-28), and
 // each model's licence is re-read **at the pinned commit** and must still be the one recorded:
 //
 //   node scripts/check-model-age.mjs [--days N] [--root DIR]
