@@ -20,7 +20,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasNextest, nextestRerun, nextestRun, recordFailed, runnerChoice } from "./land-nextest.mjs";
+import { hasNextest, nextestRerun, nextestRun, recordFailed, reusePaths, runnerChoice, writeReuseMetadata } from "./land-nextest.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The binaries the last `run` saw fail (what `rerun` runs), in the target dir. */
@@ -90,6 +90,7 @@ function build() {
   const packages = new Map(meta.packages.map((p) => [p.manifest_path, p]));
   // A failed build must not leave the previous landing's list for `run` to execute.
   rmSync(join(meta.target_directory, "land-tests.json"), { force: true });
+  for (const f of Object.values(reusePaths(meta.target_directory))) rmSync(f, { force: true });
   const r = spawnSync("cargo", ["test", "--release", "--no-run", "--message-format=json-render-diagnostics"], {
     cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "inherit"],
   });
@@ -100,6 +101,10 @@ function build() {
   const out = parseArtifacts(r.stdout.split("\n"), packages);
   writeFileSync(join(meta.target_directory, "land-tests.json"), `${JSON.stringify(out, null, 1)}\n`);
   console.log(`land-rust-tests: ${out.tests.length} test binaries of ${new Set(out.tests.map((t) => t.crate)).size} crates built`);
+  // nextest's reuse-build metadata, so the test group runs these binaries without a cargo build.
+  if (runnerChoice(process.env, () => hasNextest()).runner === "nextest" && !writeReuseMetadata(meta.target_directory, { root: ROOT })) {
+    console.log("land-rust-tests: nextest's reuse-build metadata could not be written: `run` lets nextest build (a no-op) instead");
+  }
   return 0;
 }
 

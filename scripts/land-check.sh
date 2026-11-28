@@ -171,7 +171,10 @@ finish() {
     [ "$(cat "$results/$id.rc" 2>/dev/null || echo 1)" = 0 ] || cat "$f" >> "$failed_list"
   done
   [ ! -s "$results/flaky" ] || flaky_n=$(grep -c . "$results/flaky" || true)
-  budget=$(( 60 - $(cat "$results"/*.line 2>/dev/null | wc -l) - 3 ))
+  # Each .line file is one summary line (written without a newline): count the files.
+  set -- "$results"/*.line
+  [ -e "$1" ] || set --
+  budget=$(( 60 - $# - 3 ))
   fcap=$(( flaky_n > 10 ? 10 : flaky_n ))
   nfail=$(grep -c . "$failed_list" || true)
   cap=$(( budget - (flaky_n > 0 ? fcap + 2 : 0) - 2 ))

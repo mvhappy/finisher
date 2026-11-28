@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { failedFiles, rerunVerdict, unpinned } from "./land-vitest.mjs";
@@ -263,6 +263,24 @@ test("the closing blocks are capped (20 failed, 10 flaky) so the summary and bot
   assert.match(end, / {2}… and 2 more: see the FLAKY blocks in the log$/);
 });
 
+test("with a real-sized summary (about 25 steps) the caps shrink so the mailed 60 lines still start at the summary", { skip: SKIP }, () => {
+  const s = setup();
+  testsList(s.root, s.target, [
+    ...Array.from({ length: 25 }, (_, i) => [`b${i}`, binary(s.target, `bad${i}`, 5, s.log)]),
+    ...Array.from({ length: 12 }, (_, i) => [`f${i}`, binary(s.target, `flaky${i}`, 1, s.log)]),
+  ]);
+  const steps = [...Array.from({ length: 25 }, (_, i) => [`step ${i}`, "-", "true"]), RUST];
+  const r = check(s, steps);
+  assert.equal(r.status, 1);
+  const mailed = r.stdout.trimEnd().split("\n").slice(-60).join("\n");
+  assert.match(mailed, /^land-check summary /m, "the summary header is in the mailed tail");
+  assert.match(mailed, /rust tests +FAILED/);
+  const failed = (mailed.match(/ {2}FAILED: /g) ?? []).length;
+  assert.ok(failed >= 1 && failed < 20, `${failed} failed named`);
+  assert.match(mailed, new RegExp(` {2}… and ${25 - failed} more: see the log\\n`));
+  assert.equal((mailed.match(/ {2}FLAKY: /g) ?? []).length, 10);
+});
+
 /** A PATH holding only `tools` (links to the real git, fakes for the rest): no cargo, node… unless named. */
 function onlyTools(tools) {
   const dir = fixtureRoot({});
@@ -335,24 +353,46 @@ test("FIN_NODE_TEST_PREBUILT=1 reaches the test group only, and only after a fin
   assert.deepEqual(seen(null), ["a=", "after=", "b=", "before="], "no build step: vitest's setup builds");
 });
 
-test("packages/fin-node/test/build.ts skips the build under FIN_NODE_TEST_PREBUILT=1 and still sweeps leftovers", { skip: SKIP }, () => {
+test("packages/fin-node/test/build.ts under FIN_NODE_TEST_PREBUILT=1: no build, the sweep still runs, missing files fail", { skip: SKIP }, () => {
   const build = new URL("../packages/fin-node/test/build.ts", import.meta.url).pathname;
-  const run = (env) => {
+  const native = new URL("../packages/fin-node/test/native/", import.meta.url).pathname;
+  const run = (env, code = "m.default();") => {
     const bin = fixtureRoot({});
     const log = join(bin, "pnpm.log");
     writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> ${log}\n`);
     chmodSync(join(bin, "pnpm"), 0o755);
-    const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(build)}); m.default();`], {
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(build)}); ${code}`], {
       encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env },
     });
-    assert.equal(r.status, 0, r.stderr);
+    let calls = "";
     try {
-      return readFileSync(log, "utf8").trim();
+      calls = readFileSync(log, "utf8").trim();
     } catch {
-      return "";
+      // never called
     }
+    return { r, calls };
   };
-  assert.equal(run({ FIN_NODE_TEST_PREBUILT: "1" }), "");
-  assert.equal(run({ FIN_NODE_TEST_PREBUILT: "" }), "pnpm --filter @finisher/fin-node build:test");
-  assert.match(readFileSync(build, "utf8"), /sweepLeftovers\(\);\n.*\n {2}if \(process\.env\.FIN_NODE_TEST_PREBUILT === "1"\) return;/);
+  assert.equal(run({ FIN_NODE_TEST_PREBUILT: "" }).calls, "pnpm --filter @finisher/fin-node build:test");
+  assert.match(readFileSync(build, "utf8"), /sweepLeftovers\(\);\n.*\n {2}if \(process\.env\.FIN_NODE_TEST_PREBUILT === "1"\) return checkPrebuilt\(\);/);
+  // The files the skip relies on: all there, or each missing one named.
+  const full = fixtureRoot({ "fin-node.linux-x64-gnu.node": "", "fin-workers": "", "fin-sandbox-exec": "" });
+  const empty = fixtureRoot({ "fin-workers.exe": "" });
+  const m = run({}, `console.log(JSON.stringify([m.missingPrebuilt(${JSON.stringify(full)}, "linux"), m.missingPrebuilt(${JSON.stringify(empty)}, "win32")]));`);
+  const [none, some] = JSON.parse(m.r.stdout);
+  assert.deepEqual(none, []);
+  assert.deepEqual(some, [join(empty, "*.node"), join(empty, "fin-sandbox-exec.exe")]);
+  // This checkout has no test build: the prebuilt promise fails setup, naming the files and the variable.
+  if (missingHere(native)) {
+    const bad = run({ FIN_NODE_TEST_PREBUILT: "1" });
+    assert.notEqual(bad.r.status, 0);
+    assert.equal(bad.calls, "", "no build");
+    assert.match(bad.r.stderr, /FIN_NODE_TEST_PREBUILT=1 skips fin-node's test-hooks build, but it is missing: .*fin-workers/);
+  }
 });
+const missingHere = (dir) => {
+  try {
+    return !readdirSync(dir).includes("fin-workers");
+  } catch {
+    return true;
+  }
+};

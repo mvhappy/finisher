@@ -18,8 +18,13 @@ ${cases.map(([bin, t, st]) => `  <testsuite name="${bin}" tests="1"><testcase na
 
 test("the selection is a filterset over packages (never -p), with matcher text escaped", () => {
   assert.equal(selection(["fin-core", "fin-store"]), "package(fin-core) | package(fin-store)");
-  assert.deepEqual(nextestArgs(selection(["fin-errors"])), ["nextest", "run", "--release", "--no-fail-fast", "--profile", "land", "-E", "package(fin-errors)"]);
-  assert.deepEqual(nextestArgs("x", { serial: true }).slice(6, 8), ["-j", "1"]);
+  assert.deepEqual(nextestArgs(selection(["fin-errors"])), ["nextest", "run", "--release", "--no-fail-fast", "--profile", "land", "--retries", "0", "--no-tests=warn", "-E", "package(fin-errors)"]);
+  // The rerun is serial and strict about an empty selection; both ignore NEXTEST_RETRIES.
+  assert.deepEqual(nextestArgs("x", { serial: true }), ["nextest", "run", "--release", "--no-fail-fast", "--profile", "land", "--retries", "0", "-j", "1", "-E", "x"]);
+  // With the build step's reuse metadata: no cargo build options, so no build in the test group.
+  const r = nextestArgs("x", { targetDir: "/t", reuse: true });
+  assert.deepEqual(r.slice(0, 6), ["nextest", "run", "--binaries-metadata", "/t/land-nextest-binaries.json", "--cargo-metadata", "/t/land-nextest-cargo.json"]);
+  assert.ok(!r.includes("--release"));
 });
 
 test("the failed list comes from nextest's JUnit report: (binary id, test name), failures and errors", () => {
@@ -86,7 +91,7 @@ test("run goes through nextest with the package filterset and records the failed
   const r = s.go(["run", "fin-a"]);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   const tool = `--tool-config-file land-check:${join(s.target, "land-nextest-tool.toml")}`;
-  assert.ok(s.calls().includes(`cargo nextest run --release --no-fail-fast --profile land ${tool} -E package(fin-a)`), s.calls().join("\n"));
+  assert.ok(s.calls().includes(`cargo nextest run --release --no-fail-fast --profile land --retries 0 --no-tests=warn ${tool} -E package(fin-a)`), s.calls().join("\n"));
   // nextest's store (the JUnit report) goes to the target dir, never the checkout's target/.
   assert.equal(readFileSync(join(s.target, "land-nextest-tool.toml"), "utf8"), `[store]\ndir = ${JSON.stringify(join(s.target, "nextest"))}\n`);
   assert.ok(!s.calls().some((c) => c.startsWith("binary")), "the binary runner did not run");
@@ -115,7 +120,7 @@ test("rerun runs exactly the failed tests, serially, and passes only when they p
   const flaky = join(s.target, "flaky.txt");
   const r = s.go(["rerun"], { LAND_FLAKY_FILE: flaky });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(s.calls().at(-1), `cargo nextest run --release --no-fail-fast --profile land -j 1 --tool-config-file land-check:${join(s.target, "land-nextest-tool.toml")} -E (binary_id(=fin-a::t) & test(=flaky_one))`);
+  assert.equal(s.calls().at(-1), `cargo nextest run --release --no-fail-fast --profile land --retries 0 -j 1 --tool-config-file land-check:${join(s.target, "land-nextest-tool.toml")} -E (binary_id(=fin-a::t) & test(=flaky_one))`);
   assert.match(r.stdout, /\nFLAKY: fin-a::t flaky_one\n/);
   assert.equal(readFileSync(flaky, "utf8"), "fin-a::t flaky_one\n");
   const t = setup({ reports: [first, first], exits: [100, 100] });
@@ -154,4 +159,34 @@ test("LAND_RUST_RUNNER=nextest without nextest is the machine's fault: run exits
   assert.equal(r.status, 2);
   assert.match(r.stdout, /cargo-nextest not found on PATH .*: the queue machine's environment is broken, not this branch/);
   assert.ok(!s.calls().some((c) => c.startsWith("binary")), "no fallback");
+});
+
+test("build writes nextest's reuse metadata; run and rerun then pass it and build nothing", { skip: SKIP }, () => {
+  const s = setup({ reports: [junit([["fin-a::t", "x", "failure"]]), junit([["fin-a::t", "x", "ok"]])], exits: [100, 0] });
+  const meta = JSON.stringify({ packages: [], target_directory: s.target, workspace_root: "/w" });
+  // A fake cargo for the build: metadata, an empty `test --no-run`, a binaries list.
+  const bin = fixtureRoot({});
+  writeFileSync(join(bin, "cargo"), `#!/bin/sh
+case "$1 $2" in
+  "nextest --version") exit 0 ;;
+  "nextest list") echo '{"rust-build-meta":{},"rust-binaries":{}}'; exit 0 ;;
+esac
+[ "$1" = metadata ] && { echo '${meta}'; exit 0; }
+exit 0
+`);
+  chmodSync(join(bin, "cargo"), 0o755);
+  const b = spawnSync(process.execPath, [SCRIPT, "build"], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CARGO_TARGET_DIR: s.target } });
+  assert.equal(b.status, 0, b.stderr);
+  assert.equal(readFileSync(join(s.target, "land-nextest-binaries.json"), "utf8").trim(), '{"rust-build-meta":{},"rust-binaries":{}}');
+  assert.equal(JSON.parse(readFileSync(join(s.target, "land-nextest-cargo.json"), "utf8")).target_directory, s.target);
+  // land-tests.json came from the fake build's empty output: put the test list back for `run`.
+  writeFileSync(join(s.target, "land-tests.json"), JSON.stringify({ tests: [{ crate: "fin-a", exe: "/x" }], linked: [] }));
+  s.go(["run", "fin-a"]);
+  s.go(["rerun"]);
+  const runs = s.calls().filter((c) => c.startsWith("cargo nextest run"));
+  assert.equal(runs.length, 2);
+  for (const c of runs) {
+    assert.match(c, /^cargo nextest run --binaries-metadata \S+land-nextest-binaries\.json --cargo-metadata \S+land-nextest-cargo\.json /);
+    assert.doesNotMatch(c, /--release/);
+  }
 });

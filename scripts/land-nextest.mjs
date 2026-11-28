@@ -1,6 +1,8 @@
 // The land check's Rust tests through cargo-nextest (scripts/land-rust-tests.mjs picks it when it
 // is installed; LAND_RUST_RUNNER=cargo keeps the plain binary runner, CI's `cargo test` way).
 //
+// `build` also writes nextest's reuse-build metadata (binaries-metadata, cargo metadata), so `run`
+// and `rerun` pass it and invoke no cargo build in the test group, beside vitest's binaries.
 // `run` is `cargo nextest run --release --no-fail-fast --profile land -E 'package(a) | …'`: the
 // selection is a filterset, never `-p`, so cargo resolves features over every default member, its
 // build is the one `land-rust-tests.mjs build` already made (a no-op), and nextest runs those
@@ -50,11 +52,39 @@ export function writeToolConfig(targetDir) {
   writeFileSync(toolConfigPath(targetDir), `[store]\ndir = ${JSON.stringify(join(targetDir, "nextest"))}\n`);
 }
 
-/** `cargo nextest run` arguments for a filter; serial for the rerun. */
-export const nextestArgs = (expr, { serial = false, targetDir } = {}) => [
-  "nextest", "run", "--release", "--no-fail-fast", "--profile", PROFILE, ...(serial ? ["-j", "1"] : []),
-  ...(targetDir ? ["--tool-config-file", `land-check:${toolConfigPath(targetDir)}`] : []), "-E", expr,
-];
+/** The reuse-build metadata `build` writes (nextest's binaries list and cargo's metadata): with
+ * them, `run` and `rerun` invoke no cargo build while vitest spawns target/release binaries. */
+export const reusePaths = (targetDir) => ({ binaries: join(targetDir, "land-nextest-binaries.json"), cargo: join(targetDir, "land-nextest-cargo.json") });
+
+/** Writes the reuse-build metadata after the default members' build; false when it could not. */
+export function writeReuseMetadata(targetDir, { root, spawn = spawnSync } = {}) {
+  const p = reusePaths(targetDir);
+  for (const f of Object.values(p)) rmSync(f, { force: true });
+  const opts = { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "inherit"] };
+  const list = spawn("cargo", ["nextest", "list", "--release", "--list-type", "binaries-only", "--message-format", "json"], opts);
+  const meta = spawn("cargo", ["metadata", "--format-version", "1", "--all-features", "--no-deps"], opts);
+  if (list.status !== 0 || meta.status !== 0) return false;
+  writeFileSync(p.binaries, list.stdout);
+  writeFileSync(p.cargo, meta.stdout);
+  return true;
+}
+
+/**
+ * `cargo nextest run` arguments for a filter. Both: no retries whatever NEXTEST_RETRIES says (the
+ * check's own rerun is its only retry). `run`: an empty selection warns, as `cargo test` passes;
+ * the rerun (serial) is strict. With the reuse metadata, no cargo build options and no build.
+ */
+export const nextestArgs = (expr, { serial = false, targetDir, reuse = false } = {}) => {
+  const p = targetDir ? reusePaths(targetDir) : null;
+  return [
+    "nextest", "run",
+    ...(reuse && p ? ["--binaries-metadata", p.binaries, "--cargo-metadata", p.cargo] : ["--release"]),
+    "--no-fail-fast", "--profile", PROFILE, "--retries", "0",
+    ...(serial ? ["-j", "1"] : ["--no-tests=warn"]),
+    ...(targetDir ? ["--tool-config-file", `land-check:${toolConfigPath(targetDir)}`] : []), "-E", expr,
+  ];
+};
+const haveReuse = (targetDir) => Object.values(reusePaths(targetDir)).every((f) => existsSync(f));
 
 /** Writes the failed tests' names to $LAND_FAILED_FILE (land-check.sh's closing block). */
 export function recordFailed(names, env = process.env) {
@@ -84,7 +114,9 @@ const label = (f) => `${f.binaryId} ${f.name}`;
 export function nextestRun(crates, { targetDir, failedFile, root, spawn = spawnSync }) {
   rmSync(junitPath(targetDir), { force: true });
   writeToolConfig(targetDir);
-  const r = spawn("cargo", nextestArgs(selection(crates), { targetDir }), { cwd: root, stdio: "inherit" });
+  const reuse = haveReuse(targetDir);
+  if (!reuse) console.log("land-rust-tests: no reuse-build metadata from the build step: nextest builds (a no-op) before it runs");
+  const r = spawn("cargo", nextestArgs(selection(crates), { targetDir, reuse }), { cwd: root, stdio: "inherit" });
   const status = r.status ?? 1;
   const cases = readJunit(targetDir);
   const failed = (cases ?? []).filter((c) => !c.ok).map(({ binaryId, name }) => ({ binaryId, name }));
@@ -109,7 +141,7 @@ export function nextestRerun(failed, { targetDir, root, spawn = spawnSync, env =
   rmSync(junitPath(targetDir), { force: true });
   writeToolConfig(targetDir);
   console.log(`land-rust-tests: rerunning ${failed.length} failed test(s) through nextest, one at a time`);
-  const r = spawn("cargo", nextestArgs(rerunFilter(failed), { serial: true, targetDir }), { cwd: root, stdio: "inherit" });
+  const r = spawn("cargo", nextestArgs(rerunFilter(failed), { serial: true, targetDir, reuse: haveReuse(targetDir) }), { cwd: root, stdio: "inherit" });
   const status = r.status ?? 1;
   const v = nextestVerdict(failed, readJunit(targetDir), status);
   for (const f of v.flaky) console.log(`\nFLAKY: ${label(f)}\n  failed beside the other tests, passed when rerun alone`);
