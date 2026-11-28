@@ -157,3 +157,49 @@ fn the_count_is_num_bytes_in_nal_units() {
     assert_eq!(nal_bytes(&[0, 2, 1, 2, 0, 1, 7], 2), 3);
     assert_eq!(nal_bytes(&[], 4), 0);
 }
+
+/// Re-check of 7a44c1154, finding 1: the prefix length is the record's `lengthSizeMinusOne`
+/// (byte 4's low two bits), not a fixed 4. A record of 2-byte lengths (`0xfd`) and samples of
+/// twelve NAL units each (2-byte lengths hold at most 65,535): 783,360 bytes of NAL units pass
+/// access unit 0's limit at High 4.0, one more does not.
+#[test]
+fn the_prefix_length_is_the_records() {
+    let mut record = avcc(100, 40, &HIGH_SPS);
+    record[4] = 0xfd;
+    let two = |last: usize| {
+        let mut s = Vec::new();
+        for n in [65_535; 11].into_iter().chain([last]) {
+            s.extend((n as u16).to_be_bytes());
+            s.push(0x65);
+            s.resize(s.len() + n - 1, 0xaa);
+        }
+        s
+    };
+    let (at_limit, past) = (two(62_475), two(62_476));
+    assert_eq!(at_limit.len(), 783_360 + 2 * 12);
+    let measure = || Measure::from_avcc("mf-ms", &record, 8_160, 30).unwrap();
+    measure().sample(0, &at_limit).unwrap();
+    let e = measure().sample(0, &past).unwrap_err();
+    assert_eq!(limit(&e).2, &json!("minCr"));
+}
+
+/// Re-check of 7a44c1154, finding 2: a failure's `fits` covers the stream only up to where it
+/// stopped, and says so: `measuredAccessUnits` and the message's "measured up to access unit".
+#[test]
+fn a_failure_names_how_much_was_measured() {
+    let mut m = social();
+    let au = sample(&[250_000]);
+    let e = (0..30)
+        .find_map(|i| m.sample(i, &au).err())
+        .expect("an underflow");
+    let at = e.details["accessUnit"].as_u64().unwrap();
+    assert_eq!(e.details["measuredAccessUnits"], json!(at + 1));
+    assert!(
+        e.message
+            .contains(&format!("(measured up to access unit {at})")),
+        "{}",
+        e.message
+    );
+    let e = social().sample(0, &sample(&[875_000])).unwrap_err();
+    assert_eq!(e.details["measuredAccessUnits"], json!(1));
+}

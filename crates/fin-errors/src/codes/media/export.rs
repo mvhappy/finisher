@@ -21,7 +21,8 @@
 //! that breaks it: the export stops there): `level` the level signalled, `fits` the smallest
 //! level that admits the stream up to there (null past 6.2), `limit` `hrd` (its reference
 //! decoder) or `minCr` (an access unit past its compression ratio), `accessUnit` where,
-//! `worstSecondBits` its worst second; the fix offers `av1-web`. A record the check cannot hold
+//! `worstSecondBits` its worst second up to there, `measuredAccessUnits` how many access units
+//! were measured (the message says "measured up to access unit N"); the fix offers `av1-web`. A record the check cannot hold
 //! the stream to fails before a sample with no `fits`: `limit` `fields` (its SPS may code
 //! fields) or `record` (too short, no SPS it can read, or a level Table A-1 lacks; `level` null
 //! when the record names none). Failing is the interim until the owner decides whether such a

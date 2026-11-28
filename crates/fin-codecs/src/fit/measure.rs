@@ -115,6 +115,7 @@ impl Measure {
             self.level,
             self.shape.profile,
             &f,
+            self.aus.len(),
         ))
     }
 }
@@ -145,8 +146,15 @@ pub fn nal_bytes(sample: &[u8], length: usize) -> u64 {
 /// such a stream is re-signalled at the smallest level that fits): `level`, `fits` (that level,
 /// or null past 6.2; the stream measured up to the access unit that broke the level, where the
 /// export stopped), `limit` (`hrd`: its reference decoder underflowed; `minCr`: an access unit
-/// past its compression ratio), `accessUnit` (where) and `worstSecondBits`.
-pub fn level_error(backend: &str, level: H264Level, profile: Profile, f: &LevelFit) -> CoreError {
+/// past its compression ratio), `accessUnit` (where), `worstSecondBits` and
+/// `measuredAccessUnits` (the `measured` access units `f` covers; the message says so too).
+pub fn level_error(
+    backend: &str,
+    level: H264Level,
+    profile: Profile,
+    f: &LevelFit,
+    measured: usize,
+) -> CoreError {
     let mbit = |bits: u64| bits as f64 / 1e6;
     let (limit, at, why) = match (f.underflow, f.oversize) {
         (Some(u), _) => (
@@ -178,7 +186,11 @@ pub fn level_error(backend: &str, level: H264Level, profile: Profile, f: &LevelF
     };
     CoreError::new(
         "ENCODE_FAILED",
-        format!("the export's H.264 stream breaks level {level}, which it signals: {why}"),
+        format!(
+            "the export's H.264 stream breaks level {level}, which it signals: {why} (measured \
+             up to access unit {})",
+            measured.saturating_sub(1)
+        ),
     )
     .with_details(json!({
         "backend": backend,
@@ -188,6 +200,7 @@ pub fn level_error(backend: &str, level: H264Level, profile: Profile, f: &LevelF
         "limit": limit,
         "accessUnit": at,
         "worstSecondBits": f.worst_second,
+        "measuredAccessUnits": measured,
     }))
     .with_fix(FIX)
 }
