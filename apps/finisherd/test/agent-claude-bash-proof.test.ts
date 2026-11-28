@@ -216,6 +216,15 @@ describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
     }, data);
   });
 
+  test("refused_socket_proof_leaves_no_socket (#845)", async () => {
+    const cli = install("refuse");
+    await inBox(async (box) => {
+      expect(await runBashProof({ box, plan: plan(box, cli.binary, "/fin/server.sock"), os: "darwin", kind: "socket", timeoutMs: 20_000 })).toBe("refused");
+      const project = dirname(dirname(box.workspace));
+      expect(readdirSync(project).filter((n) => n.endsWith(".sock"))).toEqual([]);
+    });
+  });
+
   test("no_answer_is_no_proof: a CLI without `mcp serve` leaves it unproven", async () => {
     const cli = install("exit");
     await inBox(async (box) => expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "linux", kind: "tcp", timeoutMs: 5_000 })).toBeUndefined());

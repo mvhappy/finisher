@@ -130,12 +130,15 @@ export interface BashProofInput {
  * macOS (107 on Linux), and the host directory sits deep in server data
  * (`<server-data>/agents/host-<ulid>/tmp/`, past 103 under `~/Library/Application Support`). A
  * host sandbox's workspace is `<host project>/workspace/<host id>` (`openHostSandbox`): the host
- * project folder, private and outside server data under the temporary directory
- * (`ensureHostProject`), takes the socket under a name of its own; any other box keeps `tmp`.
+ * project folder `fin-host-<hash>`, private and outside server data under the temporary
+ * directory (`ensureHostProject`), takes the socket under a name of its own (98 bytes under
+ * macOS's own temporary directory). The box only reads that folder (it writes its workspace
+ * alone), so nothing it runs can replace the listener. Any other box keeps `tmp`.
  */
 export function proofSocketDir(workspace: string, tmp: string): string {
   const workspaces = dirname(workspace);
-  return basename(workspaces) === "workspace" ? dirname(workspaces) : tmp;
+  const project = dirname(workspaces);
+  return basename(workspaces) === "workspace" && basename(project).startsWith("fin-host-") ? project : tmp;
 }
 
 async function listen(kind: "tcp" | "socket", dir: string): Promise<{ endpoint: string; reached: () => number; close: () => Promise<void> }> {
@@ -146,8 +149,7 @@ async function listen(kind: "tcp" | "socket", dir: string): Promise<{ endpoint: 
   });
   let endpoint: string;
   if (kind === "socket") {
-    endpoint = join(dir, `proof-${randomBytes(4).toString("hex")}.sock`);
-    await rm(endpoint, { force: true });
+    endpoint = join(dir, `p-${randomBytes(4).toString("hex")}.sock`);
     await new Promise<void>((resolve, reject) => server.once("error", reject).listen(endpoint, resolve));
   } else {
     await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
