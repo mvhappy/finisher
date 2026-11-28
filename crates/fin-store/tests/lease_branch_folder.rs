@@ -10,6 +10,9 @@
 //! moves only when a test advances it; the beat thread polls every 2 ms of real time, so a test
 //! waits for what it expects, never sleeps for it.
 
+#[path = "integration_support/move_folder.rs"]
+mod move_folder;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +28,7 @@ use fin_store::lease::record::{self, BranchRecord};
 use fin_store::lease::scheduler::Handle;
 use fin_store::lease::{FakeClock, LostKind, Params, names};
 use fin_store::storage_kind::StorageKind;
+use move_folder::move_folder;
 use tempfile::TempDir;
 
 const PROJECT: &str = "01jprojectprojectprojectpr";
@@ -160,19 +164,19 @@ impl Env {
     fn copy_put_at_the_path(&self) -> Vec<u8> {
         let copy = self.tmp.path().join("copy");
         copy_dir(&self.p, &copy);
-        fs::rename(&self.p, self.away()).unwrap();
-        fs::rename(&copy, &self.p).unwrap();
+        move_folder(&self.p, self.away()).unwrap();
+        move_folder(&copy, &self.p).unwrap();
         fs::read(record_path(&self.dot)).unwrap()
     }
 
     /// The project folder renamed away and another project's folder `Q`, its `main` held by
     /// another server, put at its path: that lease and its record.
     fn other_project_at_the_path(&self) -> (Box<dyn HeldLease>, BranchRecord) {
-        fs::rename(&self.p, self.away()).unwrap();
+        move_folder(&self.p, self.away()).unwrap();
         let (_, qdot) = project(self.tmp.path(), "Q");
         let b = authority(&qdot, &self.c, PROJECT_Q, RUN_B);
         let theirs = take(&b, Holder::new(OTHER).with_activity(&Activity::new()));
-        fs::rename(self.tmp.path().join("Q"), &self.p).unwrap();
+        move_folder(self.tmp.path().join("Q"), &self.p).unwrap();
         let r = rec(&self.dot);
         (theirs, r)
     }
@@ -203,8 +207,8 @@ impl Env {
             swapped.clone(),
         );
         t.before_next_release_write(move || {
-            fs::rename(&p, &away).unwrap();
-            fs::rename(&q, &p).unwrap();
+            move_folder(&p, &away).unwrap();
+            move_folder(&q, &p).unwrap();
             done.store(true, Ordering::SeqCst);
         });
         swapped
@@ -274,7 +278,7 @@ fn a_holder_release_of_a_swapped_folder_reaches_the_folder_acquired() {
 fn a_holder_release_of_a_removed_folder_lands_where_it_went() {
     let e = env();
     let (l, _t) = e.take(&Activity::new());
-    fs::rename(&e.p, e.away()).unwrap();
+    move_folder(&e.p, e.away()).unwrap();
     assert!(l.release());
     assert!(rec(&e.away_dot()).released);
     assert!(!e.p.exists(), "nothing made at the old path");
@@ -310,7 +314,7 @@ fn a_holder_lease_lost_in_its_own_folder_never_releases_after_the_folder_moves()
     let theirs = BranchRecord::new(&other, RUN_B, 7, &other, 0);
     fin_store::fsio::write_in_place(&record_path(&e.dot), &record::encode_branch(&theirs)).unwrap();
     assert!(l.check().is_err());
-    fs::rename(&e.p, e.away()).unwrap();
+    move_folder(&e.p, e.away()).unwrap();
     assert!(!l.release());
     assert_eq!(rec(&e.away_dot()), theirs, "untouched");
 }
@@ -319,7 +323,7 @@ fn a_holder_lease_lost_in_its_own_folder_never_releases_after_the_folder_moves()
 fn a_moved_holder_lease_past_its_self_fence_deadline_never_releases() {
     let e = env();
     let (l, _t) = e.take(&Activity::new());
-    fs::rename(&e.p, e.away()).unwrap();
+    move_folder(&e.p, e.away()).unwrap();
     branch(&*l).fail_heartbeats(u32::MAX);
     e.c.advance(s(21));
     assert!(!l.release());
@@ -338,7 +342,7 @@ fn a_holder_lease_released_idle_never_releases_again_after_its_folder_moved() {
     let other = names::own_id(PROJECT, OTHER);
     let theirs = BranchRecord::new(&other, RUN_B, 2, &other, 0);
     fin_store::fsio::write_in_place(&record_path(&e.dot), &record::encode_branch(&theirs)).unwrap();
-    fs::rename(&e.p, e.away()).unwrap();
+    move_folder(&e.p, e.away()).unwrap();
     assert!(!l.release());
     assert_eq!(rec(&e.away_dot()), theirs, "untouched");
 }
@@ -531,7 +535,7 @@ impl Env {
 
     /// The project folder renamed away and a new one put at its path (its `leases/` made).
     fn swap_in_a_new_folder(&self) {
-        fs::rename(&self.p, self.away()).unwrap();
+        move_folder(&self.p, self.away()).unwrap();
         fs::create_dir_all(self.dot.join(names::LEASES_DIR)).unwrap();
     }
 }
@@ -573,8 +577,8 @@ fn a_same_run_copy_at_the_path_after_the_original_stopped_is_re_taken_at_once_at
     drop(l);
     eventually("its entry leaves the table", || t.held() == 0);
     let ours = fs::read(record_path(&e.dot)).unwrap();
-    fs::rename(&e.p, e.away()).unwrap();
-    fs::rename(&copy, &e.p).unwrap();
+    move_folder(&e.p, e.away()).unwrap();
+    move_folder(&copy, &e.p).unwrap();
     assert_eq!(
         fs::read(record_path(&e.dot)).unwrap(),
         ours,
@@ -629,7 +633,7 @@ fn a_stopped_lease_reached_through_a_renamed_parent_is_re_taken_at_once() {
     let e = env();
     let _t = e.stopped();
     let q = e.tmp.path().join("Q");
-    fs::rename(&e.p, &q).unwrap();
+    move_folder(&e.p, &q).unwrap();
     let a = authority(&q.join(".finisher"), &e.c, PROJECT, &e.run);
     let l = take(&a, Holder::new(ME).with_activity(&Activity::new()));
     assert_eq!(l.epoch(), 2);
@@ -651,7 +655,7 @@ fn a_release_never_writes_through_a_linked_leases_dir() {
         let theirs = fs::read(record_path(&qdot)).unwrap();
         let mine = fs::read(record_path(&e.dot)).unwrap();
         let moved = e.dot.join("leases.mine");
-        fs::rename(e.dot.join(names::LEASES_DIR), &moved).unwrap();
+        move_folder(e.dot.join(names::LEASES_DIR), &moved).unwrap();
         std::os::unix::fs::symlink(qdot.join(names::LEASES_DIR), e.dot.join(names::LEASES_DIR))
             .unwrap();
         if holder_release {
@@ -694,9 +698,9 @@ fn a_release_racing_a_folder_swapper_never_writes_another_folder() {
             let (p, q, t) = (e.p.clone(), q.clone(), e.tmp.path().join("T"));
             std::thread::spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
-                    fs::rename(&p, &t).unwrap();
-                    fs::rename(&q, &p).unwrap();
-                    fs::rename(&t, &q).unwrap();
+                    move_folder(&p, &t).unwrap();
+                    move_folder(&q, &p).unwrap();
+                    move_folder(&t, &q).unwrap();
                 }
             })
         };
