@@ -1,7 +1,8 @@
 // The real speech tasks' checks discriminate (plan 7H Task 12): a near miss of the oracle must
 // fail. Each test runs `pnpm eval check` on a copy of a task in `evals/tasks/` whose oracle is
-// changed, through the fake harness against a real `finisherd`, on the cached corpus fixtures;
-// without them (`FIN_MEDIA_FIXTURES` unset or not filled) it is skipped.
+// changed, through the fake harness against a real `finisherd`, on the cached corpus fixtures.
+// Without them (`FIN_MEDIA_FIXTURES` unset or not filled) a test skips with a notice, and fails
+// under `FIN_REQUIRE_MEDIA=1` (the media tests' convention).
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -75,16 +76,30 @@ async function check(root: string) {
   return { code, out: lines.join("\n") };
 }
 
+/** The kept source time of `oracle`'s `clip insert` lines, in microseconds. */
+const keptUs = (oracle: string[][]): number => oracle.filter((l) => l[1] === "insert").reduce((n, l) => n + us(l[l.indexOf("--dur") + 1]!), 0);
+
+const REQUIRE = process.env.FIN_REQUIRE_MEDIA === "1";
+/** Whether a test on `task` runs: its fixtures are cached, or `FIN_REQUIRE_MEDIA=1` makes it run (and fail) without them. */
+function runs(task: EvalTask): boolean {
+  if (cached(task) || REQUIRE) return true;
+  process.stderr.write(`notice: skipping ${task.id}'s near-miss test: its fixtures are not in FIN_MEDIA_FIXTURES (fill it with \`pnpm eval fixtures derive <id>\`; FIN_REQUIRE_MEDIA=1 makes this a failure)\n`);
+  return false;
+}
+
 const fillers = realTask("ami-fillers");
 
 describe("the speech tasks' checks catch a near miss", () => {
-  it.skipIf(!cached(fillers))("ami_fillers_refuses_a_lost_pm_sentence: cutting one 13-word PM sentence with the fillers fails kept-pm", async () => {
+  it.runIf(runs(fillers))("ami_fillers_refuses_a_lost_pm_sentence: cutting one 13-word PM sentence with the fillers fails kept-pm", async () => {
+    if (!cached(fillers)) throw new Error("FIN_REQUIRE_MEDIA=1 but ami-fillers' fixtures are not all in FIN_MEDIA_FIXTURES");
     // "So we're gonna have like individual work and then a meeting about it" (ES2002a.B, 94.43 s
     // to 97.92 s of the segment): 13 of the project manager's 212 words.
     // Without its reference, so the checks alone judge the mutant (word keep F1 < 1 would fail it anyway).
     const { reference: _ref, ...rest } = fillers;
     const mutant: EvalTask = { ...rest, oracle: without(fillers.oracle, 94_430_000, 97_920_000) };
-    expect(mutant.oracle.length).toBeGreaterThan(fillers.oracle.length - 1);
+    // The cut happened: the oracle changed and keeps exactly the sentence's 3.49 s less.
+    expect(mutant.oracle).not.toEqual(fillers.oracle);
+    expect(keptUs(fillers.oracle) - keptUs(mutant.oracle)).toBe(3_490_000);
     const r = await check(checkoutOf(mutant));
     expect(r.code, r.out).toBe(1);
     expect(r.out).toMatch(/check ami-fillers: FAIL.*kept-pm/s);

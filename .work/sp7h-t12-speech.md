@@ -24,4 +24,4 @@ Owner answers the questions below; then build caption-too-long (or drop it from 
   needs ["8C"] (as planned) or add a need that skips it until diarization exists?
 
 ## Last verification
-2026-11-28 (after the review fixes): `pnpm eval check` 9/9 ok; cold rebuild 226 MB, hashes match; `node scripts/gates.mjs` 59/59; script tests 76/76; eval tests touched 42/42; eval package tests touched pass (record.test needs a test-hooks default fin-node).
+2026-11-28 (after the re-check fixes): speech-tasks test cached and with FIN_REQUIRE_MEDIA=1; `pnpm eval check` 9/9 ok; cold rebuild 226 MB, hashes match; `node scripts/gates.mjs` 59/59; script tests 76/76; eval tests touched 42/42; eval package tests touched pass (record.test needs a test-hooks default fin-node).

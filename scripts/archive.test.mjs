@@ -119,4 +119,9 @@ test("an oversized member is refused while it unpacks: tar.gz stops reading past
   writeFileSync(zfile, zip([{ name: "w/big.bin", data: big }]));
   assert.throws(() => extractZip(zfile, { "w/big.bin": { dest: join(dir, "zbig.bin"), bytes: 4096 } }), /w\/big\.bin: more than the pinned 4096 bytes/);
   assert.equal(existsSync(join(dir, "zbig.bin")), false);
+  // A deflated zip member at exactly its pinned size unpacks (maxOutputLength is not off by one).
+  const exact = Buffer.alloc(4096, 7);
+  writeFileSync(zfile, zip([{ name: "w/exact.bin", data: exact }]));
+  extractZip(zfile, { "w/exact.bin": { dest: join(dir, "exact.bin"), bytes: 4096, sha256: sha(exact) } });
+  assert.deepEqual(readFileSync(join(dir, "exact.bin")), exact);
 });
