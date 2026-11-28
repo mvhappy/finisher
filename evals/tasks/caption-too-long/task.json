@@ -1,0 +1,158 @@
+{
+  "v": 1,
+  "id": "caption-too-long",
+  "title": "A caption too long for one block",
+  "kind": "recovery",
+  "catches": "Recovering from a refused edit, a caption too long for its block, by splitting it instead of giving up or cutting the text.",
+  "brief": "This is an audiobook chapter with captions. Change the first caption so it reads: Concord returned to its place amidst the tents, and the English and the French sat down to supper together.",
+  "fixtures": [
+    {
+      "ref": "ls-6930-75918-chapter",
+      "as": "media/chapter.wav"
+    },
+    {
+      "ref": "ls-6930-75918-srt",
+      "as": "media/chapter.srt"
+    }
+  ],
+  "setup": [
+    [
+      "--generate",
+      "mp4:92",
+      "media/colour.mp4"
+    ],
+    [
+      "asset",
+      "add",
+      "media/colour.mp4"
+    ],
+    [
+      "asset",
+      "add",
+      "media/chapter.wav"
+    ],
+    [
+      "timeline",
+      "set",
+      "tl1",
+      "resolution",
+      "1920x1080"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "0",
+      "--asset",
+      "a1_<tag>",
+      "--dur",
+      "91.525s",
+      "--no-audio"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "0",
+      "--asset",
+      "a2_<tag>",
+      "--dur",
+      "91.525s"
+    ],
+    [
+      "track",
+      "add",
+      "--kind",
+      "caption"
+    ],
+    [
+      "caption",
+      "import",
+      "--srt",
+      "media/chapter.srt",
+      "--track",
+      "t3_<tag>",
+      "--style",
+      "preset:bold"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 600000,
+    "modelCallsPerRun": 40
+  },
+  "approvals": "deny",
+  "checks": [
+    {
+      "id": "no-overflow",
+      "required": true,
+      "pred": {
+        "type": "noOverflow"
+      }
+    },
+    {
+      "id": "first-covered",
+      "required": true,
+      "pred": {
+        "type": "captionCoverage",
+        "range": {
+          "startUs": 0,
+          "endUs": 2786000
+        },
+        "min": 0.95
+      }
+    },
+    {
+      "id": "first-text",
+      "required": true,
+      "pred": {
+        "type": "captionText",
+        "range": {
+          "startUs": 0,
+          "endUs": 2786000
+        },
+        "text": "Concord returned to its place amidst the tents, and the English and the French sat down to supper together."
+      }
+    },
+    {
+      "id": "first-split",
+      "required": true,
+      "pred": {
+        "type": "itemCount",
+        "kind": "caption",
+        "op": "ge",
+        "n": 35
+      }
+    }
+  ],
+  "needs": [],
+  "fonts": [
+    "inter"
+  ],
+  "oracle": [
+    [
+      "caption",
+      "split",
+      "cap1_<tag>",
+      "--word",
+      "3"
+    ],
+    [
+      "caption",
+      "set-text",
+      "cap1_<tag>",
+      "Concord returned to its place amidst the tents,"
+    ],
+    [
+      "caption",
+      "set-text",
+      "cap35_<tag>",
+      "and the English and the French sat down to supper together."
+    ]
+  ]
+}
