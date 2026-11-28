@@ -1,8 +1,9 @@
 //! What the model rows share: the pinned runtime, the model store and the fixture clips.
 //!
 //! - The runtime: `$FIN_ONNXRUNTIME_DIR`, else where `scripts/fetch-onnxruntime.mjs` puts it.
-//! - The models: `$FIN_MODELS_DIR/<sha256>/` per row of the speech plugin's `models.lock.json`
-//!   (the layout `scripts/models/convert/convert.py --store` writes).
+//! - The models: `$FIN_MODELS_DIR/<sha256>/` per fetched row of the speech plugin's
+//!   `models.lock.json` (the layout `scripts/models/convert/convert.py --store` writes); the
+//!   `trained` rows ship in the package's `data/` and are not looked up there.
 //! - The clips: `$FIN_SPEECH_FIXTURES` (else the git-ignored `.cache/speech-fixtures/`), as
 //!   `scripts/speech-fixtures.mjs` extracts them.
 //!
@@ -102,6 +103,10 @@ fn build() -> Option<Env> {
     let mut dirs = BTreeMap::new();
     let mut env_roots = vec![(onnx::RUNTIME_HANDLE.to_owned(), ort.clone())];
     for m in lock["models"].as_array().unwrap() {
+        // Our own trained boundary models ship in the package's `data/`, never in the store.
+        if m["source"] == "trained" {
+            continue;
+        }
         let id = m["id"].as_str().unwrap().to_owned();
         let sha = m["sha256"].as_str().unwrap().to_owned();
         let files: Vec<String> = m["files"]

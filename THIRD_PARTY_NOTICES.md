@@ -1065,6 +1065,20 @@ own model card and `conversion.json`: `finisher-editor/finisher-parakeet-tdt-0.6
 `finisher-editor/finisher-wav2vec2-base-960h-onnx` at `3d182528`; the lock pins those commits and
 each file's SHA-256 (`scripts/check-model-pins.mjs`).
 
+### Word-boundary models (sub-project 8C Task 24) — shipped in the package
+`data/boundary-start-v1.bin` and `data/boundary-end-v1.bin` in `resources/plugins/bundled/speech/`
+are Finisher's own gradient-boosted tree models (MIT, this repository's `LICENSE`), trained by the
+project. Training data, all permissively licensed: LibriSpeech train-clean-100 and
+train-clean-360 (OpenSLR 12, CC BY 4.0, by Vassil Panayotov, Guoguo Chen, Daniel Povey and
+Sanjeev Khudanpur), Multilingual LibriSpeech train de/es/fr/pt (OpenSLR 94, CC BY 4.0, Pratap
+et al.) and 327 MUSAN music files (OpenSLR 17, CC BY 4.0, by David Snyder, Guoguo Chen and Daniel
+Povey; each file public domain or CC BY under its own LICENSE entry). The reference timings came
+from Montreal Forced Aligner (MIT) runs with acoustic models the project trained. No third-party
+file is included in either model. The data cards `cards/boundary-start.md` and
+`cards/boundary-end.md` list every corpus archive, the music files with their licences and
+sources, the training tools and the validation results; `models.lock.json` pins both files by
+SHA-256 (`source: trained`).
+
 ## LanceDB (Apache-2.0)
 status: planned
 

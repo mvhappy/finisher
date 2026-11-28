@@ -101,9 +101,28 @@ fn shipped_model_size_under_1mib() {
     }
 }
 
-/// `(predict bits, correction ms)` per vector, start model then end model.
-const EXPECTED_START: [(u64, i64); 8] = [(0, 0); 8];
-const EXPECTED_END: [(u64, i64); 8] = [(0, 0); 8];
+/// `(predict bits, correction ms)` per vector: the `f64` bits of `Model::predict` and
+/// `rules::correction_ms` (rounded, clamped to ±200 ms).
+const EXPECTED_START: [(u64, i64); 8] = [
+    (0xc0553f2006a79000, -85),
+    (0xc060168056c7e000, -129),
+    (0xc051d9369b800000, -71),
+    (0xc05eb38eb4d37000, -123),
+    (0xc05a7584c07ae000, -106),
+    (0xc0584f09bf658000, -97),
+    (0xc05830ddaeb03000, -97),
+    (0xc055073797cf4000, -84),
+];
+const EXPECTED_END: [(u64, i64); 8] = [
+    (0x4042a9e2cd420000, 37),
+    (0xc03dbcb0dcedc000, -30),
+    (0xc0327d55650a0000, -18),
+    (0x3fe123162f100000, 1),
+    (0xc03ef96ad9780000, -31),
+    (0x4027037802b78000, 12),
+    (0x4034c6e548794000, 21),
+    (0xc0219b812f140000, -9),
+];
 
 #[test]
 fn a0_shipped_model_predictions() {
