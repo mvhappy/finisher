@@ -1962,5 +1962,14 @@ The interpolation removes the staircase in both, and it never ran backwards. Aft
 - **The Intel UHD 620-class iGPU (D31 minimum): owed: no host.** None of the §14 rows ran on one.
 - **§14's playback row and the composite GPU time:** owed as on macOS (§30.6).
 - **Every timing row of §31.7, and the A/V and clock rows, on a quiet machine:** owed. This run's numbers were taken with a VM that is not Finisher's holding the CPU at 67–98 %.
-- **The two Decision 8 rows on this host after `849a001c4`** (`compositor_provider_draws`, `sampling_rule_frame_ids`, expected to pass through AV1 proxies): see §31.9. macOS keeps H.264 proxies (VideoToolbox); lane e to confirm on the Mac.
+- **Decision 8's request on macOS** after `849a001c4`: macOS keeps H.264 proxies (VideoToolbox is the server's own); lane e to confirm on the Mac. On Windows both rows pass (§31.9).
 - **finisherd's `auto` store with a keychain that refuses writes** (§31.1): it exits `SECRET_STORE_UNAVAILABLE` instead of the documented fall-back to the file store. Outside 6F; filed separately. Every test launcher now uses the file store and a gate holds it (§31.1). The test servers' entries are still in this host's Credential Manager, which stays full until they are removed, and the macOS runs of Task 24 (and earlier e2e runs there) may have left entries in that Mac's Keychain the same way.
+
+### 31.9 After the follow-up fixes (2026-11-28, 10:55–11:15 CET)
+
+After `849a001c4` (Decision 8's request), the review fixes (`60962cc66`, `548adaad8`, `488ecd388`) and a merge of the integration branch, which brought 6E's Media Foundation DX12 encoder: `player sampling av-sync clock` in the three shells, on a fresh build of the same machine (CPU mean 39 %, the VM's share 26 %; the Chromium rerun 91 %, 73 %).
+
+- **All 24 rows pass.** Chromium's first four failed at their first harness server, which did not start within the fixture's 120 s on the fresh clone; rerun, all six of its rows pass.
+- **Decision 8 on this host:** the server's probe now qualifies a hardware H.264 encoder (`mf-dx12` on the RX 9070 XT, intra-only) beside `mf-ms` and SVT-AV1, so its own proxy is H.264. The pool names no codec and takes it: `sampling_rule_frame_ids` and `compositor_provider_draws` pass in every shell through H.264 proxies decoded by `D3D11VideoDecoder` (`sampling: proxy codec h264`). The AV1 case (a server whose only H.264 encoder is a software one, as before the merge) is `h264_preference_takes_the_servers_own_proxy`.
+- **The audio clock:** median 0.28–0.33 ms off the line, p99 1.2–2.9 ms; the pairs' own jitter is unchanged (2.3–2.4 ms at the median); the clock held at 0–1 reads of about 10,000.
+- **The in-page A/V row** with the tap's clock fed continuously: beep mapping spread 0.9–1.7 ms (CI ≤ 5 ms), p95 |offset| 8.3–13.5 ms (CI 33.3 ms), late fraction 0.10–0.13.
