@@ -7,6 +7,7 @@
 // long to read. Real files, engine and probe (`support/refresh-harness.ts`).
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { FinError } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { MediaCache, probe } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -620,11 +621,12 @@ describe("merges, drops and long logs", () => {
   // Review 5, must-fix 2: only the gap `check_contiguous` reports (`seq`, `found`, no `reason`) is a
   // log not read; any other `DB_ERROR` (SQLite, decode, `DISCONNECTED`, no snapshot) is the
   // server's error, not "nothing to undo".
-  const GAP = { code: "DB_ERROR", message: 'branch "main" has no record at seq 9, which its lineage needs', details: { branch: "main", seq: 9, found: null } };
+  // What a failed read rejects with: a `FinError` (an `Error`, review 6 item 2: its code is logged too).
+  const GAP = new FinError({ code: "DB_ERROR", message: 'branch "main" has no record at seq 9, which its lineage needs', details: { branch: "main", seq: 9, found: null } });
   const NOT_GAPS = [
-    { code: "DB_ERROR", message: "database is locked", details: {} },
-    { code: "DB_ERROR", message: "the store's connection was lost", details: { reason: "DISCONNECTED" } },
-    { code: "DB_ERROR", message: 'branch "main" has no snapshot at or below seq 9', details: { reason: "noSnapshot", branch: "main", seq: 9 } },
+    new FinError({ code: "DB_ERROR", message: "database is locked", details: {} }),
+    new FinError({ code: "DB_ERROR", message: "the store's connection was lost", details: { reason: "DISCONNECTED" } }),
+    new FinError({ code: "DB_ERROR", message: 'branch "main" has no snapshot at or below seq 9', details: { reason: "noSnapshot", branch: "main", seq: 9 } }),
   ];
   const failing = (e: unknown) =>
     ({
