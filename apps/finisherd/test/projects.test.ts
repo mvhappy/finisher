@@ -387,10 +387,14 @@ describe("ProjectRegistry", () => {
   test("a project folder removed while it opens fails the open; put back, it opens writable", async () => {
     const [dir, away] = [join(tmp, "p"), join(tmp, "away")];
     const projectId = await closedProject(dir);
+    const closed = lease(dir);
     const r = await registry({ openedForTest: swapOnce(dir, () => renameSync(dir, away)) });
     expect(await failure(r.open(dir))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
     expect(r.isOpen(projectId)).toBe(false);
-    expect(lease(away)?.released).toBe(releasedThroughHandle || undefined);
+    // The failed engine took no lease (leases are taken on demand, U2 stage 3 Task 6), so it
+    // has nothing to release, through a handle or not: the record is as the close left it, on
+    // every platform (#861).
+    expect(lease(away)).toEqual(closed);
     renameSync(away, dir);
     expect((await run(r.open(dir))).projectId).toBe(projectId);
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
