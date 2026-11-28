@@ -753,6 +753,7 @@ fn every_op_has_a_footprint() {
                     == [
                         (s.item.clone(), Touch::Exists),
                         (s.item.clone(), Touch::Edge(Edge::End)),
+                        (s.item.clone(), Touch::Param("asset".into())),
                     ]
                     && f.creates == [s.id.clone()]
             }

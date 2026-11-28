@@ -12,8 +12,9 @@
 //! - the item and the asset exist (`NOT_FOUND`);
 //! - a clip's new asset is a `media` asset with the stream its track plays
 //!   (`TRACK_KIND_MISMATCH`, as `item.insert` and `asset.update`);
-//! - (policy) the new asset is of the old one's kind (`INVALID_OP {reason: kindChanged}`):
-//!   media for media, image for image, svg for svg;
+//! - (policy) the new asset is of a kind the item shows (`INVALID_OP {reason: kindChanged}`):
+//!   media for a clip; an image or an svg for an image item, which shows either (as
+//!   `item.insert` lets it);
 //! - (policy) the new asset is not the one the item shows (`INVALID_OP {reason: sameAsset}`);
 //! - (policy) the track is not locked (`TRACK_LOCKED`);
 //! - (policy) a clip's source range fits the new asset: `sourceIn + duration × speed`, plus
@@ -29,14 +30,18 @@
 //! (6E Task 28 repoints every item on the branch that shows the old asset). The diff records
 //! the item's `asset` parameter; the footprint touches it (`SAME_PARAM` with a concurrent
 //! relink of the item) and uses the new asset (`REMOVED` when it was removed since). A
-//! concurrent trim or slip of the item composes with it; one that leaves the clip past the
-//! new asset's end is refused by the source-range check when it re-runs at the head.
+//! concurrent trim, slip or move of the item composes with it; one that leaves the clip past
+//! the new asset's end is refused by the source-range check when it re-runs at the head, and a
+//! move onto a track locked since by `TRACK_LOCKED`. A concurrent `item.split` of the item is
+//! `SAME_PARAM`: the split copies the item's `asset` to its right part (its footprint touches
+//! that parameter), and a relink that composed with it would leave the right part on the old
+//! asset, which 6E Task 28 must not (every item that shows it is repointed).
 
 use serde_json::json;
 
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
-use crate::model::{Asset, ItemBody, Project, Track};
+use crate::model::{Asset, AssetKind, ItemBody, Project, Track};
 use crate::ops::util::{
     OpDiff, asset, check_kind, check_unlocked, invalid_range, item_index, media_duration, wrong_op,
 };
@@ -137,7 +142,7 @@ fn validate(project: &Project, id: &str, to: &str, bindings: &Bindings) -> Resul
         ));
     }
     let old = asset(project, from)?;
-    if old.kind != new.kind {
+    if family(old.kind) != family(new.kind) {
         return Err(refused(
             id,
             "kindChanged",
@@ -174,6 +179,15 @@ fn validate(project: &Project, id: &str, to: &str, bindings: &Bindings) -> Resul
         ));
     }
     Ok(())
+}
+
+/// The kinds an item may show in each other's place: an image item shows an image or an svg
+/// (`item.insert`'s set); every other kind only itself.
+fn family(kind: AssetKind) -> AssetKind {
+    match kind {
+        AssetKind::Svg => AssetKind::Image,
+        k => k,
+    }
 }
 
 /// `a media asset`, `an image asset`, … for messages.

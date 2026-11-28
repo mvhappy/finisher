@@ -38,6 +38,9 @@ use crate::rebase::{Footprint, Touch};
 use crate::time::Rational;
 use crate::tx::{ChangeKind, Diff};
 
+/// The parameter `item.relink` sets, which the right part copies.
+const ASSET: &str = "asset";
+
 fn payload(op: &Op) -> Result<&ItemSplit, CoreError> {
     match op {
         Op::ItemSplit(s) => Ok(s),
@@ -221,7 +224,8 @@ fn transition_sides(track: &Track, ci: usize) -> Result<[bool; 2], CoreError> {
 /// Needs the item and moves its end (its diff's edge change); creates the right part
 /// (Decision 20); sets the fade params it changed on the left part or divided between the
 /// parts (its diff's path changes, the divided-only ones recorded on the right part), each as
-/// a param of the item, so a concurrent edit of that fade is `SAME_PARAM`.
+/// a param of the item, so a concurrent edit of that fade is `SAME_PARAM`; and sets its
+/// `asset`, which the right part copies, so a concurrent `item.relink` of it is `SAME_PARAM`.
 pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     let mut f = Footprint::on(None, op_diff);
     if let Op::ItemSplit(s) = op {
@@ -236,6 +240,16 @@ pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
                     .push((s.item.clone(), Touch::Param(path.to_string())));
             }
         }
+        // The edge it moved (as the diff lists it) before the `asset` the right part copies,
+        // so a concurrent split of the item is still `SAME_EDGE`; a concurrent `item.relink`
+        // of it, which would leave the right part on the old asset, is `SAME_PARAM`.
+        for c in op_diff.changes.iter().filter(|c| c.id == s.item) {
+            if let Some(edge) = c.edge {
+                f.touches.push((s.item.clone(), Touch::Edge(edge)));
+            }
+        }
+        f.touches
+            .push((s.item.clone(), Touch::Param(ASSET.to_string())));
     }
     f
 }

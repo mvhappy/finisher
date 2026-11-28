@@ -275,7 +275,7 @@ fn refusals() {
 }
 
 #[test]
-fn an_image_item_relinks_to_an_image_of_its_kind() {
+fn an_image_item_relinks_to_an_image_or_an_svg() {
     let p = apply(
         &base(),
         vec![
@@ -295,22 +295,27 @@ fn an_image_item_relinks_to_an_image_of_its_kind() {
     );
     let img = p.bindings["$img"].clone();
     let p = p.project;
-    let a = golden_apply(&p, vec![relink(&img, "a5")]);
-    assert!(
-        a.project.timelines[0].tracks[0]
+    let shows = |q: &Project| {
+        q.timelines[0].tracks[0]
             .items
             .iter()
-            .any(|i| i.id == img && i.body == ItemBody::Image { asset: "a5".into() })
+            .find(|i| i.id == img)
+            .map(|i| i.body.clone())
+            .unwrap()
+    };
+    let a = golden_apply(&p, vec![relink(&img, "a5")]);
+    assert_eq!(shows(&a.project), ItemBody::Image { asset: "a5".into() });
+    // An image item shows an svg as well (as `item.insert` lets it), and back.
+    let a = golden_apply(&p, vec![relink(&img, "a6")]);
+    assert_eq!(shows(&a.project), ItemBody::Image { asset: "a6".into() });
+    let b = golden_apply(&a.project, vec![relink(&img, "a5")]);
+    assert_eq!(shows(&b.project), ItemBody::Image { asset: "a5".into() });
+    // A media asset is another kind (policy).
+    let (c, d) = code(try_apply(&p, vec![relink(&img, "a2")]));
+    assert_eq!(
+        (c.as_str(), &d["reason"]),
+        ("INVALID_OP", &"kindChanged".into())
     );
-    // An svg, or a media asset, is another kind (policy).
-    for other in ["a6", "a2"] {
-        let (c, d) = code(try_apply(&p, vec![relink(&img, other)]));
-        assert_eq!(
-            (c.as_str(), &d["reason"]),
-            ("INVALID_OP", &"kindChanged".into()),
-            "{other}"
-        );
-    }
 }
 
 #[test]
