@@ -89,10 +89,10 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   assert.equal(cmd(p, "rust fin-node"), NFF(SEPARATE_LINES["fin-node"]));
   assert.deepEqual(names(p), [
     "golden-schema", "gates", "clippy", "fin-node build", "fin-node build:test", "font cache", "rust build",
-    "wasm build", "wasm checks", "codex pin", "rust tests", "vitest", "doc tests", "rust fin-node",
+    "wasm build", "wasm checks", "codex pin", "client-gates build", "client gates", "rust tests", "vitest", "doc tests", "rust fin-node",
   ]);
   // The tests run side by side, after every build they need.
-  assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["rust tests", "tests"], ["vitest", "tests"]]);
+  assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["client gates", "tests"], ["rust tests", "tests"], ["vitest", "tests"]]);
   assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 ${VITEST_RUN} packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd`);
   assert.equal(cmd(p, "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-node"], CLIPPY_HOOK_LINES["fin-workers"]].join(" && "));
   assert.ok(!p.steps.some((s) => s.run.includes("fin-store-xhost")), "the cross-host harness is never tested, as in CI");
@@ -112,9 +112,44 @@ test("a fin-wasm-only change: its native tests, the browser builds and the previ
   const p = run(["crates/fin-wasm/tests/golden/fonts.json"]);
   assert.deepEqual(p.crates, ["fin-wasm"]);
   assert.deepEqual(p.packages, ["@finisher/preview"]);
-  assert.deepEqual(names(p), ["golden-schema", "gates", "fin-node build:test", "font cache", "rust build", "wasm build", "wasm checks", "rust tests", "vitest", "doc tests"]);
+  // fin-wasm is the client: the client gates run, on fin-node's production build too.
+  assert.deepEqual(names(p), [
+    "golden-schema", "gates", "fin-node build", "fin-node build:test", "font cache", "rust build", "wasm build", "wasm checks", "client-gates build", "client gates",
+    "rust tests", "vitest", "doc tests",
+  ]);
   assert.equal(cmd(p, "rust tests"), `${RUN} fin-wasm`);
   assert.match(cmd(p, "vitest"), /^FIN_REQUIRE_WASM=1 .* packages\/preview$/);
+});
+
+test("the client gates run for anything that reaches the server, the client or the wire, and nothing else", () => {
+  const on = [
+    "crates/fin-core/src/model/mod.rs", "crates/fin/src/main.rs", "crates/fin-node/src/lib.rs", "crates/fin-workers/src/main.rs", "crates/fin-wasm/src/lib.rs",
+    "crates/fin-codecs/src/lib.rs", "crates/fin-compositor/src/lib.rs", "packages/contracts/errors.json", "packages/core-types/src/index.ts",
+    "packages/fin-node/index.js", "packages/preview/src/index.ts", "packages/preview/harness/specs/skew.spec.ts", "apps/finisherd/src/main.ts",
+    "third_party/skew-client.json", "third_party/preview-tools.json", ".github/workflows/preview.yml", "scripts/build-skew-next.mjs",
+    "scripts/land-client-gates.mjs", "scripts/check-client-gates.mjs", "Cargo.lock", "pnpm-lock.yaml", "third_party/libfoo/src/x.c",
+  ];
+  for (const f of on) assert.equal(run([f]).clientGates, true, f);
+  const off = ["docs/specs/x.md", "scripts/gates.mjs", ".github/workflows/ci.yml", "crates/fin-jobhost/src/lib.rs", "crates/fin-registry/src/lib.rs", "crates/fin-fetch/src/lib.rs", "packages/eval/src/x.ts", "examples/plugins/rust-tools/src/main.rs"];
+  for (const f of off) {
+    const p = run([f]);
+    assert.equal(p.clientGates, false, f);
+    assert.ok(!names(p).some((n) => n.startsWith("client")), f);
+  }
+});
+
+test("the client gates come after every build they read, beside the other tests, with no rerun", () => {
+  for (const f of ["crates/fin/src/main.rs", "apps/finisherd/src/main.ts", "third_party/skew-client.json", "packages/core-types/src/index.ts"]) {
+    const p = run([f]);
+    // The client package and its wasm are selected; so is fin-node's production build.
+    assert.ok(p.packages.includes("@finisher/preview") && p.wasm, f);
+    const n = names(p);
+    for (const before of ["fin-node build", "fin-node build:test", "rust build", "wasm build"]) assert.ok(n.indexOf(before) !== -1 && n.indexOf(before) < n.indexOf("client-gates build"), `${f}: ${before}`);
+    assert.equal(n.indexOf("client gates"), n.indexOf("client-gates build") + 1, f);
+    const gates = p.steps.find((s) => s.name === "client gates");
+    assert.deepEqual([gates.run, gates.group, gates.rerun], ['node scripts/land-client-gates.mjs run --cache "$cache"', "tests", ""], f);
+    assert.equal(cmd(p, "client-gates build"), "land_wasm_bindgen && node scripts/land-client-gates.mjs build", f);
+  }
 });
 
 test("@finisher/preview selected without fin-wasm still builds the wasm its tests load", () => {

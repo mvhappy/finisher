@@ -32,6 +32,11 @@
 //   them; then the doc tests, CI's separate lines (SEPARATE_LINES) and the plugin tooling. Clippy
 //   runs CI's lines when a Rust source changed (cached for the crates it did not touch). CI_STEPS places every step
 //   of ci.yml's `ci` job: planned here, setup, or skipped with the reason.
+// - Client gates (preview.yml's client-gates job, arch D49, #317; scripts/land-client-gates.mjs): on
+//   when anything that reaches the server, the client or the wire is selected (CLIENT_GATE_CRATES,
+//   CLIENT_GATE_PACKAGES, closed over their dependencies as above, so a fin-core or contracts change
+//   counts) or a file the run reads changes (CLIENT_GATE_FILES). They select @finisher/preview (its
+//   wasm build) and fin-node's production build; their tools are land-check.sh's setup.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -63,6 +68,20 @@ export const SERVER_PACKAGE = "finisherd";
 export const SERVER_CRATE = "fin";
 export const WASM_CRATE = "fin-wasm";
 export const WASM_PACKAGE = "@finisher/preview";
+/** Crates on the client path: the server (`fin` serves `fin look`), its addon and workers, the browser wasm, the fixture writer. */
+export const CLIENT_GATE_CRATES = ["fin", "fin-node", "fin-workers", "fin-sandbox", "fin-wasm", "fin-codecs"];
+/** Packages on it: the daemon, the client and the addon's package (contracts and core-types reach them as dependencies). */
+export const CLIENT_GATE_PACKAGES = ["finisherd", "@finisher/preview", "@finisher/fin-node"];
+/**
+ * The client gates' group: beside the Rust tests and vitest (they share nothing: the run reads the
+ * builds made before the group, its own server and browsers are its own).
+ */
+export const CLIENT_GATES_GROUP = "tests";
+/** Files the client gates read that no package or crate owns. */
+export const CLIENT_GATE_FILES = new Set([
+  "third_party/skew-client.json", "third_party/preview-tools.json", ".github/workflows/preview.yml",
+  ...["land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "check-skew-pin", "fetch-electron-ffmpeg", "build-preview", "build-wasm", "cache-root", "run-pnpm"].map((n) => `scripts/${n}.mjs`),
+]);
 /** The plugin tooling, tested as one cargo call (one feature resolution) and two conformance runs. */
 export const PLUGIN_CRATES = ["fin-plugin-test", "fin-plugin-cli", "example-rust-tools", "fin-plugin-sdk"];
 export const PLUGIN_TS_DIR = "examples/plugins/ts-tools/";
@@ -198,7 +217,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
   const namedBy = new Map(); // "crate x" → the first changed file its sources name
   // rustChanged: a Rust source, a Cargo manifest or a clippy config changed (or a global trigger),
   // not only a crate's test data or a file elsewhere its tests read: clippy reads nothing else.
-  const flags = { wasm: false, plugins: false, gateTests: false, rustChanged: false };
+  const flags = { wasm: false, plugins: false, gateTests: false, rustChanged: false, clientGates: false };
   let allRust = false;
   let allTs = false;
   for (const f of changed) {
@@ -211,6 +230,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       why.push(`${f}: every package`);
     }
     if (WASM_FILES.has(f)) flags.wasm = true;
+    if (CLIENT_GATE_FILES.has(f)) flags.clientGates = true;
     if (GATE_TEST_DIRS.some((d) => under(f, d)) || TS_GLOBAL_FILES.has(f)) flags.gateTests = true;
     if (under(f, PLUGIN_TS_DIR)) {
       flags.plugins = true;
@@ -269,6 +289,9 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
     tsClosed = new Set([...tsDeps, ...tsOnly]);
     // The preview tests load the browser build (ignored files survive between landings).
     if (tsClosed.has(WASM_PACKAGE)) flags.wasm = true;
+    // The client gates run the client on its wasm build: they select the client package.
+    if (CLIENT_GATE_CRATES.some((n) => rustClosed.has(n)) || CLIENT_GATE_PACKAGES.some((n) => tsClosed.has(n))) flags.clientGates = true;
+    if (flags.clientGates && pkgDeps.has(WASM_PACKAGE)) ts.add(WASM_PACKAGE);
     const now = rust.size + ts.size + rustClosed.size + tsClosed.size + Number(flags.wasm);
     if (now === size) break;
     size = now;
@@ -308,7 +331,8 @@ export function steps(sel, { crates, packages }) {
     add("clippy", [...CLIPPY_LINES, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
   }
   // fin's online tests start finisherd on packages/fin-node's production addon (crates/fin/tests/support/mod.rs).
-  if (picked.has(SERVER_CRATE)) add("fin-node build", "pnpm --filter @finisher/fin-node build");
+  // The client gates' finisherd loads it too (preview.yml's client-gates job builds both).
+  if (picked.has(SERVER_CRATE) || sel.clientGates) add("fin-node build", "pnpm --filter @finisher/fin-node build");
   // The test-hooks addon: fin's font, plugin and registry tests and every vitest suite load it.
   if (picked.has(SERVER_CRATE) || tsTests) add("fin-node build:test", "pnpm --filter @finisher/fin-node build:test");
   if (defaultPicked.length > 0) add("font cache", "land_font_cache");
@@ -321,6 +345,12 @@ export function steps(sel, { crates, packages }) {
     if (sel.gateTests) add("gate tests", "pnpm test:gates");
   }
   if (sel.packages.includes(SERVER_PACKAGE)) add("codex pin", "pnpm codex:pin --check");
+  // After the builds it reads (rust build: `fin`; wasm build; fin-node's two): its own (the fixture
+  // writer, the harness page, the skew builds). The tools are land-check.sh's setup ("client-gates tools").
+  if (sel.clientGates) {
+    add("client-gates build", "land_wasm_bindgen && node scripts/land-client-gates.mjs build");
+    add("client gates", 'node scripts/land-client-gates.mjs run --cache "$cache"', CLIENT_GATES_GROUP);
+  }
   // The test binaries take no cargo lock, so vitest (whose setup's builds are no-ops by now) runs beside them.
   // Each test step names its rerun: only what failed, once, serially, after the group (land-check.sh).
   if (defaultPicked.length > 0) {
@@ -439,7 +469,7 @@ export function describe(p, changedCount) {
     ...p.why.map((w) => `  ${w}`),
     `  crates:   ${list(p.crates, p.allCrates)}`,
     `  packages: ${list(p.packages, p.allPackages)}`,
-    `  wasm: ${p.wasm ? "yes" : "no"}, plugin tooling: ${p.plugins ? "yes" : "no"}`,
+    `  wasm: ${p.wasm ? "yes" : "no"}, plugin tooling: ${p.plugins ? "yes" : "no"}, client gates: ${p.clientGates ? "yes" : "no"}`,
     "  steps:",
     ...p.steps.map((s) => `    ${s.name}${s.group ? ` [with the other ${s.group}]` : ""}: ${s.run}${s.rerun ? `\n      (what fails reruns once, serially: ${s.rerun})` : ""}`),
   ].join("\n");
