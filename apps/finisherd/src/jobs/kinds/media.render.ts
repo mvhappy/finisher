@@ -357,15 +357,13 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         const extra = yield* Effect.try({ try: () => extraOf(ctx.extra), catch: toFinError });
         if (deps.swept !== undefined) yield* Effect.promise(() => deps.swept as Promise<unknown>);
         // A rerun after a restart (Decision 16) comes before any client reopened the project: it is
-        // opened here, from the server's own index, as `prepare`'s `onBranch` opens it (#863). A
-        // project that cannot be opened fails the job, and its `out/` goes with it: say so.
-        const notOpened = finError("PROJECT_NOT_FOUND", `project ${p.projectId} could not be opened, so the export was not committed`, { projectId: p.projectId }, "open the project at its folder, then render again");
+        // opened here, from the server's own index, as `prepare`'s `onBranch` opens it (#863).
         const ensure = deps.projects.ensure;
         if (deps.projects.dirOf(p.projectId) === undefined && ensure !== undefined) {
-          yield* ensure(p.projectId).pipe(Effect.mapError((e) => (e.code === "PROJECT_NOT_FOUND" ? notOpened : e)));
+          yield* ensure(p.projectId).pipe(Effect.mapError((e) => notCommitted(p.projectId, e)));
         }
         const dir = deps.projects.dirOf(p.projectId);
-        if (dir === undefined) return yield* Effect.fail(notOpened);
+        if (dir === undefined) return yield* Effect.fail(notCommitted(p.projectId));
         // The destination's rules (Decision 17), its folder made; "exists" is decided below. A
         // confined commit (an agent's) makes no folder by path: fin-shm walks and makes them from
         // the project root's handle, never through a link, and moves the file relative to the
@@ -422,6 +420,17 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
       });
     },
   };
+}
+
+/**
+ * A rerun whose project did not open (#863): the job fails and 5C removes `out/` with its
+ * directory, so the error says the export was not committed. Another code than
+ * `PROJECT_NOT_FOUND` (a busy volume, a held lease) keeps its code, details and fix.
+ */
+function notCommitted(projectId: string, e?: FinError): FinError {
+  if (e !== undefined && e.code !== "PROJECT_NOT_FOUND") return finErrorRaw(e.code, `${e.message}; the export was not committed`, e.details, e.fix);
+  const reason = (e?.details as { reason?: unknown } | undefined)?.reason;
+  return finError("PROJECT_NOT_FOUND", `project ${projectId} could not be opened, so the export was not committed`, { projectId, ...(typeof reason === "string" ? { reason } : {}) }, "open the project at its folder, then render again");
 }
 
 const present = (path: string): Promise<boolean> =>

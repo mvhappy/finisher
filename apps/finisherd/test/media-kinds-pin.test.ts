@@ -92,6 +92,7 @@ describe("media kinds", () => {
   // the kind is handed (the values `registerMediaKinds` passed before Task 8).
   const dirOf = () => undefined;
   const onBranch = unused as never;
+  const ensure = (() => Effect.die("unused ensure")) as never;
   const fullProxy = { cache: () => undefined, report: () => undefined, checking: () => [], previewRetry: {} as never };
   const every = {
     serverData: "/sd",
@@ -102,7 +103,7 @@ describe("media kinds", () => {
     renderHooks: {} as never,
     exportsSwept: Promise.resolve(),
     mediaProbes: {} as never,
-    projects: { prepareMediaJob: unused, dirOf, onBranch, rootsOf: () => undefined, ...matteReads },
+    projects: { prepareMediaJob: unused, dirOf, onBranch, rootsOf: () => undefined, ...matteReads, ensure },
   } as unknown as MediaKindDeps;
 
   test("render_kind_deps_pin", () => {
@@ -124,7 +125,7 @@ describe("media kinds", () => {
       templateChecks: every.templateChecks,
       templateJobs: every.templateJobs,
       // The registry's open on demand: a rerun after a restart commits a project no client reopened (#863).
-      projects: { onBranch, dirOf, ensure: matteReads.ensure },
+      projects: { onBranch, dirOf, ensure },
     });
     expect(renderKindDeps({ serverData: "/sd", projects: { prepareMediaJob: unused, dirOf, onBranch } })).toStrictEqual({ serverData: "/sd", projects: { onBranch, dirOf } });
     expect(renderKindDeps({ ...every, projects: { prepareMediaJob: unused, dirOf } })).toBeUndefined();

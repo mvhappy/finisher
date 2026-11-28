@@ -717,13 +717,26 @@ describe("the commit (onSucceeded)", () => {
   test("a rerun whose project cannot be opened says the export was not committed (#863)", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;
-    const gone = Effect.fail(finError("PROJECT_NOT_FOUND", "no project", { projectId: f.p.id }));
-    const c = commitRig(f, { projects: { onBranch: projectsOf(f.p).onBranch, dirOf: () => undefined, ensure: () => gone } });
-    const s = stage(f.serverData, f.file);
-    const out = await commit(c.k, ctxOf(s, c.params, f.report, f.sizeCap, true));
-    expect(out).toMatchObject({ ok: false, error: { code: "PROJECT_NOT_FOUND", details: { projectId: f.p.id }, fix: "open the project at its folder, then render again" } });
-    expect((out as { error: FinError }).error.message).toContain("the export was not committed");
-    expect(existsSync(c.dest)).toBe(false);
+    const fix = "open the project at its folder, then render again";
+    const cases: Array<[string, ReturnType<typeof Effect.fail<FinError>> | typeof Effect.void, Record<string, unknown>]> = [
+      // Not in the index, or its folder now holds another project (the reason kept, never the folder).
+      ["unknown", Effect.fail(finError("PROJECT_NOT_FOUND", "no project", { projectId: f.p.id })), { code: "PROJECT_NOT_FOUND", details: { projectId: f.p.id }, fix }],
+      ["changed", Effect.fail(finError("PROJECT_NOT_FOUND", "replaced", { projectId: f.p.id, dir: f.p.dir, reason: "changed" })), { code: "PROJECT_NOT_FOUND", details: { projectId: f.p.id, reason: "changed" }, fix }],
+      // Another failure of the open keeps its code, details and fix.
+      ["busy", Effect.fail(finError("ENGINE_BUSY", "busy", { operation: "compact", sinceMs: 1 }, "try again")), { code: "ENGINE_BUSY", details: { operation: "compact", sinceMs: 1 }, fix: "try again" }],
+      // Opened, and still no folder.
+      ["no folder", Effect.void, { code: "PROJECT_NOT_FOUND", details: { projectId: f.p.id }, fix }],
+    ];
+    for (const [name, opened, expected] of cases) {
+      const c = commitRig(f, { projects: { onBranch: projectsOf(f.p).onBranch, dirOf: () => undefined, ensure: () => opened } });
+      const s = stage(f.serverData, f.file);
+      const out = await commit(c.k, ctxOf(s, c.params, f.report, f.sizeCap, true));
+      expect(out, name).toMatchObject({ ok: false, error: expected });
+      const error = (out as { error: FinError }).error;
+      expect(error.message, name).toContain("the export was not committed");
+      expect(error.details, name).not.toHaveProperty("dir");
+      expect(existsSync(c.dest), name).toBe(false);
+    }
   });
 
   test("render_commit_crash_between_rename_and_unlink", { timeout: 600_000 }, async () => {
