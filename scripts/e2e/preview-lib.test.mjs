@@ -193,9 +193,19 @@ test("dist_loads_without_node_modules: the module graph of a worker is its relat
 test("dist_loads_without_node_modules: the harness rows' parity build is never in dist/ and is not a problem", () => {
   // The parity build (6F Task 21) is test-only: `build-wasm.mjs` refuses to put it under dist/, and
   // the specs serve it beside the page by route. The harness rows that name it are not missing files.
-  const dir = dist({ ...GOOD, "parity-rows.js": `const G = "./parity-wasm/fin_wasm_parity.js";\nconst w = new URL("parity-wasm/fin_wasm_parity_bg.wasm", import.meta.url);\n` });
+  const parityRefs = `const G = "./parity-wasm/fin_wasm_parity.js";\nconst w = new URL("parity-wasm/fin_wasm_parity_bg.wasm", import.meta.url);\n`;
+  const dir = dist({ ...GOOD, "parity-rows.js": parityRefs });
   try {
     assert.deepEqual(distProblems(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // Only a harness page module (a `packages/preview/harness/*.ts` of the checkout) may: a
+  // production module naming the parity build is still a missing file.
+  const prod = dist({ ...GOOD, "render-worker.js": `${GOOD["render-worker.js"]}${parityRefs}` });
+  try {
+    assert.deepEqual(distProblems(prod), ['render-worker.js: "./parity-wasm/fin_wasm_parity.js" does not exist in dist/', 'render-worker.js: "parity-wasm/fin_wasm_parity_bg.wasm" does not exist in dist/']);
+    assert.ok(moduleGraph(prod, "render-worker.js").problems.some((p) => p.includes("parity-wasm")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
