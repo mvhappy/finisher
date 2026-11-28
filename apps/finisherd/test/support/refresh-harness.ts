@@ -170,6 +170,18 @@ export async function setup(opts: Setup = {}) {
   const snapshot = async (branch = "main") => JSON.parse(await engine.snapshot(branch)) as { rev: number; project: { assets: Record<string, AssetJson> } };
   const read = async (branch = "main"): Promise<AssetJson> => (await snapshot(branch)).project.assets[asset]!;
   const rewrite = (f: Fixture) => testHooks!.writeFixtureMp4(clip, { seconds: 4, fps: 25, audio: true, sampleRate: 48_000, ...f });
+  /** A second asset, `clip2.mp4` in the same linked folder, vetted as the first (a record over two assets); 30 fps, so no file of it is one of the first's. */
+  const second = async () => {
+    const file = join(real, "clip2.mp4");
+    const write = (f: Fixture = {}) => testHooks!.writeFixtureMp4(file, { seconds: 4, fps: 30, audio: true, sampleRate: 48_000, ...f });
+    write();
+    const q = JSON.parse(await probe(file)) as Record<string, unknown>;
+    const at = { root: { kind: "folder", id: FOLDER }, path: basename(file) };
+    const { bindings } = JSON.parse(await engine.commit(tx("t-add2", (await snapshot()).rev, [{ op: "asset.add", id: "$b", kind: "media", location: at, fingerprint: q.fingerprint, duration: q.duration, video: q.video, audio: q.audio }]))) as { bindings: Record<string, string> };
+    const id = bindings["$b"]!;
+    vetted.refreshed(engine.projectId, id, { path: realpathSync(file), fileId: (await fileIdOf(file))!, fingerprint: q.fingerprint as string, by: "person" });
+    return { asset: id, clip: file, rewrite: write, consider: (branch = "main") => auto.consider(engine.projectId, branch, [id]), read: async (branch = "main"): Promise<AssetJson> => (await snapshot(branch)).project.assets[id]! };
+  };
   const consider = (branch = "main") => auto.consider(engine.projectId, branch, [asset]);
   const tick = (ms = 1_000) => {
     now += ms;
@@ -180,7 +192,7 @@ export async function setup(opts: Setup = {}) {
     for (const c of r.committed) after.committed(engine.projectId, c);
     return r;
   };
-  return { deps, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick, setOnSnapshot, serverData, logs, after, useCache, history };
+  return { deps, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, second, tick, setOnSnapshot, serverData, logs, after, useCache, history };
 }
 
 

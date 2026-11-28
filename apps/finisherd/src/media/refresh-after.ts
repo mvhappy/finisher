@@ -22,12 +22,13 @@
 //   before a restart) is recognised by the vetted row (`how: refresh`, `by: system`) whose
 //   fingerprint the undo moved the asset off.
 // A person's `fin asset refresh <asset> --undo` (owner, 2026-11-28; `refresh-undo.ts`) is a revert
-// record by that person, txId `refresh-undo-<ulid>.<txId>` (only the server writes one: the
+// record by that person, txId `refresh-undo-<ulid>.<asset>.<txId>` (only the server writes one: the
 // registry refuses it from any other caller, `reservedTxId`): it is taken as an undo of that
 // refresh here (declined, the row back, the pins released), the person's own undo of it as a redo,
 // and so on down any chain of undos and redos (`#undone`, `#redone`). After a restart a revert is
-// recognised by the vetted row, as an undo is, and the person's undo of a revert from before it by
-// the revert's txId it names: the row follows the asset forward again and nothing is declined.
+// recognised by the vetted row, as an undo is, and the person's undo of reverts from before it by
+// the revert txIds it names (each its refresh and asset): the row follows the asset forward again
+// and nothing is declined.
 // Only `system:refresh` records are this module's: a person's confirmed refresh (Task 28, `by:
 // person`) is that person's edit, undone on their own stack, and is neither noticed, listed nor
 // declined here (spec 6 §31.2).
@@ -92,6 +93,13 @@ interface Held {
 
 type Pinner = Pick<MediaCache | AnalysisCache, "pinFingerprint" | "release">;
 
+/** The vetted row of `asset` follows it from fingerprint `from` to `to`. */
+interface Move {
+  readonly asset: string;
+  readonly from: string;
+  readonly to: string;
+}
+
 const holderOf = (txId: string): string => `refresh:${txId}`;
 
 interface OpJson {
@@ -110,37 +118,40 @@ export function assetUpdates(c: Pick<CommittedTx, "tx">): Array<{ asset: string;
   return out;
 }
 
-/** The txId prefix of a person's revert of a refresh (`fin asset refresh --undo`): `refresh-undo-<ulid>.<txId>`. */
+/** The txId prefix of a person's revert of a refresh (`fin asset refresh --undo`): `refresh-undo-<ulid>.<asset>.<txId>`. */
 export const REFRESH_UNDO_PREFIX = "refresh-undo-";
 
-/** The txId of a person's revert of refresh `txId` (a new one each time: a txId names one record). */
-export const revertTxId = (unique: string, txId: string): string => `${REFRESH_UNDO_PREFIX}${unique}.${txId}`;
+/**
+ * The txId of a person's revert of refresh `txId` of `asset` (a new one each time: a txId names
+ * one record). It names the asset too: after a restart a record that takes reverts back names
+ * only their txIds, and each is matched to its own asset (an asset id holds no dot).
+ */
+export const revertTxId = (unique: string, asset: string, txId: string): string => `${REFRESH_UNDO_PREFIX}${unique}.${asset}.${txId}`;
 
-/** The refresh a revert's txId names (`refresh-undo-<ulid>.<txId>`), if it is one; the txId alone says no more. */
-export function revertTxIdOf(txId: string): string | undefined {
-  if (!txId.startsWith(REFRESH_UNDO_PREFIX)) return undefined;
-  const rest = txId.slice(REFRESH_UNDO_PREFIX.length);
-  const dot = rest.indexOf(".");
-  return dot < 0 ? undefined : rest.slice(dot + 1);
-}
-
-/** A person's revert of a refresh: the refresh's txId and the asset the revert's `asset.update` names. */
+/** A person's revert of a refresh: the refresh's txId and the asset it reverts. */
 export interface Revert {
   readonly refresh: string;
   readonly asset: string;
+}
+
+/** The refresh and asset a revert's txId names (`refresh-undo-<ulid>.<asset>.<txId>`), if it is one; the txId alone says no more. */
+export function revertTxIdOf(txId: string): Revert | undefined {
+  if (!txId.startsWith(REFRESH_UNDO_PREFIX)) return undefined;
+  const [unique, asset, ...refresh] = txId.slice(REFRESH_UNDO_PREFIX.length).split(".");
+  return unique === undefined || asset === undefined || asset === "" || refresh.length === 0 || refresh.join(".") === "" ? undefined : { refresh: refresh.join("."), asset };
 }
 
 /**
  * The refresh a person's revert record takes back, if it is one: an edit by a person (no reserved
  * author kind: an agent, MCP client or plugin never writes one) under the revert's txId, which only
  * the server writes (`reservedTxId` refuses it from any other caller), of the one `asset.update`
- * `refresh-undo.ts` writes. The caller binds `asset` to the refresh's own.
+ * `refresh-undo.ts` writes, of the asset the txId names. The caller binds `asset` to the refresh's own.
  */
 export function revertedBy(c: Pick<CommittedTx, "link" | "tx">): Revert | undefined {
   if ((c.link !== undefined && c.link.kind !== "edit") || isReservedAuthor(c.tx.author) || c.tx.ops.length !== 1) return undefined;
-  const refresh = revertTxIdOf(c.tx.txId);
+  const r = revertTxIdOf(c.tx.txId);
   const [u] = assetUpdates(c);
-  return refresh === undefined || u === undefined ? undefined : { refresh, asset: u.asset };
+  return r === undefined || u === undefined || u.asset !== r.asset ? undefined : r;
 }
 
 /** The requests `refresh-undo.ts` minted: the only ones a revert's txId may name. */
@@ -245,10 +256,11 @@ export class RefreshAftermath {
     if (named.length === 0) return;
     const back = named.filter((n) => this.#undoneBy.has(n));
     const unseen = named.filter((n) => !this.#undoneBy.has(n) && revertTxIdOf(n) !== undefined);
-    for (const n of back) this.#reapply(projectId, n, c.tx.txId);
+    const moves = this.#unseen(projectId, c, unseen);
+    for (const n of back) this.#reapply(projectId, n, c.tx.txId, moves);
     const ids = named.filter((n) => !back.includes(n) && !unseen.includes(n)).flatMap((n) => this.#alias.get(n) ?? [n]);
-    const done = this.#takeBack(projectId, ids, c.tx.txId, revert?.asset);
-    this.#unseen(projectId, c, unseen);
+    const done = this.#takeBack(projectId, ids, c.tx.txId, moves, revert?.asset);
+    this.#follow(projectId, moves);
     // It undoes a record that took refreshes back: it puts them back, and declines nothing.
     if (back.length > 0 || unseen.length > 0) return;
     // A refresh this run did not see (a revert or an undo of it): the vetted row it moved, which this record moved the asset off.
@@ -269,63 +281,103 @@ export class RefreshAftermath {
   #redone(projectId: string, c: CommittedTx): void {
     if (c.link?.kind !== "redo") return;
     const r = c.link.redoes;
-    if (this.#undoneBy.has(r)) this.#reapply(projectId, r, c.tx.txId);
-    else if (this.#alias.has(r)) this.#takeBack(projectId, this.#alias.get(r)!, c.tx.txId);
+    const moves: Move[] = [];
+    if (this.#undoneBy.has(r)) this.#reapply(projectId, r, c.tx.txId, moves);
+    else if (this.#alias.has(r)) this.#takeBack(projectId, this.#alias.get(r)!, c.tx.txId, moves);
+    this.#follow(projectId, moves);
   }
 
   /**
    * An undo of person's reverts `reverts` this run did not see: each one's refresh is in effect
-   * again, as after a redo. The vetted row (`how: refresh`, `by: system`) follows the asset back
-   * to the refreshed file, which stays declined; the original file is not declined. With one
-   * revert named, its refresh's old content is pinned again, and this record's own undo or redo
-   * takes the refresh back (`#alias`).
+   * again, as after a redo. The record's ops are the units' inverses, newest first, one per op
+   * (fin-core's `plan_undo_to`), so a revert's is the asset's op in its place among that asset's:
+   * the vetted row (`how: refresh`, `by: system`) is where the asset stood before the record, and
+   * each refresh goes from the fingerprint before its op to the one its op names. Each refresh's
+   * old content is pinned again and this record's own undo or redo takes them back (`#alias`); the
+   * refreshed files stay declined and the original files are not declined. An asset whose ops in
+   * the record are not one per revert of it (another edit of it taken back too) is left as it is.
+   * Returns the vetted rows' moves, done by the caller.
    */
-  #unseen(projectId: string, c: CommittedTx, reverts: ReadonlyArray<string>): void {
-    if (reverts.length === 0) return;
-    const refresh = reverts.length === 1 ? revertTxIdOf(reverts[0]!) : undefined;
-    for (const u of assetUpdates(c)) {
-      const row = this.#deps.vetted?.get(projectId, u.asset);
-      if (u.fingerprint === undefined || row === undefined || row.how !== "refresh" || row.by !== "system" || row.fingerprint === u.fingerprint) continue;
-      this.#deps.vetted?.followed(projectId, u.asset, row.fingerprint, u.fingerprint);
-      if (refresh === undefined) continue;
-      const h = { projectId, branch: c.tx.branch, asset: u.asset, from: row.fingerprint, to: u.fingerprint };
-      this.#held.set(refresh, h);
-      this.#alias.set(c.tx.txId, [refresh]);
-      void this.#pin(refresh, h);
+  #unseen(projectId: string, c: CommittedTx, reverts: ReadonlyArray<string>): Move[] {
+    const moves: Move[] = [];
+    if (reverts.length === 0) return moves;
+    const byAsset = new Map<string, string[]>();
+    for (const r of reverts.map((n) => revertTxIdOf(n)!)) byAsset.set(r.asset, [...(byAsset.get(r.asset) ?? []), r.refresh]);
+    const ops = assetUpdates(c);
+    const put: string[] = [];
+    for (const [asset, refreshes] of byAsset) {
+      const fingerprints = ops.filter((u) => u.asset === asset).map((u) => u.fingerprint);
+      const row = this.#deps.vetted?.get(projectId, asset);
+      if (row === undefined || row.how !== "refresh" || row.by !== "system" || fingerprints.length !== refreshes.length) continue;
+      let from = row.fingerprint;
+      for (const [i, refresh] of refreshes.entries()) {
+        const to = fingerprints[i];
+        if (to === undefined || to === from) break;
+        const h = { projectId, branch: c.tx.branch, asset, from, to };
+        moves.push({ asset, from, to });
+        this.#held.set(refresh, h);
+        put.push(refresh);
+        void this.#pin(refresh, h);
+        from = to;
+      }
     }
+    this.#aliasOf(c.tx.txId, put);
+    return moves;
   }
 
   /**
-   * Refreshes `ids` taken back by record `byTxId`: declined, the vetted row back, the pins
-   * released; what its own undo or redo puts back. `asset`: a revert's, which takes back only a
-   * refresh of that asset.
+   * Refreshes `ids` taken back by record `byTxId`: declined, the vetted row back (onto `moves`),
+   * the pins released; what its own undo or redo puts back. `asset`: a revert's, which takes back
+   * only a refresh of that asset.
    */
-  #takeBack(projectId: string, ids: ReadonlyArray<string>, byTxId: string, asset?: string): Set<string> {
+  #takeBack(projectId: string, ids: ReadonlyArray<string>, byTxId: string, moves: Move[], asset?: string): Set<string> {
     const done = new Set<string>();
     const undone: Array<readonly [string, Held]> = [];
     for (const id of ids) {
       const h = this.#held.get(id);
       if (h === undefined || h.projectId !== projectId || (asset !== undefined && h.asset !== asset)) continue;
       this.#decline(projectId, h.asset, h.to);
-      this.#deps.vetted?.followed(projectId, h.asset, h.to, h.from);
+      moves.push({ asset: h.asset, from: h.to, to: h.from });
       done.add(h.asset);
       undone.push([id, h]);
       this.#release(id);
     }
-    if (undone.length > 0) this.#undoneBy.set(byTxId, undone);
+    if (undone.length > 0) this.#undoneBy.set(byTxId, [...(this.#undoneBy.get(byTxId) ?? []), ...undone]);
     return done;
   }
 
-  /** Record `byTxId` took back `undoTxId`, which had taken refreshes back: they are in effect again. */
-  #reapply(projectId: string, undoTxId: string, byTxId: string): void {
+  /** Record `byTxId` took back `undoTxId`, which had taken refreshes back: they are in effect again (the rows onto `moves`). */
+  #reapply(projectId: string, undoTxId: string, byTxId: string, moves: Move[]): void {
     const undone = this.#undoneBy.get(undoTxId);
     if (undone === undefined || undone[0]?.[1].projectId !== projectId) return;
     this.#undoneBy.delete(undoTxId);
-    this.#alias.set(byTxId, undone.map(([id]) => id));
+    this.#aliasOf(byTxId, undone.map(([id]) => id));
     for (const [id, h] of undone) {
       this.#held.set(id, h);
-      this.#deps.vetted?.followed(projectId, h.asset, h.from, h.to);
+      moves.push({ asset: h.asset, from: h.from, to: h.to });
       void this.#pin(id, h);
+    }
+  }
+
+  /** Record `byTxId` put refreshes `ids` back: added to what it put back (a record may put back several, from several records). */
+  #aliasOf(byTxId: string, ids: ReadonlyArray<string>): void {
+    if (ids.length > 0) this.#alias.set(byTxId, [...(this.#alias.get(byTxId) ?? []), ...ids]);
+  }
+
+  /**
+   * The vetted rows follow one record's `moves`, in whichever order chains them: a record that
+   * moves one asset through several refreshes lists them newest first or oldest first by how it
+   * was made (an undo takes back the newest first; a redo puts back in the undo's order), and a
+   * row follows only while it names a move's `from`.
+   */
+  #follow(projectId: string, moves: Move[]): void {
+    const vetted = this.#deps.vetted;
+    if (vetted === undefined) return;
+    for (;;) {
+      const i = moves.findIndex((m) => vetted.get(projectId, m.asset)?.fingerprint === m.from);
+      if (i < 0) return;
+      const [m] = moves.splice(i, 1);
+      vetted.followed(projectId, m!.asset, m!.from, m!.to);
     }
   }
 

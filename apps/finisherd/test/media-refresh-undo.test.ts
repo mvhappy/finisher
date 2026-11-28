@@ -67,7 +67,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
       const { was, txId, to } = await refreshed(s, 5);
       expect(await cache.pinsOf(entry)).toEqual([`refresh:${txId}`]);
       const a = await undo(s);
-      expect(a.assets).toEqual([{ asset: s.asset, fingerprint: to, to: was.fingerprint, refreshUndone: { refreshTxId: txId, txId: expect.stringMatching(new RegExp(`^refresh-undo-.+\\.${txId}$`)), rev: expect.any(Number) } }]);
+      expect(a.assets).toEqual([{ asset: s.asset, fingerprint: to, to: was.fingerprint, refreshUndone: { refreshTxId: txId, txId: expect.stringMatching(new RegExp(`^refresh-undo-[^.]+\\.${s.asset}\\.${txId}$`)), rev: expect.any(Number) } }]);
       // The old fields and streams back, by a record of the person's (not the refresh's stack).
       expect(await s.read()).toEqual(was);
       const revert = s.commits[s.commits.length - 1]!;
@@ -160,9 +160,9 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
   }, 60_000);
 
   test("a_revert_txid_the_server_did_not_mint_is_refused", () => {
-    // Only the server writes a revert (`refresh-undo-<x>.<txId>`): any other request under it, a
+    // Only the server writes a revert (`refresh-undo-<x>.<asset>.<txId>`): any other request under it, a
     // commit (a client's, a reprobe's, a plugin's) or a history write, is refused by the registry.
-    const forged = { txId: "refresh-undo-z.t-refresh", author: "owner", branch: "main", baseRev: 2, schemaVersion: SCHEMA_VERSION, ops: [] };
+    const forged = { txId: "refresh-undo-z.a1.t-refresh", author: "owner", branch: "main", baseRev: 2, schemaVersion: SCHEMA_VERSION, ops: [] };
     for (const request of [forged, { ...forged }, { txId: forged.txId, author: "owner", branch: "main" }]) {
       const e = reservedTxId(request);
       expect([e?.code, e?.details]).toEqual(["INVALID_OP", expect.objectContaining({ field: "txId", reason: "reserved" })]);
@@ -177,7 +177,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     const { txId, to } = await refreshed(s, 5);
     // An agent's harmless edit under a revert's txId, past the gate: not a person's revert.
     const timeline = ((await s.snapshot()) as unknown as { project: { timelines: Array<{ id: string }> } }).project.timelines[0]!.id;
-    await commits(s, `refresh-undo-z.${txId}`, [{ op: "track.add", id: "$t", timeline, kind: "video" }], "agent:editor:s1");
+    await commits(s, `refresh-undo-z.${s.asset}.${txId}`, [{ op: "track.add", id: "$t", timeline, kind: "video" }], "agent:editor:s1");
     expect(s.after.holds(txId)).toBe(true);
     expect(s.declined.list(s.pid, s.asset)).toEqual([]);
     expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
@@ -190,7 +190,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     const { txId, to } = await refreshed(s, 5);
     // A person's `asset.reprobe` under a revert's txId, past the registry: a revert is one `asset.update`.
     const p = JSON.parse(await probe(s.clip)) as { video: unknown; audio: unknown };
-    await commits(s, `refresh-undo-z.${txId}`, [{ op: "asset.reprobe", asset: s.asset, video: p.video, audio: p.audio }], "owner");
+    await commits(s, `refresh-undo-z.${s.asset}.${txId}`, [{ op: "asset.reprobe", asset: s.asset, video: p.video, audio: p.audio }], "owner");
     expect(s.after.holds(txId)).toBe(true);
     expect(s.declined.list(s.pid, s.asset)).toEqual([]);
     expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);

@@ -2,7 +2,7 @@
 // open question of 6E Task 29): a person reverts the latest automatic refresh of an asset that is
 // still in effect on the branch. It writes a revert record by that person: the inverse
 // `asset.update` (the asset's fields as the branch held them just before the refresh, read at the
-// rev before it, `snapshotAt`; its location as it is), txId `refresh-undo-<ulid>.<refresh txId>`
+// rev before it, `snapshotAt`; its location as it is), txId `refresh-undo-<ulid>.<asset>.<refresh txId>`
 // (`refresh-after.ts`' `revertTxId`; only the server writes one: the registry refuses it from any
 // other request, `reservedTxId`). The aftermath takes that record as an undo of the refresh, as
 // for an undo on its own stack: the refreshed fingerprint declined, the vetted row back on the old
@@ -127,7 +127,7 @@ export function undoRefresh(deps: RefreshUndoDeps, req: RefreshUndoRequest): Eff
     const op: Op = { op: "asset.update", id: req.asset, kind: b.kind ?? record.kind, location: record.location, fingerprint: b.fingerprint };
     if (b.contentHash !== undefined) op.contentHash = b.contentHash;
     for (const f of PROBE_FIELDS) if (b[f] != null) op[f] = b[f];
-    const txId = revertTxId(ulid(), refreshTxId);
+    const txId = revertTxId(ulid(), req.asset, refreshTxId);
     // The one request the registry lets name a revert's txId (`reservedTxId`).
     const tx = serverRevert({ txId, author: req.author, branch: req.branch, baseRev: snap.rev, schemaVersion: project.schemaVersion as number, ops: [op] });
     const meta: CallMeta = { ...(req.meta ?? { actor: { kind: "system" } }), expectRev: snap.rev };
