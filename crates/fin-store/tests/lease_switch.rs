@@ -161,6 +161,11 @@ fn commit_trusts_a_fence_pass_for_one_second() {
     let mut a = e.create("a");
     let dir = leases(&e);
     commit(&mut a, "t0", vec![asset("/m/0.mov")]);
+    // The table's first beat, and its pass, at the clock's start: the next is not due until
+    // 5 s, past this test's commits, so no beat's pass lands among them however late its
+    // thread runs (a late first beat's trust let t1 skip its pass, #859).
+    let table = a.lease().expect("holding").scheduler().clone();
+    assert!(table.wait_attempts(1) >= 1);
     e.advance_held(&a, 2);
     let before = claim::listings_for_test(&dir);
     commit(&mut a, "t1", vec![asset("/m/1.mov")]);
