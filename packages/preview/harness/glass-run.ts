@@ -43,10 +43,31 @@ export function check(tool: string, title?: string): Check {
   return JSON.parse(line) as Check;
 }
 
+/**
+ * Whether the tool's host time (ns) read between two of Node's `hrtime` reads lies between them
+ * (`slackMs` either side): Node's `hrtime` is `mach_absolute_time` too, which the page mapping
+ * relies on; how far outside it is when not.
+ */
+export function clockAgreement(beforeNs: number, toolNs: number, afterNs: number, slackMs = 2): { ok: boolean; outsideMs: number } {
+  const outsideMs = Math.max(0, beforeNs - toolNs, toolNs - afterNs) / 1e6;
+  return { ok: outsideMs <= slackMs, outsideMs };
+}
+
+/** Reads the tool's `clock` between two `hrtime` reads (`clockAgreement`). */
+export function checkClock(tool: string): { ok: boolean; outsideMs: number } {
+  const before = Number(process.hrtime.bigint());
+  const r = spawnSync(tool, ["clock"], { encoding: "utf8", timeout: 30_000 });
+  const after = Number(process.hrtime.bigint());
+  const host = (JSON.parse(r.stdout.trim()) as { hostNs: number }).hostNs;
+  return clockAgreement(before, host, after);
+}
+
 export interface Running {
   readonly child: ChildProcess;
   /** Stops the capture (SIGINT to its own pid) and waits for it; its exit code. */
   stop(): Promise<number | null>;
+  /** Why it ended on its own (its exit and what it said), or undefined while it runs. */
+  ended(): string | undefined;
 }
 
 /** Starts `fin-glass-capture capture` and resolves once its stream runs (its `ready` line). */
@@ -55,7 +76,19 @@ export async function startCapture(tool: string, args: readonly string[], timeou
   let stdout = "";
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
-  const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+  // A spawn failure (no such file, not executable) is an exit too, with its reason in stderr.
+  let end: string | undefined;
+  const exited = new Promise<number | null>((done) => {
+    child.once("exit", (code, signal) => {
+      end = `exit ${code ?? signal}: ${stderr.trim() || stdout.trim()}`;
+      done(code);
+    });
+    child.once("error", (e) => {
+      stderr += `${e.message}\n`;
+      end = `did not run: ${e.message}`;
+      done(null);
+    });
+  });
   await new Promise<void>((ready, failed) => {
     const timer = setTimeout(() => failed(new Error(`the capture did not start in ${timeoutMs} ms: ${stderr}`)), timeoutMs);
     child.stdout?.setEncoding("utf8").on("data", (d: string) => {
@@ -72,8 +105,9 @@ export async function startCapture(tool: string, args: readonly string[], timeou
   });
   return {
     child,
+    ended: () => end,
     async stop() {
-      if (child.exitCode === null) child.kill("SIGINT");
+      if (end === undefined) child.kill("SIGINT");
       const killer = setTimeout(() => child.kill("SIGKILL"), 15_000);
       const code = await exited;
       clearTimeout(killer);
@@ -97,6 +131,8 @@ export interface PageRecord {
   marks: Array<{ id: number; presentationTime: number; renderTime: number }>;
   canvasRegion: string;
   markerRegion: string;
+  /** The timeline's first event and period (ms), so events are placed by time (`GlassInput.firstMs`). */
+  timeline?: { firstMs: number; periodMs: number };
 }
 
 export interface RunResult {
@@ -121,7 +157,7 @@ export function analyseRunDir(dir: string): RunResult {
   const sound = soundOnsets(c.audio, c.samples);
   const markLight = lightOnsets(c.video, page.markerRegion);
   const marks = page.marks.filter((m) => m.presentationTime > 0).map((m) => ({ presentedMs: m.presentationTime + k }));
-  const input = { sound, runs, constantMs: page.display.offsetMs, marks, markLight };
+  const input = { sound, runs, constantMs: page.display.offsetMs, marks, markLight, ...(page.timeline === undefined ? {} : { firstMs: page.timeline.firstMs, periodMs: page.timeline.periodMs }) };
   const analysis = analyseGlass({ ...input, light: lightOnsets(c.video, page.canvasRegion, "pts") });
   const displayClock = analyseGlass({ ...input, light: lightOnsets(c.video, page.canvasRegion, "display"), markLight: lightOnsets(c.video, page.markerRegion, "display") });
   const light = lightOnsets(c.video, page.canvasRegion);
@@ -162,8 +198,10 @@ export function glassRows(a: GlassAnalysis, page: PageRecord, warnings: number, 
     // Against the modelled panel time, the measured constant in place, no fitted shift (recorded).
     { name: "avOffsetGlassPanelModelP95Ms", unit: "ms", value: panel?.display === undefined ? null : value(panel.display.compensatedHeld.absP95), note: "light + scan-out + panel response; held-out half" },
     { name: "avOffsetGlassPanelModelP50Ms", unit: "ms", value: panel?.display === undefined ? null : value(panel.display.compensatedHeld.p50) },
-    { name: "clockMappingUncertaintyMs", unit: "ms", value: value(Math.max(page.mapping.before.uncertaintyMs, page.mapping.after.uncertaintyMs), 3), ci: 1 },
-    { name: "clockMappingDriftMs", unit: "ms", value: value(Math.abs(drift), 3), ci: 1 },
+    // Half the tightest round trip: a loaded host widens it, so it gates only loosely.
+    { name: "clockMappingUncertaintyMs", unit: "ms", value: value(Math.max(page.mapping.before.uncertaintyMs, page.mapping.after.uncertaintyMs), 3), ci: 5 },
+    // The two mappings' disagreement beyond both their uncertainties: one clock gives 0.
+    { name: "clockMappingDriftMs", unit: "ms", value: value(Math.max(0, Math.abs(drift) - page.mapping.before.uncertaintyMs - page.mapping.after.uncertaintyMs), 3), ci: 1 },
     { name: "captureWarnings", unit: "", value: warnings, note: "the window was covered during the capture" },
   ];
 }

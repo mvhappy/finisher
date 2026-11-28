@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { analyseGlass, type AudioBuf, clockMapping, lightOnsets, parseCapture, soundOnsets, type VideoSample } from "../harness/glass.ts";
-import { analyseRunDir, type PageRecord } from "../harness/glass-run.ts";
+import { judge } from "../harness/budgets.ts";
+import { analyseRunDir, clockAgreement, glassRows, type PageRecord } from "../harness/glass-run.ts";
 import { beepPlane, flashBeep } from "../harness/flash-beep.ts";
 
 const MS = 1e6; // ns per ms
@@ -135,6 +136,18 @@ describe("analysing a glass capture", () => {
     expect(a.unpaired.sound).toBe(1);
   });
 
+  it("with_the_timeline_given_a_missed_first_event_skips_by_place_not_by_count", () => {
+    // Events at 0.5 … 4.5 s from the run's start (+40 ms of start latency); the 0.5 s flash was never seen.
+    const runs = [{ fromMs: 0, toMs: 6000 }];
+    const light = [1540, 2540, 3540, 4540];
+    const sound = light.map((t) => t + 5);
+    const byCount = analyseGlass({ light, sound, runs, constantMs: 0 });
+    expect(byCount.events.map((e) => e.lightMs)).toEqual([3540, 4540]);
+    const byPlace = analyseGlass({ light, sound, runs, constantMs: 0, firstMs: 500, periodMs: 1000 });
+    expect(byPlace.events.map((e) => [e.index, e.lightMs])).toEqual([[2, 2540], [3, 3540], [4, 4540]]);
+    expect(byPlace.skipped).toBe(1);
+  });
+
   it("events_outside_every_run_window_are_ignored", () => {
     const a = analyseGlass({ light: [100, 20_000], sound: [101, 20_001], runs: [{ fromMs: 0, toMs: 1000 }], constantMs: 0, skipPerRun: 0 });
     expect(a.events).toHaveLength(1);
@@ -193,7 +206,7 @@ describe("a kept run folder", () => {
       const markerOn = new Set<number>();
       for (let k = 0; k < 7; k++) for (let f = 0; f < 2; f++) canvasOn.add(30 + k * 60 + f);
       for (let k = 0; k < 15; k++) for (let f = 0; f < 6; f++) markerOn.add(15 + k * 30 + f);
-      for (let i = 0; i < 480; i++) lines.push(JSON.stringify({ type: "video", ptsNs: (t0 + (i * 1000) / 60) * MS, luma: { canvas: canvasOn.has(i) ? 255 : 0, marker: markerOn.has(i) ? 255 : 0 } }));
+      for (let i = 0; i < 480; i++) lines.push(JSON.stringify({ type: "video", ptsNs: (t0 + (i * 1000) / 60) * MS, displayNs: (t0 + 2 + (i * 1000) / 60) * MS, luma: { canvas: canvasOn.has(i) ? 255 : 0, marker: markerOn.has(i) ? 255 : 0 } }));
       // The beeps 10 ms after each flash: one buffer of 8 s from t0 + 10 ms.
       const tl = flashBeep({ end: "8" });
       const x = beepPlane(tl);
@@ -230,10 +243,55 @@ describe("a kept run folder", () => {
       expect(row("avOffsetGlassP95MsMeasuredConstant").value).toBe(8.75);
       // Light at mid-panel + response: 8.33 + 5 ms later.
       expect(row("avOffsetGlassPanelModelP50Ms").value).toBeCloseTo(8.75 - 13.33, 2);
-      expect(row("clockMappingDriftMs").value).toBe(0.2);
+      // The window server's display time 2 ms after the timestamp: those offsets are 2 ms less.
+      for (const e of r.displayClock.events) expect(e.offsetMs).toBeCloseTo(8, 6);
+      // A drift of 0.2 ms inside the mappings' 0.5 ms of uncertainty is no drift.
+      expect(row("clockMappingDriftMs").value).toBe(0);
       expect(row("clockMappingUncertaintyMs").value).toBe(0.3);
+      expect(row("clockMappingUncertaintyMs").ci).toBe(5);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the glass rows", () => {
+  const page = (before: number, after: number, unc: number): PageRecord => ({
+    shell: "chromium",
+    userAgent: "",
+    title: "",
+    display: { os: "macos", browser: "chromium", offsetMs: 1.75, measured: true },
+    mapping: { before: { offsetMs: before, uncertaintyMs: unc }, after: { offsetMs: after, uncertaintyMs: unc } },
+    runs: [],
+    marks: [],
+    canvasRegion: "canvas",
+    markerRegion: "marker",
+  });
+
+  it("nothing_measured_gives_null_rows_and_no_failure", () => {
+    const a = analyseGlass({ light: [], sound: [], runs: [], constantMs: 1.75 });
+    const rows = glassRows(a, page(0, 0, 0.2), 0);
+    const row = (n: string) => rows.find((x) => x.name === n)!;
+    for (const n of ["avOffsetGlassP95Ms", "avOffsetGlassP50Ms", "displayConstantMeasuredMs", "avOffsetGlassP95MsMeasuredConstant", "avOffsetGlassPanelModelP95Ms"]) expect(row(n).value, n).toBeNull();
+    expect(judge(rows, true).failures).toEqual([]);
+  });
+
+  it("drift_is_what_lies_beyond_both_mappings_uncertainty", () => {
+    const a = analyseGlass({ light: [], sound: [], runs: [], constantMs: 0 });
+    const drift = (p: PageRecord) => glassRows(a, p, 0).find((x) => x.name === "clockMappingDriftMs")!;
+    expect(drift(page(100, 101.5, 0.6)).value).toBe(0.3);
+    expect(drift(page(100, 98, 0.5)).value).toBe(1);
+    expect(judge([drift(page(100, 103, 0.5))], false).failures).toHaveLength(1);
+  });
+});
+
+describe("the tool's clock against Node's", () => {
+  it("clock_agrees_when_the_tools_reading_lies_between_two_of_nodes", () => {
+    expect(clockAgreement(1_000 * MS, 1_030 * MS, 1_060 * MS).ok).toBe(true);
+    expect(clockAgreement(1_000 * MS, 999 * MS, 1_060 * MS, 2).ok).toBe(true);
+    // CLOCK_MONOTONIC against uptime: off by the time asleep.
+    const off = clockAgreement(1_000 * MS, 5_000_000 * MS, 1_060 * MS);
+    expect(off.ok).toBe(false);
+    expect(off.outsideMs).toBeCloseTo(4_998_940, 3);
   });
 });

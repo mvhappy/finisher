@@ -130,6 +130,13 @@ export interface GlassInput {
   constantMs: number;
   /** Events left out at the start of each run (default 2). */
   skipPerRun?: number;
+  /**
+   * The timeline's first event and period, ms. With both, an event's place in its run is read
+   * from its time since the run's start (so a missed first flash does not shift the count), and
+   * the first `skipPerRun` places are left out; without them, the first paired events are.
+   */
+  firstMs?: number;
+  periodMs?: number;
   /** A beep pairs with a flash only this near, ms (default 250: half the timeline's 1 s period). */
   pairWindowMs?: number;
   /** The Element Timing markers' `presentationTime`, mapped to host ms. */
@@ -196,7 +203,8 @@ export function analyseGlass(i: GlassInput): GlassAnalysis {
     const p = pairNearest(light, sound, window);
     unpaired.light += p.unpairedFrom;
     unpaired.sound += p.unpairedTo;
-    p.pairs.forEach(([l, s], index) => {
+    p.pairs.forEach(([l, s], k) => {
+      const index = i.firstMs !== undefined && i.periodMs !== undefined ? Math.max(0, Math.round((l - r.fromMs - i.firstMs) / i.periodMs)) : k;
       if (index < skip) {
         skipped++;
         return;
