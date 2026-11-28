@@ -173,11 +173,12 @@ describe("DecoderPool", () => {
     // Configure: the browser does not take the H.264 config.
     {
       const { pool, rpc, supported, events } = setup({ codec: "h264" });
+      rpc.serverCodec = "h264";
       supported.delete("avc1.640028");
       const a = await pool.seek("a1", T(12));
       expect(a.stale).toBe(false);
       expect((a.frame as FakeFrame).codec).toBe("av01.0.08M.08");
-      expect(rpc.proxyCalls.map((c) => c.codec)).toEqual(["h264", "av1"]);
+      expect(rpc.proxyCalls.map((c) => c.codec)).toEqual([undefined, "av1"]);
       expect(pool.report().codecFallback).toEqual([{ asset: "a1", tier: "1080", from: "h264", reason: "configure" }]);
       expect(events.some((e) => e.type === "codecFallback")).toBe(true);
       // The asset stays on AV1 for every tier from then on (a fast drag opens the 540 one).
@@ -189,26 +190,58 @@ describe("DecoderPool", () => {
     // Decode: it configures, but the first decode fails before any output.
     {
       const { pool, rpc } = setup({ codec: "h264" });
+      rpc.serverCodec = "h264";
       FakeDecoder.failDecodeOf = "avc1";
       const a = await pool.seek("a1", T(12));
       expect(a.stale).toBe(false);
       expect((a.frame as FakeFrame).codec).toBe("av01.0.08M.08");
-      expect(rpc.proxyCalls.map((c) => c.codec)).toEqual(["h264", "av1"]);
-      expect(pool.report()).toMatchObject({ codec: "h264", codecFallback: [{ asset: "a1", from: "h264", reason: "decode" }] });
+      expect(rpc.proxyCalls.map((c) => c.codec)).toEqual([undefined, "av1"]);
+      // The report names the open entries' codec, not the preference.
+      expect(pool.report()).toMatchObject({ codec: "av1", codecFallback: [{ asset: "a1", from: "h264", reason: "decode" }] });
       pool.close();
     }
   });
 
   it("h264_with_no_server_encoder_falls_back_to_av1", async () => {
-    // A client that decodes H.264 in hardware asks a server with no H.264 encoder (a Linux server):
-    // `media.proxy` refuses the codec, and the asset is asked for again as AV1 (6F Task 24).
-    const { pool, rpc } = setup({ codec: "h264" });
-    rpc.answer = (p) => (p.codec === "h264" ? { error: { code: "CODEC_UNAVAILABLE", message: "no h264 encoder on this machine", details: { codec: "h264", direction: "encode" } } } : "ready");
+    // A client that decodes H.264 in hardware, on a server with no H.264 encoder (a Linux server):
+    // it names no codec, so the server's own AV1 proxy is taken and nothing falls back. A server
+    // that still refuses H.264 for the request (`encodeRefusal`) sends the asset to AV1 (6F Task 24).
+    {
+      const { pool, rpc } = setup({ codec: "h264" });
+      rpc.answer = (p) => (p.codec === "h264" ? { error: { code: "CODEC_UNAVAILABLE", message: "no h264 encoder on this machine", details: { codec: "h264", direction: "encode" } } } : "ready");
+      const a = await pool.seek("a1", T(12));
+      expect(a.stale).toBe(false);
+      expect((a.frame as FakeFrame).codec).toBe("av01.0.08M.08");
+      expect(rpc.proxyCalls.map((c) => c.codec)).toEqual([undefined]);
+      expect(pool.report().codecFallback).toEqual([]);
+      pool.close();
+    }
+    resetFakes();
+    {
+      const { pool, rpc } = setup({ codec: "h264" });
+      rpc.answer = (p) => (p.codec === undefined ? { error: { code: "CODEC_UNAVAILABLE", message: "no h264 encoder on this machine", details: { codec: "h264", direction: "encode" } } } : "ready");
+      const a = await pool.seek("a1", T(12));
+      expect((a.frame as FakeFrame).codec).toBe("av01.0.08M.08");
+      expect(rpc.proxyCalls.map((c) => c.codec)).toEqual([undefined, "av1"]);
+      expect(pool.report().codecFallback).toEqual([{ asset: "a1", tier: "1080", from: "h264", reason: "encode" }]);
+      pool.close();
+    }
+  });
+
+  it("h264_preference_takes_the_servers_own_proxy", async () => {
+    // Windows (6F Task 25, spec §31.1): the server's own proxy is AV1 (its only H.264 encoder is a
+    // software, intra-only one), and a request for H.264 would only start making one. A pool that
+    // prefers H.264 takes the server's own: an AV1 entry at once, no notice, no fallback.
+    const { pool, rpc, events } = setup({ codec: "h264" });
+    rpc.answer = (p) => (p.codec === "h264" ? { making: "job-h264" } : "ready");
     const a = await pool.seek("a1", T(12));
     expect(a.stale).toBe(false);
     expect((a.frame as FakeFrame).codec).toBe("av01.0.08M.08");
-    expect(rpc.proxyCalls.map((c) => c.codec)).toEqual(["h264", "av1"]);
-    expect(pool.report().codecFallback).toEqual([{ asset: "a1", tier: "1080", from: "h264", reason: "encode" }]);
+    expect(rpc.proxyCalls).toHaveLength(1);
+    expect("codec" in rpc.proxyCalls[0]!).toBe(false);
+    expect(events.some((e) => e.type === "notice" && e.notice.code === "PROXY_UNAVAILABLE")).toBe(false);
+    expect(events.some((e) => e.type === "codecFallback")).toBe(false);
+    expect(pool.report()).toMatchObject({ codec: "av1", codecFallback: [] });
     pool.close();
   });
 
@@ -220,7 +253,7 @@ describe("DecoderPool", () => {
     rpc.answer = () => ({ error: { code: "CODEC_UNAVAILABLE", message: "no decoder for prores", details: { codec: "prores", direction: "decode" } } });
     expect(await pool.seek("a1", T(12))).toMatchObject({ frame: null, stale: true, reason: "error" });
     expect(events.some((e) => e.type === "notice" && e.notice.code === "CODEC_UNAVAILABLE")).toBe(true);
-    expect(rpc.proxyCalls.map((c) => c.codec)).toEqual(["h264", "h264"]); // 1080, then 540: never AV1
+    expect(rpc.proxyCalls.map((c) => c.codec)).toEqual([undefined, undefined]); // 1080, then 540: never AV1
     expect(pool.report().codecFallback).toEqual([]);
     pool.close();
   });
@@ -334,12 +367,13 @@ describe("DecoderPool", () => {
 
   it("an H.264 failure after a first output does not fall back", async () => {
     const { pool, rpc, events } = setup({ codec: "h264" });
+    rpc.serverCodec = "h264";
     expect((await pool.seek("a1", T(2))).stale).toBe(false);
     FakeDecoder.failDecodeOf = "avc1";
     FakeDecoder.failAfter = 1;
     const bad = await pool.seek("a1", T(80));
     expect(bad).toMatchObject({ stale: true, reason: "error", index: 2 });
-    expect(rpc.proxyCalls.map((c) => c.codec)).toEqual(["h264"]);
+    expect(rpc.proxyCalls.map((c) => c.codec)).toEqual([undefined]);
     expect(pool.report().codecFallback).toEqual([]);
     expect(events.some((e) => e.type === "notice" && e.notice.code === "DECODE_FAILED")).toBe(true);
     pool.close();
@@ -514,7 +548,8 @@ describe("DecoderPool", () => {
     resetFakes();
     // Rebase: another reader's H.264 failure moves the asset to AV1; the shown H.264 frame stays until replaced.
     {
-      const { pool } = setup({ codec: "h264" });
+      const { pool, rpc } = setup({ codec: "h264" });
+      rpc.serverCodec = "h264";
       const a = await pool.seek("a1", T(2), { reader: "a" });
       expect((a.frame as FakeFrame).codec).toBe("avc1.640028");
       FakeDecoder.failDecodeOf = "avc1";

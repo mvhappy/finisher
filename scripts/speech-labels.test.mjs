@@ -1,10 +1,11 @@
 // The reference set's rules (8C Task 23a, Decision 24): the label schema, the seeded draw and
-// its speaker-disjoint split, the skip rule's replacements and the minimum retained counts.
+// its speaker-disjoint split, the skip rule's replacements and the minimum retained counts; the
+// music copies of §9 (Task 24).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { check, drawLanguage, keyOf, outcome, readLabels, recordOutcome, validateLabel } from "./speech-labels.mjs";
+import { MUSIC_SNR_DB, check, drawLanguage, keyOf, musicCopies, musicList, outcome, readLabels, recordOutcome, validateLabel } from "./speech-labels.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
 const SEED = "test-seed";
@@ -335,3 +336,67 @@ test("a_label_may_name_the_seed_it_started_from", () => {
   assert.deepEqual(validateLabel({ ...ok, seed: "mfa-3.4.4/english_mfa-v3.1.0" }, clip), []);
   for (const bad of ["", "whisper/large", "mfa-3.4.4/", "mfa-3.4.4/english_mfa", "mfa-3.4.4/../x-v1", 7]) assert.match(validateLabel({ ...ok, seed: bad }, clip).join("\n"), /seed/, String(bad));
 });
+
+// PROTOCOL.md §9 (Task 24): one copy per clip of the final set, the file chosen by key.
+const pick = (lang, id, n) => Number(BigInt(`0x${keyOf("finisher-8c-speech-gate-1", lang, `music:${id}`)}`) % BigInt(n));
+
+test("music_copies_follow_the_protocol", () => {
+  const e = entry({ n: 3, r: 2 });
+  const doc = { languages: { en: e } };
+  const music = musicList({ corpora: [{ id: "musan", files: [3, 1, 2, 0].map((i) => ({ path: `music/x/m${i}.wav`, samples: 400_000 })) }] });
+  assert.deepEqual(music.map((m) => m.path), ["music/x/m0.wav", "music/x/m1.wav", "music/x/m2.wav", "music/x/m3.wav"], "sorted by path");
+  const copies = musicCopies(doc, new Map(), music);
+  // No labels: the final set is the drawn clips, in clips.json's order; reserves get none.
+  assert.deepEqual(copies.map((c) => c.clip), drawIds(e));
+  for (const c of copies) {
+    assert.deepEqual(Object.keys(c), ["clip", "musanFile", "snrDb", "seed"]);
+    assert.equal(c.musanFile, music[pick("en", c.clip, 4)].path, c.clip);
+    assert.equal(c.snrDb, MUSIC_SNR_DB);
+    assert.equal(c.seed, "finisher-8c-speech-gate-1");
+  }
+  // A file shorter than the clip (9 s = 144,000 samples) gives way to the next, cyclically.
+  const id = drawIds(e)[0];
+  const first = pick("en", id, 4);
+  const short = music.map((m, i) => ({ ...m, samples: i === first ? 143_999 : 400_000 }));
+  assert.equal(musicCopies(doc, new Map(), short).find((c) => c.clip === id).musanFile, short[(first + 1) % 4].path);
+  assert.throws(() => musicCopies(doc, new Map(), music.map((m) => ({ ...m, samples: 10 }))), /no music file is as long as the clip/);
+  // An excluded clip has no copy; its called-up replacement has one.
+  const labels = labelsOf(e, drawIds(e), (c) => (c.id === "select-1" ? 9 : 0));
+  const after = musicCopies(doc, new Map([["en", labels]]), music).map((c) => c.clip);
+  assert.ok(!after.includes("select-1") && after.includes("select-3"), after.join(" "));
+  assert.throws(() => musicList({ corpora: [{ id: "musan", files: [{ path: "music/x/a.wav" }] }] }), /no length in samples/);
+});
+
+test("check_refuses_stale_music_copies", () => {
+  const e = entry({ n: 3, r: 2 });
+  const music = [{ path: "music/x/a.wav", samples: 400_000 }, { path: "music/x/b.wav", samples: 400_000 }];
+  const doc = { languages: { en: e }, musicCopies: [] };
+  const errs = (d, m = music) => check(d, new Map(), m).errors.filter((x) => /musicCopies/.test(x));
+  assert.deepEqual(errs(doc), ["musicCopies: entry 0: missing from the recorded list (run `node scripts/speech-labels.mjs music`)"]);
+  doc.musicCopies = musicCopies(doc, new Map(), music);
+  assert.deepEqual(errs(doc), []);
+  // Same length, one field changed: the first differing entry and field are named.
+  const other = structuredClone(doc);
+  const at2 = other.musicCopies[2];
+  at2.musanFile = at2.musanFile === "music/x/a.wav" ? "music/x/b.wav" : "music/x/a.wav";
+  assert.match(errs(other)[0], new RegExp(`entry 2 \\(${at2.clip}\\): musanFile is "${at2.musanFile}", the rule gives`));
+  const louder = structuredClone(doc);
+  louder.musicCopies[4].snrDb = 20;
+  assert.match(errs(louder)[0], /entry 4 \(.+\): snrDb is 20, the rule gives 10/);
+  const extra = structuredClone(doc);
+  extra.musicCopies.push({ ...extra.musicCopies[0] });
+  assert.match(errs(extra)[0], /entry 6: not in the rule's list/);
+  // No corpora.json, or one with no MUSAN file: reported, never skipped silently.
+  assert.deepEqual(errs(doc, null), ["musicCopies: no corpora.json, so §9's copies cannot be checked"]);
+  assert.deepEqual(errs(doc, []), ["musicCopies: corpora.json lists no MUSAN music file"]);
+});
+
+test("the committed music copies are the protocol's", () => {
+  const read = (p) => JSON.parse(readFileSync(new URL(`../testdata/speech-gate/${p}`, import.meta.url), "utf8"));
+  const doc = read("clips.json");
+  const music = musicList(read("corpora.json"));
+  assert.equal(music.length, 327);
+  assert.ok(doc.musicCopies.length > 0);
+  assert.deepEqual(doc.musicCopies, musicCopies(doc, new Map(), music));
+});
+

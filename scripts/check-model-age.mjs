@@ -1,6 +1,7 @@
 // Model, ONNX Runtime and corpus age gate (8C Task 1; network, NOT part of `pnpm gates`, like
-// `check-dep-age.mjs`). Every pinned model commit, the ONNX Runtime release and every corpus
-// release must be at least N days old (default 7) at the exact pinned commit or release, and
+// `check-dep-age.mjs`). Every pinned upstream model commit, the ONNX Runtime release and every
+// corpus release must be at least N days old (default 7) at the exact pinned commit or release
+// (our own publications are dated but not aged: owner decision 2026-11-28), and
 // each model's licence is re-read **at the pinned commit** and must still be the one recorded:
 //
 //   node scripts/check-model-age.mjs [--days N] [--root DIR]
@@ -9,14 +10,23 @@
 //   list) and licence (GitHub's licence API at that ref; the model card's YAML `license:` tag,
 //   `other` keeping its `license_name`) at that commit;
 // - converted rows: the same for the upstream commit, then the **published** commit's date
-//   (our own file is under the same 7-day rule) and the licence its card carries;
+//   (recorded and answered, but not aged: owner decision 2026-11-28, "we trust models that we
+//   ship ourselves", so the age rule stays on the upstream source pin only) and the licence its
+//   card carries;
 //   a row still `pendingPublication` always fails: nothing unpublished can pass this gate;
+// - trained rows (ours, shipped in the package's `data/`): no upstream and no age rule (owner
+//   decision 2026-11-28); the **published** commit's date (recorded and answered, not aged) and
+//   the licence its card carries there, as for a converted row, and each file at
+//   that commit must be the row's (SHA-256 and size; Hugging Face's LFS entry, else downloaded and
+//   hashed; missing, different or unreadable fails); a row still
+//   `pendingPublication` always fails;
 // - the ONNX Runtime release: its publication date, and each pinned archive's SHA-256 against
 //   the digest GitHub publishes for the asset; with no GitHub release page (#791), the date
 //   NuGet (else PyPI) published that version;
 // - corpora: the release dates recorded in `testdata/speech-gate/corpora.json`.
 // A date or licence the host cannot answer fails closed. `GITHUB_TOKEN`, if set, is sent to
 // api.github.com only (its value is never printed).
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,7 +44,9 @@ function age(at, now) {
 export async function checkAges({ locks, ort, corpora }, source, { now = new Date(), minDays = DEFAULT_MIN_DAYS } = {}) {
   const out = [];
   const min = minDays * DAY_MS;
-  const dated = async (id, ref, recorded) => {
+  // `aged` false: our own publication (owner decision 2026-11-28): its date must exist and be
+  // the recorded one, but no minimum age applies.
+  const dated = async (id, ref, recorded, aged = true) => {
     let at;
     try {
       at = await source.commitDate(ref);
@@ -44,7 +56,7 @@ export async function checkAges({ locks, ort, corpora }, source, { now = new Dat
     }
     const ms = at ? age(at, now) : null;
     if (ms === null) return out.push(`MODEL_AGE_NO_DATE: ${id}: ${ref.repo}@${ref.commit}: the host gives no commit date`);
-    if (ms < min) out.push(`MODEL_AGE_YOUNG: ${id}: ${ref.repo}@${ref.commit} is from ${at} (${Math.floor(ms / DAY_MS)} days ago, need >= ${minDays})`);
+    if (aged && ms < min) out.push(`MODEL_AGE_YOUNG: ${id}: ${ref.repo}@${ref.commit} is from ${at} (${Math.floor(ms / DAY_MS)} days ago, need >= ${minDays})`);
     if (recorded !== undefined && Date.parse(recorded) !== Date.parse(at)) out.push(`MODEL_AGE_DATE: ${id}: the lock records commitDate ${recorded}, the host says ${at}`);
   };
   const licensed = async (id, ref, want) => {
@@ -56,9 +68,36 @@ export async function checkAges({ locks, ort, corpora }, source, { now = new Dat
     }
     if (got !== want) out.push(`MODEL_AGE_LICENCE: ${id}: ${ref.repo}@${ref.commit} is licensed ${got ?? "unknown"} at that commit, the lock says ${want}; re-read the licence`);
   };
+  // A trained file ships from the repository, so the published copy is its only provenance:
+  // the file at the published commit must be the row's (SHA-256 and size), or the gate fails.
+  const published = async (id, ref, f) => {
+    const path = filePath(f.url, ref);
+    let got;
+    try {
+      got = path ? await source.fileAt({ ...ref, path }) : null;
+    } catch (e) {
+      return out.push(`MODEL_AGE_FILE: ${id}: ${ref.repo}@${ref.commit}: ${f.name}: ${e.message}`);
+    }
+    if (!path) return out.push(`MODEL_AGE_FILE: ${id}: ${f.name}: its url is not a file at ${ref.repo}@${ref.commit}`);
+    if (!got) return out.push(`MODEL_AGE_FILE: ${id}: ${ref.repo}@${ref.commit} has no ${path}`);
+    if (got.sha256 !== f.sha256 || got.size !== f.bytes)
+      out.push(`MODEL_AGE_FILE: ${id}: ${ref.repo}@${ref.commit}/${path} is ${got.size} bytes, SHA-256 ${got.sha256}; the lock pins ${f.bytes} bytes, ${f.sha256}`);
+  };
   for (const { lock } of locks) {
     for (const r of lock.models ?? []) {
       const up = r.upstream;
+      if (r.source === "trained") {
+        const pub = r.training?.published;
+        if (r.training?.state !== "published" || !pub) {
+          out.push(`MODEL_AGE_UNPUBLISHED: ${r.id}: the trained model is not published yet (training ${r.training?.state ?? "missing"}); it fails this gate until the owner publishes it and the lock pins the published commit`);
+          continue;
+        }
+        await dated(r.id, pub, r.commitDate, false);
+        await licensed(r.id, pub, r.license);
+        for (const f of r.files ?? []) await published(r.id, pub, f);
+        if (!(r.files ?? []).length) out.push(`MODEL_AGE_FILE: ${r.id}: the row names no file to check at ${pub.repo}@${pub.commit}`);
+        continue;
+      }
       if (r.source === "upstream") {
         await dated(r.id, up, r.commitDate);
         await licensed(r.id, up, r.licenceReadAt?.licence);
@@ -71,7 +110,7 @@ export async function checkAges({ locks, ort, corpora }, source, { now = new Dat
         out.push(`MODEL_AGE_UNPUBLISHED: ${r.id}: the converted model is not published yet (conversion ${r.conversion?.state ?? "missing"}); it fails this gate until the owner publishes it and the lock pins the published commit`);
         continue;
       }
-      await dated(r.id, pub, r.commitDate);
+      await dated(r.id, pub, r.commitDate, false);
       await licensed(r.id, pub, r.license);
     }
   }
@@ -124,6 +163,13 @@ export function hfLicence(readme) {
 }
 
 /** The real hosts: GitHub's REST API and Hugging Face's model API. */
+/** The path of a file `url` names at `ref` (`…/resolve/<commit>/<path>` on Hugging Face,
+ * `…/<repo>/<commit>/<path>` on raw.githubusercontent.com), or null. */
+export function filePath(url, { host, repo, commit }) {
+  const prefix = host === "huggingface" ? `https://huggingface.co/${repo}/resolve/${commit}/` : `https://raw.githubusercontent.com/${repo}/${commit}/`;
+  return typeof url === "string" && url.startsWith(prefix) && url.length > prefix.length ? url.slice(prefix.length) : null;
+}
+
 export function httpSource(fetchFn = fetch, env = process.env) {
   const gh = async (path) => {
     const headers = { Accept: "application/vnd.github+json", "User-Agent": "finisher-model-age-check" };
@@ -160,6 +206,23 @@ export function httpSource(fetchFn = fetch, env = process.env) {
       const readme = await hf(`/${repo}/raw/${commit}/README.md`, false);
       return readme === null ? null : hfLicence(readme);
     },
+    /** `{sha256, size}` of `path` at `commit`, or null when it is not there: Hugging Face's
+     * tree entry (an LFS file carries its SHA-256 and size), else the file downloaded and hashed. */
+    async fileAt({ host, repo, commit, path }) {
+      if (host === "huggingface") {
+        const dir = path.includes("/") ? `/${path.slice(0, path.lastIndexOf("/"))}` : "";
+        const tree = await hf(`/api/models/${repo}/tree/${commit}${dir}`);
+        const entry = Array.isArray(tree) ? tree.find((e) => e.type === "file" && e.path === path) : null;
+        if (!entry) return null;
+        if (entry.lfs?.oid && Number.isInteger(entry.lfs.size)) return { sha256: entry.lfs.oid, size: entry.lfs.size };
+      }
+      const url = host === "huggingface" ? `https://huggingface.co/${repo}/resolve/${commit}/${path}` : `https://raw.githubusercontent.com/${repo}/${commit}/${path}`;
+      const res = await fetchFn(url, { headers: { "User-Agent": "finisher-model-age-check" } });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`${new URL(url).host}: HTTP ${res.status}`);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      return { sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length };
+    },
     /** ONNX Runtime `version`'s publish date when GitHub has no release page (#791): NuGet's
      * listed Microsoft.ML.OnnxRuntime, else PyPI's earliest upload of an unyanked onnxruntime;
      * null when neither has it. */
@@ -195,7 +258,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (!Number.isFinite(minDays) || minDays < 0) throw new Error("--days needs a non-negative number");
   const v = await checkAges(readInputs(root), httpSource(fetch, env), { now: new Date(), minDays });
   for (const x of v) console.log(x);
-  if (!v.length) console.error(`model-age: every model commit, the ONNX Runtime release and every corpus are at least ${minDays} days old, licences unchanged`);
+  if (!v.length) console.error(`model-age: every upstream model commit, the ONNX Runtime release and every corpus are at least ${minDays} days old (our own publications are exempt), licences unchanged`);
   process.exitCode = v.length ? 1 : 0;
 }
 

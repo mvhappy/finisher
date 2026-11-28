@@ -102,3 +102,17 @@ test("a root untracked inside another repo's tree lists its configs from the dir
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /TYPECHECK_FAILED: packages\/contracts\/tsconfig\.harness\.json/);
 });
+
+test("short of memory, tsc runs single-threaded, notes it once and still fails a seeded error", () => {
+  const r = runGate("./check-typecheck.mjs", ["--root", fixtureRoot(files("packages/contracts"))], { env: { ...process.env, FIN_TYPECHECK_MIN_FREE_GIB: "100000" } });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /TYPECHECK_FAILED: packages\/contracts/);
+  assert.match(r.out, /TS2322/);
+  assert.match(r.out, /typecheck: apps\/finisherd: single-threaded, [\d.]+ GiB free < 100000\n(?![^]*single-threaded)/);
+});
+
+test("a slow run prints its time and free memory", () => {
+  const r = runGate("./check-typecheck.mjs", ["--root", fixtureRoot(files())], { env: { ...process.env, FIN_TYPECHECK_MIN_FREE_GIB: "0", FIN_TYPECHECK_SLOW_S: "0" } });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /typecheck: apps\/finisherd: slow: \d+ s, free [\d.]+ -> [\d.]+ GiB; default threads/);
+});

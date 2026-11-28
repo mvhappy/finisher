@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use fake::{Signal, Synthetic};
 use fin_analyze::host_io::HostIo;
-use fin_analyze::speech::{self, Engines, Options};
+use fin_analyze::speech::{self, CORRECTOR_NAME, Engines, Options};
 use fin_core::analysis::Transcript;
 use fin_jobs::worker::Channel;
 use fin_jobs::{HostMsg, ProgressUnit, WorkerMsg};
@@ -95,6 +95,16 @@ struct Job {
     run: std::thread::JoinHandle<i32>,
 }
 
+/// The package folder the host grants as `pkg` (read only): the start model's file.
+fn package() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/plugins/bundled/speech")
+}
+
+/// The `pkg` grant of the job's context, as the host sends it with the root above.
+fn pkg_grant() -> Value {
+    json!({ "pkg": { "kind": "dir", "access": "read" } })
+}
+
 fn start() -> Job {
     let root = tempfile::tempdir().unwrap();
     let (input, output) = (root.path().join("in"), root.path().join("out"));
@@ -107,6 +117,7 @@ fn start() -> Job {
             root_env_name(&Handle::Tmp),
             root.path().as_os_str().to_owned(),
         ),
+        (root_env_name(&Handle::Pkg), package().into_os_string()),
     ]);
     let (in_r, in_w) = std::io::pipe().unwrap();
     let (out_r, out_w) = std::io::pipe().unwrap();
@@ -153,7 +164,7 @@ fn progress_reaches_the_host_while_the_job_thread_is_blocked() {
     );
     let run = serde_json::to_value(fake::job(3_000, Some("en"), json!({}))).unwrap();
     job.host
-        .send_start(&sdk::analyze_start("j1", run, json!({}), json!({})));
+        .send_start(&sdk::analyze_start("j1", run, pkg_grant(), json!({})));
     let mut calls = 0;
     // Reports of the `asr` phase while the first `asr` call is held, with when they came.
     let mut held: Vec<Instant> = Vec::new();
@@ -212,4 +223,33 @@ fn progress_reaches_the_host_while_the_job_thread_is_blocked() {
     let t: Transcript = serde_json::from_slice(&bytes).unwrap();
     t.validate(3_000).unwrap();
     assert!(!t.words.is_empty());
+    // The start model came from the package through the SDK's `pkg` handle.
+    assert_eq!(t.models.corrector, CORRECTOR_NAME);
+
+    // A job whose context grants no `pkg` cannot read the start model: it fails before any
+    // `media.pcm` call, `ANALYSIS_FAILED {stage: boundary, reason: corrector}`. (In this test,
+    // not its own: the engines' gate is one static.)
+    let mut job = start();
+    job.host.hello();
+    let run = serde_json::to_value(fake::job(3_000, Some("en"), json!({}))).unwrap();
+    job.host
+        .send_start(&sdk::analyze_start("j2", run, json!({}), json!({})));
+    let error = loop {
+        match job.host.recv() {
+            WorkerMsg::Error { error, .. } => break error,
+            WorkerMsg::Call { method, .. } => panic!("no call expected, got {method}"),
+            WorkerMsg::Progress(_) => {}
+            m => panic!("unexpected {m:?}"),
+        }
+    };
+    assert_eq!(error.code, "ANALYSIS_FAILED", "{error:?}");
+    assert_eq!(
+        (
+            error.details["stage"].as_str(),
+            error.details["reason"].as_str()
+        ),
+        (Some("boundary"), Some("corrector")),
+        "{error:?}"
+    );
+    assert_eq!(job.run.join().unwrap(), 0);
 }

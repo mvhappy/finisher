@@ -2351,6 +2351,16 @@
         }
       ]
     },
+    "AudioShapeKind": {
+      "description": "Which fade a [`Shape`] is.",
+      "enum": [
+        "fadeIn",
+        "fadeOut",
+        "crossIn",
+        "crossOut"
+      ],
+      "type": "string"
+    },
     "AudioSpec": {
       "additionalProperties": false,
       "description": "AAC-LC (32–320 kb/s) or Opus (6–510 kb/s), stereo at 48 kHz.",
@@ -26124,7 +26134,7 @@
           "$ref": "#/$defs/Curve"
         },
         "kind": {
-          "$ref": "#/$defs/ShapeKind2"
+          "$ref": "#/$defs/AudioShapeKind"
         },
         "p": {
           "items": {
@@ -26148,15 +26158,6 @@
       "enum": [
         "rect",
         "ellipse"
-      ],
-      "type": "string"
-    },
-    "ShapeKind2": {
-      "enum": [
-        "fadeIn",
-        "fadeOut",
-        "crossIn",
-        "crossOut"
       ],
       "type": "string"
     },

@@ -81,6 +81,7 @@ FIN_TEST_SANDBOX_NAMESPACES	crates/fin-sandbox/src/linux/namespace/mod.rs	an env
 FIN_TEST_SANDBOX_NETWORK	crates/fin-sandbox/src/status.rs	an environment variable's name
 FIN_TEST_SANDBOX_READY	crates/fin-sandbox/src/status.rs	an environment variable's name
 FIN_TEST_SANDBOX_STATUS	crates/fin-sandbox/src/status.rs	an environment variable's name
+FIN_TEST_SANDBOX_WORKER_WRITE	crates/fin-sandbox/src/profile/worker.rs	an environment variable's name
 FIN_TEST_SPEECH_LANGUAGES	apps/finisherd/src/analysis/test-hooks.ts	an environment variable's name
 FIN_TEST_TERMINAL	crates/fin/src/commands/asset_refresh.rs	an environment variable's name
 FIN_TRAINING	crates/fin-journal/src/consent.rs	an environment variable's name

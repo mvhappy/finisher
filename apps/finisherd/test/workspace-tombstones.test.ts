@@ -170,7 +170,9 @@ describe("agent migration 0019", () => {
       ["Q", "OTHER"],
     ]);
     for (const r of rows) expect(r.endedAt).toBeGreaterThanOrEqual(before);
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 20, minReaderVersion: 15 });
+    // Additive, so readers from 15 still open it; a later migration raises the format past 19.
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ minReaderVersion: 15 });
+    expect(CONTROL_CHAINS.get("agent")!.formatVersion).toBeGreaterThanOrEqual(19);
     db.close();
   });
 });

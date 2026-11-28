@@ -1,6 +1,8 @@
 # Speech gate reference set: protocol
 
-**Revision 1, 2026-11-27.** Sub-project 8C, Task 23 (Decision 24; owner question 1 (b), 2026-11-15). This protocol is fixed **before any label exists**, and nothing in it changes once a label has been produced. A change needs a new revision, which draws a fresh `gate` half of new clips and re-runs the selection and the gate (revision 2 below is the one exception, made by the owner before any scoring).
+**Revision 1, 2026-11-27; amended 2026-11-28.** Sub-project 8C, Task 23 (Decision 24; owner question 1 (b), 2026-11-15). This protocol is fixed **before any label exists**, and nothing in it changes once a label has been produced. A change needs a new revision, which draws a fresh `gate` half of new clips and re-runs the selection and the gate (revision 2 below is the one exception, made by the owner before any scoring).
+
+**Amendment, 2026-11-28 (Task 24, owner decision).** Still Revision 1, amended before any label existed: §1 records the MUSAN licence reading, §9 states how the music and clip lengths are taken, and `clips.json` gains §9's music copies. The directory's content changed, so §6's 7-day clock counts again from the first first-parent integration commit that contains this content.
 
 **Revision 2, 2026-11-28** (owner decision, #815, #847): **labels are MFA-seeded and owner-corrected.** The labelling page opens a clip that has no saved label with the word times of a Montreal Forced Aligner run as its starting marks, shown as pre-filled. The owner moves, accepts or skips each word and saves. The seeds, their models and the command are in `seeds/` (§4). Revision 2 changes only how a label starts. It keeps the draw, the clips, the rules and the scoring of revision 1, since no gate run has scored any label. It restarts the 7-day freeze (§6). Labels saved before it started blank, and record that (`seed: null`).
 
@@ -22,7 +24,7 @@ All evaluation data is permissive. No NC, ND or SA file enters any list. The pin
 | uk | Common Voice 27.0 uk test | CC0 | |
 
 - **Common Voice** must be downloaded by the owner. It needs an account on the Mozilla Data Collective, under terms that forbid trying to identify speakers. The owner imports the archive with `node scripts/speech-fixtures.mjs import common-voice <file>`, which accepts it only if its SHA-256 matches the pin. uk and pt are drawn after that import, by the same rule and seed as every other language. The draw is deterministic, so it does not matter who runs it.
-- **MUSAN (OpenSLR 17)** is used only for the music condition (§9). Its music files carry their own licences, set per directory in each LICENSE file. A file is used only if its licence is public domain, CC0 or CC BY (any version); NC, ND and SA files are excluded. Task 1 read music/fma and music/fma-western-art. Both mix CC BY-SA, CC BY-ND, CC BY and public-domain files, so the filter is applied file by file. hd-classical, jamendo and rfm are not read yet. MUSAN publishes no checksum, so it is not fetched before Task 24 pins it.
+- **MUSAN (OpenSLR 17)** is used only for the music condition (§9). Its music files carry their own licences, set per directory in each LICENSE file. A file is used only if its licence is public domain, CC0 or CC BY (any version); NC, ND and SA files are excluded. Task 24 read every music directory's LICENSE (2026-11-27): 327 of the 660 music files pass (54 public domain, 4 CC BY 4.0, 188 CC BY 3.0, 81 CC BY with no version stated, in FMA's wording). `corpora.json` lists each with its licence, licence text, credit and source, and pins `musan.tar.gz` by SHA-256 (first fetch; OpenSLR publishes no checksum).
 - **The text and the times have different owners.** The reference text comes from the corpora and keeps their attribution. The times are the owner's own work, given to the project under CC0. Both facts are stated in `DATA_CARD.md` (23b).
 - **No audio is committed.** `clips.json` lists clip references only: corpus, archive, member path, SHA-256, size, speaker and reference text. `node scripts/speech-fixtures.mjs --clips <lang>` fetches the audio by hash into the local cache.
 - **Excluded from every draw:** every clip in `testdata/speech-fixtures.json`. Those are the unit and e2e clips, and developers see the model's output on them.
@@ -78,8 +80,8 @@ Decision 24 pre-registers these rules.
 
 ## 6. Freeze and append-only
 
-- The gate runs only on a revision of this directory (`PROTOCOL.md`, `clips.json`, `labels/`, `seeds/`) that reached the integration branch **at least 7 days earlier**. The date counted is the date of the first first-parent integration commit that contains it (Task 1).
-- Once a gate run has scored a revision, its labels are **append-only**. A correction needs a new revision with a fresh `gate` draw of new clips.
+- The gate runs only on a state of this directory's content (`PROTOCOL.md`, `clips.json`, `labels/`, `seeds/`) that reached the integration branch **at least 7 days earlier**. The date counted is the date of the first first-parent integration commit that contains it (Task 1).
+- Once a gate run has scored a state, its labels are **append-only**. A correction needs a new revision with a fresh `gate` draw of new clips.
 
 ## 7. Candidates, selection and metrics
 
@@ -125,9 +127,9 @@ The MUSAN copies are filled by Task 24 mechanically, by this rule. They add no l
 - **Which clips:** every clip in a language's final set gets one copy. The final set is the drawn clips plus the replacements called up, minus the excluded clips.
 - **Music list:** every MUSAN music file, from all directories, that passes §1's licence filter, sorted by path. Task 24 may not sub-select.
 - **File:** list[key(`music:` ‖ clip id) mod N], with the key read as a big-endian integer.
-- **Excerpt:** starts at sample key(`offset:` ‖ clip id) mod (M − C + 1), where M is the music's length and C the clip's, both in samples at 16 kHz mono. If the chosen file is shorter than the clip (M < C), the next file of the sorted list is taken instead, cyclically.
+- **Excerpt:** starts at sample key(`offset:` ‖ clip id) mod (M − C + 1), where M is the music's length and C the clip's, both in samples at 16 kHz mono. M is the file's `samples` in `corpora.json`; C is the clip's `durationMs` × 16, rounded up. The mixer clamps the music excerpt to M and to the clip's decoded length. If the chosen file is shorter than the clip (M < C), the next file of the sorted list is taken instead, cyclically.
 - **Decoding:** speech and music are both decoded to mono and resampled to 16 kHz f32 by the product's own PCM feed (fin-media's `pcm16m`, which `media.pcm` serves to analyzers). The analyzer therefore hears what the gate scores, MLS Opus at 48 kHz included.
 - **Level:** **10 dB SNR**, as the mean-square of the speech over the whole clip against the mean-square of the music excerpt. If the mix peaks above 0.99, the whole mix is scaled down.
 - **Labels:** a copy inherits its clean clip's labels. Copies are scored as a separate condition and never pooled into `n`.
 
-`clips.json` lists them as `musicCopies: [{clip, musanFile, snrDb, seed}]`, empty until Task 24 fills it.
+`clips.json` lists them as `musicCopies: [{clip, musanFile, snrDb, seed}]`: by language, in `clips.json`'s order, then `select` before `gate`, each half in draw order (§3's `order`), with its replacements after, in the order they were called up. `node scripts/speech-labels.mjs music` writes the list from `clips.json`, the labels and `corpora.json`. `check` refuses a list that is not the rule's, so an exclusion or a replacement that changes the final set means running `music` again.
