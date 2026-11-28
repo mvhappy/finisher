@@ -5,7 +5,9 @@
 //
 // Changed files: `--changed` (or LAND_CHANGED_FILES) together with `git diff --name-only --no-renames
 // base head` (base: `--base` or LAND_BASE; head: `--head`, LAND_HEAD, else HEAD), so a rename names
-// its old path too. Prints the plan for a person; `--json` the whole plan; `--steps` one
+// its old path too. Prints the plan for a person; `--json` the whole plan (it runs nothing: with the
+// selected `crates`, `packages`, their `packageDirs` and the `vitestDirs` the vitest step runs, "."
+// for the whole suite; land-runner computes each entry's own plan with it); `--steps` one
 // `<name>\t<group or ->\t<bash command>\t<rerun command or ->` line per step (land-check.sh runs a run of steps that
 // share a group at the same time).
 //
@@ -325,7 +327,7 @@ export function steps(sel, { crates, packages }) {
     add("rust tests", `${RUST_ENV} node scripts/land-rust-tests.mjs run ${defaultPicked.join(" ")}`, "tests", `${RUST_ENV} node scripts/land-rust-tests.mjs rerun`);
   }
   if (tsTests) {
-    const dirs = sel.allPackages ? "" : ` ${packages.filter((p) => sel.packages.includes(p.name)).map((p) => p.dir).join(" ")}`;
+    const dirs = sel.allPackages ? "" : ` ${vitestDirs(sel, packages).join(" ")}`;
     const env = `${sel.wasm ? "FIN_REQUIRE_WASM=1 " : ""}FIN_REQUIRE_SERVER=1 `;
     // The JSON report beside the default output names the failed files for the rerun.
     add("vitest", `${env}${VITEST_RUN}${dirs}`, "tests", `${env}node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"`);
@@ -344,10 +346,19 @@ export function steps(sel, { crates, packages }) {
   return out.map((s) => ({ ...s, run: s.run.replaceAll("cargo test --release", "cargo test --no-fail-fast --release") }));
 }
 
-/** The whole plan for `changed`. */
+/** The selected packages' dirs. */
+const packageDirs = (sel, packages) => packages.filter((p) => sel.packages.includes(p.name)).map((p) => p.dir);
+
+/** The dirs the vitest step runs: none without one, "." when it runs the whole suite unfiltered. */
+export function vitestDirs(sel, packages) {
+  if (sel.packages.length === 0) return [];
+  return sel.allPackages ? ["."] : packageDirs(sel, packages);
+}
+
+/** The whole plan for `changed`; `packageDirs` and `vitestDirs` are for land-blame.mjs. */
 export function plan(input) {
   const sel = select(input);
-  return { ...sel, steps: steps(sel, input) };
+  return { ...sel, packageDirs: packageDirs(sel, input.packages).sort(), vitestDirs: vitestDirs(sel, input.packages), steps: steps(sel, input) };
 }
 
 // ------------------------------------------------------------------------------------- I/O ---
