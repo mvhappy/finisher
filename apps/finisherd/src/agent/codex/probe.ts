@@ -329,7 +329,11 @@ export type CodexProbeRun = (binary: string, mode: CodexMode) => Effect.Effect<C
 
 /**
  * `probe` with one run at a time per `(binary, mode)`: callers at once (planning's seed, #834, and
- * a session's open) share it, then each later call reads the cache as before.
+ * a session's open) share it, then each later call reads the cache as before. The run is detached
+ * from its callers: an interrupted open no longer stops it (it ends at its own timeout and still
+ * fills the cache), as `detectCodex`'s runs do. Its key leaves out the `FIN_SERVER` kind, which
+ * `probeCodex` reads at the run's start: a status that flips meanwhile hands an open the other
+ * kind's result, which `codexLaunch` refuses (S4), so the next open probes again.
  */
 export function sharedCodexProbe(probe: CodexProbeRun): CodexProbeRun {
   const flights = new Map<string, Promise<Exit.Exit<CodexProbeResult, FinError>>>();

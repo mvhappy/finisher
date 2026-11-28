@@ -5,11 +5,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ProviderInfo } from "@finisher/contracts";
+import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { BUNDLED_CATALOGUE, Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { type CliModel, discoverCodexModels, parseCodexModelPage } from "../src/agent/catalogue/cli-models.ts";
 import { type CodexAccess, CodexModelCache, codexAccess, codexUsageCost, withCodexPricing } from "../src/agent/codex/models.ts";
-import { codexProbeCachePath, codexProbeFlagsHash } from "../src/agent/codex/probe.ts";
+import { type CodexProbeResult, codexProbeCachePath, codexProbeFlagsHash, sharedCodexProbe } from "../src/agent/codex/probe.ts";
+import { finError } from "../src/errors.ts";
 import { sessionPlanner } from "../src/agent/planner.ts";
 import { BUNDLED_ROLES, type Role } from "../src/agent/roles.ts";
 import { cataloguePricing, type StartRequest } from "../src/agent/runtime-deps.ts";
@@ -348,5 +350,33 @@ describe("diagnostics name the model", () => {
     } finally {
       await s.close();
     }
+  });
+});
+
+describe("sharedCodexProbe (#834)", () => {
+  test("callers at once share one run per binary and mode; a failed run is not reused", async () => {
+    const runs: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let fail = false;
+    const probe = sharedCodexProbe((binary, mode) =>
+      Effect.gen(function* () {
+        runs.push(`${binary}:${mode}`);
+        yield* Effect.promise(() => gate);
+        if (fail) return yield* Effect.fail(finError("INTERNAL", "probe failed (test)"));
+        return { binary } as unknown as CodexProbeResult;
+      }),
+    );
+    const a = Effect.runPromise(probe("/bin/codex", "auto"));
+    const b = Effect.runPromise(probe("/bin/codex", "auto"));
+    const c = Effect.runPromise(probe("/bin/codex", "manual"));
+    release();
+    await Promise.all([a, b, c]);
+    expect(runs).toEqual(["/bin/codex:auto", "/bin/codex:manual"]);
+    fail = true;
+    await expect(Effect.runPromise(probe("/bin/codex", "auto"))).rejects.toMatchObject({ code: "INTERNAL" });
+    fail = false;
+    await expect(Effect.runPromise(probe("/bin/codex", "auto"))).resolves.toMatchObject({ binary: "/bin/codex" });
+    expect(runs.length).toBe(4);
   });
 });

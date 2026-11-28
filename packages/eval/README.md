@@ -46,7 +46,8 @@ repository), which is where `evals/tasks/` and `archive/evals/` are.
 - `codex` or `codex:<model>` (or `--cli codex --model <model>`): the Codex Finisher bundles, on the
   owner's ChatGPT sign-in (`~/.codex`, or `CODEX_HOME`). The model is Codex's own default (its
   `model/list`'s `isDefault`; the variant `codex:default`) unless one is named (an id of that
-  list). Its sessions are bounded by the token
+  list); `codex:default` names no model, so name one to keep runs comparable across Codex
+  updates. Its sessions are bounded by the token
   budget (Codex's turns are budget-checked once each). `--codex-bin <path>` runs a `fake-codex`
   install instead (tests and CI; nothing else is taken; give it again to `resume`).
 - `openrouter`: refused (`EVAL_PAID_PROVIDER`).
