@@ -268,9 +268,10 @@ export function browserArgs({ webgpu, platform = process.platform, env = process
   // throws), and Vulkan's compositing on SwiftShader (else the page never shows the canvas: a
   // screenshot or `drawImage` of it reads nothing). 6F Task 9; the harness's `gpuArgs` too.
   if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
-  // macOS: the headless shell keeps its GPU off and WebGPU falls back to SwiftShader unless it is
-  // enabled; with `--enable-gpu` the adapter is the Mac's own (Metal). 6F Task 24.
-  else if (platform === "darwin") args.push("--enable-gpu");
+  // macOS and Windows: the headless shell keeps its GPU off unless it is enabled (WebGPU falls
+  // back to SwiftShader on macOS and has no adapter on Windows); with `--enable-gpu` the adapter is
+  // the machine's own (Metal, 6F Task 24; D3D12, Task 25).
+  else if (platform === "darwin" || platform === "win32") args.push("--enable-gpu");
   return args;
 }
 

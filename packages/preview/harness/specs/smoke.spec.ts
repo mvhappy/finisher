@@ -68,12 +68,13 @@ test.describe("harness smoke", () => {
     expect(report.available, report.reason).toBe(true);
     expect(report.adapter?.vendor).toBeTruthy();
     expect(report.roundTrip).toBe(true);
-    // On macOS the adapter is the Mac's GPU (Metal), never the SwiftShader fallback the headless
-    // shell takes without `--enable-gpu` (6F Task 24), unless SwiftShader is asked for.
-    if (process.platform === "darwin" && process.env.FIN_HARNESS_SWIFTSHADER !== "1") {
+    // On macOS and Windows the adapter is the machine's GPU (Metal, D3D12), never a fallback: without
+    // `--enable-gpu` the headless shell takes SwiftShader on macOS (6F Task 24) and has no adapter on
+    // Windows (Task 25), unless SwiftShader is asked for.
+    if ((process.platform === "darwin" || process.platform === "win32") && process.env.FIN_HARNESS_SWIFTSHADER !== "1") {
       expect(report.adapter?.isFallbackAdapter, JSON.stringify(report.adapter)).toBe(false);
       // Apple silicon's GPU; an Intel Mac's is Intel's or AMD's.
-      if (process.arch === "arm64") expect(report.adapter?.vendor).toBe("apple");
+      if (process.platform === "darwin" && process.arch === "arm64") expect(report.adapter?.vendor).toBe("apple");
     }
     // On Linux CI there is no GPU: the adapter is SwiftShader, a fallback adapter (Task 2's findings).
     if (process.platform === "linux" && process.env.FIN_HARNESS_EXPECT_GPU !== "1") {
