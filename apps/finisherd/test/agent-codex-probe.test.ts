@@ -297,7 +297,7 @@ describe("the probe", () => {
   withFake("probe_signed_in_by_other_means_defers", async () => {
     const { binary, observed: obs } = install({ signedInElsewhere: true });
     const r = await run(probeCodex(probeDeps(binary)));
-    expect(r).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", codexSandbox: WIN ? "notProbed" : "ok", models: [], initPending: true });
+    expect(r).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", sandbox: probeSandbox(sandboxDeps()).key, codexSandbox: WIN ? "notProbed" : "ok", models: [], initPending: true });
     const [p] = observed(obs);
     // Nothing after account/read: no model list, no thread, no turn.
     expect(methods(p!).at(-1)).toBe("account/read");
@@ -311,7 +311,7 @@ describe("the probe", () => {
     const done = await run(completeProbe(data(), key, facts, plan));
     expect(done.initPending).toBeUndefined();
     expect(done.models).toEqual([]);
-    expect((await readCodexProbeCache(data()))[0]!.result).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", codexSandbox: WIN ? "notProbed" : "ok", models: [] });
+    expect((await readCodexProbeCache(data()))[0]!.result).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", sandbox: probeSandbox(sandboxDeps()).key, codexSandbox: WIN ? "notProbed" : "ok", models: [] });
     // A failing instance does not complete it.
     rmSync(codexProbeCachePath(data()));
     await run(probeCodex(probeDeps(binary)));
@@ -363,7 +363,11 @@ describe("the probe", () => {
     for (const e of unkeyed.entries) delete e.sandbox;
     writeFileSync(path, JSON.stringify(unkeyed));
     expect(await readCodexProbeCache(data())).toEqual([]);
+    const unkeyedBefore = observed(obs).length;
     await run(probeCodex(probeDeps(binary)));
+    expect(observed(obs)).toHaveLength(unkeyedBefore + 1);
+    // The result carries the mode it was probed in (adapter's completion key, review O3).
+    expect((await readCodexProbeCache(data()))[0]!.result.sandbox).toBe(probeSandbox(sandboxDeps()).key);
     // Another pinned version's entry is not this one's.
     const file = JSON.parse(readFileSync(path, "utf8")) as { entries: { version: string; flagsHash: string; os: string }[] };
     for (const e of file.entries) e.version = "0.166.0";

@@ -46,6 +46,8 @@ const SENSITIVE_UNIX: &[&str] = &[
     ".cargo/credentials",
     ".cargo/credentials.toml",
     ".config/gh",
+    // mise's sops age key (review S1, #189).
+    ".config/mise/age.txt",
     ".config/hub",
     ".claude",
     ".claude.json",

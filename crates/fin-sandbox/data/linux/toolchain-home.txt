@@ -7,7 +7,12 @@
 # own entries (`profile::user_toolchains`).
 .local/bin
 .local/share/mise
-.config/mise
+# mise's tool configuration, by file: never its folder, which holds its sops age key
+# (`age.txt`, review S1 of #189, 2026-11-28).
+.config/mise/config.toml
+.config/mise/config.local.toml
+.config/mise/settings.toml
+.config/mise/conf.d
 .nvm
 .rustup
 .cargo/bin

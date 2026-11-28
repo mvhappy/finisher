@@ -55,7 +55,7 @@ import { SIGNIN_FIX } from "./map.ts";
 import { type CodexModelCache, codexUsageCost } from "./models.ts";
 import { codexInstanceNotices } from "./notices.ts";
 import { type CodexItems, codexPermissions, type CodexRequestPort } from "./permissions.ts";
-import { type CodexProbeResult, checkInstance, codexProbeFlagsHash, completeProbe, type InstanceFacts, probeCodex, probeSandbox } from "./probe.ts";
+import { type CodexProbeResult, checkInstance, codexProbeFlagsHash, completeProbe, type InstanceFacts, probeCodex } from "./probe.ts";
 import { type AgentPlaces, codexHomeSpellings, instancePaths, isPlaces, type Placer } from "./probe-check.ts";
 import { placerFor } from "./agent-places.ts";
 import { codexRpc } from "./rpc.ts";
@@ -310,7 +310,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       named = threadId;
       if (models.length > 0) deps.models.recordInstanceModels(d.version, d.accountHash ?? UNKNOWN_ACCOUNT, models);
       if (found.initPending === true) {
-        const key = { version: d.version, flagsHash: codexProbeFlagsHash(os, mode), os, finServer: found.finServer, sandbox: probeSandbox(deps.sandbox).key };
+        const key = { version: d.version, flagsHash: codexProbeFlagsHash(os, mode), os, finServer: found.finServer, sandbox: found.sandbox };
         void Effect.runPromise(Effect.result(completeProbe(deps.sandbox.serverData, key, facts, plan, (deps.place ?? placerFor)(plan)))).then((r) => {
           if (r._tag === "Failure") log("codex probe not completed", { sessionId: s.id, code: r.failure.code });
         });
