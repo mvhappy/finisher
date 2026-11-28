@@ -44,6 +44,7 @@ import { lottieUpload, writeLottieFrame } from "./lottie/upload.ts";
 import type { FrameReply } from "./lottie/worker.ts";
 import type { FramePlanLike, PlanLayerLike } from "./notices.ts";
 import { type Adapter, type DrawRequest, type Drawn, type FrameProvider, LOTTIE_CLIENT, lottieSource, type ProviderContext, type ProviderReport, type Skipped, skipsFor } from "./provider.ts";
+import type { ProxyCodec } from "./probe.ts";
 import type { FinErrorLike } from "./session/rpc.ts";
 
 /** What the provider uses of `fin-wasm`'s `Compositor`. */
@@ -110,6 +111,8 @@ export interface CompositorOptions {
   readonly lottie?: boolean;
   /** The Lottie host to use (tests); default one on `lottieModule` and `lottieWorker`. */
   readonly lottieHost?: Pick<LottieHost, "draw" | "close">;
+  /** The proxy codec the default pool asks for (`probe.ts` `proxyCodecHere`, Decision 8); default AV1. */
+  readonly codec?: ProxyCodec;
   /** The decoder pool to read clips from (tests); default one on the context. */
   readonly pool?: Pick<DecoderPool, "seek" | "close">;
   /** Reads a capability URL's bytes (default `fetch` against the worker's origin). */
@@ -214,7 +217,7 @@ export class CompositorProvider implements FrameProvider {
         caps: ctx.bytes as unknown as PoolCaps,
         projectId: ctx.projectId,
         branch: ctx.branch,
-        codec: "av1",
+        codec: o.codec ?? "av1",
         createDemux: (len) => new o.glue.ProxyDemux(len),
         createSourceFrames: (bin) => new o.glue.SourceFrames(bin),
         onEvent: (e) => {

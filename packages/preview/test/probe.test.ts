@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type CodecProbe, PROBE_CODECS, preferredCodec, probeCodecs, type Shell } from "../src/probe.ts";
+import { type CodecProbe, PROBE_CODECS, preferredCodec, probeCodecs, proxyCodecHere, type Shell, shellOf } from "../src/probe.ts";
 
 const support = (h264Hw: boolean, h264Sw: boolean, av1Hw = false, av1Sw = true): CodecProbe => ({
   av1: { preferHardware: av1Hw, preferSoftware: av1Sw },
@@ -48,5 +48,22 @@ describe("probe", () => {
     // Without WebCodecs at all, nothing is supported (and AV1 is still the choice).
     const none = await probeCodecs(undefined);
     expect(none).toEqual(support(false, false, false, false));
+  });
+
+  it("shell_of_user_agent", () => {
+    // Electron names itself in its user agent; its open-codecs build cannot be told apart from
+    // JavaScript, and Decision 8's rule is the same for both.
+    expect(shellOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.8127.18 Safari/537.36")).toBe("browser");
+    expect(shellOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) @finisher/preview/0.0.0 Chrome/156.0.8078.80 Electron/45.2.3 Safari/537.36")).toBe("electron");
+    expect(shellOf(undefined)).toBe("browser");
+  });
+
+  it("proxy_codec_here_follows_the_probe", async () => {
+    // What the render worker asks `media.proxy` for (6F Task 24: macOS makes H.264 proxies through
+    // VideoToolbox, so a client that always asked for AV1 found none ready).
+    const hw = async (c: VideoDecoderConfig) => ({ supported: c.codec === PROBE_CODECS.av1 || c.hardwareAcceleration === "prefer-hardware" });
+    expect(await proxyCodecHere(hw, "Chrome/158")).toBe("h264");
+    expect(await proxyCodecHere(async (c) => ({ supported: c.codec === PROBE_CODECS.av1 }), "Chrome/158")).toBe("av1");
+    expect(await proxyCodecHere(undefined, "Chrome/158")).toBe("av1");
   });
 });

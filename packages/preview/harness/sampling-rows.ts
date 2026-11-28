@@ -8,6 +8,7 @@
 // clip layer with, at that time. Test tooling, never shipped.
 import { CompositorProvider, type CompositorGlue, pictureKey, resetMeasuredIngest, type WasmCompositor } from "./compositor-provider.ts";
 import { pictureContext } from "./mount.ts";
+import { proxyCodecHere } from "./probe.ts";
 import type { Surface } from "./provider.ts";
 import { connect } from "./rpc/ws-client.ts";
 import { CapUrls } from "./session/cap-urls.ts";
@@ -117,7 +118,10 @@ async function frameIds(o: SamplingOptions): Promise<ProbeSeen[]> {
   const rate = (snap.project as { timelines?: Array<{ id: string; rate?: unknown }> }).timelines?.find((t) => t.id === o.timeline)?.rate;
   const fps = typeof rate === "string" ? rate : typeof rate === "number" ? String(rate) : "30";
   const ctx = { rpc: client, bytes: caps, projectId: o.projectId, branch: "main", timeline: o.timeline, fps, surface: noSurface, onNotice: () => undefined, ...pictureContext(snap.project as never) };
-  const provider = await CompositorProvider.open(ctx as never, { glue: watched, canvas, canvasFormat: gpu.getPreferredCanvasFormat(), assets: ctx.assets, fontPins: ctx.fontPins, lottie: false });
+  // The proxy codec the shipped render worker asks for here (Decision 8): H.264 where it decodes in hardware.
+  const codec = await proxyCodecHere();
+  console.log(`sampling: proxy codec ${codec}`);
+  const provider = await CompositorProvider.open(ctx as never, { glue: watched, canvas, canvasFormat: gpu.getPreferredCanvasFormat(), assets: ctx.assets, fontPins: ctx.fontPins, lottie: false, codec });
   const out: ProbeSeen[] = [];
   try {
     let seq = 0;

@@ -30,6 +30,7 @@ import { MixAhead } from "./audio/mix-ahead.ts";
 import { instantiate, type SourceRing } from "./audio/worklet.ts";
 import { proxyOpusTrack, type ProxyDemuxLike, sourcesFor } from "./audio/sources.ts";
 import { type CompositorGlue, CompositorProvider } from "./compositor-provider.ts";
+import { proxyCodecHere } from "./probe.ts";
 import { ServerFrames } from "./fallback/server-frames.ts";
 import { compileMain } from "./raster-host.ts";
 import type { DrawRequest, Drawn, FrameProvider, ProviderContext, ProviderFactory, ProviderName, ProviderReport, Surface } from "./provider.ts";
@@ -64,6 +65,7 @@ async function compositor(ctx: ProviderContext): Promise<FrameProvider> {
     ...(ctx.fontPins === undefined ? {} : { fontPins: ctx.fontPins }),
     lottieModule: () => compileMain(main),
     lottieWorker: () => new Worker(new URL("./lottie/worker.js", import.meta.url), { type: "module" }),
+    codec: await proxyCodecHere(),
   });
 }
 
