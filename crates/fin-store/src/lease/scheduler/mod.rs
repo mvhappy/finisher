@@ -162,6 +162,9 @@ struct State {
     failed_releases: u64,
     /// Times step 5 ran (a test waits for it).
     steps: u64,
+    /// Beats attempted (passed plus failed) as of the last step 5: a test waits for the step 5
+    /// of the poll that made a given attempt.
+    stepped: u64,
     fail_next: u32,
     stop: bool,
     exited: bool,
@@ -576,7 +579,10 @@ fn beat_until_stopped(s: &Shared) {
         // 5. The due releases: leases let go, then the idle ones.
         releases(s, now);
         idle::releases(s, now);
-        lock(&s.state).steps += 1;
+        let mut st = lock(&s.state);
+        st.steps += 1;
+        st.stepped = st.beats + st.failed;
+        drop(st);
         s.wake.notify_all();
     }
 }
