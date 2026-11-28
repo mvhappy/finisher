@@ -236,8 +236,8 @@ test("detailsOf: typed details for a known code, undefined for another code or a
   expect(detailsOf(new FinError({ code: "LIBRARY_ID_TAKEN", message: "m", details: { id: 4 } }), "LIBRARY_ID_TAKEN")).toBeUndefined();
   expect(detailsOf(new FinError({ code: "LIBRARY_ID_TAKEN", message: "m", details: null }), "LIBRARY_ID_TAKEN")).toBeUndefined();
   // An untyped (`Open`) code's details are any object.
-  expect(detailsOf(new FinError({ code: "CONFLICT", message: "m", details: { reason: "x" } }), "CONFLICT")).toEqual({ reason: "x" });
-  expect(detailsOf(new FinError({ code: "CONFLICT", message: "m", details: [1] }), "CONFLICT")).toBeUndefined();
+  expect(detailsOf(new FinError({ code: "DEFECT", message: "m", details: { reason: "x" } }), "DEFECT")).toEqual({ reason: "x" });
+  expect(detailsOf(new FinError({ code: "DEFECT", message: "m", details: [1] }), "DEFECT")).toBeUndefined();
   expect(detailsOf({ code: "REV_GAP", details: { have: 3, got: 5 } }, "REV_GAP")).toEqual({ have: 3, got: 5 });
 });
 
@@ -246,9 +246,9 @@ test("checkDetails: writers are strict (an undeclared field is refused), unknown
   expect(checkDetails("LIBRARY_ID_TAKEN", { id: "x", extra: 1 })).toMatch(/extra/);
   expect(checkDetails("LIBRARY_ID_TAKEN", {})).toMatch(/id/);
   expect(checkDetails("REV_GAP", { have: 1.5, got: 2 })).toBeDefined();
-  expect(checkDetails("CONFLICT", { anything: [1] })).toBeUndefined();
-  expect(checkDetails("CONFLICT", null)).toMatch(/object/);
-  expect(checkDetails("CONFLICT", [1])).toMatch(/object/);
+  expect(checkDetails("DEFECT", { anything: [1] })).toBeUndefined();
+  expect(checkDetails("DEFECT", null)).toMatch(/object/);
+  expect(checkDetails("DEFECT", [1])).toMatch(/object/);
   expect(checkDetails("A_CODE_FROM_A_NEWER_SERVER", { any: 1 })).toBeUndefined();
 });
 
