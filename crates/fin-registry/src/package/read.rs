@@ -340,8 +340,7 @@ fn extract<R: Read + std::io::Seek>(
         let mut out =
             fs::File::create_new(&tmp).map_err(|err| PackageError::io("create", &tmp, err))?;
         let sha256 = copy_entry(zip, e, &mut out)?;
-        out.sync_all()
-            .map_err(|err| PackageError::io("fsync", &tmp, err))?;
+        crate::atomic::sync_file(&out).map_err(|err| PackageError::io("fsync", &tmp, err))?;
         drop(out);
         let executable = exec.contains(&e.path);
         set_mode(&tmp, if executable { 0o755 } else { 0o644 })?;

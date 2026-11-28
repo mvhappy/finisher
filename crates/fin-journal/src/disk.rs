@@ -156,7 +156,7 @@ impl Writer {
     pub fn suspend_with(&mut self, code: &'static str) {
         if let Some(f) = self.active.take() {
             // Best effort: what was written before the error is kept.
-            let _ = f.sync_all();
+            let _ = crate::durable::sync_file(&f);
         }
         let entries = self.lines.len() as u64;
         if entries > 0 {

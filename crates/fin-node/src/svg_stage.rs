@@ -86,7 +86,7 @@ impl Staging {
         let done = file
             .into_inner()
             .map_err(|e| e.into_error())
-            .and_then(|f| f.sync_all())
+            .and_then(|f| fin_store::fsio::sync_file(&f))
             .and_then(|()| std::fs::rename(&self.tmp, &self.stage));
         if let Err(e) = done {
             let _ = std::fs::remove_file(&self.tmp);

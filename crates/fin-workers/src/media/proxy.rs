@@ -415,7 +415,7 @@ pub(super) fn io_error(path: &Path, e: impl std::fmt::Display) -> CoreError {
 pub(super) fn write_file(dir: &JobDir, path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
     let mut f = fin_shm::create_output(path).map_err(|e| inputs::relative(dir, e))?;
     f.write_all(bytes).map_err(|e| io_error(path, e))?;
-    f.sync_all().map_err(|e| io_error(path, e))
+    fin_shm::sync_file(&f).map_err(|e| io_error(path, e))
 }
 
 /// The size and BLAKE3 of `out/<key>/<name>`, read back through the checked open.

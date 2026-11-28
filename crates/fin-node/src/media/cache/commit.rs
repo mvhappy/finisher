@@ -215,7 +215,7 @@ fn sync_dir(dir: &Path) {
     #[cfg(unix)]
     {
         if let Ok(d) = std::fs::File::open(dir) {
-            let _ = d.sync_all();
+            let _ = fin_store::fsio::sync_file(&d);
         }
     }
     #[cfg(not(unix))]

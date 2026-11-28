@@ -69,8 +69,8 @@ function record(o: { harness?: string; provider?: string; costBasis?: string; mo
   };
 }
 
-function result(cli: string, task: string, status: "ok" | "infra", o: { planLimit?: boolean; rec?: RunRecord } = {}): ResultEntry {
-  const process = { success: status === "ok", modelCalls: 1, toolCalls: 0, finErrors: {}, retries: 0, undos: 0, tokens: 100, wallMs: 1, approvalsAsked: 0, budgetStop: false, ...(o.planLimit ? { planLimit: true } : {}) };
+function result(cli: string, task: string, status: "ok" | "infra", o: { planLimit?: boolean; stopReason?: string; rec?: RunRecord } = {}): ResultEntry {
+  const process = { success: status === "ok", modelCalls: 1, toolCalls: 0, finErrors: {}, retries: 0, undos: 0, tokens: 100, wallMs: 1, approvalsAsked: 0, budgetStop: false, ...(o.planLimit ? { planLimit: true } : {}), ...(o.stopReason === undefined ? {} : { stopReason: o.stopReason }) };
   return { key: `${cli}:${task}:1`, cli, variant: `${cli}:m`, task, attempt: 1, score: { task, checks: [], success: status === "ok", process, status }, record: o.rec ?? record({ costBasis: "subscription" }) };
 }
 
@@ -437,5 +437,21 @@ describe("stop rules", () => {
     expect(g.beforeSession(ctx("claude", "c"))).toEqual({ stop: "cli", reason: "planLimit" });
     expect(g.beforeSession(ctx("codex", "c"))).toEqual({ go: true });
     g.close();
+  });
+
+  it("account_change_is_infra: a start refused for an account change stops that CLI as accountChanged, with no retry (Task 10)", () => {
+    const dir = tmp();
+    const g = guardIn(dir);
+    expect(after(g, result("codex", "a", "ok"))).toEqual({ go: true });
+    // Not the first session and not two infra in a row: the infra rules alone would retry it.
+    expect(after(g, result("codex", "b", "infra", { stopReason: "PROVIDER_ACCOUNT_CHANGED" }))).toEqual({ stop: "cli", reason: "accountChanged" });
+    expect(JSON.parse(readFileSync(join(dir, "run", "guard.json"), "utf8")).stopped).toEqual({ codex: "accountChanged" });
+    expect(g.beforeSession(ctx("codex", "c"))).toEqual({ stop: "cli", reason: "accountChanged" });
+    g.close();
+    // A plan limit is the more specific stop.
+    const h = guardIn(tmp());
+    expect(after(h, result("codex", "a", "ok"))).toEqual({ go: true });
+    expect(after(h, result("codex", "b", "infra", { planLimit: true, stopReason: "PROVIDER_ACCOUNT_CHANGED" }))).toEqual({ stop: "cli", reason: "planLimit" });
+    h.close();
   });
 });

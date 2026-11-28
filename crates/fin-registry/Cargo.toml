@@ -8,6 +8,8 @@ publish = false
 description = "Plugin packages (strict reader, reproducible packer, tree hashes), install plans and the plugin store, and TUF registries over local folders (trust store, refresh, repository editor)."
 
 [dependencies]
+# `sync_file`: `F_FULLFSYNC`, with a plain `fsync` where a volume refuses it (macOS smbfs).
+fin-shm = { path = "../fin-shm" }
 # Everything below `tough` is already in its tree: no new licence (8A Task 4a).
 async-trait = "0.1"
 # `tough`'s crypto (8A Decision 8); the editor generates ed25519 keys with it.
@@ -67,6 +69,9 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# `hooks::fail_full_sync`: a refused `F_FULLFSYNC` in `atomic`'s tests.
+fin-shm = { path = "../fin-shm", features = ["test-hooks"] }
+libc = "0.2.191"
 # The HTTP transport's tests (`tests/http_transport.rs`); dev-only, so no shipped build has it.
 fin-registry = { path = ".", features = ["test-http"] }
 # The command-name refusals' details are checked against their catalogue rows (#727).

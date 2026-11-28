@@ -17,8 +17,8 @@ statistical comparison and no verdict.
 - fin-node's test-hooks build for tasks that generate media in setup
   (`pnpm --filter @finisher/fin-node build:test`); without it a run is refused with
   `EVAL_NO_TEST_BUILD`.
-- For a real CLI: Claude Code signed in on a plan (see "The guard"). **Codex is not built**:
-  `--cli codex` exits with "not built yet (plan 7H Task 10)".
+- For a real CLI: Claude Code signed in on a plan, or the bundled Codex signed in with a ChatGPT
+  plan (see "The guard").
 
 ## Commands
 
@@ -43,6 +43,12 @@ repository), which is where `evals/tasks/` and `archive/evals/` are.
 - `claude` or `claude:<model>` (or `--cli claude --model <model>`): Claude Code on the owner's
   sign-in. `--claude-path <path>` names the binary (default `claude` on `PATH`; give it again to
   `resume`).
+- `codex:<model>` (or `--cli codex --model <model>`): the Codex Finisher bundles, on the owner's
+  ChatGPT sign-in (`~/.codex`, or `CODEX_HOME`). **The model must be named** (an id of Codex's
+  `model/list`): a fresh eval server learns that list only once a session has opened, so a bare
+  `--cli codex` and `codex:default` are usage errors (#834). Its sessions are bounded by the token
+  budget (Codex's turns are budget-checked once each). `--codex-bin <path>` runs a `fake-codex`
+  install instead (tests and CI; nothing else is taken; give it again to `resume`).
 - `openrouter`: refused (`EVAL_PAID_PROVIDER`).
 
 **Options of `plan` and `run`:** `--only <task>` (repeatable), `--tasks <dir>` (default
@@ -86,7 +92,9 @@ It runs on `plan`, `run` and `resume` for every variant.
 - **Per-session limits.** Each task's budget is clamped to at most 600,000 tokens, 20 minutes and
   60 model calls, enforced by the server.
 - **Stop rules** (per CLI): its first session ending infra stops it (the smoke test), as do two infra
-  results in a row; a plan-limit message stops it (`planLimit`); the caps stop it (`sessionCap`,
+  results in a row; a plan-limit message stops it (`planLimit`), as does a start the server
+  refused for an account change waiting for a person (`accountChanged`; the runner never
+  confirms an account); the caps stop it (`sessionCap`,
   `dayCap`). The reasons are in `guard.json`. Infra codes (provider auth, unavailable, protocol,
   exited, overloaded, an account change waiting for a person, a model the CLI does not offer,
   internal, a setup failure, a server crash) are not task failures: the result

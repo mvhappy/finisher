@@ -13,9 +13,11 @@
 // - **clean** stops a server the run left running (`stopRunServer`, wherever its data is) and
 //   removes the run's server data kept outside `archive/` (`server.ts` `removeServerData`);
 //   `run` and `resume` remove it themselves once every key is scored.
-// - **CLIs** (`--cli claude[:<model>]`, Task 9): `--model <model>` names the model of a bare
-//   `--cli claude` (stored in `run.json` as `claude:<model>`, so a resume runs the same variant),
-//   `--claude-path` the Claude Code binary (else `claude` on `PATH`; give it again to `resume`).
+// - **CLIs** (`--cli claude[:<model>]`, Task 9; `--cli codex:<model>`, Task 10, which needs a model): `--model
+//   <model>` names the model of the one bare `--cli claude` or `--cli codex` (stored in `run.json`
+//   as `<cli>:<model>`, so a resume runs the same variant), `--claude-path` the Claude Code binary
+//   (else `claude` on `PATH`), `--codex-bin` a `fake-codex` install in place of the bundled Codex
+//   (tests and CI only; nothing else is taken); give either again to `resume`.
 //   The eval server may run a real CLI only with the permit `realClis` (`server.ts`
 //   `checkCliSwitches`): `prepare` gives it for the CLIs `--cli` named, after the environment is
 //   scrubbed and every variant's cost is checked, to the throwaway server that reads
@@ -31,6 +33,7 @@ import { blake3Of, findBinary, loadTasks, newRunId, readPlan, type RunPlan, writ
 import { type DriveResult, drive, type Harness, type LoadedTask, MET_NEEDS } from "./drive.ts";
 import { finSuffix, RUN_ID, variantProblem } from "./eval-tag.ts";
 import { claudeCodeHarness } from "./harness/claude-code.ts";
+import { codexHarness } from "./harness/codex.ts";
 import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRecord, GuardError, needsSignIn, preflight, type ProviderInfo, type SignInCheck, stopDeadRunServer, SubscriptionGuard } from "./guard.ts";
 import { ledgerDir, readLedger, readLockHolder, runIdCounted } from "./ledger.ts";
 import { GENERATE_BUILD, generateBuild, generates } from "./media.ts";
@@ -52,10 +55,10 @@ export interface Terminal {
 }
 
 const CAP_OPTS = "[--max-sessions <n>] [--allow-more-sessions] [--max-day-sessions <n>]";
-const CLI_OPTS = "--cli fake[:null]|local:<model>|claude[:<model>] [--cli …] [--model <model>] [--claude-path <path>]";
+const CLI_OPTS = "--cli fake[:null]|local:<model>|claude[:<model>]|codex:<model> [--cli …] [--model <model>] [--claude-path <path>] [--codex-bin <fake-codex>]";
 const PLAN_USAGE = `usage: pnpm eval plan ${CLI_OPTS} [--only <task> …] [--tasks <dir>] [--fin <path>] ${CAP_OPTS} [--local-endpoint <url>] [--root <checkout>]`;
 const RUN_USAGE = `usage: pnpm eval run ${CLI_OPTS} [--only <task> …] [--tasks <dir>] [--fin <path>] [--run-id <id>] ${CAP_OPTS} [--yes] [--local-endpoint <url>] [--root <checkout>]`;
-const RESUME_USAGE = "usage: pnpm eval resume <runId> [--abandon-running] [--claude-path <path>] [--local-endpoint <url>] [--root <checkout>]";
+const RESUME_USAGE = "usage: pnpm eval resume <runId> [--abandon-running] [--claude-path <path>] [--codex-bin <fake-codex>] [--local-endpoint <url>] [--root <checkout>]";
 const CLEAN_USAGE = "usage: pnpm eval clean <runId> [--root <checkout>]";
 
 class UsageError extends Error {}
@@ -88,17 +91,19 @@ function options(args: readonly string[], valued: readonly string[], flags: read
   return { values, flags: set, rest };
 }
 
-/** What `--cli` specs need beside themselves: the local endpoint, the Claude Code binary. */
+/** What `--cli` specs need beside themselves: the local endpoint, the Claude Code binary, a fake Codex. */
 interface HarnessArgs {
   readonly endpoint?: string | undefined;
   readonly claudePath?: string | undefined;
+  readonly codexBin?: string | undefined;
 }
 
-/** `--cli` specs with `--model` applied: a bare `claude` becomes `claude:<model>` (what `run.json` keeps). */
+/** `--cli` specs with `--model` applied: the one bare `claude` or `codex` becomes `<cli>:<model>` (what `run.json` keeps). */
 function withModel(clis: readonly string[], model: string | undefined): string[] {
   if (model === undefined) return [...clis];
-  if (!clis.includes("claude")) throw new UsageError("--model names the model of a bare --cli claude (or write --cli claude:<model>)");
-  return clis.map((c) => (c === "claude" ? `claude:${model}` : c));
+  const bare = [...new Set(clis.filter((c) => c === "claude" || c === "codex"))]; // one named twice is `prepare`'s refusal
+  if (bare.length !== 1) throw new UsageError("--model names the model of one bare --cli claude or --cli codex (or write --cli <cli>:<model>)");
+  return clis.map((c) => (c === bare[0] ? `${c}:${model}` : c));
 }
 
 /** The harness a `--cli` spec names. */
@@ -123,7 +128,14 @@ async function harnessOf(spec: string, a: HarnessArgs): Promise<Harness> {
       throw new UsageError((e as Error).message);
     }
   }
-  if (name === "codex") throw new UsageError(`--cli ${name}: not built yet (plan 7H Task 10)`);
+  if (name === "codex") {
+    if (model === "") throw new UsageError(`--cli ${spec}: name the model, codex:<model>`);
+    try {
+      return codexHarness({ model, ...(a.codexBin === undefined ? {} : { fakeBin: resolve(a.codexBin) }) });
+    } catch (e) {
+      throw new UsageError((e as Error).message);
+    }
+  }
   throw new UsageError(`--cli ${spec}: not a CLI (fake, local, claude, codex)`);
 }
 
@@ -190,10 +202,10 @@ interface Prepared {
 }
 
 /** Everything a run needs checked before it starts, and the preflight it prints. */
-async function prepare(o: { root: string; clis: readonly string[]; endpoint?: string | undefined; claudePath?: string | undefined; tasksDir: string; only: readonly string[]; fin?: string | undefined; caps: Caps; runDir: string; resuming?: string }): Promise<Prepared> {
+async function prepare(o: { root: string; clis: readonly string[]; endpoint?: string | undefined; claudePath?: string | undefined; codexBin?: string | undefined; tasksDir: string; only: readonly string[]; fin?: string | undefined; caps: Caps; runDir: string; resuming?: string }): Promise<Prepared> {
   // First, before any child starts: no eval process ever sees an API key.
   const removed = scrubEnv(process.env);
-  const harnesses = await Promise.all(o.clis.map((c) => harnessOf(c, { endpoint: o.endpoint, claudePath: o.claudePath })));
+  const harnesses = await Promise.all(o.clis.map((c) => harnessOf(c, { endpoint: o.endpoint, claudePath: o.claudePath, codexBin: o.codexBin })));
   if (new Set(harnesses.map((h) => h.cli)).size !== harnesses.length) throw new UsageError("a CLI is named twice");
   // The variant each session's eval tag carries, checked before anything starts (#581).
   const suffix = o.fin === undefined ? "" : finSuffix("0".repeat(64));
@@ -276,7 +288,7 @@ async function guarded(out: CliOut, usage: string, f: () => Promise<number>): Pr
 /** `pnpm eval plan`: the preflight only. Exit 1 when a run would be refused. */
 export function evalPlan(args: readonly string[], out: CliOut, defaultRoot: string): Promise<number> {
   return guarded(out, PLAN_USAGE, async () => {
-    const o = options(args, ["--cli", "--model", "--claude-path", "--only", "--tasks", "--fin", "--local-endpoint", "--root", "--max-sessions", "--max-day-sessions"], ["--allow-more-sessions"]);
+    const o = options(args, ["--cli", "--model", "--claude-path", "--codex-bin", "--only", "--tasks", "--fin", "--local-endpoint", "--root", "--max-sessions", "--max-day-sessions"], ["--allow-more-sessions"]);
     if (o.rest.length > 0) throw new UsageError(`unexpected argument ${o.rest[0]}`);
     const clis = withModel(o.values.get("--cli") ?? [], o.values.get("--model")?.[0]);
     if (clis.length === 0) throw new UsageError("name at least one --cli");
@@ -285,7 +297,7 @@ export function evalPlan(args: readonly string[], out: CliOut, defaultRoot: stri
     const runDir = runDirOf(root, berlinDate(), newRunId());
     // `--fin` as `run` takes it: the candidate's `+fin=<hash>` lengthens every variant.
     const candidate = o.values.get("--fin")?.[0];
-    const p = await prepare({ root, clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], tasksDir: resolve(o.values.get("--tasks")?.[0] ?? join(root, "evals", "tasks")), only: o.values.get("--only") ?? [], fin: candidate === undefined ? undefined : resolve(candidate), caps, runDir });
+    const p = await prepare({ root, clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], codexBin: o.values.get("--codex-bin")?.[0], tasksDir: resolve(o.values.get("--tasks")?.[0] ?? join(root, "evals", "tasks")), only: o.values.get("--only") ?? [], fin: candidate === undefined ? undefined : resolve(candidate), caps, runDir });
     for (const l of p.lines) out.log(l);
     for (const r of p.refused) out.error(`eval: ${r}`);
     return p.refused.length > 0 ? 1 : 0;
@@ -312,7 +324,7 @@ async function confirm(term: Terminal, yes: boolean): Promise<boolean> {
 /** `pnpm eval run`. */
 export function evalRun(args: readonly string[], out: CliOut, defaultRoot: string, term: Terminal = {}): Promise<number> {
   return guarded(out, RUN_USAGE, async () => {
-    const o = options(args, ["--cli", "--model", "--claude-path", "--only", "--tasks", "--fin", "--run-id", "--local-endpoint", "--root", "--repeat", "--against", "--max-sessions", "--max-day-sessions"], ["--allow-more-sessions", "--yes"]);
+    const o = options(args, ["--cli", "--model", "--claude-path", "--codex-bin", "--only", "--tasks", "--fin", "--run-id", "--local-endpoint", "--root", "--repeat", "--against", "--max-sessions", "--max-day-sessions"], ["--allow-more-sessions", "--yes"]);
     if (o.values.has("--repeat") || o.values.has("--against")) throw new UsageError("--repeat and --against are not built yet (--against is `pnpm eval report`'s)");
     if (o.rest.length > 0) throw new UsageError(`unexpected argument ${o.rest[0]}`);
     const clis = withModel(o.values.get("--cli") ?? [], o.values.get("--model")?.[0]);
@@ -327,7 +339,7 @@ export function evalRun(args: readonly string[], out: CliOut, defaultRoot: strin
     const tasksDir = resolve(o.values.get("--tasks")?.[0] ?? join(root, "evals", "tasks"));
     const date = berlinDate();
     const runDir = runDirOf(root, date, runId);
-    const p = await prepare({ root, clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], tasksDir, only: o.values.get("--only") ?? [], fin: candidate === undefined ? undefined : resolve(candidate), caps, runDir });
+    const p = await prepare({ root, clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], codexBin: o.values.get("--codex-bin")?.[0], tasksDir, only: o.values.get("--only") ?? [], fin: candidate === undefined ? undefined : resolve(candidate), caps, runDir });
     for (const l of p.lines) out.log(l);
     if (p.refused.length > 0) {
       for (const r of p.refused) out.error(`eval: ${r}`);
@@ -376,7 +388,7 @@ export function evalRun(args: readonly string[], out: CliOut, defaultRoot: strin
 /** `pnpm eval resume <runId>`. */
 export function evalResume(args: readonly string[], out: CliOut, defaultRoot: string): Promise<number> {
   return guarded(out, RESUME_USAGE, async () => {
-    const o = options(args, ["--local-endpoint", "--claude-path", "--root"], ["--abandon-running"]);
+    const o = options(args, ["--local-endpoint", "--claude-path", "--codex-bin", "--root"], ["--abandon-running"]);
     const [runId, extra] = o.rest;
     if (runId === undefined || extra !== undefined) throw new UsageError("name one run id");
     const root = resolve(o.values.get("--root")?.[0] ?? defaultRoot);
@@ -395,7 +407,7 @@ export function evalResume(args: readonly string[], out: CliOut, defaultRoot: st
     } catch {
       caps = capsOf({}); // a run from before the guard: the defaults
     }
-    const p = await prepare({ root, clis: plan.clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], tasksDir: plan.tasksDir, only: plan.tasks, fin: plan.fin?.path, caps, runDir, resuming: runId });
+    const p = await prepare({ root, clis: plan.clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], codexBin: o.values.get("--codex-bin")?.[0], tasksDir: plan.tasksDir, only: plan.tasks, fin: plan.fin?.path, caps, runDir, resuming: runId });
     if (plan.fin !== undefined && (await blake3Of(p.fin)) !== plan.fin.blake3) throw new Error(`the candidate fin ${p.fin} changed since the run started: start a new run`);
     for (const l of p.lines) out.log(l);
     if (p.refused.length > 0) {
