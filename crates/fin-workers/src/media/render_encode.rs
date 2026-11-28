@@ -52,6 +52,7 @@ use fin_codecs::{
 use fin_container::{CodecConfig, Mp4Options, Mp4Writer, TrackRef, VideoTrackConfig};
 use fin_core::{CoreError, Rational};
 use fin_media::backend::{BackendEntry, EncodePurpose};
+use fin_media::export::choose::EXPORT_HELD_BACK;
 use fin_media::export::fit;
 use fin_media::export::template::FormatTemplate;
 use fin_media::jobs::render::{FellBack, RenderPurpose};
@@ -135,7 +136,9 @@ pub fn export_config(
 /// takes as software whose own `hw()` is true is replaced by its software-held variant
 /// (`EncoderBackend::software`), and dropped without one.
 /// `PLAN_MISMATCH {reason: encoderQuality, backend, stale}` for a listed one whose check does not
-/// match (`stale`: `checkVersion`, `adapter` or `environment`, the first that differs).
+/// match (`stale`: `checkVersion`, `adapter` or `environment`, the first that differs). A
+/// hardware encoder the export choice holds back (`choose::EXPORT_HELD_BACK`, the one switch:
+/// 6E Task 33) is never kept and its row never checked, whatever the plan lists.
 pub fn qualified_only_in(
     caps: &ProbeResult,
     codec: VideoCodec,
@@ -148,7 +151,8 @@ pub fn qualified_only_in(
         e.entry().class == VendorClass::Gpu
             || software.map_or(e.hw(), |s| !s.iter().any(|n| n == e.entry().name))
     };
-    for e in caps.encoders().iter().filter(|e| hardware(e.as_ref())) {
+    let held = |e: &dyn fin_codecs::EncoderBackend| EXPORT_HELD_BACK.contains(&e.entry().name);
+    for e in (caps.encoders().iter()).filter(|e| hardware(e.as_ref()) && !held(e.as_ref())) {
         let name = e.entry().name;
         let Some(q) = qualified
             .iter()
@@ -191,7 +195,7 @@ pub fn qualified_only_in(
         if hardware(e.as_ref()) {
             let listed =
                 (qualified.iter()).any(|q| q.backend == e.entry().name && q.codec == codec);
-            return (!software_only && listed).then(|| e.clone());
+            return (!software_only && listed && !held(e.as_ref())).then(|| e.clone());
         }
         if e.hw() {
             e.software()
