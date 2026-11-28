@@ -199,7 +199,11 @@ pub(super) fn needs(x: &Value) -> Vec<String> {
 
 /// The strings of an array (anything else: none).
 fn strings(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(text).collect()
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(text)
+        .collect()
 }
 
 /// An answer's `differs` (`[{what, from, to}]`, each side text), in `DIFFERS`' order.

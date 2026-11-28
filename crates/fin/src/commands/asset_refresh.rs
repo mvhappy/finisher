@@ -211,7 +211,10 @@ fn differs(x: &Value) -> String {
     super::asset_refresh_out::differs_of(x)
         .into_iter()
         .map(|(key, from, to)| {
-            let name = DIFFERS.iter().find(|(k, _)| *k == key).map_or(key.as_str(), |(_, n)| *n);
+            let name = DIFFERS
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map_or(key.as_str(), |(_, n)| *n);
             format!("{name} {from} → {to}")
         })
         .collect::<Vec<_>>()
