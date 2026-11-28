@@ -37,10 +37,24 @@ export function fakeAgentScripts(fin: string): unknown[] {
 /** The server's agent settings for the run: `fin` for its sessions, neither real CLI. */
 export const agentSettings = (fin: string) => ({ finPath: fin, claudeCode: { enabled: false }, codex: { enabled: false } });
 
-/** Every file under `dirs` whose bytes hold `needle` (sockets and other non-files skipped). */
-export function filesHolding(dirs: readonly string[], needle: string): string[] {
+/**
+ * Every file under `dirs` whose bytes hold `needle` (sockets and other non-files skipped). A file
+ * the running server holds an OS lock on (Windows' `LockFileEx` byte-range locks make reading it
+ * fail with `EBUSY`: its server, database, lease and font lock files) cannot be read; it is listed
+ * in `locked` with its size instead (6F Task 25).
+ */
+export function filesHolding(dirs: readonly string[], needle: string, locked: Array<{ path: string; size: number }> = []): string[] {
   const want = Buffer.from(needle, "utf8");
   const out: string[] = [];
+  const holds = (p: string, size: number): boolean => {
+    try {
+      return readFileSync(p).includes(want);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EBUSY") throw e;
+      locked.push({ path: p, size });
+      return false;
+    }
+  };
   const walk = (dir: string): void => {
     for (const name of readdirSync(dir)) {
       const p = join(dir, name);
@@ -51,7 +65,7 @@ export function filesHolding(dirs: readonly string[], needle: string): string[] 
         continue; // removed meanwhile
       }
       if (st.isDirectory()) walk(p);
-      else if (st.isFile() && readFileSync(p).includes(want)) out.push(p);
+      else if (st.isFile() && holds(p, st.size)) out.push(p);
     }
   };
   for (const d of dirs) walk(d);
