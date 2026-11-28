@@ -123,6 +123,20 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     expect((await s.snapshot()).rev).toBe(rev + 1);
   }, 60_000);
 
+  // Review 5, must-fix 2: a busy or lost database is the server's error, not nothing to undo; only
+  // a log with a gap (a database to rebuild) is.
+  test("a_db_error_is_the_servers_and_only_a_gap_is_nothing_to_undo", async () => {
+    const s = await setup();
+    await refreshed(s, 5);
+    const r = s.deps.registry as unknown as { assetLog: unknown };
+    r.assetLog = () => Effect.fail({ code: "DB_ERROR", message: "database is locked", details: {} });
+    const busy = await fails(s, { dryRun: true });
+    expect([busy.code, busy.message]).toEqual(["DB_ERROR", "database is locked"]);
+    r.assetLog = () => Effect.fail({ code: "DB_ERROR", message: 'branch "main" has no record at seq 3, which its lineage needs', details: { branch: "main", seq: 3, found: 4 } });
+    const gap = await fails(s, { dryRun: true });
+    expect([gap.code, gap.details]).toEqual(["INVALID_REQUEST", expect.objectContaining({ field: "action", reason: "nothingToUndo" })]);
+  }, 60_000);
+
   test("nothing_to_undo_without_a_refresh", async () => {
     const s = await setup();
     const e = await failsSeen(s);

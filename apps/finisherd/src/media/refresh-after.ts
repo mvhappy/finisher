@@ -107,7 +107,12 @@ interface Pin {
 const keyOf = (projectId: string, rest: string): string => `${projectId}\0${rest}`;
 /** The pin holder of refresh `txId` of project `projectId` on `branch` (module docs): `refresh:<branch>:<first 32 hex of SHA-256(projectId \0 txId)>`. */
 export const holderOf = (projectId: string, branch: string, txId: string): string => `refresh:${branch}:${createHash("sha256").update(keyOf(projectId, txId)).digest("hex").slice(0, 32)}`;
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** An error for the server's log: a `FinError` (what a failed read rejects with) as `<code>: <message>`. */
+const message = (e: unknown): string => {
+  if (e instanceof Error) return e.message;
+  const f = e as { code?: unknown; message?: unknown } | null;
+  return typeof f === "object" && f !== null && typeof f.message === "string" ? (typeof f.code === "string" ? `${f.code}: ${f.message}` : f.message) : String(e);
+};
 
 export class RefreshAftermath {
   readonly #deps: RefreshAfterDeps;

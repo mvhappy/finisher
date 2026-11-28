@@ -14,7 +14,7 @@ import { describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { REFRESH_AUTHOR } from "../src/media/refresh.ts";
 import { type AftermathRegistry, holderOf, RefreshAftermath } from "../src/media/refresh-after.ts";
-import { type OriginOf, originEffect, refreshesOf } from "../src/media/refresh-chain.ts";
+import { type OriginOf, originEffect, readChains, refreshesOf } from "../src/media/refresh-chain.ts";
 import { mediaRefresh } from "../src/media/refresh-rpc.ts";
 import { writeEntry } from "./support/media-entry.ts";
 import { setup, tx, useRefreshHarness, type S } from "./support/refresh-harness.ts";
@@ -575,20 +575,47 @@ describe("merges, drops and long logs", () => {
     expect(s.logs).toContainEqual(expect.stringContaining("were not kept for an undo"));
   }, 60_000);
 
+  // Review 5, must-fix 2: only the gap `check_contiguous` reports (`seq`, `found`, no `reason`) is a
+  // log not read; any other `DB_ERROR` (SQLite, decode, `DISCONNECTED`, no snapshot) is the
+  // server's error, not "nothing to undo".
+  const GAP = { code: "DB_ERROR", message: 'branch "main" has no record at seq 9, which its lineage needs', details: { branch: "main", seq: 9, found: null } };
+  const NOT_GAPS = [
+    { code: "DB_ERROR", message: "database is locked", details: {} },
+    { code: "DB_ERROR", message: "the store's connection was lost", details: { reason: "DISCONNECTED" } },
+    { code: "DB_ERROR", message: 'branch "main" has no snapshot at or below seq 9', details: { reason: "noSnapshot", branch: "main", seq: 9 } },
+  ];
+  const failing = (e: unknown) =>
+    ({
+      snapshot: () => Effect.succeed({ rev: 1e6, project: { assets: { a: { fingerprint: "fp0" } } } }),
+      snapshotAt: () => Effect.succeed({ rev: 1, project: { assets: { a: { fingerprint: "fpX" } } } }),
+      assetLog: () => Effect.fail(e),
+      txGet: () => Effect.succeed(null),
+    }) as unknown as AftermathRegistry;
+  const aftermathOver = (registry: AftermathRegistry, logs: string[], added: unknown[]) =>
+    new RefreshAftermath({ cache: () => undefined, registry: () => registry, declined: { add: (...x: unknown[]) => added.push(x), list: () => [] }, vetted: { get: () => undefined, followed: () => undefined }, log: (m) => logs.push(m) });
+
   test("a_log_with_a_gap_is_left_as_it_is", async () => {
     const logs: string[] = [];
     const added: unknown[] = [];
-    const registry = {
-      snapshot: () => Effect.succeed({ rev: 1e6, project: { assets: { a: { fingerprint: "fp0" } } } }),
-      snapshotAt: () => Effect.succeed({ rev: 1, project: { assets: { a: { fingerprint: "fpX" } } } }),
-      assetLog: () => Effect.fail({ code: "DB_ERROR", message: "branch \"main\" has no record at seq 9" }),
-      txGet: () => Effect.succeed(null),
-    } as unknown as AftermathRegistry;
-    const after = new RefreshAftermath({ cache: () => undefined, registry: () => registry, declined: { add: (...x: unknown[]) => added.push(x), list: () => [] }, vetted: { get: () => undefined, followed: () => undefined }, log: (m) => logs.push(m) });
+    expect(await Effect.runPromise(readChains(failing(GAP) as never, "p", "main", undefined, ["a"]))).toEqual({ complete: false, why: "gap" });
+    const after = aftermathOver(failing(GAP), logs, added);
     after.committed("p", rec(1e6, "t-now", "owner", "fp0"));
     await after.settle();
     expect(logs).toEqual([expect.stringContaining("its log has a gap")]);
     expect(added).toEqual([]);
+  });
+
+  test("a_db_error_that_is_no_gap_is_the_servers_error", async () => {
+    for (const e of NOT_GAPS) {
+      expect(await Effect.runPromise(Effect.flip(readChains(failing(e) as never, "p", "main", undefined, ["a"])))).toEqual(e);
+      const logs: string[] = [];
+      const added: unknown[] = [];
+      const after = aftermathOver(failing(e), logs, added);
+      after.committed("p", rec(1e6, "t-now", "owner", "fp0"));
+      await after.settle();
+      expect(logs).toEqual([`media: a refresh's aftermath was not reconciled on branch main: DB_ERROR: ${e.message}`]);
+      expect(added).toEqual([]);
+    }
   });
 
   test("a_long_log_reads_only_the_assets_records_and_undo_finds_its_refresh", async () => {

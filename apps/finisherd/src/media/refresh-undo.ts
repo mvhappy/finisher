@@ -14,9 +14,10 @@
 // cherry-pick copy of one, neither undone nor reverted since, down any chain of undos and redos.
 // A second `--undo` so goes one refresh further back. What the asset held before it is the project at the refresh's rev less one, as the store rebuilds it at the current
 // model: every op since the asset was added counts (`asset.reprobe`, `asset.hash`, …).
-// - None, a log with a gap (the store's `DB_ERROR`: a database to rebuild), or a state
-//   before it the store can no longer rebuild (`REV_UNAVAILABLE`, after a compaction):
-//   `INVALID_REQUEST {field: action, reason: nothingToUndo}`.
+// - None, a log with a gap (the store's `DB_ERROR` for one, `isGap`: a database to rebuild), or a
+//   state before it the store can no longer rebuild (`REV_UNAVAILABLE`, after a compaction):
+//   `INVALID_REQUEST {field: action, reason: nothingToUndo}`. Any other `DB_ERROR` (a busy or
+//   lost database) fails the call as it is.
 // - The asset's record no longer holds that refresh's fingerprint (something moved it on):
 //   `INVALID_REQUEST {field: asset, reason: changed}`, nothing committed.
 // - `expect` (required on a real call: `{field: expect, reason: missing}`): the record's

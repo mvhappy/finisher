@@ -23,8 +23,10 @@
 // records whose stored record or diff names the asset, which every refresh, undo, redo, revert
 // and copy of the asset does), a page of `PAGE` at a time from the head down (across the fork
 // into the branch's ancestors), back to the asset's `asset.add` (an edit's, merge's or pick's:
-// the inverse of a removal, in an undo, is no add) or the log's start. A log with a gap (the
-// store's `DB_ERROR`) is not read: `complete: false`.
+// the inverse of a removal, in an undo, is no add; the store stops there too) or the log's start.
+// A log with a gap (the store's `DB_ERROR` for one: `details.seq` expected and `found`, no
+// `reason`; `isGap`) is not read: `complete: false`. Any other `DB_ERROR` (SQLite, decode, a lost
+// connection, no snapshot) is the reader's error: the database is not known to need a rebuild.
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -70,6 +72,13 @@ export interface RootEffect {
 
 /** What an origin record is: a refresh (with its root), or what it does to refreshes by root. */
 export type OriginOf = { readonly kind: "refresh"; readonly root: RefreshRoot } | { readonly kind: "effects"; readonly effects: ReadonlyArray<RootEffect> };
+
+/** Whether `e` is the store's `DB_ERROR` for a log with a gap (fin-store's `check_contiguous`: `seq` and `found`, no `reason`). */
+export function isGap(e: FinError): boolean {
+  if (e.code !== "DB_ERROR" || typeof e.details !== "object" || e.details === null) return false;
+  const d = e.details as Record<string, unknown>;
+  return typeof d.seq === "number" && Object.hasOwn(d, "found") && !Object.hasOwn(d, "reason");
+}
 
 /** A `system:refresh` edit. */
 export const isRefresh = (c: Pick<CommittedTx, "tx" | "link">): boolean => c.tx.author === REFRESH_AUTHOR && (c.link === undefined || c.link.kind === "edit");
@@ -204,10 +213,7 @@ export function readChains(registry: ChainRegistry, projectId: string, branch: s
     for (const asset of assets) {
       const read = yield* readLog(registry, projectId, branch, through, asset).pipe(
         Effect.map((records) => ({ records })),
-        Effect.catchIf(
-          (e) => e.code === "DB_ERROR",
-          () => Effect.succeed(undefined),
-        ),
+        Effect.catchIf(isGap, () => Effect.succeed(undefined)),
       );
       if (read === undefined) return { complete: false, why: "gap" } as const;
       const copies = new Map<string, OriginOf>();
