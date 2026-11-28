@@ -12,7 +12,9 @@
  *   An **SVG** draws only behind a passing `media.svgVerdict` of its bytes, rasterised in a
  *   throwaway raster worker per frame's batch (5 s deadline per layer) and set at its intrinsic
  *   size (`svg-layers.ts`, Decision 16, #860); without a pass it is the look's `svgUnchecked`
- *   skip (`skipsFor`), and a crash or a deadline is `rasterWorkerCrashed` for that layer.
+ *   skip (`skipsFor`), and a crash or a deadline is `rasterWorkerCrashed` for that layer (kept
+ *   per raster key). A kept verdict is asked again after 30 s, so a fixed or replaced SVG draws
+ *   without a remount.
  * - **graphic** (Lottie): `LOTTIE_CLIENT` (`lottie/client.json`) is on since T2 passed (6F Task
  *   18): one `LottieHost` per mount on the host's compiled module. Per template the
  *   `media.templateVerdict` is asked (again while `checking`, and with `{side}` after a
@@ -148,7 +150,6 @@ export class CompositorProvider implements FrameProvider {
     this.#svg = new SvgLayers({
       verdict: (asset) => ctx.rpc.mediaSvgVerdict(target(asset)),
       bytes: (asset) => ctx.bytes.readAll(target(asset)),
-      fingerprint: (asset) => o.assets?.[asset]?.fingerprint,
       raster: async (jobs) => {
         if (o.rasterWorker === undefined) return jobs.map((j) => ({ layer: j.layer, ok: false, error: { code: "LAYER_UNAVAILABLE", message: "no raster worker", details: { reason: "rasterWorkerCrashed", layer: j.layer, cause: "load" } } }) as const);
         return rasterSvgLayers(jobs, { spawn: o.rasterWorker, ...(o.rasterModule === undefined ? {} : { module: await o.rasterModule() }), ...(o.rasterDeadlineMs === undefined ? {} : { deadlineMs: o.rasterDeadlineMs }) });

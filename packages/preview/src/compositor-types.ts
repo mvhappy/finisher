@@ -54,8 +54,6 @@ export interface AssetInfo {
   readonly fontFamilies?: readonly string[];
   /** A Lottie template's intrinsic size (`LottieInfo.width`, `height`), or an SVG's (`ImageInfo`): its raster's effective scale. */
   readonly size?: { readonly width: number; readonly height: number };
-  /** An SVG's fingerprint (`Asset.fingerprint`): its kept verdict holds while it does. */
-  readonly fingerprint?: string;
 }
 
 /** What the provider is opened with beyond the render worker's context. */

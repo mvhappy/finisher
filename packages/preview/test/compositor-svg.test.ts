@@ -1,5 +1,6 @@
 // #860 (6F Decision 16): checked SVGs in the compositor provider. Each SVG asset's
-// `media.svgVerdict` is asked once per bytes and kept (a running check asked again after 250 ms);
+// `media.svgVerdict` is kept 30 s, then asked again (a running check after 250 ms), so a fixed or
+// replaced SVG draws without a remount;
 // the passing layers of a frame rasterise in one throwaway raster worker (`rasterSvgLayers`, a 5 s
 // deadline per layer) and are set with their display size; a missing, failing or timed-out SVG is
 // `LAYER_UNAVAILABLE` with the look's reason.
@@ -313,6 +314,29 @@ describe("compositor provider: checked SVGs", () => {
     p.close();
   });
 
+  it("a_replaced_or_fixed_svg_draws_its_new_bytes_without_a_remount", async () => {
+    let now = 0;
+    const files: Record<string, string> = { ok: "ok-v1", bad: "bad-v1" };
+    const verdicts: Record<string, unknown> = { ok: { state: "pass", blake3: "b-ok-v1", raster: { width: 4096, height: 2048 } }, bad: { state: "fail", blake3: "b-bad-v1", code: "SVG_UNSAFE" } };
+    const s = setup({ now: () => now, verdict: async (a) => verdicts[a], bytes: async (a) => new TextEncoder().encode(files[a]) });
+    const p = await s.open();
+    const frame = () => plan(svg("s1", "ok"), svg("s2", "bad"));
+    expect(reasons(await p.draw(req(1, frame())))).toEqual([["s2", "LAYER_UNAVAILABLE", "svgUnchecked", "noVerdict"]]);
+    // `asset.update` replaces ok's file; bad's file is fixed. The provider's asset table never sees either.
+    files.ok = "ok-v2";
+    files.bad = "bad-v2";
+    verdicts.ok = { state: "pass", blake3: "b-ok-v2", raster: { width: 4096, height: 2048 } };
+    verdicts.bad = { state: "pass", blake3: "b-bad-v2", raster: { width: 4096, height: 2048 } };
+    now = SVG_VERDICT_RETRY_MS - 1;
+    expect(reasons(await p.draw(req(2, frame())))).toEqual([["s2", "LAYER_UNAVAILABLE", "svgUnchecked", "noVerdict"]]);
+    now = SVG_VERDICT_RETRY_MS;
+    expect(reasons(await p.draw(req(3, frame())))).toEqual([]);
+    const rastered = s.spawned.flatMap((w) => w.requests as Array<{ text: string; verdict: { blake3: string } }>).map((q) => [q.text, q.verdict.blake3]);
+    expect(rastered).toEqual([["ok-v1", "b-ok-v1"], ["ok-v2", "b-ok-v2"], ["bad-v2", "b-bad-v2"]]);
+    expect(s.imported.map((a) => a[0])).toEqual(["s1", "s1", "s2"]);
+    p.close();
+  });
+
   it("a_layer_that_leaves_the_frame_loses_its_picture_and_its_texture_is_freed_on_close", async () => {
     const s = setup();
     const p = await s.open();
@@ -336,7 +360,8 @@ describe("compositor provider: checked SVGs", () => {
     const s = setup({ size: (scale) => [Math.ceil(4 * scale), Math.ceil(2 * scale)] });
     const p = await s.open();
     const nest = (item: string, child: unknown) => ({ ...base, item, kind: "nested", track: "t0", children: [child] });
-    const d = await p.draw(req(1, plan(nest("n1", svg("s1", "ok", 2)), nest("n2", svg("s1", "ok", 1)))));
+    // The smaller instance first: the first raster asked is not the one drawn.
+    const d = await p.draw(req(1, plan(nest("n1", svg("s1", "ok", 1)), nest("n2", svg("s1", "ok", 2)))));
     expect(reasons(d).filter(([item]) => item === "s1")).toEqual([]);
     expect(s.spawned[0]!.requests).toHaveLength(2);
     const big = Math.ceil(4 * 2 * Math.min(64 / 40, 36 / 20));
@@ -346,6 +371,6 @@ describe("compositor provider: checked SVGs", () => {
 
   it("an_svg_assets_intrinsic_size_is_its_raster_scales", () => {
     const project = { assets: { s1: { kind: "svg", fingerprint: "fp2:s1", image: { width: 40, height: 20 } }, i1: { kind: "image", fingerprint: "fp2:i1", image: { width: 8, height: 8 } } } };
-    expect(pictureContext(project as never).assets).toEqual({ s1: { kind: "svg", size: { width: 40, height: 20 }, fingerprint: "fp2:s1" }, i1: { kind: "image" } });
+    expect(pictureContext(project as never).assets).toEqual({ s1: { kind: "svg", size: { width: 40, height: 20 } }, i1: { kind: "image" } });
   });
 });

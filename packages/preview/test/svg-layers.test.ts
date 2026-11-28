@@ -1,19 +1,19 @@
-// #860 review B1, B2, O2: `SvgLayers`' verdicts and its raster budget. Rasters are held by the
+// #860 review B1, B2, O2 (re-check B1): `SvgLayers`' verdicts and its raster budget. Rasters are held by the
 // checked bytes' BLAKE3 and the clamped raster size, in one least-recently-used budget of bytes
 // with the SVGs' own bytes; a texture holds a raster's pixels once it is set (the CPU copy goes).
 import { describe, expect, it } from "vitest";
 import type { SvgLayerJob, SvgLayerResult, SvgVerdict } from "../src/raster-host.ts";
-import { SVG_RASTER_BUDGET_BYTES, SvgLayers, type SvgTextureHost, svgRasterSize } from "../src/svg-layers.ts";
+import { SVG_RASTER_BUDGET_BYTES, SVG_VERDICT_RETRY_MS, SvgLayers, type SvgTextureHost, svgRasterSize } from "../src/svg-layers.ts";
 
 const pass = (blake3: string, w = 4096, h = 2048): SvgVerdict => ({ state: "pass", blake3, raster: { width: w, height: h } });
 
-function fixture(o: { budgetBytes?: number; verdicts?: Record<string, SvgVerdict>; fingerprint?: (asset: string) => string | undefined; now?: () => number } = {}) {
+function fixture(o: { budgetBytes?: number; verdicts?: Record<string, SvgVerdict>; bytes?: (asset: string) => Uint8Array; now?: () => number } = {}) {
   const asked: string[] = [];
   const read: string[] = [];
   const jobs: SvgLayerJob[] = [];
   const layers = new SvgLayers({
     verdict: async (a) => (asked.push(a), o.verdicts?.[a] ?? pass(`b-${a}`)),
-    bytes: async (a) => (read.push(a), new Uint8Array(100)),
+    bytes: async (a) => (read.push(a), o.bytes?.(a) ?? new Uint8Array(100)),
     // A raster at the layer's ladder size (as `fin-wasm` draws it), intrinsic 40 × 20.
     raster: async (js): Promise<SvgLayerResult[]> =>
       js.map((j) => {
@@ -22,7 +22,6 @@ function fixture(o: { budgetBytes?: number; verdicts?: Record<string, SvgVerdict
         return { layer: j.layer, ok: true, raster: { width: size.width, height: size.height, display: { width: 40, height: 20 }, rgba: new Uint8Array(size.width * size.height * 4) } };
       }),
     ...(o.budgetBytes === undefined ? {} : { budgetBytes: o.budgetBytes }),
-    ...(o.fingerprint === undefined ? {} : { fingerprint: o.fingerprint }),
     ...(o.now === undefined ? {} : { now: o.now }),
   });
   const destroyed: unknown[] = [];
@@ -77,9 +76,14 @@ describe("svg layers", () => {
   });
 
   it("a_frame_that_needs_more_than_the_budget_keeps_its_own_rasters_for_that_frame", async () => {
+    // Two 3200-byte rasters against a 3300-byte budget: the frame keeps both past the trim.
     const f = fixture({ budgetBytes: 3300 });
     const got = await f.layers.rasters([f.ask("a", 1), f.ask("b", 1)]);
     expect(got.every((r) => r !== undefined && "raster" in r)).toBe(true);
+    expect(f.layers.heldBytes()).toBeGreaterThanOrEqual(2 * 3200);
+    // The same frame again draws from what it kept: no new raster.
+    await f.layers.rasters([f.ask("a", 1), f.ask("b", 1)]);
+    expect(f.jobs).toHaveLength(2);
   });
 
   it("a_rasters_cpu_copy_is_dropped_once_its_texture_holds_it", async () => {
@@ -110,16 +114,48 @@ describe("svg layers", () => {
     expect(f.read).toEqual(["a", "b", "a"]);
   });
 
-  it("a_kept_pass_or_fail_is_asked_again_once_the_fingerprint_changes", async () => {
-    let fp = "fp1";
-    const f = fixture({ verdicts: { a: pass("b-a"), u: { state: "fail", blake3: "b-u", code: "SVG_UNSAFE" } }, fingerprint: () => fp });
+  it("a_kept_pass_or_fail_is_asked_again_after_its_retry_and_the_same_bytes_keep_their_raster", async () => {
+    let now = 0;
+    const f = fixture({ verdicts: { a: pass("b-a"), u: { state: "fail", blake3: "b-u", code: "SVG_UNSAFE" } }, now: () => now });
     await f.layers.rasters([f.ask("a", 1), f.ask("u", 1)]);
+    now = SVG_VERDICT_RETRY_MS - 1;
     await f.layers.rasters([f.ask("a", 1), f.ask("u", 1)]);
     expect(f.asked).toEqual(["a", "u"]);
-    fp = "fp2";
+    now = SVG_VERDICT_RETRY_MS;
     await f.layers.rasters([f.ask("a", 1), f.ask("u", 1)]);
     expect(f.asked).toEqual(["a", "u", "a", "u"]);
     // The same bytes (the same BLAKE3): the raster held still draws, nothing read again.
     expect(f.read).toEqual(["a"]);
+    expect(f.jobs).toHaveLength(1);
+  });
+
+  it("a_replaced_svg_draws_its_new_bytes_without_a_remount", async () => {
+    // `asset.update` points `a` at another file: its next verdict names other bytes.
+    let now = 0;
+    let file = "v1";
+    const verdicts: Record<string, SvgVerdict> = { a: pass("b-v1") };
+    const f = fixture({ verdicts, bytes: () => new TextEncoder().encode(file), now: () => now });
+    await f.layers.rasters([f.ask("a", 1)]);
+    file = "v2";
+    verdicts.a = pass("b-v2");
+    now = SVG_VERDICT_RETRY_MS;
+    const [p] = await f.layers.rasters([f.ask("a", 1)]);
+    expect(p).toMatchObject({ key: expect.stringMatching(/^b-v2\|/) });
+    // The old file's bytes went with its verdict: the new ones are read and rasterised.
+    expect(f.read).toEqual(["a", "a"]);
+    expect(f.jobs.map((j) => [new TextDecoder().decode(j.bytes), j.verdict!.blake3])).toEqual([["v1", "b-v1"], ["v2", "b-v2"]]);
+  });
+
+  it("a_fixed_svg_draws_without_a_remount", async () => {
+    let now = 0;
+    const verdicts: Record<string, SvgVerdict> = { a: { state: "fail", blake3: "b-bad", code: "SVG_UNSAFE" } };
+    const f = fixture({ verdicts, now: () => now });
+    expect(await f.layers.rasters([f.ask("a", 1)])).toEqual([undefined]);
+    expect(f.layers.state("a")).toBe("fail");
+    verdicts.a = pass("b-fixed");
+    now = SVG_VERDICT_RETRY_MS;
+    const [p] = await f.layers.rasters([f.ask("a", 1)]);
+    expect(f.layers.state("a")).toBe("pass");
+    expect(p).toMatchObject({ key: expect.stringMatching(/^b-fixed\|/) });
   });
 });

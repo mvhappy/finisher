@@ -3,20 +3,23 @@
  * passing `media.svgVerdict` of its asset's bytes, rasterised in a throwaway raster worker
  * (`raster-host.ts` `rasterSvgLayers`: one worker per batch, a 5 s deadline per layer):
  *
- * - **Verdicts** are asked per asset. A `pass`, and a `fail` with the check's own code
- *   (`SVG_UNSAFE`, `SVG_INVALID`), are kept until the asset's fingerprint changes (the provider's
- *   asset table, the project's at open). A `fail` with `ASSET_CHANGED` (the server's answer for
- *   a check that ended as the file moved under it, kept 30 s there) and a refusal (`SVG_UNCHECKED`,
- *   or no answer at all) are asked again after the refusal's `retryAfterMs`, else
- *   [`SVG_VERDICT_RETRY_MS`]; a running check (`checking`) at most every
- *   [`SVG_CHECKING_REASK_MS`]. [`SvgLayers.state`] is what `skipsFor` reads: anything but a pass
- *   is the look's `LAYER_UNAVAILABLE {reason: svgUnchecked, why: noVerdict}`.
+ * - **Verdicts** are asked per asset. Every answer is kept for [`SVG_VERDICT_RETRY_MS`] (a
+ *   running check, `checking`, for [`SVG_CHECKING_REASK_MS`]), then asked again: the server's
+ *   verdict cache answers an unchanged file at once, so an SVG fixed after `SVG_UNSAFE` or
+ *   `SVG_INVALID`, or replaced by `asset.update`, draws within that window without a remount (the
+ *   provider's asset table is the project's at open and never sees either). An answer naming
+ *   another BLAKE3 than the one before drops the asset's held bytes, so the new file is read; the
+ *   old file's rasters age out of the budget. A refusal (`SVG_UNCHECKED`, or no answer at all)
+ *   keeps what was known and is asked again after its `retryAfterMs`, else
+ *   [`SVG_VERDICT_RETRY_MS`]. [`SvgLayers.state`] is what `skipsFor` reads: anything but a pass is
+ *   the look's `LAYER_UNAVAILABLE {reason: svgUnchecked, why: noVerdict}`.
  * - **Rasters** are held by (BLAKE3, the raster's size: [`svgRasterSize`], `fin-wasm`'s ladder
  *   size of the layer's effective scale clamped to the checked raster), so every scale drawn at
  *   one size is one raster. The passing layers of a frame not held yet go to the worker in one
- *   batch. A refusal (`SVG_UNSAFE`, `SVG_INVALID` from the pre-pass run again) is kept; a crash
+ *   batch. Every answer is held under its raster key, not per layer: a refusal (`SVG_UNSAFE`,
+ *   `SVG_INVALID` from the pre-pass run again) is kept; a crash
  *   or a deadline, or a worker or module that could not be had (`LAYER_UNAVAILABLE {reason:
- *   rasterWorkerCrashed}`, `cause: load` for the last), is the layer's answer for
+ *   rasterWorkerCrashed}`, `cause: load` for the last), is the key's answer for
  *   [`SVG_CRASH_RETRY_MS`], so a hung SVG does not hold up every frame; bytes that are not the
  *   verdict's (`svgUnchecked {why: otherBytes}`: the file changed) drop the verdict and the bytes,
  *   asked again on the next frame, and the skip is the look's (`asset`, `retryable: false`).
@@ -33,9 +36,9 @@ import type { LayerError, SvgLayerJob, SvgLayerResult, SvgRaster, SvgVerdict } f
 
 /** How often an SVG whose check is still running (`checking`) is asked about again. */
 export const SVG_CHECKING_REASK_MS = 250;
-/** How long a verdict refused without a `retryAfterMs`, or a `fail` with `ASSET_CHANGED`, is not asked again (the server's own window, `svg-verdict.ts`). */
+/** How long a verdict (`pass`, `fail`), or a refusal without a `retryAfterMs`, is kept before it is asked again (the server's own window, `svg-verdict.ts`). */
 export const SVG_VERDICT_RETRY_MS = 30_000;
-/** How long a raster worker's crash or deadline is a layer's answer before it is tried again. */
+/** How long a raster worker's crash or deadline is its raster key's answer before it is tried again. */
 export const SVG_CRASH_RETRY_MS = 30_000;
 /** The bytes the held rasters and SVG files may take (least recently used out first). */
 export const SVG_RASTER_BUDGET_BYTES = 128 * 1024 * 1024;
@@ -64,8 +67,6 @@ export interface SvgLayersOptions {
   bytes(asset: string): Promise<Uint8Array>;
   /** One batch in throwaway workers (`rasterSvgLayers`). */
   raster(jobs: readonly SvgLayerJob[]): Promise<SvgLayerResult[]>;
-  /** The asset's fingerprint as the provider knows it: a kept verdict holds while it does. */
-  fingerprint?(asset: string): string | undefined;
   /** The budget (default [`SVG_RASTER_BUDGET_BYTES`]). */
   budgetBytes?: number;
   /** The clock (ms; default `Date.now`). */
@@ -147,8 +148,8 @@ class Budget {
 
 export class SvgLayers {
   readonly #o: SvgLayersOptions;
-  /** Each asset's last verdict (none after a refusal), the fingerprint it was asked at, and when it may be asked again. */
-  readonly #verdicts = new Map<string, { v?: SvgVerdict; fp?: string | undefined; until: number }>();
+  /** Each asset's last verdict (none before its first answer) and when it is asked again. */
+  readonly #verdicts = new Map<string, { v?: SvgVerdict | undefined; until: number }>();
   /** Rasters and refusals by `blake3|size`, the SVGs' bytes by `src|asset`. */
   readonly #held: Budget;
 
@@ -274,22 +275,15 @@ export class SvgLayers {
 
   async #verdict(asset: string, now: number): Promise<void> {
     const had = this.#verdicts.get(asset);
-    const fp = this.#o.fingerprint?.(asset);
-    if (had !== undefined && had.fp !== fp) {
-      // Another file: its verdict and bytes are asked again.
-      this.#verdicts.delete(asset);
-      this.#held.delete(`src|${asset}`);
-    } else if (had !== undefined) {
-      const kept = had.v?.state === "pass" || (had.v?.state === "fail" && had.v.code !== "ASSET_CHANGED");
-      if (kept || now < had.until) return;
-    }
+    if (had !== undefined && now < had.until) return;
     try {
       const v = await this.#o.verdict(asset);
-      const wait = v.state === "fail" ? SVG_VERDICT_RETRY_MS : SVG_CHECKING_REASK_MS;
-      this.#verdicts.set(asset, { v, fp, until: now + wait });
+      // Another file under the asset (`asset.update`): its bytes are read again.
+      if (had?.v !== undefined && had.v.blake3 !== v.blake3) this.#held.delete(`src|${asset}`);
+      this.#verdicts.set(asset, { v, until: now + (v.state === "checking" ? SVG_CHECKING_REASK_MS : SVG_VERDICT_RETRY_MS) });
     } catch (e) {
       const after = isObj(e) && isObj(e.details) && typeof e.details.retryAfterMs === "number" ? e.details.retryAfterMs : SVG_VERDICT_RETRY_MS;
-      this.#verdicts.set(asset, { fp, until: now + after });
+      this.#verdicts.set(asset, { v: had?.v, until: now + after });
     }
   }
 
