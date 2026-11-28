@@ -3270,7 +3270,8 @@ export interface RewoundSetAside {
  * `HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`
  * (`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed
  * names its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or
- * the plugin's `pluginState` when the plugin cannot run.
+ * the plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one
+ * project's crash loop.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HookBlocked".
@@ -3283,6 +3284,11 @@ export interface HookBlocked {
   layer: string;
   plugin?: string | null;
   pluginState?: string | null;
+  /**
+   * The project whose crash loop blocks the plugin's handler (8J Task 1); absent for a
+   * server-wide one.
+   */
+  projectId?: string | null;
   reason: string;
   timeoutS?: number | null;
 }
@@ -5675,14 +5681,17 @@ export interface PluginCrashed {
   used?: number | null;
 }
 /**
- * `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5): `plugin` crashed three times in ten minutes and is
- * stopped until its owner enables it.
+ * `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5; 8J Task 1): `plugin` crashed three times in ten
+ * minutes and is stopped until a person enables it: on the whole server, or, when the error
+ * names one, in the project `projectId` or for the library `libraryId` alone.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PluginCrashLoop".
  */
 export interface PluginCrashLoop {
+  libraryId?: string | null;
   plugin: string;
+  projectId?: string | null;
 }
 /**
  * `PLUGIN_DISABLED`: plugin `id` (a content read) or `plugin` (a run) is disabled.
@@ -9949,6 +9958,7 @@ export const HookBlockedSchema = Schema.Struct({
   layer: Schema.String,
   plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
   pluginState: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
   timeoutS: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
@@ -11267,7 +11277,9 @@ export const PluginContributionUnsupportedSchema = Schema.Struct({
 });
 export const pluginContributionUnsupportedMatches: Same<typeof PluginContributionUnsupportedSchema.Type, PluginContributionUnsupported> = true;
 export const PluginCrashLoopSchema = Schema.Struct({
+  libraryId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.String,
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginCrashLoopMatches: Same<typeof PluginCrashLoopSchema.Type, PluginCrashLoop> = true;
 export const PluginCrashedSchema = Schema.Struct({
