@@ -7,7 +7,7 @@
 //! Pins: holders are `job:<id>` (an entry a running job reads, released by the kind's end hook)
 //! and `project:<id>` (entries serving a project open on this server: [`Cache::pin_project`]
 //! when it opens, [`Cache::unpin_project`] when it closes; an entry committed for an open
-//! project is pinned for it at once), and `refresh:<txId>` (an automatic refresh's old
+//! project is pinned for it at once), and `refresh:<branch>:<txId>` (an automatic refresh's old
 //! content: [`Cache::pin_fingerprint`], 6E Task 29). No pin outlives a server run: the open clears them, and
 //! the server pins again what it opens ("rebuilt at start for open projects").
 
@@ -89,19 +89,24 @@ pub fn check_projects(projects: &[String]) -> Result<Vec<String>, CoreError> {
 }
 
 /// A pin holder: `job:<id>`, `project:<id>`, `http:<id>` (an entry file being served, 6B-1
-/// Task 17) or `refresh:<txId>` (an automatic refresh's old content, kept while it can be
-/// undone: 6E Task 29).
+/// Task 17) or `refresh:<branch>:<txId>` (an automatic refresh's old content on a branch, kept
+/// while it can be undone: 6E Task 29; `refresh:<txId>`, as before branches, too).
 pub fn check_holder(holder: &str) -> Result<(), CoreError> {
-    let ok = ["job:", "project:", "http:", "refresh:"]
-        .iter()
-        .find_map(|p| holder.strip_prefix(p))
-        .is_some_and(valid_id);
+    let refresh = holder.strip_prefix("refresh:").is_some_and(|r| {
+        r.split_once(':')
+            .map_or(valid_id(r), |(b, t)| valid_id(b) && valid_id(t))
+    });
+    let ok = refresh
+        || ["job:", "project:", "http:"]
+            .iter()
+            .find_map(|p| holder.strip_prefix(p))
+            .is_some_and(valid_id);
     if ok {
         Ok(())
     } else {
         Err(bad(
             "holder",
-            "a pin holder is job:<id>, project:<id>, http:<id> or refresh:<id>",
+            "a pin holder is job:<id>, project:<id>, http:<id> or refresh:<branch>:<txId>",
         ))
     }
 }

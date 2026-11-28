@@ -5,7 +5,7 @@
 //!   checked at commit or adoption, so a lookup reads no file;
 //! - `entry_projects {key, project_id}`: the projects an entry serves (reach, spec §7.3);
 //! - `pins {key, holder}`: holders `job:<id>`, `project:<id>`, `http:<n>` (a response being
-//!   served) and `refresh:<txId>` (an automatic refresh's old content, 6E Task 29); a pinned entry is never evicted. Pins do not outlive a server run: [`Index::clear_pins`] at open, and the server
+//!   served) and `refresh:<branch>:<txId>` (an automatic refresh's old content, 6E Task 29); a pinned entry is never evicted. Pins do not outlive a server run: [`Index::clear_pins`] at open, and the server
 //!   pins again for what it opens.
 //!
 //! Rows of `entry_projects` and `pins` go with their entry (`ON DELETE CASCADE`). A damaged

@@ -364,8 +364,8 @@ fn pinned_not_evicted() {
     assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
-/// 6E Task 29: an automatic refresh pins every entry of the old content, `refresh:<txId>`,
-/// until it can no longer be undone.
+/// 6E Task 29: an automatic refresh pins every entry of the old content,
+/// `refresh:<branch>:<txId>` (or `refresh:<txId>`), until it can no longer be undone.
 #[test]
 fn refresh_pins_every_entry_of_a_fingerprint() {
     let fx = Fx::new();
@@ -377,6 +377,17 @@ fn refresh_pins_every_entry_of_a_fingerprint() {
     assert_eq!(c.pin_fingerprint(&fp_a, "refresh:01jtx").unwrap(), 0);
     assert_eq!(c.pin_fingerprint("fp2:none", "refresh:01jtx").unwrap(), 0);
     assert!(c.pin_fingerprint(&fp_a, "refresh:").is_err());
+    // Per branch: `refresh:<branch>:<txId>`, each part an id.
+    assert_eq!(c.pin_fingerprint(&fp_a, "refresh:main:01jtx").unwrap(), 1);
+    for bad in [
+        "refresh:main:",
+        "refresh::01jtx",
+        "refresh:a:b:c",
+        "refresh:main:01.x",
+    ] {
+        assert!(c.pin_fingerprint(&fp_a, bad).is_err(), "{bad}");
+    }
+    assert_eq!(c.release("refresh:main:01jtx").unwrap(), 1);
     assert_eq!(c.pins_of(&a).unwrap(), ["refresh:01jtx"]);
     assert_eq!(c.gc(Some(0)).unwrap().evicted, 2);
     assert!(present(&mut c, &a) && !present(&mut c, &b) && !present(&mut c, &k3));

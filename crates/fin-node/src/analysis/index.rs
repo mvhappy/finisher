@@ -6,7 +6,7 @@
 //! - `entry_projects {ref, project_id}`: the projects an artifact serves (reach: an artifact
 //!   serves a project only once a commit or `serve` names it);
 //! - `pins {ref, holder}`: holders `job:<id>` (a running job's input), `project:<id>` (an
-//!   artifact an open project's captions cite) and `refresh:<txId>` (every artifact of the old
+//!   artifact an open project's captions cite) and `refresh:<branch>:<txId>` (every artifact of the old
 //!   fingerprint of an automatic refresh that may still be undone, `pin_fingerprint`; spec 6
 //!   §31.2); a pinned entry is never evicted. Pins do not outlive a server run:
 //!   [`Index::clear_pins`] at open.

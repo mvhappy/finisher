@@ -422,7 +422,7 @@ fn lru_respects_pins() {
 }
 
 /// 6E Task 29: an automatic refresh pins every artifact of the asset's old content for
-/// `refresh:<txId>` until it can no longer be undone; another content's are not held.
+/// `refresh:<branch>:<txId>` until it can no longer be undone; another content's are not held.
 #[test]
 fn pin_fingerprint_holds_the_old_content_until_released() {
     let fx = Fx::new();
@@ -447,11 +447,19 @@ fn pin_fingerprint_holds_the_old_content_until_released() {
     let g = cache.gc(Some(0)).unwrap();
     assert_eq!(g.evicted, 1);
     assert!(cache.get(&old[0], None).unwrap().is_some());
+    // Per branch too (`refresh:<branch>:<txId>`), released on its own.
+    assert_eq!(
+        cache.pin_fingerprint("fp:old", "refresh:main:t1").unwrap(),
+        2
+    );
+    assert_eq!(cache.release("refresh:main:t1").unwrap(), 2);
     // Released (undone, or the asset removed): evictable again.
     assert_eq!(cache.release("refresh:t1").unwrap(), 2);
     assert_eq!(cache.gc(Some(0)).unwrap().evicted, 2);
     // A malformed holder is refused.
     assert!(cache.pin_fingerprint("fp:old", "refresh:").is_err());
+    assert!(cache.pin_fingerprint("fp:old", "refresh:main:").is_err());
+    assert!(cache.pin_fingerprint("fp:old", "refresh:a:b:c").is_err());
 }
 
 #[test]
