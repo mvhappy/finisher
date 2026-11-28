@@ -844,7 +844,7 @@ fn export_signals_its_level_and_keeps_its_peak() {
     let level = fin_media::export::fit::h264_level(social, Rational::from_int(30), bps).unwrap();
     let peak = fin_media::export::fit::h264_peak(level, bps);
     assert_eq!((level.idc, peak), (40, 18_000_000));
-    let mut seen = 0;
+    let mut results = Vec::new();
     for name in ["mf-ms", "mf-hw", "mf-dx12"] {
         let c = cfg(
             social,
@@ -888,15 +888,19 @@ fn export_signals_its_level_and_keeps_its_peak() {
             worst / 1e6,
             peak as f64 / 1e6
         );
+        // Every encoder measured first, the assertions after: one encoder's failure does not
+        // hide the others' numbers.
+        results.push((name, fits, master));
+    }
+    assert!(!results.is_empty(), "Microsoft's MFT at least");
+    for (name, fits, master) in results {
         fits.unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(
             master,
             Some((100, 51)),
             "{name}: 2160p at 45 Mb/s is High 5.1"
         );
-        seen += 1;
     }
-    assert!(seen > 0, "Microsoft's MFT at least");
 }
 
 /// The SPS and PPS of an `avcC` record (ISO/IEC 14496-15 §5.3.3.1), in its order.
