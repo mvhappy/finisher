@@ -90,7 +90,7 @@ GIT_CONFIG_NOSYSTEM	apps/finisherd/src/agent/sandbox-env.ts	an environment varia
 ID_COLLISION	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
 ID_COLLISION	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code
 IMPORT_ERROR	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
-INPUT_GONE	apps/finisherd/src/library/pump.ts	a library stage row's state code (a dependency's output gone), a row with no message, never sent as an error
+INPUT_GONE	apps/finisherd/src/library/gone-inputs.ts	a library stage row's state code (a dependency's output gone), a row with no message, never sent as an error
 JOB_KINDS	crates/fin-core/src/events/names_jobs.rs	a name table's own name (journal event names), not a code
 JOB_LOST	apps/finisherd/src/library/pump.ts	a library stage row's state code, a row with no message, never sent as an error
 JOURNAL_DISK_FULL	crates/fin-journal/src/disk.rs	a journal suspension reason (`report.code`); the error sent is JOURNAL_UNAVAILABLE
