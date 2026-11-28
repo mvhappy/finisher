@@ -103,6 +103,28 @@ fn rule_form(p: &str) -> String {
     }
 }
 
+/// An absolute `Glob` pattern's literal root (its folder before the first wildcard): what it
+/// searches when the call names no `path`.
+fn glob_root(ask: &Ask) -> Option<String> {
+    let pattern = ask.input["pattern"]
+        .as_str()
+        .filter(|p| ask.tool == "Glob" && p.starts_with('/'))?;
+    let literal = &pattern[..pattern.find(['*', '?', '[', '{']).unwrap_or(pattern.len())];
+    Some(match literal.rfind('/') {
+        Some(0) => "/".to_owned(),
+        Some(i) if literal.len() < pattern.len() => literal[..i].to_owned(),
+        _ => literal.to_owned(),
+    })
+}
+
+/// Whether `pat` matches `path` ignoring case (beyond ASCII too, as the CLI's matcher does).
+fn matches(pat: &str, path: &str) -> bool {
+    glob(
+        pat.to_lowercase().as_bytes(),
+        path.to_lowercase().as_bytes(),
+    )
+}
+
 /// Whether a settings `deny` rule refuses this call (module docs, step 1).
 fn denied(settings: &Settings, ask: &Ask) -> bool {
     let rules = settings
@@ -112,9 +134,11 @@ fn denied(settings: &Settings, ask: &Ask) -> bool {
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>())
         .unwrap_or_default();
-    let file = std::env::current_dir().ok().map(|cwd| match target(ask) {
-        Some(f) => super::bash::normal(&cwd.join(f)),
-        None => super::bash::normal(&cwd),
+    let file = std::env::current_dir().ok().map(|cwd| {
+        match target(ask).map(str::to_owned).or_else(|| glob_root(ask)) {
+            Some(f) => super::bash::normal(&cwd.join(f)),
+            None => super::bash::normal(&cwd),
+        }
     });
     rules.iter().any(|r| {
         let reads = r.starts_with("Read(") && READ_ONLY.contains(&ask.tool.as_str());
@@ -125,10 +149,7 @@ fn denied(settings: &Settings, ask: &Ask) -> bool {
             return true;
         };
         match (spec.strip_prefix("//"), &file) {
-            (Some(p), Some(f)) => glob(
-                format!("/{p}").as_bytes(),
-                rule_form(&f.to_string_lossy()).as_bytes(),
-            ),
+            (Some(p), Some(f)) => matches(&format!("/{p}"), &rule_form(&f.to_string_lossy())),
             (Some(_), None) => false,
             (None, _) => names(r, &ask.tool),
         }
@@ -318,7 +339,7 @@ pub(super) fn sandbox_status(settings: &Settings, host: SandboxHost) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{glob, rule_form};
+    use super::{glob, glob_root, matches, rule_form};
 
     #[test]
     fn path_rules_match_as_the_cli_spells_them() {
@@ -332,7 +353,29 @@ mod tests {
         assert!(m("/u [(]x[)]/d/**", "/u (x)/d/f"));
         // Case is ignored, as the CLI's matcher ignores it.
         assert!(m("/Users/U/.SSH/**", "/users/u/.ssh/id"));
+        assert!(matches("/Users/Ä/**", "/users/ä/x"));
         assert_eq!(rule_form(r"C:\Users\u\.ssh"), "/c/Users/u/.ssh");
         assert_eq!(rule_form("/home/u"), "/home/u");
+    }
+
+    #[test]
+    fn an_absolute_glob_is_checked_at_its_root() {
+        let ask = |pattern: &str| -> crate::claude::script::Ask {
+            serde_json::from_value(
+                serde_json::json!({ "tool": "Glob", "input": { "pattern": pattern } }),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            glob_root(&ask("/Users/u/.ssh/*")).as_deref(),
+            Some("/Users/u/.ssh")
+        );
+        assert_eq!(
+            glob_root(&ask("/srv/data/**/*.key")).as_deref(),
+            Some("/srv/data")
+        );
+        assert_eq!(glob_root(&ask("/etc/hosts")).as_deref(), Some("/etc/hosts"));
+        assert_eq!(glob_root(&ask("/*")).as_deref(), Some("/"));
+        assert_eq!(glob_root(&ask("src/**/*.rs")), None);
     }
 }
