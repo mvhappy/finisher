@@ -88,3 +88,24 @@ fn vt_hardware_qualification_recorded() {
         .collect();
     assert_eq!(video, [("videotoolbox", true, true)]);
 }
+
+/// Review finding 5: the Windows variables a test's worker starts with are exactly the ones
+/// `finisherd` passes every child (`ALLOWED_WINDOWS` in `apps/finisherd/src/env.ts`), so a
+/// change on either side fails here instead of drifting (on every OS: the list is read as text).
+#[test]
+fn windows_child_env_is_finisherds() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../apps/finisherd/src/env.ts"
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let line = (text.lines())
+        .find(|l| l.trim_start().starts_with("const ALLOWED_WINDOWS = ["))
+        .expect("ALLOWED_WINDOWS in env.ts");
+    let list = &line[line.find('[').unwrap() + 1..line.find(']').unwrap()];
+    let names: Vec<&str> = (list.split(','))
+        .map(|n| n.trim().trim_matches('"'))
+        .filter(|n| !n.is_empty())
+        .collect();
+    assert_eq!(names, media_support::WINDOWS_CHILD_ENV, "{path}");
+}

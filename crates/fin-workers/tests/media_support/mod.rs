@@ -135,6 +135,18 @@ pub fn worker_env() -> Vec<(&'static str, String)> {
     env
 }
 
+/// The variables `finisherd` passes every child on Windows: `ALLOWED_WINDOWS` of
+/// `apps/finisherd/src/env.ts`, which `windows_child_env_is_finisherds` holds this copy to.
+pub const WINDOWS_CHILD_ENV: [&str; 7] = [
+    "Path",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "LOCALAPPDATA",
+];
+
 /// `FIN_GPU` and `FIN_GPU_ADAPTER` when set, and the Vulkan loader's ICD variables when the test
 /// run names a driver (a software one on a host without a GPU): what a worker has before
 /// `finisherd`'s first capability answer pins it (the probe's own job runs so).
@@ -143,15 +155,7 @@ pub fn host_env() -> Vec<(&'static str, String)> {
     // `ALLOWED_WINDOWS`): without `SystemRoot` and the rest, Microsoft's AVC DX12 encoder MFT is
     // not found in the worker (6E Task 33, measured), though a worker `finisherd` starts has it.
     let windows: &[&'static str] = if cfg!(windows) {
-        &[
-            "Path",
-            "USERPROFILE",
-            "SYSTEMROOT",
-            "SystemRoot",
-            "TEMP",
-            "TMP",
-            "LOCALAPPDATA",
-        ]
+        &WINDOWS_CHILD_ENV
     } else {
         &[]
     };
