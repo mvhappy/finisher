@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync 
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { finBinary, finEnv, failAfterRemoving, makeRunRoot, removeRunDirs } from "../harness/run-env.ts";
+import { finBinary, finEnv, failAfterRemoving, makeRunRoot, removeRunDirs, serverEnv } from "../harness/run-env.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -64,6 +64,15 @@ describe("the client-path run's fin", () => {
   it("fin_env_scrubs_what_the_cli_tests_scrub", () => {
     const env = finEnv("/sd", { PATH: "/bin", FIN_SERVER: "x", FIN_CREDENTIAL: "c", FIN_PROJECT_DIR: "p", FIN_SESSION: "s", FIN_CALL: "1", FIN_DEADLINE_S: "3", FIN_DIAGNOSTICS: "1", DO_NOT_TRACK: "1" });
     expect(env).toEqual({ PATH: "/bin", FIN_SERVER_DATA: "/sd", FIN_SECRETS: "file", FIN_TEST_CHECK_OUTPUT: "1" });
+  });
+
+  it("server_env_keeps_secrets_in_files", () => {
+    // 6F Task 25: a harness server in `auto` stored its data key in the OS keychain (Windows'
+    // Credential Manager, the macOS Keychain) and nothing removed it; hundreds of runs filled the
+    // Windows store until no entry could be added. Every harness server keeps its secrets in its
+    // own server data, which the run removes.
+    expect(serverEnv({ PATH: "/bin", FIN_SECRETS: "keychain" }, { FIN_X: "1" }, "/bins")).toEqual({ PATH: "/bin", FIN_X: "1", FIN_NODE_BINARY_DIR: "/bins", FIN_SECRETS: "file" });
+    expect(serverEnv({ PATH: "/bin" }, {}, undefined)).toEqual({ PATH: "/bin", FIN_SECRETS: "file" });
   });
 
   it("fin_binary_is_the_release_build_of_the_target_dir", () => {

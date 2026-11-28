@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
 import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
 import { agentSettings, fakeAgentScripts } from "./presence-agent.ts";
-import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, makeRunRoot, removeRunDirs } from "./run-env.ts";
+import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, makeRunRoot, removeRunDirs, serverEnv } from "./run-env.ts";
 
 export type Shell = "chromium" | "electron" | "electron-open-codecs";
 export interface HarnessOptions {
@@ -139,7 +139,7 @@ interface Launch {
 
 async function launchServer({ root, serverData, projectRoot, dist, binaryDir, env: extra }: Launch): Promise<Started> {
   if (binaryDir !== undefined && !existsSync(binaryDir)) throw new Error(`the fin-node build ${binaryDir} is missing`);
-  const env = { ...process.env, ...extra, ...(binaryDir === undefined ? {} : { FIN_NODE_BINARY_DIR: binaryDir }) };
+  const env = serverEnv(process.env, extra, binaryDir);
   const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env });
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));

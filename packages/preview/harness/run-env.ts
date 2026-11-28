@@ -86,6 +86,17 @@ export function finBinary(repo: string, env: Env = process.env, platform = proce
   return join(resolve(repo, env.CARGO_TARGET_DIR || "target"), "release", platform === "win32" ? "fin.exe" : "fin");
 }
 
+/**
+ * A harness finisherd's environment: the caller's, the run's `extra`, the fin-node build it loads
+ * (`FIN_NODE_BINARY_DIR`), and always `FIN_SECRETS=file`. In `auto` a server stores its data key in
+ * the OS keychain (Windows' Credential Manager, the macOS Keychain) and nothing removes it when the
+ * run's folders go; on Windows hundreds of runs filled the store until no entry could be added
+ * (6F Task 25). The file store lives in the server data, which the run removes.
+ */
+export function serverEnv(env: Env, extra: Readonly<Record<string, string>> = {}, binaryDir?: string): Env {
+  return { ...env, ...extra, ...(binaryDir === undefined ? {} : { FIN_NODE_BINARY_DIR: binaryDir }), FIN_SECRETS: "file" };
+}
+
 /** Variables `fin` reads that must not leak in from the caller (as `crates/fin/tests/support/mod.rs` `fin_cmd` clears them). */
 const SCRUBBED = [
   "FIN_SERVER",
