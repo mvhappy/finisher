@@ -27,6 +27,8 @@ pub enum AssetRefreshKind {
     Nothing,
     Refreshed,
     Kept,
+    /// `--relink`: each file is a new asset, and the items that showed the old one show it.
+    Relinked,
 }
 
 /// One asset of the answer.
@@ -53,6 +55,9 @@ pub struct AssetRefreshItem {
     pub refusal: Option<AssetRefreshRefusal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refreshed: Option<AssetRefreshCommit>,
+    /// `--relink`: the new asset, the commit and the items repointed (their ids kept).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relinked_to: Option<AssetRefreshRelink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unchanged: Option<bool>,
     /// `--keep`: the new file is declined (`false`: not saved, `needs` says why).
@@ -77,7 +82,7 @@ pub struct AssetRefreshDiff {
 }
 
 /// `asset.update`'s refusal: its `code` and `reason`, the notice (`message`), the refusal's
-/// `details`, and what a person may do (`keep`; `relink` once it is built).
+/// `details`, and what a person may do (`relink`, `keep`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AssetRefreshRefusal {
@@ -106,6 +111,16 @@ pub struct AssetRefreshRefusal {
 pub struct AssetRefreshCommit {
     pub tx_id: String,
     pub rev: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssetRefreshRelink {
+    /// The new asset's id.
+    pub asset: String,
+    pub tx_id: String,
+    pub rev: u64,
+    pub items: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -176,6 +191,12 @@ fn item(x: &Value) -> AssetRefreshItem {
         refreshed: x.get("refreshed").map(|r| AssetRefreshCommit {
             tx_id: text(&r["txId"]).unwrap_or_default(),
             rev: r["rev"].as_u64().unwrap_or_default(),
+        }),
+        relinked_to: x.get("relinkedTo").map(|r| AssetRefreshRelink {
+            asset: text(&r["asset"]).unwrap_or_default(),
+            tx_id: text(&r["txId"]).unwrap_or_default(),
+            rev: r["rev"].as_u64().unwrap_or_default(),
+            items: strings(&r["items"]),
         }),
         unchanged: flag(&x["unchanged"]),
         kept: flag(&x["kept"]),

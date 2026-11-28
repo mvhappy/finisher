@@ -2,7 +2,7 @@
 //! footprint, positions).
 //!
 //! Client ops: `asset.add`, `item.insert`, `item.trim`, `item.delete`, `item.slip`,
-//! `item.split`, `item.move`, `item.slide`, `item.link`, `item.unlink`, `transition.set`,
+//! `item.relink`, `item.split`, `item.move`, `item.slide`, `item.link`, `item.unlink`, `transition.set`,
 //! `transition.remove`, `track.add|remove|move|set|closeRange`, `timeline.add|set|remove`,
 //! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe|update|hash`,
 //! `param.set`, `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove|setSafeArea`,
@@ -55,6 +55,7 @@ mod item_delete;
 mod item_insert;
 mod item_link;
 mod item_move;
+mod item_relink;
 mod item_remove;
 mod item_restore;
 mod item_slide;
@@ -109,8 +110,8 @@ pub use caption_set_text::CaptionSetText;
 pub use caption_set_words::CaptionSetWords;
 pub use caption_split::CaptionSplit;
 pub use defs::{
-    AssetAdd, DeleteMode, Edge, InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove,
-    ItemRestore, ItemSlide, ItemSlip, ItemSplit, ItemTrim, ItemUnlink, Op, SlideSides,
+    AssetAdd, DeleteMode, Edge, InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRelink,
+    ItemRemove, ItemRestore, ItemSlide, ItemSlip, ItemSplit, ItemTrim, ItemUnlink, Op, SlideSides,
     TransitionRemove, TransitionSet, TrimMode,
 };
 pub use effect_add::EffectAdd;

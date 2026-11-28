@@ -144,7 +144,7 @@ fn the_step_is_additive_and_the_next_raises_the_floor() {
     assert_eq!(step_class(11), Some(StepClass::Additive));
     assert_eq!(step_class(12), Some(StepClass::Breaking));
     #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
-    assert_eq!(fin_core::MIN_READER_SCHEMA, 13);
+    assert_eq!(fin_core::MIN_READER_SCHEMA, 14);
 }
 
 #[test]
