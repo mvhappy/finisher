@@ -4,6 +4,7 @@
 // the journal's needles. Pure, so `preview-lib.test.mjs` runs without a browser.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { readFrameId } from "./look-lib.mjs";
 
 /**
@@ -267,6 +268,9 @@ export function browserArgs({ webgpu, platform = process.platform, env = process
   // throws), and Vulkan's compositing on SwiftShader (else the page never shows the canvas: a
   // screenshot or `drawImage` of it reads nothing). 6F Task 9; the harness's `gpuArgs` too.
   if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
+  // macOS: the headless shell keeps its GPU off and WebGPU falls back to SwiftShader unless it is
+  // enabled; with `--enable-gpu` the adapter is the Mac's own (Metal). 6F Task 24.
+  else if (platform === "darwin") args.push("--enable-gpu");
   return args;
 }
 
@@ -294,6 +298,13 @@ function refsOf(text) {
 }
 
 const posix = (p) => p.split(sep).join("/");
+
+/** Where the harness rows load the test-only parity build from, relative to the page. */
+const PARITY_DIR = "parity-wasm";
+/** The harness page modules' sources (`build-preview.mjs` `buildHarness` compiles them to dist/'s root). */
+const HARNESS_SRC = fileURLToPath(new URL("../../packages/preview/harness/", import.meta.url));
+/** Whether the dist file `rel` is a harness page module (its `.ts` is in `packages/preview/harness/`), not production code. */
+const isHarnessModule = (rel) => /\.js$/.test(rel) && existsSync(join(HARNESS_SRC, rel.replace(/\.js$/, ".ts")));
 
 /** Every `.js` and `.mjs` file under `dir`, as paths relative to it. */
 function scripts(dir, base = dir) {
@@ -327,6 +338,10 @@ function checkFile(dist, rel) {
     const target = resolve(dist, dirname(rel), spec);
     const inside = relative(dist, target);
     if (inside.startsWith("..") || resolve(inside) === inside) problems.push(`${rel}: "${spec}" leaves dist/`);
+    // The harness rows' parity build (6F Task 21) is test-only and never in dist/ (`build-wasm.mjs`
+    // refuses it there): the specs serve it beside the page by route. Only a harness page module may
+    // name it; a production module that does is a missing file like any other.
+    else if (posix(inside).startsWith(`${PARITY_DIR}/`) && isHarnessModule(rel)) continue;
     else if (!existsSync(target) || !statSync(target).isFile()) problems.push(`${rel}: "${spec}" does not exist in dist/`);
     else targets.push({ path: posix(inside), eager: kind === "import" });
   }

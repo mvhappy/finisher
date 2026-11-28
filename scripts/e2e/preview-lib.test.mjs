@@ -190,6 +190,27 @@ test("dist_loads_without_node_modules: the module graph of a worker is its relat
   }
 });
 
+test("dist_loads_without_node_modules: the harness rows' parity build is never in dist/ and is not a problem", () => {
+  // The parity build (6F Task 21) is test-only: `build-wasm.mjs` refuses to put it under dist/, and
+  // the specs serve it beside the page by route. The harness rows that name it are not missing files.
+  const parityRefs = `const G = "./parity-wasm/fin_wasm_parity.js";\nconst w = new URL("parity-wasm/fin_wasm_parity_bg.wasm", import.meta.url);\n`;
+  const dir = dist({ ...GOOD, "parity-rows.js": parityRefs });
+  try {
+    assert.deepEqual(distProblems(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // Only a harness page module (a `packages/preview/harness/*.ts` of the checkout) may: a
+  // production module naming the parity build is still a missing file.
+  const prod = dist({ ...GOOD, "render-worker.js": `${GOOD["render-worker.js"]}${parityRefs}` });
+  try {
+    assert.deepEqual(distProblems(prod), ['render-worker.js: "./parity-wasm/fin_wasm_parity.js" does not exist in dist/', 'render-worker.js: "parity-wasm/fin_wasm_parity_bg.wasm" does not exist in dist/']);
+    assert.ok(moduleGraph(prod, "render-worker.js").problems.some((p) => p.includes("parity-wasm")));
+  } finally {
+    rmSync(prod, { recursive: true, force: true });
+  }
+});
+
 test("dist_loads_without_node_modules: a bare specifier, an escape, a node_modules path or a missing file is a problem", () => {
   const dir = dist({
     ...GOOD,
@@ -258,7 +279,9 @@ test("the browser is required or skipped with a notice, by FIN_REQUIRE_BROWSER",
 test("the browser's flags: SwiftShader WebGPU on Linux, none (and WebGPU refused) for the no-WebGPU run", () => {
   // A WebGPU canvas on SwiftShader also needs Vulkan, ANGLE and Vulkan's compositing on SwiftShader (6F Task 9).
   assert.deepEqual(browserArgs({ webgpu: true, platform: "linux", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader"]);
-  assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
+  // macOS: the headless shell takes SwiftShader unless its GPU is enabled (6F Task 24: Metal with it).
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--enable-gpu"]);
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "win32", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
   assert.ok(browserArgs({ webgpu: true, platform: "darwin", env: { FIN_HARNESS_SWIFTSHADER: "1" } }).includes("--use-webgpu-adapter=swiftshader"));
   assert.deepEqual(browserArgs({ webgpu: false, platform: "linux", env: {} }), ["--disable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
 });
