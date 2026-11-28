@@ -8,7 +8,9 @@ Status:
   and rows (glass-run.ts), spec (specs/glass.spec.ts, skipped unless FIN_GLASS=1 on macOS),
   one command (pnpm --filter @finisher/preview glass), README procedure.
 - Smoke on the tool only (plain page, not the player): video, audio and markers captured.
-- Not run: the spec end to end with the player (needs fin-node and wasm builds; host load 30).
+- Review fixes in (run-risk: page.json kept on failure, abort when the tool dies, no emulated
+  viewport, 60 s cover wait, drift row, clock check, half-refresh interval, title contains).
+- Not run: the spec end to end with the player (session locked at the fix; --prepare running).
 
 Next step:
 - Before the owner's slot: pnpm --filter @finisher/preview glass -- --prepare (builds).
@@ -19,6 +21,6 @@ Blockers/questions:
 - Owner at the Mac for the run (unlocked, display awake, idle, no other sound).
 - Which constant goes in display-constants.ts: the README says the measured one, not the centred.
 
-Last verification: harness and package tsc clean; vitest harness-glass.test.ts 16/16;
+Last verification: harness and package tsc clean; vitest harness-glass.test.ts 20/20;
 check-typecheck, check-file-size, check-strip-types, check-cloud-imports, check-test-secrets,
 check-client-gates, check-js-licenses pass; glass spec lists and skips without FIN_GLASS.

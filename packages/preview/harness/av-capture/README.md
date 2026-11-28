@@ -34,8 +34,10 @@ The detectors are the same on every host:
 
 ## macOS: ScreenCaptureKit
 
-- Capture: ScreenCaptureKit on the player window, `minimumFrameInterval` of one display refresh,
-  audio at 48 kHz. Video and audio sample buffers share one host clock (`CMSampleBuffer`
+- Capture: ScreenCaptureKit on the player window, audio at 48 kHz. `minimumFrameInterval` is
+  half a display refresh: frames come only when the window changes, so the interval is never the
+  limit, and one refresh exactly would drop a frame whenever the capture's clock and the
+  display's beat against each other. Video and audio sample buffers share one host clock (`CMSampleBuffer`
   presentation timestamps in `mach_absolute_time`, the clock of Node's `process.hrtime` and of
   Chromium's `performance.now()` on macOS).
 - Video: the display's composite with only the player window in it, cropped to the window
@@ -46,7 +48,11 @@ The detectors are the same on every host:
 - Audio: the display's whole output on a second stream of the same clock. A window filter's audio
   is that window's app only, and Chromium plays its audio in a helper process: the window
   filter captured buffers of silence (peak 0) while the page beeped. Nothing else may make sound
-  during a run.
+  during a run. Use the built-in speakers or a wired output, never Bluetooth or AirPlay (their
+  latency is not what §14 measures, arch §27.2's open item).
+- Whether the audio timestamps are when the sound leaves the device or when the system mixer took
+  it is not documented. If the latter, the output device's latency is in every offset alike: the
+  centred row (below) absorbs it, the uncompensated median carries it.
 - Light time: the frame's presentation timestamp. Sound time: the audio buffer's presentation
   timestamp plus the onset index ÷ 48 000.
 - `getOutputTimestamp` already includes CoreAudio's output latency. Never add `outputLatency`.
@@ -61,13 +67,15 @@ The detectors are the same on every host:
 `pnpm --filter @finisher/preview glass` runs the whole procedure in headed Chromium:
 
 1. builds the capture tool (`GlassCapture.swift`, with `swiftc`, into the checkout's part of the
-   cache root, `glass/`) and runs its `check`: Screen Recording access for the process that runs it,
+   cache root, `glass/`), checks Playwright's headed Chromium is installed, and runs the tool's `check`: Screen Recording access for the process that runs it,
    the session unlocked and on the console, the display awake. Any of them missing stops the run here;
 2. builds what the harness needs when it is missing: fin-node (cargo, release, minutes when cold),
    the wasm and the preview. `--prepare` does steps 1–2 only, so they can run before the session;
 3. runs `../specs/glass.spec.ts` with `FIN_GLASS=1 FIN_STRICT_TIMING=1`: a harness server, the
    flash/beep project, the real player on a 640 × 360 canvas in a visible window brought to the
-   front, the capture started on that window (refused if another window covers it), then 20 runs
+   front, its own window size and scale (no emulated viewport), the tool's clock checked against
+   Node's, the capture started on that window (it waits up to a minute, saying which window covers
+   the player, and refuses a covered one), then 20 runs
    of the 12 s timeline from 0, a second apart, and the analysis.
 
 Options after `--`: `--shell electron` (or `electron-open-codecs`; the window is shown in front
@@ -92,7 +100,8 @@ test's JSON output as every row does (`budgets.ts` `record`). A kept folder is a
 What the rows are (`../glass.ts`, `../glass-run.ts`):
 
 - `avOffsetGlassP95Ms` (§14's row, gated at 16 ms under `FIN_STRICT_TIMING=1`): |offset| p95 of
-  the held-out half, shifted by the median of the fit half: the constant chosen on the fit half
+  the held-out half, shifted by the median of the fit half, so it is the spread of the held-out
+  offsets around the fit half's median, not their distance from zero: the constant chosen on the fit half
   is the one that centres it (`displayConstantCentredMs` = the played constant + that median).
   The shift is applied to the measured offsets; the player picks frames a refresh at a time, so
   a rerun with a new constant in `display-constants.ts` is the check of it.
@@ -107,6 +116,13 @@ What the rows are (`../glass.ts`, `../glass-run.ts`):
   (`SCAN_OUT_FRACTION`, `PANEL_RESPONSE_MS`), about 13 ms later at 60 Hz, which the centring
   absorbs. `avOffsetGlassPanelModelP95Ms` is the held half against that modelled panel time, with
   the measured constant and no fitted shift.
+- A run that stops early (the tool exits, the session locks) still writes `page.json` and, when
+  the analysis can run, `result.json`, so the folder can be analysed again; the loop stops at the
+  next run once the tool has ended.
+- `clockMappingDriftMs` is the two mappings' disagreement beyond both their uncertainties (one
+  clock gives 0; gated at 1 ms); `clockMappingUncertaintyMs` gates only loosely (5 ms), as a
+  loaded host widens the round trips. Events are placed in their run by time since its start, so
+  a flash the capture missed does not move which ones the first-two rule leaves out.
 - `result.json` also has the run timed by the window server's display time (`displayClock`;
   on the composite it equals the presentation timestamp) and every event's offset.
 - A smoke check of the tool on the M4 host (2026-11-28, a plain page, not the player): the
