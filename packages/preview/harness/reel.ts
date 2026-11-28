@@ -9,16 +9,29 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The e2e scenarios' fixture writers (fin-node's `test-hooks` build) and id helpers: untyped `.mjs`. */
+/** The e2e scenarios' id helpers: untyped `.mjs`. */
 export interface E2eHelpers {
+  /** A fixture of `kind` written by fin-node's `test-hooks` build (`writeFixtureOf` below). */
   writeFixtureOf(kind: string, path: string): Promise<void>;
   tagged(tag: string): (id: string) => string;
   tagOf(value: unknown): string;
 }
 const E2E: string = "../../../scripts/e2e/";
 export async function e2e(): Promise<E2eHelpers> {
-  const [fx, ids] = await Promise.all([import(new URL(`${E2E}fixture.mjs`, import.meta.url).href), import(new URL(`${E2E}ids.mjs`, import.meta.url).href)]);
-  return { ...fx, ...ids } as E2eHelpers;
+  const ids = await import(new URL(`${E2E}ids.mjs`, import.meta.url).href);
+  return { ...ids, writeFixtureOf } as E2eHelpers;
+}
+
+/**
+ * `scripts/e2e/fixture.mjs` `writeFixtureOf`, run in a child process. fin-node reads its binary
+ * folder once per process, and the runner's process has usually loaded the production build by
+ * now (every RPC of `fixtures.ts` `call` goes through fin-node's credential proof), so importing
+ * the `test-hooks` build here would find it already loaded without its hooks.
+ */
+async function writeFixtureOf(kind: string, path: string): Promise<void> {
+  const fixture = new URL(`${E2E}fixture.mjs`, import.meta.url).href;
+  const script = "const [m, kind, path] = process.argv.slice(1); await (await import(m)).writeFixtureOf(kind, path);";
+  execFileSync(process.execPath, ["--input-type=module", "-e", script, fixture, kind, path], { stdio: ["ignore", "ignore", "inherit"], timeout: 120_000 });
 }
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
