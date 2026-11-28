@@ -106,6 +106,8 @@ export interface Posture {
   readonly loosened: readonly Loosened[];
   /** Extra websites beyond Finisher's one allowance. */
   readonly sites: readonly string[];
+  /** Finisher's own `Read` deny rules the sandbox ignores (`ignored_glob_patterns`, review S2). */
+  readonly ignored?: readonly string[];
 }
 
 /**
@@ -192,6 +194,12 @@ export function settleSandbox(sb: InstanceSandbox, p: Posture | undefined): Inst
   if (p === undefined) return sb.state === "on" ? { ...sb, state: "unavailable", reason: "unchecked" } : sb;
   if (!p.started) return { keys: sb.keys, state: "unavailable", reason: "notStarting", ...(p.reason === undefined ? {} : { detail: p.reason.slice(0, 512) }) };
   const sites = p.sites.length === 0 ? {} : { sites: p.sites };
+  // Its `Read` denies dropped (review S2): reads are open to `Bash`, whatever the probe proved.
+  const ignored = p.ignored ?? [];
+  if (ignored.length > 0) {
+    const detail = `the sandbox ignores ${ignored.length} of Finisher's Read deny rules: ${ignored.join(", ")}`.slice(0, 1024);
+    return { keys: sb.keys, state: "unavailable", reason: "readOpen", detail, ...(p.loosened.length === 0 ? {} : { loosened: p.loosened }), ...sites };
+  }
   if (p.loosened.length === 0) return { ...sb, ...sites };
   const loosened = { loosened: p.loosened, ...sites };
   if (sb.state !== "on") return { ...sb, ...loosened };

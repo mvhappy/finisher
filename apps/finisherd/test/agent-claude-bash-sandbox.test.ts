@@ -109,7 +109,7 @@ const USER = "/u/.claude/settings.json";
 
 describe("the session's own sandbox check (#296 Q3, Q6)", () => {
   test("finisher_keys_alone_are_on", () => {
-    expect(classifyPosture(dialog({}), KEYS, [])).toEqual({ started: true, loosened: [], sites: [] });
+    expect(classifyPosture(dialog({}), KEYS, [])).toEqual({ started: true, loosened: [], sites: [], ignored: [] });
   });
 
   test("dialog_unreadable_is_undefined: an older CLI or a fake's empty answer", () => {
@@ -143,12 +143,23 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
 
   test("read_holes (#189): Finisher's own allowRead is no loosening; any other is, named", () => {
     const keys = { ...KEYS, filesystem: { allowRead: ["/d/agents/S/tmp", "/d/agents/S/credential.json"] } };
-    expect(classifyPosture(dialog({ r: { fs_allow_read: ["/d/agents/S/tmp"] } }), keys, [])).toEqual({ started: true, loosened: [], sites: [] });
+    expect(classifyPosture(dialog({ r: { fs_allow_read: ["/d/agents/S/tmp"] } }), keys, [])).toEqual({ started: true, loosened: [], sites: [], ignored: [] });
     expect(classifyPosture(dialog({ r: { fs_allow_read: ["/d/agents/S/tmp", "/u/.ssh"] } }), keys, []).loosened).toEqual([{ setting: "sandbox.filesystem.allowRead", values: ["/u/.ssh"], from: [YOURS] }]);
     // An answer without the key (before 2.1.325) reads as no holes; a malformed one is no answer.
     const { fs_allow_read: _r, ...older } = DIALOG.restrictions;
     expect(parseSandboxDialog({ ...DIALOG, restrictions: older })?.allowRead).toEqual([]);
     expect(parseSandboxDialog({ ...DIALOG, restrictions: { ...DIALOG.restrictions, fs_allow_read: "x" } })).toBeUndefined();
+  });
+
+  test("ignored_rules (review S2): the CLI's ignored glob patterns naming Finisher's own Read denies, in any form", () => {
+    const rules = ["Read(//srv/d [(]x[)])", "Read(//srv/d [(]x[)]/**)", "Read(//home/u/.ssh/**)"];
+    expect(classifyPosture(dialog({}), KEYS, [], rules).ignored).toEqual([]);
+    // Another's pattern is not ours; ours as the rule, its `//` path or its one-slash path.
+    expect(classifyPosture(dialog({ r: { ignored_glob_patterns: ["/x/*.png"] } }), KEYS, [], rules).ignored).toEqual([]);
+    for (const form of ["Read(//srv/d [(]x[)]/**)", "//srv/d [(]x[)]/**", "/srv/d [(]x[)]/**"]) {
+      expect(classifyPosture(dialog({ r: { ignored_glob_patterns: [form] } }), KEYS, [], rules).ignored).toEqual([form]);
+    }
+    expect(parseSandboxDialog({ ...DIALOG, restrictions: { ...DIALOG.restrictions, ignored_glob_patterns: 3 } })).toBeUndefined();
   });
 
   test("managed_scalars_the_dialog_hides: local binding, weaker nesting, own proxy ports (review B3)", () => {
@@ -266,6 +277,12 @@ describe("the instance's notice after its own check (#296 Q3, Q6)", () => {
   test("reopened_reads_are_unconfined (#189): a user's allowRead beyond Finisher's holes", () => {
     const sb = settleSandbox(proved(), { started: true, loosened: [{ setting: "sandbox.filesystem.allowRead", values: ["/u/.ssh"], from: [USER] }], sites: [] });
     expect([sb.state, sb.reason, unconfinedBash(sb)]).toEqual(["unavailable", "loosened", true]);
+  });
+
+  test("ignored_rules_are_read_open (review S2): never on, the residual named, whatever else held", () => {
+    const sb = settleSandbox(proved(), { started: true, loosened: [], sites: [], ignored: ["/srv/d/**"] });
+    expect([sb.state, sb.reason, unconfinedBash(sb)]).toEqual(["unavailable", "readOpen", true]);
+    expect(sb.detail).toMatch(/ignores 1 of Finisher's Read deny rules: \/srv\/d\/\*\*/);
   });
 
   test("no_keys_no_check: the notice stays what the start said", () => {

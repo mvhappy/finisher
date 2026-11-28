@@ -33,6 +33,8 @@ export interface SandboxDialog {
   readonly allowWrite: readonly string[];
   /** `fs_allow_read` (2.1.325 to 2.1.330; absent in an older answer): holes in the read denies. */
   readonly allowRead: readonly string[];
+  /** `ignored_glob_patterns`: rules the CLI's sandbox drops (Linux reads `* ? [ ]` as globs it may not apply); absent: none. */
+  readonly ignoredGlobs: readonly string[];
   readonly unixSockets: readonly string[];
   readonly allowAllUnixSockets: boolean;
   readonly allowedDomains: readonly string[];
@@ -52,7 +54,8 @@ export function parseSandboxDialog(body: unknown): SandboxDialog | undefined {
   const sockets = strings(r.unix_sockets);
   const domains = strings(r.network_allowed_domains);
   const read = r.fs_allow_read === undefined ? [] : strings(r.fs_allow_read);
-  if (read === undefined || excluded === undefined || write === undefined || sockets === undefined || domains === undefined) return undefined;
+  const ignored = r.ignored_glob_patterns === undefined ? [] : strings(r.ignored_glob_patterns);
+  if (read === undefined || ignored === undefined || excluded === undefined || write === undefined || sockets === undefined || domains === undefined) return undefined;
   return {
     enabled: b.enabled,
     ...(typeof b.unavailable_reason === "string" && b.unavailable_reason !== "" ? { unavailableReason: b.unavailable_reason } : {}),
@@ -61,6 +64,7 @@ export function parseSandboxDialog(body: unknown): SandboxDialog | undefined {
     excludedCommands: excluded,
     allowWrite: write,
     allowRead: read,
+    ignoredGlobs: ignored,
     unixSockets: sockets,
     allowAllUnixSockets: r.allow_all_unix_sockets === true,
     allowedDomains: domains,
@@ -153,11 +157,19 @@ export function localHost(domain: string): boolean {
 }
 
 /**
- * What the merged posture `d` loosened beyond Finisher's `keys` (module docs), each named with
+ * Which of Finisher's `Read` deny `rules` the sandbox ignores (review S2), and what the merged posture `d` loosened beyond Finisher's `keys` (module docs), each named with
  * where it came from, and the extra websites.
  */
-export function classifyPosture(d: SandboxDialog, keys: SandboxSettings, sources: readonly SettingsSource[]): Posture {
+export function classifyPosture(d: SandboxDialog, keys: SandboxSettings, sources: readonly SettingsSource[], rules: readonly string[] = []): Posture {
   if (!d.enabled) return { started: false, ...(d.unavailableReason === undefined ? {} : { reason: d.unavailableReason }), loosened: [], sites: [] };
+  // Finisher's own `Read` denies the sandbox drops (review S2), named in any form it may list them.
+  const forms = new Set(
+    rules.flatMap((r) => {
+      const inner = /^Read\((.*)\)$/.exec(r)?.[1];
+      return inner === undefined ? [r] : [r, inner, inner.replace(/^\/\//, "/")];
+    }),
+  );
+  const ignored = d.ignoredGlobs.filter((g) => forms.has(g));
   const policy = d.policyOrigins.filter((o) => o !== "file");
   const elsewhere = [...(policy.length > 0 ? [`managed policy (${policy.join(", ")})`] : []), YOURS];
   /** The managed files holding `values` (or a true flag), then `elsewhere` for what none holds. */
@@ -195,5 +207,5 @@ export function classifyPosture(d: SandboxDialog, keys: SandboxSettings, sources
     ...managedOnly("sandbox.network.socksProxyPort", port),
     ...listed("sandbox.network.allowedDomains", domains.filter(localHost)),
   ];
-  return { started: true, loosened, sites: domains.filter((x) => !localHost(x)) };
+  return { started: true, loosened, sites: domains.filter((x) => !localHost(x)), ignored };
 }

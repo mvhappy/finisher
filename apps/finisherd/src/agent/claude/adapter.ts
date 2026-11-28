@@ -373,7 +373,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
           const keys = readDeny === undefined || readDeny.allowRead.length === 0 ? sb.keys : { ...sb.keys, filesystem: { allowRead: readDeny.allowRead } };
           const dialog = parseSandboxDialog(yield* Effect.promise(() => i.ask({ subtype: "get_sandbox_dialog" }, deps.sandboxDialogTimeoutMs ?? DIALOG_TIMEOUT_MS)));
           const files = deps.claudeSettingsFiles?.() ?? settingsSources(os);
-          const posture = dialog === undefined ? undefined : classifyPosture(dialog, keys, yield* Effect.promise(() => readSettingsSources(files)));
+          const posture = dialog === undefined ? undefined : classifyPosture(dialog, keys, yield* Effect.promise(() => readSettingsSources(files)), readDeny?.rules ?? []);
           i.notice(sandboxNotice(settleSandbox(sb, posture)));
         }
         return i;
