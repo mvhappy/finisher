@@ -13,7 +13,11 @@
 //! - **A model's `languages`** (Task 29), when present: BCP 47 tags in fin-core's canonical
 //!   spelling (`canonical_language`), each once, at least one (`modelLanguage`); within the
 //!   `appliesTo.languages` of each analyzer that names it, when that list is non-empty
-//!   (`modelLanguageOutside {languages, analyzer}`).
+//!   (`modelLanguageOutside {languages, analyzer}`). A listed tag is a language range (RFC 4647
+//!   §3.3.1 basic filtering, [`range_matches`]): `pt` serves `pt` and `pt-BR`, `pt-BR` only `pt-BR`
+//!   and its longer tags; a model's tag lies within the analyzer's list when either matches the
+//!   other. When any model an analyzer names lists languages, each language the analyzer offers
+//!   is served by a model that lists it (`analyzerLanguageUncovered {languages, analyzer}`).
 
 use std::collections::BTreeSet;
 
@@ -102,6 +106,15 @@ pub fn file_name_ok(s: &str) -> bool {
             .any(|d| d.eq_ignore_ascii_case(stem))
 }
 
+/// RFC 4647 §3.3.1 basic filtering: `range` matches `tag` when they are equal or `tag` starts
+/// with `range` and a `-`, ignoring case. The host's `model-choice.ts` `serves` is the same rule.
+pub fn range_matches(range: &str, tag: &str) -> bool {
+    let (r, t) = (range.as_bytes(), tag.as_bytes());
+    t.len() >= r.len()
+        && t[..r.len()].eq_ignore_ascii_case(r)
+        && (t.len() == r.len() || t[r.len()] == b'-')
+}
+
 /// Whether `tag` is a language tag in fin-core's canonical spelling.
 fn canonical_tag(tag: &str) -> bool {
     fin_core::analysis::canonical_language(tag).is_ok_and(|c| c == tag)
@@ -136,7 +149,11 @@ fn languages(m: &Manifest, path: &str, model: &crate::manifest::ModelRef, out: &
         };
         let outside: Vec<String> = list
             .iter()
-            .filter(|l| !allowed.contains(l))
+            .filter(|l| {
+                !allowed
+                    .iter()
+                    .any(|a| range_matches(a, l) || range_matches(l, a))
+            })
             .cloned()
             .collect();
         if !outside.is_empty() {
@@ -159,8 +176,49 @@ fn languages(m: &Manifest, path: &str, model: &crate::manifest::ModelRef, out: &
     }
 }
 
+/// Each analyzer's offered languages, each served by a model that lists it, when any of its
+/// models lists languages (module docs).
+fn covered(m: &Manifest, out: &mut Vec<Invalid>) {
+    for (i, a) in m.contributes.analyzers.iter().enumerate() {
+        let listing: Vec<&String> = m
+            .models
+            .iter()
+            .filter(|x| a.models.contains(&x.id))
+            .filter_map(|x| x.languages.as_ref())
+            .flatten()
+            .collect();
+        let Some(offered) = a.applies_to.languages.as_ref() else {
+            continue;
+        };
+        if listing.is_empty() {
+            continue;
+        }
+        let uncovered: Vec<String> = offered
+            .iter()
+            .filter(|l| !listing.iter().any(|r| range_matches(r, l)))
+            .cloned()
+            .collect();
+        if !uncovered.is_empty() {
+            out.push(
+                Invalid::manifest(
+                    &format!("/contributes/analyzers/{i}/appliesTo/languages"),
+                    "analyzerLanguageUncovered",
+                    format!(
+                        "analyzer {}: no model lists {}, so nothing would transcribe it",
+                        a.id,
+                        uncovered.join(", ")
+                    ),
+                )
+                .with("languages", uncovered)
+                .with("analyzer", a.id.clone()),
+            );
+        }
+    }
+}
+
 /// Each model's source (`url` xor `files`) and, for a set, its files and digest; its languages.
 pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
+    covered(m, out);
     for (i, model) in m.models.iter().enumerate() {
         let path = format!("/models/{i}");
         languages(m, &path, model, out);

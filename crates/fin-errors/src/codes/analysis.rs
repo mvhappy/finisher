@@ -199,6 +199,12 @@ impl Details for AnalyzerNotFound {
 pub struct AnalysisLanguageUnsupported {
     pub language: String,
     pub supported: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AnalysisLanguageUnsupported {
@@ -231,6 +237,12 @@ pub struct AnalysisFailed {
     /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AnalysisFailed {

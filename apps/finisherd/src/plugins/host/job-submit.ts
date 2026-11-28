@@ -107,6 +107,7 @@ export function makeJobSubmits() {
           const chosen = (sha: string) => deps.chosen?.(plugin, sha) ?? true;
           const listed = models as ReadonlyArray<{ readonly id: string; readonly sha256: string }>;
           const refusal = subsetRefusal(own.row, language, listed, chosen);
+          if (refusal === "unsupported") return yield* Effect.fail(finError("ANALYSIS_LANGUAGE_UNSUPPORTED", "no language passes this analyzer's quality gate yet", { language: language ?? "und", supported: [] }));
           if (refusal === "models") return yield* Effect.fail(paramsInvalid("models", "is not the models a run in its language uses"));
           if (refusal === "notChosen") {
             const ids = listed.filter((m) => !chosen(m.sha256)).map((m) => m.id);

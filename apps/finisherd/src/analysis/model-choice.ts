@@ -1,8 +1,13 @@
 // The model choice (plan 8C Task 29; owner decisions 2026-11-27 and 2026-11-28): which of an
 // analyzer's models a run uses. A person chooses models on this server (`models.choose`); only
 // chosen ones are fetched, and an analysis runs on chosen ones alone.
-// - **A model serves** the languages its manifest lists (`ModelRef.languages`); absent: every
-//   language. **A language's models** are the analyzer's models that serve it.
+// - **An analyzer whose `appliesTo.languages` is empty** (Decision 24: no language passed its
+//   gate) has no stage and no run, whatever is chosen (review B1): `ANALYSIS_LANGUAGE_UNSUPPORTED`.
+// - **A model serves** the languages its manifest lists (`ModelRef.languages`), each a language
+//   range (RFC 4647 §3.3.1 basic filtering, as fin-plugin-api's `range_matches`: `pt` serves
+//   `pt-BR`); absent: every language. **A language's models** are the analyzer's models that
+//   serve it, and when any model lists languages, a language counts only when one of them lists
+//   it (review optional 1: never one served by the every-language models alone).
 // - **A forced language** (the request's, the project's content language): its models, each
 //   chosen, else `MODEL_MISSING {models}` naming the unchosen ones, the fix the picker.
 // - **No language** (the analyzer detects it): when no model lists languages, every model (owner,
@@ -37,8 +42,24 @@ export interface Selection {
   readonly language?: string;
 }
 
+/** RFC 4647 §3.3.1 basic filtering: `range` matches `tag` when equal, or `tag` continues it after a `-` (ignoring case). */
+export function rangeMatches(range: string, tag: string): boolean {
+  const r = range.toLowerCase();
+  const t = tag.toLowerCase();
+  return t === r || t.startsWith(`${r}-`);
+}
+
 /** Whether `m` serves `language` (absent `languages`: every one). */
-export const serves = (m: Pick<ModelRef, "languages">, language: string): boolean => m.languages === undefined || m.languages === null || m.languages.includes(language);
+export const serves = (m: Pick<ModelRef, "languages">, language: string): boolean => m.languages == null || m.languages.some((r) => rangeMatches(r, language));
+
+/** Whether a model `lists` `language` (not merely serves every language). */
+const lists = (m: Pick<ModelRef, "languages">, language: string): boolean => m.languages != null && m.languages.some((r) => rangeMatches(r, language));
+
+/** An analyzer offering no language yet (Decision 24): no stage, no run (review B1). */
+export const gated = (row: Pick<AnalyzerRow, "contribution">): boolean => row.contribution.appliesTo.languages?.length === 0;
+
+const unsupported = (language: string | undefined): FinError =>
+  finError("ANALYSIS_LANGUAGE_UNSUPPORTED", "no language passes this analyzer's quality gate yet", { language: language ?? "und", supported: [] }, "no language passes this analyzer's quality gate yet");
 
 /** The analyzer's languages a detecting run picks among (module docs); empty: no model lists one (every model is used). */
 export function languagesOf(row: Pick<AnalyzerRow, "contribution" | "models">): string[] {
@@ -59,13 +80,14 @@ const missing = (models: ReadonlyArray<ModelRef>): FinError =>
 
 /** The languages whose models are all `ok`, and the union of their models in the analyzer's order. */
 function available(row: AnalyzerRow, languages: ReadonlyArray<string>, ok: (m: ModelRef) => boolean): { readonly languages: string[]; readonly models: ModelRef[] } {
-  const got = languages.filter((l) => modelsFor(row, l).every(ok));
+  const got = languages.filter((l) => row.models.some((m) => lists(m, l)) && modelsFor(row, l).every(ok));
   const shas = new Set(got.flatMap((l) => modelsFor(row, l).map((m) => m.sha256)));
   return { languages: got, models: row.models.filter((m) => shas.has(m.sha256)) };
 }
 
 /** The models a run of `row` in `language` (none: it detects) uses, or `MODEL_MISSING` with the picker (module docs). */
 export function selectModels(row: AnalyzerRow, language: string | undefined, view: ModelChoiceView): Selection | FinError {
+  if (gated(row)) return unsupported(language);
   const chosen = (m: ModelRef) => view.chosen(row.plugin.id, m.sha256);
   const of = (models: ReadonlyArray<ModelRef>, forced?: string): Selection | FinError => {
     const unchosen = models.filter((m) => !chosen(m));
@@ -83,6 +105,7 @@ export function selectModels(row: AnalyzerRow, language: string | undefined, vie
 
 /** A library stage's models: those of its languages chosen and ready, or `undefined` while there are none (module docs). */
 export function stageSelection(row: AnalyzerRow, view: ModelChoiceView): Selection | undefined {
+  if (gated(row)) return undefined;
   const ok = (m: ModelRef) => view.chosen(row.plugin.id, m.sha256) && view.ready(m.sha256);
   const languages = languagesOf(row);
   if (languages.length === 0) return row.models.every(ok) ? { row: narrowed(row, row.models) } : undefined;
@@ -93,11 +116,13 @@ export function stageSelection(row: AnalyzerRow, view: ModelChoiceView): Selecti
 
 /**
  * Why a job's `models` are not the subset a run of `row` in `language` uses (`prepare`, a
- * plugin's `job.submit`): `models` (another set), `notChosen` (one is not chosen); `undefined` when
+ * plugin's `job.submit`): `unsupported` (the analyzer offers no language yet), `models` (another
+ * set), `notChosen` (one is not chosen); `undefined` when
  * they are. A detecting run's models are the union of two or more languages' models (one
  * language is forced), or every model when no model lists a language.
  */
-export function subsetRefusal(row: Pick<AnalyzerRow, "contribution" | "models">, language: string | undefined, models: ReadonlyArray<{ readonly id: string; readonly sha256: string }>, chosen: (sha256: string) => boolean): "models" | "notChosen" | undefined {
+export function subsetRefusal(row: Pick<AnalyzerRow, "contribution" | "models">, language: string | undefined, models: ReadonlyArray<{ readonly id: string; readonly sha256: string }>, chosen: (sha256: string) => boolean): "unsupported" | "models" | "notChosen" | undefined {
+  if (gated(row)) return "unsupported";
   const have = new Set(models.map((m) => m.sha256));
   const same = (want: ReadonlyArray<ModelRef>) => want.length === have.size && want.every((m) => have.has(m.sha256));
   let ok: boolean;
@@ -106,7 +131,7 @@ export function subsetRefusal(row: Pick<AnalyzerRow, "contribution" | "models">,
     const languages = languagesOf(row);
     if (languages.length === 0) ok = same(row.models);
     else {
-      const covered = languages.filter((l) => modelsFor(row, l).every((m) => have.has(m.sha256)));
+      const covered = languages.filter((l) => row.models.some((m) => lists(m, l)) && modelsFor(row, l).every((m) => have.has(m.sha256)));
       const union = row.models.filter((m) => covered.some((l) => serves(m, l)));
       ok = covered.length >= 2 && same(union);
     }
@@ -129,11 +154,11 @@ export function detectedLanguageError(
   const have = new Set(models.map((m) => m.sha256));
   if (lacked === undefined || have.has(lacked.sha256)) return undefined;
   const languages = languagesOf(row);
-  const avail = languages.filter((l) => modelsFor(row, l).every((m) => have.has(m.sha256)));
+  const avail = languages.filter((l) => row.models.some((m) => lists(m, l)) && modelsFor(row, l).every((m) => have.has(m.sha256)));
   const detected = (lacked.languages ?? languages).filter((l) => !avail.includes(l));
   return finError(
     "ANALYSIS_LANGUAGE_NOT_CHOSEN",
-    `the speech is in ${detected.join(" or ") || "a language"} (detected), whose models are not chosen on this server; chosen: ${avail.join(", ") || "none"}`,
+    `the analysis detected ${detected.join(" or ") || "a language"}, whose models are not chosen on this server; chosen: ${avail.join(", ") || "none"}`,
     { detected, available: avail, model: lacked.id },
     PICKER_FIX,
   );

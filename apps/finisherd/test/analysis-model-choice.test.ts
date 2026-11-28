@@ -9,7 +9,8 @@ import type { ModelRef } from "@finisher/core-types";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import type { AnalyzerRow } from "../src/analysis/choose.ts";
-import { detectedLanguageError, type ModelChoiceView, PICKER_FIX, selectModels, stageSelection, subsetRefusal } from "../src/analysis/model-choice.ts";
+import { detectedLanguageError, type ModelChoiceView, PICKER_FIX, selectModels, serves, stageSelection, subsetRefusal } from "../src/analysis/model-choice.ts";
+import { pickAnalyzer } from "../src/analysis/choose.ts";
 import { feedOf, recipeOf } from "../src/analysis/recipe.ts";
 
 const ref = (id: string, c: string, languages?: string[]): ModelRef =>
@@ -162,5 +163,51 @@ describe("the model choice", () => {
     expect(detectedLanguageError(ROW, undefined, job, { ...missing, details: { ...missing.details, model: "vad" } })).toBeUndefined();
     expect(detectedLanguageError(ROW, undefined, job, { ...missing, details: { stage: "asr" } })).toBeUndefined();
     expect(detectedLanguageError(ROW, undefined, job, { code: "PLUGIN_CRASHED", message: "x", details: {} })).toBeUndefined();
+  });
+
+  test("an empty appliesTo.languages (Decision 24: none passed the gate) is no stage and no run (review B1)", () => {
+    const gated = rowOf([VAD, ASR_EN, ASR, ALIGN], []);
+    expect(stageSelection(gated, ALL)).toBeUndefined();
+    for (const language of [undefined, "en"]) {
+      const e = selectModels(gated, language, ALL) as FinError;
+      expect(e.code).toBe("ANALYSIS_LANGUAGE_UNSUPPORTED");
+      expect(e.details).toEqual({ language: language ?? "und", supported: [] });
+    }
+    const job = [VAD, ASR_EN, ALIGN].map((m) => ({ id: m.id, sha256: m.sha256 }));
+    expect(subsetRefusal(gated, "en", job, () => true)).toBe("unsupported");
+    expect(subsetRefusal(gated, undefined, job, () => true)).toBe("unsupported");
+  });
+
+  test("a language no model lists is never available (review optional 1)", () => {
+    // ja is offered, but only the every-language models serve it: with just those chosen, nothing.
+    const row = rowOf([VAD, ASR_EN, ASR, ALIGN], ["en", "de", "ja"]);
+    const plain = view([VAD, ALIGN]);
+    expect((selectModels(row, undefined, plain) as FinError).code).toBe("MODEL_MISSING");
+    expect(stageSelection(row, plain)).toBeUndefined();
+    // With everything chosen, en and de detect; ja adds nothing.
+    const all = selectModels(row, undefined, ALL);
+    if ("code" in all) throw new Error(all.code);
+    expect(all.language).toBeUndefined();
+    expect(subsetRefusal(row, undefined, [VAD, ALIGN].map((m) => ({ id: m.id, sha256: m.sha256 })), () => true)).toBe("models");
+  });
+
+  test("a regional tag is served by its language's models, RFC 4647 basic filtering (review optional 2)", () => {
+    const PT = ref("asr-pt", "e", ["pt"]);
+    const row = rowOf([VAD, ASR_EN, PT, ALIGN], ["en", "pt"]);
+    const all = view([VAD, ASR_EN, PT, ALIGN]);
+    expect(ids(selectModels(row, "pt-BR", all))).toEqual(["vad", "asr-pt", "align"]);
+    expect(ids(selectModels(row, "en-US", all))).toEqual(["vad", "asr-en", "align"]);
+    expect(serves({ languages: ["pt-BR"] }, "pt")).toBe(false);
+    expect(serves({ languages: ["pt-BR"] }, "pt-BR-x-test")).toBe(true);
+    expect(serves({ languages: ["pt"] }, "ptx")).toBe(false);
+    // The analyzer offering `pt` takes a `pt-BR` run, as its models do.
+    expect("code" in pickAnalyzer([{ ...row, plugin: { ...row.plugin, bundled: true } }], "transcript", "pt-BR")).toBe(false);
+  });
+
+  test("ANALYSIS_LANGUAGE_NOT_CHOSEN names no kind of input it was not given (review optional 8)", () => {
+    const missing = { code: "ANALYSIS_FAILED", details: { stage: "model", reason: "missing", model: "asr-en" } };
+    const e = detectedLanguageError(ROW, undefined, [ASR, VAD, ALIGN], missing)!;
+    expect(e.message).not.toMatch(/speech/);
+    expect(e.message).toContain("en");
   });
 });

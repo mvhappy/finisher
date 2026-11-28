@@ -805,7 +805,10 @@ export interface AlreadyLinked {
  */
 export interface AnalysisFailed {
   artifact?: string | null;
+  asset?: string | null;
   at?: string | null;
+  fix?: string | null;
+  job?: string | null;
   /**
    * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
    */
@@ -826,8 +829,11 @@ export interface AnalysisFailed {
  * via the `definition` "AnalysisLanguageNotChosen".
  */
 export interface AnalysisLanguageNotChosen {
+  asset?: string | null;
   available: string[];
   detected: string[];
+  fix?: string | null;
+  job?: string | null;
   model: string;
 }
 /**
@@ -838,6 +844,9 @@ export interface AnalysisLanguageNotChosen {
  * via the `definition` "AnalysisLanguageUnsupported".
  */
 export interface AnalysisLanguageUnsupported {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   language: string;
   supported: string[];
 }
@@ -8572,7 +8581,10 @@ export const AlreadyLinkedSchema = Schema.Struct({
 export const alreadyLinkedMatches: Same<typeof AlreadyLinkedSchema.Type, AlreadyLinked> = true;
 export const AnalysisFailedSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -8581,12 +8593,18 @@ export const AnalysisFailedSchema = Schema.Struct({
 });
 export const analysisFailedMatches: Same<typeof AnalysisFailedSchema.Type, AnalysisFailed> = true;
 export const AnalysisLanguageNotChosenSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   available: Schema.mutable(Schema.Array(Schema.String)),
   detected: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model: Schema.String,
 });
 export const analysisLanguageNotChosenMatches: Same<typeof AnalysisLanguageNotChosenSchema.Type, AnalysisLanguageNotChosen> = true;
 export const AnalysisLanguageUnsupportedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   language: Schema.String,
   supported: Schema.mutable(Schema.Array(Schema.String)),
 });

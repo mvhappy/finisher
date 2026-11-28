@@ -277,6 +277,11 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
     for (const [name, full] of wanted) {
       let row = full;
       let language: string | undefined;
+      // No language passed the analyzer's gate yet (Decision 24): no stage, whatever is chosen (review B1).
+      if (!listsLanguage(full)) {
+        await unregister(name);
+        continue;
+      }
       if (full.models.length > 0) {
         if (m === undefined) {
           await unregister(name);

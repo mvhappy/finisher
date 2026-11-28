@@ -206,7 +206,25 @@
             "null"
           ]
         },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -252,6 +270,12 @@
       "additionalProperties": false,
       "description": "`ANALYSIS_LANGUAGE_NOT_CHOSEN` (8C Task 29): an analysis that detected its language heard\none whose models are not chosen on this server. The host tells it from the analyzer's\nanswer (the model it lacked, `model`): `detected` is the languages that model serves outside\nthe `available` ones (the languages whose models are all chosen and ready), so the speech is\nin one of them. Choose that language's models, or analyze in an available language.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "available": {
           "items": {
             "type": "string"
@@ -263,6 +287,18 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "model": {
           "type": "string"
@@ -279,6 +315,24 @@
       "additionalProperties": false,
       "description": "`ANALYSIS_LANGUAGE_UNSUPPORTED` (pl §13): the analysis takes no `language`; `supported`\nlists the tags it takes.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "language": {
           "type": "string"
         },

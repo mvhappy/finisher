@@ -70,7 +70,8 @@ fn manifest_model_languages_validated() {
         json!(["en", "en"]),
         json!([]),
     ] {
-        let v = with_languages(speech(all.clone()), 1, bad.clone());
+        // The analyzer offers none yet, so no other rule (coverage) speaks.
+        let v = with_languages(speech(json!([])), 1, bad.clone());
         assert_eq!(
             reasons_at(&v),
             vec![(
@@ -81,14 +82,18 @@ fn manifest_model_languages_validated() {
         );
     }
     // The canonical spelling of a region subtag is accepted.
-    let v = with_languages(speech(json!(["en", "pt-BR"])), 1, json!(["pt-BR"]));
+    let v = with_languages(speech(json!(["pt-BR"])), 1, json!(["pt-BR"]));
     assert!(run(&v).is_ok(), "{:?}", run(&v).err());
 }
 
 #[test]
 fn model_languages_within_analyzer_languages() {
     // Within the analyzer's list when it is non-empty.
-    let v = with_languages(speech(json!(["en", "de"])), 2, json!(["de", "uk"]));
+    let v = with_languages(
+        with_languages(speech(json!(["en", "de"])), 1, json!(["en"])),
+        2,
+        json!(["de", "uk"]),
+    );
     let errs = run(&v).unwrap_err();
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].reason(), Some("modelLanguageOutside"));
@@ -129,7 +134,7 @@ fn host_without_feature_refuses_model_languages() {
     assert!(host_features().contains(&MODEL_LANGUAGES.id()));
     assert!(!LEGACY_MINORS.iter().any(|(_, f)| *f == MODEL_LANGUAGES));
     let all = json!(["en", "uk", "de", "es", "fr", "pt"]);
-    let v = with_languages(speech(all.clone()), 1, json!(["en"]));
+    let v = with_languages(speech(json!(["en"])), 1, json!(["en"]));
     // Used but not required: undeclared.
     let mut undeclared = v.clone();
     undeclared["requires"] = json!(["kind:analyzers"]);
@@ -156,4 +161,43 @@ fn host_without_feature_refuses_model_languages() {
     let mut plain = speech(all);
     plain["requires"] = json!(["kind:analyzers"]);
     assert!(run(&plain).is_ok(), "{:?}", run(&plain).err());
+}
+
+#[test]
+fn analyzer_languages_are_covered_by_a_listing_model() {
+    // When a model lists languages, every language the analyzer offers is listed by one (review
+    // optional 1): `[en, ja]` with only parakeet's `[en]` leaves `ja` with no recogniser.
+    let v = with_languages(speech(json!(["en", "ja"])), 1, json!(["en"]));
+    let errs = run(&v).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("analyzerLanguageUncovered"));
+    assert_eq!(
+        errs[0].path(),
+        Some("/contributes/analyzers/0/appliesTo/languages")
+    );
+    assert_eq!(errs[0].details["languages"], json!(["ja"]));
+    // Listed by another model: fine. No model listing any: nothing to cover (every model serves all).
+    let both = with_languages(v.clone(), 2, json!(["ja"]));
+    assert!(run(&both).is_ok(), "{:?}", run(&both).err());
+    assert!(run(&speech(json!(["en", "ja"]))).is_ok());
+}
+
+#[test]
+fn a_language_range_covers_its_regional_tags() {
+    // RFC 4647 basic filtering (review optional 2): a model listing `pt` serves `pt-BR`, so it
+    // covers an analyzer offering `pt-BR` and lies within it; one listing `pt-BR` does not serve `pt`.
+    let v = with_languages(speech(json!(["en", "pt-BR"])), 1, json!(["en"]));
+    let v = with_languages(v, 2, json!(["pt"]));
+    assert!(run(&v).is_ok(), "{:?}", run(&v).err());
+    let narrow = with_languages(
+        with_languages(speech(json!(["en", "pt"])), 1, json!(["en"])),
+        2,
+        json!(["pt-BR"]),
+    );
+    let reasons: Vec<_> = run(&narrow)
+        .unwrap_err()
+        .iter()
+        .filter_map(|e| e.reason().map(str::to_string))
+        .collect();
+    assert_eq!(reasons, vec!["analyzerLanguageUncovered".to_string()]);
 }

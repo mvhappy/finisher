@@ -171,6 +171,18 @@ describe("the stage's version", () => {
     models: [{ ...MODEL, sha256: o.sha ?? MODEL.sha256 } as never],
   });
 
+  test("the stage version takes the forced language: same models, another language, another version (review optional 4)", async () => {
+    // A plugin update may move which language a subset forces without moving its models or the
+    // analyzer's version, so the language is not implied by the version's other terms.
+    const ort = () => ({ dir: "/nowhere", version: "1.31.0" });
+    const r = row();
+    const none = await run(stageVersionOf(r, ort));
+    const en = await run(stageVersionOf(r, ort, "en"));
+    const de = await run(stageVersionOf(r, ort, "de"));
+    expect(new Set([none, en, de]).size).toBe(3);
+    expect(await run(stageVersionOf(r, ort, "en"))).toBe(en);
+  });
+
   test(
     "stage_version_moves_with_effective_recipe",
     async () => {
@@ -292,6 +304,23 @@ describe("the model choice (8C Task 29)", () => {
       expect(params(job!).models.map((m) => m.id)).toEqual([MODEL.id, EN.id]);
       expect(params(job!).recipe.input.language).toBe("en");
       expect(rig.models.asked.flatMap((a) => a.ids)).not.toContain(DE.id);
+    },
+    T,
+  );
+
+  test(
+    "an analyzer offering no language yet never gets a stage, whatever is chosen (review B1)",
+    async () => {
+      // The bundled speech package's interim shape (Decision 24): `appliesTo.languages: []`.
+      const gated = { ...analyzer, appliesTo: { media: ["audio", "video"], languages: [] } };
+      const rig = await stageRig({ analyzers: [gated], models: [MODEL, EN, DE], ready: [MODEL.sha256, EN.sha256], files: ["a.wav"] });
+      rig.models.chosenAll = false;
+      rig.models.choose(MODEL.sha256, true);
+      rig.models.choose(EN.sha256, true);
+      await rig.stages.start();
+      await rig.stages.sync();
+      expect(rig.registered).toEqual([]);
+      expect(rig.models.asked).toEqual([]);
     },
     T,
   );

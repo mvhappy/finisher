@@ -128,6 +128,12 @@ pub struct AnalysisLanguageNotChosen {
     pub detected: Vec<String>,
     pub available: Vec<String>,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AnalysisLanguageNotChosen {

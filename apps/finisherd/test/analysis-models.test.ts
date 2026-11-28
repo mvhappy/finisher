@@ -507,6 +507,19 @@ describe("the model choice (8C Task 29)", () => {
     expect((await failure(manager.need("@acme/other", ["vad"]))).code).toBe("MODEL_MISSING");
   });
 
+  test("a model two plugins name with different languages lists both (review optional 8)", async () => {
+    const vad = model("vad", 10_000, { languages: ["en"] } as Partial<ModelRef>);
+    manager.register(P, "bundled", [vad]);
+    manager.register("@acme/other", "registry", [{ ...vad, languages: ["de"] } as ModelRef]);
+    expect(manager.list()[0]!.languages).toEqual(["de", "en"]);
+    // One of them naming it for every language: every language.
+    manager.register("@acme/third", "registry", [{ ...vad, languages: undefined } as unknown as ModelRef]);
+    expect(manager.list()[0]!.languages).toBeUndefined();
+    // Gone again, the other two remain.
+    manager.unregister("@acme/third");
+    expect(manager.list()[0]!.languages).toEqual(["de", "en"]);
+  });
+
   test("models_choose_human_only", async () => {
     manager.register(P, "bundled", [model("vad", 10_000)]);
     const h = rpc({ 1: LOCAL, 2: agent(["plugin.admin", "jobs.submit"]), 3: CONSOLE });

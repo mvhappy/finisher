@@ -55,8 +55,15 @@ interface Row {
 interface Known {
   readonly spec: ModelSpec;
   readonly plugins: Set<string>;
-  /** The languages its manifest lists (Task 29; absent: every language). */
-  readonly languages?: ReadonlyArray<string>;
+  /** The languages each plugin's manifest lists for it (Task 29; `null`: every language). */
+  readonly languages: Map<string, ReadonlyArray<string> | null>;
+}
+
+/** A shared model's languages: every language when a plugin names it so, else the union (review optional 8). */
+function languagesOf(k: Known): string[] | undefined {
+  const lists = [...k.languages.values()];
+  if (lists.length === 0 || lists.some((l) => l === null)) return undefined;
+  return [...new Set(lists.flat() as string[])].sort();
 }
 
 /** A row's `received` is written at most every this many bytes (watchers see every event). */
@@ -142,8 +149,9 @@ export class ModelManager {
     this.unregister(plugin);
     for (const r of refs) {
       const spec = ModelStore.specOf(r, plugin, source);
-      const k = this.#known.get(spec.sha256) ?? { spec, plugins: new Set<string>(), ...(r.languages == null ? {} : { languages: [...r.languages] }) };
+      const k = this.#known.get(spec.sha256) ?? { spec, plugins: new Set<string>(), languages: new Map() };
       k.plugins.add(plugin);
+      k.languages.set(plugin, r.languages == null ? null : [...r.languages]);
       this.#known.set(spec.sha256, k);
       this.#q.use.run(spec.sha256, plugin);
       if (this.#started) this.#check(k);
@@ -172,6 +180,7 @@ export class ModelManager {
     this.#q.unuse.run(plugin);
     for (const [sha, k] of this.#known) {
       k.plugins.delete(plugin);
+      k.languages.delete(plugin);
       if (k.plugins.size === 0) this.#known.delete(sha);
     }
   }
@@ -203,7 +212,7 @@ export class ModelManager {
       ...(attribution === undefined ? {} : { attribution }),
       ...(provenance === undefined ? {} : { provenance }),
       plugins: [...(k?.plugins ?? [])].sort(),
-      ...(k?.languages === undefined ? {} : { languages: [...k.languages] }),
+      ...(k === undefined || languagesOf(k) === undefined ? {} : { languages: languagesOf(k)! }),
       chosen: k !== undefined && this.#chosenByAny(k),
       ...(row === undefined ? {} : { state: row.state }),
       received: row?.received ?? 0,

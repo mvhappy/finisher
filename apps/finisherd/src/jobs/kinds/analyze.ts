@@ -184,6 +184,7 @@ function prepareAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun 
     // The subset a run in the recipe's language uses, each chosen (8C Task 29).
     const plugin = splitVia(job.via?.plugin ?? "").id;
     const refusal = subsetRefusal(fullRow(manifest, analyzer), p.recipe.input.language ?? undefined, p.models, (sha) => d.chosen(plugin, sha));
+    if (refusal === "unsupported") return yield* Effect.fail(finError("ANALYSIS_LANGUAGE_UNSUPPORTED", "no language passes this analyzer's quality gate yet", { language: p.recipe.input.language ?? "und", supported: [] }));
     if (refusal === "models") return yield* Effect.fail(paramsInvalid("models", "is not the models a run in its language uses"));
     if (refusal === "notChosen") {
       const ids = p.models.filter((m) => !d.chosen(plugin, m.sha256)).map((m) => m.id);
