@@ -261,11 +261,11 @@ mod hooks {
                     // would read below the peak (#189: seen with cold checks under load).
                     let mut held = vec![0u8; mib << 20];
                     let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
-                    for w in held.chunks_exact_mut(8) {
+                    for w in held.as_chunks_mut::<8>().0 {
                         x ^= x << 13;
                         x ^= x >> 7;
                         x ^= x << 17;
-                        w.copy_from_slice(&x.to_ne_bytes());
+                        *w = x.to_ne_bytes();
                     }
                     std::hint::black_box(&mut held);
                     std::thread::sleep(Duration::from_millis(300));
