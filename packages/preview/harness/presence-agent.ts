@@ -43,12 +43,12 @@ export const agentSettings = (fin: string) => ({ finPath: fin, claudeCode: { ena
  * fail with `EBUSY`: its server, database, lease and font lock files) cannot be read; it is listed
  * in `locked` with its size instead (6F Task 25).
  */
-export function filesHolding(dirs: readonly string[], needle: string, locked: Array<{ path: string; size: number }> = []): string[] {
+export function filesHolding(dirs: readonly string[], needle: string, locked: Array<{ path: string; size: number }> = [], read: (path: string) => Buffer = readFileSync): string[] {
   const want = Buffer.from(needle, "utf8");
   const out: string[] = [];
   const holds = (p: string, size: number): boolean => {
     try {
-      return readFileSync(p).includes(want);
+      return read(p).includes(want);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EBUSY") throw e;
       locked.push({ path: p, size });

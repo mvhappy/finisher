@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync 
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { finBinary, finEnv, failAfterRemoving, makeRunRoot, removeRunDirs, serverEnv } from "../harness/run-env.ts";
+import { finBinary, finEnv, failAfterRemoving, gpuArgs, makeRunRoot, removeRunDirs, serverEnv, serverLaunch } from "../harness/run-env.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -73,6 +73,26 @@ describe("the client-path run's fin", () => {
     // own server data, which the run removes.
     expect(serverEnv({ PATH: "/bin", FIN_SECRETS: "keychain" }, { FIN_X: "1" }, "/bins")).toEqual({ PATH: "/bin", FIN_X: "1", FIN_NODE_BINARY_DIR: "/bins", FIN_SECRETS: "file" });
     expect(serverEnv({ PATH: "/bin" }, {}, undefined)).toEqual({ PATH: "/bin", FIN_SECRETS: "file" });
+  });
+
+  it("server_launch_runs_finisherd_with_the_server_env", () => {
+    // What `fixtures.ts` `launchServer` spawns: finisherd from the checkout, on the run's server
+    // data, serving the harness folder, with `serverEnv`'s environment (secrets in files).
+    const l = serverLaunch("/repo", { serverData: "/sd", dist: "/dist", binaryDir: "/bins", extra: { FIN_X: "1" } }, { PATH: "/bin", FIN_SECRETS: "auto" }, "/node");
+    expect(l.command).toBe("/node");
+    expect(l.args).toEqual([join("/repo", "apps/finisherd/src/main.ts"), "--server-data", "/sd", "--preview-harness", "/dist"]);
+    expect(l.env).toEqual(serverEnv({ PATH: "/bin", FIN_SECRETS: "auto" }, { FIN_X: "1" }, "/bins"));
+    expect(l.env.FIN_SECRETS).toBe("file");
+  });
+
+  it("gpu_args_per_platform", () => {
+    const base = ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"];
+    const swiftshader = ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader"];
+    expect(gpuArgs("linux", {})).toEqual([...base, ...swiftshader]);
+    expect(gpuArgs("darwin", {})).toEqual([...base, "--enable-gpu"]);
+    // Windows: the GPU on, and Dawn's DXC off (the headless shell ships no dxcompiler.dll; 6F Task 25).
+    expect(gpuArgs("win32", {})).toEqual([...base, "--enable-gpu", "--disable-dawn-features=use_dxc"]);
+    expect(gpuArgs("win32", { FIN_HARNESS_SWIFTSHADER: "1" })).toEqual([...base, ...swiftshader]);
   });
 
   it("fin_binary_is_the_release_build_of_the_target_dir", () => {

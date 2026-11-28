@@ -14,7 +14,9 @@ import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
 import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
 import { agentSettings, fakeAgentScripts } from "./presence-agent.ts";
-import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, makeRunRoot, removeRunDirs, serverEnv } from "./run-env.ts";
+import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, gpuArgs, makeRunRoot, removeRunDirs, serverLaunch } from "./run-env.ts";
+
+export { gpuArgs };
 
 export type Shell = "chromium" | "electron" | "electron-open-codecs";
 export interface HarnessOptions {
@@ -41,26 +43,6 @@ export interface RunningHarness {
   fin(args: readonly string[], opts?: { cwd?: string }): unknown;
 }
 
-/**
- * The flags that give WebGPU on a box with no GPU: the SwiftShader adapter of Task 2's findings.
- * A WebGPU canvas also needs Vulkan and ANGLE on SwiftShader there (6F Task 9, measured on the
- * pinned headless shell): without both, `getCurrentTexture()` on a WebGPU `OffscreenCanvas` throws
- * "A valid external Instance reference no longer exists" (and the device is lost); without
- * `--use-vulkan=swiftshader` the page never shows it (a screenshot or `drawImage` reads nothing).
- */
-export function gpuArgs(platform = process.platform, env = process.env): string[] {
-  const args = ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"];
-  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
-  // macOS and Windows: the headless shell keeps its GPU off unless it is enabled (WebGPU falls
-  // back to SwiftShader on macOS and has no adapter on Windows); with `--enable-gpu` the adapter is
-  // the machine's own (Metal, 6F Task 24; D3D12, Task 25).
-  else if (platform === "darwin") args.push("--enable-gpu");
-  // Windows: the headless shell ships no dxcompiler.dll (Chrome and Electron do), so Dawn's D3D12
-  // device fails to open (`DynamicLib.Open: dxcompiler.dll`) unless it compiles with the OS's FXC
-  // (`D3DCompiler_47.dll`). Task 25.
-  else if (platform === "win32") args.push("--enable-gpu", "--disable-dawn-features=use_dxc");
-  return args;
-}
 
 /** A Linux box with no display server (CI without xvfb) runs Electron on Ozone's headless platform; it must be a command-line flag, Chromium reads it before any script runs. */
 export function displayArgs(platform = process.platform, env = process.env): string[] {
@@ -139,8 +121,8 @@ interface Launch {
 
 async function launchServer({ root, serverData, projectRoot, dist, binaryDir, env: extra }: Launch): Promise<Started> {
   if (binaryDir !== undefined && !existsSync(binaryDir)) throw new Error(`the fin-node build ${binaryDir} is missing`);
-  const env = serverEnv(process.env, extra, binaryDir);
-  const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env });
+  const launch = serverLaunch(repo, { serverData, dist, binaryDir, extra });
+  const child: ChildProcess = spawn(launch.command, launch.args, { stdio: ["ignore", "pipe", "pipe"], env: launch.env });
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
   child.stdout?.resume();
