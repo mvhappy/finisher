@@ -140,8 +140,6 @@ pub const READY: &[(Profile, Os)] = &[
     (Profile::Hook, Os::Linux),
     (Profile::Hook, Os::Macos),
     (Profile::Agent, Os::Linux),
-    (Profile::Worker, Os::Windows),
-    (Profile::Hook, Os::Windows),
 ];
 
 /// The variable of the test hook (`test-hooks` builds only).

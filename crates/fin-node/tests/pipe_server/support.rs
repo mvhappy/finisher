@@ -242,7 +242,9 @@ fn sid_form(trustee: &str) -> String {
     s
 }
 
-/// Runs `f` while this thread impersonates this user with the user SID deny-only.
+/// Runs `f` while this thread impersonates another user, as far as a DACL can tell: this
+/// user's token with the user SID and the logon SID deny-only (the pipe admits the server's logon
+/// SID, which another user's token lacks, #189).
 pub fn with_restricted_token<T>(f: impl FnOnce() -> T) -> T {
     use windows_sys::Win32::Security::{GetTokenInformation, TokenUser};
     let mut token: HANDLE = null_mut();
@@ -261,12 +263,19 @@ pub fn with_restricted_token<T>(f: impl FnOnce() -> T) -> T {
             GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), len, &mut len),
             0
         );
-        let disable = SID_AND_ATTRIBUTES {
-            Sid: *user.as_ptr().cast::<PSID>(),
-            Attributes: 0,
-        };
+        let logon = fin_sandbox::windows::sid::logon_sid().expect("the logon SID");
+        let disable = [
+            SID_AND_ATTRIBUTES {
+                Sid: *user.as_ptr().cast::<PSID>(),
+                Attributes: 0,
+            },
+            SID_AND_ATTRIBUTES {
+                Sid: logon.as_psid(),
+                Attributes: 0,
+            },
+        ];
         assert_ne!(
-            CreateRestrictedToken(token, 0, 1, &disable, 0, null(), 0, null(), &mut restricted),
+            CreateRestrictedToken(token, 0, 2, disable.as_ptr(), 0, null(), 0, null(), &mut restricted),
             0,
             "CreateRestrictedToken: {}",
             io::Error::last_os_error()

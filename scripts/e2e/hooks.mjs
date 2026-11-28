@@ -8,8 +8,8 @@
 //   3. the trim is `HOOK_BLOCKED` (exit 7) with one `hook.block` row; 4. the context is a
 //      `notice {hookContext}` in `agent.watch`; 5. a person's `fin merge` is refused by `PreMerge`;
 //   6. editing the file turns the block off until trusted again; 7. `server.status.hookStats`.
-// Where the `hook` profile is ready (fin-sandbox's `READY`: Linux #425, macOS, Windows #189), the
-// user-layer probe hook runs under the launcher: its write into the project folder fails and the profile is not disabled.
+// On Linux, where the `hook` profile is ready (fin-sandbox's `READY`, #425), the user-layer probe hook
+// runs under the launcher: its write into the project folder fails and the profile is not disabled.
 // Observed through that probe and `server.status`, not a journal entry: the engine journals no
 // hook run. Skipped as to the launcher where the host cannot enforce the profile, unless
 // `FIN_REQUIRE_LANDLOCK=1`.
@@ -36,8 +36,8 @@ const need = (ok, what) => {
 // `PreCommand` hook blocks the trim (`HOOK_BLOCKED`, exit 7, one `hook.block` row); a `UserPrompt`
 // hook's context is a `notice {hookContext}` in `agent.watch`; a person's merge is refused by
 // `PreMerge`; editing the file turns the hooks off until trusted again; `server.status.hookStats`
-// counts the runs. A probe hook runs under the `hook` profile's launcher and cannot write the
-// project folder (plan 7F Task 11).
+// counts the runs. On Linux a probe hook runs under the `hook` profile's launcher and cannot write
+// the project folder (plan 7F Task 11).
 export const SCENARIO = { order: 170 };
 
 export async function run() {
@@ -46,9 +46,8 @@ export async function run() {
   live.tmp = tmp;
   const sd = join(tmp, "server");
   const project = join(tmp, "film");
-  // Every hook runs under the launcher: Landlock on Linux, Seatbelt on macOS, the AppContainer on
-  // Windows (#189).
-  const launched = ["linux", "darwin", "win32"].includes(process.platform);
+  // Linux (Landlock) and macOS (Seatbelt) run every hook under the launcher; Windows does not yet.
+  const launched = process.platform === "linux" || process.platform === "darwin";
   const hooksFile = join(project, "finisher.hooks.json");
   let server;
   let watch;
@@ -72,8 +71,10 @@ export async function run() {
     // sandbox-exec).
     const warnings = ((await consoleRpc(server, "server.status", {}, { confirm: false })).warnings ?? []).filter((w) => w.details?.profile === "hook");
     const unenforced = warnings;
-    // Only a host limit excuses the launcher checks; any other disabled state (`profileNotReady`,
-    // where `READY` has the hook row on every OS) is a regression.
+    // Only a host limit excuses the launcher checks; any other disabled state (`profileNotReady`
+    // on Linux and macOS, where `READY` has the hook row) is a regression. On Windows the profile is
+    // not ready, so `profileNotReady` is what it says there, until fin-sandbox's `READY`
+    // (status.rs) names a Windows hook row: then add Windows to `launched` and drop this exception.
     const hostLimit = (w) => w.code === "SANDBOX_UNAVAILABLE" || w.details?.reason === "landlockDisabled" || (!launched && w.details?.reason === "profileNotReady");
     const regressions = unenforced.filter((w) => !hostLimit(w));
     need(regressions.length === 0, `the hook profile is not enforced for a reason other than the host: ${JSON.stringify(regressions)}`);
@@ -147,7 +148,7 @@ export async function run() {
       const probe = contextsOf(nodesOf(sd, id)).filter((c) => c.hooks.includes("probe"));
       need(probe.length === 2, `the probe ran for two prompts: ${JSON.stringify(probe)}`);
       // Landlock refuses with EACCES, Seatbelt with EPERM.
-      for (const c of probe) assertEqual(JSON.parse(c.text.split("\n\n")[0]).write, process.platform === "linux" ? "EACCES" : "EPERM", "a hook's write into the project folder under the launcher");
+      for (const c of probe) assertEqual(JSON.parse(c.text.split("\n\n")[0]).write, process.platform === "darwin" ? "EPERM" : "EACCES", "a hook's write into the project folder under the launcher");
       assertEqual(existsSync(join(project, "planted.txt")), false, "nothing planted in the project");
       assertEqual((await hookStats(server)).byEvent.UserPrompt.failuresTotal, 0, "the sandboxed hooks did not fail");
     } else rmSync(join(project, "planted.txt"), { force: true });

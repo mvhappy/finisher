@@ -160,7 +160,8 @@ fn the_restricted_cli_tree_connects_but_cannot_create_an_instance() {
     );
     // The control: the server's own logon session is not refused by the DACL (busy or made).
     assert_ne!(create_instance(&n), Some(5));
-    with_tree_token(|| open(&n, CLIENT_ACCESS)).expect("the tree connects as a client");
+    let _client =
+        with_tree_token(|| open(&n, CLIENT_ACCESS)).expect("the tree connects as a client");
     connected(&rx);
     core.shutdown();
 }
