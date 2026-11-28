@@ -52,12 +52,25 @@ Benchmarks on pc-worker-ubuntu (12 cores, load 6–23 from other lanes):
 
 ### Task 1: nextest as the opt-in Rust test runner
 
-Add `.config/nextest.toml` (default profile; slow-test reporting; no retries, so a flake still
-fails) and document `cargo nextest run -p <crate>` beside `cargo test`. Check every crate's suite
-under nextest (process-per-test) against `cargo test`: same tests run, same results; fix any test
-that relied on sharing a process with another. Doctests still need `cargo test --doc` (nextest
-does not run them): say so. Ask the owner to install cargo-nextest fleet-wide (dotfiles mise) and
-then tell L4 the command. Done: per-crate before/after table on one machine.
+`.config/nextest.toml` (no retries, no fail-fast, slow-test report at 60 s, never a terminate
+timeout); `cargo nextest run -p <crate>` beside `cargo test`. Parity checked on pc-worker-ubuntu
+for fin-errors, fin-core, fin-store, fin-media, fin-jobs, fin-workers, fin-compositor, fin-node and
+fin: the same tests pass and the same fail (four integration-red tests fail alike). Two count gaps
+were the comparison's, not nextest's: `host_cgroup` tests re-exec themselves and each child prints
+a `test result` line under `cargo test`; fin-node's lib is `test = false`. Doctests (nextest skips
+them): fin-core 8 in 3 s, the others none; run `cargo test --doc -p <crate>` where a crate has them.
+Alternating runs (nextest, cargo test, cargo test, nextest; load in brackets):
+
+| Crate | nextest | cargo test |
+|---|---|---|
+| fin-store | 102 s (16.6), 155 s (17.6) | 321 s (9.6), 421 s (1.7) |
+| fin-workers | 112 s (28.4), 109 s (7.4) | 198 s (21.6), 208 s (8.1) |
+| fin-compositor | 89 s (15.7), 99 s (12.4) | 204 s (11.1), 197 s (9.2) |
+| fin-core | 23 s (12.8), 29 s (11.5) | 51 s (14.5), 61 s (8.6) |
+| fin | 78-106 s | 139-202 s |
+
+Remaining: the owner's go to install cargo-nextest fleet-wide (dotfiles mise; MIT OR Apache-2.0),
+then tell L4 the command for land-check.
 
 ### Task 2: the fin-node addon after a Rust change
 

@@ -1,0 +1,12 @@
+# cargo-nextest (opt-in, dev-only; MIT OR Apache-2.0): `cargo nextest run -p <crate>` runs the same
+# test binaries as `cargo test`, each test in its own process and the binaries side by side instead
+# of one after another (test-speed plan Task 1: `cargo test -p fin` 139-169 s, nextest 78-106 s).
+# It does not run doctests: `cargo test --doc -p <crate>` still does. Linux test binaries still run
+# through scripts/tmpfs-test-runner.sh (.cargo/config.toml's target runner).
+[profile.default]
+# No retries: a test that fails once fails the run, as under `cargo test`.
+retries = 0
+# Run every test and report all failures, as `cargo test --no-fail-fast` does.
+fail-fast = false
+# Only reports a test as slow after 60 s; it never ends one (no terminate-after), as under `cargo test`.
+slow-timeout = { period = "60s" }
