@@ -36,6 +36,7 @@ export const STEPS = [
 export const RUNNER = [
   'const fs = require("node:fs"), cp = require("node:child_process");',
   "const [fin, cmdFile, outName] = process.argv.slice(1);",
+  'if (!process.env.TMPDIR) throw new Error("the runner has no TMPDIR: the session environment sets it");',
   'const steps = JSON.parse(fs.readFileSync(cmdFile, "utf8")), out = [];',
   "for (const s of steps) {",
   "  if (s.wait) { const end = Date.now() + 120000; while (!fs.existsSync(s.wait) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }", // a card is answered while the turn is live

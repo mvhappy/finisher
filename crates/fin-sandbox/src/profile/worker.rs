@@ -11,6 +11,8 @@
 
 use std::path::PathBuf;
 
+#[cfg(feature = "test-hooks")]
+use super::not_over;
 use super::{exactly, finish, inside, not_under, path, paths};
 use crate::error::PolicyError;
 use crate::inputs::{WorkerInput, WorkerScope};
@@ -18,7 +20,9 @@ use crate::policy::{Limits, Net, Os, Profile, ReadPolicy, SandboxPolicy, under};
 use crate::spawner::grants::{HELPERS_DIR, is_job_dir};
 
 /// The test hook that adds one directory to a cold or warm worker's writes (`test-hooks`
-/// builds only): `FIN_TEST_SANDBOX_WORKER_WRITE=<absolute dir>`, outside server data. The e2e
+/// builds only; Linux, the Landlock layer: Windows' AppContainer plan and ACL grants ignore it):
+/// `FIN_TEST_SANDBOX_WORKER_WRITE=<absolute dir>`, neither inside server data nor holding it (so
+/// never `/`). A missing directory is skipped by Landlock, so the caller makes it first. The e2e
 /// `library` scenario points it at the directory of the test overlay's open log
 /// (`fin_library::overlay`), which lies outside the library root, where a confined probe can
 /// write nothing (#850). The sandbox spawner passes it on to the worker, which builds the same
@@ -51,11 +55,9 @@ fn with_test_write(
         return Ok(p);
     }
     path(TEST_WORKER_WRITE_ENV, &dir)?;
-    not_under(
-        TEST_WORKER_WRITE_ENV,
-        [&dir],
-        std::slice::from_ref(&i.server_data),
-    )?;
+    let data = std::slice::from_ref(&i.server_data);
+    not_under(TEST_WORKER_WRITE_ENV, [&dir], data)?;
+    not_over(TEST_WORKER_WRITE_ENV, [&dir], data)?;
     p.write.push(dir);
     finish(p)
 }
@@ -302,7 +304,8 @@ mod tests {
     }
 
     /// The test hook's directory (#850): added to a cold or warm worker's writes, refused
-    /// when relative or inside server data, never given to a helper.
+    /// when relative, inside server data or over it, never given to a helper.
+    #[cfg(feature = "test-hooks")]
     #[test]
     fn the_test_write_hook_adds_one_directory() {
         let cold = WorkerInput {
@@ -321,8 +324,12 @@ mod tests {
         assert!(p.write.contains(&log), "{:?}", p.write);
         assert_eq!(p.write.len(), base.write.len() + 1);
         assert_eq!(with_test_write(base.clone(), &cold, None).unwrap(), base);
-        for bad in ["rel/log", "/srv/fin/agents"] {
-            assert!(with_test_write(base.clone(), &cold, Some(bad.into())).is_err(), "{bad}");
+        // Relative, inside server data, server data itself, or holding it (`/` among them).
+        for bad in ["rel/log", "/srv/fin/agents", "/srv/fin", "/srv", "/"] {
+            assert!(
+                with_test_write(base.clone(), &cold, Some(bad.into())).is_err(),
+                "{bad}"
+            );
         }
         let h = helper(&["in/a"], &[]);
         let hp = worker_on(Os::Linux, &h).unwrap();
