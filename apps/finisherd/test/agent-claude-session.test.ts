@@ -1411,6 +1411,44 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
     expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "loosened", loosened, sites: ["example.com"], unconfined: true })]);
   });
 
+  withFake("read_denies_wired (#189): an unconfined session's settings deny server data, its own folders the holes; both reach its own check", async () => {
+    const restrictions = { fs_allow_write: [], unix_sockets: [], allow_all_unix_sockets: false, network_allowed_domains: [] };
+    const dialog = (r: Record<string, unknown>) => ({ enabled: true, mode: "regular", unsandboxed_fallback: false, excluded_commands: [], policy_origins: [], restrictions: { ...restrictions, ...r } });
+    const open = (r: Record<string, unknown>) => openWatched({ ...oneTurn, sandboxDialog: dialog(r) }, { autoMode: true, bashSandbox: true, version: SANDBOX_STATUS_SINCE, bashSandboxProof: async () => "pass" });
+    const turn = async (w: Watched) => {
+      await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+      await waitFor(w, "turnCompleted");
+      const argv = w.spawns.at(-1)!.argv;
+      return JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")) as { permissions: { deny?: string[] }; sandbox?: { filesystem?: { allowRead: string[] } } };
+    };
+    mkdirSync(join(tmp, "data"), { recursive: true });
+    const data = realpathSync(join(tmp, "data"));
+    // 1. Server data denied in full; the session's own folders (its CLAUDE_CODE_TMPDIR, its credential) the holes; on.
+    const w = await open({});
+    const s = await turn(w);
+    expect(s.permissions.deny).toEqual(expect.arrayContaining([`Read(/${data})`, `Read(/${data}/**)`]));
+    const own = realpathSync(String(w.spawns.at(-1)!.opts.env?.CLAUDE_CODE_TMPDIR));
+    const holes = s.sandbox?.filesystem?.allowRead ?? [];
+    expect(holes).toEqual(expect.arrayContaining([own, join(dirname(own), "credential.json")]));
+    expect(holes).not.toContain(data);
+    expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "on", unconfined: false })]);
+    await w.close();
+    // 2. The holes reach the check: the dialog listing exactly them loosens nothing; another is loosened, reads re-opened.
+    const ours = await open({ fs_allow_read: holes });
+    await turn(ours);
+    expect(named(ours, "bashSandbox")).toEqual([expect.objectContaining({ state: "on" })]);
+    await ours.close();
+    const extra = await open({ fs_allow_read: [...holes, "/u/.ssh"] });
+    await turn(extra);
+    expect(named(extra, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "loosened", unconfined: true })]);
+    await extra.close();
+    // 3. The rules reach the check: one of them in ignored_glob_patterns is read open.
+    const ignored = await open({ ignored_glob_patterns: [`${data}/**`] });
+    await turn(ignored);
+    expect(named(ignored, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "readOpen", unconfined: true })]);
+    await ignored.close();
+  });
+
   withFake("bash_sandbox_status_skipped_before_2_1_321 (review S5): no keys, unavailable, the reason named", async () => {
     const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true, version: "2.1.320" });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
