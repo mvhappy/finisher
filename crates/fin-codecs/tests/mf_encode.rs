@@ -4,8 +4,9 @@
 //! for a matte and is chosen for a proxy, the GPU vendor's before the DX12 one (an export's is
 //! the worker's quality gate, #544); GOPs closed and bounded (read back from `stss`, each
 //! decoding alone); intra-only on request; the record known before the first frame; an export
-//! signals the level it derives and keeps every second within its peak on each MFT; no Media
-//! Foundation (an N edition) leaves no H.264 encoder; a hardware MFT that stalls falls back.
+//! signals the level it derives on each MFT, and a stream that breaks that level's reference
+//! decoder is detected (`ENCODE_FAILED {reason: level}`, 6E Task 33); no Media Foundation (an N
+//! edition) leaves no H.264 encoder; a hardware MFT that stalls falls back.
 //! Measurements are printed (`--nocapture`). A machine without an encoder skips with a notice;
 //! `FIN_REQUIRE_PLATFORM_CODECS=1` makes that a failure.
 
@@ -15,6 +16,7 @@ use std::io::Cursor;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use fin_codecs::fit;
 use fin_codecs::fixture::{encode_all, timing};
 use fin_codecs::mf::{self, MfEncoderBackend};
 use fin_codecs::{
@@ -24,6 +26,7 @@ use fin_codecs::{
 use fin_container::{CodecConfig, Demuxer, Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
 use fin_core::Rational;
 use fin_media::backend::{EncodePurpose, VendorClass};
+use fin_media::export::fit::H264Level;
 use fin_media::testing::{pattern, read_id_y};
 use fin_media::{ColourTags, PixelFormat, Rotation, Size, VideoCodec};
 
@@ -805,100 +808,145 @@ fn record_level(s: &mut EncoderSession) -> (u8, u8) {
     (avcc[1], avcc[3])
 }
 
-/// Whether `bits` (one access unit a frame at 30 fps) fit a VBR hypothetical reference decoder
-/// (ITU-T H.264 Annex C) whose coded picture buffer of `cpb` bits fills at `rate` bit/s from the
-/// start and is first read after it is full: `Err` names the first access unit missing from it.
-/// Returns the buffer's low point.
-fn hrd(bits: &[f64], rate: f64, cpb: f64) -> Result<f64, String> {
-    let (delay, frame) = (cpb / rate, 1.0 / 30.0);
-    let (mut fill, mut at, mut low) = (0.0f64, 0.0f64, f64::MAX);
-    for (i, b) in bits.iter().enumerate() {
-        let remove = delay + i as f64 * frame;
-        fill = (fill + (remove - at) * rate).min(cpb);
-        at = remove;
-        if fill < *b {
-            return Err(format!(
-                "access unit {i} ({b} bits) underflows the CPB holding {fill:.0}"
-            ));
-        }
-        fill -= b;
-        low = low.min(fill);
-    }
-    Ok(low)
+/// The MF encoders whose sessions open here for `c` (the GPU vendor's that does not is a notice,
+/// #493), each as `(name, session)`.
+fn each_export_encoder(c: &EncoderConfig) -> Vec<(&'static str, EncoderSession)> {
+    (["mf-ms", "mf-hw", "mf-dx12"].into_iter())
+        .filter_map(|name| open_only(name, c).map(|s| (name, s)))
+        .collect()
+}
+
+/// The access units of `packets` (one a frame at 30 fps) as `fin_codecs::fit` takes them.
+fn access_units(packets: &[EncodedPacket]) -> Vec<fit::AccessUnit> {
+    (packets.iter().enumerate())
+        .map(|(i, p)| fit::AccessUnit {
+            dts: i as i64,
+            bits: 8 * p.data.len() as u64,
+        })
+        .collect()
 }
 
 /// 6E Task 33 (Task 3's note on MaxBR): on each Media Foundation encoder here (Microsoft's MFT,
-/// the GPU vendor's, the AVC DX12 one), an export's VBR H.264 signals the level the export
-/// derives (`fit::h264_level`, ITU-T H.264 Table A-1) in its `avcC` record and SPS (High 4.0
-/// for 1080 × 1920 at 30 fps and 12 Mb/s, 5.1 for 2160p at 45 Mb/s), and its peak is bounded:
-/// five seconds of ±32 grain fit a reference decoder reading at `fit::h264_peak` (1.5 × the
-/// average, never past the level's MaxBR) through a buffer of one second at that rate (within
-/// the level's MaxCPB too), which is what the session is opened with. The worst one-second
-/// window and a proxy's own level are printed.
+/// the GPU vendor's, the AVC DX12 one) an export's VBR H.264 signals the level the export
+/// derives (`fit::h264_level`, ITU-T H.264 Table A-1) in its `avcC` record and its SPS: High 4.0
+/// for 1080 × 1920 at 30 fps and 12 Mb/s, 5.1 for 2160p at 45 Mb/s. A proxy's own level is
+/// printed.
 #[test]
-fn export_signals_its_level_and_keeps_its_peak() {
+fn export_signals_its_level() {
     let _h = hooks();
     let social = Size::new(1080, 1920);
     let uhd = Size::new(3840, 2160);
-    let bps = 12_000_000u32;
-    let level = fin_media::export::fit::h264_level(social, Rational::from_int(30), bps).unwrap();
-    let peak = fin_media::export::fit::h264_peak(level, bps);
-    assert_eq!((level.idc, peak), (40, 18_000_000));
-    let mut results = Vec::new();
-    for name in ["mf-ms", "mf-hw", "mf-dx12"] {
-        let c = cfg(
-            social,
-            gop(30),
-            RateControl::Vbr { bps },
-            EncodePurpose::Export,
-        );
-        let Some(mut s) = open_only(name, &c) else {
-            continue;
-        };
+    let level =
+        fin_media::export::fit::h264_level(social, Rational::from_int(30), 12_000_000).unwrap();
+    assert_eq!(level.idc, 40);
+    let vbr = |bps| RateControl::Vbr { bps };
+    let export = cfg(social, gop(30), vbr(12_000_000), EncodePurpose::Export);
+    let mut seen = Vec::new();
+    for (name, mut s) in each_export_encoder(&export) {
         assert_eq!(
             record_level(&mut s),
             (100, 40),
             "{name}: social is High 4.0"
         );
-        let packets = encode_all(&mut s, 150, |i| grain_frame(social, i, 32)).unwrap();
-        assert_eq!(s.entry().name, name, "{:?}", s.fell_back());
-        assert_eq!(packets.len(), 150);
-        let bits: Vec<f64> = packets.iter().map(|p| 8.0 * p.data.len() as f64).collect();
-        let worst = bits
-            .windows(30)
-            .map(|w| w.iter().sum::<f64>())
-            .fold(0.0, f64::max);
-        let fits = hrd(&bits, peak as f64, peak as f64);
-        let c = cfg(
-            uhd,
-            gop(30),
-            RateControl::Vbr { bps: 45_000_000 },
-            EncodePurpose::Export,
-        );
+        let c = cfg(uhd, gop(30), vbr(45_000_000), EncodePurpose::Export);
         let master = open_only(name, &c).map(|mut s| record_level(&mut s));
-        let c = cfg(
-            social,
-            gop(30),
-            RateControl::Vbr { bps },
-            EncodePurpose::Proxy,
-        );
-        let proxy = open_only(name, &c).map(|mut s| record_level(&mut s).1);
-        eprintln!(
-            "{name}: ±32 grain at 12 Mb/s: worst one-second window {:.2} Mbit (peak {:.0} Mb/s), reference decoder {fits:?}; master {master:?}; a proxy's own level {proxy:?}",
-            worst / 1e6,
-            peak as f64 / 1e6
-        );
-        // Every encoder measured first, the assertions after: one encoder's failure does not
-        // hide the others' numbers.
-        results.push((name, fits, master));
-    }
-    assert!(!results.is_empty(), "Microsoft's MFT at least");
-    for (name, fits, master) in results {
-        fits.unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(
             master,
             Some((100, 51)),
             "{name}: 2160p at 45 Mb/s is High 5.1"
+        );
+        let c = cfg(social, gop(30), vbr(12_000_000), EncodePurpose::Proxy);
+        let proxy = open_only(name, &c).map(|mut s| record_level(&mut s).1);
+        eprintln!("{name}: social 4.0, master 5.1; a proxy's own level {proxy:?}");
+        seen.push(name);
+    }
+    assert!(
+        seen.contains(&"mf-ms"),
+        "Microsoft's MFT at least: {seen:?}"
+    );
+}
+
+/// 6E Task 33: five seconds of ±8 grain at the social template's 12 Mb/s fit High 4.0's own
+/// reference decoder (25 Mb/s through 31.25 Mbit, `fin_codecs::fit`) on each MF encoder, so the
+/// export's measured check passes and the session ends cleanly. The worst second is printed.
+#[test]
+fn export_on_light_grain_fits_its_level() {
+    let _h = hooks();
+    let social = Size::new(1080, 1920);
+    let level = H264Level { idc: 40 };
+    let c = cfg(
+        social,
+        gop(30),
+        RateControl::Vbr { bps: 12_000_000 },
+        EncodePurpose::Export,
+    );
+    let mut results = Vec::new();
+    for (name, mut s) in each_export_encoder(&c) {
+        let packets = encode_all(&mut s, 150, |i| grain_frame(social, i, 8));
+        let f = packets
+            .as_ref()
+            .ok()
+            .map(|p| fit::level_fit(&access_units(p), 30, level));
+        eprintln!(
+            "{name}: ±8 grain at 12 Mb/s: worst second {:?} Mbit, fits 4.0's decoder {:?}",
+            f.map(|f| f.worst_second as f64 / 1e6),
+            f.map(|f| f.fits)
+        );
+        results.push((name, packets.map(|p| p.len()), f));
+    }
+    assert!(!results.is_empty(), "Microsoft's MFT at least");
+    for (name, packets, f) in results {
+        assert_eq!(packets.as_ref().ok(), Some(&150), "{name}: {packets:?}");
+        assert!(f.is_some_and(|f| f.fits), "{name}: {f:?}");
+    }
+}
+
+/// 6E Task 33 (the judge's ruling of 2026-11-28): an export's stream that breaks the level it
+/// signals is detected, whatever the encoder's rate settings made of it. Five seconds of ±32
+/// grain at 12 Mb/s on each MF encoder: the session's end is `ENCODE_FAILED {reason: level}`
+/// naming level 4.0, the smallest level that fits (or none) and the worst second, with a fix.
+/// The numbers depend on the driver: printed, not asserted.
+#[test]
+fn export_on_heavy_grain_is_detected_past_its_level() {
+    let _h = hooks();
+    let social = Size::new(1080, 1920);
+    let c = cfg(
+        social,
+        gop(30),
+        RateControl::Vbr { bps: 12_000_000 },
+        EncodePurpose::Export,
+    );
+    let mut results = Vec::new();
+    for (name, mut s) in each_export_encoder(&c) {
+        let r = encode_all(&mut s, 150, |i| grain_frame(social, i, 32)).map(|p| p.len());
+        if let Err(e) = &r {
+            eprintln!(
+                "{name}: ±32 grain at 12 Mb/s: {} {} (worst second {:?} bits)",
+                e.code, e.details, e.details["worstSecondBits"]
+            );
+        }
+        results.push((name, r));
+    }
+    assert!(!results.is_empty(), "Microsoft's MFT at least");
+    for (name, r) in results {
+        let e = r.expect_err(name);
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"], &e.details["level"]),
+            ("ENCODE_FAILED", &"level".into(), &"4.0".into()),
+            "{name}: {e:?}"
+        );
+        assert!(
+            e.details["worstSecondBits"].as_u64().is_some(),
+            "{name}: {e:?}"
+        );
+        let fits = &e.details["fits"];
+        assert!(
+            fits.is_null() || fits.as_str().is_some_and(|l| l > "4.0"),
+            "{name}: {e:?}"
+        );
+        assert!(
+            e.fix.as_deref().unwrap_or("").contains("av1-web"),
+            "{name}: {e:?}"
         );
     }
 }

@@ -61,6 +61,7 @@ use crate::registry::{EncoderBackend, OpenToken, entry};
 use crate::traits::VideoEncoder;
 
 mod input;
+mod level;
 mod prime;
 
 #[cfg(feature = "testing")]
@@ -289,6 +290,8 @@ struct MfEncoder {
     primers: i64,
     /// The next picture is forced to a keyframe (the first after the primer).
     key_next: bool,
+    /// An export's level and its packets as measured (`level.rs`), checked at the end.
+    measured: Option<level::Measured>,
 }
 
 impl MfEncoder {
@@ -389,6 +392,7 @@ impl MfEncoder {
             shift: None,
             primers: 0,
             key_next: false,
+            measured: limits.map(|l| level::Measured::new(l.level)),
         };
         // The record from a primer (`prime.rs`) where the header is not the stream's (the DX12
         // encoder's) or missing (AMD's on the RX 9070 XT with a device of ours).
@@ -454,6 +458,9 @@ impl MfEncoder {
         // A reordering encoder's decode time, in frames back from the pts (as VideoToolbox's).
         let back = sys::decode_time(s).map_or(0, |d| at - self.frame_of(d));
         let dts = pts - back;
+        if let Some(m) = self.measured.as_mut() {
+            m.packet(body.len());
+        }
         self.queue.push_back(EncodedPacket {
             data: body,
             pts,
@@ -544,7 +551,8 @@ impl VideoEncoder for MfEncoder {
                 .map_err(|hr| failed(name, "finish", Some(hr)))?;
         }
         if !self.mft.is_async() {
-            return self.pump(false).map_err(|hr| self.error("finish", hr));
+            self.pump(false).map_err(|hr| self.error("finish", hr))?;
+            return self.check_level();
         }
         loop {
             self.stall_point();
@@ -553,7 +561,7 @@ impl VideoEncoder for MfEncoder {
                 .event(true)
                 .map_err(|hr| failed(name, "finish", Some(hr)))?
             {
-                Some(Event::DrainComplete) | None => return Ok(()),
+                Some(Event::DrainComplete) | None => return self.check_level(),
                 Some(Event::HaveOutput) => match self.mft.output(self.mf) {
                     Ok(Output::Sample(s)) => self.take(&s)?,
                     Ok(_) => {}

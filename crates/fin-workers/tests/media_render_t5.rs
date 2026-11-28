@@ -1034,6 +1034,62 @@ mod windows_h264 {
         assert_ms_mft("software", &report);
     }
 
+    /// ±`amp` grain around mid grey, every plane, from the frame index alone (an LCG).
+    fn grain(size: Size, i: u32, amp: u32) -> fin_media::testing::Yuv420 {
+        let mut x = 0x2545_f491_u32 ^ i.wrapping_mul(0x9e37_79b9);
+        let mut byte = move || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (128 + (x >> 16) % (2 * amp + 1) - amp) as u8
+        };
+        let (w, h) = (size.width as usize, size.height as usize);
+        let chroma = w.div_ceil(2) * h.div_ceil(2);
+        fin_media::testing::Yuv420 {
+            width: size.width,
+            height: size.height,
+            y: (0..w * h).map(|_| byte()).collect(),
+            u: (0..chroma).map(|_| byte()).collect(),
+            v: (0..chroma).map(|_| byte()).collect(),
+        }
+    }
+
+    /// 6E Task 33 (the judge's ruling of 2026-11-28): a social export (High 4.0) of a second of
+    /// heavy grain (±48, kept by a CRF 4 source) through Microsoft's MFT is a stream that breaks
+    /// 4.0's reference decoder, so it never reports level 4.0: with the interim rule it fails
+    /// `ENCODE_FAILED {reason: level}` naming 4.0, and no export file is left.
+    #[test]
+    fn heavy_grain_social_export_never_claims_its_level() {
+        if !h264_or_skip("heavy_grain_social_export_never_claims_its_level") {
+            return;
+        }
+        let (_dir, root) = dir();
+        let size = Size::new(1080, 1920);
+        let path = root.join("grain.mp4");
+        crate::render_support::av1_clip_crf(&path, size, q("30"), 30, 4, |i| grain(size, i, 48));
+        let p = project(
+            q("30"),
+            size,
+            vec![
+                video("$g", &path, q("1")),
+                clip("$c", "t1", q("0"), q("1"), "$g", q("0")),
+            ],
+        );
+        let params = params(&p, "social-9x16-1080p", q("0"), q("1"));
+        let job = crate::render_support::job(&p);
+        let e = crate::render_support::run(&job, &params).error().clone();
+        eprintln!("heavy grain social export: {} {}", e.code, e.details);
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"], &e.details["level"]),
+            ("ENCODE_FAILED", &"level".into(), &"4.0".into()),
+            "{e:?}"
+        );
+        let fix = e.details["fix"].as_str().unwrap_or("");
+        assert!(fix.contains("av1-web"), "{e:?}");
+        assert!(
+            !job.out().join("export.mp4").exists(),
+            "no file claiming 4.0"
+        );
+    }
+
     /// 6E Task 33 (replaces Task 21's `hardware_mft_never_chosen_for_export`): this machine has
     /// hardware H.264 encoder MFTs (its proxies use them), yet an export whose plan qualifies none
     /// is encoded by Microsoft's MFT: the worker opens no hardware encoder the plan does not list.
