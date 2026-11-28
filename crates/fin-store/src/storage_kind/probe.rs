@@ -220,28 +220,28 @@ pub(super) fn probe(dir: &Path) -> StorageKind {
     let mut facts = WinFacts::default();
 
     // The volume that holds the folder (handles folder-mounted volumes too).
-    if !is_unc(&normalize_windows(&text)) {
-        if let Some(root) = volume_root(&real) {
-            // SAFETY: `root` is NUL-terminated (`volume_root`).
-            facts.drive_type = Some(unsafe { GetDriveTypeW(root.as_ptr()) });
-            let (mut label, mut fs) = (vec![0u16; 261], vec![0u16; 261]);
-            // SAFETY: buffers of the stated lengths; the other out-parameters are optional.
-            let ok = unsafe {
-                GetVolumeInformationW(
-                    root.as_ptr(),
-                    label.as_mut_ptr(),
-                    label.len() as u32,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    fs.as_mut_ptr(),
-                    fs.len() as u32,
-                )
-            };
-            if ok != 0 {
-                facts.volume_label = Some(from_wide(&label));
-                facts.volume_fs = Some(from_wide(&fs));
-            }
+    if !is_unc(&normalize_windows(&text))
+        && let Some(root) = volume_root(&real)
+    {
+        // SAFETY: `root` is NUL-terminated (`volume_root`).
+        facts.drive_type = Some(unsafe { GetDriveTypeW(root.as_ptr()) });
+        let (mut label, mut fs) = (vec![0u16; 261], vec![0u16; 261]);
+        // SAFETY: buffers of the stated lengths; the other out-parameters are optional.
+        let ok = unsafe {
+            GetVolumeInformationW(
+                root.as_ptr(),
+                label.as_mut_ptr(),
+                label.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                fs.as_mut_ptr(),
+                fs.len() as u32,
+            )
+        };
+        if ok != 0 {
+            facts.volume_label = Some(from_wide(&label));
+            facts.volume_fs = Some(from_wide(&fs));
         }
     }
 
