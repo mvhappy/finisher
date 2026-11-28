@@ -29,6 +29,9 @@ const NOT_SKIPS: &[&str] = &[
     "INVALID_OP",
     "INVALID_RANGE",
     "INVALID_REQUEST",
+    // The browser compositor's canvas and argument checks (6F Tasks 8-9: `device_web.rs`,
+    // `surface.rs`): the frame's failure, never a layer's skip.
+    "INVALID_ARGUMENT",
     // A caption whose glyphs are not the plan's fails the look or export (6D Decision 18).
     "PLAN_MISMATCH",
     // A decode cut short by a cancel is the job's (`#555`).
