@@ -13,10 +13,15 @@ Goal: make the slowest vitest files faster without dropping a test or an asserti
   for `onRefresh` (unchanged_registered, racy_hash, failing_watcher_backs_off).
 
 ## Next step
-- workspace-watch: finish the interleaved A/B and FIN_STRICT_TIMING=1 runs, gates, push.
+- On worker2 (this host was at load ~100): `node scripts/gates.mjs`, and workspace-watch with
+  FIN_STRICT_TIMING=1 a few times (one of five runs here stalled, see below).
 
 ## Blockers/questions
 - none
 
 ## Last verification
 - analysis-stage alone, twice, full config: 26/26 passed.
+- workspace-watch, warm setup, interleaved at load 26-10: before 14.21/14.24/13.02 s, after
+  16.80/11.64/11.69 s, 26/26 each; normal 26/26 once more. FIN_STRICT_TIMING=1: before 26/26
+  once; after 26/26 four of five, one run stalled (1115 s, a test at 947 s vs 5 s, 3 failed,
+  racy_hash_not_cached among them, error not captured). Gates stopped unfinished (load 55-93).
