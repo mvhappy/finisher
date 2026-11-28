@@ -10,7 +10,7 @@
 //   first start: then a new key is a **rotation**, every device is revoked (they pair again)
 //   and it is audited `identity.rotate {reason: lost, count}`. A key whose pin differs from the
 //   recorded one refuses the start (`IDENTITY_MISMATCH`: another server data's secrets).
-// - On a first start (no store and no identity on record) `auto` takes the keychain when its
+// - On a first start (no store on record) `auto` takes the keychain when its
 //   probe answers; one that then refuses a write or a read outright (`keychainError`,
 //   `keychainLocked`: a Windows Credential Manager that takes no new entries, #865) is a failing
 //   keychain too: what it took is removed (best effort), the pin is forgotten and the start goes
@@ -295,8 +295,10 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
     };
   }
   const env = deps.env ?? process.env;
-  const firstStart =
-    recorded === undefined && readMeta(deps.store, IDENTITY_SPKI_META) === undefined && backend.kind === "keychain" && effectiveMode(env.FIN_SECRETS ?? "auto", undefined) === "auto";
+  // Every completed open records its store, so none on record means no server ever ran on this
+  // data (a pin without one was left by a start that failed before, #865).
+  const asked = env.FIN_SECRETS ?? "auto";
+  const firstStart = recorded === undefined && backend.kind === "keychain" && (asked === "auto" || asked === "");
   let opened: Opened;
   try {
     opened = openReady(vault, backend, recorded, deps);
@@ -306,8 +308,10 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
     for (const name of ["identity", DEK_NAME]) {
       try {
         vault.delete(name);
-      } catch {
-        // The keychain refuses that too: the entry stays, under this environment's account only.
+      } catch (d) {
+        // The entry stays, under this environment's account only; a later FIN_SECRETS=keychain
+        // would read it (IDENTITY_MISMATCH), so say which one.
+        process.stderr.write(`finisherd: warning: cannot remove the keychain entry ${deps.store.envId}:${name} (service finisher): ${String(d)}\n`);
       }
     }
     deps.store.db.prepare("DELETE FROM meta WHERE key = ?").run(IDENTITY_SPKI_META);
@@ -328,8 +332,10 @@ interface Opened {
 function openReady(vault: Vault, backend: VaultBackend, recorded: string | undefined, deps: OpenSecretsDeps): Opened {
   recoverStaged(vault, readMeta(deps.store, IDENTITY_SPKI_META));
   const identity = loadIdentity(vault, deps);
+  const box = vaultBox(vault);
+  // Recorded last: a start that fails before here stays a first start (#865).
   if (recorded !== backend.kind) writeMeta(deps.store, SECRETS_BACKEND_META, backend.kind);
-  return { vault, backend, identity, box: vaultBox(vault) };
+  return { vault, backend, identity, box };
 }
 
 /** The reason of a keychain that refused a call outright (#865); `undefined` for a deadline or any other error. */

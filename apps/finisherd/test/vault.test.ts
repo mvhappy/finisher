@@ -574,6 +574,46 @@ describe("auto falls back to files when a fresh keychain refuses writes (#865)",
     expect(rotations()).toBe(0);
   });
 
+  test("a refused read, through the start's wait: the file store", async () => {
+    keychainFakeForTest!({ slow: ["identity"], deny: ["identity"], delayMs: 0, deadlineMs: 1000 });
+    const secrets = await openSecretsAtStart(startDeps({ FIN_SECRETS: "" }));
+    expect(secrets.backend).toEqual({ kind: "file", reason: "keychainError" });
+    expect(meta(SECRETS_BACKEND_META)).toBe("file");
+    expect(rotations()).toBe(0);
+  });
+
+  test("a pin left by a start that failed before (no store on record): the file store", () => {
+    const deps = startDeps();
+    writeIdentitySpki(deps.store, generateIdentityKey().spki);
+    keychainFakeForTest!({ slow: [], refuseWrites: ["identity"], delayMs: 0, deadlineMs: 1000 });
+    const secrets = openSecrets(deps);
+    expect(secrets.backend).toEqual({ kind: "file", reason: "keychainError" });
+    expect(meta(IDENTITY_SPKI_META)).toBe(secrets.identity!.spki);
+  });
+
+  test("a refused data key leaves no store on record: the next start is a first start again", () => {
+    keychainFakeForTest!({ slow: [], refuseWrites: [DEK_NAME], delayMs: 0, deadlineMs: 1000 });
+    const deps = startDeps({ FIN_SECRETS: "keychain" });
+    expect(codeOf(() => openSecrets(deps))).toBe("SECRET_STORE_UNAVAILABLE");
+    expect(meta(SECRETS_BACKEND_META)).toBeUndefined();
+  });
+
+  test("a write past its deadline still fails an auto first start", () => {
+    keychainFakeForTest!({ slow: [], slowWrites: ["identity"], delayMs: 300, deadlineMs: 50 });
+    const deps = startDeps();
+    const err = (() => {
+      try {
+        openSecrets(deps);
+      } catch (e) {
+        return e as { code?: string; details?: { reason?: string } };
+      }
+      return undefined;
+    })();
+    expect(err?.code).toBe("SECRET_STORE_UNAVAILABLE");
+    expect(["keychainPrompt", "keychainAbsent"]).toContain(err?.details?.reason);
+    expect(meta(SECRETS_BACKEND_META)).toBeUndefined();
+  });
+
   test("a keychain asked for still refuses the start", () => {
     keychainFakeForTest!({ slow: [], refuseWrites: ["identity"], delayMs: 0, deadlineMs: 1000 });
     expect(codeOf(() => openSecrets(startDeps({ FIN_SECRETS: "keychain" })))).toBe("SECRET_STORE_UNAVAILABLE");
