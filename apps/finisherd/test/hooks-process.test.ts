@@ -710,6 +710,59 @@ describe("Windows grants (Decision 12)", () => {
     expect(r.write[join(f.dir, "planted.txt")]).not.toBe("ok");
     expect(r.write["own.txt"]).toBe("ok");
   });
+
+  // The Linux and macOS cases below, in the AppContainer (#189: the Windows `hook` row).
+  const contained = async (f: Fixture) => {
+    const { aclBroker } = await import("../src/sandbox/broker.ts");
+    return deps(f, { status: sandboxStatus, acl: aclBroker(f.serverData) });
+  };
+
+  test.skipIf(!WIN)("windows_hook_cannot_read_server_data: auth/local.key", async () => {
+    if (!enforced("windows_hook_cannot_read_server_data")) return;
+    const f = fixture();
+    mkdirSync(join(f.serverData, "auth"), { recursive: true });
+    const key = join(f.serverData, "auth", "local.key");
+    writeFileSync(key, "secret\n");
+    const h = projectHook(f, [fakeSpec("p", ["--read", key])], "p");
+    // The control: unconfined, it reads it.
+    expect(seen(await run(h, request(f), deps(f))).read[key]).toBe("ok");
+    expect(seen(await run(h, request(f), await contained(f))).read[key]).toMatch(/EACCES|EPERM|ENOENT/);
+  });
+
+  test.skipIf(!WIN)("windows_hook_cannot_reach_network: TCP to loopback refused", async () => {
+    if (!enforced("windows_hook_cannot_reach_network")) return;
+    const f = fixture();
+    const server = createServer((s) => s.end());
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const port = (server.address() as { port: number }).port;
+      expect(seen(await run(userHook(f, ["--connect", String(port)]), request(f), deps(f))).connect).toBe("ok");
+      expect(seen(await run(userHook(f, ["--connect", String(port)]), request(f), await contained(f))).connect).not.toBe("ok");
+    } finally {
+      server.close();
+    }
+  });
+
+  test.skipIf(!WIN)("windows_hook_writes_only_its_temp", async () => {
+    if (!enforced("windows_hook_writes_only_its_temp")) return;
+    const f = fixture();
+    const elsewhere = join(tmp, "elsewhere.txt");
+    const planted = join(f.serverData, "planted.txt");
+    const h = projectHook(f, [fakeSpec("p", ["--write", "own.txt", "--write", elsewhere, "--write", planted])], "p");
+    const r = seen(await run(h, request(f), await contained(f)));
+    expect(r.write["own.txt"]).toBe("ok");
+    expect(r.write[elsewhere]).toMatch(/EACCES|EPERM/);
+    expect(r.write[planted]).toMatch(/EACCES|EPERM/);
+    expect(existsSync(elsewhere) || existsSync(planted)).toBe(false);
+  });
+
+  test.skipIf(!WIN)("windows_timeout_kills_tree_in_appcontainer", async () => {
+    if (!enforced("windows_timeout_kills_tree_in_appcontainer")) return;
+    const f = fixture();
+    const marker = `hook-sleeper-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const h = userHook(f, ["--fork-sleeper", marker, "--sleep", "60000"], { timeoutS: 2 });
+    expect(await run(h, request(f), await contained(f))).toMatchObject({ kind: "timeout" });
+  });
 });
 
 describe("the hook profile under the real launcher (Linux and macOS)", () => {
