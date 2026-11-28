@@ -3,6 +3,9 @@
 // skew row S2 judge the player's canvas with these.
 import type { Readback } from "./client-frame.ts";
 
+/** The player canvas's long side in the drawn halves; the short one keeps the timeline's aspect. */
+export const CANVAS_LONG = 640;
+
 /** A picture read back: its size and its pixels, RGBA. */
 export interface Picture {
   width: number;

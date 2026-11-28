@@ -32,7 +32,7 @@ import { SCHEMA_VERSION } from "@finisher/core-types";
 import type { Page } from "@playwright/test";
 import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
 import type { CommitReport, ProbeReport } from "../client-path.ts";
-import { frameIdOf, lookLib, pictureOf, uniform } from "../drawn.ts";
+import { CANVAS_LONG, frameIdOf, lookLib, type Picture, pictureOf, uniform } from "../drawn.ts";
 import type {} from "../harness.ts";
 import { expect, openHarness, type Shell, type Started, test } from "../fixtures.ts";
 import { CLIP, makeProxies, seedProject } from "../project.ts";
@@ -141,9 +141,6 @@ async function assertUnharmed(server: Started, projectId: string, rev: number): 
   expect((status.branches as Array<{ branch: string; readOnly?: unknown }>).find((b) => b.branch === "main")?.readOnly ?? null, "project.status main readOnly").toBeNull();
 }
 
-/** The player canvas's long side (the drawn half); the short one keeps the timeline's aspect. */
-const CANVAS_LONG = 640;
-
 /**
  * The drawn half's set-up: a generated clip, added and placed at 0 by this client (at its own
  * version, which the server accepts), its proxy made, and the player mounted on the row's session
@@ -165,11 +162,15 @@ async function clipOnPlayer(row: Row): Promise<void> {
   const k = CANVAS_LONG / Math.max(resolution.width, resolution.height);
   const mounted = await page.evaluate((size) => window.__harness.clientPath.mountPlayer(size), { width: Math.round(resolution.width * k), height: Math.round(resolution.height * k) });
   expect(mounted.mode).toBe("engine");
-  await assertDrawn(row, "0", 0);
+  // Not 0: frame id 0 is all-dark sample blocks, which a wrong dark picture reads as too.
+  await assertDrawn(row, "1/30", 1, pictureOf(mounted.clear));
 }
 
-/** The compositor drew a new frame at `t`, the clip's source frame `id` (the clip starts at 0, its source at 0). */
-async function assertDrawn(row: Row, t: string, id: number): Promise<void> {
+/**
+ * The compositor drew a new frame at `t`, the clip's source frame `id` (the clip starts at 0, its
+ * source at 0), and not `clear` (the canvas before the first draw) when given.
+ */
+async function assertDrawn(row: Row, t: string, id: number, clear?: Picture): Promise<void> {
   const d = await row.page.evaluate((at) => window.__harness.clientPath.drawAt(at), t);
   expect([d.mode, d.provider], `the provider that drew ${t}`).toEqual(["engine", "compositor"]);
   expect(d.drawnAfter, `the presented-frame counter at ${t}`).toBeGreaterThan(d.drawnBefore);
@@ -177,6 +178,7 @@ async function assertDrawn(row: Row, t: string, id: number): Promise<void> {
   expect(d.shown?.stale ?? false).toBe(false);
   const p = pictureOf(d.picture);
   expect(uniform(p), `the canvas at ${t} is not one colour`).toBe(false);
+  if (clear !== undefined) expect(Buffer.from(p.rgba).equals(Buffer.from(clear.rgba)), `the canvas at ${t} is not the clear one`).toBe(false);
   expect(frameIdOf(await lookLib(), p), `the frame id drawn at ${t}`).toBe(id);
 }
 

@@ -15,7 +15,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
 import type { DrawnReport, Readback } from "../client-frame.ts";
-import { frameIdOf, lookLib, type Picture, pictureOf, uniform } from "../drawn.ts";
+import { CANVAS_LONG, frameIdOf, lookLib, type Picture, pictureOf, uniform } from "../drawn.ts";
 import type {} from "../harness.ts";
 import type { PresenceRow } from "../client-presence.ts";
 import { expect, type Opened, openHarness, type RunningHarness, type Shell, test } from "../fixtures.ts";
@@ -31,7 +31,6 @@ const TRIMMED = "1/10";
 /** The trim: the clip's start edge, rippled, two frames (the source moves by as much). */
 const TRIM = { delta: "1/15", frames: 2 };
 /** The player canvas's long side; the short one keeps the timeline's aspect. */
-const CANVAS_LONG = 640;
 
 /** The clip's source frame at timeline time `t` after the trim (`t` a multiple of 1/30). */
 function sourceFrame(t: string): number {
@@ -186,6 +185,8 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     await expect.poll(() => page.evaluate((t) => window.__harness.clientPath.pendingState(t), TRIMMED)).toMatchObject({ replies: 1, heldRecords: 1 });
     // The drawn half: the canvas shows the edit before its record is let through.
     const d = await page.evaluate((t) => window.__harness.clientPath.drawAt(t), TRIMMED);
+    // The compositor's: server frames would show the edit too, the server having committed it.
+    expect([d.mode, d.provider], "the provider that drew the pending edit").toEqual(["engine", "compositor"]);
     expect(d.drawnAfter).toBeGreaterThan(d.drawnBefore);
     const p = pictureOf(d.picture);
     expect(Buffer.from(p.rgba).equals(Buffer.from(ctx.drawnTrimmed!.rgba)), `the picture at ${TRIMMED} changed with the pending edit`).toBe(false);
@@ -292,7 +293,7 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
       // The drop: the overlay goes here at once, the picture with it.
       await a.evaluate(() => window.__harness.clientPath.presenceDrag(null));
       await expect.poll(async () => (await frame()).frameHash, { timeout: 30_000 }).toBe(start.frameHash);
-      expect((await drawn()).id, `the frame id drawn at ${TRIMMED} after the drop`).toBe(idBefore.id);
+      expect(await drawn(), `the frame drawn at ${TRIMMED} after the drop`).toEqual({ id: idBefore.id, provider: "compositor" });
       // An agent session of the scripted harness: the server shows it at work on its own branch.
       const file = join(ctx.dir!, AGENT_FILE);
       writeFileSync(file, JSON.stringify({ item }));

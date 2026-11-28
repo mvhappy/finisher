@@ -46,10 +46,10 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
 - The `presence` step (#321, arch D50) is `client-presence.ts` and `presence-agent.ts`: a second
   harness page (another person's client, its own connection, session and core) drags the clip's
   edge, and this page's frame hash shows the drag and reverts on the drop while its committed and
-  queue hashes stay put, and its canvas, drawn by the compositor, shows the drag; that page's playhead and selection are listed here; an
-  agent session of the scripted `fake` harness (its turn trims the clip with `fin` on its own
-  branch and waits while `presence-agent.json` is in the project folder) is listed with its
-  `focus`, then leaves; and no file of the server's data or the project holds the probe id the
+  queue hashes stay put, and its canvas, drawn by the compositor, shows the drag; that page's
+  playhead and selection are listed here; an agent session of the scripted `fake` harness (its
+  turn trims the clip with `fin` on its own branch and waits while `presence-agent.json` is in
+  the project folder) is listed with its `focus`, then leaves; and no file of the server's data or the project holds the probe id the
   selection carried. The server runs with the test-hooks fin-node (`FIN_TEST_HOOKS=1`,
   `fixtures.ts` `fakeAgent`). This step unmounts the player.
 - It needs the wasm and preview builds (`pnpm --filter @finisher/preview build`), `fin` and
