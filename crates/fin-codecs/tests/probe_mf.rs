@@ -119,8 +119,11 @@ fn report_matches_this_machine() {
     let h264 = row(&r, H264, 8);
     assert_eq!(names(h264, Direction::Decode)[0], "mf-ms", "{h264:?}");
     assert_eq!(h264.decode, CapLevel::Hw);
-    // Encoded on the GPU, unless its MFT did not open: then Microsoft's, in software.
-    let want = if unopened.is_empty() {
+    // Encoded on the GPU: by the vendor's MFT, else (it did not open) by Microsoft's AVC DX12
+    // encoder when it is here (6E Task 33), else by Microsoft's MFT in software.
+    let dx12 =
+        (h264.backends.iter()).any(|b| b.name == "mf-dx12" && b.direction == Direction::Encode);
+    let want = if unopened.is_empty() || dx12 {
         CapLevel::Hw
     } else {
         CapLevel::Sw
