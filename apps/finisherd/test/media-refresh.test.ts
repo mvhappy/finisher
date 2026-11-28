@@ -15,6 +15,7 @@ import { refusedErrors } from "../src/strict-errors.ts";
 import { changedOfJob, type Considered, REFRESH_AUTHOR } from "../src/media/refresh.ts";
 import { fileIdOf } from "../src/media/vetted.ts";
 import { agentWritePlaces, cliWritePlaces, refreshPolicy } from "../src/media/refresh-wiring.ts";
+import { resolveNearest } from "../src/agent/cli-home-core.ts";
 import { BranchLineage } from "../src/agent/reach.ts";
 import { type S, setup, useRefreshHarness, work } from "./support/refresh-harness.ts";
 
@@ -285,7 +286,7 @@ describe("the refresh's server side (refresh-wiring.ts)", () => {
   });
 
   test("an agent's write places: every project's workspace, the session folders, the sign-in stores", () => {
-    // Resolved on the host: `E:\p\one\workspace` on Windows, where the test runs from drive E:.
+    // Resolved on the host: `<drive>:\p\one\workspace` on Windows.
     expect(agentWritePlaces("/srv/data", ["/p/one", "/p/two"])).toEqual(["/p/one/workspace", "/p/two/workspace", "/srv/data/agents"].map((p) => resolve(p)));
   });
 
@@ -295,7 +296,8 @@ describe("the refresh's server side (refresh-wiring.ts)", () => {
     const base = process.platform === "win32" ? "/fin-test-no-such-folder" : work;
     const home = posix.join(base, "no-such-home");
     const linux = await cliWritePlaces("linux", { HOME: home });
-    for (const p of [".claude", ".claude.json", ".codex", ".cache/claude-cli-nodejs", ".local/state/claude"]) expect(linux).toContain(posix.join(home, p));
+    // Each as the grant holds it: resolved as far as it exists (`<drive>:\/fin-test-…` on a Windows host).
+    for (const p of [".claude", ".claude.json", ".codex", ".cache/claude-cli-nodejs", ".local/state/claude"]) expect(linux).toContain(await resolveNearest(posix.join(home, p), undefined, "linux"));
     expect(linux.some((p) => p.includes("anthropic"))).toBe(true);
     const set = await cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: posix.join(base, "cfg-claude"), CODEX_HOME: posix.join(base, "cfg-codex") });
     expect(set).toEqual(expect.arrayContaining([posix.join(base, "cfg-claude"), posix.join(base, "cfg-codex")]));

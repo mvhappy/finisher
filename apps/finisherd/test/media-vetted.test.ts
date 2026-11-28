@@ -458,7 +458,9 @@ describe("the vetted-originals record (6E Task 25)", () => {
     expect(vetted.get(engine.projectId, c.bindings.$a!)).toMatchObject({ path: file, fingerprint: p.fingerprint });
   });
 
-  test("replayed_commit_on_a_stalled_volume_drops_the_row_and_vets_the_rest (#218, fail closed)", async () => {
+  // Windows reads no mount table: a volume of its own there is a share or another drive, which a
+  // test cannot make, and a folder of the system drive shares the local file's lane (#861).
+  test.skipIf(process.platform === "win32")("replayed_commit_on_a_stalled_volume_drops_the_row_and_vets_the_rest (#218, fail closed)", async () => {
     const onNas = png(join(work, "nas", "a.png"));
     const local = png(join(work, "home", "b.png"));
     const pa = await probeAs(CONSOLE, onNas);
@@ -468,10 +470,8 @@ describe("the vetted-originals record (6E Task 25)", () => {
     // The share holding the first file stops answering: its mount is stuck.
     ORIGINAL_FS.setMounts(() => ["/", join(work, "nas")]);
     let answer!: () => void;
-    // A call on the share's mount point marks the share; on Windows, which reads no mount table
-    // (its lanes are shares and other drives), a call on a file in the folder marks the folder.
-    const at = process.platform === "win32" ? join(work, "nas", "held.png") : join(work, "nas");
-    void ORIGINAL_FS.call(at, () => new Promise<void>((r) => (answer = r)), { deadlineMs: 50 }).catch(() => undefined);
+    // A call on the share's mount point marks the share.
+    void ORIGINAL_FS.call(join(work, "nas"), () => new Promise<void>((r) => (answer = r)), { deadlineMs: 50 }).catch(() => undefined);
     try {
       // Bounded: a wait that never ends would leave the place stuck for every later test.
       for (const end = Date.now() + 5_000; !ORIGINAL_FS.stuck().some((x) => x.mount === join(work, "nas")); await new Promise((r) => setTimeout(r, 10))) {
