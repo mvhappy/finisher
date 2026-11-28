@@ -578,6 +578,85 @@ describe("the model choice (8C Task 29)", () => {
     expect(asked.at(-1)).toMatch(/^bytes=\d+-$/);
   }, 60_000);
 
+  test("chosen again before its cancel lands, a model still downloads (re-check N1)", async () => {
+    // Two downloads hold both slots, so the third waits: its cancel is set while it waits.
+    const [a, b, c] = [model("a", 3_000_000), model("b", 3_000_000), model("c", 200_000)];
+    manager.register(P, "bundled", [a, b, c]);
+    await run(manager.choose(P, "a", true));
+    await run(manager.choose(P, "b", true));
+    await run(manager.choose(P, "c", true));
+    await run(manager.choose(P, "c", false));
+    await run(manager.choose(P, "c", true));
+    await until(() => stateOf("c") === "ready" || stateOf("c") === "failed", 60_000);
+    expect(manager.list().find((m) => m.id === "c")).toMatchObject({ state: "ready", chosen: true });
+  }, 90_000);
+
+  test("a cancelled fetch that ends while the model is chosen again is restarted (re-check N1)", async () => {
+    const vad = model("vad", 8000);
+    manager.close();
+    let emit: (e: ModelEvent) => void = () => {};
+    let fetches = 0;
+    const fake = {
+      onEvent: (f: (e: ModelEvent) => void) => void (emit = f),
+      fetch: () => (fetches++, new Promise(() => {})),
+      cancel: () => true,
+      reverify: () => new Promise(() => {}),
+      remove: () => {},
+      status: () => [],
+      modelJson: () => null,
+      partialBytes: () => 0,
+    } as unknown as ModelStore;
+    manager = new ModelManager({ db: control.db, store: fake, autoFetch: () => true });
+    manager.register(P, "bundled", [vad]);
+    await run(manager.choose(P, "vad", true));
+    expect(fetches).toBe(1);
+    // The fetch that was cancelled ends now, though the model is chosen: started again.
+    emit({ sha256: vad.sha256, id: "vad", bytes: 8000, state: "failed", received: 0, error: { code: "MODEL_DOWNLOAD_FAILED", message: "cancelled", details: { model: "vad", reason: "cancelled" } } });
+    expect(fetches).toBe(2);
+    expect(stateOf("vad")).toBe("fetching");
+  });
+
+  test("a cancel is no failure: no failure listener, no failure log line (re-check O3)", async () => {
+    const big = model("big", 3_000_000);
+    const logs: string[] = [];
+    manager.close();
+    manager = new ModelManager({ db: control.db, store, autoFetch: () => true, log: (m) => void logs.push(m) });
+    manager.register(P, "bundled", [big]);
+    const failed: string[] = [];
+    manager.onFailed((sha) => void failed.push(sha));
+    let received = 0;
+    manager.watch((e) => void ("received" in e && (received = Math.max(received, e.received))));
+    await run(manager.choose(P, "big", true));
+    await until(() => received > 100_000);
+    await run(manager.choose(P, "big", false));
+    await until(() => stateOf("big") === "failed");
+    expect(failed).toEqual([]);
+    expect(logs.filter((l) => / failed:/.test(l))).toEqual([]);
+  }, 60_000);
+
+  test("a cancelled download keeps its parts across a restart, shows them, and models.rm clears them (re-check O4, O5)", async () => {
+    const big = model("big", 3_000_000);
+    manager.register(P, "bundled", [big]);
+    let received = 0;
+    manager.watch((e) => void ("received" in e && (received = Math.max(received, e.received))));
+    await run(manager.choose(P, "big", true));
+    await until(() => received > 200_000);
+    await run(manager.choose(P, "big", false));
+    await until(() => stateOf("big") === "failed");
+    const row = manager.list()[0]!;
+    expect(row.partialBytes).toBeGreaterThan(100_000);
+    expect(row.partialBytes).toBeLessThan(3_000_000);
+    const partDir = join(tmp, "sd", "plugins", "models", `.tmp-${big.sha256}`);
+    // A restart's sweep keeps the cancelled row's temp folder (openStore's keep).
+    const again = ModelManager.openStore(join(tmp, "sd"), control.db);
+    expect(readdirSync(partDir).some((n) => n.endsWith(".part"))).toBe(true);
+    // models.rm clears it, and the row shows none.
+    expect(await run(manager.remove(["big"]))).toEqual({ removedModels: ["big"] });
+    expect(() => readdirSync(partDir)).toThrow();
+    expect(manager.list()[0]?.partialBytes).toBeUndefined();
+    void again;
+  }, 60_000);
+
   test("models_choose_human_only", async () => {
     manager.register(P, "bundled", [model("vad", 10_000)]);
     const h = rpc({ 1: LOCAL, 2: agent(["plugin.admin", "jobs.submit"]), 3: CONSOLE });

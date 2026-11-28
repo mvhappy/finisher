@@ -58,8 +58,28 @@ const lists = (m: Pick<ModelRef, "languages">, language: string): boolean => m.l
 /** An analyzer offering no language yet (Decision 24): no stage, no run (review B1). */
 export const gated = (row: Pick<AnalyzerRow, "contribution">): boolean => row.contribution.appliesTo.languages?.length === 0;
 
-const unsupported = (language: string | undefined): FinError =>
-  finError("ANALYSIS_LANGUAGE_UNSUPPORTED", "no language passes this analyzer's quality gate yet", { language: language ?? "und", supported: [] }, "no language passes this analyzer's quality gate yet");
+/** The languages `row` offers: its `appliesTo.languages`, else its models' listed ones. */
+export const offeredLanguages = (row: Pick<AnalyzerRow, "contribution" | "models">): string[] =>
+  row.contribution.appliesTo.languages !== undefined ? [...row.contribution.appliesTo.languages] : [...new Set(row.models.flatMap((m) => m.languages ?? []))].sort();
+
+/**
+ * Whether a forced `language` is one `row` runs (re-check O2): its `appliesTo.languages` covers
+ * it (absent: any), and when any model lists languages, one lists it (never the every-language
+ * models alone).
+ */
+export function offers(row: Pick<AnalyzerRow, "contribution" | "models">, language: string): boolean {
+  const listed = row.contribution.appliesTo.languages;
+  if (listed !== undefined && !listed.some((r) => rangeMatches(r, language))) return false;
+  return !row.models.some((m) => m.languages != null) || row.models.some((m) => lists(m, language));
+}
+
+const unsupported = (language: string | undefined, supported: ReadonlyArray<string> = []): FinError =>
+  finError(
+    "ANALYSIS_LANGUAGE_UNSUPPORTED",
+    supported.length === 0 ? "no language passes this analyzer's quality gate yet" : `this analyzer does not run ${language}`,
+    { language: language ?? "und", supported: [...supported] },
+    supported.length === 0 ? "no language passes this analyzer's quality gate yet" : `analyze in one of: ${supported.join(", ")}`,
+  );
 
 /** The analyzer's languages a detecting run picks among (module docs); empty: no model lists one (every model is used). */
 export function languagesOf(row: Pick<AnalyzerRow, "contribution" | "models">): string[] {
@@ -94,7 +114,7 @@ export function selectModels(row: AnalyzerRow, language: string | undefined, vie
     if (unchosen.length > 0) return missing(unchosen);
     return { row: narrowed(row, models), ...(forced === undefined ? {} : { language: forced }) };
   };
-  if (language !== undefined) return of(modelsFor(row, language), language);
+  if (language !== undefined) return offers(row, language) ? of(modelsFor(row, language), language) : unsupported(language, offeredLanguages(row));
   const languages = languagesOf(row);
   if (languages.length === 0) return of(row.models);
   const ready = available(row, languages, (m) => chosen(m) && view.ready(m.sha256));
@@ -122,7 +142,7 @@ export function stageSelection(row: AnalyzerRow, view: ModelChoiceView): Selecti
  * language is forced), or every model when no model lists a language.
  */
 export function subsetRefusal(row: Pick<AnalyzerRow, "contribution" | "models">, language: string | undefined, models: ReadonlyArray<{ readonly id: string; readonly sha256: string }>, chosen: (sha256: string) => boolean): "unsupported" | "models" | "notChosen" | undefined {
-  if (gated(row)) return "unsupported";
+  if (gated(row) || (language !== undefined && !offers(row, language))) return "unsupported";
   const have = new Set(models.map((m) => m.sha256));
   const same = (want: ReadonlyArray<ModelRef>) => want.length === have.size && want.every((m) => have.has(m.sha256));
   let ok: boolean;

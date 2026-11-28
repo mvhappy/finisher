@@ -1122,6 +1122,14 @@ export type ArgsOmitted = "tooLarge";
 export type PluginCommandOutcome =
   ("conflict" | "timeout" | "failed") | "accepted" | "rebased" | "refused" | "invalid" | "data";
 /**
+ * How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking
+ * its choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelFetchOutcome".
+ */
+export type ModelFetchOutcome = "ok" | "failed" | "cached" | "cancelled";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SrcLoc".
  */
@@ -2170,7 +2178,7 @@ export type EventPayload =
     }
   | {
       kind: "model.fetch";
-      kv: 1;
+      kv: 2;
       payload: ModelFetch;
     }
   | {
@@ -6062,7 +6070,7 @@ export interface ModelFetch {
   code?: Code;
   micros: number;
   model: AnalysisModelRef;
-  outcome: FetchOutcome;
+  outcome: ModelFetchOutcome;
   /**
    * A file continued from an earlier attempt's `part.json`.
    */
@@ -12513,6 +12521,11 @@ export interface ModelInfo {
    * The model's SPDX licence id.
    */
   licence: string;
+  /**
+   * The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when
+   * none. `models.rm` deletes them.
+   */
+  partialBytes?: number;
   /**
    * The enabled plugins whose manifests name it.
    */

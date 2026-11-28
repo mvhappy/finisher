@@ -210,4 +210,23 @@ describe("the model choice", () => {
     expect(e.message).not.toMatch(/speech/);
     expect(e.message).toContain("en");
   });
+
+  test("a forced language the analyzer does not offer, or no model lists, is unsupported (re-check O2)", () => {
+    // Task 25 lists [en] only: a run or job forcing de, with de's models, is refused.
+    const enOnly = rowOf([VAD, ASR_EN, ASR, ALIGN], ["en"]);
+    const e = selectModels(enOnly, "de", ALL) as FinError;
+    expect(e.code).toBe("ANALYSIS_LANGUAGE_UNSUPPORTED");
+    expect(e.details).toEqual({ language: "de", supported: ["en"] });
+    const de = [VAD, ASR, ALIGN].map((m) => ({ id: m.id, sha256: m.sha256 }));
+    expect(subsetRefusal(enOnly, "de", de, () => true)).toBe("unsupported");
+    // The analyzer's list absent: a language no model lists (it) runs on nothing but the every-language models: refused.
+    const open = rowOf([VAD, ASR_EN, ALIGN], null);
+    expect((selectModels(open, "it", view([VAD, ASR_EN, ALIGN])) as FinError).code).toBe("ANALYSIS_LANGUAGE_UNSUPPORTED");
+    expect(subsetRefusal(open, "it", [VAD, ALIGN].map((m) => ({ id: m.id, sha256: m.sha256 })), () => true)).toBe("unsupported");
+    // A regional tag of an offered, listed language stays fine.
+    expect(subsetRefusal(enOnly, "en-US", [VAD, ASR_EN, ALIGN].map((m) => ({ id: m.id, sha256: m.sha256 })), () => true)).toBeUndefined();
+    // No model listing languages: a forced language the analyzer offers runs on every model, as before.
+    const plain = rowOf([ref("vad", "a"), ref("asr", "c")], ["en", "de"]);
+    expect("code" in selectModels(plain, "de", view(plain.models as ModelRef[]))).toBe(false);
+  });
 });

@@ -27633,7 +27633,7 @@
               "$ref": "#/$defs/AnalysisModelRef"
             },
             "outcome": {
-              "$ref": "#/$defs/FetchOutcome"
+              "$ref": "#/$defs/ModelFetchOutcome"
             },
             "resumed": {
               "description": "A file continued from an earlier attempt's `part.json`.",
@@ -27648,6 +27648,16 @@
             "micros"
           ],
           "type": "object"
+        },
+        "ModelFetchOutcome": {
+          "description": "How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking\nits choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).",
+          "enum": [
+            "ok",
+            "failed",
+            "cached",
+            "cancelled"
+          ],
+          "type": "string"
         },
         "Name": {
           "description": "A name from code or a static table (fin-core events::names); \"other\" for a value not in the table.",
@@ -58553,6 +58563,15 @@
               "description": "The model's SPDX licence id.",
               "type": "string"
             },
+            "partialBytes": {
+              "description": "The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when\nnone. `models.rm` deletes them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "plugins": {
               "description": "The enabled plugins whose manifests name it.",
               "items": {
@@ -58740,6 +58759,15 @@
             "licence": {
               "description": "The model's SPDX licence id.",
               "type": "string"
+            },
+            "partialBytes": {
+              "description": "The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when\nnone. `models.rm` deletes them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "plugins": {
               "description": "The enabled plugins whose manifests name it.",

@@ -62,6 +62,10 @@ pub struct ModelInfo {
     /// The plugins it is chosen for (a choice is per plugin and model), sorted.
     #[serde(default)]
     pub chosen_by: Vec<String>,
+    /// The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when
+    /// none. `models.rm` deletes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_bytes: Option<u64>,
     /// Absent: never fetched on this server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ModelState>,

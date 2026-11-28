@@ -31,8 +31,13 @@ fn keys() -> PluginKeys<'static> {
     }
 }
 
+/// The kind's version now: `model.fetch` moved to 2 with its `cancelled` outcome (8C Task 29).
+fn kv(kind: &str) -> u16 {
+    if kind == "model.fetch" { 2 } else { 1 }
+}
+
 fn build(kind: &str, plugin: &str, raw: Value) -> Value {
-    let p = analysis_payload(kind, 1, plugin, raw, Some(&keys()))
+    let p = analysis_payload(kind, kv(kind), plugin, raw, Some(&keys()))
         .unwrap()
         .expect("built");
     serde_json::to_value(&p).unwrap()
@@ -170,7 +175,20 @@ fn model_fetch_event_shape() {
         json!({ "model": { "hashed": hashed_of("@acme/x:silero-vad") }, "bytesLog2": 2,
             "outcome": "failed", "code": "MODEL_DOWNLOAD_FAILED", "resumed": true, "micros": 7 })
     );
-    let spec = kind("model.fetch", 1).unwrap();
+    // A download stopped by a person's unchoice is `cancelled`, not a failure (8C Task 29
+    // re-check O3): kv 2.
+    let v = build(
+        "model.fetch",
+        "@acme/x",
+        json!({ "model": "silero-vad", "bytes": 3, "outcome": "cancelled",
+            "code": "MODEL_DOWNLOAD_FAILED", "resumed": false, "micros": 7 }),
+    );
+    assert_eq!(v["outcome"], json!("cancelled"));
+    assert!(
+        kind("model.fetch", 1).is_none(),
+        "v1 is not read once the kind moved on"
+    );
+    let spec = kind("model.fetch", 2).unwrap();
     assert_eq!(spec.sources, &[Source::FinNode]);
     assert_eq!(
         kind("analysis.run", 1).unwrap().sources,
@@ -205,7 +223,7 @@ fn events_off_means_nothing_built() {
     for (kind, raw) in raws {
         // Off: no keys at all.
         assert!(
-            analysis_payload(kind, 1, "@acme/x", raw.clone(), None)
+            analysis_payload(kind, kv(kind), "@acme/x", raw.clone(), None)
                 .unwrap()
                 .is_none()
         );
@@ -216,7 +234,7 @@ fn events_off_means_nothing_built() {
             training: false,
         };
         assert!(
-            analysis_payload(kind, 1, "@acme/x", raw, Some(&k))
+            analysis_payload(kind, kv(kind), "@acme/x", raw, Some(&k))
                 .unwrap()
                 .is_none()
         );

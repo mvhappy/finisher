@@ -631,6 +631,19 @@ describe("job.submit", () => {
     expect(jobs()).toBe(before);
   });
 
+  test("job_submit of an analyzer offering no language yet is ANALYSIS_LANGUAGE_UNSUPPORTED (8C Task 29 re-check O4)", async () => {
+    const vad = { ...MODEL, purpose: "m" };
+    const manifest = { models: [vad], contributes: { analyzers: [{ ...ANALYZER, appliesTo: { ...ANALYZER.appliesTo, languages: [] }, models: ["vad"] }] } };
+    const r = await analysisRig({ manifest, chosen: () => true });
+    r.world.assets[P1] = { main: { a6: { kind: "media", fingerprint: "fp1" } } };
+    r.world.vetted.set(`${P1}\u0000a6`, "fp1");
+    const caller = r.job({ branch: "main" });
+    const run = r.cold.run(writes(), { models: [{ id: "vad", sha256: vad.sha256, files: ["vad.onnx"] }], language: "en" });
+    const got = await submit(r, caller, run);
+    expect(got.ok || got.error).toMatchObject({ code: "ANALYSIS_LANGUAGE_UNSUPPORTED", details: { language: "en", supported: [] } });
+    expect(r.cold.host.calls.submits.chains()).toBe(0);
+  });
+
   test("job_submit_owned_by_invoker_with_narrowed_rights", async () => {
     const r = await world();
     const caller = r.job({ branch: "main", priority: "background" });

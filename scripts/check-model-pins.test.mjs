@@ -245,6 +245,31 @@ test("manifest_model_languages_match_needed_for (8C Task 29): all is absent, a l
   assert.match(at(only(check(l, { manifest: offered }))), /MODEL_PIN_LANGUAGES: asr.*fr/);
 });
 
+test("an except row is checked against the package's other models and analyzers (8C Task 29 re-check O1)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const dir = join(import.meta.dirname, "..", "resources", "plugins", "bundled", "speech");
+  const shippedLock = JSON.parse(readFileSync(join(dir, "models.lock.json"), "utf8"));
+  const shipped = JSON.parse(readFileSync(join(dir, "finisher-plugin.json"), "utf8"));
+  const only = (out) => out.filter((m) => m.startsWith("MODEL_PIN_LANGUAGES"));
+  const run = (manifest) => only(checkLock(shippedLock, { hasCard: () => true, manifest }));
+  // The shipped package passes as it is (its analyzer offers no language yet, so whisper's list
+  // is checked only for not naming the excepted en).
+  assert.deepEqual(run(shipped), []);
+  // Once its analyzer offers the six (as Task 25's pass will), whisper must list the other five.
+  const offering = (whisper) => ({
+    ...shipped,
+    contributes: { analyzers: shipped.contributes.analyzers.map((a) => ({ ...a, appliesTo: { ...a.appliesTo, languages: ["en", "uk", "de", "es", "fr", "pt"] } })) },
+    models: shipped.models.map((m) => (m.id === "whisper-large-v3-turbo" ? { ...m, languages: whisper } : m)),
+  });
+  assert.deepEqual(run(offering(["uk", "de", "es", "fr", "pt"])), []);
+  assert.match(at(run(offering(["uk"]))), /MODEL_PIN_LANGUAGES: whisper-large-v3-turbo/);
+  assert.match(at(run(offering(["uk", "de", "es", "fr", "pt", "it"]))), /MODEL_PIN_LANGUAGES: whisper-large-v3-turbo/);
+  // Naming the excepted language is refused even while nothing else names one.
+  const named = { ...shipped, models: shipped.models.map((m) => (m.id === "whisper-large-v3-turbo" ? { ...m, languages: ["en", "uk"] } : m)) };
+  assert.match(at(run(named)), /MODEL_PIN_LANGUAGES: whisper-large-v3-turbo/);
+});
+
 test("duplicate ids, a bad neededFor and an unknown source are refused", () => {
   assert.match(at(check(lock(upstreamRow(), upstreamRow()))), /MODEL_PIN_ID/);
   const n = upstreamRow();

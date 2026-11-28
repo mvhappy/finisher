@@ -98,7 +98,7 @@ pub struct FetchConfig {
 #[derive(Debug, Clone)]
 pub struct FetchReport {
     pub spec: ModelSpec,
-    pub outcome: fin_core::events::payloads::FetchOutcome,
+    pub outcome: fin_core::events::payloads::ModelFetchOutcome,
     /// The failure's code.
     pub code: Option<String>,
     /// The model's bytes (`ok`, `cached`) or what had arrived (`failed`).
@@ -289,13 +289,18 @@ impl Shared {
                 .any(|f| fin_fetch::json_path(&tmp, &f.sha256).exists());
         let end = self.fetch_or_check(job);
         if let Some(report) = lock(&self.report).clone() {
-            use fin_core::events::payloads::FetchOutcome;
+            use fin_core::events::payloads::ModelFetchOutcome as FetchOutcome;
             let ready = end.state == ModelState::Ready;
+            // A person took the choice back (8C Task 29): stopped, not failed.
+            let cancelled = end.error.as_ref().is_some_and(|e| {
+                e.details.get("reason").and_then(|r| r.as_str()) == Some("cancelled")
+            });
             report(&FetchReport {
                 spec: spec.clone(),
                 outcome: match (ready, placed) {
                     (true, true) => FetchOutcome::Cached,
                     (true, false) => FetchOutcome::Ok,
+                    (false, _) if cancelled => FetchOutcome::Cancelled,
                     (false, _) => FetchOutcome::Failed,
                 },
                 code: end.error.as_ref().map(|e| e.code.clone()),
@@ -421,6 +426,11 @@ impl Fetcher {
         let job = {
             let mut running = lock(&self.shared.running);
             if let Some(j) = running.get(&spec.sha256) {
+                // A fetch joining a running download wants it: a cancel not yet seen is taken
+                // back (8C Task 29 re-check N1: chosen again before the cancel landed).
+                if matches!(op, Op::Fetch) && matches!(j.op, Op::Fetch) {
+                    j.cancel.store(false, Ordering::Relaxed);
+                }
                 return Handle { job: j.clone() };
             }
             let first = match op {

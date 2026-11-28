@@ -25,7 +25,7 @@ import { Effect } from "effect";
 import { qualifiedAnalyzer } from "../../analysis/choose.ts";
 import { finError } from "../../errors.ts";
 import type { SubmitSpec } from "../../jobs/api.ts";
-import { PICKER_FIX, subsetRefusal } from "../../analysis/model-choice.ts";
+import { gated, offeredLanguages, PICKER_FIX, subsetRefusal } from "../../analysis/model-choice.ts";
 import { ANALYZE_KIND, type InstalledAnalyzer } from "../../jobs/kinds/analyze.ts";
 import { splitVia } from "./program.ts";
 import { type HashedRights, rightsHash } from "./rights.ts";
@@ -107,7 +107,10 @@ export function makeJobSubmits() {
           const chosen = (sha: string) => deps.chosen?.(plugin, sha) ?? true;
           const listed = models as ReadonlyArray<{ readonly id: string; readonly sha256: string }>;
           const refusal = subsetRefusal(own.row, language, listed, chosen);
-          if (refusal === "unsupported") return yield* Effect.fail(finError("ANALYSIS_LANGUAGE_UNSUPPORTED", "no language passes this analyzer's quality gate yet", { language: language ?? "und", supported: [] }));
+          if (refusal === "unsupported") {
+            const supported = gated(own.row) ? [] : offeredLanguages(own.row);
+            return yield* Effect.fail(finError("ANALYSIS_LANGUAGE_UNSUPPORTED", supported.length === 0 ? "no language passes this analyzer's quality gate yet" : "this analyzer does not run that language", { language: language ?? "und", supported }));
+          }
           if (refusal === "models") return yield* Effect.fail(paramsInvalid("models", "is not the models a run in its language uses"));
           if (refusal === "notChosen") {
             const ids = listed.filter((m) => !chosen(m.sha256)).map((m) => m.id);

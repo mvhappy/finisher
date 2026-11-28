@@ -28,8 +28,10 @@ export interface PickerRow {
   readonly attribution?: string;
   readonly chosen: boolean;
   readonly state: PickerState;
-  /** Downloaded so far, 0 to 1. */
+  /** Downloaded so far, 0 to 1 (a stopped download's kept bytes). */
   readonly progress: number;
+  /** The bytes a download stopped by an unchoice kept for resume (8C Task 29 re-check O5). */
+  readonly partialBytes?: number;
   /** The code of the last failure, while failed. */
   readonly error?: string;
   /** This row's choice is on its way to the server. */
@@ -91,7 +93,8 @@ export function pickerRows(s: PickerModel): PickerRow[] {
       ...(m.attribution == null ? {} : { attribution: m.attribution }),
       chosen: (m.chosenBy ?? []).includes(plugin),
       state: m.state == null || stopped(m) ? "notDownloaded" : (STATES[m.state] ?? "notDownloaded"),
-      progress: m.bytes === 0 ? 0 : Math.min(1, m.received / m.bytes),
+      progress: m.bytes === 0 ? 0 : Math.min(1, (stopped(m) ? (m.partialBytes ?? m.received) : m.received) / m.bytes),
+      ...(m.partialBytes == null ? {} : { partialBytes: m.partialBytes }),
       ...(m.state === "failed" && m.error != null && !stopped(m) ? { error: (m.error as { code: string }).code } : {}),
       pending: s.pending.has(keyOf(plugin, m.sha256)),
     }));
@@ -135,7 +138,11 @@ export function makeModelPicker(d: ModelPickerDeps) {
       const key = keyOf(plugin, sha256);
       set({ ...s, pending: new Set(s.pending).add(key) });
       try {
-        for (const req of chooseRequests(row, chosen)) set(pickerChosen(s, await d.choose(req)));
+        // The reply applies to the state when it arrives (re-check N2): events meanwhile stay.
+        for (const req of chooseRequests(row, chosen)) {
+          const reply = await d.choose(req);
+          set(pickerChosen(s, reply));
+        }
       } finally {
         const pending = new Set(s.pending);
         pending.delete(key);

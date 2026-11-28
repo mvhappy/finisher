@@ -141,6 +141,13 @@ export class ModelManager {
     if (moved) this.#write(e, e.state === "ready" ? (e.verified ?? null) : null);
     const { verified: _verified, ...wire } = e;
     for (const w of this.#watchers) w(wire);
+    // A download a person's unchoice stopped (8C Task 29): not a failure (re-check O3); chosen
+    // again meanwhile, it starts again (re-check N1).
+    if (e.state === "failed" && cancelledError(e.error)) {
+      const k = this.#known.get(e.sha256);
+      if (k !== undefined && this.#chosenByAny(k)) this.#start(k);
+      return;
+    }
     if (e.state === "failed" && row?.state !== "failed") {
       this.#deps.log?.(`finisherd: model ${e.id} failed: ${e.error?.code ?? "?"} ${e.error?.message ?? ""}`);
       for (const f of this.#failed) f(e.sha256);
@@ -222,6 +229,8 @@ export class ModelManager {
       received: row?.received ?? 0,
       ...(row?.error == null ? {} : { error: JSON.parse(row.error) }),
       ...(row?.last_used_at == null ? {} : { lastUsedAt: row.last_used_at }),
+      // What a stopped download kept for resume (re-check O5); `models.rm` deletes it.
+      ...(row?.state === "failed" && this.#partial(sha256) > 0 ? { partialBytes: this.#partial(sha256) } : {}),
     };
   }
 
@@ -254,6 +263,11 @@ export class ModelManager {
       }
       return Effect.succeed(out);
     });
+  }
+
+  #partial(sha256: string): number {
+    const f = (this.#deps.store as Partial<Pick<ModelStore, "partialBytes">>).partialBytes;
+    return typeof f === "function" ? f.call(this.#deps.store, sha256) : 0;
   }
 
   /** Whether a person chose `sha256` for `plugin` on this server (Task 29). */
@@ -309,7 +323,10 @@ export class ModelManager {
     // Closed with the server's scope: nothing more is fetched.
     if (this.#closed) return;
     const row = this.#row(k.spec.sha256);
-    if (row?.state === "ready" || this.#inFlight(k.spec.sha256) !== undefined) return;
+    const now = this.#inFlight(k.spec.sha256);
+    // A download already running is joined: fin-node takes back a cancel it has not seen yet (re-check N1).
+    if (now === "fetching") void this.#deps.store.fetch(k.spec).catch(() => {});
+    if (row?.state === "ready" || now !== undefined) return;
     this.#write({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "fetching", received: 0, error: undefined }, null);
     this.#deps.store.fetch(k.spec).catch((e: unknown) => {
       const err = toFinError(e);
@@ -439,6 +456,9 @@ export class ModelManager {
     this.#choices.clear();
   }
 }
+
+/** Whether `e` is a download stopped by an unchoice (`MODEL_DOWNLOAD_FAILED {reason: cancelled}`). */
+const cancelledError = (e: ModelEvent["error"] | null | undefined): boolean => (e?.details as { reason?: unknown } | undefined)?.reason === "cancelled";
 
 /** Models no choice names (Task 29): `MODEL_MISSING {models}`, the fix the picker. */
 const notChosen = (ids: ReadonlyArray<string>): FinError => finError("MODEL_MISSING", `models ${ids.join(", ")} are not chosen on this server`, { models: [...ids] }, PICKER_FIX);

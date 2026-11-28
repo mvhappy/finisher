@@ -36,7 +36,7 @@ import { analysisArtifactRef, analyzeResultCheck } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { AnalysesService } from "../../analysis/api.ts";
 import { analyzersFor, qualifiedAnalyzer } from "../../analysis/choose.ts";
-import { detectedLanguageError, PICKER_FIX, subsetRefusal } from "../../analysis/model-choice.ts";
+import { detectedLanguageError, gated, offeredLanguages, PICKER_FIX, subsetRefusal } from "../../analysis/model-choice.ts";
 import type { OrtRuntime } from "../../analysis/ort.ts";
 import { finError, toFinError } from "../../errors.ts";
 import { coldPluginKind, type ColdHandle } from "../../plugins/host/cold.ts";
@@ -191,8 +191,12 @@ function prepareAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun 
     if (new Set(p.models.map((m) => m.id)).size !== p.models.length) return yield* Effect.fail(paramsInvalid("models", "names a model twice"));
     // The subset a run in the recipe's language uses, each chosen (8C Task 29).
     const plugin = splitVia(job.via?.plugin ?? "").id;
-    const refusal = subsetRefusal(fullRow(manifest, analyzer, job.via?.plugin), p.recipe.input.language ?? undefined, p.models, (sha) => d.chosen(plugin, sha));
-    if (refusal === "unsupported") return yield* Effect.fail(finError("ANALYSIS_LANGUAGE_UNSUPPORTED", "no language passes this analyzer's quality gate yet", { language: p.recipe.input.language ?? "und", supported: [] }));
+    const row = fullRow(manifest, analyzer, job.via?.plugin);
+    const refusal = subsetRefusal(row, p.recipe.input.language ?? undefined, p.models, (sha) => d.chosen(plugin, sha));
+    if (refusal === "unsupported") {
+      const supported = gated(row) ? [] : offeredLanguages(row);
+      return yield* Effect.fail(finError("ANALYSIS_LANGUAGE_UNSUPPORTED", supported.length === 0 ? "no language passes this analyzer's quality gate yet" : "this analyzer does not run that language", { language: p.recipe.input.language ?? "und", supported }));
+    }
     if (refusal === "models") return yield* Effect.fail(paramsInvalid("models", "is not the models a run in its language uses"));
     if (refusal === "notChosen") {
       const ids = p.models.filter((m) => !d.chosen(plugin, m.sha256)).map((m) => m.id);

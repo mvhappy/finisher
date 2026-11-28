@@ -131,4 +131,33 @@ describe("the models picker", () => {
     expect(pickerRows(pickerInit({ models: [stopped] }))[0]).toMatchObject({ state: "notDownloaded", progress: 0.25 });
     expect(pickerRows(pickerInit({ models: [stopped] }))[0]!.error).toBeUndefined();
   });
+
+  test("replies apply to the state when they arrive: concurrent chooses and watch events meanwhile (re-check N2)", async () => {
+    const releases: Array<() => void> = [];
+    const replyFor = (req: { plugin: string; model: string; chosen: boolean }) => {
+      const base = LIST.models.find((m) => m.sha256 === req.model)!;
+      return { model: { ...base, chosen: req.chosen, chosenBy: req.chosen ? [req.plugin] : [] } };
+    };
+    const picker = makeModelPicker({ choose: (req) => new Promise((resolve) => releases.push(() => resolve(replyFor(req)))) });
+    picker.load(LIST);
+    const a = picker.choose("@finisher/speech", "b".repeat(64), true);
+    const b = picker.choose("@finisher/speech", "c".repeat(64), false);
+    // While both wait: silero, a third row, is being checked again (a watch event).
+    picker.event({ sha256: "a".repeat(64), id: "silero-vad", state: "verifying", received: 2_327_524, bytes: 2_327_524 });
+    releases[0]!();
+    await a;
+    releases[1]!();
+    await b;
+    const rows = picker.rows();
+    expect(rows.every((r) => !r.pending)).toBe(true);
+    expect(rows.find((r) => r.sha256 === "b".repeat(64))!.chosen).toBe(true);
+    expect(rows.find((r) => r.sha256 === "c".repeat(64))!.chosen).toBe(false);
+    // The event that came meanwhile stays: neither reply rolled silero back to its listed state.
+    expect(rows.find((r) => r.sha256 === "a".repeat(64))!.state).toBe("checking");
+  });
+
+  test("a cancelled download shows the bytes it kept (re-check O5)", () => {
+    const stopped = info({ id: "big", state: "failed", received: 0, bytes: 4_000, partialBytes: 1_000, error: { code: "MODEL_DOWNLOAD_FAILED", message: "cancelled", details: { model: "big", reason: "cancelled" } } as never } as Partial<ModelInfo>);
+    expect(pickerRows(pickerInit({ models: [stopped] }))[0]).toMatchObject({ state: "notDownloaded", partialBytes: 1_000, progress: 0.25 });
+  });
 });
