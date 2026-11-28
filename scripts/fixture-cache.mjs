@@ -10,6 +10,8 @@
 //   recorded recipe, in memory and deterministically, and keeps the output only if its SHA-256
 //   is the pinned one (the error names the hash and size it got, which is how an item is pinned).
 // - `path <id>` prints where the item is, failing (with the command to run) when it is missing.
+// - `font <entry>` downloads the files of a font catalog entry (`fixture-fonts.mjs`) to
+//   `<cache>/fonts/<sha256>`, trying the catalog's sources in order, each SHA-256-checked.
 // The cache is `--cache`, else `FIN_MEDIA_FIXTURES`; there is no default. A cache inside the
 // work tree is refused unless it is under `archive/` (git-ignored): media never sits in a
 // tracked path.
@@ -20,9 +22,10 @@ import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { extractTarGz, extractZip, fetchPinned, sha256File, sha256Hex } from "./archive.mjs";
 import { MANIFEST, checkManifest } from "./check-eval-fixtures.mjs";
+import { catalogFiles, fontPath, readCatalog } from "./fixture-fonts.mjs";
 import { RUN, wav } from "./fixture-recipes.mjs";
 
-export { RUN, wav };
+export { RUN, fontPath, wav };
 
 /** Hex digits of the SHA-256 that name an item's cache folder. */
 export const PREFIX = 16;
@@ -267,17 +270,49 @@ export async function deriveItem(m, id, opts) {
   return dest;
 }
 
+/** Downloads the files of font catalog entry `entry` into the cache unless they are there with their pinned hash; their paths. */
+export async function fetchFont(entry, { cacheDir, root, catalog = readCatalog(), fetchFn = fetch }) {
+  checkDestination(cacheDir, root);
+  const out = [];
+  for (const f of catalogFiles(catalog, entry)) {
+    const dest = fontPath(cacheDir, f.sha256);
+    guardDest(dest, root);
+    const opts = { fetchFn, label: `font ${entry} (${f.sha256.slice(0, 12)})`, bytes: f.size };
+    if (existsSync(dest)) {
+      out.push(await fetchPinned(f.urls[0], dest, f.sha256, opts)); // verified, never rewritten
+      continue;
+    }
+    const errors = [];
+    for (const url of f.urls) {
+      const stage = mkdtempSync(join(dirname(dest), ".stage-"));
+      try {
+        const staged = await fetchPinned(url, join(stage, f.sha256), f.sha256, opts);
+        guardDest(dest, root);
+        renameSync(staged, dest);
+        break;
+      } catch (e) {
+        errors.push(e.message);
+      } finally {
+        rmSync(stage, { recursive: true, force: true });
+      }
+    }
+    if (!existsSync(dest)) throw new Error(`font ${entry}: no source served its pinned file: ${errors.join("; ")}`);
+    out.push(dest);
+  }
+  return out;
+}
+
 function arg(argv, flag) {
   const i = argv.indexOf(flag);
   return i === -1 ? undefined : argv[i + 1];
 }
 
-const USAGE = "usage: node scripts/fixture-cache.mjs fetch|derive|path <id> [--cache <dir>] [--root <checkout>]";
+const USAGE = "usage: node scripts/fixture-cache.mjs fetch|derive|path <id> | font <entry> [--cache <dir>] [--root <checkout>]";
 
 /** The CLI; returns the exit code. */
 export async function main(argv = process.argv.slice(2), env = process.env, io = console) {
   const [cmd, id] = argv;
-  if (!["fetch", "derive", "path"].includes(cmd) || !id || id.startsWith("--")) {
+  if (!["fetch", "derive", "path", "font"].includes(cmd) || !id || id.startsWith("--")) {
     io.error(USAGE);
     return 2;
   }
@@ -286,6 +321,10 @@ export async function main(argv = process.argv.slice(2), env = process.env, io =
     const cache = arg(argv, "--cache") ?? env.FIN_MEDIA_FIXTURES;
     if (!cache) throw new Error("FIN_MEDIA_FIXTURES is not set (or pass --cache <dir>): the fixture cache has no default");
     const cacheDir = resolve(cache);
+    if (cmd === "font") {
+      for (const p of await fetchFont(id, { cacheDir, root })) io.log(p);
+      return 0;
+    }
     const m = readManifest(root);
     const opts = { cacheDir, root };
     const path = cmd === "path" ? itemPath(m, id, opts) : cmd === "fetch" ? await fetchItem(m, id, opts) : await deriveItem(m, id, opts);

@@ -32,7 +32,7 @@ repository), which is where `evals/tasks/` and `archive/evals/` are.
 | `resume <runId> [--abandon-running]` | continues a run without re-running scored work, under the caps it started with; asks nothing |
 | `report <runId> [--against <runId>]` | writes `summary.md` beside the run's `runs.jsonl` |
 | `check [--task <id> …]` | proves tasks well-formed, solvable and discriminating (oracle and null solution on the fake harness); see `evals/README.md` |
-| `fixtures fetch\|derive\|path <id>` | the fixture cache (`scripts/fixture-cache.mjs`) |
+| `fixtures fetch\|derive\|path <id>`, `fixtures font <entry>` | the fixture cache (`scripts/fixture-cache.mjs`); `font` downloads a font catalog entry's pinned files to `<cache>/fonts/<sha256>`, which the runner copies into the eval server's font cache before it starts (`fonts.ts`) |
 | `clean <runId>` | stops a server the run left running and removes the server data kept outside `archive/` |
 
 **Variants** (`--cli`, repeatable, each named once):
@@ -173,6 +173,6 @@ pnpm eval report <newRunId> --against <runId>
 `src/cli.ts` (commands), `run.ts` (plan, run, resume, clean), `drive.ts` (the lifecycle of a key),
 `setup.ts` (project, fixtures and setup lines), `server.ts` (the eval server), `guard.ts` and
 `ledger.ts` (the guard), `record.ts` (the read-only `control.db` read), `results.ts` and
-`report.ts`, `check.ts`, `fixtures.ts`, `harness/{fake,local,claude-code}.ts`. The generated model
+`report.ts`, `check.ts`, `fixtures.ts`, `fonts.ts` (task fonts), `harness/{fake,local,claude-code}.ts`. The generated model
 types are `src/generated/eval-types.ts` (`pnpm --filter @finisher/eval generate`), checked for
 drift by the gates.

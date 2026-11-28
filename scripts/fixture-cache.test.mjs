@@ -4,7 +4,8 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { checkDestination, deriveItem, fetchItem, fetchMembers, itemPath, main, wav } from "./fixture-cache.mjs";
+import { checkDestination, deriveItem, fetchFont, fetchItem, fetchMembers, fontPath, itemPath, main, wav } from "./fixture-cache.mjs";
+import { catalogFiles } from "./fixture-fonts.mjs";
 import { sha256Hex } from "./archive.mjs";
 import { tarGz, zip } from "./archive-fixture.mjs";
 import { fixtureRoot, NO_LINKS } from "./gate-helpers.mjs";
@@ -286,4 +287,44 @@ test("member_own_within: in a shared read each member is held to its own within,
   files.set("/h.zip", z);
   const zm = manifest(memberItem("zx", "h.zip", "w/x.xml", Buffer.from("x"), z.length), memberItem("zy", "h.zip", "w/y.xml", Buffer.from("y"), z.length - 1));
   await assert.rejects(fetchMembers(zm, ["zx", "zy"], { cacheDir: outside(), root }), /zy: .*within/);
+});
+
+/** A font catalog shaped like `crates/fin-fonts/catalog/catalog.json`, its files served on loopback. */
+function fontCatalog(styles) {
+  return {
+    catalogVersion: "2026.11.1",
+    fallback: [],
+    entries: [{ id: "sans", family: "Sans", licence: { spdx: "OFL-1.1", url: "https://example.org/ofl" }, homepage: "https://example.org", scripts: ["Latn"], styles }],
+  };
+}
+const fontStyle = (id, body, urls) => ({ id, weight: id === "bold" ? 700 : 400, italic: false, file: { sha256: sha256Hex(body), size: body.length, format: "ttf", faces: [] }, sources: urls.map((url) => ({ url })) });
+
+test("font_fetch_pins_by_catalog: an entry's files land in <cache>/fonts/<sha256>, tried source by source, each hash-checked", async () => {
+  const regular = randomBytes(3000);
+  const bold = randomBytes(2000);
+  files.set("/sans-regular.ttf", regular);
+  files.set("/sans-bold.ttf", bold);
+  files.set("/sans-bold-wrong.ttf", randomBytes(2000));
+  // The regular file is served twice (a variable font serving two styles is one file); the bold's first source is gone.
+  const catalog = fontCatalog([fontStyle("regular", regular, [`${base}/sans-regular.ttf`]), fontStyle("bold", bold, [`${base}/gone.ttf`, `${base}/sans-bold.ttf`]), fontStyle("medium", regular, [`${base}/sans-regular.ttf`])]);
+  assert.deepEqual(catalogFiles(catalog, "sans").map((f) => f.sha256), [sha256Hex(regular), sha256Hex(bold)]);
+  assert.throws(() => catalogFiles(catalog, "serif"), /no font catalog entry serif/);
+  const cacheDir = outside();
+  const got = await fetchFont("sans", { cacheDir, root: fixtureRoot({}), catalog });
+  assert.deepEqual(got, [fontPath(cacheDir, sha256Hex(regular)), fontPath(cacheDir, sha256Hex(bold))]);
+  assert.equal(got[0], join(cacheDir, "fonts", sha256Hex(regular)));
+  assert.deepEqual(readFileSync(got[0]), regular);
+  assert.deepEqual(readFileSync(got[1]), bold);
+  // Cached: verified, not fetched again.
+  const before = requests;
+  await fetchFont("sans", { cacheDir, root: fixtureRoot({}), catalog });
+  assert.equal(requests, before);
+  // Every source serves other bytes: refused, nothing kept.
+  const wrong = fontCatalog([fontStyle("bold", bold, [`${base}/sans-bold-wrong.ttf`])]);
+  const fresh = outside();
+  await assert.rejects(fetchFont("sans", { cacheDir: fresh, root: fixtureRoot({}), catalog: wrong }), /SHA-256 mismatch/);
+  assert.equal(existsSync(fontPath(fresh, sha256Hex(bold))), false);
+  // A cache in the work tree outside archive/ is refused, as for every fixture.
+  const root = fixtureRoot({});
+  await assert.rejects(fetchFont("sans", { cacheDir: join(root, "media"), root, catalog }), /inside the work tree/);
 });
