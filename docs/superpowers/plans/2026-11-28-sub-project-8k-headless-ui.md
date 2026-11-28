@@ -249,8 +249,10 @@
 **Failing tests first:** `loads_with_no_csp_violation_reports`, `calls_only_declared_methods`, `survives_instance_end`, `writes_only_by_commands_or_doc_edit` (U7), `navigation_outside_package_is_refused`.
 - [ ] Tests → FAIL; implement; → PASS. **Commit** `feat(plugin-test): the panel conformance profile`.
 
-## Owner questions
+## Decided here (2026-11-28)
 
-1. **Where `ui.overlays.clip` and `ui.surfaces.cards` sit in the manifest** (a format choice fc §3.13 names but does not shape). (a) Sub-keys of their parent, `"overlays": {"timeline", "preview", "clip"}`, `"surfaces": {…, "cards"}`, each mapping to its own kind *(recommended: matches the built `ui.<surface>` keys and fc §5.3's sub-lists)*; (b) top-level `"overlaysClip"`, `"cards"`; (c) dotted keys `"overlays.clip"`.
-2. **The seed tables 8K freezes as `preview`** (sub-project 9 owns the final ones): the theme token roles (recommended seed: `bg`, `bgRaised`, `bgSunken`, `fg`, `fgMuted`, `accent`, `accentFg`, `border`, `success`, `warning`, `danger`, `info`, `selection`, `overlay`, typography `xs…2xl`, `radius sm|md|lg`, `density compact|regular`, `motion none|reduced|full`; locked: `trust*`, `attribution*`, `destructive*`, `focusRing`) and the reserved chords (recommended: `Escape`, the palette chord, `mod+q`, `mod+w`, `alt+f4`, `mod+tab`, `ctrl+alt+delete`, plus every trust-dialog action). (a) Adopt these seeds *(recommended)*; (b) wait for sub-project 9 and leave themes and keybindings unconsumed.
-3. **The panel asset origin** (product behaviour; S-UI1 decides whether it holds). (a) A separate origin (its own listener port or host) so the web client's `frame-src` names only it *(recommended: a path on the app's origin would let a panel navigate to app pages inside `frame-src`)*; (b) a path on the app's origin.
+The plan's three open points are implementation choices inside fc §3.13, §5.6 and §5.8; none is an owner question.
+
+1. **`ui.overlays.clip` and `ui.surfaces.cards`** are sub-keys of their parent (`"overlays": {"timeline", "preview", "clip"}`, `"surfaces": {…, "cards"}`), each its own kind: the shape the built `ui.<surface>` keys and fc §5.3's sub-lists already have.
+2. **The seed tables** (theme token roles, the locked set and the reserved chords listed in Task 4 and Task 5) are adopted as written, as `preview` like every `ui.*` kind (fc §3.14, owner decision Q6); sub-project 9 may change them in a minor.
+3. **Panel assets are served from a separate origin** (their own listener or host name), so the web client's `frame-src` names only it; a path on the app's origin would let a panel navigate to app pages and still match `frame-src`. S-UI1 (#244) tests it.
