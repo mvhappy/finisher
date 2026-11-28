@@ -91,6 +91,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         ));
     }
     paths("toolchains", &i.toolchains)?;
+    paths("secretFiles", &i.secret_files)?;
     paths("libraryRoots", &i.library_roots)?;
 
     let workspaces = under(&i.project_dir, "workspace");
@@ -180,6 +181,8 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
 pub fn agent_deny_read(os: Os, i: &AgentInput) -> Vec<PathBuf> {
     let mut deny = vec![i.server_data.clone()];
     deny.extend(sensitive_home(os, &i.home));
+    // The secret files the user's environment names (`SOPS_AGE_KEY_FILE`, #189).
+    deny.extend(i.secret_files.iter().cloned());
     if i.harness == Harness::ClaudeCode {
         deny.extend(
             CLAUDE_PROJECT_FILES
@@ -261,6 +264,7 @@ mod tests {
             library_roots: vec![],
             session_dir: data.join("agents").join("s1"),
             cli_home: vec![],
+            secret_files: vec![],
             toolchains: vec![],
             server_data: data,
             home: root.join("home"),

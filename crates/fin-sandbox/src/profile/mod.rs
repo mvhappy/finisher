@@ -46,8 +46,9 @@ const SENSITIVE_UNIX: &[&str] = &[
     ".cargo/credentials",
     ".cargo/credentials.toml",
     ".config/gh",
-    // mise's sops age key (review S1, #189).
+    // mise's sops age key (review S1, #189), and sops's own default key file.
     ".config/mise/age.txt",
+    ".config/sops/age/keys.txt",
     ".config/hub",
     ".claude",
     ".claude.json",
@@ -72,6 +73,8 @@ const SENSITIVE_LINUX: &[&str] = &[
     ".config/keepassxc",
 ];
 const SENSITIVE_MACOS: &[&str] = &[
+    // sops's default key file where macOS keeps user configuration (#189).
+    "Library/Application Support/sops/age/keys.txt",
     "Library/Keychains",
     "Library/Cookies",
     "Library/Safari",

@@ -308,6 +308,7 @@ impl Tree {
             library_roots: vec![],
             session_dir: self.p("data/agents/s1"),
             cli_home: vec![],
+            secret_files: vec![],
             toolchains,
             server_data: self.p("data"),
             home: self.p("home"),
@@ -897,6 +898,7 @@ fn session_runs(
     harness: Harness,
     roots: &[PathBuf],
     cli_home: &[PathBuf],
+    secret_files: vec![],
     argv: &[&str],
     env: &[(&str, &str)],
 ) -> std::process::Output {

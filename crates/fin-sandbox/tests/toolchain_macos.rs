@@ -24,6 +24,7 @@ fn input(harness: Harness) -> AgentInput {
         library_roots: vec![],
         session_dir: data.join("agents").join("s1"),
         cli_home: vec![],
+        secret_files: vec![],
         toolchains: vec![],
         server_data: data,
         home: PathBuf::from("/Users/u"),

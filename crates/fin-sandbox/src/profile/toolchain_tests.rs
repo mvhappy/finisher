@@ -17,6 +17,7 @@ fn input(harness: Harness) -> AgentInput {
         library_roots: vec![PathBuf::from("/media/lib")],
         session_dir: data.join("agents").join("s1"),
         cli_home: vec![],
+        secret_files: vec![],
         toolchains: vec![],
         server_data: data,
         home: PathBuf::from("/h"),
@@ -497,5 +498,42 @@ fn the_mise_listing_takes_single_link_regular_files_only() {
         let got = user_toolchains(os, &i, &[]);
         let mise_grants: Vec<&PathBuf> = got.iter().filter(|p| p.starts_with(&mise)).collect();
         assert_eq!(mise_grants, [&mise.join("config.toml")], "{os:?} {got:?}");
+    }
+}
+
+/// sops's age keys are denied on both OSes (orchestration decision on #189): its default key
+/// file (`~/.config/sops/age/keys.txt`; macOS also `~/Library/Application Support/sops/age/`)
+/// and the one the login environment names (`SOPS_AGE_KEY_FILE`, `AgentInput.secret_files`); a
+/// mise `*.toml` that is a link to one is not granted.
+#[test]
+fn sops_age_keys_are_denied_and_never_granted_through_mise() {
+    for os in [Os::Linux, Os::Macos] {
+        let mut i = input(Harness::Codex);
+        i.secret_files = vec![PathBuf::from("/keys/age.txt")];
+        let deny = super::super::agent::agent_deny_read(os, &i);
+        for want in ["/h/.config/sops/age/keys.txt", "/keys/age.txt"] {
+            assert!(
+                deny.contains(&PathBuf::from(want)),
+                "{os:?} {want} {deny:?}"
+            );
+        }
+        if os == Os::Macos {
+            let p = PathBuf::from("/h/Library/Application Support/sops/age/keys.txt");
+            assert!(deny.contains(&p), "{deny:?}");
+        }
+        let fs = fs(&[
+            ("/h/.config/mise", "/h/.config/mise"),
+            ("/h/.config/mise/config.toml", "/h/.config/mise/config.toml"),
+            ("/h/.config/mise/k.toml", "/keys/age.txt"),
+            ("/h/.config/mise/s.toml", "/h/.config/sops/age/keys.txt"),
+        ]);
+        let files = |d: &Path| -> Vec<PathBuf> {
+            ["config.toml", "k.toml", "s.toml"]
+                .iter()
+                .map(|f| d.join(f))
+                .collect()
+        };
+        let got = user_toolchains_in(os, &i, &[], &fs, &files);
+        assert_eq!(strs(&got), ["/h/.config/mise/config.toml"], "{os:?}");
     }
 }
