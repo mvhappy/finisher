@@ -174,4 +174,18 @@ describe("session fonts", () => {
     await vi.advanceTimersByTimeAsync(FONT_RETRY_MS * 3);
     expect(f.asked).toHaveLength(1);
   });
+
+  it("a_fetch_that_lands_after_close_sets_nothing_on_the_closed_handle", async () => {
+    const files = await fixtureFiles();
+    let land: () => void = () => undefined;
+    const f = await fixture({ fetchBytes: (url) => new Promise((ok) => (land = () => ok(files[url.split("/").pop()!]!))) });
+    const h = new FakeHandle();
+    const done = f.fonts.attach(h, [f.interSha]);
+    await vi.waitFor(() => expect(f.asked).toHaveLength(1));
+    f.fonts.close();
+    land();
+    await done;
+    expect(h.set).toHaveLength(1); // attach's own
+    expect(f.changed()).toBe(0);
+  });
 });

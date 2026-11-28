@@ -121,9 +121,10 @@ export class SessionFonts {
     return run;
   }
 
-  /** No fetch is tried again from now on (the session closed). */
+  /** No fetch is tried again from now on, and one still running sets nothing (the session closed, its handle freed). */
   close(): void {
     this.#closed = true;
+    this.#current = undefined;
     if (this.#retry !== undefined) clearTimeout(this.#retry);
     this.#retry = undefined;
     this.#missed.clear();
