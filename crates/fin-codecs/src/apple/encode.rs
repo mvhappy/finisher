@@ -157,7 +157,8 @@ fn export_limits(cfg: &EncoderConfig) -> Result<Option<(u8, RateLimit)>, CoreErr
     let (RateControl::Vbr { bps }, VideoCodec::H264, true) = (cfg.rc, cfg.codec, export) else {
         return Ok(None);
     };
-    let level = fit::h264_level(cfg.size, cfg.rate, bps).map_err(|_| {
+    let profile = cfg.profile.unwrap_or(Profile::High);
+    let level = fit::h264_level(cfg.size, cfg.rate, bps, profile).map_err(|_| {
         failed(
             "names no H.264 level for this size, rate and bitrate",
             json!({ "reason": "level", "level": null }),
@@ -170,7 +171,7 @@ fn export_limits(cfg: &EncoderConfig) -> Result<Option<(u8, RateLimit)>, CoreErr
             json!({ "reason": "level", "level": level.to_string() }),
         ));
     }
-    let peak = fit::h264_peak(level, bps);
+    let peak = fit::h264_peak(level, bps, profile);
     let limit = RateLimit {
         bytes: i64::try_from(peak / 8).unwrap_or(i64::MAX),
         seconds: 1.0,

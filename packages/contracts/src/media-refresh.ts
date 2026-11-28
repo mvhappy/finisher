@@ -5,8 +5,8 @@
 // person saw (`expect`: the new file's fingerprint, from the dry run) and refuses a file changed
 // again since (`INVALID_REQUEST {field: expect, reason: changed}`), committing nothing.
 // `action: keep` keeps the old file (the new fingerprint is declined, so it is never refreshed to
-// on its own and not offered again); `action: relink` (import the file as a new asset and repoint
-// the clips) is not built: no client op repoints a clip yet (owner, 2026-11-27).
+// on its own and not offered again); `action: relink` imports the file as a new asset and repoints
+// every item that showed the old one (`item.relink`, OD2d).
 import { Schema } from "effect";
 
 export const MediaRefreshPayload = Schema.Struct({
@@ -68,6 +68,8 @@ export const MediaRefreshAsset = Schema.Struct({
   holds: Schema.optional(Schema.Array(MediaRefreshHold)),
   refusal: Schema.optional(MediaRefreshRefusal),
   refreshed: Schema.optional(Schema.Struct({ txId: Schema.String, rev: Schema.Number })),
+  /** `action: relink` (OD2d): the file is a new asset, and these items show it now (their ids kept). */
+  relinkedTo: Schema.optional(Schema.Struct({ asset: Schema.String, txId: Schema.String, rev: Schema.Number, items: Schema.Array(Schema.String) })),
   unchanged: Schema.optional(Schema.Literal(true)),
   /** `action: keep`: the new fingerprint is declined, for any asset (it is not offered again). */
   kept: Schema.optional(Schema.Boolean),

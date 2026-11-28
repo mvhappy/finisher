@@ -282,6 +282,9 @@ fn trim_footprint_comes_from_its_diff() {
 fn every_op_has_a_footprint() {
     let p = base();
     let spare = apply(&p, vec![av_asset("$b", secs(10))]).project;
+    let long = apply(&p, vec![av_asset("$long", secs(1000))]);
+    let long_id = long.bindings["$long"].clone();
+    let long = long.project;
     let deleted = apply(&p, vec![delete("c3")]);
     // c2 (video) with effects fx1 and fx2, c3 with an opacity keyframe (Task 14).
     let fx = |kind: &str| -> Op {
@@ -392,6 +395,16 @@ fn every_op_has_a_footprint() {
             fin_core::ItemSlip {
                 item: "c3".into(),
                 delta: secs(1),
+            }
+            .into(),
+            vec!["t2"],
+        ),
+        // 6E Task 28 (OD2d): c3 onto a long asset of its own.
+        (
+            long.clone(),
+            fin_core::ItemRelink {
+                item: "c3".into(),
+                asset: long_id.clone(),
             }
             .into(),
             vec!["t2"],
@@ -702,6 +715,11 @@ fn every_op_has_a_footprint() {
                     && f.uses == [r.item.asset().unwrap().to_string(), r.track.clone()]
             }
             Op::ItemSlip(s) => f.touches == [(s.item.clone(), Touch::Param("sourceIn".into()))],
+            // The item's `asset`, and a use of the new asset (`REMOVED` once it is gone).
+            Op::ItemRelink(r) => {
+                f.touches == [(r.item.clone(), Touch::Param("asset".into()))]
+                    && f.uses == [r.asset.clone()]
+            }
             Op::ItemMove(m) => {
                 f.touches == [(m.item.clone(), Touch::Param("start".into()))]
                     && f.uses == [m.track.clone()]
@@ -735,6 +753,7 @@ fn every_op_has_a_footprint() {
                     == [
                         (s.item.clone(), Touch::Exists),
                         (s.item.clone(), Touch::Edge(Edge::End)),
+                        (s.item.clone(), Touch::Param("asset".into())),
                     ]
                     && f.creates == [s.id.clone()]
             }
@@ -970,7 +989,7 @@ fn every_op_has_a_footprint() {
             "{f:?}"
         );
     }
-    assert_eq!(seen.len(), 62);
+    assert_eq!(seen.len(), 63);
 }
 
 /// What a mask op touches on `item`: its `mask` group, then each mask path.
