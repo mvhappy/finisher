@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_26980511",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Уночі","startMs":1410,"endMs":1890},
+    {"text":"сніжок","startMs":1890,"endMs":2550},
+    {"text":"припорошив","startMs":3070,"endMs":3830},
+    {"text":"свіжий.","startMs":3830,"endMs":4410}
+  ]
+}

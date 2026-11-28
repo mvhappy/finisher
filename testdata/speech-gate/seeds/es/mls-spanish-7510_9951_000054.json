@@ -1,0 +1,24 @@
+{
+  "clip": "mls-spanish-7510_9951_000054",
+  "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+  "words": [
+    {"text":"y","startMs":530,"endMs":740},
+    {"text":"estremecióse","startMs":740,"endMs":2040},
+    {"text":"los","startMs":2900,"endMs":3160},
+    {"text":"montes","startMs":3160,"endMs":3710},
+    {"text":"que","startMs":3710,"endMs":3940},
+    {"text":"derritieron","startMs":3990,"endMs":4950},
+    {"text":"como","startMs":4950,"endMs":5290},
+    {"text":"cera","startMs":5290,"endMs":5860},
+    {"text":"delante","startMs":5860,"endMs":6340},
+    {"text":"de","startMs":6340,"endMs":6540},
+    {"text":"jehová","startMs":6540,"endMs":7240},
+    {"text":"delante","startMs":7690,"endMs":8120},
+    {"text":"del","startMs":8120,"endMs":8300},
+    {"text":"señor","startMs":8300,"endMs":8950},
+    {"text":"de","startMs":8950,"endMs":9080},
+    {"text":"toda","startMs":9080,"endMs":9400},
+    {"text":"la","startMs":9400,"endMs":9560},
+    {"text":"tierra","startMs":9560,"endMs":10090}
+  ]
+}

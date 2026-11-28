@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_33352282",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Я","startMs":1160,"endMs":1390},
+    {"text":"питаю:","startMs":1420,"endMs":1840},
+    {"text":"що","startMs":2230,"endMs":2570},
+    {"text":"за","startMs":2570,"endMs":2700},
+    {"text":"журнал?","startMs":2770,"endMs":3020}
+  ]
+}

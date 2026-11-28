@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_32338487",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Ваня","startMs":790,"endMs":1330},
+    {"text":"найстарший,","startMs":1330,"endMs":2410},
+    {"text":"йому","startMs":2660,"endMs":3010},
+    {"text":"років","startMs":3010,"endMs":3430},
+    {"text":"чотири,","startMs":3430,"endMs":4100},
+    {"text":"а","startMs":4390,"endMs":4500},
+    {"text":"тим,","startMs":4500,"endMs":5030},
+    {"text":"мабуть,","startMs":5140,"endMs":5670},
+    {"text":"по","startMs":5860,"endMs":6010},
+    {"text":"три.","startMs":6010,"endMs":6510}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "clip": "cv-common_voice_pt_27023139",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Bem,","startMs":0,"endMs":280},
+    {"text":"digitalizar","startMs":610,"endMs":1570},
+    {"text":"Don","startMs":1570,"endMs":1920},
+    {"text":"Quixote","startMs":2130,"endMs":2760},
+    {"text":"é","startMs":2760,"endMs":2800},
+    {"text":"um","startMs":2800,"endMs":2980},
+    {"text":"passo","startMs":3570,"endMs":4030},
+    {"text":"para","startMs":4110,"endMs":4290},
+    {"text":"levar","startMs":4290,"endMs":4580},
+    {"text":"a","startMs":4580,"endMs":4640},
+    {"text":"cultura","startMs":4640,"endMs":5010},
+    {"text":"a","startMs":5010,"endMs":5090},
+    {"text":"todos.","startMs":5090,"endMs":5600}
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_uk_23585224",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Та","startMs":770,"endMs":870},
+    {"text":"що","startMs":870,"endMs":1070},
+    {"text":"вдієш,","startMs":1070,"endMs":1810},
+    {"text":"облуду","startMs":1910,"endMs":2290},
+    {"text":"запущено,","startMs":2290,"endMs":3010},
+    {"text":"і","startMs":3060,"endMs":3140},
+    {"text":"великоросам","startMs":3140,"endMs":3730},
+    {"text":"від","startMs":3730,"endMs":3910},
+    {"text":"неї","startMs":3910,"endMs":4120},
+    {"text":"важко","startMs":4120,"endMs":4440},
+    {"text":"відмовитися","startMs":4440,"endMs":5210}
+  ]
+}

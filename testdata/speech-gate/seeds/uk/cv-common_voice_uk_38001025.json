@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_38001025",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Її","startMs":740,"endMs":1050},
+    {"text":"понесли","startMs":1050,"endMs":1570},
+    {"text":"на","startMs":1570,"endMs":1760},
+    {"text":"руках.","startMs":1760,"endMs":2240}
+  ]
+}

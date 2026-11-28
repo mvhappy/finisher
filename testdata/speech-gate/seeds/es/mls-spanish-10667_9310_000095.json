@@ -1,0 +1,28 @@
+{
+  "clip": "mls-spanish-10667_9310_000095",
+  "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+  "words": [
+    {"text":"no","startMs":260,"endMs":490},
+    {"text":"sé","startMs":490,"endMs":740},
+    {"text":"lo","startMs":740,"endMs":890},
+    {"text":"que","startMs":890,"endMs":1030},
+    {"text":"tengo","startMs":1030,"endMs":1480},
+    {"text":"pero","startMs":1850,"endMs":2100},
+    {"text":"experimento","startMs":2100,"endMs":2880},
+    {"text":"tal","startMs":2880,"endMs":3090},
+    {"text":"espanto","startMs":3090,"endMs":3680},
+    {"text":"esta","startMs":3680,"endMs":3990},
+    {"text":"noche","startMs":3990,"endMs":4390},
+    {"text":"que","startMs":4390,"endMs":4500},
+    {"text":"apenas","startMs":4500,"endMs":5020},
+    {"text":"puedo","startMs":5020,"endMs":5430},
+    {"text":"sostenerme","startMs":5430,"endMs":6250},
+    {"text":"no","startMs":7030,"endMs":7250},
+    {"text":"sé","startMs":7250,"endMs":7500},
+    {"text":"de","startMs":7500,"endMs":7670},
+    {"text":"que","startMs":7670,"endMs":7820},
+    {"text":"proviene","startMs":7820,"endMs":8400},
+    {"text":"quisiera","startMs":8860,"endMs":9390},
+    {"text":"saberlo","startMs":9390,"endMs":9980}
+  ]
+}
