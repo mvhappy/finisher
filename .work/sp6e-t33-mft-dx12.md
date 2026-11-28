@@ -17,4 +17,7 @@ after the per-machine quality check; an MF export never signals a level its stre
 - The owner decision above (spec 6 §6.1, plan Task 33 note).
 
 ## Last verification
-- See the latest commit's Windows and Linux runs (report of 2026-11-28).
+- Windows (FIN_REQUIRE_PLATFORM_CODECS=1): mf_encode 16/16, media_render_t5 windows_h264
+  10/10, probe_mf 4/4, policy 10/10, codecs lib mf:: 15/15, media_render_platform 1/1.
+- Linux: pnpm gates 59/59, cargo test -p fin-codecs, -p fin-media --test policy,
+  -p fin-errors; clippy fin-workers/fin-codecs/fin-media all targets.
