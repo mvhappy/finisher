@@ -118,6 +118,7 @@ describe("the terminal gate", () => {
     ["plugin", "rm", ID],
     ["plugin", "enable", ID],
     ["plugin", "disable", ID],
+    ["plugin", "agents", ID, "allow"],
   ];
 
   // Every mutating command's gate is the one `requireTty` check, which the in-process runs reach
@@ -562,5 +563,104 @@ describe("plugin rm, enable and disable", () => {
     // A plugin that is not there is an error; a bad id is a usage error.
     expect((await run(["plugin", "rm", "@acme/pack"])).code).not.toBe(0);
     expect((await run(["plugin", "rm", "not-an-id"])).code).toBe(2);
+  });
+});
+
+/** The installed row as `plugin info --json` has it. */
+async function infoRow(id: string): Promise<{ agentsUnasked?: boolean } | undefined> {
+  const r = await run(["plugin", "info", id, "--json"], NOT_A_TERMINAL);
+  return (JSON.parse(r.out) as { installed?: { agentsUnasked?: boolean } }).installed;
+}
+
+// 8J Task 2 (#873): "agents may call this plugin unasked", the plan's tick, as `--agents allow|ask`
+// on install and update (sent only when the plan offers it, as `fin` does), `plugin agents <id>
+// allow|ask` afterwards (`plugin.agents.set`), and `plugin info` showing the record.
+describe("plugin agents", () => {
+  test("install_ticks_with_the_flag_and_asks_without_it", { timeout: 90_000 }, async () => {
+    await start();
+    await addTeam(registry({ packages: [code("1.0.0", [{ perm: "project:read" }, NET]), code("1.0.0", [{ perm: "project:read" }, NET], "@acme/other"), "@acme/pack@1.0.0"] }));
+    // The flag takes allow or ask: anything else is a usage error before anything is planned.
+    expect((await run(["plugin", "install", ID, "--agents", "maybe"], person(ID))).code).toBe(2);
+    const p = person(ID);
+    const r = await run(["plugin", "install", ID, "--agents", "allow"], p);
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    const shown = p.shown.join("\n");
+    expect(shown).toContain("Agents: it can reach the network or use secrets");
+    expect(shown).toContain("and lets agents call it without asking you");
+    expect((await infoRow(ID))?.agentsUnasked).toBe(true);
+    const info = await run(["plugin", "info", ID], NOT_A_TERMINAL);
+    expect(info.out).toContain("  agents: may call it without asking you (finisherd plugin agents @acme/tool ask to change)");
+    // Without the flag the record is ask, and the plan says how to tick it.
+    const q = person("@acme/other");
+    expect((await run(["plugin", "install", "@acme/other"], q)).code).toBe(0);
+    expect(q.shown.join("\n")).toContain("add --agents allow");
+    expect((await infoRow("@acme/other"))?.agentsUnasked).toBe(false);
+    expect((await run(["plugin", "info", "@acme/other"], NOT_A_TERMINAL)).out).toContain("  agents: ask you before calling it");
+    // A plan that does not offer it: the flag is not sent, and the person is told.
+    const c = person("yes");
+    const pack = await run(["plugin", "install", "@acme/pack", "--agents", "allow"], c);
+    expect(pack.err).toBe("");
+    expect(pack.code).toBe(0);
+    expect(c.shown.join("\n")).toContain("--agents does not apply: @acme/pack holds neither net nor secrets");
+    expect((await infoRow("@acme/pack"))?.agentsUnasked).toBeUndefined();
+    expect((await run(["plugin", "info", "@acme/pack"], NOT_A_TERMINAL)).out).not.toContain("agents:");
+  });
+
+  test("agents_command_sets_the_record_once_confirmed", { timeout: 90_000 }, async () => {
+    await start();
+    await addTeam(registry({ packages: [code("1.0.0", [{ perm: "project:read" }, NET]), "@acme/pack@1.0.0"] }));
+    expect((await run(["plugin", "install", ID], person(ID))).code).toBe(0);
+    expect((await run(["plugin", "install", "@acme/pack"], person("yes"))).code).toBe(0);
+    // Anything but y changes nothing.
+    const no = person("no");
+    expect((await run(["plugin", "agents", ID, "allow"], no)).err).toContain("CONFIRMATION_REQUIRED");
+    expect(no.shown.join("\n")).toContain(`This lets agents call ${ID} without asking you.`);
+    expect((await infoRow(ID))?.agentsUnasked).toBe(false);
+    const yes = await run(["plugin", "agents", ID, "allow"]);
+    expect(yes.err).toBe("");
+    expect(yes.out).toContain(`Agents may now call ${ID} without asking you.`);
+    expect((await infoRow(ID))?.agentsUnasked).toBe(true);
+    const back = await run(["plugin", "agents", ID, "ask"]);
+    expect(back.out).toContain(`Agents now ask you before calling ${ID}.`);
+    expect((await infoRow(ID))?.agentsUnasked).toBe(false);
+    // Newest first.
+    expect(await audited("plugin.agents")).toMatchObject([
+      { outcome: "ok", details: { pluginId: ID, unasked: false } },
+      { outcome: "ok", details: { pluginId: ID, unasked: true } },
+    ]);
+    // Usage: allow or ask, one id; a plugin holding neither net nor secrets is refused by the server.
+    for (const argv of [["plugin", "agents", ID], ["plugin", "agents", ID, "maybe"], ["plugin", "agents", "not-an-id", "ask"], ["plugin", "agents", ID, "ask", "more"]]) {
+      expect((await run(argv)).code, argv.join(" ")).toBe(2);
+    }
+    const pack = await run(["plugin", "agents", "@acme/pack", "allow"]);
+    expect(pack.code).not.toBe(0);
+    expect(pack.err).toContain("INVALID_REQUEST");
+  });
+
+  test("an_update_that_widens_resets_the_tick_unless_given_again", { timeout: 90_000 }, async () => {
+    await start();
+    const reg = registry({ packages: [code("1.0.0", [{ perm: "project:read" }, NET])] });
+    await addTeam(reg);
+    expect((await run(["plugin", "install", ID, "--agents", "allow"], person(ID))).code).toBe(0);
+    // An update asking for nothing more keeps it, and says so.
+    publish(reg, { packages: [code("1.1.0", [{ perm: "project:read" }, NET])] });
+    expect((await run(["registry", "refresh"], NOT_A_TERMINAL)).code).toBe(0);
+    const kept = person(ID);
+    expect((await run(["plugin", "update", ID], kept)).code).toBe(0);
+    expect(kept.shown.join("\n")).toContain("Agents may call it without asking you now; this update keeps that (--agents ask to change).");
+    expect((await infoRow(ID))?.agentsUnasked).toBe(true);
+    // Another origin: the record goes back to ask, and the plan says so.
+    publish(reg, { packages: [code("1.2.0", [{ perm: "project:read" }, { perm: "net", origins: ["https://api.example.org", "https://b.example.org"] }])] });
+    expect((await run(["registry", "refresh"], NOT_A_TERMINAL)).code).toBe(0);
+    const reset = person(ID);
+    expect((await run(["plugin", "update", ID], reset)).code).toBe(0);
+    expect(reset.shown.join("\n")).toContain("This update widens what it can reach, so agents ask you again unless you add --agents allow.");
+    expect((await infoRow(ID))?.agentsUnasked).toBe(false);
+    // Ticked again with the flag on a widening update.
+    publish(reg, { packages: [code("1.3.0", [{ perm: "project:read" }, { perm: "net", origins: ["https://api.example.org", "https://b.example.org", "https://c.example.org"] }])] });
+    expect((await run(["registry", "refresh"], NOT_A_TERMINAL)).code).toBe(0);
+    expect((await run(["plugin", "update", ID, "--agents", "allow"], person(ID))).code).toBe(0);
+    expect((await infoRow(ID))?.agentsUnasked).toBe(true);
   });
 });
