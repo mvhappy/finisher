@@ -17,4 +17,4 @@ Owner review; on landing, the merge deletes this file.
 ## Last verification (2026-11-28)
 - finisherd tsc: pass; vitest list (analysis-, library/, plugins-, models, agent-jobs-modes, picker): 841 pass
 - cargo test -p fin-plugin-api -p fin -p fin-errors (FIN_REQUIRE_SERVER=1): pass
-- cargo clippy --workspace --all-targets -D warnings: pass; node scripts/gates.mjs: see final run
+- cargo clippy --workspace --all-targets -D warnings: pass; node scripts/gates.mjs: all 59 pass
