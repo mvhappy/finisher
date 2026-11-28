@@ -6,7 +6,6 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { SandboxStatus } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { agentWarnings } from "../src/agent/warnings.ts";
@@ -279,7 +278,8 @@ describe("a failed read", () => {
     expect(get.warning()?.details).toMatchObject({ attempts: 2 });
   });
 
-  test("close_ends_a_read_in_flight_and_kills_its_shells", async () => {
+  // Windows has no login shell to start (`resolveLoginPath` answers nothing there), so no read is in flight to end.
+  test.skipIf(WIN)("close_ends_a_read_in_flight_and_kills_its_shells", async () => {
     // Re-review O5: a stopping server does not wait on a hanging startup file, nor leave it running.
     const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
     const get = loginPathResolver({ parent });
@@ -301,7 +301,8 @@ describe("a failed read", () => {
   test("a_read_in_flight_keeps_no_process_alive_and_its_shells_go_with_it", () => {
     // Re-review O5: the shells' timers and pipes are unref'd, and an exiting process kills them.
     const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
-    const mod = fileURLToPath(new URL("../src/sandbox/login-path.ts", import.meta.url));
+    // A file URL, not a path: an ESM loader on Windows reads `c:\…` as a URL scheme.
+    const mod = new URL("../src/sandbox/login-path.ts", import.meta.url).href;
     const script = `import(${JSON.stringify(mod)}).then((m) => { void m.resolveLoginPath({ parent: ${JSON.stringify(parent)} }); });`;
     const t0 = Date.now();
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 15_000 });
