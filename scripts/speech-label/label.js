@@ -24,7 +24,7 @@
   };
 
   const { spaceSpan, soundText, wheelPx } = globalThis.SpeechLabelPlay;
-  const CONTEXT_MS = 150; // heard on each side of a marked word while "context" is on
+  const CONTEXT_MS = 150; // heard on each side of a marked word with "context" ticked (C; off on load)
   let line = { loaded: false }; // what the sound line shows
   let seq = 0; // the current play's number, so an old play's animation stops
   const player = globalThis.SpeechLabelSound.create(() => { if (clip) { draw(); if (!line.error) setSound(soundOf()); } });
@@ -259,24 +259,37 @@
     syncScroll();
   }
 
-  // The scrollbar under the picture: its track is the whole clip, its thumb the view.
-  let scrollWant; // the scrollLeft this page last set, so its own scroll event is not taken back
+  // The bar under the picture: the track is the whole clip, the thumb the view. Dragging moves
+  // the view; a press outside the thumb first centres the view there.
   function syncScroll() {
-    const sc = $("scroller"), inner = $("scrollinner"), d = durMs(), w = view.b - view.a;
-    const iw = Math.max(sc.clientWidth, Math.round((sc.clientWidth * d) / w));
-    if (inner.style.width !== `${iw}px`) inner.style.width = `${iw}px`;
-    const left = Math.round((view.a / d) * iw);
-    if (Math.abs(sc.scrollLeft - left) >= 1) { scrollWant = left; sc.scrollLeft = left; }
+    const d = durMs(), th = $("thumb").style;
+    th.left = `${(view.a / d) * 100}%`;
+    th.width = `${((view.b - view.a) / d) * 100}%`;
   }
-  $("scroller").addEventListener("scroll", () => {
-    const sc = $("scroller");
+  let bar;
+  const track = $("scroller");
+  track.addEventListener("pointerdown", (e) => {
     if (!clip) return;
-    if (scrollWant !== undefined && Math.abs(sc.scrollLeft - scrollWant) < 1.5) { scrollWant = undefined; return; }
-    scrollWant = undefined;
-    const w = view.b - view.a, a = (sc.scrollLeft / sc.scrollWidth) * durMs();
+    const r = track.getBoundingClientRect(), w = view.b - view.a, ms = ((clientXOf(e) - r.left) / r.width) * durMs();
+    if (ms < view.a || ms > view.b) { view = clamp(ms - w / 2, ms + w / 2); draw(); }
+    bar = { x: e.clientX, a: view.a };
+    track.setPointerCapture(e.pointerId);
+  });
+  // Firefox reports a captured pointer that leaves the window at clientX 0, on either side: one
+  // that was last in the right half left on the right, so it is taken as the window's edge.
+  let lastX = 0;
+  function clientXOf(e) {
+    const x = e.clientX === 0 && lastX > innerWidth / 2 ? innerWidth : e.clientX;
+    lastX = x;
+    return x;
+  }
+  track.addEventListener("pointermove", (e) => {
+    if (!bar) return;
+    const w = view.b - view.a, a = bar.a + ((clientXOf(e) - bar.x) / track.getBoundingClientRect().width) * durMs();
     view = clamp(a, a + w);
     draw();
   });
+  for (const ev of ["pointerup", "pointercancel"]) track.addEventListener(ev, () => { bar = undefined; });
 
   function words() {
     const box = $("words");
@@ -372,7 +385,7 @@
   // Where the pointer is, in the canvas's own pixels (its drawn width over its shown width).
   function pointer(e) {
     const c = e.currentTarget, r = c.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * c.width, w: c.width };
+    return { x: ((clientXOf(e) - r.left) / r.width) * c.width, w: c.width };
   }
   // Only the current word's edges can be dragged; a press inside another marked word makes it
   // current; anywhere else, a drag marks the current word afresh.
@@ -386,18 +399,23 @@
       }
     }
     const at0 = msOf(x, w);
-    const hit = clip.marks.findIndex((k, i) => i !== cur && k.startMs !== undefined && at0 >= k.startMs && at0 <= k.endMs);
-    if (hit !== -1) { cur = hit; focusWord(); playWord(); return; }
-    const [lo, hi] = room(cur);
-    const at = Math.max(lo, Math.min(hi, at0));
-    snapshot();
-    clip.marks[cur] = { startMs: at, endMs: Math.min(hi, at + 1) };
-    drag = { edge: "endMs", i: cur, from: at };
-    changed();
+    const hit = clip.marks.findIndex((k) => k.startMs !== undefined && at0 >= k.startMs && at0 <= k.endMs);
+    if (hit !== -1 && hit !== cur) { cur = hit; focusWord(); playWord(); return; }
+    // Inside the current word a click plays it; anywhere a press marks only once it moves.
+    drag = { press: x, at0, i: cur, inside: hit === cur };
   }
   function move(e) {
     if (!drag) return;
-    const { x, w } = pointer(e), m = clip.marks[drag.i], [lo, hi] = room(drag.i);
+    const { x, w } = pointer(e);
+    if (drag.press !== undefined) {
+      if (Math.abs(x - drag.press) < 3 * devicePixelRatio) return;
+      const [lo, hi] = room(drag.i), at = Math.max(lo, Math.min(hi, drag.at0));
+      snapshot();
+      clip.marks[drag.i] = { startMs: at, endMs: Math.min(hi, at + 1) };
+      drag = { edge: "endMs", i: drag.i, from: at };
+      words();
+    }
+    const m = clip.marks[drag.i], [lo, hi] = room(drag.i);
     let at = Math.max(lo, Math.min(hi, msOf(x, w)));
     if (drag.from !== undefined) { m.startMs = Math.min(drag.from, at); m.endMs = Math.max(drag.from + 1, at, m.startMs + 1); m.endMs = Math.min(m.endMs, hi); }
     else if (drag.edge === "startMs") m.startMs = Math.min(at, m.endMs - 1);
@@ -406,6 +424,7 @@
   }
   function up() {
     if (!drag) return;
+    if (drag.press !== undefined) { const play = drag.inside; drag = undefined; if (play) playWord(); return; }
     const m = clip.marks[drag.i];
     drag = undefined;
     if (m.endMs - m.startMs < 10) msg("a very short word: drag across the whole word, or nudge its end");
@@ -435,10 +454,8 @@
   on("save", save);
   // A select keeps the focus after a choice and would take Space and the letter keys: give it back.
   for (const id of ["reason", "slow", "context"]) $(id).addEventListener("change", (e) => e.target.blur());
-  $("context").checked = store.get("speech-label:context") !== false;
-  $("context").addEventListener("change", (e) => store.set("speech-label:context", e.target.checked));
   // The first click or key press anywhere starts the sound output, so it is awake before a play.
-  for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => player.wake(), true);
+  for (const ev of ["pointerdown", "pointerup", "keydown"]) addEventListener(ev, () => player.wake(), true); // a touch counts on its release
   $("langsel").onchange = async (e) => {
     e.target.blur();
     lang = e.target.value;
@@ -451,15 +468,17 @@
     c.addEventListener("pointerdown", (e) => { c.setPointerCapture(e.pointerId); down(e); });
     c.addEventListener("pointermove", move);
     c.addEventListener("pointerup", up);
-    // Wheel or trackpad: along time (lines and pages in pixels, the dominant axis); with Ctrl or
-    // Cmd (a pinch too), zoom at the pointer, in proportion to the movement.
-    c.addEventListener("wheel", (e) => {
+  }
+  // Wheel or trackpad, on the picture or the bar: along time (lines and pages in pixels, the
+  // dominant axis); with Ctrl or Cmd (a pinch too), zoom at the pointer, in proportion.
+  for (const el of [$("wave"), $("spec"), track]) {
+    el.addEventListener("wheel", (e) => {
       e.preventDefault();
       if (!clip) return;
-      const r = c.getBoundingClientRect(), { x, w } = pointer(e);
+      const r = el.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) {
         const dy = (e.deltaY || 0) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.width : 1);
-        return zoom(Math.min(4, Math.max(0.25, Math.exp(dy / 300))), msOf(x, w));
+        return zoom(Math.min(4, Math.max(0.25, Math.exp(dy / 300))), view.a + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (view.b - view.a));
       }
       const d = (wheelPx(e, r.width) / r.width) * (view.b - view.a);
       view = clamp(view.a + d, view.b + d);
@@ -472,8 +491,10 @@
     if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); $("undo").click(); }
     else if ((e.ctrlKey || e.metaKey) && k === "s") { e.preventDefault(); save(); }
     else if (e.ctrlKey || e.metaKey || e.altKey) return; // the browser's own (print, find, paste …)
+    else if (e.repeat && " pPgGvV".includes(k)) e.preventDefault(); // a held key plays once
     else if (k === " ") { e.preventDefault(); if (e.target.blur && e.target !== document.body) e.target.blur(); playWord(); } // a focused button or box would take the key too
     else if (k === "p" || k === "P") $("playclip").click();
+    else if (k === "c" || k === "C") $("context").click();
     else if (k === "ArrowLeft") $("prev").click();
     else if (k === "ArrowRight") $("next").click();
     else if (k === "[") nudge("start", -NUDGE);

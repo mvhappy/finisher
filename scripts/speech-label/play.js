@@ -5,11 +5,12 @@
 "use strict";
 (() => {
   /** A 16-bit mono PCM WAV of `samples` (one channel, `rate` Hz) from `aMs` to `bMs`, clamped to
-   * the clip; an empty span gives a WAV with no samples. */
-  function wav(samples, rate, aMs, bMs) {
+   * the clip, after `leadMs` of silence; an empty span gives a WAV with only the silence. */
+  function wav(samples, rate, aMs, bMs, leadMs = 0) {
     const i0 = Math.max(0, Math.min(samples.length, Math.round((aMs / 1000) * rate)));
     const i1 = Math.max(i0, Math.min(samples.length, Math.round((bMs / 1000) * rate)));
-    const n = i1 - i0;
+    const z = Math.max(0, Math.round((leadMs / 1000) * rate));
+    const n = z + i1 - i0;
     const out = new Uint8Array(44 + 2 * n);
     const v = new DataView(out.buffer);
     const tag = (at, s) => { for (let k = 0; k < 4; k++) out[at + k] = s.charCodeAt(k); };
@@ -18,7 +19,7 @@
     v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
     tag(36, "data"); v.setUint32(40, 2 * n, true);
     for (let k = 0; k < n; k++) {
-      const x = Math.max(-1, Math.min(1, samples[i0 + k] || 0));
+      const x = k < z ? 0 : Math.max(-1, Math.min(1, samples[i0 + k - z] || 0));
       v.setInt16(44 + 2 * k, x < 0 ? Math.round(x * 0x8000) : Math.round(x * 0x7fff), true);
     }
     return out;

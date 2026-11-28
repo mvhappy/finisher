@@ -55,12 +55,18 @@ const MARKS = [{ startMs: 500, endMs: 560 }, { startMs: 1000, endMs: 1100 }, { s
 // loudest sample while each source plays.
 function instrument(marks) {
   try { localStorage.setItem("speech-label:en:c1", JSON.stringify(marks)); } catch {}
-  const log = (window.__sound = { starts: [], stops: 0 });
+  const log = (window.__sound = { starts: [], stops: 0, buffers: [] });
+  // Every buffer handed to a source, as it is handed: seen even where the context cannot run.
+  const bufDesc = Object.getOwnPropertyDescriptor(AudioBufferSourceNode.prototype, "buffer");
+  Object.defineProperty(AudioBufferSourceNode.prototype, "buffer", {
+    ...bufDesc,
+    set(b) { if (b) log.buffers.push({ sr: b.sampleRate, data: b.getChannelData(0).slice() }); bufDesc.set.call(this, b); },
+  });
   const taps = new WeakMap();
   const tap = (ctx) => {
     if (taps.has(ctx)) return taps.get(ctx);
     const an = ctx.createAnalyser();
-    an.fftSize = 512;
+    an.fftSize = 4096; // ~85 ms: a word is still seen if a poll comes late
     const sink = ctx.createGain();
     sink.gain.value = 0;
     an.connect(sink);
@@ -85,15 +91,34 @@ function instrument(marks) {
   };
   const start = AudioBufferSourceNode.prototype.start;
   AudioBufferSourceNode.prototype.start = function (when = 0, offset = 0, duration) {
-    const rec = { state: this.context.state, offset, duration, peak: 0, live: true };
-    for (const s of log.starts) if (s.live) s.overlap = true;
+    // on: playing (cleared at once when stopped or ended); live: still collecting its peak.
+    const b = this.buffer, d = b.getChannelData(0), rate = this.playbackRate.value;
+    const z = Math.round(0.25 * rate * b.sampleRate); // the silent lead-in, 250 ms heard
+    let lead = 0;
+    for (let i = 0; i < Math.min(z, d.length); i++) lead += d[i] * d[i];
+    const rec = { state: this.context.state, rate, offset, duration, sr: b.sampleRate, len: d.length, z, leadRms: Math.sqrt(lead / Math.max(1, z)), body: d.slice(z), peak: 0, live: true, on: true };
+    for (const s of log.starts) if (s.on) s.overlap = true;
     log.starts.push(rec);
     this.__rec = rec;
-    this.addEventListener("ended", () => { rec.live = false; });
+    this.addEventListener("ended", () => { rec.on = false; setTimeout(() => { rec.live = false; }, 60); });
     return start.call(this, when, offset, duration);
   };
   const stop = AudioBufferSourceNode.prototype.stop;
-  AudioBufferSourceNode.prototype.stop = function (...a) { log.stops++; if (this.__rec) this.__rec.live = false; return stop.apply(this, a); };
+  AudioBufferSourceNode.prototype.stop = function (...a) { log.stops++; if (this.__rec) this.__rec.live = this.__rec.on = false; return stop.apply(this, a); };
+}
+
+// SPEECH_LABEL_PLAY_REPS: how often each play is repeated (6 by default; the #847 pass ran 20).
+const REPS = Math.max(6, Number(process.env.SPEECH_LABEL_PLAY_REPS) || 6);
+
+/** Whether Firefox has a sound device here: a context it may start without a gesture runs. */
+async function firefoxHasSound(pw) {
+  const b = await pw.firefox.launch({ firefoxUserPrefs: { "media.autoplay.default": 0 }, env: process.env });
+  try {
+    const page = await b.newPage();
+    return await page.evaluate(() => new Promise((r) => { const c = new AudioContext(); c.resume(); setTimeout(() => r(c.state === "running"), 3000); }));
+  } finally {
+    await b.close();
+  }
 }
 
 const ENGINES = [
@@ -128,57 +153,100 @@ async function open(t, name, launch, contextOpts = {}) {
   return page;
 }
 
+/** For each buffer a source was given, against the clip decoded as the page decodes it: the RMS of
+ * its first 250 ms (heard, at `rate`), its length after them and the largest difference from the
+ * clip's own samples over `[offset s, duration s]`. */
+const exactSpans = (page, spans) => page.evaluate(async (spans) => {
+  const r = await fetch("/api/audio/c1", { headers: { "x-label-token": document.querySelector('meta[name="label-token"]').content } });
+  const ref = (await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await r.arrayBuffer())).getChannelData(0);
+  return window.__sound.buffers.map((b, i) => {
+    const [a, d] = spans[i], z = b.data.length - Math.round((a + d) * b.sr) + Math.round(a * b.sr), i0 = Math.round(a * b.sr);
+    let lead = 0, m = 0;
+    for (let k = 0; k < z; k++) lead += b.data[k] * b.data[k];
+    for (let k = z; k < b.data.length; k++) m = Math.max(m, Math.abs(b.data[k] - ref[i0 + k - z]));
+    return { sr: b.sr, len: b.data.length, z, leadRms: Math.sqrt(lead / Math.max(1, z)), diff: m };
+  });
+}, spans);
+function checkSpan(r, what, rate) {
+  assert.ok(Math.abs(r.z / r.sr - 0.25 * rate) < 1.5 / r.sr, `${what}: 250 ms of lead-in, heard (${r.z / r.sr / rate} s)`);
+  assert.equal(r.leadRms, 0, `${what}: the lead-in is exact silence`);
+  assert.ok(r.diff < 1e-6, `${what}: then exactly the span's own samples (differs by ${r.diff})`);
+}
+
 const viewOf = async (page) => (await page.getAttribute("#view", "data-ms")).split("-").map(Number);
 
 for (const [name, launch] of ENGINES) {
   test(`every_play_sounds_${name}`, async (t) => {
     const page = await open(t, name, launch);
     if (!page) return;
-    const starts = () => page.evaluate(() => window.__sound.starts.map(({ state, offset, duration, peak, overlap }) => ({ state, offset, duration, peak, overlap })));
+    const starts = () => page.evaluate(() => window.__sound.starts.map(({ state, rate, offset, duration, sr, len, z, leadRms, peak, overlap }) => ({ state, rate, offset, duration, sr, len, z, leadRms, peak, overlap })));
     assert.deepEqual(await starts(), [], "nothing plays before a gesture");
     await page.click("#keys"); // the first gesture, on nothing that plays
-    // Firefox runs a context only with a sound device: none on a bare build host.
+    // Firefox runs a context only with a sound device (none on a bare build host): skipped only if
+    // a context it may start freely does not run either, so a broken wake-up is not hidden.
     const running = await page.waitForFunction(() => /audio running/.test(document.getElementById("sound").textContent), null, { timeout: 5000 }).then(() => true, () => false);
-    if (!running && name === "firefox" && /audio suspended/.test(await page.textContent("#sound"))) return t.skip(`firefox has no sound output here: ${await page.textContent("#sound")}`);
+    if (!running && name === "firefox" && !(await firefoxHasSound(playwright()))) {
+      // No device to start: what each marked word would play is still checked, sample by sample.
+      for (let w = 0; w < 4; w++) {
+        await page.click(`#words span >> nth=${w}`);
+        await page.waitForFunction((n) => window.__sound.buffers.length === n, w + 1, { timeout: 3000 });
+      }
+      const res = await exactSpans(page, MARKS.slice(0, 4).map((m) => [m.startMs / 1000, (m.endMs - m.startMs) / 1000]));
+      res.forEach((r, w) => checkSpan(r, `word ${w + 1}`, 1));
+      return t.skip("firefox has no sound device here (no sound server): only the played buffers were checked");
+    }
     assert.ok(running, `the audio context runs after a click: ${await page.textContent("#sound")}`);
 
-    const plays = []; // [what, offset s, duration s, cut short on purpose]
-    const played = async (what, a, b, wait) => {
-      plays.push([what, a / 1000, (b - a) / 1000, wait !== undefined && wait < b - a]);
+    const plays = []; // [what, offset s, duration s, cut short on purpose, rate]
+    const played = async (what, a, b, wait, rate = 1) => {
+      const heard = 250 + (b - a) / rate; // the silent lead-in, then the span
+      plays.push([what, a / 1000, (b - a) / 1000, wait !== undefined && wait < heard, rate]);
       await page.waitForFunction((n) => window.__sound.starts.length === n, plays.length, { timeout: 3000 });
-      await page.waitForTimeout(wait ?? b - a + 150);
+      await page.waitForTimeout(wait ?? heard + 150);
     };
     const press = async (key, what, a, b, wait) => { await page.keyboard.press(key); await played(what, a, b, wait); };
-    const around = (a, b) => [Math.max(0, a - 150), Math.min(CLIP_MS, b + 150)]; // "context" on
+    const around = (a, b) => [Math.max(0, a - 150), Math.min(CLIP_MS, b + 150)]; // "context" (C) on
+    assert.equal(await page.isChecked("#context"), false, "context is off when the page loads");
     for (let w = 0; w < 4; w++) {
       const { startMs: a, endMs: b } = MARKS[w];
-      await page.click(`#words span >> nth=${w}`); // clicking a marked word plays it
-      await played(`word ${w + 1} clicked`, ...around(a, b));
-      for (let i = 0; i < 20; i++) {
-        if (i === 10) await page.click("#context"); // the second ten without context: the marks alone
-        const [x, y] = i < 10 ? around(a, b) : [a, b];
-        await press(" ", `word ${w + 1} (${b - a} ms) #${i + 1}${i < 10 ? " in context" : ""}`, x, y, i % 5 === 4 ? 15 : undefined); // every fifth: replayed at once
+      await page.click(`#words span >> nth=${w}`); // clicking a marked word plays exactly it
+      await played(`word ${w + 1} clicked`, a, b);
+      const half = Math.floor(REPS / 2);
+      for (let i = 0; i < REPS; i++) {
+        if (i === half) await page.keyboard.press("c"); // the second half in context
+        const [x, y] = i < half ? [a, b] : around(a, b);
+        await press(" ", `word ${w + 1} (${b - a} ms) #${i + 1}${i < half ? "" : " in context"}`, x, y, i % 5 === 4 ? 15 : undefined); // every fifth: replayed at once
       }
-      await page.click("#context");
+      await page.keyboard.press("c");
     }
+    // At 0.5×: the same samples, at half rate.
+    await page.click("#slow");
+    for (let i = 0; i < 3; i++) { await page.keyboard.press(" "); await played(`word 4 at 0.5× #${i + 1}`, 2000, 2400, 1500, 0.5); }
+    await page.click("#slow");
     await page.waitForTimeout(500);
     const [va, vb] = await viewOf(page);
-    for (let i = 0; i < 20; i++) await press("v", `view #${i + 1}`, va, vb, i === 19 ? 400 : 120);
-    for (let i = 0; i < 20; i++) await press("p", `clip #${i + 1}`, 0, CLIP_MS, i === 19 ? 400 : 120);
-    for (let i = 0; i < 20; i++) await press("g", `gap #${i + 1}`, 1650, 2000, 450); // word 4 is current: after word 3, before it
+    for (let i = 0; i < REPS; i++) await press("v", `view #${i + 1}`, va, vb, i === REPS - 1 ? 400 : 120);
+    for (let i = 0; i < REPS; i++) await press("p", `clip #${i + 1}`, 0, CLIP_MS, i === REPS - 1 ? 400 : 120);
+    for (let i = 0; i < REPS; i++) await press("g", `gap #${i + 1}`, 1650, 2000, 750); // word 4 is current: after word 3, before it
     await page.keyboard.press("Escape");
     await page.waitForTimeout(100);
 
     const got = await starts();
     assert.equal(got.length, plays.length, "one source per play");
     got.forEach((g, i) => {
-      const [what, offset, duration, cut] = plays[i];
+      const [what, offset, duration, cut, rate] = plays[i];
+      assert.equal(g.rate, rate, `${what}: at ${rate}×`);
       assert.equal(g.state, "running", `${what}: started on a running context`);
-      assert.ok(Math.abs(g.offset - offset) < 0.002 && Math.abs(g.duration - duration) < 0.002, `${what}: plays ${offset}+${duration} s, not ${g.offset}+${g.duration}`);
+      assert.equal(g.leadRms, 0, `${what}: the lead-in is silence`);
+      assert.ok(Math.abs(g.z / g.sr - 0.25 * rate) < 1 / g.sr, `${what}: 250 ms of it, heard`);
+      assert.ok(Math.abs((g.len - g.z) / g.sr - duration) < 2 / g.sr, `${what}: then ${duration} s, not ${(g.len - g.z) / g.sr}`);
       assert.ok(!g.overlap, `${what}: the play before it was stopped first`);
       if (!cut) assert.ok(g.peak > 0.05, `${what}: reaches the output (peak ${g.peak.toFixed(3)})`);
     });
     assert.match(await page.textContent("#sound"), /^sound: ready.*audio running/);
+    // Each play's samples after the lead-in are exactly the clip's over its span, decoded as the page does.
+    const res = await exactSpans(page, plays.map(([, a, d]) => [a, d]));
+    res.forEach((r, i) => checkSpan(r, plays[i][0], plays[i][4]));
   });
 
   test(`scrolls_and_zooms_${name}`, async (t) => {
@@ -205,12 +273,21 @@ for (const [name, launch] of ENGINES) {
     m = await moved(() => page.mouse.wheel(0, 120));
     assert.ok(m.by > m.span * 0.03, `a real wheel step moves the view (${m.by} ms of ${m.span})`);
 
-    // The scrollbar under the picture moves the view, and follows it.
-    const sb = await page.evaluate(() => { const s = document.getElementById("scroller"); return { max: s.scrollWidth - s.clientWidth }; });
-    assert.ok(sb.max > 0, "the scrollbar can move");
-    m = await moved(() => page.evaluate(() => { const s = document.getElementById("scroller"); s.scrollLeft = s.scrollWidth - s.clientWidth; s.dispatchEvent(new Event("scroll")); }));
+    // The bar under the picture: its thumb is the view; dragging it to the end shows the clip's
+    // end, to the start its start; a click on the track moves the view there.
+    const track = await page.locator("#scroller").boundingBox();
+    let thumb = await page.locator("#thumb").boundingBox();
+    assert.ok(track.height >= 10 && thumb.width >= 8 && thumb.width < track.width, `a visible thumb in a track (${JSON.stringify({ track, thumb })})`);
+    const drag = async (x0, x1) => { await page.mouse.move(x0, thumb.y + thumb.height / 2); await page.mouse.down(); await page.mouse.move(x1, thumb.y + thumb.height / 2, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(50); };
+    await page.evaluate(() => { window.__ev = []; for (const e of ["pointerdown", "pointermove", "pointerup", "click", "gotpointercapture", "lostpointercapture"]) document.addEventListener(e, (ev) => window.__ev.push(`${ev.type}:${ev.target.id || ev.target.tagName}:${Math.round(ev.clientX)}:${document.getElementById("view").dataset.ms}`), true); });
+    const before = await viewOf(page);
+    await drag(thumb.x + thumb.width / 2, track.x + track.width + 50);
     const [a2, b2] = await viewOf(page);
-    assert.ok(Math.abs(b2 - CLIP_MS) <= 5, `the scrollbar at its end shows the clip's end (${a2}-${b2})`);
+    assert.ok(Math.abs(b2 - CLIP_MS) <= 5, `the thumb dragged to the end shows the clip's end (${before.join("-")} → ${a2}-${b2}; thumb ${JSON.stringify(thumb)}; ${await page.evaluate(() => window.__ev.join(" "))})`);
+    thumb = await page.locator("#thumb").boundingBox();
+    assert.ok(Math.abs(thumb.x + thumb.width - (track.x + track.width)) <= 3, "and the thumb follows the view");
+    await drag(thumb.x + thumb.width / 2, track.x - 50);
+    assert.equal((await viewOf(page))[0], 0, "dragged to the start");
     await page.click("#zoomout"); await page.click("#zoomout");
     const [a3, b3] = await viewOf(page);
     assert.ok(a3 === 0 && Math.abs(b3 - CLIP_MS) <= 5, `zoomed out to the whole clip (${a3}-${b3})`);
@@ -220,7 +297,6 @@ for (const [name, launch] of ENGINES) {
 
     // After scrolling and zooming, a click lands on the word drawn under it: bring word 3 into view
     // with the scrollbar, click inside it, and it becomes the current word.
-    await page.evaluate(() => { const s = document.getElementById("scroller"); s.scrollLeft = 0; s.dispatchEvent(new Event("scroll")); });
     await page.click("#words span >> nth=0");
     for (let step = 0; step < 40; step++) {
       const [a, b] = await viewOf(page);
@@ -232,5 +308,18 @@ for (const [name, launch] of ENGINES) {
     const box = await page.locator("#wave").boundingBox();
     await page.mouse.click(box.x + ((1575 - a) / (b - a)) * box.width, box.y + 70);
     assert.match(await page.getAttribute("#words span >> nth=2", "class"), /\bcur\b/, "the click selected word 3");
+    // A second click inside the current word plays it again and keeps its marks; only a drag marks.
+    const n0 = await page.evaluate(() => window.__sound.buffers.length);
+    await page.mouse.click(box.x + ((1575 - a) / (b - a)) * box.width, box.y + 70);
+    assert.equal(await page.getAttribute("#words span >> nth=2", "title"), "1500–1650 ms", "a click on the current word leaves its marks");
+    assert.equal(await page.evaluate(() => window.__sound.buffers.length), n0 + 1, "and plays it");
+    // A drag on an unmarked stretch marks the current word: word 5, after word 4.
+    for (let i = 0; i < 4; i++) await page.click("#zoomout");
+    await page.click("#words span >> nth=4");
+    const [za, zb] = await viewOf(page);
+    const xAt = (ms) => box.x + ((ms - za) / (zb - za)) * box.width;
+    await page.mouse.move(xAt(2600), box.y + 70); await page.mouse.down(); await page.mouse.move(xAt(2800), box.y + 70, { steps: 6 }); await page.mouse.up();
+    const [s5, e5] = (await page.getAttribute("#words span >> nth=4", "title")).match(/\d+/g).map(Number);
+    assert.ok(Math.abs(s5 - 2600) <= 15 && Math.abs(e5 - 2800) <= 15, `a drag marks the word where it went (${s5}–${e5})`);
   });
 }

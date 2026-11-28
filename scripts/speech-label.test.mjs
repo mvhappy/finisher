@@ -372,8 +372,8 @@ test("page_has_its_player_and_view_controls", async (t) => {
   const page = (await call(s, tok(s, "/"))).body.toString();
   assert.match(page, /<button id="playclip"[^>]*>/, "a visible Play clip button");
   assert.match(page, /<div id="sound">/, "a sound line that shows the output's state and errors");
-  assert.match(page, /<input type="checkbox" id="context" checked>/, "context around a word, on by default");
-  assert.match(page, /<div id="scroller"[^>]*><div id="scrollinner">/, "a scrollbar under the picture");
+  assert.match(page, /<input type="checkbox" id="context">/, "context around a word, off by default");
+  assert.match(page, /<div id="scroller"[^>]*><div id="thumb">/, "a scrollbar under the picture");
   const at = (f) => page.indexOf(`/${f}?token=${s.token}`);
   assert.ok(at("play.js") !== -1 && at("play.js") < at("sound.js") && at("sound.js") < at("label.js"), "play.js, sound.js, then label.js");
   for (const f of ["play.js", "sound.js"]) {
@@ -396,4 +396,18 @@ test("wheel_deltas_are_normalised_to_pixels_on_the_time_axis", () => {
   assert.equal(wheelPx({ deltaMode: 1, deltaX: 3, deltaY: 0, shiftKey: true }, W), 48, "Firefox's shift+wheel arrives as deltaX lines");
   assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: -100, shiftKey: true }, W), -100, "Chromium's shift+wheel arrives as deltaY");
   assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: 0 }, W), 0);
+});
+
+test("fallback_wav_leads_with_silence", () => {
+  const { wav } = playJs();
+  const rate = 16000;
+  const samples = Float32Array.from({ length: rate }, () => 0.5);
+  const out = wav(samples, rate, 0, 500, 250);
+  const v = new DataView(out.buffer);
+  const lead = 250 * 16, body = 500 * 16;
+  assert.equal(out.length, 44 + 2 * (lead + body), "250 ms of silence, then the span");
+  assert.equal(v.getUint32(4, true), out.length - 8, "RIFF size counts the lead-in");
+  assert.equal(v.getUint32(40, true), 2 * (lead + body), "and so does the data size");
+  assert.equal(v.getInt16(44 + 2 * (lead - 1), true), 0, "the lead-in is silent");
+  assert.equal(v.getInt16(44 + 2 * lead, true), 16384, "the span follows it");
 });

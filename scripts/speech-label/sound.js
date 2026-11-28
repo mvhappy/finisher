@@ -9,8 +9,9 @@
 "use strict";
 (() => {
   const { wav } = globalThis.SpeechLabelPlay;
-  const LEAD = 0.03; // s between a press and the sound: time for the graph to take the source
-  const RAMP = 0.003; // s of fade at each end, so a cut makes no click
+  const LEAD = 0.03; // s between a press and the buffer's start: time for the graph to take it
+  const SILENCE_MS = 250; // generated silence before every span: a waking output loses it, not the word
+  const RAMP = 0.003; // s of fade when a play is stopped or replaced, so the cut makes no click
   const KEEP = 3e-5; // the keep-awake level, about -90 dBFS: not digital silence, never heard
   const session = navigator.audioSession;
   if (session) try { session.type = "playback"; } catch {}
@@ -36,6 +37,15 @@
       if (ctx.state !== "running") ctx.resume().catch(() => {});
     }
 
+    // A tab left hidden for 5 minutes lets the device sleep; it wakes when the tab is shown again.
+    let idle;
+    document.addEventListener("visibilitychange", () => {
+      clearTimeout(idle);
+      if (!ctx) return;
+      if (document.hidden) idle = setTimeout(() => { if (!cur) ctx.suspend().catch(() => {}); }, 5 * 60 * 1000);
+      else if (ctx.state !== "running") ctx.resume().catch(() => {});
+    });
+
     function stop() {
       if (!cur) return;
       const c = cur;
@@ -48,30 +58,49 @@
       stop();
       wake();
       if (element) return playElement(mono, buffer.sampleRate, a, b, rate, onError);
-      const dur = (b - a) / 1000;
+      // The span's own samples, exactly, after SILENCE_MS of zeros (in heard time, at any rate).
+      const z = Math.round((SILENCE_MS / 1000) * rate * buffer.sampleRate);
+      const i0 = Math.max(0, Math.round((a / 1000) * buffer.sampleRate)), i1 = Math.min(buffer.length, Math.round((b / 1000) * buffer.sampleRate));
+      const span = ctx.createBuffer(buffer.numberOfChannels, z + Math.max(1, i1 - i0), buffer.sampleRate);
+      for (let c = 0; c < buffer.numberOfChannels; c++) span.getChannelData(c).set(buffer.getChannelData(c).subarray(i0, i1), z);
+      const lead = z / buffer.sampleRate / rate; // s of silence, heard
       const g = ctx.createGain();
       g.connect(ctx.destination);
       const src = ctx.createBufferSource();
-      src.buffer = buffer;
+      src.buffer = span;
       src.playbackRate.value = rate;
       src.connect(g);
       const me = { a, b, rate, t0: undefined };
-      me.stop = () => { try { src.stop(); } catch {} src.disconnect(); g.disconnect(); };
-      me.at = () => (me.t0 === undefined ? a : Math.min(b, a + Math.max(0, ctx.currentTime - me.t0) * 1000 * rate));
-      src.onended = () => { if (cur === me) { cur = undefined; me.stop(); onChange(); } };
+      const done = () => { src.disconnect(); g.disconnect(); };
+      // A stop fades out over RAMP too; a source not started yet just never starts.
+      me.stop = () => {
+        const now = ctx.currentTime;
+        try {
+          g.gain.cancelScheduledValues(now);
+          g.gain.setValueAtTime(g.gain.value, now);
+          g.gain.linearRampToValueAtTime(0, now + RAMP);
+          if (me.t0 !== undefined) src.stop(now + RAMP);
+        } catch {}
+        setTimeout(done, 100);
+      };
+      // Where the sound is that is heard now: the context's time less the output's latency
+      // (Bluetooth adds a fifth of a second), so the playhead does not run ahead of the ear.
+      const lat = () => ctx.outputLatency || ctx.baseLatency || 0;
+      me.at = () => (me.t0 === undefined ? a : Math.min(b, a + Math.max(0, ctx.currentTime - lat() - me.t0 - lead) * 1000 * rate));
+      src.onended = () => { done(); if (cur === me) { cur = undefined; onChange(); } };
       cur = me;
       const go = () => {
         if (cur !== me) return;
-        const t = ctx.currentTime + LEAD, end = t + dur / rate, r = Math.min(RAMP, dur / rate / 4);
-        g.gain.setValueAtTime(0, t);
-        g.gain.linearRampToValueAtTime(1, t + r);
-        g.gain.setValueAtTime(1, end - r);
-        g.gain.linearRampToValueAtTime(0, end);
-        src.start(t, a / 1000, dur);
+        const t = ctx.currentTime + LEAD;
+        src.start(t);
         me.t0 = t;
       };
+      const fail = (why) => { if (cur === me && me.t0 === undefined) { cur = undefined; onError(why); } };
       if (ctx.state === "running") go();
-      else ctx.resume().then(go, (e) => { if (cur === me) { cur = undefined; onError(`the browser did not start the sound (${e?.name || e})`); } });
+      else {
+        ctx.resume().then(go, (e) => fail(`the browser did not start the sound (${e?.name || e})`));
+        setTimeout(() => fail(`the browser did not start the sound (audio ${ctx.state}): click the page or press a key`), 1500);
+      }
     }
 
     let el, url;
@@ -80,13 +109,7 @@
       el = el || Object.assign(document.createElement("audio"), { preload: "auto" });
       el.setAttribute("playsinline", "");
       const old = url;
-      const body = wav(mono, sr, a, b);
-      const pad = new Uint8Array(Math.round((LEAD_MS / 1000) * sr) * 2);
-      const out = new Uint8Array(body.length + pad.length);
-      out.set(body.subarray(0, 44)); out.set(pad, 44); out.set(body.subarray(44), 44 + pad.length);
-      const v = new DataView(out.buffer);
-      v.setUint32(4, out.length - 8, true); v.setUint32(40, out.length - 44, true);
-      url = URL.createObjectURL(new Blob([out], { type: "audio/wav" }));
+      url = URL.createObjectURL(new Blob([wav(mono, sr, a, b, LEAD_MS)], { type: "audio/wav" }));
       for (const k of ["preservesPitch", "webkitPreservesPitch"]) if (k in el) el[k] = false;
       el.defaultPlaybackRate = rate;
       el.src = url;

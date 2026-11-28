@@ -27,8 +27,9 @@
   #view { position: relative; border: 1px solid var(--line); user-select: none; }
   canvas { display: block; width: 100%; }
   #wave { height: 140px; } #spec { height: 200px; }
-  #scroller { overflow-x: scroll; overflow-y: hidden; height: 16px; border: 1px solid var(--line); border-top: 0; }
-  #scrollinner { height: 1px; }
+  #scroller { position: relative; height: 14px; border: 1px solid var(--line); border-top: 0; cursor: pointer; touch-action: none; }
+  #thumb { position: absolute; top: 2px; bottom: 2px; min-width: 8px; border-radius: 5px; background: var(--muted); opacity: 0.6; }
+  #scroller:hover #thumb { opacity: 0.9; }
   #words { display: flex; flex-wrap: wrap; gap: 4px; overflow-y: auto; max-height: 30vh; }
   #words span { padding: 2px 5px; border-radius: 3px; border: 1px solid var(--line); cursor: pointer; }
   #words span.done { border-color: var(--accent); }
@@ -58,7 +59,7 @@
     <button id="playgap" title="play the gap before the word (G)">▶ gap</button>
     <button id="playview" title="play what is in view (V)">▶ view</button>
     <button id="stop" title="stop (Esc)">■</button>
-    <label title="play 150 ms before and after a marked word, so a short word is heard"><input type="checkbox" id="context" checked> context</label>
+    <label title="also play 150 ms before and after a marked word (C); off each time the page loads"><input type="checkbox" id="context"> context</label>
     <label><input type="checkbox" id="slow"> 0.5×</label>
     <button id="zoomin" title="zoom in (+)">+</button>
     <button id="zoomout" title="zoom out (−)">−</button>
@@ -76,11 +77,11 @@
     <canvas id="wave"></canvas>
     <canvas id="spec"></canvas>
   </div>
-  <div id="scroller" title="scroll along the clip"><div id="scrollinner"></div></div>
+  <div id="scroller" title="drag to scroll along the clip"><div id="thumb"></div></div>
   <div id="words"></div>
   <div id="msg"></div>
   <div id="sound">sound: no clip loaded</div>
-  <div id="keys"><kbd>P</kbd> or <strong>▶ clip</strong> plays the whole clip; <kbd>Space</kbd> or a click on a marked word plays it (with <strong>context</strong> on, 150 ms either side too; an unmarked word plays 3 s from where it can start); <kbd>G</kbd> the gap before it, <kbd>V</kbd> the view, <kbd>Esc</kbd> stops. Drag on the picture to mark the current word; drag its edges to move them; click another marked word to make it current. <kbd>[</kbd> <kbd>]</kbd> move the start, <kbd>{</kbd> <kbd>}</kbd> the end, by 5 ms. Scroll along the clip with the wheel, a trackpad swipe, Shift+wheel or the bar under the picture; zoom with Ctrl+wheel, a pinch, <kbd>+</kbd> <kbd>−</kbd>.</div>
+  <div id="keys"><kbd>P</kbd> or <strong>▶ clip</strong> plays the whole clip; <kbd>Space</kbd> or a click on a marked word plays exactly it, after a moment of silence that lets headphones wake (<kbd>C</kbd> or <strong>context</strong> adds 150 ms either side; an unmarked word plays 3 s from where it can start); <kbd>G</kbd> the gap before it, <kbd>V</kbd> the view, <kbd>Esc</kbd> stops. Drag on the picture to mark the current word; drag its edges to move them; click another marked word to make it current. <kbd>[</kbd> <kbd>]</kbd> move the start, <kbd>{</kbd> <kbd>}</kbd> the end, by 5 ms. Scroll along the clip with the wheel, a trackpad swipe, Shift+wheel or the bar under the picture; zoom with Ctrl+wheel, a pinch, <kbd>+</kbd> <kbd>−</kbd>.</div>
 </main>
 <script src="/play.js?token=__TOKEN__"></script>
 <script src="/sound.js?token=__TOKEN__"></script>
