@@ -13,7 +13,7 @@
 // - **clean** stops a server the run left running (`stopRunServer`, wherever its data is) and
 //   removes the run's server data kept outside `archive/` (`server.ts` `removeServerData`);
 //   `run` and `resume` remove it themselves once every key is scored.
-// - **CLIs** (`--cli claude[:<model>]`, Task 9; `--cli codex:<model>`, Task 10, which needs a model): `--model
+// - **CLIs** (`--cli claude[:<model>]`, Task 9; `--cli codex[:<model>]`, Task 10): `--model
 //   <model>` names the model of the one bare `--cli claude` or `--cli codex` (stored in `run.json`
 //   as `<cli>:<model>`, so a resume runs the same variant), `--claude-path` the Claude Code binary
 //   (else `claude` on `PATH`), `--codex-bin` a `fake-codex` install in place of the bundled Codex
