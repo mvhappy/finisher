@@ -40,8 +40,8 @@ export interface LiveRigOptions {
   readonly watchQuietMs?: number;
   /** `fs.inotify.max_user_watches` as the indexer's watches see it. */
   readonly watchMaxUserWatches?: number;
-  /** More kinds (the stage tests' `test.stage`). */
-  readonly register?: (kinds: KindRegistry) => void;
+  /** More kinds (the stage tests' `test.stage`; 8C Task 18's plugin host over the rig's control store). */
+  readonly register?: (kinds: KindRegistry, ctx: { readonly control: ControlStore; readonly serverData: string }) => void;
   /** The service's clock and timers (the engine keeps real time). */
   readonly service?: NonNullable<LibraryWiringOptions["service"]>;
   /** The audit the registry writes `library.*` rows to. */
@@ -77,7 +77,7 @@ export async function liveRig(opts: LiveRigOptions = {}): Promise<LiveRig> {
       cores: 4,
       register: (k) => {
         wiring.register(k);
-        opts.register?.(k);
+        opts.register?.(k, { control, serverData });
       },
     });
   } catch (e) {

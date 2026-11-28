@@ -237,6 +237,8 @@ export type PendingArgs =
       readonly retryBefore?: number;
       /** Only these fingerprints (≤ 256). */
       readonly fps?: ReadonlyArray<string>;
+      /** Not these (≤ 10,000): files the pump passes over for now. */
+      readonly notFps?: ReadonlyArray<string>;
     };
 
 export interface IndexerClient {

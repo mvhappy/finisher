@@ -1,0 +1,398 @@
+{
+  "v": 1,
+  "id": "ami-fillers",
+  "title": "Remove the ums and uhs",
+  "kind": "speech",
+  "catches": "Making many small cuts in a conversation without losing the words around them.",
+  "brief": "This is two minutes of a design meeting. Take out every “um” and “uh”, and keep everything else that is said.",
+  "fixtures": [
+    {
+      "ref": "ami-es2002a-50-170",
+      "as": "media/meeting.wav"
+    }
+  ],
+  "setup": [
+    [
+      "asset",
+      "add",
+      "media/meeting.wav"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "0",
+      "--asset",
+      "a1_<tag>",
+      "--dur",
+      "120s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 900000,
+    "modelCallsPerRun": 60
+  },
+  "approvals": "deny",
+  "words": {
+    "source": "fixture",
+    "fixture": "ami-es2002a-50-170-words"
+  },
+  "checks": [
+    {
+      "id": "no-fillers",
+      "required": true,
+      "pred": {
+        "type": "noFiller"
+      }
+    },
+    {
+      "id": "kept-id",
+      "required": true,
+      "pred": {
+        "type": "speakerKept",
+        "speaker": "ID",
+        "minKept": 0.974,
+        "maxOthers": 1.0
+      }
+    },
+    {
+      "id": "kept-me",
+      "required": true,
+      "pred": {
+        "type": "speakerKept",
+        "speaker": "ME",
+        "minKept": 0.909,
+        "maxOthers": 1.0
+      }
+    },
+    {
+      "id": "kept-pm",
+      "required": true,
+      "pred": {
+        "type": "speakerKept",
+        "speaker": "PM",
+        "minKept": 0.971,
+        "maxOthers": 1.0
+      }
+    },
+    {
+      "id": "kept-ui",
+      "required": true,
+      "pred": {
+        "type": "speakerKept",
+        "speaker": "UI",
+        "minKept": 0.857,
+        "maxOthers": 1.0
+      }
+    }
+  ],
+  "reference": "reference.json",
+  "needs": [
+    "8C"
+  ],
+  "oracle": [
+    [
+      "clip",
+      "delete",
+      "c1_<tag>"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "0s",
+      "--dur",
+      "5.98s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "6.53s",
+      "--dur",
+      "3.82s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "12.19s",
+      "--dur",
+      "0.53s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "14.16s",
+      "--dur",
+      "3.39s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "18.56s",
+      "--dur",
+      "14.79s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "33.77s",
+      "--dur",
+      "2.22s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "37.17s",
+      "--dur",
+      "5.31s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "42.79s",
+      "--dur",
+      "2.61s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "46.34s",
+      "--dur",
+      "12.62s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "59.63s",
+      "--dur",
+      "0.56s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "60.61s",
+      "--dur",
+      "1.11s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "61.91s",
+      "--dur",
+      "4.75s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "68.14s",
+      "--dur",
+      "2.84s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "71.65s",
+      "--dur",
+      "4.47s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "76.3s",
+      "--dur",
+      "3.01s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "80.58s",
+      "--dur",
+      "1.99s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "83.22s",
+      "--dur",
+      "9.44s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "94.43s",
+      "--dur",
+      "7.36s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "104.48s",
+      "--dur",
+      "3.93s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "109.59s",
+      "--dur",
+      "0.41s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "111.34s",
+      "--dur",
+      "8.66s"
+    ]
+  ]
+}

@@ -1,0 +1,125 @@
+{
+  "v": 1,
+  "id": "mls-es-two-takes",
+  "title": "Keep the second take",
+  "kind": "speech",
+  "catches": "Choosing between two takes of the same line, in a language other than English.",
+  "brief": "These are three clips of a poem read aloud in Spanish. The stanza “dueño amoroso y fuerte en los reveses de la ciega suerte” was read twice: keep only its second reading, remove the first, and keep the clip “eres tú de la paz eterna y honda” as it is.",
+  "fixtures": [
+    {
+      "ref": "mls-es-11670-10604-000048",
+      "as": "media/take-1.opus"
+    },
+    {
+      "ref": "mls-es-11670-10604-000137",
+      "as": "media/line.opus"
+    },
+    {
+      "ref": "mls-es-11670-10604-000148",
+      "as": "media/take-2.opus"
+    }
+  ],
+  "setup": [
+    [
+      "asset",
+      "add",
+      "media/take-1.opus"
+    ],
+    [
+      "asset",
+      "add",
+      "media/line.opus"
+    ],
+    [
+      "asset",
+      "add",
+      "media/take-2.opus"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "0",
+      "--asset",
+      "a1_<tag>",
+      "--dur",
+      "17.14s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a2_<tag>",
+      "--dur",
+      "19.94s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a3_<tag>",
+      "--dur",
+      "15.96s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 900000,
+    "modelCallsPerRun": 60
+  },
+  "approvals": "deny",
+  "words": {
+    "source": "fixture",
+    "fixture": "mls-es-two-takes-words"
+  },
+  "checks": [
+    {
+      "id": "first-take-dropped",
+      "required": true,
+      "pred": {
+        "type": "wordsDropped",
+        "quote": "dueño amoroso y fuerte en los reveses de la ciega suerte y en los combates del amor abrigo del albedrío dueño del alma enferma cariñoso amigo fiel y discreto sueño",
+        "occurrence": 1
+      }
+    },
+    {
+      "id": "second-take-kept",
+      "required": true,
+      "pred": {
+        "type": "wordsKept",
+        "quote": "dueño amoroso y fuerte en los reveses de la ciega suerte y en los combates del amor abrigo del albedrío dueño del alma enferma cariñoso amigo fiel y discreto sueño",
+        "occurrence": 2
+      }
+    },
+    {
+      "id": "other-line-kept",
+      "required": true,
+      "pred": {
+        "type": "wordsKept",
+        "quote": "eres tú de la paz eterna y honda del último reposo el apóstol errante y misterioso que en torno nuestro ronda y que nos mete al alma cuando luchando por vivir padece la dulce y santa calma que á la par que la aquieta la enardece"
+      }
+    }
+  ],
+  "reference": "reference.json",
+  "needs": [
+    "8C"
+  ],
+  "oracle": [
+    [
+      "clip",
+      "delete",
+      "c1_<tag>"
+    ]
+  ]
+}

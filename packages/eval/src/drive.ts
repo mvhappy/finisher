@@ -35,7 +35,7 @@ import { finSuffix } from "./eval-tag.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
 import { checkSignIn, GuardError, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
-import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
+import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeReference, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
 import { type AgentCli, type EvalServer, armNoChildren, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
@@ -49,8 +49,8 @@ import { resolveTask, usesTag } from "./tag.ts";
  */
 export const EVAL_TAG_SUPPORTED = true;
 
-/** What the server can do that a task may need (`needs`); unmet needs skip the task. Task 12 adds `8C`. */
-export const MET_NEEDS: ReadonlySet<string> = new Set<string>();
+/** What the server can do that a task may need (`needs`); unmet needs skip the task. `8C` (transcripts, word addressing) is merged (Task 12). */
+export const MET_NEEDS: ReadonlySet<string> = new Set<string>(["8C"]);
 
 /** The plan and rate limits (`fin-eval` `process.rs` `PLAN_LIMIT_CODES`, Decision 17): infra, and the guard stops the CLI. */
 export const PLAN_LIMIT_CODES: ReadonlySet<string> = new Set(["PROVIDER_RATE_LIMITED", "PROVIDER_USAGE_LIMIT"]);
@@ -350,7 +350,7 @@ class Driver {
     try {
       fixtures = taskFixtures(task, { root: this.o.root, env: this.o.env ?? process.env });
       if (task.words?.source === "fixture") words = taskFixtures({ ...task, fixtures: [{ ref: task.words.fixture ?? "", as: "words.json" }] }, { root: this.o.root, env: this.o.env ?? process.env })[0]!.path;
-      else if (task.words?.source === "transcript") throw new TaskError(`${task.id}: a transcript word table needs 8C (Task 12)`);
+      else if (task.words?.source === "transcript") throw new TaskError(`${task.id}: a word table from the project's transcript is not built (Task 12's tasks take theirs from a corpus fixture)`);
     } catch (e) {
       if (e instanceof FixtureMissing) return this.skip(p, attempt, `fixture ${e.ref}`);
       throw e;
@@ -374,7 +374,7 @@ class Driver {
         writeJson(keyDir, "setup.json", setup);
         const replays = await buildReplays({ fin: this.o.fin, server, task, projectDir, setup: setup.snapshot, tag });
         if (replays !== undefined) writeJson(keyDir, "replays.json", replays);
-        writeJson(keyDir, "project.json", { projectId, dir: portablePath(projectDir, this.o.runDir) });
+        writeJson(keyDir, "project.json", { projectId, dir: portablePath(projectDir, this.o.runDir), ...(tag === undefined ? {} : { tag }) });
         appendAttempt(this.attemptsFile, { type: "setup", key });
         state = keyState(this.lines(), key);
       }
@@ -556,8 +556,10 @@ class Driver {
       layouts: writeJson(keyDir, "layouts.json", readLayouts(fin, branch, snap.project)),
       record: writeJson(keyDir, "record.json", await readRecord(get, server.dataDir, sessionId)),
     };
-    const words = k.words === undefined ? undefined : writeWords(keyDir, k.words);
-    const reference = p.t.task.reference ? join(k.dir, p.t.task.reference) : undefined;
+    // The project's tag, for the word table and the reference (a run folder from before it was kept has none).
+    const { tag } = JSON.parse(readFileSync(join(keyDir, "project.json"), "utf8")) as { tag?: string };
+    const words = k.words === undefined ? undefined : writeWords(keyDir, k.words, tag);
+    const reference = p.t.task.reference ? writeReference(keyDir, join(k.dir, p.t.task.reference), tag) : undefined;
     const resolved = join(keyDir, "task.json");
     const args = ["score", "--task", existsSync(resolved) ? resolved : join(k.dir, "task.json"), "--snapshot", files.snapshot, "--setup", join(keyDir, "setup.json"), "--layouts", files.layouts, "--history", files.history, "--record", files.record];
     if (words !== undefined) args.push("--words", words);
