@@ -1,20 +1,18 @@
 # l4-317-land-client-gates
 
 Goal: the merge queue (scripts/land-check.sh) runs the client gates as preview.yml's client-gates job (#317).
-Stacked on home/l4-land-blame + home/l4-unred-849-skew (queued ahead; avoids land-check.sh conflicts).
 
 ## Status
-- land-plan.mjs: `clientGates` selector; steps "client-gates build", "client gates" (alone, no rerun).
-- land-check.sh: setup step "client-gates tools" when the plan has "client gates" (exit 2 = machine lacks a tool).
-- scripts/land-client-gates.mjs (tools/build/run) + tests. Opus review findings fixed (933a5b9fa).
-- Real run so far: the tools setup only (cold 29s, warm 1s). CI proxy timings: run 3m06s, skew-client 2m47s, skew-next 23m34s (4 cores, cold).
+- Done: selector, tools setup (exit 2), build and run steps (alone, no rerun), review fixes, online old-tree install.
+- Real run (6 busy cores, with fu-317-frame-gates merged locally): passed in 68m10s; client-gates build 29m44s
+  (skew-next incremental), client gates 6m06s, 36/36 passed in chromium, electron, electron-open-codecs.
+- Submitted to the queue (land submit --lane l4 --remote home, no --task: #317 stays open).
 
 ## Next step
-- One real run of build + run (needs ~30 GB of builds above the 25 GB floor: no Linux worker has it now).
-- Then land submit --lane l4 --remote home (no --task), land wait.
+- Land after fu-317-frame-gates (it adds skew-edits.json key 15; without it the skew rows are red on integration).
 
 ## Blockers/questions
-- Disk: both Linux workers below/near the floor with other lanes' target dirs; the queue host is low on RAM.
+- none
 
 ## Last verification
-- node --test scripts/land-*.test.mjs: 111 pass; pnpm gates: 59/59 at 933a5b9fa.
+- node --test scripts/land-*.test.mjs scripts/build-skew-client.test.mjs: 132 pass; pnpm gates 59/59 (c8723a2ce).
