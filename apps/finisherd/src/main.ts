@@ -58,6 +58,9 @@ import { CatalogsTag, layerCatalogs } from "./library/catalog/client.ts";
 import { LibraryServiceTag, libraryWiring } from "./library/layer.ts";
 import { makeMediaCache, MediaCacheTag, releaseAll } from "./media/cache.ts";
 import { AnalysesTag, makeAnalyses } from "./analysis/api.ts";
+import { locateOrt } from "./analysis/ort.ts";
+import { type AnalysisStages, makeAnalysisStages } from "./analysis/stage.ts";
+import { lazyModels, ModelsTag } from "./analysis/wiring.ts";
 import { MediaProxyTag } from "./media/proxy.ts";
 import { mediaWiring } from "./media/wiring.ts";
 import { serverKinds } from "./server-kinds.ts";
@@ -373,6 +376,20 @@ export const serve = ({
       const lineage = new BranchLineage();
       // Plugin host calls (sp8b Task 7) read live invokers, session branch reach and snapshots.
       plugins.serve({ credentials, devices, sessions: agentStore, lineage, projects }, { engine, media: () => mediaCache.cache, library, vetted: mediaProxy.vetted });
+      // 8C Task 18: the server's one model manager (every transport's `models.*` and runs share it)
+      // and the library stage per analyzer, which `models.rm` asks (`MODEL_IN_USE`).
+      let analysisStages: AnalysisStages | undefined;
+      const models = yield* Effect.acquireRelease(
+        Effect.sync(() => lazyModels({ serverData: realpathSync(serverData), db: controlStore.db, log: (m) => logSink("warning", m), stageOf: (sha) => analysisStages?.stageOf(sha) })),
+        (m) => Effect.sync(() => m.close()),
+      );
+      analysisStages = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          makeAnalysisStages({ libraries: library, indexer: catalogs.indexer, reader: catalogs.reader, analyses, rightsOf: (i, g) => plugins.host.rightsOf(i, g), entriesFor: (fp) => mediaCache.cache?.entriesFor({ fingerprint: fp }) ?? Promise.resolve([]), ort: () => locateOrt(), models, plugins: plugins.tables, log: (m) => logSink("warning", m) }),
+        ),
+        (s) => Effect.sync(() => s.close()),
+      );
+      void analysisStages.start();
       const outcomes = new OutcomeTracker({ store: agentStore, lineage, clock: agentClock.now, verdicts: journalVerdicts(diagnostics.journal) });
       // Its journal records metadata to the diagnostics journal and content to the trace store (D34).
       const agentJournal = new AgentJournal({
@@ -465,6 +482,7 @@ export const serve = ({
           Layer.succeed(LibraryServiceTag, library),
           Layer.succeed(MediaCacheTag, mediaCache),
           Layer.succeed(AnalysesTag, analyses),
+          Layer.succeed(ModelsTag, models),
           Layer.succeed(MediaProxyTag, mediaProxy),
           Layer.succeed(CapTokensTag, media.capTokens),
           Layer.succeed(KeysTag, keys),

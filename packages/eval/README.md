@@ -146,7 +146,7 @@ results hold metrics, codes and hashes, never prompts or model output. The eval 
 - **Ambiguous:** results to repeat before believing them: infra after its retry, a stop by
   a per-session cap (budget), or (with `--against`) a result that differs from the earlier run's. It prints the
   `pnpm eval run … --only …` command that runs them again (see the note on `--repeat` above).
-- **Skipped:** tasks that did not run, with why (`needs 8C`, `fixture <id>`).
+- **Skipped:** tasks that did not run, with why (`needs <need>`, `fixture <id>`).
 
 A skipped task is never a failure. A budget stop is scored as it stands.
 

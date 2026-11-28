@@ -736,8 +736,9 @@ status: used (6F Task 17), the npm package `@lottiefiles/dotlottie-web` 0.82.1, 
 `dist/index.js`, `dist/dotlottie-player.wasm` (the software renderer) and `LICENSE` are copied as
 installed into `packages/preview/dist/vendor/dotlottie-web/` (`scripts/build-preview.mjs`), with
 this section, thorvg's and the Apache License 2.0 text as `NOTICES.md` beside them; no code is copied into Finisher's sources. The client
-draws with it only once 6F Task 18 measures its parity with native thorvg
-(`packages/preview/src/lottie/client.json`), but `dist/` ships it either way. What its wasm
+draws with it since 6F Task 18 measured its parity with native thorvg (pixel-identical, recorded in
+`third_party/lottie-pair.json`; `packages/preview/src/lottie/client.json` is `enabled`), and `dist/` ships it
+either way. What its wasm
 bundles (6F Task 2, `third_party/preview-tools.json` `dotlottieWeb.bundledComponents`, which
 `scripts/check-vendored-notices.mjs` holds to this section; versions as dotlottie-rs `e09b1967`'s
 `Cargo.toml` resolves them at the release, its licence files read from each crate's published

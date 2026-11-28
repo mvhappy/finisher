@@ -237,6 +237,8 @@ export class ModelManager {
   }
 
   #start(k: Known): void {
+    // Closed with the server's scope: nothing more is fetched.
+    if (this.#closed) return;
     const row = this.#row(k.spec.sha256);
     if (row?.state === "ready" || this.#inFlight(k.spec.sha256) !== undefined) return;
     this.#write({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "fetching", received: 0, error: undefined }, null);
@@ -248,6 +250,7 @@ export class ModelManager {
 
   /** `models.fetch`: starts fetching the named models that are not ready; their rows. */
   fetch(names: ReadonlyArray<string>): Effect.Effect<ModelInfo[], FinError> {
+    if (this.#closed) return Effect.fail(closedError());
     return Effect.map(this.#resolve(names), (ks) => {
       for (const k of ks) this.#start(k);
       const rows = this.list();
@@ -264,6 +267,7 @@ export class ModelManager {
    */
   need(plugin: string, ids: ReadonlyArray<string>, opts: { readonly fetch?: boolean } = {}): Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> {
     type Need = { readonly state: "ready" } | MakingModels;
+    if (this.#closed) return Effect.fail(closedError());
     return Effect.flatMap(this.#resolve(ids, plugin), (ks): Effect.Effect<Need, FinError> => {
       // A `ready` model being checked again is waited for too (its check may yet fail).
       const missing = ks.filter((k) => this.#row(k.spec.sha256)?.state !== "ready" || this.#inFlight(k.spec.sha256) !== undefined);
@@ -353,11 +357,15 @@ export class ModelManager {
     await Promise.all([...this.#checks]);
   }
 
+  /** The server's scope ends: no fetch starts after, events are dropped, `need` and `fetch` refuse. */
   close(): void {
     this.#closed = true;
     this.#watchers.clear();
+    this.#failed.clear();
   }
 }
+
+const closedError = (): FinError => finError("SERVER_UNAVAILABLE", "the server is shutting down: its model manager is closed", {});
 
 /**
  * Each of `models`' folder when its row is `ready` (8C Task 15: an analyze job's `model:<id>`

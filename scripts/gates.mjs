@@ -1,81 +1,93 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { listedCrates } from "./check-clippy-config.mjs";
+import { jobsFrom, runSteps } from "./gate-runner.mjs";
+
+/** A light read-only check, run beside the others (gate-runner.mjs): it writes nothing in the tree
+ * (at most its own temp dir) and never spawns cargo, itself or through a helper (it may run git or
+ * pnpm). A new check joins only once that is read in it. Every other step runs one at a time on
+ * one lane: the cargo steps and every check that runs cargo (`cargo run`, `metadata`, `tree`,
+ * `fmt`, also through cargo-graph.mjs), so two never fight over the cargo lock. Typecheck (~4 GB
+ * per tsc) runs `alone`, before the rest. */
+function ro(script) {
+  return ["node", [script], { parallel: true }];
+}
 
 export const steps = [
-  ["node", ["scripts/check-file-size.mjs"]],
-  ["node", ["scripts/check-cloud-imports.mjs"]],
-  ["node", ["scripts/check-action-pins.mjs"]],
+  ro("scripts/check-file-size.mjs"),
+  ro("scripts/check-cloud-imports.mjs"),
+  ro("scripts/check-action-pins.mjs"),
   // Every workspace member with tests is run by some `cargo test` line of ci.yml (audit XCUT-3).
   ["node", ["scripts/check-ci-tests.mjs"]],
   // Every fuzz target has its nightly step, lockfile fetch and crash printout (6B-2 Task 8).
-  ["node", ["scripts/check-fuzz-targets.mjs"]],
-  ["node", ["scripts/check-js-licenses.mjs"]],
-  ["node", ["scripts/check-font-catalog.mjs"]],
-  ["node", ["scripts/check-eval-floats.mjs"]],
+  ro("scripts/check-fuzz-targets.mjs"),
+  ro("scripts/check-js-licenses.mjs"),
+  ro("scripts/check-font-catalog.mjs"),
+  ro("scripts/check-eval-floats.mjs"),
   // An A0 hash never moves without an AUDIO_VERSION bump (6C Task 11), over the whole history.
-  ["node", ["scripts/check-a0-history.mjs"]],
+  ro("scripts/check-a0-history.mjs"),
   // The N-1 client pin moves with every model schema step (arch D49, #317): build-skew-client.mjs builds it.
-  ["node", ["scripts/check-skew-pin.mjs"]],
+  ro("scripts/check-skew-pin.mjs"),
   // fin-core's test-only skew features (a server one synthetic model step newer) are built only by build-skew-next.mjs (#317).
-  ["node", ["scripts/check-skew-features.mjs"]],
+  ro("scripts/check-skew-features.mjs"),
   // The client-path and skew runs are gates (arch D49, #317): both specs whole, no skip, and a CI
   // job that runs them with the REQUIRE variables and checks their report (`--report` there).
-  ["node", ["scripts/check-client-gates.mjs"]],
+  ro("scripts/check-client-gates.mjs"),
   // Conventional Commits subjects and no `wip` commit in the commits not yet landed (audit XCUT-12, D7).
-  ["node", ["scripts/check-commit-messages.mjs"]],
+  ro("scripts/check-commit-messages.mjs"),
   ["node", ["scripts/check-wasm-deps.mjs"]],
   // Neither Lottie renderer, nor the T2 corpus, moves without a new T2 run (6F Decision 21).
-  ["node", ["scripts/check-lottie-pair.mjs"]],
+  ro("scripts/check-lottie-pair.mjs"),
   ["node", ["scripts/check-generated-types.mjs"]],
   // The exported command registry (7B Decision 1): regenerated with `fin schema --registry`.
   ["node", ["scripts/check-registry.mjs"]],
   // Registry indexes and mirrors (#230): `scripts/registries/*.mjs` regenerated into a temp copy.
-  ["node", ["scripts/check-registries.mjs"]],
-  ["node", ["scripts/check-typecheck.mjs"]],
+  ro("scripts/check-registries.mjs"),
+  ["node", ["scripts/check-typecheck.mjs"], { alone: true }],
   // The contracts' runtime envelope schemas against the generated Rust types.
+  // Serial: vitest writes its results cache under node_modules/.vite.
   ["node", ["scripts/check-envelopes.mjs"]],
   // The fin-node tarball carries the runtime files, not its tests or the test-hooks binaries.
-  ["node", ["scripts/check-pack-files.mjs"]],
-  ["node", ["scripts/check-strip-types.mjs"]],
+  ro("scripts/check-pack-files.mjs"),
+  ro("scripts/check-strip-types.mjs"),
   // The Rust SDK's recorded public set only grows by new entries (arch D45, #311).
-  ["node", ["scripts/check-sdk-surface.mjs"]],
+  ro("scripts/check-sdk-surface.mjs"),
   // Error codes are append-only (arch D51, #323): against the merge base, no code changes class
   // or goes, and none becomes untyped, unless scripts/error-ledger-breaks.json lists it.
-  ["node", ["scripts/check-error-ledger.mjs"]],
+  ro("scripts/check-error-ledger.mjs"),
   ["node", ["scripts/check-rust-fmt.mjs"]],
   ["node", ["scripts/check-test-hooks.mjs"]],
   // Workers never start processes (5C-1 plan Decision 24).
-  ["node", ["scripts/check-worker-spawn.mjs"]],
-  ["node", ["scripts/check-agent-spawn.mjs"]],
+  ro("scripts/check-worker-spawn.mjs"),
+  ro("scripts/check-agent-spawn.mjs"),
   // The pinned Codex keeps only Apache-2.0 files (never bwrap) and its committed schema is the pin's (7E Task 2).
-  ["node", ["scripts/check-codex-pin.mjs"]],
+  ro("scripts/check-codex-pin.mjs"),
   // The Codex protocol's Effect Schemas are the pinned schema's, and rpc.ts sends only its allow-list (7E Task 3).
-  ["node", ["scripts/check-codex-protocol.mjs"]],
+  ro("scripts/check-codex-protocol.mjs"),
   // No hand-loaded `fs`/`child_process` under apps/finisherd/src (the store spy's blind spot, 7D Task 11).
-  ["node", ["scripts/check-module-escapes.mjs"]],
+  ro("scripts/check-module-escapes.mjs"),
   // Who a principal is is asked through principal-is.ts' predicates, not by reading its kind (arch D53, #309).
-  ["node", ["scripts/check-principal-kind.mjs"]],
+  ro("scripts/check-principal-kind.mjs"),
   // One function decides which encoder a purpose may use; encoders open only through
   // fin_codecs::open_encoder (6B-1 plan Decision 2).
-  ["node", ["scripts/check-encoder-call-sites.mjs"]],
+  ro("scripts/check-encoder-call-sites.mjs"),
   ["node", ["scripts/check-native-deps.mjs"]],
   ["node", ["scripts/check-notices.mjs"]],
   // What the vendored dotlottie-web bundles has its notice (6F Task 17 review B3).
-  ["node", ["scripts/check-vendored-notices.mjs"]],
+  ro("scripts/check-vendored-notices.mjs"),
   ["node", ["scripts/check-runtime-libs.mjs"]],
   // Model locks, the ONNX Runtime pin and the corpus list (8C Task 1): commit-pinned, licence read
   // at the upstream commit; an unpublished model ships only while no analyzer offers a language
   // it covers. Ages are check-model-age.mjs (network).
-  ["node", ["scripts/check-model-pins.mjs"]],
+  ro("scripts/check-model-pins.mjs"),
   ["node", ["scripts/check-crate-deps.mjs"]],
   // No H.264 or HEVC code in Finisher's Rust (6B-2 OD1); the shipped binaries are check-release-binaries.mjs's (CI).
-  ["node", ["scripts/check-royalty-free.mjs"]],
+  ro("scripts/check-royalty-free.mjs"),
   // The trimmed cros-codecs copy is the trim script's output plus the listed patches, with no H.264/HEVC/VP8 (6B-2 Task 2).
-  ["node", ["scripts/check-cros-codecs-trim.mjs"]],
+  ro("scripts/check-cros-codecs-trim.mjs"),
   // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
   ["node", ["scripts/check-media-features.mjs"]],
-  ["node", ["scripts/check-clippy-config.mjs"]],
+  ro("scripts/check-clippy-config.mjs"),
   // The library-reader gate (plan 5D Decision 21): the crates that handle library paths, with
   // `disallowed-methods` denied (the unlisted `allow`s are check-clippy-config's).
   ["cargo", ["clippy", "-q", ...listedCrates(".").flatMap((c) => ["-p", c]), "--all-targets", "--", "-D", "clippy::disallowed_methods"]],
@@ -101,7 +113,7 @@ export const steps = [
   ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"]],
   ["cargo", ["clippy", "-q", "-p", "fin-wasm", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "worklet", "--", "-D", "warnings"]],
   // Eval fixtures (7H Task 2): permissive licences with URL and read date, task refs pinned, no media in the tree.
-  ["node", ["scripts/check-eval-fixtures.mjs"]],
+  ro("scripts/check-eval-fixtures.mjs"),
 ];
 // The licence, advisory, source and ban gate (cargo-deny). Off Windows a missing cargo-deny fails
 // the gates (audit XCUT-14) unless FIN_SKIP_DENY=1 skips it on purpose; a skip is named in the
@@ -121,9 +133,10 @@ export function summary(failed, total, skipped) {
   return skipped.length ? `${head}; skipped: ${skipped.join(", ")}` : head;
 }
 
-function main() {
+async function main() {
   const skipped = [];
   let failed = 0;
+  const jobs = jobsFrom();
   const plan = denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
   if (plan.step) steps.push(plan.step);
   if (plan.skip) skipped.push(plan.skip);
@@ -131,15 +144,18 @@ function main() {
     console.log(`gates: ${plan.fail}`);
     failed++;
   }
-  for (const [cmd, args] of steps) {
-    const { status } = spawnSync(cmd, args, { stdio: "inherit" });
-    if (status !== 0) {
-      console.log(`gates: ${cmd} ${args.join(" ")} failed`);
-      failed++;
-    }
-  }
+  await runSteps(steps, {
+    jobs,
+    print: ([cmd, args], { status, output }) => {
+      process.stdout.write(output);
+      if (status !== 0) {
+        console.log(`gates: ${cmd} ${args.join(" ")} failed`);
+        failed++;
+      }
+    },
+  });
   console.log(summary(failed, steps.length + (plan.fail ? 1 : 0), skipped));
   process.exitCode = failed ? 1 : 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

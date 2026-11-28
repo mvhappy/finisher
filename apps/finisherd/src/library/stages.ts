@@ -3,8 +3,8 @@
 // file, `library.probe`); every other stage is keyed by fingerprint and implicitly depends on
 // `probe` (only fingerprinted files are pending).
 //
-// A library runs every registered stage unless its `stages` list names some, then only those
-// (`library.set {stages}`).
+// A library runs every registered default stage (`StageSpec.default`, absent: true) unless its
+// `stages` list names some, then only those, default or not (`library.set {stages}`).
 import type { StageFile, StageSpec } from "./api.ts";
 import type { StagePendingFile } from "./catalog/core/stage-rows.ts";
 import { type LibraryRow, STAGE_NAME } from "./registry.ts";
@@ -20,6 +20,18 @@ export const RETRY_AFTER_MS = 60 * 60_000;
 export const MAX_ATTEMPTS = 3;
 
 const invalid = (why: string): Error => new Error(`registerStage: ${why}`);
+
+/** A stage a `stages` list names and the dependencies it leaves out (`library.set`'s `INVALID_REQUEST`). */
+export interface MissingDependency {
+  readonly stage: string;
+  readonly needs: ReadonlyArray<string>;
+}
+
+/** `library.set`'s `INVALID_REQUEST` details for a `stages` list that leaves out dependencies. */
+export type StagesMissingDependencies = {
+  readonly field: "stages";
+  readonly missing: ReadonlyArray<MissingDependency>;
+};
 
 /** Every registered stage, by name. */
 export class StageRegistry {
@@ -52,6 +64,11 @@ export class StageRegistry {
     this.#specs.set(spec.name, { ...spec, dependsOn: deps });
   }
 
+  /** Forgets `name` (its rows stay; `register` takes it again at any version). Whether it was registered. */
+  unregister(name: string): boolean {
+    return this.#specs.delete(name);
+  }
+
   get(name: string): StageSpec | undefined {
     return this.#specs.get(name);
   }
@@ -61,10 +78,24 @@ export class StageRegistry {
     return [...this.#specs.values()];
   }
 
-  /** The stages `lib` runs: all, or the ones its `stages` list names. */
+  /** The stages `lib` runs (`runsStage`). */
   forLibrary(lib: Pick<LibraryRow, "stages">): StageSpec[] {
-    const only = lib.stages.length === 0 ? undefined : new Set(lib.stages);
-    return this.list().filter((s) => only === undefined || only.has(s.name));
+    return this.list().filter((s) => runsStage(lib, s));
+  }
+
+  /**
+   * The registered stages `list` names whose dependencies it leaves out (8C Task 18: a library
+   * that names stages runs only those, so a dependency left out is never made). Stages not
+   * registered now are not checked.
+   */
+  missingDependencies(list: ReadonlyArray<string>): MissingDependency[] {
+    const named = new Set(list);
+    const out: MissingDependency[] = [];
+    for (const name of list) {
+      const needs = (this.#specs.get(name)?.dependsOn ?? []).filter((d) => !named.has(d));
+      if (needs.length > 0) out.push({ stage: name, needs });
+    }
+    return out;
   }
 
   /** `spec`'s dependencies with their versions; `undefined` when one is not registered (nothing is pending until it is). */
@@ -77,6 +108,11 @@ export class StageRegistry {
     }
     return out;
   }
+}
+
+/** Whether `lib` runs `spec`: the ones its `stages` list names, else every default one. */
+export function runsStage(lib: { readonly stages: ReadonlyArray<string> }, spec: Pick<StageSpec, "name" | "default">): boolean {
+  return lib.stages.length === 0 ? spec.default !== false : lib.stages.includes(spec.name);
 }
 
 /** The `StageFile` of a pending row of `lib` (Decision 39): the raw chain and `Expect` to open it with. */

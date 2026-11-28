@@ -85,6 +85,8 @@ export interface ProviderReport {
    * `FONT_UNPINNED`); and size refusals at a side already past the gate.
    */
   readonly lottieDraws?: { readonly drawn: number; readonly pastSizeGate: number; readonly sizeRefusedAfterPass: number };
+  /** The proxy codec the provider's decoder pool asks `media.proxy` for (Decision 8), where it has one. */
+  readonly codec?: "av1" | "h264";
 }
 
 export interface FrameProvider {
@@ -180,7 +182,7 @@ export interface LayerAvailability {
   proxy(asset: string): "ready" | "making" | "failed";
   /** `media.svgVerdict`'s state for an SVG asset's current bytes (6F Decision 16); undefined: none known. */
   svgVerdict(asset: string): "pass" | "fail" | "checking" | undefined;
-  /** A graphic's Lottie raster can be had (dotlottie-web once T2 passes, else `media.previewFrames {layers}`). */
+  /** A graphic's Lottie raster can be had (dotlottie-web while `LOTTIE_CLIENT` is on, else `media.previewFrames {layers}`). */
   lottieRaster(item: string): boolean;
 }
 
