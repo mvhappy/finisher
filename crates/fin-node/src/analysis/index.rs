@@ -5,9 +5,11 @@
 //!   file's size;
 //! - `entry_projects {ref, project_id}`: the projects an artifact serves (reach: an artifact
 //!   serves a project only once a commit or `serve` names it);
-//! - `pins {ref, holder}`: holders `job:<id>` (a running job's input) and `project:<id>` (an
-//!   artifact an open project's captions cite); a pinned entry is never evicted. Pins do not
-//!   outlive a server run: [`Index::clear_pins`] at open.
+//! - `pins {ref, holder}`: holders `job:<id>` (a running job's input), `project:<id>` (an
+//!   artifact an open project's captions cite) and `refresh:<txId>` (every artifact of the old
+//!   fingerprint of an automatic refresh that may still be undone, `pin_fingerprint`; spec 6
+//!   §31.2); a pinned entry is never evicted. Pins do not outlive a server run:
+//!   [`Index::clear_pins`] at open.
 //!
 //! Rows of `entry_projects` and `pins` go with their entry (`ON DELETE CASCADE`). A damaged
 //! database (`SQLITE_NOTADB`, `SQLITE_CORRUPT`) or one of another schema version is replaced by
