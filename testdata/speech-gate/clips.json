@@ -4266,6 +4266,1194 @@
       "replacements": []
     }
   },
-  "musicCopies": [],
-  "musicCopiesOwed": "Task 24 pins MUSAN (OpenSLR 17 publishes no checksum, so it is not fetched before then), reads the LICENSE of every music directory and fills this list mechanically by PROTOCOL.md's music rule: one copy of every clip in a language's final set, {clip, musanFile, snrDb: 10, seed}"
+  "musicCopies": [
+    {
+      "clip": "ls-5683-32879-0013",
+      "musanFile": "music/rfm/music-rfm-0038.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-8461-258277-0015",
+      "musanFile": "music/fma/music-fma-0079.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-8463-294828-0010",
+      "musanFile": "music/rfm/music-rfm-0017.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-3997-182399-0005",
+      "musanFile": "music/rfm/music-rfm-0014.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-6829-68771-0009",
+      "musanFile": "music/rfm/music-rfm-0112.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-6938-70848-0019",
+      "musanFile": "music/fma/music-fma-0116.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-1089-134686-0019",
+      "musanFile": "music/rfm/music-rfm-0029.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-8188-269288-0016",
+      "musanFile": "music/fma/music-fma-0036.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-4970-29093-0011",
+      "musanFile": "music/jamendo/music-jamendo-0119.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-5442-32873-0013",
+      "musanFile": "music/rfm/music-rfm-0006.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-61-70968-0049",
+      "musanFile": "music/rfm/music-rfm-0140.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-7975-280084-0007",
+      "musanFile": "music/rfm/music-rfm-0088.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-6930-76324-0028",
+      "musanFile": "music/rfm/music-rfm-0052.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-6070-86745-0000",
+      "musanFile": "music/fma-western-art/music-fma-wa-0036.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-5105-28241-0017",
+      "musanFile": "music/hd-classical/music-hd-0043.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-7018-75789-0009",
+      "musanFile": "music/fma/music-fma-0069.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-260-123440-0002",
+      "musanFile": "music/rfm/music-rfm-0092.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-3528-168669-0078",
+      "musanFile": "music/fma-western-art/music-fma-wa-0074.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-8224-274381-0017",
+      "musanFile": "music/rfm/music-rfm-0009.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-8280-266249-0042",
+      "musanFile": "music/fma/music-fma-0099.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "ls-3729-6852-0029",
+      "musanFile": "music/fma-western-art/music-fma-wa-0058.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_26928750",
+      "musanFile": "music/rfm/music-rfm-0075.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_24711922",
+      "musanFile": "music/fma-western-art/music-fma-wa-0032.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38205796",
+      "musanFile": "music/fma/music-fma-0119.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21370412",
+      "musanFile": "music/fma/music-fma-0013.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_32327954",
+      "musanFile": "music/rfm/music-rfm-0106.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_43519249",
+      "musanFile": "music/fma/music-fma-0117.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23032413",
+      "musanFile": "music/rfm/music-rfm-0006.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_32338487",
+      "musanFile": "music/rfm/music-rfm-0146.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38215631",
+      "musanFile": "music/fma/music-fma-0085.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38291859",
+      "musanFile": "music/rfm/music-rfm-0124.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_26980511",
+      "musanFile": "music/fma/music-fma-0037.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21568264",
+      "musanFile": "music/rfm/music-rfm-0052.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38790547",
+      "musanFile": "music/fma/music-fma-0000.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_24717525",
+      "musanFile": "music/fma/music-fma-0075.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23585224",
+      "musanFile": "music/fma/music-fma-0067.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_27641671",
+      "musanFile": "music/fma/music-fma-0006.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21342984",
+      "musanFile": "music/fma-western-art/music-fma-wa-0073.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21596404",
+      "musanFile": "music/fma-western-art/music-fma-wa-0029.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21572582",
+      "musanFile": "music/fma-western-art/music-fma-wa-0063.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23697426",
+      "musanFile": "music/rfm/music-rfm-0099.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21364584",
+      "musanFile": "music/rfm/music-rfm-0067.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23564565",
+      "musanFile": "music/rfm/music-rfm-0097.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_32084384",
+      "musanFile": "music/fma/music-fma-0031.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38214384",
+      "musanFile": "music/fma-western-art/music-fma-wa-0079.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_32430768",
+      "musanFile": "music/jamendo/music-jamendo-0138.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23030873",
+      "musanFile": "music/fma/music-fma-0114.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21087489",
+      "musanFile": "music/fma/music-fma-0047.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_30375987",
+      "musanFile": "music/rfm/music-rfm-0029.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_40255084",
+      "musanFile": "music/hd-classical/music-hd-0046.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38001025",
+      "musanFile": "music/fma/music-fma-0083.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38211380",
+      "musanFile": "music/fma/music-fma-0068.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23236042",
+      "musanFile": "music/rfm/music-rfm-0009.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_26517888",
+      "musanFile": "music/fma-western-art/music-fma-wa-0029.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23564114",
+      "musanFile": "music/rfm/music-rfm-0023.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38376664",
+      "musanFile": "music/fma-western-art/music-fma-wa-0076.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_33352282",
+      "musanFile": "music/fma-western-art/music-fma-wa-0077.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38189047",
+      "musanFile": "music/fma-western-art/music-fma-wa-0072.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_25652079",
+      "musanFile": "music/fma/music-fma-0004.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21574599",
+      "musanFile": "music/rfm/music-rfm-0077.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23575338",
+      "musanFile": "music/rfm/music-rfm-0107.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38194764",
+      "musanFile": "music/rfm/music-rfm-0007.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23728229",
+      "musanFile": "music/fma/music-fma-0080.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_36977612",
+      "musanFile": "music/rfm/music-rfm-0007.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_24999045",
+      "musanFile": "music/rfm/music-rfm-0128.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_41970068",
+      "musanFile": "music/rfm/music-rfm-0126.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21564219",
+      "musanFile": "music/rfm/music-rfm-0116.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23551664",
+      "musanFile": "music/jamendo/music-jamendo-0138.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23551158",
+      "musanFile": "music/fma-western-art/music-fma-wa-0045.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_43025796",
+      "musanFile": "music/rfm/music-rfm-0069.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_22111979",
+      "musanFile": "music/rfm/music-rfm-0026.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21342591",
+      "musanFile": "music/fma/music-fma-0035.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_43537539",
+      "musanFile": "music/hd-classical/music-hd-0046.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_36490822",
+      "musanFile": "music/fma-western-art/music-fma-wa-0068.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_37123417",
+      "musanFile": "music/jamendo/music-jamendo-0119.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21361371",
+      "musanFile": "music/rfm/music-rfm-0026.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23559481",
+      "musanFile": "music/fma-western-art/music-fma-wa-0083.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21631216",
+      "musanFile": "music/rfm/music-rfm-0079.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38250637",
+      "musanFile": "music/jamendo/music-jamendo-0137.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_40809902",
+      "musanFile": "music/fma-western-art/music-fma-wa-0072.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_26590729",
+      "musanFile": "music/rfm/music-rfm-0118.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_39970618",
+      "musanFile": "music/fma-western-art/music-fma-wa-0069.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38195313",
+      "musanFile": "music/rfm/music-rfm-0034.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21913478",
+      "musanFile": "music/fma/music-fma-0046.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_26947606",
+      "musanFile": "music/fma-western-art/music-fma-wa-0034.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_32660055",
+      "musanFile": "music/rfm/music-rfm-0094.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_27708884",
+      "musanFile": "music/fma/music-fma-0013.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23830751",
+      "musanFile": "music/rfm/music-rfm-0092.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_35605164",
+      "musanFile": "music/rfm/music-rfm-0101.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38265785",
+      "musanFile": "music/rfm/music-rfm-0022.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21343482",
+      "musanFile": "music/rfm/music-rfm-0079.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_20894350",
+      "musanFile": "music/fma/music-fma-0001.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_25150877",
+      "musanFile": "music/fma/music-fma-0101.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_37667049",
+      "musanFile": "music/fma/music-fma-0003.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23569788",
+      "musanFile": "music/rfm/music-rfm-0071.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_24088469",
+      "musanFile": "music/rfm/music-rfm-0096.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_27641206",
+      "musanFile": "music/fma/music-fma-0029.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23565485",
+      "musanFile": "music/hd-classical/music-hd-0042.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_21809085",
+      "musanFile": "music/fma/music-fma-0040.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_38211386",
+      "musanFile": "music/rfm/music-rfm-0040.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_32857861",
+      "musanFile": "music/rfm/music-rfm-0021.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23565704",
+      "musanFile": "music/rfm/music-rfm-0043.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23579353",
+      "musanFile": "music/jamendo/music-jamendo-0106.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_49614749",
+      "musanFile": "music/fma-western-art/music-fma-wa-0036.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_uk_23553336",
+      "musanFile": "music/fma-western-art/music-fma-wa-0039.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-3588_1614_000054",
+      "musanFile": "music/rfm/music-rfm-0023.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-8223_6660_000031",
+      "musanFile": "music/fma/music-fma-0082.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-7120_5144_000103",
+      "musanFile": "music/fma/music-fma-0102.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-12379_8674_000090",
+      "musanFile": "music/rfm/music-rfm-0026.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-3363_2124_000057",
+      "musanFile": "music/fma-western-art/music-fma-wa-0037.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-2252_1599_000084",
+      "musanFile": "music/rfm/music-rfm-0082.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-7624_6814_000023",
+      "musanFile": "music/rfm/music-rfm-0064.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-7261_6264_000099",
+      "musanFile": "music/fma/music-fma-0038.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-1054_869_000031",
+      "musanFile": "music/hd-classical/music-hd-0026.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-1874_931_000019",
+      "musanFile": "music/fma/music-fma-0120.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-9494_8747_000106",
+      "musanFile": "music/rfm/music-rfm-0010.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-7456_6660_000052",
+      "musanFile": "music/fma/music-fma-0046.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-91_82_000066",
+      "musanFile": "music/rfm/music-rfm-0047.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-144_686_000099",
+      "musanFile": "music/rfm/music-rfm-0067.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-1660_869_000059",
+      "musanFile": "music/fma/music-fma-0070.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-8125_6660_000110",
+      "musanFile": "music/rfm/music-rfm-0037.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-german-140_82_000061",
+      "musanFile": "music/rfm/music-rfm-0123.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-10667_9310_000095",
+      "musanFile": "music/rfm/music-rfm-0003.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-6306_4006_000026",
+      "musanFile": "music/rfm/music-rfm-0049.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-1448_567_000044",
+      "musanFile": "music/rfm/music-rfm-0137.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-5691_4369_000054",
+      "musanFile": "music/fma-western-art/music-fma-wa-0065.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-676_567_000057",
+      "musanFile": "music/rfm/music-rfm-0062.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-3468_1378_000049",
+      "musanFile": "music/fma/music-fma-0077.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-8585_7405_000002",
+      "musanFile": "music/fma-western-art/music-fma-wa-0073.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-3471_1378_000034",
+      "musanFile": "music/fma-western-art/music-fma-wa-0083.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-8306_7405_000002",
+      "musanFile": "music/fma/music-fma-0071.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-11168_11991_000010",
+      "musanFile": "music/fma-western-art/music-fma-wa-0084.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-11266_10604_000031",
+      "musanFile": "music/rfm/music-rfm-0109.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-12525_11991_000033",
+      "musanFile": "music/rfm/music-rfm-0093.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-7678_7613_000008",
+      "musanFile": "music/rfm/music-rfm-0075.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-97_567_000066",
+      "musanFile": "music/fma/music-fma-0030.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-12249_11991_000013",
+      "musanFile": "music/rfm/music-rfm-0083.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-4747_2162_000061",
+      "musanFile": "music/fma/music-fma-0103.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-7510_9951_000054",
+      "musanFile": "music/fma/music-fma-0015.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-3503_2162_000030",
+      "musanFile": "music/rfm/music-rfm-0049.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-4096_1378_000080",
+      "musanFile": "music/fma-western-art/music-fma-wa-0060.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-5870_4006_000037",
+      "musanFile": "music/hd-classical/music-hd-0042.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-spanish-11266_10604_000079",
+      "musanFile": "music/rfm/music-rfm-0004.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-10179_11051_000094",
+      "musanFile": "music/hd-classical/music-hd-0030.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-7400_2928_000069",
+      "musanFile": "music/rfm/music-rfm-0064.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-5476_3103_000047",
+      "musanFile": "music/fma/music-fma-0039.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-2085_1565_000032",
+      "musanFile": "music/rfm/music-rfm-0118.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-2154_2548_000008",
+      "musanFile": "music/fma/music-fma-0058.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-5790_4893_000158",
+      "musanFile": "music/fma/music-fma-0115.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-2216_1259_000071",
+      "musanFile": "music/fma-western-art/music-fma-wa-0065.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-9834_9697_000020",
+      "musanFile": "music/fma/music-fma-0061.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-12080_11650_000064",
+      "musanFile": "music/rfm/music-rfm-0018.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-2114_1656_000006",
+      "musanFile": "music/fma-western-art/music-fma-wa-0067.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-2465_1943_000007",
+      "musanFile": "music/rfm/music-rfm-0053.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-5207_3078_000028",
+      "musanFile": "music/hd-classical/music-hd-0045.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-7762_8734_000056",
+      "musanFile": "music/fma-western-art/music-fma-wa-0034.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-4482_3103_000084",
+      "musanFile": "music/fma/music-fma-0060.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-1406_1417_000024",
+      "musanFile": "music/hd-classical/music-hd-0045.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-french-296_486_000012",
+      "musanFile": "music/fma-western-art/music-fma-wa-0029.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-11247_10229_000003",
+      "musanFile": "music/rfm/music-rfm-0110.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_23590720",
+      "musanFile": "music/rfm/music-rfm-0133.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-12670_13511_000031",
+      "musanFile": "music/rfm/music-rfm-0132.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_38242032",
+      "musanFile": "music/jamendo/music-jamendo-0104.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-4405_3648_000021",
+      "musanFile": "music/fma/music-fma-0121.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_27554826",
+      "musanFile": "music/fma/music-fma-0075.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-12287_12742_000012",
+      "musanFile": "music/fma/music-fma-0030.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_19361850",
+      "musanFile": "music/jamendo/music-jamendo-0139.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-13063_13511_000021",
+      "musanFile": "music/fma/music-fma-0068.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_39562894",
+      "musanFile": "music/fma/music-fma-0069.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_24991141",
+      "musanFile": "music/fma-western-art/music-fma-wa-0064.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_38383445",
+      "musanFile": "music/rfm/music-rfm-0106.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_26359379",
+      "musanFile": "music/fma-western-art/music-fma-wa-0084.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_25445585",
+      "musanFile": "music/fma-western-art/music-fma-wa-0086.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_20069129",
+      "musanFile": "music/rfm/music-rfm-0126.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_28123026",
+      "musanFile": "music/fma-western-art/music-fma-wa-0001.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_37145079",
+      "musanFile": "music/hd-classical/music-hd-0027.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_39576440",
+      "musanFile": "music/fma/music-fma-0116.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_27400473",
+      "musanFile": "music/fma-western-art/music-fma-wa-0036.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_32678471",
+      "musanFile": "music/rfm/music-rfm-0137.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_21172487",
+      "musanFile": "music/rfm/music-rfm-0036.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_19312908",
+      "musanFile": "music/fma/music-fma-0032.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_38600236",
+      "musanFile": "music/fma/music-fma-0124.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_27065695",
+      "musanFile": "music/rfm/music-rfm-0057.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-5739_4739_000037",
+      "musanFile": "music/fma-western-art/music-fma-wa-0060.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_27490097",
+      "musanFile": "music/fma-western-art/music-fma-wa-0062.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-3050_2941_000047",
+      "musanFile": "music/rfm/music-rfm-0088.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_35924125",
+      "musanFile": "music/rfm/music-rfm-0003.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-7925_6390_000059",
+      "musanFile": "music/rfm/music-rfm-0032.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_21268668",
+      "musanFile": "music/rfm/music-rfm-0079.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-12626_10229_000067",
+      "musanFile": "music/rfm/music-rfm-0033.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_19450327",
+      "musanFile": "music/rfm/music-rfm-0062.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "mls-portuguese-12114_10229_000031",
+      "musanFile": "music/fma-western-art/music-fma-wa-0078.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_37422303",
+      "musanFile": "music/rfm/music-rfm-0038.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_32838606",
+      "musanFile": "music/fma-western-art/music-fma-wa-0001.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_33393965",
+      "musanFile": "music/rfm/music-rfm-0099.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_25181181",
+      "musanFile": "music/fma/music-fma-0099.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_30026733",
+      "musanFile": "music/hd-classical/music-hd-0041.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    },
+    {
+      "clip": "cv-common_voice_pt_19673277",
+      "musanFile": "music/rfm/music-rfm-0090.wav",
+      "snrDb": 10,
+      "seed": "finisher-8c-speech-gate-1"
+    }
+  ]
 }

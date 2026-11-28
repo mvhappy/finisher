@@ -80,7 +80,8 @@ export const steps = [
   ro("scripts/check-vendored-notices.mjs"),
   ["node", ["scripts/check-runtime-libs.mjs"]],
   // Model locks, the ONNX Runtime pin and the corpus list (8C Task 1): commit-pinned, licence read
-  // at the upstream commit, nothing unpublished shipped. Ages are check-model-age.mjs (network).
+  // at the upstream commit; an unpublished model ships only while no analyzer offers a language
+  // it covers. Ages are check-model-age.mjs (network).
   ro("scripts/check-model-pins.mjs"),
   ["node", ["scripts/check-crate-deps.mjs"]],
   // No H.264 or HEVC code in Finisher's Rust (6B-2 OD1); the shipped binaries are check-release-binaries.mjs's (CI).
