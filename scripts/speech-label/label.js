@@ -37,7 +37,7 @@
 
   const msg = (text, err = false) => { $("msg").textContent = text; $("msg").className = err ? "err" : ""; };
   const setSound = (s) => { sound = s; $("sound").textContent = soundText(s); $("sound").className = s.error ? "err" : ""; };
-  const soundOf = () => ({ loaded: true, playing: !!playing, durMs: durMs(), rate: clip.buffer.sampleRate });
+  const soundOf = () => ({ loaded: true, playing: !!playing, durMs: durMs() });
   const why = (e) => `${e?.name || "Error"}${e?.message ? `: ${e.message}` : ""}`;
   const durMs = () => (clip ? Math.floor((clip.buffer.length / clip.buffer.sampleRate) * 1000) : 0);
   // A draft is kept per language and clip, never by token or port, so it outlives a restart.
@@ -96,6 +96,7 @@
     } catch (e) {
       if (lang !== at) return;
       blank();
+      loadList(false).catch(() => {});
       setSound({ error: `could not decode the audio of ${id} (${why(e)})` });
       return msg(`could not decode the audio of ${id}: ${why(e)}`, true);
     }
@@ -103,7 +104,8 @@
     const draft = store.get(draftKey(id));
     const fromSaved = (c.body.saved || []).map((w) => (w.skip ? { skip: true, reason: w.reason } : { startMs: w.startMs, endMs: w.endMs }));
     const marks = Array.isArray(draft) && draft.length === c.body.words.length ? draft : fromSaved.length ? fromSaved : c.body.words.map(() => ({}));
-    clip = { id, words: c.body.words, marks, buffer };
+    stop(); // a span of the previous clip played while this one loaded
+    clip = { id, words: c.body.words, marks, buffer, mono: mono(buffer) };
     analyse();
     undo = [];
     cur = Math.max(0, marks.findIndex((m) => !m.skip && m.startMs === undefined));
@@ -113,6 +115,14 @@
     focusWord();
     setSound(soundOf());
     msg(draft ? "an unsaved draft was restored" : "");
+  }
+
+  /** The clip's channels, averaged (a stereo file is heard and drawn whole). */
+  function mono(buffer) {
+    if (buffer.numberOfChannels === 1) return buffer.getChannelData(0);
+    const out = new Float32Array(buffer.length);
+    for (let c = 0; c < buffer.numberOfChannels; c++) { const d = buffer.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] += d[i] / buffer.numberOfChannels; }
+    return out;
   }
 
   /** No clip shown (a language switch, or a clip whose audio does not decode). */
@@ -127,7 +137,7 @@
   // Waveform peaks (one min/max pair per ms) and a log-magnitude spectrogram (25 ms Hann
   // window, 5 ms hop), computed once per clip.
   function analyse() {
-    const data = clip.buffer.getChannelData(0);
+    const data = clip.mono;
     const sr = clip.buffer.sampleRate;
     const perMs = sr / 1000;
     const n = Math.ceil(data.length / perMs);
@@ -267,7 +277,7 @@
     if (!clip || !(b > a)) return;
     const rate = $("slow").checked ? 0.5 : 1;
     const old = url;
-    url = URL.createObjectURL(new Blob([wav(clip.buffer.getChannelData(0), clip.buffer.sampleRate, a, b)], { type: "audio/wav" }));
+    url = URL.createObjectURL(new Blob([wav(clip.mono, clip.buffer.sampleRate, a, b)], { type: "audio/wav" }));
     for (const k of ["preservesPitch", "webkitPreservesPitch", "mozPreservesPitch"]) if (k in player) player[k] = false; // 0.5× as before: slower and lower
     player.defaultPlaybackRate = rate;
     player.src = url;
@@ -296,7 +306,9 @@
     draw();
     if (clip) setSound(soundOf());
   }
-  player.addEventListener("ended", () => { if (playing) { playing = undefined; draw(); setSound(soundOf()); } });
+  // Ended, or paused by something else (a media key, the system's Now Playing control, a call);
+  // not a pause that a new play() has already undone.
+  for (const ev of ["ended", "pause"]) player.addEventListener(ev, () => { if (playing && player.paused) { playing = undefined; draw(); if (clip) setSound(soundOf()); } });
   player.addEventListener("error", () => {
     if (!playing) return;
     playing = undefined;
@@ -391,7 +403,10 @@
   on("clear", () => { snapshot(); clip.marks[cur] = {}; changed(); });
   on("undo", () => { if (undo.length) { clip.marks = JSON.parse(undo.pop()); changed(); } });
   on("save", save);
+  // A select keeps the focus after a choice and would take Space and the letter keys: give it back.
+  $("reason").addEventListener("change", (e) => e.target.blur());
   $("langsel").onchange = async (e) => {
+    e.target.blur();
     lang = e.target.value;
     blank();
     setSound({ loaded: false });
@@ -414,6 +429,7 @@
     const k = e.key;
     if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); $("undo").click(); }
     else if ((e.ctrlKey || e.metaKey) && k === "s") { e.preventDefault(); save(); }
+    else if (e.ctrlKey || e.metaKey || e.altKey) return; // the browser's own (print, find, paste …)
     else if (k === " ") { e.preventDefault(); if (e.target.blur && e.target !== document.body) e.target.blur(); playWord(); } // a focused button or box would take the key too
     else if (k === "p" || k === "P") $("playclip").click();
     else if (k === "ArrowLeft") $("prev").click();

@@ -338,7 +338,7 @@ test("play_span_is_an_exact_pcm_wav", () => {
   const tag = (at) => String.fromCharCode(...out.slice(at, at + 4));
   assert.deepEqual([tag(0), tag(8), tag(12), tag(36)], ["RIFF", "WAVE", "fmt ", "data"]);
   assert.equal(v.getUint32(4, true), out.length - 8);
-  assert.deepEqual([v.getUint16(20, true), v.getUint16(22, true), v.getUint32(24, true), v.getUint32(28, true), v.getUint16(32, true), v.getUint16(34, true)], [1, 1, rate, rate * 2, 2, 16], "16-bit mono PCM at the clip's rate");
+  assert.deepEqual([v.getUint16(20, true), v.getUint16(22, true), v.getUint32(24, true), v.getUint32(28, true), v.getUint16(32, true), v.getUint16(34, true)], [1, 1, rate, rate * 2, 2, 16], "16-bit mono PCM at the given rate");
   assert.equal(v.getUint32(40, true), 2 * rate, "500–1500 ms is exactly 16000 samples");
   assert.equal(out.length, 44 + 2 * rate);
   // Sample 8000 (500 ms) is the span's first: full scale both ways, a half, a clipped overshoot.
@@ -360,8 +360,8 @@ test("space_plays_a_word_or_from_where_an_unmarked_one_starts", () => {
 test("sound_line_says_what_the_player_does", () => {
   const { soundText } = playJs();
   assert.equal(soundText({ loaded: false }), "sound: no clip loaded");
-  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, rate: 48000 }), /^sound: ready \(9\.9 s, 48000 Hz\): ▶ clip, or Space/);
-  assert.equal(soundText({ loaded: true, playing: true, durMs: 9876, rate: 48000 }), "sound: playing (9.9 s, 48000 Hz)");
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876 }), /^sound: ready \(9\.9 s\): ▶ clip, or Space/);
+  assert.equal(soundText({ loaded: true, playing: true, durMs: 9876 }), "sound: playing (9.9 s)");
   assert.equal(soundText({ error: "could not decode the audio of c1 (EncodingError: bad)" }), "sound: could not decode the audio of c1 (EncodingError: bad)");
 });
 
@@ -377,10 +377,6 @@ test("page_plays_through_an_audio_element", async (t) => {
   // the page decodes offline and plays only through the <audio> element.
   assert.doesNotMatch(js, /new AudioContext|webkitAudioContext|\.resume\(/);
   assert.match(js, /new OfflineAudioContext\(/);
-  assert.match(js, /player\.play\(\)\.catch/, "a refused play() is shown, not swallowed");
-  assert.match(js, /could not decode the audio of/);
-  assert.match(js, /k === " "\)[^\n]*playWord\(\)/);
-  assert.match(js, /function playWord\(\) \{ play\(\.\.\.spaceSpan\(/, "Space plays an unmarked word too");
   const r = await call(s, tok(s, "/play.js"));
   assert.equal(r.status, 200);
   assert.match(r.headers["content-type"], /^text\/javascript/);

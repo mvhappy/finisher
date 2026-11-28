@@ -36,7 +36,7 @@
   function soundText(s) {
     if (s.error) return `sound: ${s.error}`;
     if (!s.loaded) return "sound: no clip loaded";
-    const head = `sound: ${s.playing ? "playing" : "ready"} (${(s.durMs / 1000).toFixed(1)} s, ${s.rate} Hz)`;
+    const head = `sound: ${s.playing ? "playing" : "ready"} (${(s.durMs / 1000).toFixed(1)} s)`;
     return s.playing ? head : `${head}: ▶ clip, or Space for the current word`;
   }
 
