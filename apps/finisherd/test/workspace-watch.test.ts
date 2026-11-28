@@ -95,7 +95,13 @@ const write = (rel: string, bytes: string | Buffer = rel) => {
   mkdirSync(join(p, ".."), { recursive: true });
   writeFileSync(p, bytes);
 };
-const waitFor = async (f: () => boolean, ms = 5000) => {
+/**
+ * How long `waitFor` waits by default: 5 s on a quiet machine (`FIN_STRICT_TIMING=1`), else 60 s,
+ * as `vitest.config.ts` scales its timeouts (#846: at load 34 a watcher event came after 5 s).
+ * Still under the 90 s test timeout, so a missing event fails here with what was seen.
+ */
+const WAIT_MS = process.env.FIN_STRICT_TIMING === "1" ? 5000 : 60_000;
+const waitFor = async (f: () => boolean, ms = WAIT_MS) => {
   const until = Date.now() + ms;
   while (!f()) {
     if (Date.now() > until) throw new Error(`timed out; saw ${JSON.stringify(seen.map((e) => e.type))}`);
@@ -424,7 +430,7 @@ describe("the buffer", () => {
     release();
     await waitFor(() => ended !== undefined);
     expect(ended).toMatchObject({ code: "WATCH_LAGGING", details: { buffer: 256 } });
-  }, 30_000);
+  }, 90_000);
 });
 
 describe("the triggers", () => {
