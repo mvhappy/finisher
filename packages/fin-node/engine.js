@@ -53,6 +53,10 @@ export class Engine {
     return call(this.#native.snapshot(branch));
   }
 
+  snapshotAt(branch, rev) {
+    return call(this.#native.snapshotAt(branch, rev));
+  }
+
   opsSince(branch, rev) {
     return call(this.#native.opsSince(branch, rev));
   }

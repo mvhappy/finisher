@@ -340,7 +340,18 @@ impl Engine {
     /// head of `branch`, read together (the generation to commit against what was read).
     #[napi(catch_unwind)]
     pub fn snapshot(&self, branch: String) -> AsyncTask<StoreTask> {
-        self.task(Call::Snapshot { branch })
+        self.task(Call::Snapshot { branch, rev: None })
+    }
+
+    /// As [`Engine::snapshot`], for the project after `rev` (`Store::project_at`): rebuilt from
+    /// the head or the nearest snapshot, nothing written. `REV_UNAVAILABLE {reason: afterHead |
+    /// folded}` for a rev past the head or one the store can no longer rebuild.
+    #[napi(catch_unwind)]
+    pub fn snapshot_at(&self, branch: String, rev: f64) -> AsyncTask<StoreTask> {
+        self.task(Call::Snapshot {
+            branch,
+            rev: Some(rev),
+        })
     }
 
     /// Resolves to the JSON array of `CommittedTx` on `branch` with `rev > after` (a newer

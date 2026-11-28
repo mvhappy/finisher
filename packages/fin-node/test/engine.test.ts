@@ -85,6 +85,19 @@ describe("Engine", () => {
     expect(JSON.parse(await engine.snapshot("main"))).toEqual(snap);
   });
 
+  test("snapshotAt reads the project after an earlier rev, and refuses one past the head", async () => {
+    engine = await Engine.create(serverData, projectDir, "Demo", "30");
+    const asset = JSON.parse(await engine.commit(tx("tx-1", 0, [addAsset]))).bindings.$a;
+    await engine.commit(tx("tx-2", 1, [insert(asset, 0, 5)]));
+    const at1 = JSON.parse(await engine.snapshotAt("main", 1));
+    expect(at1.rev).toBe(1);
+    expect(at1.project.assets[asset].fingerprint).toBe(addAsset.fingerprint);
+    expect(at1.project.timelines[0].tracks[0].items).toEqual([]);
+    expect(JSON.parse(await engine.snapshotAt("main", 2))).toEqual(JSON.parse(await engine.snapshot("main")));
+    const past = await rejection(engine.snapshotAt("main", 3));
+    expect([past.code, past.details.reason]).toEqual(["REV_UNAVAILABLE", "afterHead"]);
+  });
+
   test("a conflicting stale commit rejects with CONFLICT and details.againstTx", async () => {
     engine = await Engine.create(serverData, projectDir, "Demo", "30");
     const asset = JSON.parse(await engine.commit(tx("tx-asset", 0, [addAsset]))).bindings.$a;

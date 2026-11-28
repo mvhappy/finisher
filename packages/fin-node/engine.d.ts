@@ -90,6 +90,12 @@ export declare class Engine {
   planCommit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */
   snapshot(branch: string): Promise<string>;
+  /**
+   * As `snapshot`, for the project after `rev` (rebuilt in memory, nothing written); its
+   * `generation` is the branch's now. `REV_UNAVAILABLE {reason: afterHead | folded}` for a rev
+   * past the head or one the store can no longer rebuild.
+   */
+  snapshotAt(branch: string, rev: number): Promise<string>;
   /** Resolves to the `CommittedTx[]` JSON with `rev > rev`. */
   opsSince(branch: string, rev: number): Promise<string>;
   /**
