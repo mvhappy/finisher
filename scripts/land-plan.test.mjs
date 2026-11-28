@@ -9,6 +9,10 @@ import {
   changedFiles, CI_STEPS, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
 
+// The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
+// setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_")));
+
 // A small workspace: core ← media ← {workers, node, compositor}; core ← wasm; core ← fin;
 // fetch and the plugin tooling outside the defaults; codecs takes a patched registry crate.
 const crate = (name, deps = [], { dir = `crates/${name}`, isDefault = true, registryDeps = [] } = {}) => ({ name, dir, deps, registryDeps, isDefault });
@@ -287,7 +291,7 @@ test("land-check.sh with LAND_CHECK_PLAN=1 prints the plan of this tree and exit
   const root = new URL("..", import.meta.url).pathname;
   const r = spawnSync("bash", ["scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
-    env: { ...process.env, LAND_CHECK_PLAN: "1", LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHANGED_FILES: join(changed, "changed.txt") },
+    env: { ...baseEnv, LAND_CHECK_PLAN: "1", LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHANGED_FILES: join(changed, "changed.txt") },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /land-plan: 2 changed file\(s\)/);
@@ -311,7 +315,7 @@ const runShell = (root, steps, dir, env = {}) => {
   const file = join(fixtureRoot({ "steps.tsv": `${steps.map((s) => s.join("\t")).join("\n")}\n` }), "steps.tsv");
   return spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
-    env: { ...process.env, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: dir, ...env },
+    env: { ...baseEnv, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: dir, ...env },
   });
 };
 
@@ -407,7 +411,7 @@ test("the real tree's plan: a script only imported indirectly selects the tests 
   const root = new URL("..", import.meta.url).pathname;
   const planOf = (f) => {
     const changed = join(fixtureRoot({ "c.txt": `${f}\n` }), "c.txt");
-    const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...process.env, LAND_BASE: "" } });
+    const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...baseEnv, LAND_BASE: "" } });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
