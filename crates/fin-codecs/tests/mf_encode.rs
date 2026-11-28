@@ -826,12 +826,13 @@ fn social_shape() -> fit::Shape {
     }
 }
 
-/// The access units of `packets` (one a frame at 30 fps) as `fin_codecs::fit` takes them.
+/// The access units of `packets` (one a frame at 30 fps, 4-byte NAL lengths) as
+/// `fin_codecs::fit` takes them: NumBytesInNALunit summed over each one's NAL units.
 fn access_units(packets: &[EncodedPacket]) -> Vec<fit::AccessUnit> {
     (packets.iter().enumerate())
         .map(|(i, p)| fit::AccessUnit {
             dts: i as i64,
-            bits: 8 * p.data.len() as u64,
+            bits: 8 * fit::nal_bytes(&p.data, 4),
         })
         .collect()
 }
@@ -883,9 +884,10 @@ fn export_signals_its_level() {
 
 /// 6E Task 33: five seconds of ±8 grain at the social template's 12 Mb/s fit High 4.0's own
 /// reference decoder (25 Mb/s through 31.25 Mbit, `fin_codecs::fit::hrd`) on each MF encoder
-/// and the session ends cleanly. The access units' MinCR limit is printed, not asserted: on the
-/// Windows GPU bench the DX12 encoder's first IDR on this grain is past 4.0's (measured), so
-/// such an export is refused at the mux (`limit: minCr`).
+/// and the session ends cleanly. The access units' MinCR limit and the first IDR's size are
+/// printed, not asserted: on the Windows GPU bench the DX12 encoder's first IDR on this grain
+/// is past 4.0's (measured), so such an export is refused at the mux (`limit: minCr`), and
+/// exports hold that encoder back (`fin_media::export::choose::EXPORT_HELD_BACK`).
 #[test]
 fn export_on_light_grain_fits_its_level() {
     let _h = hooks();
@@ -904,12 +906,17 @@ fn export_on_light_grain_fits_its_level() {
             .as_ref()
             .ok()
             .map(|p| fit::level_fit(&access_units(p), social_shape(), level));
+        let idr = (packets.as_ref().ok())
+            .and_then(|p| p.first())
+            .map(|p| 8 * fit::nal_bytes(&p.data, 4));
         eprintln!(
-            "{name}: ±8 grain at 12 Mb/s: worst second {:?} Mbit, within 4.0's decoder {:?}, \
-             past its MinCR {:?}",
+            "{name}: ±8 grain at 12 Mb/s: first IDR {:?} bits, worst second {:?} Mbit, within \
+             4.0's decoder {:?}, past its MinCR {:?}, fits {:?}",
+            idr,
             f.map(|f| f.worst_second as f64 / 1e6),
             f.map(|f| f.underflow.is_none()),
-            f.and_then(|f| f.oversize)
+            f.and_then(|f| f.oversize),
+            f.map(|f| (f.fits, f.smallest.map(|l| l.to_string())))
         );
         results.push((name, packets.map(|p| p.len()), f));
     }
@@ -942,11 +949,8 @@ fn export_on_heavy_grain_is_detected_past_its_level() {
             panic!("{name}: not avcC")
         };
         let packets = encode_all(&mut s, 150, |i| grain_frame(social, i, 32)).unwrap();
-        let mut m = fit::Measure::from_avcc(&avcc, 68 * 120, 30).unwrap();
-        for (i, p) in packets.iter().enumerate() {
-            m.sample(i as i64, p.data.len());
-        }
-        let r = m.check(name);
+        let mut m = fit::Measure::from_avcc(name, &avcc, 68 * 120, 30).unwrap();
+        let r = (packets.iter().enumerate()).try_for_each(|(i, p)| m.sample(i as i64, &p.data));
         if let Err(e) = &r {
             eprintln!("{name}: ±32 grain at 12 Mb/s: {} {}", e.code, e.details);
         }

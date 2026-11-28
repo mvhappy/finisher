@@ -336,18 +336,19 @@ fn write(
 
 /// The level measure of an H.264 export's or QA render's stream (6E Task 33; review finding 2:
 /// every encoder's, held to the level its own record signals, at the mux's decode times);
-/// `None` for anything else.
+/// `None` for anything else, an error for a record it cannot hold to its level.
 fn measure(
+    entry: &BackendEntry,
     cfg: &EncoderConfig,
     config: &CodecConfig,
     timescale: u32,
-) -> Option<fin_codecs::fit::Measure> {
+) -> Result<Option<fin_codecs::fit::Measure>, CoreError> {
     let export = matches!(cfg.purpose, EncodePurpose::Export | EncodePurpose::QaRender);
     let (CodecConfig::Avc { avcc }, VideoCodec::H264, true) = (config, cfg.codec, export) else {
-        return None;
+        return Ok(None);
     };
     let mbs = u64::from(cfg.size.width.div_ceil(16)) * u64::from(cfg.size.height.div_ceil(16));
-    fin_codecs::fit::Measure::from_avcc(avcc, mbs, u64::from(timescale))
+    fin_codecs::fit::Measure::from_avcc(entry.name, avcc, mbs, u64::from(timescale)).map(Some)
 }
 
 /// What [`start`] made: the file, its video track, the audio track and the level measure.
@@ -365,7 +366,7 @@ fn start<'a>(
     mux: &ExportMux<'a>,
 ) -> Result<Started<'a>, CoreError> {
     let config = session.config()?;
-    let measure = measure(cfg, &config, mux.track.timescale);
+    let measure = measure(session.entry(), cfg, &config, mux.track.timescale)?;
     let opts = Mp4Options {
         moov_reserve: mux.reserve,
         ..Mp4Options::default()
@@ -394,7 +395,8 @@ struct Out<'s, 'a> {
     audio: Option<AudioMux<'a>>,
     t: &'s Track<'static>,
     next: u64,
-    /// The stream's level measure (`measure`): every sample written, checked at the end.
+    /// The stream's level measure (`measure`): each sample checked before it is written, so
+    /// an export past its level stops at the access unit that breaks it.
     measure: Option<fin_codecs::fit::Measure>,
     /// `test-hooks`: the frame whose packet is not written (`test_faults`).
     #[cfg(feature = "test-hooks")]
@@ -415,11 +417,15 @@ impl Out<'_, '_> {
         if dropped {
             self.next += 1;
         } else {
-            let at = self.next as i64 * self.t.tick as i64;
-            write(&mut self.w, self.track, self.t, p, &mut self.next, entry)?;
             if let Some(m) = self.measure.as_mut() {
-                m.sample(at, p.data.len());
+                // The mux's decode time (`write`); no file claiming a level its stream breaks
+                // (the caller removes it on an error).
+                m.sample(
+                    (self.next as i64).saturating_mul(self.t.tick as i64),
+                    &p.data,
+                )?;
             }
+            write(&mut self.w, self.track, self.t, p, &mut self.next, entry)?;
         }
         if let Some(a) = self.audio.as_mut() {
             a.up_to(&mut self.w, self.t, Some(self.next))?;
@@ -496,10 +502,6 @@ fn pass(
     }
     if let Some(a) = out.audio.as_mut() {
         a.up_to(&mut out.w, out.t, None)?;
-    }
-    // No file claiming a level its stream breaks (the caller removes it on an error).
-    if let Some(m) = &out.measure {
-        m.check(session.entry().name)?;
     }
     Ok(Pass::Done(out.w))
 }

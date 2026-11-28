@@ -16,13 +16,22 @@
 //!   `cpbBrVclFactor` units, Table A-2: 1250 for High, 1000 for Main and Baseline;
 //!   `fin_media::export::fit`), the smallest level at or above it whose decoder admits the
 //!   stream, and the stream's worst second.
+//! - [`Measure`] (`measure.rs`): an export's stream checked against the level its own record
+//!   signals as the mux writes it, sample by sample through [`Hrd`] and [`MinCr`], so an export
+//!   past its level stops at the access unit that breaks it.
+//!
+//! The pictures are frames: [`Measure`] refuses a stream whose SPS may code fields
+//! (`frame_mbs_only_flag` 0; `sps.rs`).
 //!
 //! Integer maths: a buffer's fill is kept in bits × `timescale`, so every removal time is exact.
 
-use fin_core::CoreError;
 use fin_media::export::fit::{H264Level, h264_levels, min_cr_applies};
 use fin_media::jobs::Profile;
-use serde_json::json;
+
+mod measure;
+mod sps;
+
+pub use measure::{Measure, level_error, nal_bytes};
 
 /// What a stream is, for its level's limits: its profile (Table A-2's `cpbBrVclFactor`: the
 /// units of MaxBR and MaxCPB), its frame in macroblocks, and the ticks a second of its decode
@@ -78,77 +87,146 @@ pub struct LevelFit {
     pub oversize: Option<Oversize>,
 }
 
-/// The access-unit size limits of `level`'s MinCR for `shape` (module docs): `Ok` when every
-/// access unit is within them, or the profile has none.
-pub fn min_cr(aus: &[AccessUnit], shape: Shape, level: H264Level) -> Result<(), Oversize> {
-    if !min_cr_applies(shape.profile) {
-        return Ok(());
-    }
-    let (Some(mbps), Some(cr)) = (level.max_mbps(), level.min_cr()) else {
-        // A level the table does not know admits nothing.
-        return Err(Oversize {
-            index: 0,
-            bits: aus.first().map_or(0, |a| a.bits),
-            limit: 0,
-        });
-    };
-    let (mbps, cr) = (u128::from(mbps), u128::from(cr));
-    let (fr, ts) = (
-        u128::from(level.fr_frames_per_second()),
-        u128::from(shape.timescale.max(1)),
-    );
-    // Bits over a limit in bytes: `bits ≤ 8 · limit`, every side multiplied out so it is exact.
-    for (index, a) in aus.iter().enumerate() {
-        let bits = u128::from(a.bits);
-        // Access unit 0: 384 · Max(PicSizeInMbs, fR · MaxMBPS) ÷ MinCR bytes (its removal is
-        // its nominal one: the second term is 0); access unit n: 384 · MaxMBPS · Δt ÷ MinCR.
-        let (num, den) = if index == 0 {
-            (
-                8 * 384 * (u128::from(shape.frame_mbs) * fr).max(mbps),
-                cr * fr,
-            )
-        } else {
-            let dt = u128::try_from(a.dts.saturating_sub(aus[index - 1].dts)).unwrap_or(0);
-            (8 * 384 * mbps * dt, cr * ts)
+/// `level`'s MinCR limits for `shape` (module docs), one access unit at a time in decode order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MinCr {
+    /// MaxMBPS, MinCR and fR's denominator; `None` for a level the table does not know, which
+    /// admits nothing.
+    limits: Option<(u128, u128, u128)>,
+    applies: bool,
+    frame_mbs: u128,
+    timescale: u128,
+    /// The last access unit's decode time.
+    last: Option<i64>,
+    index: usize,
+}
+
+impl MinCr {
+    pub fn new(shape: Shape, level: H264Level) -> MinCr {
+        let limits = match (level.max_mbps(), level.min_cr()) {
+            (Some(mbps), Some(cr)) => Some((
+                u128::from(mbps),
+                u128::from(cr),
+                u128::from(level.fr_frames_per_second()),
+            )),
+            _ => None,
         };
-        if bits * den > num {
-            let limit = u64::try_from(num / den).unwrap_or(u64::MAX);
+        MinCr {
+            limits,
+            applies: min_cr_applies(shape.profile),
+            frame_mbs: u128::from(shape.frame_mbs),
+            timescale: u128::from(shape.timescale.max(1)),
+            last: None,
+            index: 0,
+        }
+    }
+
+    /// The next access unit: `Err` when it is past its limit.
+    pub fn push(&mut self, a: AccessUnit) -> Result<(), Oversize> {
+        let (index, last) = (self.index, self.last.replace(a.dts));
+        self.index += 1;
+        if !self.applies {
+            return Ok(());
+        }
+        let Some((mbps, cr, fr)) = self.limits else {
             return Err(Oversize {
                 index,
                 bits: a.bits,
-                limit,
+                limit: 0,
+            });
+        };
+        // Bits over a limit in bytes: `bits ≤ 8 · limit`, every side multiplied out so it is
+        // exact. Access unit 0: 384 · Max(PicSizeInMbs, fR · MaxMBPS) ÷ MinCR bytes (its removal
+        // is its nominal one: the second term is 0); access unit n: 384 · MaxMBPS · Δt ÷ MinCR.
+        let (num, den) = match last {
+            None => (8 * 384 * (self.frame_mbs * fr).max(mbps), cr * fr),
+            Some(last) => {
+                let dt = u128::try_from(a.dts.saturating_sub(last)).unwrap_or(0);
+                (8 * 384 * mbps * dt, cr * self.timescale)
+            }
+        };
+        if u128::from(a.bits) * den > num {
+            return Err(Oversize {
+                index,
+                bits: a.bits,
+                limit: u64::try_from(num / den).unwrap_or(u64::MAX),
             });
         }
+        Ok(())
     }
-    Ok(())
+}
+
+/// The access-unit size limits of `level`'s MinCR for `shape` (module docs): `Ok` when every
+/// access unit is within them, or the profile has none.
+pub fn min_cr(aus: &[AccessUnit], shape: Shape, level: H264Level) -> Result<(), Oversize> {
+    let mut m = MinCr::new(shape, level);
+    aus.iter().try_for_each(|a| m.push(*a))
+}
+
+/// The VBR reference decoder of `cpb` bits filling at `rate` bit/s (module docs), one access
+/// unit at a time in decode order, times in `timescale` ticks a second.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hrd {
+    timescale: u128,
+    rate: u128,
+    /// The buffer, and its fill and lowest fill after a removal, in bits × `timescale`.
+    full: u128,
+    fill: u128,
+    low: u128,
+    last: Option<i64>,
+    index: usize,
+}
+
+impl Hrd {
+    /// Full at the first removal: it filled at `rate` for `cpb / rate` seconds.
+    pub fn new(timescale: u64, rate: u64, cpb: u64) -> Hrd {
+        let ts = u128::from(timescale.max(1));
+        let full = u128::from(cpb) * ts;
+        Hrd {
+            timescale: ts,
+            rate: u128::from(rate),
+            full,
+            fill: full,
+            low: full,
+            last: None,
+            index: 0,
+        }
+    }
+
+    /// The next access unit, removed at its decode time: `Err` when it was not wholly in the
+    /// buffer.
+    pub fn push(&mut self, a: AccessUnit) -> Result<(), Underflow> {
+        let index = self.index;
+        self.index += 1;
+        let last = self.last.replace(a.dts).unwrap_or(a.dts);
+        let elapsed = u128::try_from(a.dts.saturating_sub(last)).unwrap_or(0);
+        self.fill = (self.fill.saturating_add(self.rate * elapsed)).min(self.full);
+        let need = u128::from(a.bits) * self.timescale;
+        if self.fill < need {
+            return Err(Underflow {
+                index,
+                bits: a.bits,
+                held: u64::try_from(self.fill / self.timescale).unwrap_or(u64::MAX),
+            });
+        }
+        self.fill -= need;
+        self.low = self.low.min(self.fill);
+        Ok(())
+    }
+
+    /// The lowest fill after any removal so far, in bits.
+    pub fn low(&self) -> u64 {
+        u64::try_from(self.low / self.timescale).unwrap_or(u64::MAX)
+    }
 }
 
 /// The VBR reference decoder of `cpb` bits filling at `rate` bit/s over `aus` (decode order,
 /// times in `timescale` ticks a second): the lowest fill after any removal, in bits, or the first
 /// [`Underflow`].
 pub fn hrd(aus: &[AccessUnit], timescale: u64, rate: u64, cpb: u64) -> Result<u64, Underflow> {
-    let ts = u128::from(timescale.max(1));
-    let full = u128::from(cpb) * ts;
-    // Full at the first removal: it filled at `rate` for `cpb / rate` seconds.
-    let (mut fill, mut low) = (full, full);
-    let mut last = aus.first().map_or(0, |a| a.dts);
-    for (index, a) in aus.iter().enumerate() {
-        let elapsed = u128::try_from(a.dts.saturating_sub(last)).unwrap_or(0);
-        last = a.dts;
-        fill = fill.saturating_add(u128::from(rate) * elapsed).min(full);
-        let need = u128::from(a.bits) * ts;
-        if fill < need {
-            let held = u64::try_from(fill / ts).unwrap_or(u64::MAX);
-            return Err(Underflow {
-                index,
-                bits: a.bits,
-                held,
-            });
-        }
-        fill -= need;
-        low = low.min(fill);
-    }
-    Ok(u64::try_from(low / ts).unwrap_or(u64::MAX))
+    let mut h = Hrd::new(timescale, rate, cpb);
+    aus.iter().try_for_each(|a| h.push(*a))?;
+    Ok(h.low())
 }
 
 /// The most bits of `aus` whose decode times fall within any one second.
@@ -205,113 +283,14 @@ pub fn h264_profile(profile_idc: u8) -> Profile {
     }
 }
 
-/// An H.264 export's stream as the mux writes it, held to the level its own `avcC` record
-/// signals (review finding 2: every encoder's, Media Foundation's and VideoToolbox's alike).
-///
-/// What is counted is each whole sample as written, its 4-byte NAL lengths and any SEI
-/// included, against the VCL `cpbBrVclFactor` limits: a little more than the VCL bits the level
-/// holds, so the check errs on the side of refusing (review finding 3).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Measure {
-    level: H264Level,
-    shape: Shape,
-    aus: Vec<AccessUnit>,
-}
-
-impl Measure {
-    /// The measure of a stream whose record is `avcc` (ISO/IEC 14496-15: `profile_idc` at byte 1,
-    /// `level_idc` at byte 3), of frames of `frame_mbs` macroblocks, decode times in `timescale`
-    /// ticks; `None` for a record too short to name them.
-    pub fn from_avcc(avcc: &[u8], frame_mbs: u64, timescale: u64) -> Option<Measure> {
-        let (&profile_idc, &level_idc) = (avcc.get(1)?, avcc.get(3)?);
-        Some(Measure {
-            level: H264Level { idc: level_idc },
-            shape: Shape {
-                profile: h264_profile(profile_idc),
-                frame_mbs,
-                timescale,
-            },
-            aus: Vec::new(),
-        })
-    }
-
-    /// One sample written at `dts` of `bytes`.
-    pub fn sample(&mut self, dts: i64, bytes: usize) {
-        self.aus.push(AccessUnit {
-            dts,
-            bits: 8 * bytes as u64,
-        });
-    }
-
-    /// `Ok` when the stream fits the level it signals, else [`level_error`].
-    pub fn check(&self, backend: &str) -> Result<(), CoreError> {
-        let f = level_fit(&self.aus, self.shape, self.level);
-        if f.fits {
-            return Ok(());
-        }
-        Err(level_error(backend, self.level, self.shape.profile, &f))
-    }
-}
-
-/// `ENCODE_FAILED {reason: level}` for a stream that breaks the `level` it signals (6E Task 33;
-/// the judge's ruling of 2026-11-28; failing is the interim until the owner decides whether
-/// such a stream is re-signalled at the smallest level that fits): `level`, `fits` (that level,
-/// or null past 6.2), `limit` (`hrd`: its reference decoder underflowed; `minCr`: an access unit
-/// past its compression ratio), `accessUnit` (where) and `worstSecondBits`.
-pub fn level_error(backend: &str, level: H264Level, profile: Profile, f: &LevelFit) -> CoreError {
-    let mbit = |bits: u64| bits as f64 / 1e6;
-    let (limit, at, why) = match (f.underflow, f.oversize) {
-        (Some(u), _) => (
-            "hrd",
-            u.index,
-            format!(
-                "its worst second holds {:.1} Mbit and level {level} reads {:.1} Mbit a second",
-                mbit(f.worst_second),
-                mbit(level.max_bitrate(profile).unwrap_or(0))
-            ),
-        ),
-        (None, o) => {
-            let o = o.unwrap_or(Oversize {
-                index: 0,
-                bits: 0,
-                limit: 0,
-            });
-            (
-                "minCr",
-                o.index,
-                format!(
-                    "access unit {} holds {:.2} Mbit, past level {level}'s {:.2}",
-                    o.index,
-                    mbit(o.bits),
-                    mbit(o.limit)
-                ),
-            )
-        }
-    };
-    CoreError::new(
-        "ENCODE_FAILED",
-        format!("the export's H.264 stream breaks level {level}, which it signals: {why}"),
-    )
-    .with_details(json!({
-        "backend": backend,
-        "reason": "level",
-        "level": level.to_string(),
-        "fits": f.smallest.map(|l| l.to_string()),
-        "limit": limit,
-        "accessUnit": at,
-        "worstSecondBits": f.worst_second,
-    }))
-    .with_fix("export with `av1-web`, or at a lower bitrate or from less grainy footage")
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const L40: H264Level = H264Level { idc: 40 };
 
     /// A High-profile stream of 30 fps ticks and a small frame.
-    fn high() -> Shape {
+    pub(super) fn high() -> Shape {
         Shape {
             profile: Profile::High,
             frame_mbs: 99,
@@ -320,7 +299,7 @@ mod tests {
     }
 
     /// The social template's 1080 × 1920 frame (68 × 120 = 8,160 macroblocks), High.
-    fn social() -> Shape {
+    pub(super) fn social() -> Shape {
         Shape {
             frame_mbs: 8_160,
             ..high()
@@ -354,43 +333,6 @@ mod tests {
         assert!(level_fit(&aus, high10, L40).fits);
     }
 
-    /// Review finding 2: the mux's measure takes the level and the profile from the stream's own
-    /// `avcC` record (`profile_idc` at byte 1, `level_idc` at byte 3), so a Main 4.0 record is
-    /// held to Main's limits; its error names the limit broken and where.
-    #[test]
-    fn the_measure_reads_the_record() {
-        assert_eq!(h264_profile(66), Profile::Baseline);
-        assert_eq!(h264_profile(77), Profile::Main);
-        assert_eq!(h264_profile(100), Profile::High);
-        assert_eq!(h264_profile(110), Profile::High10);
-        assert_eq!(h264_profile(122), Profile::High422);
-        assert!(
-            Measure::from_avcc(&[1, 100, 0], 99, 30).is_none(),
-            "too short"
-        );
-        // 23 Mb/s for 15 s: High 4.0 admits it, Main 4.0 does not (the B2 stream).
-        let measure = |profile_idc| {
-            let mut m = Measure::from_avcc(&[1, profile_idc, 0, 40, 0xff], 99, 30).unwrap();
-            for (i, a) in steady(450, 23_000_000 / 30).iter().enumerate() {
-                m.sample(i as i64, (a.bits / 8) as usize);
-            }
-            m
-        };
-        assert!(measure(100).check("mf-ms").is_ok());
-        let e = measure(77).check("mf-ms").unwrap_err();
-        assert_eq!(e.code, "ENCODE_FAILED");
-        assert_eq!(
-            (
-                &e.details["reason"],
-                &e.details["level"],
-                &e.details["fits"],
-                &e.details["limit"]
-            ),
-            (&json!("level"), &json!("4.0"), &json!("4.1"), &json!("hrd"))
-        );
-        assert!(e.fix.unwrap().contains("av1-web"));
-    }
-
     /// Review B2: the same stream, steady at 23 Mb/s for 15 s, against level 4.0 of two
     /// profiles: High's decoder (25 Mb/s through 31.25 Mbit, `cpbBrVclFactor` 1250) admits it,
     /// Main's (20 Mb/s through 25 Mbit, factor 1000) does not, so a Main export needs 4.1.
@@ -414,7 +356,7 @@ mod tests {
     }
 
     /// `n` access units of `bits` each at 30 fps (`timescale` 30: one tick a frame).
-    fn steady(n: usize, bits: u64) -> Vec<AccessUnit> {
+    pub(super) fn steady(n: usize, bits: u64) -> Vec<AccessUnit> {
         (0..n)
             .map(|i| AccessUnit {
                 dts: i as i64,

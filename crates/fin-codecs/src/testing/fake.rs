@@ -216,8 +216,10 @@ pub enum EncodeBehaviour {
 }
 
 /// An H.264 stream a fake encoder gives instead of its pts packets (6E Task 33's level check,
-/// tested through the mux): an `avcC` record of `profile_idc` and `level_idc`, and packet `n`
-/// of `sizes[n]` bytes (the last size for every later packet), its pts in its first bytes.
+/// tested through the mux): an `avcC` record of `profile_idc` and `level_idc` (4-byte NAL
+/// lengths, one progressive SPS and one PPS), and packet `n` of `sizes[n]` bytes (the last size
+/// for every later packet, at least 12): one NAL unit after its 4-byte length, its pts in the
+/// unit's first bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct H264Script {
     pub profile_idc: u8,
@@ -229,7 +231,18 @@ impl H264Script {
     /// A minimal `avcC` record (ISO/IEC 14496-15 §5.3.3.1) with one SPS and one PPS of its
     /// profile and level, as a muxer takes it.
     fn avcc(&self) -> Vec<u8> {
-        let sps = [0x67, self.profile_idc, 0, self.level_idc, 0xac];
+        // ITU-T H.264 7.3.2.1.1 after `level_idc`: `seq_parameter_set_id` 0, for the High
+        // profiles 4:2:0 at 8 bits without scaling matrices, then `log2_max_frame_num_minus4` 0,
+        // `pic_order_cnt_type` 2, one reference frame, no gaps, one macroblock each way,
+        // `frame_mbs_only_flag` 1, `direct_8x8_inference_flag` 1, no cropping, no VUI.
+        let high = [100, 110, 122, 244, 44].contains(&self.profile_idc);
+        let rest: &[u8] = if high {
+            &[0xac, 0xb4, 0xf2]
+        } else {
+            &[0xda, 0x79]
+        };
+        let mut sps = vec![0x67, self.profile_idc, 0, self.level_idc];
+        sps.extend(rest);
         let pps = [0x68, 0xee, 0x3c, 0x80];
         let mut a = vec![1, self.profile_idc, 0, self.level_idc, 0xff, 0xe1];
         a.extend((sps.len() as u16).to_be_bytes());
@@ -258,6 +271,8 @@ pub struct FakeEncoderBackend {
     pub session_hw: Option<bool>,
     /// Sessions opened.
     pub opened: AtomicU32,
+    /// Frames its sessions were sent, all told.
+    pub frames: Arc<AtomicU32>,
     /// Sessions open now, and how many may be (`open` fails past it; `None`: no limit).
     pub live: Arc<AtomicU32>,
     pub session_limit: Option<u32>,
@@ -285,6 +300,7 @@ impl FakeEncoderBackend {
             behaviour: EncodeBehaviour::Correct,
             session_hw: Some(hw),
             opened: AtomicU32::new(0),
+            frames: Arc::new(AtomicU32::new(0)),
             live: Arc::new(AtomicU32::new(0)),
             session_limit: None,
             intra: false,
@@ -414,6 +430,7 @@ impl EncoderBackend for FakeEncoderBackend {
             behaviour: (self.intra_behaviour.filter(|_| intra)).unwrap_or(self.behaviour),
             hw: self.session_hw,
             sent: 0,
+            frames: self.frames.clone(),
             out: VecDeque::new(),
             live: self.session_limit.map(|_| self.live.clone()),
             all_key: self.intra && intra,
@@ -428,6 +445,7 @@ struct FakeEncoder {
     behaviour: EncodeBehaviour,
     hw: Option<bool>,
     sent: u32,
+    frames: Arc<AtomicU32>,
     out: VecDeque<EncodedPacket>,
     /// Released when the session ends (a limited backend's count).
     live: Option<Arc<AtomicU32>>,
@@ -452,12 +470,16 @@ impl VideoEncoder for FakeEncoder {
     fn send(&mut self, _frame: &RawFrame, pts: i64, _force_key: bool) -> Result<(), CoreError> {
         let n = self.sent;
         self.sent += 1;
+        self.frames.fetch_add(1, Ordering::SeqCst);
         let mut data = pts.to_le_bytes().to_vec();
         if let Some(s) = &self.script {
             let size = (s.sizes.get(n as usize).or(s.sizes.last()))
                 .copied()
                 .unwrap_or(8);
-            data.resize(size.max(data.len()), 0);
+            let size = size.max(12);
+            data = ((size - 4) as u32).to_be_bytes().to_vec();
+            data.extend(pts.to_le_bytes());
+            data.resize(size, 0);
         }
         let packet = EncodedPacket {
             data,
