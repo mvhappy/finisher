@@ -88,6 +88,7 @@ const EXPECTED: Record<string, string[]> = {
     "sandboxHookGrants",
     "sandboxProjectContainer",
     "sandboxProtectSecret",
+    "sandboxProtectServerData",
     "sandboxSessionGitConfig",
     "sandboxStatus",
     "sandboxToolchainBase",

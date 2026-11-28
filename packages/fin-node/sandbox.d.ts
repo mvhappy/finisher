@@ -116,6 +116,13 @@ export declare function sandboxContainerSid(name: string): string | null;
  */
 export declare function sandboxProtectSecret(path: string): void;
 
+/**
+ * Covers server data's secret set (`auth/`, `secrets/`, the journal, the trace store, the files
+ * directly in server data) against the restricted agent CLI tree on Windows (#189 option (d)); a
+ * no-op elsewhere. Idempotent; run at every start once `auth/` exists.
+ */
+export declare function sandboxProtectServerData(serverData: string): void;
+
 /** Closes this process, its token and its threads to the user SID on Windows (#189 option B); a no-op elsewhere. */
 export declare function sandboxHardenProcess(): void;
 

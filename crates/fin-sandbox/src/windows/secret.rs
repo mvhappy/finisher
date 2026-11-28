@@ -1,30 +1,112 @@
-//! The server's per-start secrets on Windows (owner decision 2026-11-28, #189 option B): a key
-//! file granted through the server's logon SID alone, so the agent CLI tree, which runs as the
-//! same user with that SID deny-only ([`super::restricted`]), cannot open it, while the user's
-//! own processes in the same logon session (`fin` in a terminal) still read it.
+//! Server data the agent CLI tree may not open on Windows (owner decisions 2026-11-28, #189
+//! options B and (d)). The tree runs as the same user, so an allow-only DACL cannot keep it
+//! out. Instead its token ([`super::restricted::token`]) carries a fixed marker SID,
+//! [`MARKER`], among its *restricting* SIDs, and every object of the secret set gets a deny
+//! ACE for that marker: Windows' second access check, made with the restricting SIDs alone,
+//! refuses the tree, while the server's and the user's own tokens, which lack the marker, are
+//! untouched in every logon session (an SSH session's `fin` included). An `OWNER RIGHTS` ACE
+//! (read-control only) replaces the owner's implicit `WRITE_DAC`, which a deny ACE cannot take
+//! back and which the tree, the files' owner, would otherwise use to rewrite the DACL.
 //!
-//! The DACL is protected (nothing inherited from `auth/`): the logon SID and `SYSTEM` full,
-//! and `OWNER RIGHTS` read-control only, which replaces the owner's implicit `WRITE_DAC`: the
-//! tree runs as the file's owner and could otherwise rewrite the DACL and then read it.
+//! **The set** ([`server_data_set`], under `agent_deny_read`'s server-data entry): `auth/` (every
+//! key: `local.key`, `console.key`, `credential.master`, `approval.key`), `secrets/` (the file
+//! store of the vault), `events/` (the journal) and `agent-traces/` (the trace store), each with
+//! an inheritable entry, so what is written there later is covered; and the files directly in
+//! server data (`control.db` with the audit log and SQLite's `-wal` and `-shm`, `settings.json`,
+//! the lock and identity files), through an entry on server data itself that its files alone
+//! inherit, never its folders: a session's own folders under `agents/` stay the tree's.
 //!
-//! What it leaves: a process of the user in another logon session (an SSH session, a
-//! scheduled task) cannot read the key either; the tree may still delete or rename it through
-//! `auth/`'s own grant (the next start writes a new one); and a process the tree reaches
-//! outside its token (spec 7 §25.4) reads it as any process of the session does.
+//! **The per-start keys** (`local.key`, `console.key`, B): [`protect`] gives each a protected
+//! DACL through the server's logon SID alone, with the marker's deny: a tree whose restricting
+//! SIDs were ever wrong still has its logon SID deny-only. The persistent keys cannot use the
+//! logon SID (a reboot makes a new one), so they rely on the marker alone.
+//!
+//! What it leaves (spec 7 §25.4): the rest of server data (other sessions' folders, caches,
+//! jobs, plugins) stays readable to the tree, which runs as the user; the tree may still delete
+//! or rename an entry through its parent's grant; and a process it starts outside its token
+//! (another unhardened process of the user, a broker) is not the tree.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::acl;
-use super::sid::logon_sid;
+use super::capability::capability_sid;
+use super::sid::{Sid, logon_sid};
 
-/// The SDDL of a secret file of logon session `logon`.
-pub fn sddl(logon: &str) -> String {
-    format!("D:P(A;;FA;;;{logon})(A;;FA;;;SY)(A;;RC;;;OW)")
+/// The name the marker SID is derived from (`DeriveCapabilitySidsFromName`'s capability SID of
+/// it): fixed, so a DACL written by one start holds for every later one.
+pub const MARKER: &str = "finisher-agent-tree";
+
+/// The marker SID (pure, every OS).
+pub fn marker_sid() -> String {
+    capability_sid(MARKER)
 }
 
-/// Gives `path` the secret DACL of this process's logon session. Call it on the file while it
-/// is still empty, before the secret is written through a handle opened earlier.
+/// `FILE_ALL_ACCESS`.
+const ALL: u32 = 0x001F_01FF;
+/// `READ_CONTROL`.
+const READ_CONTROL: u32 = 0x0002_0000;
+/// `OWNER RIGHTS`.
+const OWNER_RIGHTS: &str = "S-1-3-4";
+// `OBJECT_INHERIT_ACE`, `CONTAINER_INHERIT_ACE`, `NO_PROPAGATE_INHERIT_ACE`, `INHERIT_ONLY_ACE`.
+const OI: u32 = 0x1;
+const CI: u32 = 0x2;
+const NP: u32 = 0x4;
+const IO: u32 = 0x8;
+
+/// The folders of the set, relative to server data, each covered with what it will hold.
+pub const FOLDERS: [&str; 4] = ["auth", "secrets", "events", "agent-traces"];
+
+/// The set's roots in `server_data` (module docs): its folders, and server data itself for the
+/// files directly in it.
+pub fn server_data_set(server_data: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = FOLDERS.iter().map(|f| server_data.join(f)).collect();
+    out.push(server_data.to_path_buf());
+    out
+}
+
+/// The SDDL of a per-start key of logon session `logon` (module docs).
+pub fn sddl(logon: &str) -> String {
+    format!(
+        "D:P(D;;FA;;;{})(A;;FA;;;{logon})(A;;FA;;;SY)(A;;RC;;;OW)",
+        marker_sid()
+    )
+}
+
+/// Gives the per-start key `path` its DACL (module docs). Call it on the file while it is still
+/// empty, before the secret is written through a handle opened earlier.
 pub fn protect(path: &Path) -> io::Result<()> {
     acl::set_sddl(path, &sddl(&logon_sid()?.string()))
+}
+
+/// Whether `path`'s DACL already holds the entry (`D` or `A`, flags, SID) of SDDL `ace`.
+fn holds(path: &Path, ace: &str) -> io::Result<bool> {
+    Ok(acl::sddl(path)?.contains(ace))
+}
+
+/// Covers the set in `server_data` (module docs); idempotent, run at every start. A folder of
+/// the set that does not exist yet is made (inheriting server data's owner-only DACL), so it is
+/// covered before anything is written there.
+pub fn protect_server_data(server_data: &Path) -> io::Result<()> {
+    let marker = Sid::parse(&marker_sid())?;
+    let owner = Sid::parse(OWNER_RIGHTS)?;
+    let m = marker_sid();
+    for f in FOLDERS {
+        let dir = server_data.join(f);
+        std::fs::create_dir_all(&dir)?;
+        if !holds(&dir, &format!("(D;OICI;FA;;;{m})"))? {
+            acl::add_entry(&dir, &marker, ALL, true, OI | CI)?;
+        }
+        if !holds(&dir, "(A;OICI;RC;;;OW)")? {
+            acl::add_entry(&dir, &owner, READ_CONTROL, false, OI | CI)?;
+        }
+    }
+    // Server data's own files, not its folders and not server data itself.
+    if !holds(server_data, &format!("(D;OIIONP;FA;;;{m})"))? {
+        acl::add_entry(server_data, &marker, ALL, true, OI | IO | NP)?;
+    }
+    if !holds(server_data, "(A;OIIONP;RC;;;OW)")? {
+        acl::add_entry(server_data, &owner, READ_CONTROL, false, OI | IO | NP)?;
+    }
+    Ok(())
 }

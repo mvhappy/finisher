@@ -257,6 +257,25 @@ pub fn sandbox_protect_secret(path: String) -> Result<()> {
     Ok(())
 }
 
+/// Covers server data's secret set against the agent CLI tree (Windows:
+/// `fin_sandbox::windows::secret::protect_server_data`, #189 option (d)); a no-op off Windows.
+/// Idempotent; run at every start once `auth/` exists.
+#[napi(catch_unwind)]
+pub fn sandbox_protect_server_data(server_data: String) -> Result<()> {
+    #[cfg(windows)]
+    fin_sandbox::windows::secret::protect_server_data(std::path::Path::new(&server_data)).map_err(
+        |e| {
+            reject(CoreError::new(
+                "SANDBOX_UNAVAILABLE",
+                format!("cannot protect the server data at {server_data}: {e}"),
+            ))
+        },
+    )?;
+    #[cfg(not(windows))]
+    let _ = server_data;
+    Ok(())
+}
+
 /// Closes this process, its token and its threads to the user SID (Windows:
 /// `fin_sandbox::windows::harden`, #189 option B); a no-op off Windows.
 #[napi(catch_unwind)]

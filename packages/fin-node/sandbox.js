@@ -83,6 +83,10 @@ export function sandboxProtectSecret(path) {
   sync(() => native.sandboxProtectSecret(path));
 }
 
+export function sandboxProtectServerData(serverData) {
+  sync(() => native.sandboxProtectServerData(serverData));
+}
+
 export function sandboxHardenProcess() {
   sync(() => native.sandboxHardenProcess());
 }

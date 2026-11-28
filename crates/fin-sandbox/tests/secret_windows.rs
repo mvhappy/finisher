@@ -46,7 +46,13 @@ fn owned(h: HANDLE) -> OwnedHandle {
 fn impersonation(primary: &OwnedHandle) -> OwnedHandle {
     let mut dup: HANDLE = null_mut();
     // SAFETY: a primary token with TOKEN_DUPLICATE and a valid out-pointer.
-    let ok = unsafe { DuplicateToken(primary.as_raw_handle() as HANDLE, SecurityImpersonation, &mut dup) };
+    let ok = unsafe {
+        DuplicateToken(
+            primary.as_raw_handle() as HANDLE,
+            SecurityImpersonation,
+            &mut dup,
+        )
+    };
     assert_ne!(ok, 0, "DuplicateToken: {}", std::io::Error::last_os_error());
     owned(dup)
 }
@@ -70,7 +76,13 @@ fn granted(tok: &OwnedHandle, path: &Path, want: u32) -> bool {
     let mut sd = vec![0u64; (len as usize).div_ceil(8).max(1)];
     // SAFETY: a buffer of `len` bytes.
     let ok = unsafe { GetFileSecurityW(p.as_ptr(), si, sd.as_mut_ptr().cast(), len, &mut len) };
-    assert_ne!(ok, 0, "{}: {}", path.display(), std::io::Error::last_os_error());
+    assert_ne!(
+        ok,
+        0,
+        "{}: {}",
+        path.display(),
+        std::io::Error::last_os_error()
+    );
     let mut privs = vec![0u64; 32];
     let mut privs_len = (privs.len() * 8) as u32;
     let (mut got, mut status) = (0u32, 0i32);
@@ -160,7 +172,11 @@ fn the_tree_cannot_open_the_secret_set_and_the_server_can() {
                 p.display()
             );
             if want != WRITE_DAC {
-                assert!(granted(&server, &p, want), "the server may not {what} {}", p.display());
+                assert!(
+                    granted(&server, &p, want),
+                    "the server may not {what} {}",
+                    p.display()
+                );
             }
         }
     }

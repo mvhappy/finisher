@@ -6,8 +6,11 @@
 //! ([`super::harden`]). The user SID, the groups and the privileges are unchanged, so the CLI
 //! reads and writes the user's files as before.
 //!
-//! 1. The token: `CreateRestrictedToken` with the logon SID to disable (deny-only), and a default
-//!    DACL of the user SID and `SYSTEM` (the source token's names the logon SID, which the tree
+//! 1. The token: `CreateRestrictedToken` with the logon SID to disable (deny-only), restricting
+//!    SIDs of the user, its enabled groups and the marker of [`super::secret`] (#189 option (d):
+//!    the secret set denies the marker, so the second access check refuses the tree there, in
+//!    every logon session), and
+//!    a default DACL of the user SID and `SYSTEM` (the source token's names the logon SID, which the tree
 //!    could not use, so its own processes could not open each other).
 //! 2. The window station and desktop the launcher runs on admit the logon SID; they get an ACE
 //!    for the user SID too, or user32 fails to start in the tree (the residual of the shared
@@ -41,7 +44,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::apply::{AttrList, command_line, std_handles};
-use super::sid::{current_user, logon_sid};
+use super::secret;
+use super::sid::{SE_GROUP_ENABLED, SE_GROUP_LOGON_ID, Sid, current_user, logon_sid, token_groups};
 use super::{acl, check, owned, raw};
 use fin_jobhost::process_dacl::Descriptor;
 
@@ -73,9 +77,27 @@ pub fn token() -> io::Result<OwnedHandle> {
         Sid: logon.as_psid(),
         Attributes: 0,
     }];
+    // The restricting SIDs (#189 option (d)): what the token already uses (the user and its
+    // enabled groups but the logon SID), so the second access check passes wherever the first
+    // does, and the marker the secret set denies (`super::secret`).
+    let user = current_user()?;
+    let mut restricting: Vec<Sid> = vec![user];
+    for (sid, attrs) in token_groups()? {
+        if attrs & SE_GROUP_ENABLED != 0 && attrs & SE_GROUP_LOGON_ID != SE_GROUP_LOGON_ID {
+            restricting.push(sid);
+        }
+    }
+    restricting.push(Sid::parse(&secret::marker_sid())?);
+    let restricting_list: Vec<SID_AND_ATTRIBUTES> = restricting
+        .iter()
+        .map(|s| SID_AND_ATTRIBUTES {
+            Sid: s.as_psid(),
+            Attributes: 0,
+        })
+        .collect();
     let mut restricted: HANDLE = null_mut();
-    // SAFETY: our token, one SID to disable that outlives the call, no privileges or
-    // restricting SIDs (flags 0: the user's privileges are kept), a valid out-pointer.
+    // SAFETY: our token, one SID to disable and the restricting SIDs, which outlive the call,
+    // no privileges deleted (flags 0: the user's privileges are kept), a valid out-pointer.
     check(unsafe {
         CreateRestrictedToken(
             raw(&tok),
@@ -84,8 +106,8 @@ pub fn token() -> io::Result<OwnedHandle> {
             disable.as_ptr(),
             0,
             null(),
-            0,
-            null(),
+            restricting_list.len() as u32,
+            restricting_list.as_ptr(),
             &mut restricted,
         )
     })?;

@@ -139,9 +139,11 @@ pub fn current_user() -> io::Result<Sid> {
 pub const SE_GROUP_LOGON_ID: u32 = 0xC000_0000;
 pub const SE_GROUP_USE_FOR_DENY_ONLY: u32 = 0x10;
 
-/// The logon SID of this process's token (`S-1-5-5-x-y`, one per logon session) and its
-/// attributes there (deny-only in a restricted CLI tree, #189).
-pub fn logon_group() -> io::Result<(Sid, u32)> {
+/// `SE_GROUP_ENABLED` (winnt.h).
+pub const SE_GROUP_ENABLED: u32 = 0x4;
+
+/// The groups of this process's token, each with its attributes.
+pub fn token_groups() -> io::Result<Vec<(Sid, u32)>> {
     use windows_sys::Win32::Security::{
         GetTokenInformation, TOKEN_GROUPS, TOKEN_QUERY, TokenGroups,
     };
@@ -172,14 +174,20 @@ pub fn logon_group() -> io::Result<(Sid, u32)> {
     // SAFETY: the call wrote a TOKEN_GROUPS whose array and SIDs lie in `buf`.
     unsafe {
         let g = buf.as_ptr().cast::<TOKEN_GROUPS>();
-        let groups = std::slice::from_raw_parts((*g).Groups.as_ptr(), (*g).GroupCount as usize);
-        for a in groups {
-            if a.Attributes & SE_GROUP_LOGON_ID == SE_GROUP_LOGON_ID {
-                return Ok((Sid::copy_of(a.Sid)?, a.Attributes));
-            }
-        }
+        std::slice::from_raw_parts((*g).Groups.as_ptr(), (*g).GroupCount as usize)
+            .iter()
+            .map(|a| Ok((Sid::copy_of(a.Sid)?, a.Attributes)))
+            .collect()
     }
-    Err(io::Error::other("the token has no logon SID"))
+}
+
+/// The logon SID of this process's token (`S-1-5-5-x-y`, one per logon session) and its
+/// attributes there (deny-only in a restricted CLI tree, #189).
+pub fn logon_group() -> io::Result<(Sid, u32)> {
+    token_groups()?
+        .into_iter()
+        .find(|(_, a)| a & SE_GROUP_LOGON_ID == SE_GROUP_LOGON_ID)
+        .ok_or_else(|| io::Error::other("the token has no logon SID"))
 }
 
 /// The logon SID of this process's token.

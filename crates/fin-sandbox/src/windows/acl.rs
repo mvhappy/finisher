@@ -141,6 +141,41 @@ pub fn grant(path: &Path, sid: &Sid, mask: u32, inherit: bool) -> io::Result<()>
     set_dacl(&p, new.0)
 }
 
+/// Adds an explicit ACE for `sid` on `path`, allow or deny, with `mask` and the inheritance
+/// flags `inheritance` (`OBJECT_INHERIT_ACE`, `INHERIT_ONLY_ACE`…), merged by
+/// `SetEntriesInAclW` (a deny goes before the allows): the secret set's entries
+/// (`super::secret`, #189). The DACL's protection flag is kept.
+pub fn add_entry(
+    path: &Path,
+    sid: &Sid,
+    mask: u32,
+    deny: bool,
+    inheritance: u32,
+) -> io::Result<()> {
+    use windows_sys::Win32::Security::Authorization::DENY_ACCESS;
+    let p = wide(path);
+    let _held = super::dacl_lock::take()?;
+    let (dacl, _sd) = dacl_of(&p)?;
+    let ea = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: mask,
+        grfAccessMode: if deny { DENY_ACCESS } else { GRANT_ACCESS },
+        grfInheritance: inheritance,
+        Trustee: TRUSTEE_W {
+            pMultipleTrustee: null_mut(),
+            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+            ptstrName: sid.as_psid().cast(),
+        },
+    };
+    let mut new = Local(null_mut::<ACL>());
+    // SAFETY: one entry, the current DACL (or null), a valid out-pointer.
+    win("SetEntriesInAclW", unsafe {
+        SetEntriesInAclW(1, &ea, dacl, &mut new.0)
+    })?;
+    set_dacl(&p, new.0)
+}
+
 /// Removes every explicit allow ACE of `sid` on `path`; the number removed.
 pub fn revoke(path: &Path, sid: &Sid) -> io::Result<usize> {
     let p = wide(path);
