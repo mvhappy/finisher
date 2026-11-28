@@ -10,6 +10,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { Manifest } from "@finisher/core-types";
 import { finError, toFinError } from "../../errors.ts";
+import { SERVER_SCOPE, scopeDetails, scopeOfJob } from "../../jobs/job-scope.ts";
 import type { InstalledFull } from "../tables.ts";
 import { viaPlugin } from "./keys.ts";
 import { type NodeArgv, nodeArgs } from "./node-runtime.ts";
@@ -20,6 +21,9 @@ export const MANIFEST_FILE = "finisher-plugin.json";
 /** What the family reads the installed plugins through (`PluginTables.installedFull`). */
 export type InstalledOf = (id: string) => InstalledFull | undefined;
 
+/** Whether a plugin is in a crash loop in a project's or a library's scope (`CrashLoops.looped`). */
+export type LoopedOf = (id: string, scope: string) => boolean;
+
 /** `<id>@<version>` split at its last `@` (an id starts with `@`). */
 export function splitVia(plugin: string): { readonly id: string; readonly version: string } {
   const at = plugin.lastIndexOf("@");
@@ -27,17 +31,29 @@ export function splitVia(plugin: string): { readonly id: string; readonly versio
   return { id: plugin.slice(0, at), version: plugin.slice(at + 1) };
 }
 
+/** `PLUGIN_CRASH_LOOP {plugin, projectId | libraryId}` for a loop in `scope` (the server's: `{plugin}`). */
+export function crashLoopError(plugin: string, scope: string = SERVER_SCOPE): ReturnType<typeof finError> {
+  const where = scopeDetails(scope);
+  const fix =
+    where.projectId !== undefined
+      ? `fix the plugin's crash and enable it again for the project (finisherd plugin enable ${plugin} --project ${where.projectId})`
+      : `fix the plugin's crash and enable it again (finisherd plugin enable ${plugin})`;
+  const in_ = where.projectId !== undefined ? ` in project ${where.projectId}` : where.libraryId !== undefined ? ` for library ${where.libraryId}` : "";
+  return finError("PLUGIN_CRASH_LOOP", `${plugin} kept crashing${in_} and is stopped there until a person enables it`, { plugin, ...where }, fix);
+}
+
 /**
- * Why `row` may not start a process, as the error its job fails with, or `undefined`. Task 5
- * adds the `plugins.problem` column and the crash-loop state machine; the states that exist
- * now are refused here.
+ * Why `row` may not start a process for a job of `scope` (`scopeOfJob`), as the error its job
+ * fails with, or `undefined`. The server-wide crash loop is the row's state; a project's or a
+ * library's is `looped` (8J Task 1).
  */
-export function unusable(row: InstalledFull): ReturnType<typeof finError> | undefined {
+export function unusable(row: InstalledFull, scope: string = SERVER_SCOPE, looped?: LoopedOf): ReturnType<typeof finError> | undefined {
   const plugin = row.id;
   if (row.kind !== "code") return finError("PLUGIN_RUNTIME_UNAVAILABLE", `${plugin} is not a code plugin`, { plugin, reason: "notCode" });
   if (row.state === "revoked") return finError("PLUGIN_REVOKED", `${plugin} is revoked`, { plugin });
-  if (row.state === "crashLoop") return finError("PLUGIN_CRASH_LOOP", `${plugin} kept crashing and is stopped until its owner enables it`, { plugin });
+  if (row.state === "crashLoop") return crashLoopError(plugin);
   if (!row.enabled || row.state !== "active") return finError("PLUGIN_DISABLED", `${plugin} is disabled`, { plugin });
+  if (scope !== SERVER_SCOPE && looped?.(plugin, scope) === true) return crashLoopError(plugin, scope);
   return undefined;
 }
 
@@ -89,20 +105,22 @@ export interface ResolvedRuntime {
 export interface ResolveDeps {
   readonly serverData: string;
   readonly installed: InstalledOf;
+  /** A project's or a library's crash loops (8J Task 1). */
+  readonly looped?: LoopedOf;
   /** The Node that runs `node` plugins (default `process.execPath`). */
   readonly execPath?: string;
   readonly platform?: string;
 }
 
 /** The job's installed row, or the error it fails with (not installed, another version, unusable). */
-export function jobRow(installed: InstalledOf, job: JobView): { readonly row: InstalledFull } | { readonly error: FinError } {
+export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf): { readonly row: InstalledFull } | { readonly error: FinError } {
   try {
     const { id, version } = splitVia(viaPlugin(job));
     const row = installed(id);
     if (row === undefined) return { error: finError("PLUGIN_NOT_FOUND", `${id} is not installed`, { plugin: id }) };
     // Jobs of another version (an update switched the row) never start the new one's code.
     if (row.version !== version) return { error: finError("PLUGIN_NOT_FOUND", `${id}@${version} is not the installed version`, { plugin: id, version, installed: row.version }) };
-    const refused = unusable(row);
+    const refused = unusable(row, scopeOfJob(job), looped);
     return refused === undefined ? { row } : { error: refused };
   } catch (e) {
     return { error: toFinError(e) };
@@ -114,7 +132,7 @@ export function jobRow(installed: InstalledOf, job: JobView): { readonly row: In
  * caller's `pluginData` directory when `fs pluginData` is granted (a `node` plugin's flags name it).
  */
 export function resolveRuntime(deps: ResolveDeps, job: JobView, tmp: string, data?: { readonly path: string; readonly write: boolean }, cold?: NodeArgv["cold"]): ResolvedRuntime {
-  const found = jobRow(deps.installed, job);
+  const found = jobRow(deps.installed, job, deps.looped);
   if ("error" in found) throw found.error;
   const { row } = found;
   const id = row.id;

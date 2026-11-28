@@ -198,7 +198,7 @@ These change something (each needs an interactive terminal and your confirmation
   plugin update <id>[@<version>] [--registry <id>] [--allow-downgrade] [--auto-update | --no-auto-update]
                                            --allow-downgrade needs the exact version
   plugin rm <id> [--purge-data]
-  plugin enable|disable <id>
+  plugin enable <id> [--project <projectId>] | disable <id>
 
 A credential's file is its only copy: keep it where only you can read it. Durations are like
 90m, 24h or 7d; agent credentials expire after 24h unused or 7d, MCP ones after 30d unused.`;

@@ -649,7 +649,8 @@ describe("reach of an event (the source alone)", () => {
 // but not active (`crashLoop`, `revoked`), each of its blocking handlers that would receive the
 // event stands as a synthetic blocker (as `<layer>.unreadable` does, Decision 8): `HOOK_BLOCKED
 // {reason: <state>}` naming the plugin, with the fix. Observe-only handlers lapse. Only a person's
-// disable or removal lifts them.
+// disable or removal lifts them. An agent's crashes in a project loop that project alone (8J
+// Task 1): the row stays `active`, and the block names the project.
 describe("a plugin that is not active keeps its blocking hooks (fail closed)", () => {
   const CRASH = { type: "object", properties: { op: { type: "string", enum: ["crash"] } }, required: ["op"], additionalProperties: false };
   const spec: ProbeSpec = {
@@ -663,6 +664,7 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     commands: [{ name: "boom", args: CRASH }],
   };
   const state = () => withTables((t) => t.installedOne(PLUGIN)?.state);
+  const projectLooped = (projectId: string) => withTables((t) => t.crashLoops.looped(PLUGIN, projectId));
   const pluginRows = async (b: Booted) => ok<{ hooks: Array<{ layer: string; id: string; event: string }> }>(await (await srv().console()).call("agent.hooks.list", { projectId: b.projectId })).hooks.filter((h) => h.layer === "plugin");
 
   test("agent_driven_crash_loop_keeps_guards: crashing the plugin through its own commands blocks merges and commands until a person disables it", { timeout: 60_000 }, async () => {
@@ -676,20 +678,21 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
       const crashed = await a.call("plugin.command.run", { projectId: b.projectId, name: `plugin:${PLUGIN}/boom`, args: { op: "crash" }, branch: root });
       expect(code(crashed)).toBe("PLUGIN_CRASHED");
     }
-    await until(() => state() === "crashLoop", "the crash loop");
+    await until(() => projectLooped(b.projectId), "the crash loop");
+    expect(state()).toBe("active");
     const jobs = (await hookJobs(b)).length;
 
     // The person's merge: the guard still stands, failing closed, and says why and what to do.
     const e = await merge(b);
     expect(code(e)).toBe("HOOK_BLOCKED");
-    expect(details(e)).toMatchObject({ hook: name("gate"), reason: "crashLoop", event: "PreMerge", layer: "plugin", plugin: PLUGIN, pluginState: "crashLoop" });
-    expect(e.ok ? "" : e.error.fix).toContain(`finisherd plugin enable ${PLUGIN}`);
+    expect(details(e)).toMatchObject({ hook: name("gate"), reason: "crashLoop", event: "PreMerge", layer: "plugin", plugin: PLUGIN, pluginState: "crashLoop", projectId: b.projectId });
+    expect(e.ok ? "" : e.error.fix).toContain(`finisherd plugin enable ${PLUGIN} --project ${b.projectId}`);
     expect(e.ok ? "" : e.error.message).toContain(PLUGIN);
     // The agent's commands too; no handler job runs for either (the plugin is not running).
     expect(details(await edit(a, b.projectId, root))).toMatchObject({ hook: name("guard"), reason: "crashLoop" });
     expect((await hookJobs(b)).length).toBe(jobs);
-    // Listed: the blocking handlers stand, the observe-only one lapses.
-    expect((await pluginRows(b)).map((h) => [h.id, h.event])).toEqual([["gate", "PreMerge"], ["guard", "PreCommand"]]);
+    // Listed as an active plugin's (other projects run them); in this project the observe-only one lapses at its run.
+    expect((await pluginRows(b)).map((h) => [h.id, h.event])).toEqual([["gate", "PreMerge"], ["guard", "PreCommand"], ["seen", "SessionEnd"]]);
     expect(auditRows("hook.block").at(-1)).toMatchObject({ details: { event: "PreCommand", hookId: "guard", layer: "plugin", pluginId: PLUGIN } });
 
     // Only a person's disable lifts them.
@@ -919,8 +922,9 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
       expect(e.ok ? "" : e.error.fix).toContain('"onTimeout": "allow"');
     }
     expect(await head(b.local, b.projectId, root)).toBe(before);
-    // Three crashes make a crash loop: the guard still stands (`plugin-closed.ts`), for any call.
-    await until(() => state() === "crashLoop", "the crash loop");
+    // Three crashes make the project's crash loop (8J Task 1): the guard still stands (`plugin-closed.ts`), for any call.
+    await until(() => withTables((t) => t.crashLoops.looped(PLUGIN, b.projectId)), "the crash loop");
+    expect(state()).toBe("active");
     expect(details(await crafted(a, b.projectId, root))).toMatchObject({ hook: name("guard"), reason: "crashLoop" });
     expect(details(await edit(a, b.projectId, root))).toMatchObject({ hook: name("guard"), reason: "crashLoop" });
     expect(await head(b.local, b.projectId, root)).toBe(before);

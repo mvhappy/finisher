@@ -6,7 +6,7 @@ import { Rpc } from "effect/rpc";
 import { FinError } from "../errors.ts";
 import { PluginCommandRunPayload, PluginCommandRunSuccess, PluginCommandsPayload, PluginCommandsSuccess } from "../plugin-commands.ts";
 import { PluginContentGetPayload, PluginContentGetSuccess } from "../plugin-content.ts";
-import { PluginDiscardPayload, PluginDiscardSuccess, PluginInstallPayload, PluginInstallSuccess, PluginPlanPayload, PluginPlanSuccess, PluginRemovePayload, PluginRemoveSuccess, PluginStatePayload, PluginStateSuccess, PluginSuggestPayload, PluginSuggestSuccess } from "../plugin-lifecycle.ts";
+import { PluginDiscardPayload, PluginDiscardSuccess, PluginEnablePayload, PluginInstallPayload, PluginInstallSuccess, PluginPlanPayload, PluginPlanSuccess, PluginRemovePayload, PluginRemoveSuccess, PluginStatePayload, PluginStateSuccess, PluginSuggestPayload, PluginSuggestSuccess } from "../plugin-lifecycle.ts";
 import { PluginInfoPayload, PluginInfoSuccess, PluginListPayload, PluginListSuccess, PluginSearchPayload, PluginSearchSuccess, RegistryAddPayload, RegistryForgetPayload, RegistryIdPayload, RegistryListSuccess, RegistryRefreshPayload, RegistryRefreshSuccess, RegistryRemovePayload, RegistryStatusSuccess } from "../plugins.ts";
 import type { ResolverName, RulesFor } from "./rule.ts";
 
@@ -27,7 +27,7 @@ export const RPCS = [
   Rpc.make("plugin.discard", { payload: PluginDiscardPayload, success: PluginDiscardSuccess, error: FinError }),
   Rpc.make("plugin.install", { payload: PluginInstallPayload, success: PluginInstallSuccess, error: FinError }),
   Rpc.make("plugin.remove", { payload: PluginRemovePayload, success: PluginRemoveSuccess, error: FinError }),
-  Rpc.make("plugin.enable", { payload: PluginStatePayload, success: PluginStateSuccess, error: FinError }),
+  Rpc.make("plugin.enable", { payload: PluginEnablePayload, success: PluginStateSuccess, error: FinError }),
   Rpc.make("plugin.disable", { payload: PluginStatePayload, success: PluginStateSuccess, error: FinError }),
   Rpc.make("plugin.suggest", { payload: PluginSuggestPayload, success: PluginSuggestSuccess, error: FinError }),
   // Plugin commands (8B Task 9): the list and a run, committed under the invoker with `Tx.via`.

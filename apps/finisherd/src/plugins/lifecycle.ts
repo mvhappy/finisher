@@ -270,10 +270,16 @@ export function makeLifecycle(deps: LifecycleDeps) {
       return out;
     });
 
-  const changeState = (id: string, enable: boolean): Effect.Effect<InstalledRow, FinError> =>
+  const changeState = (id: string, enable: boolean, projectId?: string): Effect.Effect<InstalledRow, FinError> =>
     Effect.gen(function* () {
       const row = tables.installedOne(id);
       if (row === undefined) return yield* Effect.fail(notInstalled(id));
+      if (enable && projectId !== undefined) {
+        // One project's crash loop ends, and its count (8J Task 1, Decision 3); nothing else changes.
+        tables.crashLoops.clear(id, projectId);
+        deps.host?.enabled(id, projectId);
+        return tables.installedOne(id)!;
+      }
       if (enable) {
         if (row.state === "revoked") {
           return yield* Effect.fail(finError("PLUGIN_REVOKED", `${id} ${row.version} was revoked by a signed advisory`, { id, version: row.version }, "Install a version the advisory does not name."));
@@ -287,10 +293,12 @@ export function makeLifecycle(deps: LifecycleDeps) {
           );
         }
         yield* deps.manifestCheck(tables.installedFull(id)!);
-        // The owner's enable also clears a crash loop and its count.
+        // The owner's enable also clears a crash loop and its count: the server's, and every
+        // project's and library's (8J Task 1).
         tables.store.tx(() => {
           tables.setState(id, true, "active", clock());
           tables.setProblem(id, null);
+          tables.crashLoops.clear(id);
         });
         deps.host?.enabled(id);
       } else {
@@ -310,7 +318,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
       // A row whose store directory is already gone (a removal interrupted after it) is removed too.
       yield* attempt(() => native.removePlugin(id, row.version, purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
       // Its command names stay, none live (#550, owner question (e)): a reinstall cannot shed a deny.
-      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), names.uninstalled(id))), catch: toFinError });
+      // Its per-project crash loops go with it (8J Task 1); an update keeps them.
+      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id))), catch: toFinError });
       return row;
     });
 
@@ -420,7 +429,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
     restoreBundled,
     install: (req: PluginInstallRequest, by: Asker) => locked(commit(req, by)),
     remove: (id: string, purgeData: boolean) => locked(remove(id, purgeData)),
-    enable: (id: string) => locked(changeState(id, true)),
+    /** `projectId`: ends that project's crash loop alone (8J Task 1). */
+    enable: (id: string, projectId?: string) => locked(changeState(id, true, projectId)),
     disable: (id: string) => locked(changeState(id, false)),
     /** After a successful refresh of `id`: revocations for anyone, automatic updates for a person. */
     afterRefresh: (id: string, by: Asker): Effect.Effect<{ revoked: Revoked[]; updated: Installed[] }, FinError> =>

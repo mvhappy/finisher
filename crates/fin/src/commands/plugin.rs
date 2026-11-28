@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
+use crate::commands::Globals;
 use crate::output::usage;
 use crate::paths;
 
@@ -232,7 +233,7 @@ fn install(backend: &dyn Backend, a: &InstallArgs, update: bool) -> Result<Value
     )
 }
 
-pub fn plugin(backend: &dyn Backend, cmd: &PluginCmd) -> Result<Value, CoreError> {
+pub fn plugin(backend: &dyn Backend, g: &Globals, cmd: &PluginCmd) -> Result<Value, CoreError> {
     match cmd {
         PluginCmd::Search(a) => {
             let mut req = json!({});
@@ -264,7 +265,15 @@ pub fn plugin(backend: &dyn Backend, cmd: &PluginCmd) -> Result<Value, CoreError
             }
             backend.server_call("plugin.remove", req)
         }
-        PluginCmd::Enable(a) => backend.server_call("plugin.enable", json!({ "id": a.id })),
+        PluginCmd::Enable(a) => {
+            // `--project` given: that project's crash loop ends alone (8J Task 1); never the
+            // nearest project by default, so a plain enable stays the server-wide one.
+            let mut req = json!({ "id": a.id });
+            if let Some(p) = crate::commands::diagnostics::project_arg(backend, g, false)? {
+                req["projectId"] = json!(p);
+            }
+            backend.server_call("plugin.enable", req)
+        }
         PluginCmd::Disable(a) => backend.server_call("plugin.disable", json!({ "id": a.id })),
         PluginCmd::Commands(a) => crate::commands::plugin_cmd::list(backend, a.id.as_deref()),
     }

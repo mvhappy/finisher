@@ -196,13 +196,16 @@ async function rm(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<num
   return 0;
 }
 
+/** `plugin enable [--project <projectId>]` (8J Task 1: ends that project's crash loop alone), `plugin disable`. */
 async function setEnabled(ctx: CommandContext, sub: "enable" | "disable", rest: ReadonlyArray<string>): Promise<number> {
-  onlyFlags(ctx.args, `plugin ${sub}`, []);
+  onlyFlags(ctx.args, `plugin ${sub}`, sub === "enable" ? ["project"] : []);
   const { id } = idAndVersion(`plugin ${sub}`, rest, false);
+  const projectId = sub === "enable" ? one(ctx.args, "project") : undefined;
   requireTty(ctx.prompt, `plugin ${sub}`);
+  const what = projectId === undefined ? `This ${sub}s ${id} on this server.` : `This ends ${id}'s crash loop in project ${safe(projectId)}.`;
   const { installed: row } = await withConnection(ctx, (c) =>
-    confirmed<{ installed: InstalledRow }>(c, ctx.prompt, `This ${sub}s ${id} on this server.`, proceed, `plugin.${sub}`, { id }),
+    confirmed<{ installed: InstalledRow }>(c, ctx.prompt, what, proceed, `plugin.${sub}`, { id, ...(projectId === undefined ? {} : { projectId }) }),
   );
-  ctx.output.out(`${safe(row.id)} is now ${row.enabled ? "enabled" : "disabled"}.`);
+  ctx.output.out(projectId === undefined ? `${safe(row.id)} is now ${row.enabled ? "enabled" : "disabled"}.` : `${safe(row.id)} runs again in project ${safe(projectId)}.`);
   return 0;
 }

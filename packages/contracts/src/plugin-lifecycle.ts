@@ -75,6 +75,11 @@ export const PluginRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
 
 /** `plugin.enable` / `plugin.disable` (`plugin.admin`, owner), per server: the id and the console's challenge code. */
 export const PluginStatePayload = Schema.Struct({ id: PluginIdSchema, challenge: ChallengeField });
+/**
+ * `plugin.enable` (`plugin.admin`, owner): with `projectId`, it ends that project's crash loop
+ * alone (8J Task 1, Decision 3); without it, the server's and every project's and library's.
+ */
+export const PluginEnablePayload = Schema.Struct({ id: PluginIdSchema, projectId: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))), challenge: ChallengeField });
 export const PluginStateSuccess = Schema.Struct({ plugin: InstalledRowSchema }).pipe(Schema.encodeKeys({ plugin: "installed" }));
 
 /**
