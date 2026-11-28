@@ -230,7 +230,8 @@ rerun_step() { # id name rerun-command
   took=$(fmt $(( $(date +%s) - start )))
   if [ "$rc" = 0 ]; then
     count=$(grep -c . "$results/$id.flaky" || true)
-    names=$(paste -sd';' - < "$results/$id.flaky" | sed 's/;/; /g')
+    names=$(head -n 3 "$results/$id.flaky" | paste -sd';' - | sed 's/;/; /g')
+    [ "$count" -le 3 ] || names="$names; … $((count - 3)) more"
     printf '%-22s ok (%s failed then passed on rerun: %s)' "$name" "$count" "$names" > "$results/$id.line"
     cat "$results/$id.flaky" >> "$results/flaky"
     echo 0 > "$results/$id.rc"

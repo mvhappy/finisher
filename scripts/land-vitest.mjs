@@ -27,6 +27,8 @@ export const UNPINNED = [
   /⎯+ Uncaught Exception ⎯+/,
   /^\s*Errors\s+\d+ errors?\s*$/m,
   /Worker exited unexpectedly/,
+  /Vitest caught \d+ unhandled errors?/,
+  /⎯+ Unhandled Source Errors? ⎯+/,
 ];
 const ANSI = /\u001b\[[0-9;]*m/g;
 
