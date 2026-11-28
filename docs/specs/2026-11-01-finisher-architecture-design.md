@@ -631,7 +631,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 **Plugins cannot define primitive ops.**
 
 - **Decided (owner, 2026-11-19; D47):** primitive ops stay kernel (D24), and four vocabularies open to plugin packs: analysis artifact kinds (publisher-qualified names), transitions (kind name plus parameters, two-input shader ABI), masks (a list per item) and generator items (an item kind whose pixels come from a pack shader) (§6.2). *Built in the model (2026-11-22 to 2026-11-24):* publisher-qualified artifact kinds (#313), transition kinds with parameters and the generator item kind (schema 9, #314) and the mask list (schema 12, #314); pack transitions, generators and masks draw with 8H.
-- **Decided (owner, 2026-11-19; D48):** the only public effect ABI for WGSL effects is the stage ABI the built-in effects use (multi-pass, with the pixel scale and input textures beyond the source today; its public form adds time, a seed and output larger than the layer, which no built-in has yet); the narrower `fn effect(uv, src)` form and a separately specified "ABI 2" are superseded by it. Caption presets and safe zones are copied into the record when applied (§12.4).
+- **Decided (owner, 2026-11-19; D48):** the only public effect ABI for WGSL effects is the stage ABI the built-in effects use (multi-pass, with the pixel scale and input textures beyond the source today; its public form adds time, a seed and output larger than the layer, which no built-in has yet); the narrower `fn effect(uv, src)` form and a separately specified "ABI 2" are superseded by it. Caption presets and safe zones are copied into the record when applied (§12.4). *Built (2026-11-24, #316):* presets and safe zones copied on apply, names read from frozen v1 tables; the stage ABI is published with 8H.
 
 ### 14.3 Generation providers
 
@@ -646,7 +646,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ### 14.4 Data, permissions, lifecycle
 
 - **Data:** shared-memory frames and PCM; content-addressed outputs.
-  - **Decided (owner, 2026-11-19; D46, D53):** files, model folders and runtimes reach a plugin as named handles the host resolves (plain local files underneath today), never as absolute host paths. A plugin's stored data is keyed by plugin + project + subject or session, not by a hash of the caller's rights. *Built:* handles with plugin protocol 1.0 (2026-11-22, #312). **Design (2026-11-19, #310):** plugin data is built as `plugins/pdata/<plugin>/<project>/<holder>/`, the holder the server's owner, an agent session's tree or a credential (plugins §3.3, §5.1).
+  - **Decided (owner, 2026-11-19; D46, D53):** files, model folders and runtimes reach a plugin as named handles the host resolves (plain local files underneath today), never as absolute host paths. A plugin's stored data is keyed by plugin + project + subject or session, not by a hash of the caller's rights. *Built:* handles with plugin protocol 1.0 (2026-11-22, #312). **Built (design 2026-11-19, #310):** plugin data is kept as `plugins/pdata/<plugin>/<project>/<holder>/`, the holder the server's owner, an agent session's tree or a credential (plugins §3.3, §5.1).
 - **Permissions:** `project:read`, `project:write` (ops only), `media:read`, `net`, `gpu`, `fs:<scope>`, `hooks:modify`. Approved at install by a person; re-approved when an update adds permissions.
 - **Isolation:** cleared env, sandbox, scoped credentials (not env), lazy start, crash isolation, timeouts.
 - **Third-party code plugins before sub-project 7C** (D8): allowed. Installing one shows a high-risk warning, its permissions need a person's explicit approval, and it never auto-updates. Until 7C's `plugin` sandbox profile exists, the env allow-list, the absence of credentials, brokered egress and the in/out rules are the boundary; the profile is then enforced on every code plugin automatically, with no reinstall.
@@ -981,7 +981,7 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 | 8I Customisation | layers and the resolver, settings, profiles, per-project enablement, the `local` source, `customise.*` | now |
 | 8J Agent content | security items first (per-project crash loops, the install tick for unasked agent calls, scrubbed and spilled `data`, `default.plugin-egress`, the critic by declaration, hook-context replay); then roles, prompts and skills from packs | now |
 | 8K Headless UI | declarative half (the `ui.*` vocabulary, handles, tools, editors' schema, cards, `ui.reveal`, the console renderer); panel half after spike S-UI1 (#244) passes | declarative half after 8I |
-| 8L Workflows and file commands | file commands (v1), then workflows (after v1) | after 8C and 8G |
+| 8L Workflows and file commands | file commands (v1), then workflows (after v1) | file commands after 8C and 8G; workflows also after 8K (menus) |
 
 **Mobile (owner decisions 2026-11-08):** native iOS/Android with limited offline editing becomes sub-project 12, "mobile core and offline editing" (not designed yet); see `docs/specs/2026-11-08-mobile-offline-editing-decisions.md`.
 
