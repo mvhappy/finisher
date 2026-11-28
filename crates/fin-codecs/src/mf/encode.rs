@@ -15,8 +15,9 @@
 //!   second at that rate, so within the level's MaxCPB too (`codecapi::configure`). An MFT that
 //!   refuses either fails the open (the next candidate opens). Proxies keep the MFT's own level
 //!   and unconstrained VBR. The settings steer the peaks but do not bound them (measured on
-//!   grain), so the export's mux holds the stream to the level its record signals
-//!   (`fin_codecs::fit::Measure`, fin-workers' `render_encode.rs`).
+//!   grain), so the export's mux measures the stream and writes the smallest level it fits
+//!   into the `avcC` record, at most 5.1 (6E Task 35: `fin_codecs::fit::Measure`, fin-workers'
+//!   `render_level.rs`; the samples carry no SPS, so the record is all it rewrites).
 //! - **Types:** the output type (H.264, size, rate, mean bitrate, profile, colour) before the
 //!   input type (NV12), the properties before both (`codecapi::configure`: GOP, no B-frames but
 //!   in test fixtures, rate control).
