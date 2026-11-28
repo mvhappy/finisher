@@ -23,14 +23,26 @@ const caught = (f: () => unknown): FinError => {
   throw new Error("expected a failure");
 };
 
+/** `ps` and each through macOS's data volume (review B1). */
+const data = (ps: string[]) => [...ps, ...ps.map((p) => `/System/Volumes/Data${p}`)];
+
 describe("path spellings", () => {
   test("macos_aliases: /var, /tmp and /etc each with and without /private", () => {
-    expect(pathSpellings("/private/var/folders/x/data", "darwin")).toEqual(["/private/var/folders/x/data", "/var/folders/x/data"]);
-    expect(pathSpellings("/tmp/d", "darwin")).toEqual(["/tmp/d", "/private/tmp/d"]);
-    expect(pathSpellings("/etc", "darwin")).toEqual(["/etc", "/private/etc"]);
+    expect(pathSpellings("/private/var/folders/x/data", "darwin")).toEqual(data(["/private/var/folders/x/data", "/var/folders/x/data"]));
+    expect(pathSpellings("/tmp/d", "darwin")).toEqual(data(["/tmp/d", "/private/tmp/d"]));
+    expect(pathSpellings("/etc", "darwin")).toEqual(data(["/etc", "/private/etc"]));
     // Only whole components: `/variable` is no alias of anything.
-    expect(pathSpellings("/variable/x", "darwin")).toEqual(["/variable/x"]);
-    expect(pathSpellings("/Users/u/.ssh", "darwin")).toEqual(["/Users/u/.ssh"]);
+    expect(pathSpellings("/variable/x", "darwin")).toEqual(data(["/variable/x"]));
+  });
+
+  test("macos_data_volume (review B1): every path also through /System/Volumes/Data, and back", () => {
+    expect(pathSpellings("/Users/u/.ssh", "darwin")).toEqual(["/Users/u/.ssh", "/System/Volumes/Data/Users/u/.ssh"]);
+    // A path given through the firmlink is also spelt without it (and its /private alias).
+    expect(pathSpellings("/System/Volumes/Data/private/var/d", "darwin")).toEqual(["/System/Volumes/Data/private/var/d", "/private/var/d", "/var/d", "/System/Volumes/Data/var/d"]);
+    expect(pathSpellings("/system/volumes/data/Users/u", "darwin")).toContain("/Users/u");
+    // `/System/Volumes/Database` is no firmlink.
+    expect(pathSpellings("/System/Volumes/Database/x", "darwin")).toEqual(["/System/Volumes/Database/x", "/System/Volumes/Data/System/Volumes/Database/x"]);
+    expect(pathSpellings("/Users/u/.ssh", "linux")).toEqual(["/Users/u/.ssh"]);
   });
 
   test("no_aliases_off_macos", () => {
@@ -39,15 +51,23 @@ describe("path spellings", () => {
 
   test("nfc_and_nfd: a decomposable name is spelt both ways", () => {
     const nfc = "/Users/u/caf\u00e9";
-    expect(pathSpellings(nfc, "darwin")).toEqual([nfc, nfc.normalize("NFD")]);
+    expect(pathSpellings(nfc, "darwin")).toEqual([nfc, nfc.normalize("NFD"), `/System/Volumes/Data${nfc}`, `/System/Volumes/Data${nfc}`.normalize("NFD")]);
   });
 });
 
 describe("the rules", () => {
   test("each_root_as_itself_and_everything_under_it, every spelling, deduplicated", () => {
     const d = claudeReadDeny({ roots: ["/private/var/d/data", "/var/d/data", "/Users/u/.ssh"], holes: ["/private/var/d/data/agents/S/tmp"] }, "darwin");
-    expect(d.rules).toEqual(["Read(//private/var/d/data)", "Read(//private/var/d/data/**)", "Read(//var/d/data)", "Read(//var/d/data/**)", "Read(//Users/u/.ssh)", "Read(//Users/u/.ssh/**)"]);
-    expect(d.allowRead).toEqual(["/private/var/d/data/agents/S/tmp", "/var/d/data/agents/S/tmp"]);
+    const both = (p: string) => [`Read(/${p})`, `Read(/${p}/**)`];
+    expect(d.rules).toEqual([
+      ...both("/private/var/d/data"),
+      ...both("/var/d/data"),
+      ...both("/System/Volumes/Data/private/var/d/data"),
+      ...both("/System/Volumes/Data/var/d/data"),
+      ...both("/Users/u/.ssh"),
+      ...both("/System/Volumes/Data/Users/u/.ssh"),
+    ]);
+    expect(d.allowRead).toEqual(data(["/private/var/d/data/agents/S/tmp", "/var/d/data/agents/S/tmp"]));
   });
 
   test("linux: as given only, a file root too (`~/.netrc`)", () => {

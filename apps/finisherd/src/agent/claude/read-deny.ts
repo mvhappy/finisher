@@ -7,7 +7,8 @@
 //   deny-read list (`sandboxAgentDenyRead`) for this session, minus the CLI home, each entry as
 //   written and resolved. The same list Finisher's own file-tool guard refuses.
 // - **Every spelling** (#262): each path as given, its NFC and NFD forms, and on macOS the
-//   `/var`, `/tmp` and `/etc` vs `/private/…` aliases; each as itself (`Read(//p)`: a file entry
+//   `/var`, `/tmp` and `/etc` vs `/private/…` aliases and each with and without the data volume's
+//   `/System/Volumes/Data` (review B1: the file tools read through that firmlink too); each as itself (`Read(//p)`: a file entry
 //   such as `~/.netrc`) and everything under it (`Read(//p/**)`).
 // - **What they cover:** a `Read` deny is decided before auto mode's classifier and outranks any
 //   `allow`; the CLI applies it to `Read`, `Glob` and `Grep`, and merges it into its own Bash
@@ -57,8 +58,26 @@ function alias(p: string): string | undefined {
 export function pathSpellings(p: string, os: NodeJS.Platform): string[] {
   const norm = (os === "win32" ? win32 : posix).normalize(p);
   const named = [p, ...(norm === p ? [] : [norm])];
-  const aliased = os === "darwin" ? named.flatMap((n) => [n, alias(n)].filter((x): x is string => x !== undefined)) : named;
+  const aliased = os === "darwin" ? darwinSpellings(named) : named;
   return [...new Set(aliased.flatMap((n) => [n, n.normalize("NFC"), n.normalize("NFD")]))];
+}
+
+/** The data volume every user path is reachable through on macOS (`mounts.ts` `foldFor`). */
+const DATA_VOLUME = "/System/Volumes/Data";
+
+/** `p` without a leading `/System/Volumes/Data` (any case, whole components), or undefined. */
+const offDataVolume = (p: string): string | undefined => (/^\/system\/volumes\/data(\/|$)/i.test(p) ? p.slice(DATA_VOLUME.length) || "/" : undefined);
+
+/**
+ * macOS's spellings (review B1): with and without the data volume's `/System/Volumes/Data` (its
+ * firmlinks name `/Users`, `/private`, `/Volumes`, `/opt`, … there too; Seatbelt folds it for
+ * `Bash`, the CLI's permission matcher does not for `Read`), and the `/private` aliases.
+ */
+function darwinSpellings(named: readonly string[]): string[] {
+  const defined = (x: string | undefined): x is string => x !== undefined;
+  const base = named.flatMap((n) => [n, offDataVolume(n)].filter(defined));
+  const aliased = [...new Set(base.flatMap((n) => [n, alias(n)].filter(defined)))];
+  return [...new Set([...aliased, ...aliased.filter((n) => offDataVolume(n) === undefined).map((n) => (n === "/" ? DATA_VOLUME : `${DATA_VOLUME}${n}`))])];
 }
 
 const unwritable = (why: string) =>
