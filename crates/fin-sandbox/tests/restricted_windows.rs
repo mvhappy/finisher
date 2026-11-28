@@ -258,3 +258,17 @@ fn the_restricted_tree_dies_with_its_launcher() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
+
+/// The residual of spec 7 §25.4 (#189), measured, not a guarantee: the tree keeps the user SID,
+/// so it can open an unhardened process of the user (here this test's own parent, as it could
+/// Explorer or a terminal) and impersonate its token, which holds the logon SID. Prints what it
+/// got; run with `--ignored` on the validation host.
+#[test]
+#[ignore = "a measurement of the documented residual"]
+fn residual_the_tree_reads_a_key_through_an_unhardened_process_token() {
+    let d = tempfile::tempdir().unwrap();
+    let key = key(&d);
+    let me = std::process::id().to_string();
+    let v = restricted(&["steal-read", &me, s(&key)]);
+    eprintln!("RESIDUAL steal-read of an unhardened process's token: {v}");
+}

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! groups | child <exe> <op> [args…] | open-file <path> <mask> | open-process <pid> <mask>
-//!        | open-thread <tid> <mask> | alive <pid> | harden-wait
+//!        | open-thread <tid> <mask> | alive <pid> | harden-wait | steal-read <pid> <path>
 //! ```
 //! `open-*` answer `{ok: true}` or the OS error of the open; `child` runs another probe and
 //! answers its JSON line; `harden-wait` hardens this process, starts one more thread, prints
@@ -63,6 +63,50 @@ fn threads_of(pid: u32) -> Vec<u32> {
     // SAFETY: our snapshot.
     unsafe { CloseHandle(snap) };
     out
+}
+
+/// Impersonates process `pid`'s token on this thread, reads `path`, and reverts.
+fn steal_read(pid: u32, path: &str) -> io::Result<String> {
+    use windows_sys::Win32::Security::{
+        DuplicateTokenEx, RevertToSelf, SecurityImpersonation, TOKEN_DUPLICATE, TOKEN_IMPERSONATE,
+        TOKEN_QUERY, TokenImpersonation,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcessToken, SetThreadToken};
+    let check = |ok: i32| {
+        if ok != 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    };
+    // SAFETY: plain handle calls with valid out-pointers; each handle is closed below.
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if p.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let mut tok: HANDLE = null_mut();
+        let r = check(OpenProcessToken(p, TOKEN_DUPLICATE | TOKEN_QUERY, &mut tok));
+        CloseHandle(p);
+        r?;
+        let mut dup: HANDLE = null_mut();
+        let r = check(DuplicateTokenEx(
+            tok,
+            TOKEN_IMPERSONATE | TOKEN_QUERY,
+            std::ptr::null(),
+            SecurityImpersonation,
+            TokenImpersonation,
+            &mut dup,
+        ));
+        CloseHandle(tok);
+        r?;
+        let r = check(SetThreadToken(std::ptr::null(), dup));
+        CloseHandle(dup);
+        r?;
+        let text = std::fs::read_to_string(path);
+        RevertToSelf();
+        text
+    }
 }
 
 /// Runs restricted-tree op `op` (`None`: not one of these).
@@ -126,6 +170,15 @@ pub fn run(op: &str, a: &dyn Fn(usize) -> String, rest: &[String]) -> Option<Val
             }
             json!({ "op": op, "ok": alive })
         }
+        // The residual of spec 7 §25.4 (#189): reads `path` while impersonating the token of
+        // process `pid`, one the tree may open (any unhardened process of the user).
+        "steal-read" => match steal_read(
+            a(1).parse().unwrap_or_else(|_| super::usage("a pid")),
+            &a(2),
+        ) {
+            Ok(text) => json!({ "op": op, "ok": text }),
+            Err(e) => json!({ "op": op, "error": e.raw_os_error(), "message": e.to_string() }),
+        },
         "harden-wait" => {
             if let Err(e) = fin_sandbox::windows::harden::current_process() {
                 return Some(
