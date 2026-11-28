@@ -13,7 +13,7 @@
 // output printed when it ends); every binary runs, and it fails at the end if any failed. Doc
 // tests are not binaries: `cargo test --release --doc` runs them (land-plan.mjs's "doc tests").
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,7 +52,9 @@ export function runnerOf(configText, platform = process.platform) {
   return null;
 }
 
-/** The environment `cargo test` gives a test binary. */
+/** The environment `cargo test` gives a test binary. Not reproduced, as no test reads them at run
+ * time: a triple-specific runner (`target.<triple>.runner`), CARGO_PKG_AUTHORS and the other
+ * metadata fields, and paths through a symlinked target dir. */
 export function testEnv(t, { env = process.env, targetDir, linked = [], sysrootLib, platform = process.platform }) {
   const libVar = platform === "win32" ? "PATH" : platform === "darwin" ? "DYLD_FALLBACK_LIBRARY_PATH" : "LD_LIBRARY_PATH";
   const dirs = [...linked.filter((d) => d.startsWith(targetDir)), join(targetDir, "release", "deps"), join(targetDir, "release"), ...(sysrootLib ? [sysrootLib] : [])];
@@ -79,6 +81,8 @@ const targetDir = () => {
 function build() {
   const meta = JSON.parse(spawnSync("cargo", ["metadata", "-q", "--format-version", "1", "--no-deps"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 30 }).stdout);
   const packages = new Map(meta.packages.map((p) => [p.manifest_path, p]));
+  // A failed build must not leave the previous landing's list for `run` to execute.
+  rmSync(join(meta.target_directory, "land-tests.json"), { force: true });
   const r = spawnSync("cargo", ["test", "--release", "--no-run", "--message-format=json-render-diagnostics"], {
     cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "inherit"],
   });

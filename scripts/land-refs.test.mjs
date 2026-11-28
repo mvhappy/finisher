@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bindingsOf, compiledIn, existsIn, refsInLine, refsOf } from "./land-refs.mjs";
+import { bindingsOf, closeOverImports, compiledIn, existsIn, importsOf, refsInLine, refsOf, scanRefs } from "./land-refs.mjs";
 
 const FILES = [
   "resources/linux/apparmor/finisher-sandbox-exec",
@@ -74,4 +74,33 @@ test("refsOf: per owner, no own files, no other owner's whole dir or a top-level
     { path: "packages/contracts/limits.json", owner: { kind: "crate", name: "fin" }, propagate: true },
     { path: "scripts/check-agent-spawn.mjs", owner: { kind: "package", name: "finisherd" }, propagate: false },
   ]);
+});
+
+test("importsOf: relative imports (static, dynamic, side-effect) that name tracked files", () => {
+  const ex = existsIn(["scripts/a.mjs", "scripts/b.mjs", "scripts/lib/c.mjs", "scripts/walk.mjs"]);
+  const text = 'import { x } from "./b.mjs";\nimport "./lib/c.mjs";\nconst m = await import("./walk.mjs");\nimport fs from "node:fs";\nimport y from "./gone.mjs";\n';
+  assert.deepEqual(importsOf("scripts/a.mjs", text, ex), ["scripts/b.mjs", "scripts/lib/c.mjs", "scripts/walk.mjs"]);
+});
+
+test("closeOverImports: a reference to a script brings what it imports, transitively, for the same owner", () => {
+  const imports = new Map([["scripts/a.mjs", ["scripts/b.mjs"]], ["scripts/b.mjs", ["scripts/c.mjs", "scripts/a.mjs"]]]);
+  const refs = [{ path: "scripts/a.mjs", owner: { kind: "package", name: "p" }, propagate: false }];
+  assert.deepEqual(closeOverImports(refs, imports).map((r) => r.path), ["scripts/a.mjs", "scripts/b.mjs", "scripts/c.mjs"]);
+});
+
+test("the real tree: scripts imported only indirectly select the tests that reach them", () => {
+  const root = new URL("..", import.meta.url).pathname;
+  const owners = (refs, path) => refs.filter((r) => r.path === path).map((r) => r.owner.name).sort();
+  const crates = [];
+  const packages = [
+    { name: "@finisher/contracts", dir: "packages/contracts" },
+    { name: "@finisher/eval", dir: "packages/eval" },
+    { name: "finisherd", dir: "apps/finisherd" },
+  ];
+  const refs = scanRefs(root, crates, packages);
+  // contracts' output-conventions test → scripts/output-conventions.mjs → output-conventions-lists.mjs
+  assert.ok(owners(refs, "scripts/output-conventions-lists.mjs").includes("@finisher/contracts"));
+  // check-agent-spawn.mjs (finisherd's tests) and check-eval-fixtures.mjs (eval's) → walk.mjs
+  const walk = owners(refs, "scripts/walk.mjs");
+  assert.ok(walk.includes("finisherd") && walk.includes("@finisher/eval"), walk.join(", "));
 });

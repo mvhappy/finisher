@@ -7,6 +7,7 @@
 //   through `../`        "../../tests/fixtures/auth/x.json" (from the file's dir or the crate's root)
 //   concat! of the crate `concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/linux/…")`
 //   a binding            `let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");` … `"{root}/scripts/x.mjs"`
+// A referenced module under scripts/ brings every module it imports by relative path, transitively.
 // Comment lines are skipped. A reference compiled into a crate (`include_str!` and kin within the
 // two lines before, outside test files, or anything in build.rs) also selects the crate's dependents.
 import { spawnSync } from "node:child_process";
@@ -124,6 +125,40 @@ export function refsOf(sources, owners, exists) {
   return [...seen.values()];
 }
 
+const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g;
+/** The directory whose modules import one another by relative path (a test reading one script
+ * depends on every script it imports, transitively). */
+export const SCRIPT_DIR = "scripts/";
+
+/** The relative imports of a module's text that name tracked files: repo-relative paths. */
+export function importsOf(path, text, exists) {
+  const out = [];
+  for (const m of text.matchAll(IMPORT)) {
+    const p = norm(posix.join(posix.dirname(path), m[1]));
+    if (p && exists(p) && !exists.isDir?.(p)) out.push(p);
+  }
+  return out;
+}
+
+/** `refs` with every module a referenced module imports, transitively (`imports`: path → paths),
+ * referenced by the same owner the same way. */
+export function closeOverImports(refs, imports) {
+  const out = new Map(refs.map((r) => [`${r.owner.kind}\0${r.owner.name}\0${r.path}`, r]));
+  for (const r of refs) {
+    const stack = [...(imports.get(r.path) ?? [])];
+    const seen = new Set([r.path]);
+    while (stack.length) {
+      const p = stack.pop();
+      if (seen.has(p)) continue;
+      seen.add(p);
+      const key = `${r.owner.kind}\0${r.owner.name}\0${p}`;
+      if (!out.has(key)) out.set(key, { path: p, owner: r.owner, propagate: r.propagate });
+      stack.push(...(imports.get(p) ?? []));
+    }
+  }
+  return [...out.values()];
+}
+
 /** The references of every tracked crate and package source in `root`. */
 export function scanRefs(root, crates, packages) {
   const owners = [...crates.map((c) => ({ kind: "crate", name: c.name, dir: c.dir })), ...packages.map((p) => ({ kind: "package", name: p.name, dir: p.dir }))];
@@ -141,5 +176,15 @@ export function scanRefs(root, crates, packages) {
       }
     })
     .filter(Boolean);
-  return refsOf(sources, owners, existsIn(files));
+  const exists = existsIn(files);
+  const imports = new Map();
+  for (const f of files) {
+    if (!f.startsWith(SCRIPT_DIR) || !/\.(mjs|cjs|js|ts|mts)$/.test(f)) continue;
+    try {
+      imports.set(f, importsOf(f, readFileSync(join(root, f), "utf8"), exists));
+    } catch {
+      // a link or an unreadable file: no imports
+    }
+  }
+  return closeOverImports(refsOf(sources, owners, exists), imports);
 }

@@ -120,6 +120,9 @@ export const CI_STEPS = {
   Gates: "plan: gates",
 };
 
+/** What clippy reads: Rust sources, Cargo manifests, clippy config. */
+export const lintInput = (f) => /\.rs$/.test(f) || /(^|\/)Cargo\.toml$/.test(f) || /(^|\/)\.?clippy\.toml$/.test(f);
+
 const under = (file, dir) => dir === "" || file === dir || file.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
 
 /** The entry of `entries` (objects with `dir`) that contains `file` with the longest dir, or undefined. */
@@ -183,8 +186,8 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
   const tsOnly = new Set(); // a package's sources read the file: not its dependents
   const why = [];
   const namedBy = new Map(); // "crate x" → the first changed file its sources name
-  // rustChanged: a Rust source (or what builds it) changed, not only a crate whose tests a change
-  // elsewhere reaches: clippy's verdict depends on nothing else.
+  // rustChanged: a Rust source, a Cargo manifest or a clippy config changed (or a global trigger),
+  // not only a crate's test data or a file elsewhere its tests read: clippy reads nothing else.
   const flags = { wasm: false, plugins: false, gateTests: false, rustChanged: false };
   let allRust = false;
   let allTs = false;
@@ -204,7 +207,8 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       ts.add(PLUGIN_TS_PACKAGE);
     }
     const c = owner(f, crates);
-    if (c) rust.add(c.name), (flags.rustChanged = true);
+    if (c) rust.add(c.name);
+    if (c && lintInput(f)) flags.rustChanged = true;
     const p = owner(f, packages);
     if (p) ts.add(p.name);
     let named = false;
@@ -217,12 +221,11 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       if (!namedBy.has(key)) namedBy.set(key, `${f} (it names ${r.path}${r.propagate ? ", compiled in" : ""})`);
       if (r.owner.kind === "package") tsOnly.add(r.owner.name);
       else (r.propagate ? rust : rustOnly).add(r.owner.name);
-      if (r.owner.kind === "crate" && r.propagate) flags.rustChanged = true;
     }
     for (const [crate, dir] of Object.entries(patched)) {
       if (!under(f, dir)) continue;
       named = true;
-      flags.rustChanged = true;
+      if (lintInput(f)) flags.rustChanged = true;
       for (const m of crates) if (m.registryDeps.includes(crate)) rust.add(m.name);
     }
     // Vendored sources or a submodule pointer nothing names: every crate and package. A pin file

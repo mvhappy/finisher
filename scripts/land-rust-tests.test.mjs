@@ -37,3 +37,27 @@ test("testEnv gives a binary cargo's run-time variables and library path", () =>
   assert.equal(env.LD_LIBRARY_PATH, "/t/release/build/x/out:/t/release/deps:/t/release:/r/lib:/usr/x");
   assert.equal(env.PATH, "/bin");
 });
+
+test("a failed build removes the previous landing's list, so `run` cannot run old binaries", { skip: process.platform === "win32" && "sh fake cargo" }, async () => {
+  const { mkdtempSync, writeFileSync, existsSync, chmodSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const dir = mkdtempSync(join(tmpdir(), "fin-land-tests-"));
+  try {
+    writeFileSync(join(dir, "land-tests.json"), '{"tests":[],"linked":[]}\n');
+    const cargo = join(dir, "cargo");
+    writeFileSync(cargo, `#!/bin/sh\nif [ "$1" = metadata ]; then echo '{"packages":[],"target_directory":"${dir}"}'; exit 0; fi\nexit 101\n`);
+    chmodSync(cargo, 0o755);
+    const script = new URL("./land-rust-tests.mjs", import.meta.url).pathname;
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CARGO_TARGET_DIR: dir };
+    const b = spawnSync(process.execPath, [script, "build"], { encoding: "utf8", env });
+    assert.equal(b.status, 1, b.stderr);
+    assert.equal(existsSync(join(dir, "land-tests.json")), false);
+    const r = spawnSync(process.execPath, [script, "run", "fin-a"], { encoding: "utf8", env });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /land-tests\.json is missing/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -108,7 +108,7 @@ test("a fin-wasm-only change: its native tests, the browser builds and the previ
   const p = run(["crates/fin-wasm/tests/golden/fonts.json"]);
   assert.deepEqual(p.crates, ["fin-wasm"]);
   assert.deepEqual(p.packages, ["@finisher/preview"]);
-  assert.deepEqual(names(p), ["golden-schema", "gates", "clippy", "fin-node build:test", "font cache", "rust build", "wasm build", "wasm checks", "rust tests", "vitest", "doc tests"]);
+  assert.deepEqual(names(p), ["golden-schema", "gates", "fin-node build:test", "font cache", "rust build", "wasm build", "wasm checks", "rust tests", "vitest", "doc tests"]);
   assert.equal(cmd(p, "rust tests"), `${RUN} fin-wasm`);
   assert.match(cmd(p, "vitest"), /^FIN_REQUIRE_WASM=1 .* packages\/preview$/);
 });
@@ -172,6 +172,14 @@ test("vendored sources: a submodule selects the crate that builds it; a patched 
   const all = run(["third_party/new-lib/src/a.c"]);
   assert.equal(all.crates.length, CRATES.length);
   assert.equal(all.packages.length, PACKAGES.length);
+});
+
+test("clippy runs for Rust sources, manifests and clippy config only, never for a crate's test data", () => {
+  assert.ok(!names(run(["crates/fin-registry/tests/data/vectors.json"])).includes("clippy"));
+  assert.ok(!names(run(["crates/fin-wasm/tests/golden/fonts.json"])).includes("clippy"));
+  for (const f of ["crates/fin-registry/src/lib.rs", "crates/fin-registry/Cargo.toml", "crates/fin-registry/clippy.toml", "crates/fin-registry/build.rs", "Cargo.lock"]) {
+    assert.ok(names(run([f])).includes("clippy"), f);
+  }
 });
 
 test("CI's separate lines, clippy's test-hooks lines and the plugin tooling run only when selected", () => {
@@ -324,6 +332,37 @@ test("LAND_CHECK_SERIAL=1 runs a group's steps one after another", { skip: proce
   assert.match(r.stdout, /b +FAILED \(exit 3\).*\n.*after +ok/);
 });
 
+test("two checks warming one font catalog at once: both pass, one cache stays, no warm dir is left", { skip: process.platform === "win32" && "bash runner" }, () => {
+  const cache = fixtureRoot({});
+  // A fake cargo: `cargo run … -- <dir>` fills <dir> slowly.
+  const bin = fixtureRoot({ cargo: '#!/bin/sh\nfor a; do d=$a; done\nmkdir -p "$d" && sleep 1 && echo "$$" > "$d/font"\n' });
+  spawnSync("chmod", ["+x", join(bin, "cargo")]);
+  const r = runShell(shellRepo(), [["a", "warm", "land_font_cache"], ["b", "warm", "land_font_cache"]], fixtureRoot({}), {
+    LAND_CACHE_DIR: cache, PATH: `${bin}:${process.env.PATH}`,
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const left = spawnSync("find", [join(cache, "font-cache"), "-mindepth", "1", "-maxdepth", "1"], { encoding: "utf8" }).stdout.trim().split("\n").map((p) => p.slice(p.lastIndexOf("/") + 1)).sort();
+  assert.deepEqual(left, ["none", "none.ok"]);
+  assert.match(readFileSync(join(cache, "font-cache", "none", "font"), "utf8"), /^\d+\n$/);
+});
+
+test("the disk step prunes every incremental cache (host and wasm32 profiles), then cargo cleans, and fails if that fails", { skip: process.platform === "win32" && "bash runner" }, () => {
+  const target = fixtureRoot({ "release/incremental/a/x": "x", "wasm32-unknown-unknown/release/incremental/b/y": "y", "release/deps/keep": "k" });
+  const bin = (code) => {
+    const d = fixtureRoot({ cargo: `#!/bin/sh\necho "cargo $*" >> ${join(target, "cargo.log")}\nexit ${code}\n` });
+    spawnSync("chmod", ["+x", join(d, "cargo")]);
+    return d;
+  };
+  const env = (code) => ({ LAND_TARGET_MAX_GB: "-1", LAND_MIN_FREE_GB: "0", PATH: `${bin(code)}:${process.env.PATH}` });
+  const ok = runShell(shellRepo(), [["d", "-", "disk"]], target, env(0));
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.equal(spawnSync("find", [target, "-name", "incremental"], { encoding: "utf8" }).stdout, "");
+  assert.match(readFileSync(join(target, "cargo.log"), "utf8"), /cargo clean -q/);
+  const bad = runShell(shellRepo(), [["d", "-", "disk"]], target, env(1));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout + bad.stderr, /cargo clean of .* failed/);
+});
+
 test("land-check.sh fails when a step changed a tracked file", { skip: process.platform === "win32" && "bash runner" }, () => {
   const root = shellRepo();
   const ok = runShell(root, [["fine", "-", "echo ok > untracked.txt"]], fixtureRoot({}));
@@ -332,4 +371,17 @@ test("land-check.sh fails when a step changed a tracked file", { skip: process.p
   assert.equal(r.status, 1);
   assert.match(r.stdout, /tracked files changed:\n M tracked.txt/);
   assert.match(r.stdout, /tree clean +FAILED/);
+});
+
+test("the real tree's plan: a script only imported indirectly selects the tests that reach it", () => {
+  const root = new URL("..", import.meta.url).pathname;
+  const planOf = (f) => {
+    const changed = join(fixtureRoot({ "c.txt": `${f}\n` }), "c.txt");
+    const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...process.env, LAND_BASE: "" } });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  assert.ok(planOf("scripts/output-conventions-lists.mjs").packages.includes("@finisher/contracts"));
+  const walk = planOf("scripts/walk.mjs").packages;
+  assert.ok(walk.includes("finisherd") && walk.includes("@finisher/eval"), walk.join(", "));
 });

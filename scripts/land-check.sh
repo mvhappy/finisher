@@ -19,8 +19,10 @@
 # LAND_RELEASE_INCREMENTAL=1 (incremental release builds for the check only; off by default: on a
 # fin-core change the default members' test build took 26m06s with it and 26m09s without, and its
 # caches cost disk), LAND_RUST_JOBS (test binaries run at once, default 1),
-# LAND_CHECK_SERIAL=1 (run a group's steps one after another, as CI does: the timing-bound tests
-# meet less load), LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
+# LAND_CHECK_SERIAL=1 (run a group's steps one after another, as CI does). The default runs
+# the Rust test binaries beside vitest: about 10 minutes less on a fin-core range, nothing either
+# writes is read by the other mid-run (vitest's setup builds are no-ops by then), at the price of
+# more load on timing-bound tests (#859), LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
 # check fails at the end).
 # As CI: CI=true, FIN_GATE_BASE/FIN_GATE_HEAD = the range (the commit-message, error-ledger,
 # registry and SDK-surface gates), FIN_SKEW_PIN_MAINLINE=1 under land-runner (LAND_ENTRIES set: the
@@ -71,19 +73,28 @@ if [ -n "${LAND_CHECK_STEPS:-}" ]; then plan=$(cat "$LAND_CHECK_STEPS"); else pl
 
 # Warms the font cache once per catalog (fetches every catalog file and checks it). Each catalog's
 # cache stays while it is used (its .ok is touched); one unused for 30 days goes.
+# Two checks warming the same catalog: the first `mv` wins and the other drops its copy, so a warmed
+# cache is never replaced while a test reads it. Leftover warm dirs older than a day go too.
 land_font_cache() {
-  local name old
+  local name old dir
+  dir=$(dirname "$FIN_LAND_FONT_CACHE")
+  mkdir -p "$dir"
   if [ ! -f "$FIN_LAND_FONT_CACHE.ok" ]; then
     local tmp="$FIN_LAND_FONT_CACHE.tmp.$$"
     rm -rf "$tmp"
     cargo run -q --release -p fin-fonts --example warm_cache -- "$tmp" || { rm -rf "$tmp"; return 1; }
-    rm -rf "$FIN_LAND_FONT_CACHE" && mv "$tmp" "$FIN_LAND_FONT_CACHE" || return 1
+    # mv onto a missing name is atomic; when another check got there first, keep its cache.
+    if mv -T "$tmp" "$FIN_LAND_FONT_CACHE" 2>/dev/null; then :
+    elif [ ! -e "$FIN_LAND_FONT_CACHE" ]; then mv "$tmp" "$FIN_LAND_FONT_CACHE" || return 1 # no `mv -T` (macOS)
+    else rm -rf "$tmp"; fi
+    [ -d "$FIN_LAND_FONT_CACHE" ] || return 1
   fi
   touch "$FIN_LAND_FONT_CACHE.ok"
   name=$(basename "$FIN_LAND_FONT_CACHE")
   while IFS= read -r old; do
     [ "$(basename "$old" .ok)" = "$name" ] || rm -rf "${old%.ok}" "$old"
-  done < <(find "$(dirname "$FIN_LAND_FONT_CACHE")" -maxdepth 1 -name '*.ok' -mtime +30)
+  done < <(find "$dir" -maxdepth 1 -name '*.ok' -mtime +30)
+  find "$dir" -mindepth 1 -maxdepth 1 -type d -name '*.tmp.*' -mtime +1 -exec rm -rf {} +
   echo "font cache: $FIN_LAND_FONT_CACHE"
 }
 
@@ -159,9 +170,13 @@ disk() {
   size=$(du -sk "$dir" 2>/dev/null | awk '{ print int($1 / 1048576) }')
   if [ "${size:-0}" -gt "$max" ]; then
     echo "target dir: ${size} GB, over ${max} GB: removing its incremental caches"
-    find "$dir" -mindepth 2 -maxdepth 2 -type d -name incremental -exec rm -rf {} +
+    # <profile>/incremental and <triple>/<profile>/incremental
+    find "$dir" -mindepth 2 -maxdepth 3 -type d -name incremental -prune -exec rm -rf {} +
     size=$(du -sk "$dir" | awk '{ print int($1 / 1048576) }')
-    if [ "$size" -gt "$max" ]; then echo "target dir: still ${size} GB: cargo clean (the next build is a cold one)"; cargo clean -q; fi
+    if [ "$size" -gt "$max" ]; then
+      echo "target dir: still ${size} GB: cargo clean (the next build is a cold one)"
+      cargo clean -q || die "cargo clean of $dir failed: the machine needs its target dir cleaned by hand"
+    fi
   fi
   for d in . "$dir"; do
     gb=$(free_gb "$d")
