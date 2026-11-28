@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { nextestArgs, nextestVerdict, parseJunit, rerunFilter, runnerChoice, selection } from "./land-nextest.mjs";
+import { nextestArgs, nextestVerdict, parseJunit, rerunFilter, rerunRefusal, runnerChoice, selection } from "./land-nextest.mjs";
 
 const SKIP = process.platform === "win32" && "sh fake cargo";
 const SCRIPT = new URL("./land-rust-tests.mjs", import.meta.url).pathname;
@@ -32,7 +32,7 @@ test("the failed list comes from nextest's JUnit report: (binary id, test name),
   assert.deepEqual(cases, [
     { binaryId: "fin-core::ops", name: "a::b", ok: true },
     { binaryId: "fin-core::ops", name: "c::d", ok: false },
-    { binaryId: "fin-store", name: "lease::e", ok: false },
+    { binaryId: "fin-store", name: "lease::e", ok: false, error: true },
   ]);
   assert.deepEqual(parseJunit('<testcase name="x &amp; y" classname="b"/>'), [{ binaryId: "b", name: "x & y", ok: true }]);
 });
@@ -95,7 +95,7 @@ test("run goes through nextest with the package filterset and records the failed
   // nextest's store (the JUnit report) goes to the target dir, never the checkout's target/.
   assert.equal(readFileSync(join(s.target, "land-nextest-tool.toml"), "utf8"), `[store]\ndir = ${JSON.stringify(join(s.target, "nextest"))}\n`);
   assert.ok(!s.calls().some((c) => c.startsWith("binary")), "the binary runner did not run");
-  assert.deepEqual(JSON.parse(readFileSync(join(s.target, "land-tests-failed.json"), "utf8")), { runner: "nextest", tests: [{ binaryId: "fin-a::t", name: "flaky_one" }] });
+  assert.deepEqual(JSON.parse(readFileSync(join(s.target, "land-tests-failed.json"), "utf8")), { runner: "nextest", tests: [{ binaryId: "fin-a::t", name: "flaky_one" }], refuse: null });
   assert.match(r.stdout, /FAILED fin-a::t flaky_one/);
   const t = setup({ reports: [junit([["fin-a::t", "flaky_one", "failure"]])], exits: [100] });
   const named = join(t.target, "failed.txt");
@@ -107,10 +107,10 @@ test("a nextest failure its report pins on no test (a build or listing error) fa
   const s = setup({ exits: [101] });
   const r = s.go(["run", "fin-a"]);
   assert.equal(r.status, 1);
-  assert.match(r.stdout, /exited 101 with no failed test in its report/);
+  assert.match(r.stdout, /cargo nextest exited 101, not 100 \(its code for failed tests\): a build, listing or setup error: no rerun can help/);
   const rr = s.go(["rerun"]);
   assert.equal(rr.status, 1);
-  assert.match(rr.stdout, /nothing to rerun/);
+  assert.match(rr.stdout, /no rerun: cargo nextest exited 101/);
 });
 
 test("rerun runs exactly the failed tests, serially, and passes only when they pass with a clean exit", { skip: SKIP }, () => {
@@ -188,5 +188,36 @@ exit 0
   for (const c of runs) {
     assert.match(c, /^cargo nextest run --binaries-metadata \S+land-nextest-binaries\.json --cargo-metadata \S+land-nextest-cargo\.json /);
     assert.doesNotMatch(c, /--release/);
+  }
+});
+
+test("rerunRefusal: only exit 100 with every failure a named <failure> case may rerun", () => {
+  const fail = junit([["fin-a::t", "x", "failure"], ["fin-a::t", "y", "ok"]]);
+  assert.equal(rerunRefusal(0, null), null);
+  assert.equal(rerunRefusal(100, fail), null);
+  for (const code of [4, 96, 101, 104, 1]) assert.match(rerunRefusal(code, fail), new RegExp(`exited ${code}, not 100`), String(code));
+  assert.match(rerunRefusal(100, null), /no JUnit report/);
+  assert.match(rerunRefusal(100, junit([["fin-a::t", "x", "failure"], ["fin-b", "y", "error"]])), /could not run fin-b y \(a JUnit <error>/);
+  const suiteError = fail.replace("</testsuites>", '<testsuite name="fin-c" tests="0"><error message="binary crashed"/></testsuite>\n</testsuites>');
+  assert.match(rerunRefusal(100, suiteError), /an error outside any test case/);
+  assert.match(rerunRefusal(100, junit([["fin-a::t", "y", "ok"]])), /names no failed test/);
+});
+
+test("a run that failed beyond its failed tests is never rerun, even if those tests would pass", { skip: SKIP }, () => {
+  const named = junit([["fin-a::t", "flaky_one", "failure"]]);
+  const pass = junit([["fin-a::t", "flaky_one", "ok"]]);
+  for (const [first, exit, why] of [
+    [named, 104, /exited 104, not 100/],
+    [named, 96, /exited 96, not 100/],
+    [junit([["fin-a::t", "flaky_one", "failure"], ["fin-b", "spawn", "error"]]), 100, /could not run fin-b spawn/],
+  ]) {
+    const s = setup({ reports: [first, pass], exits: [exit, 0] });
+    const named2 = join(s.target, "failed.txt");
+    assert.equal(s.go(["run", "fin-a"], { LAND_FAILED_FILE: named2 }).status, 1);
+    assert.match(readFileSync(named2, "utf8"), /\(not a test\) /, "the closing block names the non-test failure");
+    const r = s.go(["rerun"]);
+    assert.equal(r.status, 1, String(exit));
+    assert.match(r.stdout, new RegExp(`no rerun: .*${why.source}`));
+    assert.equal(s.calls().filter((c) => c.startsWith("cargo nextest run")).length, 1, "nothing ran again");
   }
 });

@@ -196,7 +196,11 @@ async function rerun() {
     console.log(`land-rust-tests: no ${FAILED_FILE} (the run ended before its binaries did): nothing to rerun`);
     return 1;
   }
-  const { runner, tests, linked } = JSON.parse(readFileSync(failedFile, "utf8"));
+  const { runner, tests, linked, refuse } = JSON.parse(readFileSync(failedFile, "utf8"));
+  if (refuse) {
+    console.log(`land-rust-tests: no rerun: ${refuse}`);
+    return 1;
+  }
   if (tests.length === 0) {
     console.log("land-rust-tests: the run failed but no binary or test did: nothing to rerun");
     return 1;
