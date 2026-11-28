@@ -96,6 +96,13 @@ export CI=true
 # repositories as the mainline and failed. Not exported: the steps' `( eval … )` subshells see it.
 # shellcheck disable=SC2034  # read by the gates step through eval (land-plan.mjs)
 LAND_SKEW_PIN_MAINLINE=${LAND_ENTRIES:+1}
+# No sccache (a RUSTC_WRAPPER, or a CC/CXX launcher, the user's shell may set): the server a check
+# starts lives in land-runner's cgroup, so a runner restart kills it under every other build on the
+# machine that shares it. The check's own target dir keeps its builds instead.
+is_sccache() { case "$1" in sccache|sccache\ *|*/sccache|*/sccache\ *) return 0 ;; *) return 1 ;; esac; }
+for v in RUSTC_WRAPPER CARGO_BUILD_RUSTC_WRAPPER $(compgen -e | grep -E '^(CC|CXX)(_[A-Za-z0-9_]+)?$'); do
+  if is_sccache "${!v:-}"; then unset "$v"; fi
+done
 if [ "${LAND_RELEASE_INCREMENTAL:-0}" = 1 ]; then export CARGO_PROFILE_RELEASE_INCREMENTAL=true; fi
 # The real-font tests read a warmed cache (FIN_REQUIRE_FONTS=1 on the Rust lines), one per catalog.
 catalog_key=$(git hash-object crates/fin-fonts/catalog/catalog.json 2>/dev/null || echo none)

@@ -429,3 +429,12 @@ test("the plan names its packages' dirs and the dirs its vitest step runs (land-
   assert.deepEqual(all.packageDirs, PACKAGES.map((x) => x.dir).sort());
   assert.ok(!/ packages\//.test(cmd(all, "vitest")));
 });
+
+test("land-check.sh runs no sccache: a server it started would live, and die, in land-runner's cgroup", { skip: process.platform === "win32" && "bash runner" }, () => {
+  const probe = 'echo "w=${RUSTC_WRAPPER-unset} cw=${CARGO_BUILD_RUSTC_WRAPPER-unset} cc=${CC_x86_64_unknown_linux_gnu-unset} cxx=${CXX-unset} keep=${CC_aarch64_unknown_linux_gnu-unset}"';
+  const r = runShell(shellRepo(), [["probe", "-", probe]], fixtureRoot({}), {
+    RUSTC_WRAPPER: "sccache", CARGO_BUILD_RUSTC_WRAPPER: "/opt/bin/sccache", CC_x86_64_unknown_linux_gnu: "sccache cc", CXX: "/usr/local/bin/sccache c++", CC_aarch64_unknown_linux_gnu: "clang",
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /w=unset cw=unset cc=unset cxx=unset keep=clang\n/);
+});
