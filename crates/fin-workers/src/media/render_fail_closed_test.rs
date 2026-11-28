@@ -158,3 +158,36 @@ fn qualified_hardware_may_encode_unless_the_template_says_software() {
         assert_eq!(h.hw.opened.load(Ordering::SeqCst), 1, "{purpose}");
     }
 }
+
+/// Re-check of 7a44c1154, finding 3: the worker holds back what the export choice holds back
+/// (`fin_media::export::choose::EXPORT_HELD_BACK`, the one switch), so a plan whose `qualified`
+/// list names Microsoft's AVC DX12 encoder still opens Microsoft's software MFT for an export or
+/// a QA render; its row is not even checked against this machine.
+#[test]
+fn a_plan_naming_the_held_back_dx12_encoder_never_opens_it() {
+    assert!(fin_media::export::choose::EXPORT_HELD_BACK.contains(&"mf-dx12"));
+    let Some(env) = here() else {
+        eprintln!("notice: no envId for an unbound encoder here (#392); skipped");
+        return;
+    };
+    let dx12 = FakeEncoderBackend::new("mf-dx12", true, &[VideoCodec::H264]).arc();
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
+    let encoders: Vec<Arc<dyn EncoderBackend>> = vec![dx12.clone(), ms.clone()];
+    let h = Host {
+        hw: dx12.clone(),
+        ms,
+        caps: ProbeResult::new(Vec::<Arc<dyn DecoderBackend>>::new(), encoders),
+    };
+    let mut row = qualified(&env);
+    row[0]["backend"] = json!("mf-dx12");
+    let mut stale = row.clone();
+    stale[0]["envId"] = json!("another machine");
+    for purpose in ["export", "qaRender"] {
+        for rows in [&row, &stale] {
+            let extra = json!({ "qualified": rows, "software": ["mf-ms"] });
+            let s = open(&start(purpose, false, Some(extra)), &h);
+            assert_eq!(name(s), "mf-ms", "{purpose}");
+        }
+    }
+    assert_eq!(dx12.opened.load(Ordering::SeqCst), 0, "never opened");
+}

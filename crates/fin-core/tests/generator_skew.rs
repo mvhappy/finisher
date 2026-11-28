@@ -86,9 +86,9 @@ fn breaking_for_8_whole_for_9(rec: &LogRec) {
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_8_to_9_step_is_breaking_and_9_writes_no_lower_floor() {
-    assert_eq!(SCHEMA_VERSION, 13);
+    assert_eq!(SCHEMA_VERSION, 14);
     assert_eq!(step_class(8), Some(StepClass::Breaking));
-    assert_eq!((MIN_READER_SCHEMA, floor_for(SCHEMA_VERSION)), (13, None));
+    assert_eq!((MIN_READER_SCHEMA, floor_for(SCHEMA_VERSION)), (14, None));
     // Control: a schema-9 record with no generator is refused by a schema-8 reader the same way.
     let mut log = MemLog::new(with_clips(&[4, 4]));
     let plain = log.commit(

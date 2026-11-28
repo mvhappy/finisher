@@ -13,7 +13,8 @@
 //! first entry ([`super::client_ops_v8`], arch D40): every op passes but `asset.add`,
 //! `asset.update` and `asset.hash`, which it refuses (`actual`: the tx's own stamp). 12 → 13
 //! ([`super::client_ops_v12`], #728) passes every op but `caption.merge`, which it refuses (a
-//! merge at 12 kept a source, one at 13 has none). A later non-identity step adds an entry with
+//! merge at 12 kept a source, one at 13 has none). 13 → 14 ([`super::client_ops_v13`], 6E Task
+//! 28) passes every op but `item.relink`, new in 14, which it refuses. A later non-identity step adds an entry with
 //! a golden test (old ops in, new ops out). Pure `serde_json`: it builds for WASM.
 
 use serde_json::{Value, json};
@@ -37,6 +38,10 @@ const CLIENT_OP_STEPS: &[ClientOpStep] = &[
     ClientOpStep {
         from: 12,
         run: super::client_ops_v12::run,
+    },
+    ClientOpStep {
+        from: 13,
+        run: super::client_ops_v13::run,
     },
     #[cfg(feature = "test-skew-breaking")]
     ClientOpStep {
@@ -433,6 +438,43 @@ mod tests {
         }
         let ops = json!([merge]);
         assert_eq!(upcast_client_ops(13, ops.clone()).unwrap(), ops);
+    }
+
+    /// 6E Task 28: no client at 13 or below wrote an `item.relink` (new in 14), so a tx stamped
+    /// below 14 that holds one is refused by the step from 13, naming the op and the tx's own
+    /// stamp; the tx is left as it was. Without one the ops pass, and at 14 it is an ordinary op.
+    // Upcasts to the current schema, which the breaking skew step (#317) refuses.
+    #[cfg(not(feature = "test-skew-breaking"))]
+    #[test]
+    fn a_schema_13_item_relink_is_refused() {
+        let relink = json!({ "op": "item.relink", "item": "c1", "asset": "a2" });
+        let marker = json!({ "op": "marker.add", "timeline": "t1", "id": "$m", "at": "1" });
+        for from in [2, 9, 12, 13] {
+            let ops = json!([marker.clone(), relink.clone()]);
+            let e = upcast_client_ops(from, ops.clone()).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details),
+                (
+                    "SCHEMA_VERSION",
+                    &json!({ "expected": 14, "actual": from, "opIndex": 1, "op": "item.relink",
+                             "reason": "newInSchema14" })
+                ),
+                "from {from}"
+            );
+            assert_eq!(e.fix.as_deref(), Some("send the transaction at schema 14"));
+            let mut tx = json!({ "schemaVersion": from, "ops": ops });
+            assert!(upcast_client_tx(&mut tx).is_err());
+            assert_eq!(tx["schemaVersion"], json!(from), "left as it was");
+        }
+        let ops = json!([marker]);
+        let mut tx = json!({ "schemaVersion": 13, "ops": ops });
+        upcast_client_tx(&mut tx).unwrap();
+        assert_eq!(
+            (&tx["schemaVersion"], &tx["ops"]),
+            (&json!(SCHEMA_VERSION), &ops)
+        );
+        let ops = json!([relink]);
+        assert_eq!(upcast_client_ops(14, ops.clone()).unwrap(), ops);
     }
 
     /// `test-skew-additive` (#317): the synthetic step from the real schema is an identity for

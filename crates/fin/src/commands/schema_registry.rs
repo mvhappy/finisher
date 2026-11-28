@@ -142,8 +142,10 @@ mod tests {
             "track.openRange",
         ];
         // Client ops no command sends: the server commits them as the system author
-        // (`asset.hash`, plan arch-schema9 Task 11; `fin asset hash` asks the server over RPC).
-        const SERVER_AUTHORED: &[&str] = &["asset.hash"];
+        // (`asset.hash`, plan arch-schema9 Task 11; `fin asset hash` asks the server over RPC),
+        // or for the person who asked over RPC (`item.relink`, plan 6E Task 28: the server
+        // commits it with the asset its relink adds; no command sends it).
+        const SERVER_AUTHORED: &[&str] = &["asset.hash", "item.relink"];
         let named = named_ops();
         for op in fin_core::Op::NAMES {
             if INTERNAL.contains(op) || SERVER_AUTHORED.contains(op) {

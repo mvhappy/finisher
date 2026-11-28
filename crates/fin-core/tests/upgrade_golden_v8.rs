@@ -21,12 +21,12 @@ fn golden(name: &str) -> Value {
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_step_to_9_is_breaking() {
-    assert_eq!(SCHEMA_VERSION, 13);
+    assert_eq!(SCHEMA_VERSION, 14);
     assert_eq!(step_class(8), Some(StepClass::Breaking));
     // The floor it set (9) held through the additive 9 → 10 (#316); the breaking 10 → 11
     // (#724) raised it to 11, the additive 11 → 12 (#314) kept it, and the breaking 12 → 13
     // (#728) raised it to 13.
-    assert_eq!(MIN_READER_SCHEMA, 13);
+    assert_eq!(MIN_READER_SCHEMA, 14);
 }
 
 /// A schema-8 snapshot with an absolute-path asset (in a bin), a relative one, a Windows path

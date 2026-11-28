@@ -779,7 +779,8 @@ fn footprints_come_from_each_ops_diff() {
         f.touches,
         [
             ("c2".to_string(), Touch::Exists),
-            ("c2".to_string(), Touch::Edge(Edge::End))
+            ("c2".to_string(), Touch::Edge(Edge::End)),
+            ("c2".to_string(), Touch::Param("asset".into()))
         ]
     );
     assert!(f.creates.contains(&"$r".to_string()));
