@@ -31,9 +31,7 @@ pub(crate) use d3d::{D3d, adapter, adapters, default_luid, dxva, video_device};
 pub(crate) use enumerate::{Found, Side, all_hardware, enumerate};
 pub(crate) use os::{ltsc, os_build, umd_version};
 pub(crate) use props::CodecApi;
-pub(crate) use sample::{
-    Layout, bytes, clean_point, decode_time, input, planes, texture_input, time,
-};
+pub(crate) use sample::{Layout, bytes, clean_point, decode_time, input, planes, time};
 pub(crate) use transform::{Event, MediaType, Mft, Output};
 
 use windows::Win32::Media::MediaFoundation::MFT_CATEGORY_VIDEO_DECODER;

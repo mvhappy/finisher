@@ -60,7 +60,6 @@ use crate::probe::guidance::Gap;
 use crate::registry::{EncoderBackend, OpenToken, entry};
 use crate::traits::VideoEncoder;
 
-mod input;
 mod prime;
 
 #[cfg(feature = "testing")]
@@ -262,7 +261,7 @@ struct MfEncoder {
     api: CodecApi,
     /// The D3D11 device an MFT that needs one was given (dropped after the MFT, which holds its
     /// own reference to the manager).
-    d3d: Option<D3d>,
+    _d3d: Option<D3d>,
     width: u32,
     height: u32,
     config: CodecConfig,
@@ -325,7 +324,7 @@ impl MfEncoder {
             }
         };
         // A D3D11 device on its adapter first: AMD's (driver 32.0.32029) and the DX12 encoder
-        // refuse the type without one (`MF_E_UNSUPPORTED_D3D_TYPE`); `input.rs` sends the pictures.
+        // refuse the type without one (`MF_E_UNSUPPORTED_D3D_TYPE`); pictures stay in memory.
         let d3d = match kind {
             Kind::Ms => None,
             Kind::Hw | Kind::Dx12 => {
@@ -371,7 +370,7 @@ impl MfEncoder {
             kind,
             mft,
             api,
-            d3d,
+            _d3d: d3d,
             width: cfg.size.width,
             height: cfg.size.height,
             config: CodecConfig::Avc { avcc: Vec::new() },
@@ -513,6 +512,32 @@ impl MfEncoder {
             }
         }
         Ok(())
+    }
+
+    /// Sends one picture's NV12 bytes.
+    fn feed(&mut self, bytes: &[u8], pts: i64, key: bool) -> Result<(), Hr> {
+        sys::startup().map_err(|m| m.0)?;
+        if key {
+            codecapi::force_key(&self.api).map_err(|r| r.hr)?;
+        }
+        let (time, next) = (self.frame_time(self.sent), self.frame_time(self.sent + 1));
+        self.sent += 1;
+        self.pts_of.insert(self.sent - 1, pts);
+        let s = sys::input(self.mf, bytes, time, next - time, false)?;
+        if self.mft.is_async() {
+            while self.need == 0 {
+                self.pump(true)?;
+            }
+            self.need -= 1;
+            if !self.mft.input(&s)? {
+                return Err(windows::Win32::Foundation::E_UNEXPECTED.0);
+            }
+            return self.pump(false);
+        }
+        while !self.mft.input(&s)? {
+            self.pump(false)?;
+        }
+        self.pump(false)
     }
 }
 
