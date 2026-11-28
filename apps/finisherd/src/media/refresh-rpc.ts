@@ -28,7 +28,7 @@ import { type AssetRecord, type RefreshDeps, type RefreshOutcome, refreshOp } fr
 import { assetFile } from "./roots.ts";
 import { fileIdOf, type VettedOriginals, vettedBy } from "./vetted.ts";
 import type { DeclinedFiles } from "./declined.ts";
-import { type RelinkOutcome, relinkOp } from "./relink-op.ts";
+import { RELINK_REASONS, type RelinkOutcome, relinkable, relinkOp } from "./relink-op.ts";
 
 export interface MediaRefreshRequest {
   readonly projectId: string;
@@ -154,12 +154,14 @@ export function refusalNotice(reason: string, d: Record<string, unknown>): strin
   }
 }
 
-function refusalOf(e: FinError): Refusal {
+/** `asset.update`'s refusal; relink is offered only for a file's content and when every use repoints. */
+function refusalOf(e: FinError, canRelink: boolean): Refusal {
   const d = (e.details ?? {}) as Record<string, unknown>;
   const reason = typeof d.reason === "string" ? d.reason : e.code;
   const str = (k: string) => (d[k] === undefined ? {} : { [k]: text(d[k]) });
   const items = itemIds(d.items);
-  return { code: e.code, reason, notice: refusalNotice(reason, d), actions: ACTIONS, ...(items.length === 0 ? {} : { items }), ...str("needed"), ...str("got"), ...str("what"), ...str("from"), ...str("to") };
+  const actions = canRelink && RELINK_REASONS.has(reason) ? ACTIONS : (["keep"] as const);
+  return { code: e.code, reason, notice: refusalNotice(reason, d), actions, ...(items.length === 0 ? {} : { items }), ...str("needed"), ...str("got"), ...str("what"), ...str("from"), ...str("to") };
 }
 
 /** Only a person confirms a file (review S2): an agent session, an MCP client or a plugin is refused. */
@@ -207,8 +209,8 @@ export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | unde
       const want = expected.get(asset);
       const one: Effect.Effect<MediaRefreshAssetAnswer, FinError> =
         req.dryRun === true
-          ? Effect.flatMap(refreshOp(deps, { ...base, dryRun: true }), (o) => Effect.tryPromise({ try: () => dryAnswer(deps, req.projectId, branch, asset, record, o), catch: toFinError }))
-          : Effect.flatMap(refreshOp(deps, { ...base, accept: async (p) => (p.fingerprint === want ? [] : [{ reason: "changed" }]) }), (o) => Effect.tryPromise({ try: () => realAnswer(deps, req.projectId, branch, asset, record, principal, o), catch: toFinError }));
+          ? Effect.flatMap(refreshOp(deps, { ...base, dryRun: true }), (o) => Effect.tryPromise({ try: () => dryAnswer(deps, req.projectId, branch, asset, record, o, relinkable(snap.project, asset, record.kind)), catch: toFinError }))
+          : Effect.flatMap(refreshOp(deps, { ...base, accept: async (p) => (p.fingerprint === want ? [] : [{ reason: "changed" }]) }), (o) => Effect.tryPromise({ try: () => realAnswer(deps, req.projectId, branch, asset, record, principal, o, relinkable(snap.project, asset, record.kind)), catch: toFinError }));
       const r = yield* Effect.result(one);
       out.push(r._tag === "Success" ? r.success : { asset, fingerprint: record.fingerprint, error: { code: r.failure.code, message: r.failure.message, ...(r.failure.details == null ? {} : { details: { ...(r.failure.details as Record<string, unknown>) } }) } });
     }
@@ -250,21 +252,21 @@ function checkExpect(deps: MediaRefreshDeps, projectId: string, assets: Readonly
   });
 }
 
-async function dryAnswer(deps: MediaRefreshDeps, projectId: string, branch: string, asset: string, record: AssetRecord & { fingerprint: string }, o: RefreshOutcome): Promise<MediaRefreshAssetAnswer> {
+async function dryAnswer(deps: MediaRefreshDeps, projectId: string, branch: string, asset: string, record: AssetRecord & { fingerprint: string }, o: RefreshOutcome, canRelink: boolean): Promise<MediaRefreshAssetAnswer> {
   if ("unchanged" in o) return { asset, fingerprint: record.fingerprint, unchanged: true };
   if (!("probed" in o)) return { asset, fingerprint: record.fingerprint };
   const probed = o.probed;
   const reasons = deps.auto === undefined ? [{ reason: "unavailable" }] : await deps.auto.reasonsFor(projectId, branch, asset, record, probed);
   const common = { asset, fingerprint: record.fingerprint, to: probed.fingerprint, differs: differsOf(record, probed), holds: reasons.map(holdOf) };
-  if ("refused" in o) return { ...common, auto: false, refusal: refusalOf(o.refused) };
+  if ("refused" in o) return { ...common, auto: false, refusal: refusalOf(o.refused, canRelink) };
   return { ...common, auto: reasons.length === 0 };
 }
 
-async function realAnswer(deps: MediaRefreshDeps, projectId: string, branch: string, asset: string, record: AssetRecord & { fingerprint: string }, principal: Principal | undefined, o: RefreshOutcome): Promise<MediaRefreshAssetAnswer> {
+async function realAnswer(deps: MediaRefreshDeps, projectId: string, branch: string, asset: string, record: AssetRecord & { fingerprint: string }, principal: Principal | undefined, o: RefreshOutcome, canRelink: boolean): Promise<MediaRefreshAssetAnswer> {
   const base = { asset, fingerprint: record.fingerprint };
   if ("unchanged" in o) return { ...base, unchanged: true };
   if ("held" in o) return { ...base, to: o.probed.fingerprint, changed: true };
-  if ("refused" in o) return { ...base, to: o.probed.fingerprint, refusal: refusalOf(o.refused) };
+  if ("refused" in o) return { ...base, to: o.probed.fingerprint, refusal: refusalOf(o.refused, canRelink) };
   if (!("refreshed" in o)) return base;
   // The person confirmed the file the server probed for them: the row moves to it.
   const path = await canonicalPath(o.path).catch(() => undefined);
@@ -281,6 +283,9 @@ async function relinkAnswer(deps: MediaRefreshDeps, projectId: string, branch: s
   const path = await canonicalPath(o.path).catch(() => undefined);
   const fileId = path === undefined ? undefined : await fileIdOf(path);
   if (path !== undefined && fileId !== undefined) deps.vetted?.refreshed(projectId, o.relinked.asset, { path, fileId, fingerprint: o.probed.fingerprint, by: "person" });
+  // The old asset now names a file it no longer holds: the person chose the new asset over it, so
+  // its new fingerprint is declined (it is neither offered again nor refreshed to on its own).
+  deps.declined?.add(projectId, asset, o.probed.fingerprint);
   deps.auto?.forget(projectId, branch, asset);
   return { ...base, relinkedTo: o.relinked };
 }

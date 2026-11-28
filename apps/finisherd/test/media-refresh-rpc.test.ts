@@ -9,6 +9,7 @@ import { describe, expect, test } from "vitest";
 import { refusedToSessions, SESSION_REFUSED_RPCS } from "../src/agent/reach.ts";
 import { rmSync } from "node:fs";
 import { type MediaRefreshAnswer, type MediaRefreshRequest, mediaRefresh } from "../src/media/refresh-rpc.ts";
+import { relinkable } from "../src/media/relink-op.ts";
 import { changedLines } from "../src/console/commands/project.ts";
 import { type S, setup, useRefreshHarness } from "./support/refresh-harness.ts";
 
@@ -227,12 +228,39 @@ describe("media.refresh (6E Task 28)", () => {
     expect(after.project.assets[s.asset]).toEqual(before.project.assets[s.asset]);
     const timelines = JSON.stringify((after.project as unknown as { timelines: unknown }).timelines);
     expect(timelines).toBe(itemsBefore.replaceAll(`"asset":"${s.asset}"`, `"asset":"${fresh}"`));
+    // The new asset sits in the old one's bin, and the old asset is not offered again.
+    expect((after.project.assets[fresh] as { bin?: unknown }).bin).toEqual((before.project.assets[s.asset] as { bin?: unknown }).bin);
+    expect(s.declined.list(s.pid, s.asset)).toEqual([dryRun.to]);
+    expect((await call(s, { asset: undefined, all: true, dryRun: true })).assets).toEqual([]);
     // The person confirmed the file: the new asset is vetted; undo restores both.
     expect(s.vetted.get(s.pid, fresh)).toMatchObject({ fingerprint: dryRun.to, by: "person" });
     await s.engine.undo(JSON.stringify({ txId: "u1", author: "test", branch: "main" }));
     const undone = await s.snapshot();
     expect(undone.project.assets[fresh]).toBeUndefined();
     expect(JSON.stringify((undone.project as unknown as { timelines: unknown }).timelines)).toBe(itemsBefore);
+  }, 60_000);
+
+  test("relink is offered only for a file's content, and only when every use repoints (re-check B1)", () => {
+    const clip = (asset: string) => ({ id: "c1", kind: "clip", asset });
+    const at = (items: unknown[]) => ({ assets: { a1: { kind: "media" } }, timelines: [{ tracks: [{ items }] }] });
+    expect(relinkable(at([clip("a1")]), "a1", "media")).toBe(true);
+    // A LUT effect, a matte, a graphic's slot or no item at all: not relinkable.
+    expect(relinkable(at([{ ...clip("a2"), effects: [{ params: { lut: { asset: "a1" } } }] }]), "a1", "media")).toBe(false);
+    expect(relinkable(at([clip("a1"), { id: "c2", kind: "clip", asset: "a3", masks: [{ matte: "a1" }] }]), "a1", "media")).toBe(false);
+    expect(relinkable(at([{ id: "g1", kind: "graphic", asset: "a1" }]), "a1", "lottieTemplate")).toBe(false);
+    expect(relinkable(at([]), "a1", "media")).toBe(false);
+    expect(relinkable(at([clip("a1")]), "a1", "font")).toBe(false);
+  });
+
+  test("a refusal of a template or a kind change offers keep alone", async () => {
+    const s = await setup();
+    testHooks!.writeFixture("png", s.clip);
+    const a = await dry(s);
+    expect(a.refusal).toMatchObject({ reason: "kindChanged", actions: ["keep"] });
+    // Sent anyway, the relink commits nothing: fin-core refuses another kind for the item.
+    const r = await call(s, { action: "relink", expect: [{ asset: s.asset, fingerprint: a.to! }] });
+    expect(r.assets[0]).toMatchObject({ asset: s.asset, error: { code: expect.any(String) } });
+    expect(s.commits).toHaveLength(0);
   }, 60_000);
 
   test("relink binds what was seen and refuses a dry run", async () => {

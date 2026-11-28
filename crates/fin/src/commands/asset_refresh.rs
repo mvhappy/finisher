@@ -98,9 +98,17 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
     dry["dryRun"] = json!(true);
     let listed = backend.project_call("media.refresh", dry)?;
     let assets = listed["assets"].as_array().cloned().unwrap_or_default();
-    // A refused file is taken only by an action that answers its refusal (`--keep`, `--relink`).
-    let can =
-        |x: &&Value| x["to"].is_string() && (a.keep || a.relink || x.get("refusal").is_none());
+    // A refused file is taken only by an action that answers its refusal: `--keep` always, and
+    // `--relink` where the server offers it (re-check B1: not for a template, a LUT or a matte).
+    let offers = |x: &Value, act: &str| {
+        x["refusal"]["actions"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|v| v == act))
+    };
+    let can = |x: &&Value| {
+        x["to"].is_string()
+            && (x.get("refusal").is_none() || a.keep || (a.relink && offers(x, "relink")))
+    };
     // Only what the person is asked about is confirmed (review 1): a refused asset is never sent,
     // so it cannot pass between the question and the call (OD2b: nothing changes unasked).
     let expect: Vec<Value> = assets

@@ -435,6 +435,21 @@ fn fin_asset_refresh_asset_error_keeps_its_details() {
     assert_eq!(run.json["error"]["details"]["limit"], "memory");
 }
 
+/// Re-check B1: `--all --relink` relinks only the assets whose refusal offers it.
+#[test]
+fn fin_asset_refresh_all_relinks_only_what_offers_it() {
+    let mut keep_only = refused("a2");
+    keep_only["refusal"]["actions"] = json!(["keep"]);
+    let s = server(vec![refused("a1"), keep_only]);
+    let run = s.run(&["asset", "refresh", "--all", "--relink", "--yes"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let calls = refresh_calls(&s);
+    assert_eq!(
+        calls[1]["expect"],
+        json!([{ "asset": "a1", "fingerprint": "fp-a1-new" }])
+    );
+}
+
 /// `--relink` is a change like any other: without a terminal and without `--yes` it is refused
 /// before anything is sent.
 #[test]
