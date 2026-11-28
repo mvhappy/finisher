@@ -27,8 +27,8 @@ pub mod d3d11va;
 #[cfg(not(feature = "testing"))]
 #[allow(dead_code, unused_imports)]
 mod d3d11va;
-#[cfg(feature = "testing")]
 pub mod fit;
+#[cfg(feature = "testing")]
 pub mod fixture;
 mod frame;
 mod hung;
