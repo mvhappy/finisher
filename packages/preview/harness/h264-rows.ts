@@ -9,6 +9,8 @@ import type { DemuxLike } from "./decode/gop-fetcher.ts";
 const MAIN_GLUE: string = "./wasm/fin_wasm.js";
 const PARITY_GLUE: string = "./parity-wasm/fin_wasm_parity.js";
 const FIXTURES = "h264-fixtures/";
+/** How long `flush` may take for one clip before the row reports the decoder as stalled. */
+const FLUSH_TIMEOUT_MS = 30_000;
 
 interface MainGlue {
   default(o: { module_or_path: URL }): Promise<unknown>;
@@ -81,35 +83,51 @@ async function decode(file: string, hardwareAcceleration: HardwareAcceleration):
     const base = { codec: config.codec, hardwareAcceleration, samples: demux.samples };
     const supported = typeof VideoDecoder !== "undefined" && (await VideoDecoder.isConfigSupported(config)).supported === true;
     if (typeof VideoDecoder === "undefined") return { ...base, supported, error: "no VideoDecoder", frames: [], decodeMs: 0 };
-    const out: VideoFrame[] = [];
     const pts: number[] = [];
     let failure: Error | undefined;
-    const decoder = new VideoDecoder({ output: (f) => out.push(f), error: (e) => (failure ??= e) });
+    // Each frame is read and closed as it comes out: a hardware decoder outputs into a fixed pool of
+    // surfaces (D3D11 on Windows), and one whose frames are all held stops decoding, so `flush`
+    // would never resolve (6F Task 25).
+    const read: Array<Promise<Omit<H264Frame, "index"> & { timestamp: number }>> = [];
+    const output = (f: VideoFrame): void => {
+      read.push(
+        (async () => {
+          try {
+            const { width, height } = f.visibleRect ?? { width: f.codedWidth, height: f.codedHeight };
+            const y = await yPlane(f, width, height);
+            return { timestamp: f.timestamp, format: f.format, width, height, id: y === null ? null : (parity.readIdY(y, width, height) ?? null) };
+          } finally {
+            f.close();
+          }
+        })(),
+      );
+    };
+    const decoder = new VideoDecoder({ output, error: (e) => (failure ??= e) });
     const started = performance.now();
     try {
       decoder.configure(config);
       for (let n = 0; n < demux.samples; n++) {
         if (demux.chunk(n, false) !== undefined) throw new Error(`${file}: sample ${n} is not held`);
         const c = demux.take()!;
-        // Stamped with the presentation time: with B-frames the output comes in that order.
         pts.push(c.ptsUs);
         decoder.decode(new EncodedVideoChunk({ type: c.key ? "key" : "delta", timestamp: c.ptsUs, duration: c.durUs, data: c.data }));
         (c as { free?: () => void }).free?.();
       }
-      await decoder.flush();
+      // A decoder that stops answering is a result, not a hang of the row.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stalled = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`flush did not resolve in ${FLUSH_TIMEOUT_MS} ms (${read.length} of ${demux.samples} frames out)`)), FLUSH_TIMEOUT_MS)));
+      try {
+        await Promise.race([decoder.flush(), stalled]);
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (e) {
       failure ??= e as Error;
     }
     const decodeMs = performance.now() - started;
     if (decoder.state !== "closed") decoder.close();
     const rank = new Map([...pts].sort((a, b) => a - b).map((t, i) => [t, i]));
-    const frames: H264Frame[] = [];
-    for (const f of out) {
-      const { width, height } = f.visibleRect ?? { width: f.codedWidth, height: f.codedHeight };
-      const y = await yPlane(f, width, height);
-      frames.push({ index: rank.get(f.timestamp) ?? -1, format: f.format, width, height, id: y === null ? null : (parity.readIdY(y, width, height) ?? null) });
-      f.close();
-    }
+    const frames: H264Frame[] = (await Promise.all(read)).map(({ timestamp, ...f }) => ({ index: rank.get(timestamp) ?? -1, ...f }));
     return { ...base, supported, error: failure === undefined ? null : `${failure.name}: ${failure.message}`, frames, decodeMs };
   } finally {
     demux.free();
