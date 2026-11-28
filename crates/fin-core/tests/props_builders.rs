@@ -276,8 +276,9 @@ proptest! {
     }
 
     /// A resync straight after the import changes nothing, whatever the clip's `sourceIn` and
-    /// speed and a trim of the caption since; after a typed correction a resync restores the
-    /// words, and a second resync changes nothing (review S3).
+    /// speed and a trim of the caption since, but for a two-word caption held at both edges
+    /// (`held_two`: retimed once, within the held amounts, #798); after a typed correction a
+    /// resync restores the words, and a second resync changes nothing (review S3).
     #[test]
     fn resync_after_import_is_a_noop(c in case(), edge in any::<bool>(), frames in -6i64..12) {
         let t = c.transcript();
