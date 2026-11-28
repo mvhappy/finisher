@@ -202,6 +202,16 @@ pub struct ItemSlip {
     pub delta: Rational,
 }
 
+/// `item.relink`: points `item` (a clip or an image item) at `asset`, another asset of the
+/// kind it shows; its id, place, source range, effects and keyframes stay. The source range
+/// fitting the new asset is policy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemRelink {
+    pub item: String,
+    pub asset: String,
+}
+
 /// `item.split`: cuts `item` at `offset` (item-relative seconds, strictly inside it). The left
 /// part keeps the id and ends at `offset`; the right part is a copy (effects keep their ids,
 /// item-relative times move by `−offset`, no link group) named by `id`, a `$name` placeholder.
@@ -252,6 +262,12 @@ impl From<ItemDelete> for Op {
 impl From<ItemSlip> for Op {
     fn from(op: ItemSlip) -> Op {
         Op::ItemSlip(op)
+    }
+}
+
+impl From<ItemRelink> for Op {
+    fn from(op: ItemRelink) -> Op {
+        Op::ItemRelink(op)
     }
 }
 

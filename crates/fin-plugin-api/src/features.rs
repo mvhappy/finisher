@@ -229,6 +229,8 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Model("mask.move"),
     Feature::Model("mask.drop"),
     Feature::Model("common.masks"),
+    // Model schema 14 (6E Task 28, OD2d; breaking): the `item.relink` op.
+    Feature::Model("item.relink"),
 ];
 
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve
