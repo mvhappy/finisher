@@ -15,5 +15,5 @@
 - The workflow needs the repository variable `FIN_ORT_BACKUP` on GitHub (#791); it has not run yet.
 
 ## Last verification
-- `FIN_REQUIRE_MODELS=1 TMPDIR=<store's disk> node scripts/e2e.mjs speech` on a local merge of sp8c-d18-stages: ok in 84.9 s after the review fixes.
+- `FIN_REQUIRE_MODELS=1 node scripts/e2e.mjs speech` on integration with #817 (9618b158d): ok in 244.6 s.
 - `node --test scripts/e2e/*.test.mjs scripts/e2e.test.mjs` 120/120; `pnpm regen` no diff; `node scripts/gates.mjs` 59/59.
