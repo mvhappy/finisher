@@ -27,6 +27,18 @@ export const checkoutTarget = (root = repoRoot(), env = process.env) =>
   resolve(env.FIN_PREVIEW_TARGET ?? checkoutPart("preview", { root, env }));
 export const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+/**
+ * The ffmpeg library a running Electron has loaded: on Linux from the process's own mappings
+ * (`maps`, `/proc/self/maps`), on macOS and Windows from the shared objects Node's diagnostic report
+ * lists (`sharedObjects`: the images dyld loaded, the DLLs of the process). `undefined` if none.
+ */
+export function loadedFfmpegPath({ platform = process.platform, maps = "", sharedObjects = [] } = {}) {
+  if (platform === "linux") return /\s(\/\S*libffmpeg\.so)\s*$/m.exec(maps)?.[1];
+  if (platform === "darwin") return sharedObjects.find((p) => p.endsWith("/libffmpeg.dylib"));
+  if (platform === "win32") return sharedObjects.find((p) => /(^|[\\/])ffmpeg\.dll$/i.test(p));
+  return undefined;
+}
+
 export function readRecords(root = repoRoot()) {
   return JSON.parse(readFileSync(join(root, "third_party/preview-tools.json"), "utf8"));
 }

@@ -106,7 +106,6 @@ test.describe("harness smoke", () => {
 
   test("electron_open_codecs_swapped", async ({ opened, shell }, info) => {
     test.skip(shell === "chromium", "an Electron row");
-    test.skip(process.platform === "win32", "the loaded library is read on Linux (the process's mappings) and macOS (Node's report); the Windows row is Task 25");
     expect(OPEN_CODECS_SHA256, `third_party/preview-tools.json records no open-codecs ffmpeg for ${process.platform}-${process.arch}`).toBeTruthy();
     const loaded = await opened.app!.evaluate(() => (globalThis as unknown as { __finHarness: { loadedFfmpeg(): { path?: string; sha256?: string } } }).__finHarness.loadedFfmpeg());
     expect(loaded.sha256, "the shell's mappings name no libffmpeg").toBeTruthy();

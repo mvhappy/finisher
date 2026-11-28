@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { app, BrowserWindow } from "electron";
+import { loadedFfmpegPath } from "../../../scripts/fetch-electron-ffmpeg.mjs";
 
 const url = process.env.FIN_HARNESS_URL;
 if (!url) throw new Error("FIN_HARNESS_URL is not set");
@@ -24,19 +25,17 @@ app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 // (Headless Ozone, for a Linux box with no display server, is a command-line flag: fixtures.ts passes it.)
 
 /**
- * The ffmpeg library this process has loaded: on Linux from the process's own mappings, on macOS
- * from the shared objects Node's diagnostic report lists (the images dyld loaded, 6F Task 24).
+ * The ffmpeg library this process has loaded (`loadedFfmpegPath`): on Linux from the process's own
+ * mappings, on macOS (6F Task 24) and Windows (Task 25) from the shared objects of Node's report.
  */
 function loadedFfmpeg() {
-  let path;
-  if (process.platform === "linux") {
-    const maps = readFileSync("/proc/self/maps", "utf8");
-    path = /\s(\/\S*libffmpeg\.so)\s*$/m.exec(maps)?.[1];
-  } else if (process.platform === "darwin") {
-    path = (process.report.getReport().sharedObjects ?? []).find((p) => p.endsWith("/libffmpeg.dylib"));
-  } else {
-    return { path: undefined, sha256: undefined, note: "read on Linux and macOS only" };
-  }
+  const platform = process.platform;
+  if (platform !== "linux" && platform !== "darwin" && platform !== "win32") return { path: undefined, sha256: undefined, note: "read on Linux, macOS and Windows only" };
+  const path = loadedFfmpegPath({
+    platform,
+    maps: platform === "linux" ? readFileSync("/proc/self/maps", "utf8") : "",
+    sharedObjects: platform === "linux" ? [] : (process.report.getReport().sharedObjects ?? []),
+  });
   if (path === undefined) return { path: undefined, sha256: undefined, note: "no libffmpeg loaded" };
   return { path, sha256: createHash("sha256").update(readFileSync(path)).digest("hex") };
 }

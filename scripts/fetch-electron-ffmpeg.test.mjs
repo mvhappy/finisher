@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assetFor, copyDist, distOf, fetchElectronFfmpeg, libraryPath, readRecords, sha256Of, verifySha256 } from "./fetch-electron-ffmpeg.mjs";
+import { assetFor, copyDist, distOf, fetchElectronFfmpeg, libraryPath, loadedFfmpegPath, readRecords, sha256Of, verifySha256 } from "./fetch-electron-ffmpeg.mjs";
 import { NO_LINKS } from "./gate-helpers.mjs";
 
 test("assetFor reads the record of the platform and builds the release URL", () => {
@@ -77,4 +77,16 @@ test("copyDist keeps relative symbolic links relative (a framework's Versions/Cu
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("loadedFfmpegPath: the loaded library from the mappings (Linux) or Node's report (macOS, Windows)", () => {
+  const maps = "7f00-7f01 r-xp 00000000 08:01 12 /opt/e/libffmpeg.so\n7f02-7f03 r--p 00000000 08:01 13 /usr/lib/libc.so.6\n";
+  assert.equal(loadedFfmpegPath({ platform: "linux", maps }), "/opt/e/libffmpeg.so");
+  const mac = ["/usr/lib/libSystem.B.dylib", "/x/Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libffmpeg.dylib"];
+  assert.equal(loadedFfmpegPath({ platform: "darwin", sharedObjects: mac }), mac[1]);
+  // Windows lists DLLs by their full path, in any case; a library whose name only ends in ffmpeg.dll is not it.
+  const win = ["C:\\e\\electron.exe", "C:\\e\\notffmpeg.dll", "C:\\e\\FFmpeg.DLL", "C:\\Windows\\System32\\ntdll.dll"];
+  assert.equal(loadedFfmpegPath({ platform: "win32", sharedObjects: win }), win[2]);
+  assert.equal(loadedFfmpegPath({ platform: "win32", sharedObjects: ["C:\\e\\notffmpeg.dll"] }), undefined);
+  assert.equal(loadedFfmpegPath({ platform: "freebsd", sharedObjects: win }), undefined);
 });

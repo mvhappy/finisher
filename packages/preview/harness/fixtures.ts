@@ -279,9 +279,7 @@ export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: 
     },
     { scope: "worker", timeout: 180_000 },
   ],
-  opened: async ({ harness, shell }, use, testInfo) => {
-    // The swapped copy of Electron is verified on Linux and macOS (6F Task 24); the Windows row is Task 25.
-    testInfo.skip(shell === "electron-open-codecs" && process.platform === "win32", "the open-codecs Electron copy is verified on Linux and macOS only (the Windows row: 6F Task 25)");
+  opened: async ({ harness, shell }, use) => {
     const { opened, close } = await openHarness(shell, harness.origin);
     try {
       await use(opened);
