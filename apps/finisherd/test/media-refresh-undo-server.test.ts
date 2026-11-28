@@ -1,14 +1,15 @@
-// A refresh revert's txId (`refresh-undo-<ulid>.<txId>`, 6E Task 29) through a whole server in
+// A refresh revert's txId (`refresh-undo-<ulid>.<asset>.<txId>`, 6E Task 29) through a whole server in
 // this process: only the server writes one (`fin asset refresh --undo`), so the registry refuses
 // it in every request a caller names a txId in, through the real handlers: a client's
 // `tx.commit`, real or dry, an `asset.reprobe` and a history write. Each is `INVALID_OP {field:
 // txId, reason: reserved}` and the project stays as it was; the request `refresh-undo.ts` mints
-// (`serverRevert`) is the one the registry lets through.
+// (`serverRevert`) is the one the registry lets through, as a person's `media.refresh {action:
+// undo}` through the real handler and registry shows.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "@finisher/core-types";
-import { probe, testHooks } from "@finisher/fin-node";
+import { Engine, probe, testHooks } from "@finisher/fin-node";
 import { Effect, Exit as EffectExit, Scope } from "effect";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { reservedTxId, serverRevert } from "../src/media/refresh-after.ts";
@@ -31,7 +32,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const REVERT = "refresh-undo-01jf000000000000000000000z.01refresh";
+const REVERT = "refresh-undo-01jf000000000000000000000z.a1.01refresh";
 
 function refused(exit: Exit): void {
   if (exit.ok) throw new Error(`not refused: ${JSON.stringify(exit)}`);
@@ -86,3 +87,44 @@ test("the_registry_lets_through_only_the_revert_the_server_minted", async () => 
     await Effect.runPromise(Scope.close(scope, EffectExit.void));
   }
 }, 60_000);
+
+test("a_persons_refresh_undo_commits_through_the_servers_registry", async () => {
+  // A project with an automatic refresh in its log, written before the server starts: a client
+  // cannot write as `system:refresh` (a reserved author), and the server's own refresh needs a
+  // vetted file that changed on disk. Its engine is closed before the server opens the project.
+  const projectDir = join(dir, "P");
+  const clip = join(projectDir, "clip.mp4");
+  const location = { root: { kind: "project" }, path: "clip.mp4" };
+  const fields = async () => {
+    const p = JSON.parse(await probe(clip)) as Record<string, unknown>;
+    return { kind: "media", location, fingerprint: p.fingerprint as string, duration: p.duration, video: p.video, audio: p.audio };
+  };
+  const engine = await Engine.create(server.serverData, projectDir, "P", "25");
+  testHooks!.writeFixtureMp4(clip, { seconds: 4, fps: 25, audio: true, sampleRate: 48_000 });
+  const was = await fields();
+  const write = async (txId: string, author: string, ops: unknown[]) => JSON.parse(await engine.commit(JSON.stringify({ txId, author, branch: "main", baseRev: JSON.parse(await engine.snapshot("main")).rev, schemaVersion: SCHEMA_VERSION, ops }))) as { bindings: Record<string, string> };
+  const asset = (await write("01T00000000000000000000001", "test", [{ op: "asset.add", id: "$a", ...was }])).bindings["$a"]!;
+  testHooks!.writeFixtureMp4(clip, { seconds: 5, fps: 25, audio: true, sampleRate: 48_000 });
+  const now = await fields();
+  await write("01refresh0000000000000001", "system:refresh", [{ op: "asset.update", id: asset, ...now }]);
+  await engine.close();
+
+  await server.start();
+  const local = await server.local();
+  const projectId = ok<{ projectId: string }>(await local.call("project.open", { dir: projectDir })).projectId;
+  const head = async () => ok<{ rev: number; project: { assets: Record<string, { fingerprint: string }> } }>(await local.call("snapshot.get", { projectId, branch: "main" }));
+  const req = { projectId, branch: "main", asset, action: "undo" };
+  type Answer = { assets: Array<{ fingerprint: string; to: string; refreshUndone: { refreshTxId: string; txId?: string; rev?: number } }> };
+  const dry = ok<Answer>(await local.call("media.refresh", { ...req, dryRun: true }));
+  expect(dry.assets).toEqual([{ asset, fingerprint: now.fingerprint, to: was.fingerprint, refreshUndone: { refreshTxId: "01refresh0000000000000001" } }]);
+  const rev = (await head()).rev;
+  // The real call: the revert, under the txId only the server writes, through the registry's check.
+  const done = ok<Answer>(await local.call("media.refresh", { ...req, expect: [{ asset, fingerprint: now.fingerprint, refreshTxId: "01refresh0000000000000001" }] }));
+  expect(done.assets[0]?.refreshUndone).toEqual({ refreshTxId: "01refresh0000000000000001", txId: expect.stringMatching(new RegExp(`^refresh-undo-[^.]+\\.${asset}\\.01refresh0000000000000001$`)), rev: rev + 1 });
+  const after = await head();
+  expect([after.rev, after.project.assets[asset]?.fingerprint]).toEqual([rev + 1, was.fingerprint]);
+  // The same txId from a client is still refused: only that one request passed.
+  const t = tx(done.assets[0]!.refreshUndone.txId!, after.rev, [{ op: "asset.update", id: asset, ...now }]);
+  expect(await commit(local, projectId, t)).toMatchObject({ ok: false, error: { code: "INVALID_OP", details: expect.objectContaining({ field: "txId", reason: "reserved" }) } });
+  expect((await head()).rev).toBe(rev + 1);
+}, 120_000);
