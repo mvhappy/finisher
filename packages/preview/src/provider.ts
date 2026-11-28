@@ -110,7 +110,7 @@ export interface FrameBytes {
 }
 
 export interface ProviderContext {
-  readonly rpc: Pick<PreviewRpc, "mediaPreviewFrames" | "mediaUrl" | "mediaProxy" | "jobsWatch">;
+  readonly rpc: Pick<PreviewRpc, "mediaPreviewFrames" | "mediaUrl" | "mediaProxy" | "jobsWatch" | "mediaSvgVerdict">;
   readonly bytes: FrameBytes;
   readonly projectId: string;
   readonly branch: string;
@@ -136,9 +136,9 @@ export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;
 /**
  * Whether the player tries the compositor provider without being asked (`PlayerOptions.providers`):
  * false until it draws every kind of layer the server's frames do. Today it leaves out measured
- * captions (no caption raster in the client yet) and checked SVGs (the raster worker is not wired
- * to it), which server frames draw (6F Task 9). Lottie layers it draws through the Lottie worker
- * while `LOTTIE_CLIENT` is on (Task 18's passing pair).
+ * captions (no caption raster in the client yet), which server frames draw (6F Task 9). Checked
+ * SVGs it draws through the raster worker (#860), Lottie layers through the Lottie worker while
+ * `LOTTIE_CLIENT` is on (Task 18's passing pair).
  */
 export const COMPOSITOR_BY_DEFAULT = false;
 
