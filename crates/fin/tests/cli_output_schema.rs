@@ -383,6 +383,12 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         &["asset", "hash", "$a1", "--wait"],
     ),
     ("asset.relink", By::Person, &["asset", "relink", "$a1"]),
+    // 6E Task 28: the dry run of an unchanged file lists it, asks nothing.
+    (
+        "asset.refresh",
+        By::Person,
+        &["asset", "refresh", "$a1", "--dry-run"],
+    ),
     (
         "track.add",
         By::Person,
@@ -882,6 +888,13 @@ const UNRUN: &[(&str, &str)] = &[
     (
         "caption.resync",
         "needs captions from a cached transcript: cli_transcript.rs runs it",
+    ),
+    // 8C Task 20b: no analyzer is enabled on integration (until 8C Task 21), so a run is
+    // `ANALYZER_NOT_FOUND`; `cli_transcript_run.rs` runs it (switch on) against a scripted
+    // server, each answer: `ready`, `making` with its job, `making` with models.
+    (
+        "analysis.run",
+        "no analyzer is enabled on integration until 8C Task 21: cli_transcript_run.rs runs it against a scripted server",
     ),
     (
         "models.fetch",

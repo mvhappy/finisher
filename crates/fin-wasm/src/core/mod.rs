@@ -20,6 +20,9 @@ pub const NAME: &str = "fin-wasm";
 
 #[cfg(feature = "main")]
 pub mod codec;
+/// The compositor binding's argument checks and refusals (Task 8).
+#[cfg(feature = "main")]
+pub mod compositor;
 #[cfg(feature = "main")]
 pub mod demux;
 /// Pinned font files fetched through `fonts.url`, for the session's measurer (Task 5).
@@ -32,6 +35,9 @@ pub mod gop;
 /// main build only: `fin-graphics`' pure `lottie-plan`).
 #[cfg(feature = "main")]
 pub mod lottie_frame;
+/// The parity runs' recorded pictures (Task 21; the `parity` build only: the CPU reference).
+#[cfg(feature = "parity")]
+pub mod parity;
 /// Image and SVG rasters in the client (Task 10; the main build only: `fin-graphics`).
 #[cfg(feature = "main")]
 pub mod rasters;

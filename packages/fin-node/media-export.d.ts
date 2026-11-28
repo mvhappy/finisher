@@ -1,6 +1,6 @@
 // Types of `media-export.js` (re-exported by `index.d.ts`): the export preflight and the
 // first-party format templates (6E plan Task 8a, Decision 9), and the commit's checks (Task 13).
-import type { CoreError, ExportReport, FormatTemplate, MediaCapabilities, PreflightFacts, PreflightReport, Rational, RenderFacts, RenderPurpose } from "@finisher/core-types";
+import type { CoreError, ExportReport, FormatTemplate, MediaCapabilities, PreflightFacts, PreflightReport, Rational, RenderFacts, RenderPurpose, TemplateSide } from "@finisher/core-types";
 
 /**
  * 6E Decision 9: every refusal and warning of an export over its pre-submit facts (`renderFacts`
@@ -10,6 +10,14 @@ import type { CoreError, ExportReport, FormatTemplate, MediaCapabilities, Prefli
  * `INVALID_REQUEST` for facts that do not parse.
  */
 export declare function exportPreflight(facts: PreflightFacts): PreflightReport;
+
+/**
+ * 6E Task 19 (#238): the size class each Lottie template of an export of `facts` to `template` is
+ * checked at before the job is submitted (`TemplateSide[]`, in asset order): the class of the
+ * largest raster any of its items can reach, from the facts' `templates` bounds (`fit × S`) with
+ * the export's output applied. Pure. Throws `INVALID_REQUEST` for input that does not parse.
+ */
+export declare function exportTemplateSides(facts: RenderFacts, template: FormatTemplate): TemplateSide[];
 
 /** The first-party format templates, in the order `fin render --list-templates` shows them. */
 export declare function templateList(): FormatTemplate[];

@@ -23,6 +23,14 @@ blake3 = "1"
 pollster = "0.4"
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "dx12", "vulkan", "webgpu"] }
 
+# `clock::Clock::now_micros` reads `performance.now()` in the browser (`std::time::Instant::now`
+# panics on wasm32-unknown-unknown, 6F Decision 3). Already in the tree through wgpu's WebGPU
+# backend, the same versions.
+[target.'cfg(all(target_arch = "wasm32", not(target_os = "wasi")))'.dependencies]
+js-sys = "=0.3.106"
+wasm-bindgen = "=0.2.129"
+web-sys = { version = "=0.3.106", features = ["OffscreenCanvas", "Performance"] }
+
 [features]
 # The CPU reference compositor (spec §13.2): the oracle GPU output is compared against.
 reference = []

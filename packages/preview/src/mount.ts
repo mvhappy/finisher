@@ -11,7 +11,8 @@ import { ServerFrames } from "./fallback/server-frames.ts";
 import { VideoPlayback, videoBeside } from "./fallback/video-element.ts";
 import { missingApis, unsupported } from "./notices.ts";
 import { createPlayer, type Player, type PlayerOptions, type SessionLike, type TimelineInfo } from "./player.ts";
-import { PROVIDER_ORDER } from "./provider.ts";
+import type { AssetInfo } from "./compositor-provider.ts";
+import { engineOrder } from "./provider.ts";
 import { type AudioTarget, canvasSurface, RenderWorkerClient } from "./render-worker.ts";
 import { CapUrls } from "./session/cap-urls.ts";
 import type { FinErrorLike } from "./session/rpc.ts";
@@ -48,6 +49,23 @@ function audioAssets(project: Project): AudioTarget["assets"] {
   return out;
 }
 
+/** What the compositor provider reads of the project at mount: each asset's kind, a video's display size, the font pins. */
+export function pictureContext(project: Project | undefined): { assets: Record<string, AssetInfo>; fontPins: string } {
+  const assets: Record<string, AssetInfo> = {};
+  for (const [id, a] of Object.entries(project?.assets ?? {}) as Array<[string, Asset]>) {
+    const v = a.video;
+    const turned = v?.rotation === 90 || v?.rotation === 270;
+    const display = v === undefined ? undefined : (v.display ?? (turned ? { width: v.height, height: v.width } : { width: v.width, height: v.height }));
+    const lottie = a.lottie;
+    assets[id] = {
+      kind: a.kind,
+      ...(display === undefined ? {} : { display: { width: display.width, height: display.height } }),
+      ...(lottie === undefined ? {} : { size: { width: lottie.width, height: lottie.height }, ...(lottie.fonts === undefined ? {} : { fontFamilies: [...lottie.fonts] }) }),
+    };
+  }
+  return { assets, fontPins: JSON.stringify((project as { fonts?: unknown } | undefined)?.fonts ?? {}) };
+}
+
 /**
  * The engine on `o.canvas`: refuses with `PREVIEW_UNSUPPORTED {missing}` where an API it needs
  * is missing (the page then mounts the fallback). The canvas goes to the render worker.
@@ -56,14 +74,18 @@ export async function mount(o: PlayerOptions): Promise<Player> {
   const missing = missingApis();
   if (missing.length > 0) throw unsupported(missing);
   let assets: AudioTarget["assets"] = {};
-  const s = await session(o, (p) => (assets = audioAssets(p as Project)));
+  let project: Project | undefined;
+  const s = await session(o, (p) => {
+    project = p as Project;
+    assets = audioAssets(project);
+  });
   try {
     await s.ready;
   } catch (e) {
     await s.close();
     throw e;
   }
-  return mountEngine(o, s, () => assets);
+  return mountEngine(o, s, () => assets, () => project);
 }
 
 /**
@@ -76,11 +98,11 @@ export async function mountOnSession(o: PlayerOptions, s: SessionLike, project: 
   if (missing.length > 0) throw unsupported(missing);
   await s.ready;
   const kept: SessionLike = { ready: s.ready, current: () => s.current(), on: (f) => s.on(f), close: async () => undefined };
-  return mountEngine(o, kept, () => audioAssets(project()));
+  return mountEngine(o, kept, () => audioAssets(project()), project);
 }
 
 /** The render worker, its providers and the worklet audio on `o.canvas`, over the ready session `s`. */
-async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => AudioTarget["assets"]): Promise<Player> {
+async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => AudioTarget["assets"], project: () => Project | undefined): Promise<Player> {
   const worker = new Worker(new URL("./render-worker.js", import.meta.url), { type: "module" });
   const client = new RenderWorkerClient(worker as never, o.rpc);
   let audio: WorkletAudio | undefined;
@@ -89,8 +111,8 @@ async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => Audio
     await client.canvas(o.canvas.transferControlToOffscreen());
     const names = await client.providers();
     const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
-    const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end };
-    const engine = PROVIDER_ORDER.filter((n) => names.includes(n)).map((n) => () => client.provider(n, ctx));
+    const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, ...pictureContext(project()) };
+    const engine = engineOrder(names, o.providers).map((n) => () => client.provider(n, ctx));
     audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets: assets() }) });
     const el = (video = videoBeside(o.canvas));
     const caps = new CapUrls({ rpc: o.rpc, baseUrl: location.origin });

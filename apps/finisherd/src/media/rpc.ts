@@ -11,6 +11,7 @@ import { look as mediaLook } from "./look.ts";
 import { framesHeld, heldFramesRoots } from "./held-frames.ts";
 import { probeDeep } from "./probe-deep.ts";
 import { reprobe } from "./reprobe.ts";
+import { mediaRefresh } from "./refresh-rpc.ts";
 import { mediaProbeWorker } from "./probe-worker.ts";
 import { matteEncode } from "./matte.ts";
 import { capsAnswer } from "./caps.ts";
@@ -69,12 +70,22 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     // 6E Task 14: an export, after its preflight and `PreRender`; server data holds its commit record;
     // at the head the policy measured its minutes at, if it did (#20).
     "media.render": (req, options) =>
-      guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), checking: (codec) => mediaProxy?.capabilities.checking(codec) ?? [], packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), ...refreshOf(mediaProxy), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req, chainOf(options)?.read)),
+      guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), checking: (codec) => mediaProxy?.capabilities.checking(codec) ?? [], packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), graphics: { ...(templateChecks === undefined ? {} : { templateChecks }), ...(svgChecks === undefined ? {} : { svgChecks }) }, ...refreshOf(mediaProxy), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req, chainOf(options)?.read)),
     // 6E Task 15: `fin render --list-templates`.
     "media.templates": (req) => guard("media.templates", mediaTemplates({ caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templates }, req)),
     // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
     "media.matte.encode": (req, options) =>
       guard("media.matte.encode", withMeta(options, (m) => matteEncode({ ...mediaDeps, stagings: mediaProxy?.mattes }, ownerOf(options), m, req, testHooks !== undefined))),
+    // 6E Task 28: a person's refresh of changed originals (`fin asset refresh`).
+    "media.refresh": (req, options) =>
+      guard(
+        "media.refresh",
+        withMeta(options, (m) => {
+          const auto = mediaProxy?.refresh?.();
+          const declined = mediaProxy?.declined;
+          return mediaRefresh({ registry, projects, mediaProbes, ...(vetted === undefined ? {} : { vetted }), ...(declined === undefined ? {} : { declined }), ...(auto === undefined ? {} : { auto }) }, chainOf(options)?.principal, m, req);
+        }),
+      ),
     "asset.reprobe": (req, options) =>
       guard(
         "asset.reprobe",

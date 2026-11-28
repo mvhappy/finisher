@@ -10,6 +10,15 @@ import { Schema, SchemaTransformation } from "effect";
 export { ERROR_CLASS, type ErrorClass, type ErrorCode } from "./error-class.ts";
 
 /**
+ * Whether a changed original refreshes on its own (`auto`), once a person confirms it
+ * (`confirm`, `fin asset refresh`) or not at all (`no`: the new file is not one `asset.update`
+ * takes).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "Refreshable".
+ */
+export type Refreshable = "auto" | "confirm" | "no";
+/**
  * An entry of `CAPTIONS_UNMEASURED`'s `items`: a caption item's id (the preflight, a skip) or,
  * in a render frame's refusal, a refusing skip.
  *
@@ -376,6 +385,7 @@ export interface ErrorDetails {
   MISSING_FROM_FOLDER: {
     [k: string]: unknown;
   };
+  MODELS_FETCHING: ModelsFetching;
   MODEL_CONTEXT_EXCEEDED: ModelContextExceeded;
   MODEL_DOWNLOAD_FAILED: ModelDownloadFailed;
   MODEL_HASH_MISMATCH: ModelHashMismatch;
@@ -426,6 +436,7 @@ export interface ErrorDetails {
   PARAM_UNKNOWN: ParamUnknown;
   PATH_AMBIGUOUS: PathAmbiguous;
   PATH_NOT_ALLOWED: PathNotAllowed;
+  PENDING_DROPPED: PendingDropped;
   PENDING_FULL: PendingFull;
   PIPE_BUSY: {
     [k: string]: unknown;
@@ -782,9 +793,11 @@ export interface AlreadyLinked {
  * `assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its
  * `reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the
  * transcript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its
- * bytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`
- * (`analysis.runLibrary`, 8C Task 17-run): the library's `pcm16m` stage failed or skipped the
- * file, its row's code as `reason`.
+ * bytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`: the
+ * library's `pcm16m` stage failed or skipped the file (`analysis.runLibrary`, 8C Task 17-run),
+ * that row's code as `reason`. `reason: feedMissing` is never a job's end: it is why a library
+ * stage's job was not submitted (logged; 8C Task 18), the file's `pcm16m` row done but the media
+ * cache holding no current entry of it, and its feed is made again.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "AnalysisFailed".
@@ -792,6 +805,10 @@ export interface AlreadyLinked {
 export interface AnalysisFailed {
   artifact?: string | null;
   at?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   model?: string | null;
   reason?: string | null;
   rule?: string | null;
@@ -935,6 +952,10 @@ export interface ArtifactNotFound {
    */
   kind?: string | null;
   /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
+  /**
    * `feedMissing`: the input is in reach but its PCM feed is not cached; `unverified`: the
    * server cannot tell that the asset's file is the project's (`analysis.run`).
    */
@@ -960,6 +981,10 @@ export interface ArtifactStale {
   fix?: string | null;
   item?: string | null;
   job?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   reason?: string | null;
   /**
    * `[first, end)` of the cited transcript.
@@ -1014,13 +1039,15 @@ export interface AssetChanged {
   warnings?: ReportError[] | null;
 }
 /**
- * One changed asset of an export's preflight (`ASSET_CHANGED.assets`).
+ * One changed asset of an export's preflight (`ASSET_CHANGED.assets`): with the automatic
+ * refresh (6E Task 27), whether it refreshes on its own.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ChangedAsset".
  */
 export interface ChangedAsset {
   asset: string;
+  refreshable?: Refreshable | null;
 }
 /**
  * The template a render without one took (finisherd's `TemplatePick`): `template`, the aspect's
@@ -3097,7 +3124,8 @@ export interface GpuOutOfMemory {
 }
 /**
  * `GPU_UNAVAILABLE`: no GPU to draw or decode on. `reason`: the compositor's (`fin-compositor`)
- * `noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`), `unknownChoice`
+ * `noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`; the browser's `Gpu::open_web`
+ * sends `choice: webgpu`, and `noDevice` from it is never `pinned`), `unknownChoice`
  * and `badAdapterPin` (the `env` variable and its `value`: `FIN_GPU`; `FIN_GPU_ADAPTER` or D3D11VA's `FIN_D3D11VA_ADAPTER`),
  * `pinOutsideChoice` (`wanted`), `adapterMissing` (`wanted`, the last enumeration's pins
  * `seen`, `attempts`; D3D11VA's names its `backend`), `noDevice` (`choice`, `pinned`); a
@@ -3201,6 +3229,10 @@ export interface HelperFailed {
  * (`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its
  * `generation` now and the `expected` one, the database's `incarnation` (and the
  * `expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).
+ * A client queue's sent edit that crossed a rewind or rebuild (`@finisher/preview`
+ * `PendingQueue`, arch D50) adds what `tx.get` said of it on the new history: `status`
+ * (`setAside`, `unseen`, or `unknown` with the `cause` code `tx.get` failed with) and, when
+ * set aside, its `setAside` reason and origin.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HistoryRewound".
@@ -3209,6 +3241,7 @@ export interface HistoryRewound {
   asset?: string | null;
   baseRev?: number | null;
   branch?: string | null;
+  cause?: string | null;
   expected?: number | null;
   expectedIncarnation?: string | null;
   fix?: string | null;
@@ -3220,6 +3253,18 @@ export interface HistoryRewound {
   reason?: string | null;
   rev?: number | null;
   seenRev?: number | null;
+  setAside?: RewoundSetAside | null;
+  status?: string | null;
+}
+/**
+ * `HISTORY_REWOUND.setAside`: why `tx.get` says the edit was set aside, and where it came from.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RewoundSetAside".
+ */
+export interface RewoundSetAside {
+  origin: string;
+  reason: string;
 }
 /**
  * `HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`
@@ -3383,17 +3428,27 @@ export interface InvalidArgs {
 /**
  * `INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range
  * that is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);
- * the worklet's own check sends `{}`.
+ * the worklet's own check sends `{}`. The compositor binding (6F Task 8) names the argument
+ * it refused (`field`: `canvasFormat` or `colour` with its `value`, `rgba` with the
+ * `expected` and `actual` byte counts, `planJson`). Raised in `fin-compositor` too (6F Task 9's
+ * canvas output), so a media job can end with it: `job`, `asset` and `fix` are relayed.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "InvalidArgument".
  */
 export interface InvalidArgument {
+  actual?: number | null;
+  asset?: string | null;
   call?: string | null;
+  expected?: number | null;
+  field?: string | null;
+  fix?: string | null;
   from?: number | null;
+  job?: string | null;
   sample?: number | null;
   status?: number | null;
   to?: number | null;
+  value?: string | null;
 }
 /**
  * `INVALID_FORMAT`: a stored or sent document that does not decode or breaks its format: a
@@ -4592,6 +4647,34 @@ export interface MediaLimit {
   width?: number | null;
 }
 /**
+ * `MODELS_FETCHING` (8C Decision 11, Task 20b): `fin transcript` asked `analysis.run` for the
+ * `artifact` of `asset` by `analyzer`, which answered `making` with the `models` it downloads
+ * first; nothing else starts until they are ready. Raised by `fin` alone, from that answer
+ * (the server keeps answering `making`): each model as the answer names it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelsFetching".
+ */
+export interface ModelsFetching {
+  analyzer: string;
+  artifact: string;
+  asset: string;
+  models: FetchingModel[];
+}
+/**
+ * A model `analysis.run` fetches before the analysis runs: its size in bytes, licence and
+ * attribution (`AnalysisRunModelSchema`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FetchingModel".
+ */
+export interface FetchingModel {
+  attribution?: string | null;
+  bytes: number;
+  id: string;
+  licence: string;
+}
+/**
  * `MODEL_CONTEXT_EXCEEDED`: the conversation's `tokens` fill the model's `window` (a skipped
  * `compaction`'s reason), or the model server refused the request as too long.
  *
@@ -5242,6 +5325,29 @@ export interface PathNotAllowed {
   tag?: string | null;
   tried?: number | null;
   why?: string | null;
+}
+/**
+ * `PENDING_DROPPED` (arch D50, #321): a pending edit of the client's queue
+ * (`@finisher/preview`'s `PendingQueue`) was dropped **before it was sent**, so the server never
+ * saw it and proposing it again is safe: the branch was read again (`resync`; `cause` the code
+ * that forced it), its history changed (`historyChanged`), or the user withdrew it
+ * (`withdrawn`). Never a sent edit's: that one settles with the server's own answer. A reader
+ * takes a `reason` it does not know as a drop of either kind.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PendingDropped".
+ */
+export interface PendingDropped {
+  /**
+   * The code that forced the new read (`REPLAY_FAILED`, `REV_GAP`, `HISTORY_REWOUND`,
+   * `REV_UNAVAILABLE`, …), when one did.
+   */
+  cause?: string | null;
+  /**
+   * Why it was dropped: `resync`, `historyChanged` or `withdrawn` so far. An open string, so
+   * a reader keeps a newer reason (and takes it as a drop) rather than refusing the details.
+   */
+  reason: string;
 }
 /**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
@@ -5961,14 +6067,18 @@ export interface PreviewUnsupported {
   missing: string[];
 }
 /**
- * `PRICING_UNKNOWN`: no price for the `provider`'s `model`.
+ * `PRICING_UNKNOWN`: no price for the `provider`'s `model`; for Codex on an API key, `reason:
+ * "serviceTier"` and the unpriced `tier` (plan 7E Task 13, Decision 11).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PricingUnknown".
  */
 export interface PricingUnknown {
+  harness?: string | null;
   model: string;
   provider: string;
+  reason?: string | null;
+  tier?: string | null;
 }
 /**
  * `PRIVATE_FILE_UNSAFE`: the file and what lets another account read it.
@@ -8241,6 +8351,10 @@ export interface WordRangeInvalid {
   current?: string | null;
   fix?: string | null;
   job?: string | null;
+  /**
+   * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
+   */
+  line?: number | null;
   reason: string;
   /**
    * The caption was remapped from another transcript.
@@ -8438,6 +8552,7 @@ export const alreadyLinkedMatches: Same<typeof AlreadyLinkedSchema.Type, Already
 export const AnalysisFailedSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rule: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -8503,6 +8618,7 @@ export const ArtifactNotFoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fingerprint: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   retryable: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });
@@ -8516,13 +8632,17 @@ export const ArtifactStaleSchema = Schema.Struct({
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   item: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   wordRange: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
   words: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const artifactStaleMatches: Same<typeof ArtifactStaleSchema.Type, ArtifactStale> = true;
+export const RefreshableSchema = Schema.Literals(["auto", "confirm", "no"]);
+export const refreshableMatches: Same<typeof RefreshableSchema.Type, Refreshable> = true;
 export const ChangedAssetSchema = Schema.Struct({
   asset: Schema.String,
+  refreshable: Schema.optionalKey(Schema.NullOr(RefreshableSchema)),
 });
 export const changedAssetMatches: Same<typeof ChangedAssetSchema.Type, ChangedAsset> = true;
 export const ExportTemplatePickSchema = Schema.Struct({
@@ -9574,6 +9694,13 @@ export const FetchTargetSchema = Schema.Struct({
   projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fetchTargetMatches: Same<typeof FetchTargetSchema.Type, FetchTarget> = true;
+export const FetchingModelSchema = Schema.Struct({
+  attribution: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bytes: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  id: Schema.String,
+  licence: Schema.String,
+});
+export const fetchingModelMatches: Same<typeof FetchingModelSchema.Type, FetchingModel> = true;
 export const FileChangedSchema = Schema.Struct({
   actual: Schema.optionalKey(Schema.NullOr(Schema.String)),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9789,10 +9916,16 @@ export const HelperFailedSchema = Schema.Struct({
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const helperFailedMatches: Same<typeof HelperFailedSchema.Type, HelperFailed> = true;
+export const RewoundSetAsideSchema = Schema.Struct({
+  origin: Schema.String,
+  reason: Schema.String,
+});
+export const rewoundSetAsideMatches: Same<typeof RewoundSetAsideSchema.Type, RewoundSetAside> = true;
 export const HistoryRewoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   expectedIncarnation: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9804,6 +9937,8 @@ export const HistoryRewoundSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   seenRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  setAside: Schema.optionalKey(Schema.NullOr(RewoundSetAsideSchema)),
+  status: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const historyRewoundMatches: Same<typeof HistoryRewoundSchema.Type, HistoryRewound> = true;
 export const HookBlockedSchema = Schema.Struct({
@@ -9900,11 +10035,18 @@ export const InvalidArgsSchema = Schema.Struct({
 });
 export const invalidArgsMatches: Same<typeof InvalidArgsSchema.Type, InvalidArgs> = true;
 export const InvalidArgumentSchema = Schema.Struct({
+  actual: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   call: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   from: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sample: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   status: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   to: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  value: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const invalidArgumentMatches: Same<typeof InvalidArgumentSchema.Type, InvalidArgument> = true;
 export const InvalidFormatSchema = Schema.Struct({
@@ -10656,6 +10798,13 @@ export const ModelUnknownSchema = Schema.Struct({
   status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const modelUnknownMatches: Same<typeof ModelUnknownSchema.Type, ModelUnknown> = true;
+export const ModelsFetchingSchema = Schema.Struct({
+  analyzer: Schema.String,
+  artifact: Schema.String,
+  asset: Schema.String,
+  models: Schema.mutable(Schema.Array(FetchingModelSchema)),
+});
+export const modelsFetchingMatches: Same<typeof ModelsFetchingSchema.Type, ModelsFetching> = true;
 export const MountCacheUnsafeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -10997,6 +11146,11 @@ export const PathNotAllowedSchema = Schema.Struct({
   why: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pathNotAllowedMatches: Same<typeof PathNotAllowedSchema.Type, PathNotAllowed> = true;
+export const PendingDroppedSchema = Schema.Struct({
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const pendingDroppedMatches: Same<typeof PendingDroppedSchema.Type, PendingDropped> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records", "overlays"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
@@ -11321,8 +11475,11 @@ export const PreviewUnsupportedSchema = Schema.Struct({
 });
 export const previewUnsupportedMatches: Same<typeof PreviewUnsupportedSchema.Type, PreviewUnsupported> = true;
 export const PricingUnknownSchema = Schema.Struct({
+  harness: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model: Schema.String,
   provider: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tier: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pricingUnknownMatches: Same<typeof PricingUnknownSchema.Type, PricingUnknown> = true;
 export const PrivateFileUnsafeSchema = Schema.Struct({
@@ -12588,6 +12745,7 @@ export const WordRangeInvalidSchema = Schema.Struct({
   current: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.String,
   remapped: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   sourceMs: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
@@ -12855,6 +13013,7 @@ export const ERROR_DETAILS_SCHEMA = {
   MEDIA_CORRUPT: MediaCorruptSchema,
   MEDIA_FETCH_FAILED: MediaFetchFailedSchema,
   MEDIA_LIMIT: MediaLimitSchema,
+  MODELS_FETCHING: ModelsFetchingSchema,
   MODEL_CONTEXT_EXCEEDED: ModelContextExceededSchema,
   MODEL_DOWNLOAD_FAILED: ModelDownloadFailedSchema,
   MODEL_HASH_MISMATCH: ModelHashMismatchSchema,
@@ -12887,6 +13046,7 @@ export const ERROR_DETAILS_SCHEMA = {
   PARAM_UNKNOWN: ParamUnknownSchema,
   PATH_AMBIGUOUS: PathAmbiguousSchema,
   PATH_NOT_ALLOWED: PathNotAllowedSchema,
+  PENDING_DROPPED: PendingDroppedSchema,
   PENDING_FULL: PendingFullSchema,
   PIPE_SQUATTED: PipeSquattedSchema,
   PIPE_UNSUPPORTED: PipeUnsupportedSchema,

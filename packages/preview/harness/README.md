@@ -3,6 +3,10 @@
 Playwright drives the engine in headless Chromium (SwiftShader-backed WebGPU on Linux CI): the
 page, its runner and the rows land with 6F Task 20. Browser rows skip with a notice where an
 API is missing; `FIN_REQUIRE_BROWSER_GPU=1` and `FIN_REQUIRE_HW_DECODE=1` make them fail.
+`FIN_REQUIRE_HW_DECODE=1` is the H.264 hardware-decode switch of the host rows; on the sampling row
+(`specs/sampling.spec.ts`, 6F Task 21) it means "the decode the row needs", which is AV1
+(`VideoDecoder.isConfigSupported`), and `FIN_REQUIRE_BROWSER_GPU=1` there requires both WebGPU and that
+decode.
 
 Playwright and its browsers are test tooling, never shipped. Test data is generated in code.
 
@@ -27,11 +31,29 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
   2D canvas of the page, so no compositing of the page is needed (Electron's hidden window has
   none). Frame ids are read with `scripts/e2e/look-lib.mjs` `readFrameId`. Until 6F Task 9's
   compositor provider lands, the engine's picture is the server-frames provider's.
+- The `pending` step (#321, arch D50) is `client-pending.ts`: a `PendingQueue` on the run's
+  session edits while the page holds both the commit's reply and its record on the stream (the
+  session's `ops.subscribe` goes through `holdable`), so the changed plan hash and the changed
+  canvas can only be the core's prediction; a `fin` edit lands before the release, and after it
+  the state equals a fresh snapshot's. The player the edit step mounted stays up for the
+  `presence` step.
+- The `presence` step (#321, arch D50) is `client-presence.ts` and `presence-agent.ts`: a second
+  harness page (another person's client, its own connection, session and core) drags the clip's
+  edge, and this page's frame hash shows the drag and reverts on the drop while its committed and
+  queue hashes stay put (its canvas does too once the compositor provider draws, 6F Task 9: the
+  server-frames provider draws committed state only, so until then the step asserts the canvas
+  keeps the committed picture and records an annotation); that page's playhead and selection are listed here; an
+  agent session of the scripted `fake` harness (its turn trims the clip with `fin` on its own
+  branch and waits while `presence-agent.json` is in the project folder) is listed with its
+  `focus`, then leaves; and no file of the server's data or the project holds the probe id the
+  selection carried. The server runs with the test-hooks fin-node (`FIN_TEST_HOOKS=1`,
+  `fixtures.ts` `fakeAgent`). This step unmounts the player.
 - It needs the wasm and preview builds (`pnpm --filter @finisher/preview build`), `fin` and
   fin-node with its media worker built (`cargo build --release -p fin`,
   `pnpm --filter @finisher/fin-node build`) and a GPU adapter for the frame job (SwiftShader or
   lavapipe on Linux). The run uses the release `fin` of `CARGO_TARGET_DIR` (else `target/`)
-  only, never a debug build. The clip is made by `fin-codecs`' `make_fixture`, run with
+  only, never a debug build. The `presence` step needs the test-hooks fin-node too
+  (`pnpm --filter @finisher/fin-node build:test`). The clip is made by `fin-codecs`' `make_fixture`, run with
   `cargo run --release`: build it first (`cargo build --release -p fin-codecs --features testing
   --example make_fixture`), as a cold build can outlast the test's 420 s.
 - Run it: `pnpm --filter @finisher/preview harness client-path` (Chromium and both Electron

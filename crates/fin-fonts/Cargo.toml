@@ -18,6 +18,8 @@ fetch = ["dep:fin-fetch", "dep:zip"]
 test-hooks = ["fin-fetch?/test-hooks"]
 
 [dependencies]
+# `sync_file`: `F_FULLFSYNC`, with a plain `fsync` where a volume refuses it (macOS smbfs).
+fin-shm = { path = "../fin-shm" }
 fin-core = { path = "../fin-core" }
 fin-text = { path = "../fin-text" }
 # The download and its HTTP/TLS stack (4C's, moved there for 8C's models; no behaviour change).

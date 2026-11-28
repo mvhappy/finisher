@@ -12,7 +12,13 @@ if (!url) throw new Error("FIN_HARNESS_URL is not set");
 // A profile of this launch only: nothing (GPU cache, code cache) carries over from an earlier run.
 if (process.env.FIN_HARNESS_USER_DATA) app.setPath("userData", process.env.FIN_HARNESS_USER_DATA);
 app.commandLine.appendSwitch("enable-unsafe-webgpu");
-if (process.platform === "linux" || process.env.FIN_HARNESS_SWIFTSHADER === "1") app.commandLine.appendSwitch("use-webgpu-adapter", "swiftshader");
+if (process.platform === "linux" || process.env.FIN_HARNESS_SWIFTSHADER === "1") {
+  app.commandLine.appendSwitch("use-webgpu-adapter", "swiftshader");
+  // A WebGPU canvas needs Vulkan and ANGLE on SwiftShader there (6F Task 9; fixtures.ts `gpuArgs`).
+  app.commandLine.appendSwitch("enable-features", "Vulkan");
+  app.commandLine.appendSwitch("use-angle", "swiftshader");
+  app.commandLine.appendSwitch("use-vulkan", "swiftshader");
+}
 app.commandLine.appendSwitch("enable-unsafe-swiftshader");
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 // (Headless Ozone, for a Linux box with no display server, is a command-line flag: fixtures.ts passes it.)

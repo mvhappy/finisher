@@ -11,6 +11,7 @@ use crate::gpu::{ACC, OUT};
 use crate::ingest;
 use crate::scale::gpu as scale;
 use crate::stages::StageShader;
+use crate::surface::BGRA;
 
 const COMMON: &str = include_str!("shaders/common.wgsl");
 
@@ -26,6 +27,9 @@ pub enum Stage {
     IngestP010,
     /// Ingest of a premultiplied RGBA8 picture (`rgba_ingest.wgsl`).
     IngestRgba,
+    /// Ingest of a straight-alpha RGBA8 texture picture, premultiplied in the shader
+    /// (`rgba_ingest.wgsl`'s `fs_straight`, 6F Task 9).
+    IngestStraight,
     /// A blended clip's mix of its two ingested frames (`blend_frames.wgsl`, 6D Decision 26).
     BlendFrames,
     Mip,
@@ -37,6 +41,9 @@ pub enum Stage {
     /// `transition.rs`).
     Mix,
     Output,
+    /// The same output pass onto a `bgra8unorm` canvas (6F Decision 5, `surface.rs`): the
+    /// values `Output` writes, stored blue first.
+    OutputBgra,
     /// An adjustment layer's mix of its adjusted copy into the accumulation (`adjust.wgsl`,
     /// 6D Decision 10).
     Adjust,
@@ -120,6 +127,7 @@ impl Pipelines {
                 (m, "fs_main", ACC, None, &[])
             }
             Stage::IngestRgba => (&self.rgba, "fs_main", ACC, None, &[]),
+            Stage::IngestStraight => (&self.rgba, "fs_straight", ACC, None, &[]),
             Stage::BlendFrames => (&self.blend_frames, "fs_blend_frames", ACC, None, &[]),
             Stage::Mip => (&self.mip, "fs_main", ACC, None, &[]),
             Stage::MipSingle => (&self.mip, "fs_main", SINGLE, None, &[]),
@@ -138,6 +146,7 @@ impl Pipelines {
                 &[("MODE", f64::from(m))],
             ),
             Stage::Output => (&self.blend, "fs_output", OUT, None, &[]),
+            Stage::OutputBgra => (&self.blend, "fs_output", BGRA, None, &[]),
             Stage::Mix => (&self.blend, "fs_mix", ACC, None, &[]),
             Stage::Adjust => (&self.adjust, "fs_adjust", ACC, None, &[]),
             Stage::AdjustMasked => (&self.adjust, "fs_adjust_masked", ACC, None, &[]),

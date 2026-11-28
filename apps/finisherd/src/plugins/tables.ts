@@ -147,6 +147,27 @@ function toInstalled(r: PluginDbRow): InstalledRow {
   };
 }
 
+/** Listeners of each control store's installed plugins (one set per store: several `PluginTables` may share one). */
+const listeners = new WeakMap<ControlStore, Set<() => void>>();
+const pending = new WeakSet<ControlStore>();
+
+/** Tells `store`'s listeners, once, after the current turn (a transaction then has ended). */
+function changed(store: ControlStore): void {
+  const set = listeners.get(store);
+  if (set === undefined || set.size === 0 || pending.has(store)) return;
+  pending.add(store);
+  setImmediate(() => {
+    pending.delete(store);
+    for (const f of [...set]) {
+      try {
+        f();
+      } catch {
+        // A listener's failure is its own.
+      }
+    }
+  });
+}
+
 export class PluginTables {
   readonly store: ControlStore;
   readonly #s: Record<string, StatementSync>;
@@ -189,6 +210,18 @@ export class PluginTables {
       allPlans: p("DELETE FROM plugin_plans RETURNING id"),
       openPlans: p("SELECT COUNT(*) AS n FROM plugin_plans WHERE byKind = ? AND byId = ? AND human = ? AND expiresAt > ?"),
     };
+  }
+
+  /**
+   * Called (coalesced, after the current turn) when an installed plugin's row or grants change
+   * through any `PluginTables` of this store: installed, updated, enabled, disabled, revoked,
+   * crash-looped or removed (8C Task 18: the library stages follow). Returns the unsubscribe.
+   */
+  onChange(f: () => void): () => void {
+    const set = listeners.get(this.store) ?? new Set<() => void>();
+    listeners.set(this.store, set);
+    set.add(f);
+    return () => set.delete(f);
   }
 
   registries(): RegistryRow[] {
@@ -239,6 +272,7 @@ export class PluginTables {
       r.installedAt,
       r.installedAt,
     );
+    changed(this.store);
   }
 
   /** The installed row with its store fields, for a plan's `installed`. */
@@ -263,6 +297,7 @@ export class PluginTables {
   setGrants(id: string, version: string, permissions: ReadonlyArray<string>, by: string, at: number): void {
     this.#s.deleteGrants!.run(id);
     for (const perm of permissions) this.#s.addGrant!.run(id, version, perm, by, at);
+    changed(this.store);
   }
 
   /** Points the row of `r.id` at a new version at `at` (an update), keeping who first installed it. */
@@ -282,10 +317,13 @@ export class PluginTables {
       at,
       r.id,
     );
+    changed(this.store);
   }
 
   setState(id: string, enabled: boolean, state: InstalledRow["state"], at: number): boolean {
-    return Number(this.#s.setState!.run(enabled ? 1 : 0, state, at, id).changes) > 0;
+    const done = Number(this.#s.setState!.run(enabled ? 1 : 0, state, at, id).changes) > 0;
+    if (done) changed(this.store);
+    return done;
   }
 
   /** Why a code plugin does not run (sp8b Task 5), or `null` once it may again. */
@@ -296,6 +334,7 @@ export class PluginTables {
   deletePlugin(id: string): void {
     this.#s.deletePlugin!.run(id);
     this.#s.deleteGrants!.run(id);
+    changed(this.store);
   }
 
   plan(id: string): PlanRow | undefined {

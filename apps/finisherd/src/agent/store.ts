@@ -31,13 +31,12 @@ import { Tombstones } from "./workspace/tombstones.ts";
 import { ReadCursors } from "./read-cursors.ts";
 import { SessionTxOutcomes } from "./store-outcomes.ts";
 import { SessionRollbacks } from "./store-rollback.ts";
+import { SessionProviderTurns } from "./store-provider-turns.ts";
 import { DbLedger, type SessionBranchState, SessionReviews, type SessionTx, SessionStates, SessionTree, SessionTxs, type TxOutcome } from "./store-tables.ts";
 import { storedForm, ToolCallSource } from "./tool-call.ts";
-
 export type { Appended, Applied, NewApproval, NewNode, NewSession, OutboxEffect, OutboxItem, Recovery, RunStart, SessionQuery } from "./store-rows.ts";
 export type { SessionBranchState, SessionTx, SessionTryRow, TxOutcome } from "./store-tables.ts";
-
-registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 20, minReaderVersion: 15 });
+registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 21, minReaderVersion: 15 });
 
 const DAY_MS = 86_400_000;
 /** `agents.retentionDays` default (Decision 4). */
@@ -61,6 +60,7 @@ export class AgentStore {
   readonly outcomes: SessionTxOutcomes; // every outcome of every agent transaction (Task 11)
   readonly tree: SessionTree; // parents, children, live counts (7B Task 6)
   readonly rollbacks: SessionRollbacks; // rolled-back runs' nodes (7B Task 8)
+  readonly providerTurns: SessionProviderTurns; // the run → provider turn map, for Codex's rollback (7E Task 13)
   readonly reviews: SessionReviews; // the review items each session asked for (7B Task 11)
   readonly notes: SessionNotes; // `fin note`'s nodes (7G Task 7)
   readonly placements: Placements; // `asset.probe {place}`'s copies (7G Task 10)
@@ -80,7 +80,7 @@ export class AgentStore {
     this.#ledger = new DbLedger(control);
     this.outcomes = new SessionTxOutcomes(control);
     this.tree = new SessionTree(control);
-    this.rollbacks = new SessionRollbacks(control);
+    [this.rollbacks, this.providerTurns] = [new SessionRollbacks(control), new SessionProviderTurns(control)];
     this.reviews = new SessionReviews(control);
     this.notes = new SessionNotes(control);
     [this.placements, this.tombstones] = [new Placements(control), new Tombstones(control)];

@@ -17,6 +17,7 @@ import { Effect, Exit, Fiber, Stream } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { ModelManager } from "../src/analysis/models.ts";
 import { modelHandlers } from "../src/analysis/models-rpc.ts";
+import { lazyModels } from "../src/analysis/wiring.ts";
 import { openControlStore, type ControlStore } from "../src/control/db.ts";
 import "../src/plugins/tables.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -163,6 +164,25 @@ describe("models", () => {
     expect(manager.list()).toEqual([]);
   });
 
+  test("a closed manager starts no fetch; the server's lazy one is gone after its release (8C Task 18 review)", async () => {
+    const vad = model("vad", 10_000);
+    manager.register("@finisher/speech", "bundled", [vad]);
+    manager.close();
+    expect((await failure(manager.fetch(["vad"]))).code).toBe("SERVER_UNAVAILABLE");
+    expect((await failure(manager.need("@finisher/speech", ["vad"]))).code).toBe("SERVER_UNAVAILABLE");
+    await new Promise((r) => setTimeout(r, 200));
+    expect([...hits.values()].reduce((a, b) => a + b, 0)).toBe(0);
+    expect(stateOf("vad")).toBeUndefined();
+    // `main.ts`'s one manager: made on first use, closed with the server's scope.
+    const lazy = lazyModels({ serverData: join(tmp, "sd"), db: control.db });
+    const made = lazy()!;
+    expect(lazy()).toBe(made);
+    lazy.close();
+    expect(lazy()).toBeUndefined();
+    made.register("@finisher/speech", "bundled", [vad]);
+    expect((await failure(made.need("@finisher/speech", ["vad"]))).code).toBe("SERVER_UNAVAILABLE");
+  });
+
   test("fetch_needs_jobs_submit", async () => {
     manager.register("@finisher/speech", "bundled", [model("vad", 10_000)]);
     const h = rpc({ 1: agent(["server.read"]), 2: agent(["jobs.submit"]) });
@@ -225,6 +245,20 @@ describe("models", () => {
     });
     await until(() => stateOf("vad") === "ready" && stateOf("asr") === "ready");
     expect(await run(manager.need("@finisher/speech", ["vad", "asr"]))).toEqual({ state: "ready" });
+  });
+
+  // A plan session's run (owner, 2026-11-27): `fetch: false` starts nothing, whatever autoFetch says.
+  test("need_without_fetching_starts_none_and_names_the_models", async () => {
+    manager.register("@finisher/speech", "bundled", [model("vad", 10_000), model("asr", 20_000)]);
+    const e = await failure(manager.need("@finisher/speech", ["vad", "asr"], { fetch: false }));
+    expect(e.code).toBe("MODEL_MISSING");
+    expect(e.details).toEqual({ models: ["vad", "asr"] });
+    expect(hits.get("/vad.onnx") ?? 0).toBe(0);
+    expect([stateOf("vad"), stateOf("asr")]).toEqual([undefined, undefined]);
+    // Ready models: the same ask answers ready, with nothing fetched for it.
+    await run(manager.fetch(["vad", "asr"]));
+    await until(() => stateOf("vad") === "ready" && stateOf("asr") === "ready");
+    expect(await run(manager.need("@finisher/speech", ["vad", "asr"], { fetch: false }))).toEqual({ state: "ready" });
   });
 
   test("a fetch interrupted by a restart starts again, and rm waits for it", async () => {

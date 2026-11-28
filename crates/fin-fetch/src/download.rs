@@ -203,7 +203,7 @@ fn fetch_rest(
         strict,
         progress,
     );
-    let synced = file.sync_all();
+    let synced = fin_shm::sync_file(&file);
     drop(file);
     write_json(json, t.url, received);
     match result {

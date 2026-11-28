@@ -469,6 +469,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "session",
         "sessionId",
         "set",
+        "setAside",
         "sets",
         "sha256",
         "shaped",

@@ -1,11 +1,18 @@
 // The two wasm builds of `fin-wasm` (6F Decision 2) and their checks:
-//   main    cargo build --release --target wasm32-unknown-unknown -p fin-wasm
+//   main    cargo build --profile wasm-release --target wasm32-unknown-unknown -p fin-wasm
 //           → wasm-bindgen --target web → packages/preview/dist/wasm/{fin_wasm.js, fin_wasm_bg.wasm}
-//   worklet cargo build … --no-default-features --features worklet
+//   worklet cargo build --profile wasm-release … --no-default-features --features worklet
 //           → copied as is → packages/preview/dist/wasm/fin_wasm_worklet.wasm (imports nothing)
+// Both use `[profile.wasm-release]` (Cargo.toml: release + codegen-units 1 + stripped symbols), so
+// they read target/wasm32-unknown-unknown/wasm-release/, not release/.
 // then the size budget (main ≤ 14 MiB, worklet ≤ 2 MiB, uncompressed; raised only by a plan note:
 // 12 → 14 MiB by 6F Task 17's, for Lottie's plan in the main build; the next breach is met by a
 // size pass, wasm-opt or a wasm-only size profile with the owner's approval, before any raise).
+//
+// `--parity` builds a third, test-only module instead (6F Task 21): `--features parity` (the main
+// build plus the CPU reference and the parity bindings) → wasm-bindgen → `fin_wasm_parity{.js,
+// _bg.wasm}` under this checkout's preview target (`parityDir`), never under `dist/`, so it never
+// reaches sub-project 9; the harness serves it to the T1 and T0 parity specs alone.
 //
 // The wasm-bindgen CLI is a build tool pinned to exactly the locked `wasm-bindgen` crate (the CLI
 // refuses a schema mismatch; third_party/preview-tools.json records its age and licence). It is
@@ -19,6 +26,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSy
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { wasmBindgenRoot } from "./cache-root.mjs";
+import { checkoutTarget } from "./fetch-electron-ffmpeg.mjs";
 
 const MiB = 1024 * 1024;
 export const BUDGETS = { main: 14 * MiB, worklet: 2 * MiB };
@@ -60,6 +68,21 @@ export function checkBudget(dir, budgets = BUDGETS) {
   return problems;
 }
 
+/** The parity build's glue and module names (`--out-name fin_wasm_parity`). */
+export const PARITY_GLUE = "fin_wasm_parity.js";
+export const PARITY_WASM = "fin_wasm_parity_bg.wasm";
+
+/**
+ * Where the parity build lands: `FIN_PARITY_WASM_DIR`, else `parity-wasm/` under this checkout's
+ * preview target (outside the checkout). Never inside `dist/`: refused if it would be.
+ */
+export function parityDir(root = repoRoot(), env = process.env) {
+  const dir = resolve(env.FIN_PARITY_WASM_DIR ?? join(checkoutTarget(root, env), "parity-wasm"));
+  const dist = resolve(root, "packages/preview/dist");
+  if (dir === dist || dir.startsWith(dist + "/") || dir.startsWith(dist + "\\")) throw new Error(`the parity build must not go into ${dist} (it is test-only): ${dir}`);
+  return dir;
+}
+
 export function locateWasmBindgen({ root = repoRoot(), env = process.env, lockedVersion: locked } = {}) {
   const exe = process.platform === "win32" ? "wasm-bindgen.exe" : "wasm-bindgen";
   if (env.WASM_BINDGEN) {
@@ -92,13 +115,26 @@ function targetDirectory(root, env) {
   return JSON.parse(r.stdout).target_directory;
 }
 
+/** The cargo profile of both builds (Cargo.toml's `[profile.wasm-release]`). */
+export const WASM_PROFILE = "wasm-release";
+
+/** The cargo arguments of one build of `fin-wasm`. */
+export function cargoArgs(features) {
+  return ["build", "--profile", WASM_PROFILE, "--locked", "--target", "wasm32-unknown-unknown", "-p", "fin-wasm", ...features];
+}
+
+/** Where cargo leaves `fin_wasm.wasm` under a target directory (the profile's directory, not `release/`). */
+export function builtWasm(target) {
+  return join(target, "wasm32-unknown-unknown", WASM_PROFILE, "fin_wasm.wasm");
+}
+
 export function build({ root = repoRoot(), env = process.env } = {}) {
   const want = lockedVersion(root, "wasm-bindgen");
   const tool = locateWasmBindgen({ root, env, lockedVersion: want });
   verifyWasmBindgen(tool.path, want);
   const out = outDir(root, env);
-  const built = join(targetDirectory(root, env), "wasm32-unknown-unknown/release/fin_wasm.wasm");
-  const cargo = (features) => run("cargo", ["build", "--release", "--locked", "--target", "wasm32-unknown-unknown", "-p", "fin-wasm", ...features], env, "cargo build");
+  const built = builtWasm(targetDirectory(root, env));
+  const cargo = (features) => run("cargo", cargoArgs(features), env, "cargo build");
   mkdirSync(out, { recursive: true });
   // Both builds write fin_wasm.wasm: the worklet is copied out before the main build replaces it.
   cargo(["--no-default-features", "--features", "worklet"]);
@@ -112,12 +148,29 @@ export function build({ root = repoRoot(), env = process.env } = {}) {
   return { out, main: statSync(join(out, MAIN_WASM)).size, worklet: statSync(join(out, WORKLET_WASM)).size };
 }
 
+/** The parity build (`--features parity`), for the harness only: `{out, size}`. */
+export function buildParity({ root = repoRoot(), env = process.env } = {}) {
+  const want = lockedVersion(root, "wasm-bindgen");
+  const tool = locateWasmBindgen({ root, env, lockedVersion: want });
+  verifyWasmBindgen(tool.path, want);
+  const out = parityDir(root, env);
+  mkdirSync(out, { recursive: true });
+  run("cargo", cargoArgs(["--features", "parity"]), env, "cargo build (parity)");
+  run(tool.path, ["--target", "web", "--out-dir", out, "--out-name", "fin_wasm_parity", builtWasm(targetDirectory(root, env))], env, "wasm-bindgen (parity)");
+  return { out, size: statSync(join(out, PARITY_WASM)).size };
+}
+
 // Node runs the main module by its real path, so a script reached through a link (macOS `/tmp`,
 // `/var` → `/private/…`) compares its real path, or it would exit 0 having done nothing.
 if (process.argv[1] !== undefined && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
-    const { out, main, worklet } = build();
-    console.log(`build-wasm: ${out}: main ${main} B (budget ${BUDGETS.main}), worklet ${worklet} B (budget ${BUDGETS.worklet})`);
+    if (process.argv.includes("--parity")) {
+      const { out, size } = buildParity();
+      console.log(`build-wasm: ${out}: parity ${size} B (test-only, never in dist/)`);
+    } else {
+      const { out, main, worklet } = build();
+      console.log(`build-wasm: ${out}: main ${main} B (budget ${BUDGETS.main}), worklet ${worklet} B (budget ${BUDGETS.worklet})`);
+    }
   } catch (e) {
     console.error(`build-wasm: ${e.message}`);
     process.exitCode = 1;

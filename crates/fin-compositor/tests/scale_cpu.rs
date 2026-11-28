@@ -6,6 +6,9 @@
 //! and every other shape the GPU path, with `check_scale`'s errors first (`FIN_GPU`,
 //! `FIN_REQUIRE_GPU` as in `gpu.rs`). The `#[ignore]`d benchmark times 1080p → 540.
 
+// Timings only: `Instant` is native here (clippy.toml keeps it out of the library, 6F Task 8).
+#![allow(clippy::disallowed_methods)]
+
 use fin_compositor::SourceFrame;
 use fin_compositor::compare::{T1, passes, t1};
 use fin_compositor::nv12::Nv12Frame;

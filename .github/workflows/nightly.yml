@@ -37,7 +37,7 @@ jobs:
       - name: Install Rust toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install cmake and nasm (SVT-AV1 and dav1d, for fin-codecs)
-        run: sudo apt-get update && sudo apt-get install -y cmake nasm
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y cmake nasm
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked --version 0.13.1
       - name: Seed the demux and webm corpora with the writers' files
@@ -117,7 +117,7 @@ jobs:
       - name: Install Rust toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install cmake and nasm (SVT-AV1 and dav1d) and Mesa's lavapipe
-        run: sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources && sudo apt-get update && sudo apt-get install -y cmake nasm mesa-vulkan-drivers libvulkan1
       - name: Build fin-node (finisherd needs it)
         run: pnpm --filter @finisher/fin-node build
       - name: Rust tests with strict timing

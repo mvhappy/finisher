@@ -140,7 +140,7 @@ pub(crate) fn repair_tail(path: &Path, len: u64) -> io::Result<u64> {
     }
     if keep < len {
         f.set_len(keep)?;
-        f.sync_all()?;
+        crate::durable::sync_file(&f)?;
     }
     Ok(keep)
 }
@@ -195,15 +195,16 @@ pub(crate) fn open_append(path: &Path) -> io::Result<File> {
     OpenOptions::new().append(true).open(path)
 }
 
-/// Fsyncs a file; a filesystem that cannot (`EINVAL`, `ENOTSUP`) has nothing to sync.
+/// Fsyncs a file ([`crate::durable::sync_file`]: a plain `fsync` where `F_FULLFSYNC` is
+/// refused); a filesystem that cannot sync at all (`EINVAL`, `ENOTSUP`) has nothing to sync.
 pub(crate) fn sync_file(f: &File) -> io::Result<()> {
-    lenient(f.sync_all())
+    lenient(crate::durable::sync_file(f))
 }
 
 /// Fsyncs a directory so a create, rename or delete in it is durable; a no-op on Windows.
 #[cfg(unix)]
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
-    lenient(File::open(dir)?.sync_all())
+    lenient(crate::durable::sync_file(&File::open(dir)?))
 }
 
 #[cfg(not(unix))]
