@@ -13,7 +13,7 @@
 //   root session (7B Decision 17); `agents.maxLiveProviders` (1–64, default 4) and
 //   `agents.maxLiveBuiltin` (1–256, default 8): sessions in a run at once (Decision 19);
 // - `agents.claudeCode`: `{path?, enabled, chargePlanMoney?, idleCloseS?, autoMode?, bashSandbox?}` (idle close 1–86400 s, default 300, Decision 12) (plan 7D Decision 22): the Claude Code CLI to use (an
-//   absolute path; else `claude` on the server's `PATH`) and whether sessions may start on it,
+//   absolute path, or `~/` for the home; else `claude` looked up as `claude/locate.ts` says) and whether sessions may start on it,
 //   **on by default** (owner 2026-11-16 "ship", spec §8.6.4; it replaced "off until counsel");
 //   `agents.codex` likewise (`{enabled, chargePlanMoney?, idleCloseS?, guardian?}`, on by default). Only an
 //   explicit `false` turns a CLI off; an unusable `enabled`, section, `agents` or file reads as
@@ -48,7 +48,8 @@
 // An unusable file or section reads as the defaults with `error` set (the server logs it);
 // nothing here throws on read.
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, posix, win32 } from "node:path";
 import type { AgentWarning, ClosedModelTargets } from "@finisher/contracts";
 import { workersBinaryPath } from "@finisher/fin-node";
 import { cargoProfileDirs } from "../cargo-target.ts";
@@ -143,6 +144,12 @@ function readCliKeys(v: Record<string, unknown>, name: string, problems: string[
   return { enabled, ...(v.chargePlanMoney === true ? { chargePlanMoney: true as const } : {}), ...(idleOk ? { idleCloseS: idle } : {}) };
 }
 
+/** `p` with a leading `~/` (on Windows also `~\\`) as `home`'s; any other path as it is. */
+export function expandHome(p: string, home: string = homedir(), platform: NodeJS.Platform = process.platform): string {
+  const lead = platform === "win32" ? /^~[\\/]/ : /^~\//;
+  return lead.test(p) ? (platform === "win32" ? win32 : posix).join(home, p.slice(2)) : p;
+}
+
 /** `agents.claudeCode`, each key checked on its own; a bad one is reported and reads as the default (`enabled`: off). */
 function readClaudeCode(v: unknown, problems: string[]): ClaudeCodeSettings {
   if (v === undefined) return CLAUDE_CODE_DEFAULT;
@@ -150,7 +157,8 @@ function readClaudeCode(v: unknown, problems: string[]): ClaudeCodeSettings {
     problems.push("agents.claudeCode must be an object");
     return CLI_OFF;
   }
-  const path = typeof v.path === "string" && v.path !== "" ? v.path : undefined;
+  // A leading `~/` is this account's home (#874).
+  const path = typeof v.path === "string" && v.path !== "" ? expandHome(v.path) : undefined;
   if (v.path !== undefined && path === undefined) problems.push("agents.claudeCode.path must be a path");
   return {
     ...(path === undefined ? {} : { path }),
