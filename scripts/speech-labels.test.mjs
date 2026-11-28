@@ -360,11 +360,26 @@ test("music_copies_follow_the_protocol", () => {
 
 test("check_refuses_stale_music_copies", () => {
   const e = entry({ n: 3, r: 2 });
-  const music = [{ path: "music/x/a.wav", samples: 400_000 }];
+  const music = [{ path: "music/x/a.wav", samples: 400_000 }, { path: "music/x/b.wav", samples: 400_000 }];
   const doc = { languages: { en: e }, musicCopies: [] };
-  assert.ok(check(doc, new Map(), music).errors.some((x) => /musicCopies: 0 recorded, PROTOCOL.md §9 gives 6/.test(x)));
+  const errs = (d, m = music) => check(d, new Map(), m).errors.filter((x) => /musicCopies/.test(x));
+  assert.deepEqual(errs(doc), ["musicCopies: entry 0: missing from the rule's list (run `node scripts/speech-labels.mjs music`)"]);
   doc.musicCopies = musicCopies(doc, new Map(), music);
-  assert.ok(!check(doc, new Map(), music).errors.some((x) => /musicCopies/.test(x)));
+  assert.deepEqual(errs(doc), []);
+  // Same length, one field changed: the first differing entry and field are named.
+  const other = structuredClone(doc);
+  const at2 = other.musicCopies[2];
+  at2.musanFile = at2.musanFile === "music/x/a.wav" ? "music/x/b.wav" : "music/x/a.wav";
+  assert.match(errs(other)[0], new RegExp(`entry 2 \\(${at2.clip}\\): musanFile is "${at2.musanFile}", the rule gives`));
+  const louder = structuredClone(doc);
+  louder.musicCopies[4].snrDb = 20;
+  assert.match(errs(louder)[0], /entry 4 \(.+\): snrDb is 20, the rule gives 10/);
+  const extra = structuredClone(doc);
+  extra.musicCopies.push({ ...extra.musicCopies[0] });
+  assert.match(errs(extra)[0], /entry 6: not in the rule's list/);
+  // No corpora.json, or one with no MUSAN file: reported, never skipped silently.
+  assert.deepEqual(errs(doc, null), ["musicCopies: no corpora.json, so §9's copies cannot be checked"]);
+  assert.deepEqual(errs(doc, []), ["musicCopies: corpora.json lists no MUSAN music file"]);
 });
 
 test("the committed music copies are the protocol's", () => {

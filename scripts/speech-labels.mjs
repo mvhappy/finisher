@@ -280,13 +280,31 @@ export function drawErrors(lang, entry) {
 
 /** Every rule over every label. `labels`: Map lang → Map clip id → label (as read from disk).
  * Returns `{errors, languages: {<lang>: report}}`. */
+/** Where the recorded copies first differ from the rule's, or null. */
+function firstDifference(got, want) {
+  for (let i = 0; i < Math.max(got.length, want.length); i++) {
+    if (!got[i] || !want[i]) return `entry ${i}: ${got[i] ? "not in" : "missing from"} the rule's list`;
+    for (const f of new Set([...Object.keys(want[i]), ...Object.keys(got[i])]))
+      if (JSON.stringify(got[i][f]) !== JSON.stringify(want[i][f])) return `entry ${i} (${want[i].clip}): ${f} is ${JSON.stringify(got[i][f])}, the rule gives ${JSON.stringify(want[i][f])}`;
+  }
+  return null;
+}
+
+/** Every rule over every label. `music` is §9's list (`musicList`): the recorded copies must be
+ * the rule's; `null` means `corpora.json` is missing, an error, since §9 needs it; `undefined`
+ * leaves the copies out (the rows that test the draw and the labels alone). */
 export function check(doc, labels, music) {
   const errors = [];
-  if (music) {
-    const want = musicCopies(doc, labels, music);
-    const got = doc.musicCopies ?? [];
-    if (JSON.stringify(got) !== JSON.stringify(want))
-      errors.push(`musicCopies: ${got.length} recorded, PROTOCOL.md §9 gives ${want.length} (run \`node scripts/speech-labels.mjs music\`)`);
+  if (music === null) errors.push("musicCopies: no corpora.json, so §9's copies cannot be checked");
+  else if (music !== undefined) {
+    let want = null;
+    try {
+      want = musicCopies(doc, labels, music);
+    } catch (e) {
+      errors.push(`musicCopies: ${e.message}`);
+    }
+    const diff = want && firstDifference(doc.musicCopies ?? [], want);
+    if (diff) errors.push(`musicCopies: ${diff} (run \`node scripts/speech-labels.mjs music\`)`);
   }
   const languages = {};
   for (const [lang, entry] of Object.entries(doc.languages ?? {})) {
@@ -337,7 +355,7 @@ export function musicList(corpora) {
  * The file is list[key(`music:` ‖ id) mod N], the key read as a big-endian integer; a file
  * shorter than the clip (M < C, C = durationMs × 16 samples) gives way to the next, cyclically. */
 export function musicCopies(doc, labels, music, seed = SEED) {
-  if (!music.length) throw new Error("no music files");
+  if (!music.length) throw new Error("corpora.json lists no MUSAN music file");
   const out = [];
   for (const [lang, entry] of Object.entries(doc.languages ?? {})) {
     const o = outcome(entry, labels.get(lang) ?? new Map());
@@ -394,10 +412,21 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   }
   const doc = readClips(root);
   const corporaPath = join(root, "testdata/speech-gate/corpora.json");
-  const music = existsSync(corporaPath) ? musicList(JSON.parse(readFileSync(corporaPath, "utf8"))) : null;
+  let music = null;
+  if (existsSync(corporaPath)) {
+    try {
+      music = musicList(JSON.parse(readFileSync(corporaPath, "utf8")));
+    } catch (e) {
+      if (cmd === "music") throw e;
+      music = [];
+      console.error(`  corpora.json: ${e.message}`);
+      process.exitCode = 1;
+    }
+  }
   if (cmd === "music") {
     // §9's copies, mechanically: written whole, from clips.json, the labels and the music list.
-    const copies = musicCopies(doc, readLabels(root), music ?? []);
+    if (!music) throw new Error("no corpora.json: §9's music list is its MUSAN files");
+    const copies = musicCopies(doc, readLabels(root), music);
     const { musicCopiesOwed: _, ...rest } = doc;
     writeClips(root, { ...rest, musicCopies: copies });
     console.log(`musicCopies: ${copies.length} copies over ${music.length} music files`);

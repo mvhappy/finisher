@@ -2,7 +2,7 @@
 
 **Revision 1, 2026-11-27; amended 2026-11-28.** Sub-project 8C, Task 23 (Decision 24; owner question 1 (b), 2026-11-15). This protocol is fixed **before any label exists**, and nothing in it changes once a label has been produced. A change needs revision 2, which draws a fresh `gate` half of new clips and re-runs the selection and the gate.
 
-**Amendment, 2026-11-28 (Task 24, owner decision; no label existed):** §1 records the MUSAN licence reading, §9 states how the clip's length is taken, and `clips.json` gains §9's music copies. This is a new revision of this directory, so §6's 7-day clock restarts on 2026-11-28, counted from the integration commit that first contains it.
+**Amendment, 2026-11-28 (Task 24, owner decision).** Still Revision 1, amended before any label existed: §1 records the MUSAN licence reading, §9 states how the music and clip lengths are taken, and `clips.json` gains §9's music copies. The directory's content changed, so §6's 7-day clock counts again from the first first-parent integration commit that contains this content.
 
 The rules are carried out by `scripts/speech-labels.mjs`, and its tests pin them. If this text and that code ever disagree, this text governs, and the code is fixed.
 
@@ -118,9 +118,9 @@ The MUSAN copies are filled by Task 24 mechanically, by this rule. They add no l
 - **Which clips:** every clip in a language's final set gets one copy. The final set is the drawn clips plus the replacements called up, minus the excluded clips.
 - **Music list:** every MUSAN music file, from all directories, that passes §1's licence filter, sorted by path. Task 24 may not sub-select.
 - **File:** list[key(`music:` ‖ clip id) mod N], with the key read as a big-endian integer.
-- **Excerpt:** starts at sample key(`offset:` ‖ clip id) mod (M − C + 1), where M is the music's length and C the clip's, both in samples at 16 kHz mono. M is the file's `samples` in `corpora.json`; C is the clip's `durationMs` × 16, rounded up. If the chosen file is shorter than the clip (M < C), the next file of the sorted list is taken instead, cyclically.
+- **Excerpt:** starts at sample key(`offset:` ‖ clip id) mod (M − C + 1), where M is the music's length and C the clip's, both in samples at 16 kHz mono. M is the file's `samples` in `corpora.json`; C is the clip's `durationMs` × 16, rounded up. The mixer clamps the music excerpt to M and to the clip's decoded length. If the chosen file is shorter than the clip (M < C), the next file of the sorted list is taken instead, cyclically.
 - **Decoding:** speech and music are both decoded to mono and resampled to 16 kHz f32 by the product's own PCM feed (fin-media's `pcm16m`, which `media.pcm` serves to analyzers). The analyzer therefore hears what the gate scores, MLS Opus at 48 kHz included.
 - **Level:** **10 dB SNR**, as the mean-square of the speech over the whole clip against the mean-square of the music excerpt. If the mix peaks above 0.99, the whole mix is scaled down.
 - **Labels:** a copy inherits its clean clip's labels. Copies are scored as a separate condition and never pooled into `n`.
 
-`clips.json` lists them as `musicCopies: [{clip, musanFile, snrDb, seed}]`, in the languages' and the draw's order. `node scripts/speech-labels.mjs music` writes the list from `clips.json`, the labels and `corpora.json`. `check` refuses a list that is not the rule's, so an exclusion or a replacement that changes the final set means running `music` again.
+`clips.json` lists them as `musicCopies: [{clip, musanFile, snrDb, seed}]`: by language, in `clips.json`'s order, then `select` before `gate`, each half in draw order (§3's `order`), with its replacements after, in the order they were called up. `node scripts/speech-labels.mjs music` writes the list from `clips.json`, the labels and `corpora.json`. `check` refuses a list that is not the rule's, so an exclusion or a replacement that changes the final set means running `music` again.
