@@ -55,8 +55,10 @@ class FakeProvider implements FrameProvider {
     this.draws.push(r);
     return { seq: r.seq, time: r.time, frame: r.frame, stale: false, skipped: [] };
   }
+  /** The proxy codec its pool asks for, when it has one (`ProviderReport.codec`). */
+  codec: "av1" | "h264" | undefined;
   report() {
-    return { ingest: "planes" as const, adapter: { vendor: 1, device: 2, description: "fake" }, lottie: "server" as const };
+    return { ingest: "planes" as const, adapter: { vendor: 1, device: 2, description: "fake" }, lottie: "server" as const, ...(this.codec === undefined ? {} : { codec: this.codec }) };
   }
   close(): void {
     this.closed = true;
@@ -212,6 +214,16 @@ describe("remount and fallback", () => {
     const states = server.made[0]!.draws.map((d) => [d.time, d.state]);
     // The seek, the redraw of the paused picture after the applied record, the next seek.
     expect(states).toEqual([["1", 0], ["1", 1], ["3/2", 1]]);
+  });
+
+  it("report_names_the_providers_proxy_codec", async () => {
+    // The provider's pool asks for the probed codec (6F Task 24); the player says which, else AV1.
+    const compositor = factory("compositor");
+    const { p } = await core({ engine: [compositor.make], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    await p.seek("1");
+    expect(p.report().codec).toBe("av1");
+    compositor.made[0]!.codec = "h264";
+    expect(p.report().codec).toBe("h264");
   });
 
   it("device_lost_remounts_once_then_fallback", async () => {

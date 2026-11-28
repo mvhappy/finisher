@@ -24,8 +24,8 @@
 # writes is read by the other mid-run (vitest's setup builds are no-ops by then), at the price of
 # more load on timing-bound tests (#859), LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
 # check fails at the end).
-# As CI: CI=true, FIN_GATE_BASE/FIN_GATE_HEAD = the range (the commit-message, error-ledger,
-# registry and SDK-surface gates), FIN_SKEW_PIN_MAINLINE=1 under land-runner (LAND_ENTRIES set: the
+# As CI: CI=true; on the gates step alone, FIN_GATE_BASE/FIN_GATE_HEAD = the range (the commit-message,
+# error-ledger, registry and SDK-surface gates) and FIN_SKEW_PIN_MAINLINE=1 under land-runner (LAND_ENTRIES set: the
 # merged commit is the integration branch's next head).
 # Needs Node and pnpm, the Rust toolchain, cmake and nasm, cargo-deny and, for the GPU tests,
 # lavapipe (FIN_GPU=software FIN_REQUIRE_GPU=1, as CI's Linux job). Network on a first run: the
@@ -54,8 +54,11 @@ export FIN_GPU=software FIN_REQUIRE_GPU=1 FIN_REQUIRE_PLATFORM_CODECS=0
 # As GitHub Actions: CI=true (vitest's fresh-bins setup then builds nothing: the rust build step
 # built every binary with the default members' features, as CI does; blessing is refused).
 export CI=true
-export FIN_GATE_BASE=$LAND_BASE FIN_GATE_HEAD=$LAND_HEAD
-if [ -n "${LAND_ENTRIES:-}" ]; then export FIN_SKEW_PIN_MAINLINE=1; fi
+# The gate env (FIN_GATE_BASE/HEAD, FIN_SKEW_PIN_MAINLINE) goes on the gates step only, as ci.yml
+# sets it: exported, it reached `pnpm test:gates`, whose skew-pin tests then judged their own fixture
+# repositories as the mainline and failed. Not exported: the steps' `( eval … )` subshells see it.
+# shellcheck disable=SC2034  # read by the gates step through eval (land-plan.mjs)
+LAND_SKEW_PIN_MAINLINE=${LAND_ENTRIES:+1}
 if [ "${LAND_RELEASE_INCREMENTAL:-0}" = 1 ]; then export CARGO_PROFILE_RELEASE_INCREMENTAL=true; fi
 # The real-font tests read a warmed cache (FIN_REQUIRE_FONTS=1 on the Rust lines), one per catalog.
 catalog_key=$(git hash-object crates/fin-fonts/catalog/catalog.json 2>/dev/null || echo none)
@@ -80,8 +83,9 @@ land_font_cache() {
   dir=$(dirname "$FIN_LAND_FONT_CACHE")
   mkdir -p "$dir"
   if [ ! -f "$FIN_LAND_FONT_CACHE.ok" ]; then
-    local tmp="$FIN_LAND_FONT_CACHE.tmp.$$"
-    rm -rf "$tmp"
+    # mktemp, not $$: the parallel steps are subshells of one shell and share its $$.
+    local tmp
+    tmp=$(mktemp -d "$FIN_LAND_FONT_CACHE.tmp.XXXXXX") || return 1
     cargo run -q --release -p fin-fonts --example warm_cache -- "$tmp" || { rm -rf "$tmp"; return 1; }
     # mv onto a missing name is atomic; when another check got there first, keep its cache.
     if mv -T "$tmp" "$FIN_LAND_FONT_CACHE" 2>/dev/null; then :

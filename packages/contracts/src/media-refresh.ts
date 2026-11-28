@@ -1,7 +1,7 @@
 // `media.refresh` (6E plan Task 28, OD2a, OD2b): a person refreshes the changed originals of a
 // branch: one asset (`asset`) or every changed one (`all`). An RPC, not an op: each refresh is one
 // `asset.update` (Task 26's `refreshOp`), by the caller. `dryRun` lists what differs and whether
-// the asset would refresh on its own (Task 27's reasons when not); a real call binds what the
+// the asset would refresh on its own (Task 27's reasons as `holds` when not); a real call binds what the
 // person saw (`expect`: the new file's fingerprint, from the dry run) and refuses a file changed
 // again since (`INVALID_REQUEST {field: expect, reason: changed}`), committing nothing.
 // `action: keep` keeps the old file (the new fingerprint is declined, so it is never refreshed to
@@ -22,20 +22,39 @@ export const MediaRefreshPayload = Schema.Struct({
   author: Schema.optional(Schema.String),
 });
 
-const Change = Schema.Struct({ from: Schema.Unknown, to: Schema.Unknown });
-
-/** What differs between the asset's record and its file now (absent: the same). */
-export const MediaRefreshDiffers = Schema.Struct({
-  duration: Schema.optional(Change),
-  frameRate: Schema.optional(Change),
-  size: Schema.optional(Change),
-  streams: Schema.optional(Change),
-  channels: Schema.optional(Change),
-  sampleRate: Schema.optional(Change),
+/** One thing that differs between the asset's record and its file now, each side as text. */
+export const MediaRefreshDiffer = Schema.Struct({
+  /** `duration`, `frameRate`, `size` (`WxH`), `streams` (comma-separated), `channels`, `sampleRate`. */
+  what: Schema.String,
+  from: Schema.String,
+  to: Schema.String,
 });
 
-/** Why a refresh was not taken on its own, or what `asset.update` refused. */
-export const MediaRefreshReason = Schema.Struct({ reason: Schema.String, details: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)) });
+/** Why a refresh was not taken on its own (Task 27's reasons), with what each names. */
+export const MediaRefreshHold = Schema.Struct({
+  reason: Schema.String,
+  branch: Schema.optional(Schema.String),
+  fingerprint: Schema.optional(Schema.String),
+  code: Schema.optional(Schema.String),
+  from: Schema.optional(Schema.String),
+  to: Schema.optional(Schema.String),
+});
+
+/** What `asset.update` refused (OD2b): nothing committed, the notice and what a person may do. */
+export const MediaRefreshRefusal = Schema.Struct({
+  code: Schema.String,
+  reason: Schema.String,
+  notice: Schema.String,
+  actions: Schema.Array(Schema.Literals(["keep", "relink"])),
+  /** `tooShort`: the clips past the new file's end, the length they need and the file's. */
+  items: Schema.optional(Schema.Array(Schema.String)),
+  needed: Schema.optional(Schema.String),
+  got: Schema.optional(Schema.String),
+  /** `layoutChanged`: `dimensions`, `rotation` or `channelLayout`. */
+  what: Schema.optional(Schema.String),
+  from: Schema.optional(Schema.String),
+  to: Schema.optional(Schema.String),
+});
 
 export const MediaRefreshAsset = Schema.Struct({
   asset: Schema.String,
@@ -43,12 +62,11 @@ export const MediaRefreshAsset = Schema.Struct({
   fingerprint: Schema.String,
   /** The file's fingerprint now (what `expect` names). */
   to: Schema.optional(Schema.String),
-  differs: Schema.optional(MediaRefreshDiffers),
+  differs: Schema.optional(Schema.Array(MediaRefreshDiffer)),
   /** Dry run: whether it would refresh on its own, and if not, why (Task 27). */
   auto: Schema.optional(Schema.Boolean),
-  reasons: Schema.optional(Schema.Array(MediaRefreshReason)),
-  /** `asset.update` refuses the file (OD2b): nothing committed, and what a person may do. */
-  refused: Schema.optional(Schema.Struct({ code: Schema.String, reason: Schema.String, details: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), notice: Schema.String, actions: Schema.Array(Schema.Literals(["keep", "relink"])) })),
+  holds: Schema.optional(Schema.Array(MediaRefreshHold)),
+  refusal: Schema.optional(MediaRefreshRefusal),
   refreshed: Schema.optional(Schema.Struct({ txId: Schema.String, rev: Schema.Number })),
   unchanged: Schema.optional(Schema.Literal(true)),
   /** `action: keep`: the new fingerprint is declined, for any asset (it is not offered again). */

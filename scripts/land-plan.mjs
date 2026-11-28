@@ -297,7 +297,8 @@ export function steps(sel, { crates, packages }) {
   // The gate tests read the browser build (build-wasm.test.mjs): after a fresh one when this plan
   // builds it, else against none (they skip), never a build an earlier landing left behind.
   if (sel.gateTests && !sel.wasm) add("gate tests", 'FIN_WASM_DIR="$(mktemp -d)" pnpm test:gates');
-  add("gates", "pnpm gates");
+  // CI's gate env, on this step alone (ci.yml's gates step; land-check.sh sets the variables).
+  add("gates", 'FIN_GATE_BASE="$LAND_BASE" FIN_GATE_HEAD="$LAND_HEAD" FIN_SKEW_PIN_MAINLINE="$LAND_SKEW_PIN_MAINLINE" pnpm gates');
   // Lints only when Rust changed: a crate selected through TypeScript has nothing new to lint.
   if (sel.rustChanged && sel.crates.length > 0) {
     add("clippy", [...CLIPPY_LINES, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
