@@ -104,6 +104,30 @@ pub fn raster_caption(
     Ok(o)
 }
 
+/// The output px per frame px a caption layer is drawn at (`fin_captions::raster_scale`, the
+/// compositor's and the look worker's rule): in a frame of `frame_width × frame_height` (the
+/// layer's timeline resolution) drawn at `out_width × out_height`, for a layer whose transform
+/// scale is `[scale_x, scale_y]`. For the T0 runs and diagnostics.
+#[wasm_bindgen(js_name = captionRasterScale)]
+pub fn caption_raster_scale(
+    frame_width: u32,
+    frame_height: u32,
+    out_width: u32,
+    out_height: u32,
+    scale_x: f64,
+    scale_y: f64,
+) -> f64 {
+    let frame = fin_core::Resolution {
+        width: frame_width,
+        height: frame_height,
+    };
+    let out = fin_captions::Size {
+        width: out_width,
+        height: out_height,
+    };
+    fin_captions::raster_scale(frame, out, [scale_x, scale_y])
+}
+
 /// The BLAKE3 (hex) of `bytes`: what an SVG verdict names.
 #[wasm_bindgen(js_name = blake3Hex)]
 pub fn blake3_hex(bytes: &[u8]) -> String {

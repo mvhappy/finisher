@@ -489,7 +489,9 @@ fn jpeg_raster_per_architecture_informational() {
 /// Captions (#860): the compositor's caption pictures ([`fin_wasm::core::captions`]) are the look
 /// worker's (`fin-workers` `media/captions_src.rs`, copied in `caption_t0::worker`) byte for
 /// byte, for the 4C caption cases (17: a Hebrew fallback; 22: every animation preset, its pops as
-/// quads) at three output sizes and layer transforms, through the session's requests as JSON.
+/// quads) and one with captions in a nested timeline of another resolution and in track mattes
+/// (each at the frame and size the walk is in there), at three output sizes and layer
+/// transforms, through the session's requests as JSON.
 /// `tests/golden/captions.json` holds the cases and each raster's BLAKE3 so `tests/node/t0.mjs`
 /// draws the same under wasm32 (fin-captions is T0: scalar integer and `libm` code).
 #[cfg(not(target_arch = "wasm32"))]
@@ -503,6 +505,13 @@ fn caption_raster_t0() {
 #[test]
 fn caption_issues_and_budget() {
     caption_t0::issues_and_budget();
+}
+
+/// New requests forget the caption drawn last (its quads are the last plan's).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn caption_requests_forget_the_last_layer() {
+    caption_t0::requests_forget_the_last_layer();
 }
 
 #[cfg(not(target_arch = "wasm32"))]

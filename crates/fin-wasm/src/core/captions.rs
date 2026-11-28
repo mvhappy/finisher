@@ -5,7 +5,8 @@
 //!
 //! - **The request** ([`requests`]): a raster needs the glyphs of the very request eval measured
 //!   (`fin_core::captions::caption_request` over the drawn project, at the layer's timeline
-//!   resolution: inside a nested group its timeline's). The session holds the project on the main
+//!   resolution: inside a nested group its timeline's, in a track matte its instance's, as the
+//!   compositor walks them). The session holds the project on the main
 //!   thread, the compositor runs in the render worker, so the session answers each frame's
 //!   requests by item (`Session.captionRequestsJson(planJson)`) and the compositor takes them
 //!   (`Compositor.setCaptions(json)`) before it draws that plan.
@@ -13,11 +14,15 @@
 //!   [`PartPicture`] whose base box is the frame (its display size the layer's timeline
 //!   resolution), and its word quads ([`Captions::quad`]) at their words' scales; a layer the
 //!   compositor may draw quads for ([`caption_quads`]) gets them, any other has its scaled words
-//!   drawn into the block. A block that draws nothing is one transparent texel.
-//! - **Scale** ([`raster_scale`]): `out / frame` output px per frame px (the larger axis), times
-//!   the layer's own scale when it enlarges (rounded up to the raster ladder's `1.1ⁿ` step), at
-//!   most [`MAX_SCALE`], as natively.
-//! - **The cache**: a [`RasterCache`] of [`CACHE_BYTES`] (bitmaps, keys and bookkeeping counted).
+//!   drawn into the block. A block that draws nothing is one transparent texel
+//!   ([`CaptionRaster::shown`], the look worker's placement).
+//! - **Scale** ([`raster_scale`], the look worker's rule: `fin_captions::raster_scale`): `out /
+//!   frame` output px per frame px (the larger axis), times the layer's own scale when it
+//!   enlarges (rounded up to the raster ladder's `1.1ⁿ` step), at most `MAX_SCALE`.
+//! - **The cache**: a [`RasterCache`] of [`CACHE_BYTES`] (bitmaps, keys and bookkeeping counted),
+//!   its rasters within [`MAX_RASTER_PIXELS`], half the look worker's: wasm memory never shrinks
+//!   and a failed allocation aborts the worker, so a larger block is refused before anything is
+//!   drawn (`MEDIA_LIMIT {limit: captionRaster}`, the layer's skip).
 //! - **Issues.** A caption without a layout, or whose faces the worker's fonts lack, is
 //!   `CAPTIONS_UNMEASURED {reason, keys, items}` (`keys` the files' SHA-256s here: the worker has
 //!   no project to name their pins by); a caption whose request was not given is `LAYER_UNAVAILABLE
@@ -28,7 +33,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fin_captions::{CaptionRaster, MAX_SCALE, RasterCache, Scaled, Shaped};
+use fin_captions::{CaptionRaster, RasterCache, Scaled, Shaped};
 use fin_compositor::{
     LayerIssue, PartPicture, Picture, RectF64, RgbaColour, RgbaPicture, caption_quads,
 };
@@ -46,27 +51,44 @@ use crate::core::fonts::FetchedFonts;
 /// with a box is about 0.5 MiB, so a minute of captions stays warm).
 pub const CACHE_BYTES: usize = 32 * 1024 * 1024;
 
-/// One transparent texel: the picture of a block that draws nothing.
-static CLEAR: [u8; 4] = [0; 4];
+/// The largest caption raster (the block and its quads together) drawn here, in pixels: 4 Mi px
+/// (a full-width two-line block on a 4K output, 3840 × 1092), half the look worker's
+/// `fin_captions::MAX_RASTER_PIXELS`. A raster then peaks at `20 B × 4 Mi + 16 MiB` = 96 MiB,
+/// plus at most 64 MiB while one `COLR` glyph is painted (`fin_captions`' limits).
+pub const MAX_RASTER_PIXELS: u64 = 4 * 1024 * 1024;
 
 /// The request each measured caption layer of `plan` was measured with, by item: over
 /// `project` (the session's drawn state the plan was evaluated from), at the layer's timeline
-/// resolution. A caption without a layout has none (it is not drawn).
+/// resolution. Every layer the compositor may draw is visited: the frame's, each nested group's
+/// children (at its timeline's resolution) and each instance's track mattes (`FramePlan.mattes`,
+/// `NestedPlan.mattes`, at the instance's). A caption without a layout has none (it is not
+/// drawn).
 pub fn requests(project: &Project, plan: &FramePlan) -> BTreeMap<String, TextRequest> {
     let mut out = BTreeMap::new();
-    walk(project, &plan.layers, plan.resolution, &mut out);
+    instance(
+        project,
+        &plan.layers,
+        &plan.mattes,
+        plan.resolution,
+        &mut out,
+    );
     out
 }
 
-fn walk(
+/// One timeline instance's layers and track mattes, in its frame of `frame`.
+fn instance(
     project: &Project,
     layers: &[Layer],
+    mattes: &BTreeMap<String, Vec<Layer>>,
     frame: Resolution,
     out: &mut BTreeMap<String, TextRequest>,
 ) {
-    for l in layers {
+    for l in std::iter::once(layers)
+        .chain(mattes.values().map(Vec::as_slice))
+        .flatten()
+    {
         if let (Some(nested), Some(children)) = (&l.nested, &l.children) {
-            walk(project, children, nested.resolution, out);
+            instance(project, children, &nested.mattes, nested.resolution, out);
         }
         let measured = l.caption.as_ref().is_some_and(|c| c.layout.is_some());
         if l.kind != ItemKind::Caption || !measured || out.contains_key(&l.item) {
@@ -104,21 +126,14 @@ pub fn parse_requests(json: &str) -> Result<BTreeMap<String, TextRequest>, CoreE
     })
 }
 
-/// The output px per frame px caption layer `l` is drawn at in a frame of `frame` at `out`
-/// (see the module docs; `fin-workers` `captions_src.rs` `raster_scale`).
+/// The output px per frame px caption layer `l` is drawn at in a frame of `frame` at `out`:
+/// `fin_captions::raster_scale`, as the look's worker draws it.
 pub fn raster_scale(frame: Resolution, out: Size, l: &Layer) -> f64 {
-    let (fw, fh) = (
-        f64::from(frame.width.max(1)),
-        f64::from(frame.height.max(1)),
-    );
-    let base = (f64::from(out.width) / fw).max(f64::from(out.height) / fh);
-    let own = l.transform.scale[0].abs().max(l.transform.scale[1].abs());
-    let mut step = 1.0;
-    // The ladder's steps by repeated products (exact and the same everywhere), bounded.
-    while step < own && base * step < MAX_SCALE {
-        step *= 1.1;
-    }
-    (base * step).min(MAX_SCALE)
+    let out = fin_captions::Size {
+        width: out.width,
+        height: out.height,
+    };
+    fin_captions::raster_scale(frame, out, l.transform.scale)
 }
 
 /// How scaled words of layer `l` are drawn: quads where the compositor may draw them.
@@ -131,7 +146,7 @@ pub fn mode(l: &Layer) -> Scaled {
 }
 
 /// One caption's raster, uncached: `request` shaped over `fonts`, drawn at `scale` as `scaled`
-/// says (the cache serves exactly this raster). Errors as [`Captions::picture`]'s issues.
+/// says, within [`MAX_RASTER_PIXELS`] (the cache serves exactly this raster). Errors as [`Captions::picture`]'s issues.
 pub fn raster(
     plan: &CaptionPlan,
     request: &TextRequest,
@@ -141,7 +156,7 @@ pub fn raster(
 ) -> Result<CaptionRaster, CoreError> {
     let m = fin_text::Measurer::new(Arc::new(fonts.clone()));
     let shaped = fin_captions::shaped_text(m.shape(request)?)?;
-    fin_captions::raster_with(plan, &shaped, fonts, scale, scaled)
+    fin_captions::raster_within(plan, &shaped, fonts, (scale, scaled), MAX_RASTER_PIXELS)
 }
 
 /// The caption layer drawn last: its quads are asked after its picture.
@@ -219,7 +234,7 @@ impl Captions {
     /// No fonts, no requests, bitmaps within `budget` bytes.
     pub fn new(budget: usize) -> Captions {
         Captions {
-            cache: RasterCache::new(budget),
+            cache: RasterCache::within(budget, MAX_RASTER_PIXELS),
             faces: faces(FetchedFonts::new()),
             requests: BTreeMap::new(),
             frame: Resolution {
@@ -237,9 +252,11 @@ impl Captions {
         self.last = None;
     }
 
-    /// The requests of the plan drawn next ([`requests`]), replacing the last plan's.
+    /// The requests of the plan drawn next ([`requests`]), replacing the last plan's (and the
+    /// layer drawn last: its quads belong to that plan).
     pub fn set_requests(&mut self, requests: BTreeMap<String, TextRequest>) {
         self.requests = requests;
+        self.last = None;
     }
 
     /// The layers that follow are drawn in a frame of `frame` at `out` (the root's before a
@@ -309,20 +326,8 @@ impl Captions {
             scales: caption.words.iter().map(|w| w.scale).collect(),
             frame,
         });
-        let r = &last.raster;
-        let [ox, oy] = r.origin;
-        if r.size.width == 0 || r.size.height == 0 {
-            let one = 1.0 / scale;
-            return Ok(part(Size::new(1, 1), &CLEAR, frame, [ox, oy, one, one]));
-        }
-        let size = Size::new(r.size.width, r.size.height);
-        let rect = [
-            ox,
-            oy,
-            f64::from(r.size.width) / scale,
-            f64::from(r.size.height) / scale,
-        ];
-        Ok(part(size, &r.rgba8, frame, rect))
+        let (size, data, rect) = last.raster.shown(scale);
+        Ok(part(Size::new(size.width, size.height), data, frame, rect))
     }
 
     /// The `index`-th word quad of caption layer `l`, whose picture was asked last.

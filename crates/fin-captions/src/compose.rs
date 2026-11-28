@@ -50,13 +50,13 @@ fn fill_colour(caption: &CaptionPlan, i: usize, m: &Motion) -> [f32; 4] {
 }
 
 /// Phase 1 for validated input and the font files its glyphs use (`fonts`, borrowed by the
-/// emoji it plans).
+/// emoji it plans), its rasters within `max_pixels` ([`Plan::within`]).
 pub(crate) fn prepare<'a>(
     caption: &CaptionPlan,
     shaped: &ShapedText,
     fonts: &'a [FontFile],
-    scale: f64,
-    scaled: Scaled,
+    (scale, scaled): (f64, Scaled),
+    max_pixels: u64,
 ) -> Result<Prepared<'a>, CoreError> {
     let layout = caption.layout.as_ref().ok_or_else(|| unmeasured(caption))?;
     let reach = caption
@@ -71,7 +71,7 @@ pub(crate) fn prepare<'a>(
         .map(|w| Motion::of(w, scaled))
         .collect();
     let lines = animate::lines(layout, &motions);
-    let mut plan = Plan::default();
+    let mut plan = Plan::within(max_pixels);
     let rects = boxes::line_boxes(layout, &caption.paint, scale, &lines, &mut plan)?;
     let origin = caption.paint.origin;
     let pen = |offset: [f64; 2], i: usize, scale: f64, grow: f64| {
@@ -324,10 +324,10 @@ pub(crate) fn draw(
     caption: &CaptionPlan,
     shaped: &ShapedText,
     fonts: &dyn FontBytes,
-    scale: f64,
-    scaled: Scaled,
+    (scale, scaled): (f64, Scaled),
+    max_pixels: u64,
 ) -> Result<CaptionRaster, CoreError> {
-    Ok(draw_checked(caption, shaped, fonts, scale, scaled)?.0)
+    Ok(draw_checked(caption, shaped, fonts, (scale, scaled), max_pixels)?.0)
 }
 
 /// [`draw`], with the quads' [`Clearance`] when the raster was drawn in quads mode (`None`: it
@@ -336,19 +336,19 @@ pub(crate) fn draw_checked(
     caption: &CaptionPlan,
     shaped: &ShapedText,
     fonts: &dyn FontBytes,
-    scale: f64,
-    scaled: Scaled,
+    (scale, scaled): (f64, Scaled),
+    max_pixels: u64,
 ) -> Result<(CaptionRaster, Option<Clearance>), CoreError> {
     validate(caption, shaped, scale)?;
     let bytes = font_bytes(shaped, fonts)?;
-    let mut p = prepare(caption, shaped, &bytes, scale, scaled)?;
+    let mut p = prepare(caption, shaped, &bytes, (scale, scaled), max_pixels)?;
     let mut clear = None;
     if scaled == Scaled::Quads {
         let c = clearance(caption, &p, scale);
         if c.holds(&caption.words) {
             clear = Some(c);
         } else {
-            p = prepare(caption, shaped, &bytes, scale, Scaled::Inline)?;
+            p = prepare(caption, shaped, &bytes, (scale, Scaled::Inline), max_pixels)?;
         }
     }
     let raster = paint_prepared(caption, &p, scale)?;
