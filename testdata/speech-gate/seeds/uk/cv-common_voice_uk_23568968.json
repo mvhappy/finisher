@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_23568968",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"А","startMs":610,"endMs":810},
+    {"text":"в","startMs":810,"endMs":980},
+    {"text":"принципі","startMs":980,"endMs":1510},
+    {"text":"підготовка","startMs":1510,"endMs":2160},
+    {"text":"до","startMs":2160,"endMs":2280},
+    {"text":"війни","startMs":2280,"endMs":2730}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_pt_31321006",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Somos","startMs":1670,"endMs":2190},
+    {"text":"uma","startMs":2190,"endMs":2370},
+    {"text":"das","startMs":2370,"endMs":2580},
+    {"text":"entidades","startMs":2580,"endMs":3230},
+    {"text":"aderidas","startMs":3230,"endMs":3890},
+    {"text":"à","startMs":3890,"endMs":3970},
+    {"text":"iniciativa","startMs":3970,"endMs":4790},
+    {"text":"e","startMs":5450,"endMs":5580},
+    {"text":"colaboramos","startMs":5580,"endMs":6390},
+    {"text":"em","startMs":6390,"endMs":6470},
+    {"text":"sua","startMs":6470,"endMs":6700},
+    {"text":"divulgação.","startMs":6700,"endMs":7460}
+  ]
+}

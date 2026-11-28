@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_41103012",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Значить,","startMs":570,"endMs":1110},
+    {"text":"самим","startMs":1160,"endMs":1560},
+    {"text":"треба","startMs":1560,"endMs":1800},
+    {"text":"все","startMs":1800,"endMs":2040},
+    {"text":"мати.","startMs":2040,"endMs":2430}
+  ]
+}

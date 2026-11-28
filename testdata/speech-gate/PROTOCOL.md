@@ -2,6 +2,12 @@
 
 **Revision 1, 2026-11-27.** Sub-project 8C, Task 23 (Decision 24; owner question 1 (b), 2026-11-15). This protocol is fixed **before any label exists**, and nothing in it changes once a label has been produced. A change needs revision 2, which draws a fresh `gate` half of new clips and re-runs the selection and the gate.
 
+**Revision 2, 2026-11-28** (owner decision, #815, #847): **labels are MFA-seeded and owner-corrected.** The labelling page opens a clip that has no saved label with the word times of a Montreal Forced Aligner run as its starting marks, shown as pre-filled. The owner moves, accepts or skips each word and saves. The seeds, their models and the command are in `seeds/` (§4). Revision 2 changes only how a label starts. It keeps the draw, the clips, the rules and the scoring of revision 1, since no gate run has scored any label. It restarts the 7-day freeze (§6). Labels saved before it started blank, and record that (`seed: null`).
+
+**What this costs (stated before any scoring).** A seeded label leans toward MFA's conventions wherever the owner accepts a mark without moving it. The end-rule candidate trained on MFA references (`boundary-end-v1`, §7, candidates 3 and 4) is therefore favoured over the raw end and its fixed offsets, and the starts' retrained correction is favoured the same way. The seeds come from MFA's own pretrained models, not from the project's own MFA models that made `boundary-end-v1`'s training references. That lessens this bias but does not remove it, since both follow MFA's conventions. The result reports the bias (§7).
+
+From here on, a change made after a gate run has scored a revision still needs a fresh `gate` draw (§6).
+
 The rules are carried out by `scripts/speech-labels.mjs`, and its tests pin them. If this text and that code ever disagree, this text governs, and the code is fixed.
 
 ## 1. Sources
@@ -52,8 +58,9 @@ The result is about 600 words per language: about 25 segments for LibriSpeech an
   - start = first audible energy of the word's first phone;
   - end = last audible energy of its last phone;
   - mark a word `skip` rather than guess, with a reason: `overlap`, `noise`, `inaudible` or `other`. A skipped word has no times.
-- **The tool keeps the labels independent of the system they judge.** The labelling tool (`scripts/speech-label/`) shows only the audio and the reference words in order. It shows no model output and no alignment for any clip, and it never shows the half. Clips come in key(`order:` ‖ clip id) order.
-- **Label file.** Each label is saved to `labels/<lang>/<clip>.json` as `{clip, words: [{text, startMs, endMs} | {text, skip: true, reason}], labeller: "owner", tool, toolVersion, date}`. It is saved only through the schema check: one entry per reference word, in order; no overlap; inside the clip.
+- **What the tool shows.** The labelling tool (`scripts/speech-label/`) shows the audio, the reference words in order and, from revision 2, the clip's MFA seed as pre-filled starting marks. It shows no output of the system the gate judges: no transcript, alignment or correction made by Finisher's speech pipeline. It never shows the half. Clips come in key(`order:` ‖ clip id) order.
+- **Seeds (revision 2).** `seeds/<lang>/<clip>.json` holds one seed per clip, draws and reserves alike: `{clip, source, words: [{text, startMs, endMs} | {text}]}`, one entry per reference word, in order, with no overlap and inside the clip. `source` names the aligner and the acoustic model, for example `mfa-3.4.4/english_mfa-v3.1.0`. A word MFA could not align cleanly has no times and is left for the owner. That covers MFA's `<unk>`, a word it dropped, one it merged with a neighbour, and a clip it could not align. `seeds/MODELS.json` pins each language's acoustic model, dictionaries and G2P model (URL, SHA-256, size, release date, licence CC BY 4.0) and the command. `scripts/speech-seeds.mjs build` writes the seeds from MFA's output, and `check` validates them. A seed is never a label: it has no labeller, no skip and no reason, it is never scored, and the tool never writes it over a saved label or a draft.
+- **Label file.** Each label is saved to `labels/<lang>/<clip>.json` as `{clip, words: [{text, startMs, endMs} | {text, skip: true, reason}], labeller: "owner", tool, toolVersion, date, seed}`. `seed` is the `source` of the seed the label started from, or `null` when it started blank (revision 2). It is saved only through the schema check: one entry per reference word, in order; no overlap; inside the clip.
 
 ## 5. The skip rule, replacements, the minimum retained
 
@@ -71,7 +78,7 @@ Decision 24 pre-registers these rules.
 
 ## 6. Freeze and append-only
 
-- The gate runs only on a revision of this directory (`PROTOCOL.md`, `clips.json`, `labels/`) that reached the integration branch **at least 7 days earlier**. The date counted is the date of the first first-parent integration commit that contains it (Task 1).
+- The gate runs only on a revision of this directory (`PROTOCOL.md`, `clips.json`, `labels/`, `seeds/`) that reached the integration branch **at least 7 days earlier**. The date counted is the date of the first first-parent integration commit that contains it (Task 1).
 - Once a gate run has scored a revision, its labels are **append-only**. A correction needs a new revision with a fresh `gate` draw of new clips.
 
 ## 7. Candidates, selection and metrics
@@ -99,13 +106,15 @@ These are the Task 25 rules, fixed here before any scoring.
   - the owner-vs-MFA mean and median signed offset (a bias check on the single labeller, recorded, not gated);
   - p95 against MFA (tracked);
   - WER (tracked);
-  - the commit and the models.
+  - the commit and the models;
+  - the seeding (revision 2): the share of labels that started from a seed, and of their words the share whose times the owner left as seeded, within 10 ms. The result states that seeded labels favour the MFA-trained candidates (`boundary-end-v1` and the retrained start correction).
 - **Expected precision.** At a 95 % hit rate, the half-width over the whole 600 words is about ±1.74 points. Over the ≈ 300-word `gate` half, the Wilson interval is about [91.9, 97.0] %.
 
 ## 8. What is recorded
 
 - `clips.json`: the draw, reserves, shortfalls, exclusions, replacements, and not-measurable status.
 - `labels/`: the owner's labels.
+- `seeds/`: the MFA seeds the labels started from, and their pins (revision 2).
 - `DATA_CARD.md` (23b): corpora, releases, licences, the labeller (the owner, CC0 to the project), the tool commit, dates, and word counts per language and half.
 - `testdata/speech-gate-results/RESULTS.md` (Task 25): everything in §7.
 

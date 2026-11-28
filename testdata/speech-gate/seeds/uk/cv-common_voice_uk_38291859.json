@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_38291859",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Раптом","startMs":850,"endMs":1370},
+    {"text":"у","startMs":1400,"endMs":1490},
+    {"text":"кущах","startMs":1490,"endMs":1920},
+    {"text":"акації","startMs":1920,"endMs":2430},
+    {"text":"хтось","startMs":2430,"endMs":2750},
+    {"text":"зашарудів.","startMs":2750,"endMs":3420}
+  ]
+}

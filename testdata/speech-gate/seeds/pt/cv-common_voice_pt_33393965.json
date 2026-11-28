@@ -1,0 +1,20 @@
+{
+  "clip": "cv-common_voice_pt_33393965",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Todo","startMs":1070,"endMs":1330},
+    {"text":"brasileiro","startMs":1330,"endMs":2040},
+    {"text":"em","startMs":2110,"endMs":2280},
+    {"text":"situação","startMs":2280,"endMs":2990},
+    {"text":"de","startMs":2990,"endMs":3110},
+    {"text":"vulnerabilidade","startMs":3110,"endMs":4310},
+    {"text":"social","startMs":4310,"endMs":4940},
+    {"text":"terá","startMs":5130,"endMs":5380},
+    {"text":"direito","startMs":5380,"endMs":5910},
+    {"text":"a","startMs":5950,"endMs":6030},
+    {"text":"uma","startMs":6030,"endMs":6250},
+    {"text":"renda","startMs":6250,"endMs":6730},
+    {"text":"básica","startMs":6730,"endMs":7360},
+    {"text":"familiar","startMs":7360,"endMs":8210}
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "clip": "ls-3528-168669-0078",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"MARTIN","startMs":250,"endMs":730},
+    {"text":"THE","startMs":730,"endMs":830},
+    {"text":"ELEVENTH","startMs":830,"endMs":1290},
+    {"text":"GENERAL","startMs":1290,"endMs":1640},
+    {"text":"OF","startMs":1640,"endMs":1910},
+    {"text":"THE","startMs":1910,"endMs":2120},
+    {"text":"CARTHUSIANS","startMs":2120,"endMs":2940},
+    {"text":"GAVE","startMs":3090,"endMs":3410},
+    {"text":"TO","startMs":3410,"endMs":3440},
+    {"text":"HIS","startMs":3440,"endMs":3680},
+    {"text":"ORDER","startMs":3680,"endMs":3980},
+    {"text":"THIS","startMs":3980,"endMs":4200},
+    {"text":"DEVICE","startMs":4200,"endMs":4710},
+    {"text":"STAT","startMs":5480,"endMs":5970},
+    {"text":"CRUX","startMs":5970,"endMs":6430},
+    {"text":"DUM","startMs":6510,"endMs":6800},
+    {"text":"VOLVITUR","startMs":6800,"endMs":7280},
+    {"text":"ORBIS","startMs":7280,"endMs":7940}
+  ]
+}

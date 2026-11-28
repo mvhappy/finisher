@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_uk_20894350",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"В","startMs":780,"endMs":890},
+    {"text":"результаті","startMs":890,"endMs":1430},
+    {"text":"Першого","startMs":1430,"endMs":1930},
+    {"text":"хрестового","startMs":1930,"endMs":2570},
+    {"text":"походу","startMs":2570,"endMs":3190},
+    {"text":"були","startMs":3450,"endMs":3740},
+    {"text":"створені","startMs":3740,"endMs":4340},
+    {"text":"численні","startMs":4340,"endMs":5020},
+    {"text":"малі","startMs":5020,"endMs":5300},
+    {"text":"держави","startMs":5300,"endMs":5760},
+    {"text":"хрестоносців.","startMs":5760,"endMs":6870}
+  ]
+}

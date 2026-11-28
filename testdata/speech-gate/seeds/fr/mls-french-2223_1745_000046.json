@@ -1,0 +1,28 @@
+{
+  "clip": "mls-french-2223_1745_000046",
+  "source": "mfa-3.4.4/french_mfa-v3.0.0",
+  "words": [
+    {"text":"quand","startMs":840,"endMs":1050},
+    {"text":"la","startMs":1050,"endMs":1200},
+    {"text":"destinée","startMs":1200,"endMs":1690},
+    {"text":"l'y","startMs":1690,"endMs":1820},
+    {"text":"portera","startMs":1820,"endMs":2520},
+    {"text":"le","startMs":3240,"endMs":3390},
+    {"text":"funèbre","startMs":3390,"endMs":3950},
+    {"text":"entonnoir","startMs":3950,"endMs":4720},
+    {"text":"n'aura","startMs":4720,"endMs":5060},
+    {"text":"jamais","startMs":5060,"endMs":5400},
+    {"text":"goûté","startMs":5400,"endMs":5770},
+    {"text":"de","startMs":5770,"endMs":5890},
+    {"text":"proie","startMs":5890,"endMs":6430},
+    {"text":"plus","startMs":6990,"endMs":7130},
+    {"text":"savoureuse","startMs":7130,"endMs":8040},
+    {"text":"ni","startMs":8520,"endMs":8800},
+    {"text":"lui","startMs":8800,"endMs":9110},
+    {"text":"contemplé","startMs":9110,"endMs":9760},
+    {"text":"de","startMs":9760,"endMs":9880},
+    {"text":"demeure","startMs":9880,"endMs":10330},
+    {"text":"plus","startMs":10330,"endMs":10510},
+    {"text":"convenable","startMs":10510,"endMs":11420}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "clip": "cv-common_voice_uk_23697426",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Саме","startMs":750,"endMs":1100},
+    {"text":"ця","startMs":1100,"endMs":1360},
+    {"text":"«гуляща","startMs":1360,"endMs":1760},
+    {"text":"дама»","startMs":1760,"endMs":2140},
+    {"text":"повеліла","startMs":2140,"endMs":2610},
+    {"text":"впорядкувати","startMs":2610,"endMs":3330},
+    {"text":"«опис»","startMs":3330,"endMs":3860},
+    {"text":"«великоросійської»","startMs":3860,"endMs":4650},
+    {"text":"історії","startMs":4650,"endMs":5220}
+  ]
+}

@@ -525,6 +525,8 @@ Training and selection runs live in `archive/sp8c/` (git-ignored, AGENTS.md); on
 
 *As built, the labelling server (2026-11-27, #847):* `serve.mjs` serves several languages in one process (`--langs en,de,es,fr`, `--lang` a one-item list; `?lang=` on every call, the first by default, a clip of another language not found, a switch in the page); `--token-file` creates the token once (0600, a new directory 0700; a file others can read, or not 64 hex digits, refused) and reuses it on every restart; `--public-origin https://<host>[:<port>]` accepts exactly that Host and, for a save, the Origin paired with the Host it came on (loopback Host with loopback Origin, public with public), still bound to 127.0.0.1 with the token checked per request; the page's draft is keyed by language and clip only, so saves and drafts survive a restart (`saves_and_draft_survive_restart`).
 
+*Deviation (owner decision 2026-11-28, #815, #847; PROTOCOL.md revision 2):* **labels are MFA-seeded and owner-corrected.** `testdata/speech-gate/seeds/<lang>/<clip>.json` (one per clip, draws and reserves) come from MFA 3.4.4 with MFA's own pretrained models, dictionaries and G2P models (CC BY 4.0, pinned in `seeds/MODELS.json`), not the Task 24 models. They are written and checked by `scripts/speech-seeds.mjs` (+ test). The labelling page pre-fills a clip with no saved label from its seed, and a label records `seed` (the source, or `null`). Revision 2 keeps revision 1's draw, since nothing was scored, and restarts the freeze. It states the bias toward the MFA-trained candidates, and Task 25 reports it.
+
 ### Task 24: MFA references and the boundary-correction retrain (starts; an end candidate) — tier: opus — F (parallel with 23)
 
 **Depends on:** Tasks 1, 9, 12.
