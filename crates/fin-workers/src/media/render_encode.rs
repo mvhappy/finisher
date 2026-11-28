@@ -49,7 +49,7 @@ use fin_codecs::{
     EncodedPacket, EncoderConfig, EncoderSession, FallbackReason, Fed, Gop, Output, ProbeResult,
     RateControl, RawFrame, open_encoder,
 };
-use fin_container::{Mp4Options, Mp4Writer, TrackRef, VideoTrackConfig};
+use fin_container::{CodecConfig, Mp4Options, Mp4Writer, TrackRef, VideoTrackConfig};
 use fin_core::{CoreError, Rational};
 use fin_media::backend::{BackendEntry, EncodePurpose};
 use fin_media::export::fit;
@@ -334,13 +334,38 @@ fn write(
     Ok(())
 }
 
+/// The level measure of an H.264 export's or QA render's stream (6E Task 33; review finding 2:
+/// every encoder's, held to the level its own record signals, at the mux's decode times);
+/// `None` for anything else.
+fn measure(
+    cfg: &EncoderConfig,
+    config: &CodecConfig,
+    timescale: u32,
+) -> Option<fin_codecs::fit::Measure> {
+    let export = matches!(cfg.purpose, EncodePurpose::Export | EncodePurpose::QaRender);
+    let (CodecConfig::Avc { avcc }, VideoCodec::H264, true) = (config, cfg.codec, export) else {
+        return None;
+    };
+    let mbs = u64::from(cfg.size.width.div_ceil(16)) * u64::from(cfg.size.height.div_ceil(16));
+    fin_codecs::fit::Measure::from_avcc(avcc, mbs, u64::from(timescale))
+}
+
+/// What [`start`] made: the file, its video track, the audio track and the level measure.
+type Started<'a> = (
+    Mp4Writer<File>,
+    TrackRef,
+    Option<AudioMux<'a>>,
+    Option<fin_codecs::fit::Measure>,
+);
+
 /// A new output: the file made new, the video track, the audio track from its first packet.
 fn start<'a>(
     session: &mut EncoderSession,
     cfg: &EncoderConfig,
     mux: &ExportMux<'a>,
-) -> Result<(Mp4Writer<File>, TrackRef, Option<AudioMux<'a>>), CoreError> {
+) -> Result<Started<'a>, CoreError> {
     let config = session.config()?;
+    let measure = measure(cfg, &config, mux.track.timescale);
     let opts = Mp4Options {
         moov_reserve: mux.reserve,
         ..Mp4Options::default()
@@ -359,7 +384,7 @@ fn start<'a>(
         Some(a) => Some(AudioMux::new(a, &mut w)?),
         None => None,
     };
-    Ok((w, track, audio))
+    Ok((w, track, audio, measure))
 }
 
 /// One packet out: written, the audio caught up to it, the count reported.
@@ -369,6 +394,8 @@ struct Out<'s, 'a> {
     audio: Option<AudioMux<'a>>,
     t: &'s Track<'static>,
     next: u64,
+    /// The stream's level measure (`measure`): every sample written, checked at the end.
+    measure: Option<fin_codecs::fit::Measure>,
     /// `test-hooks`: the frame whose packet is not written (`test_faults`).
     #[cfg(feature = "test-hooks")]
     drop: Option<u64>,
@@ -388,7 +415,11 @@ impl Out<'_, '_> {
         if dropped {
             self.next += 1;
         } else {
+            let at = self.next as i64 * self.t.tick as i64;
             write(&mut self.w, self.track, self.t, p, &mut self.next, entry)?;
+            if let Some(m) = self.measure.as_mut() {
+                m.sample(at, p.data.len());
+            }
         }
         if let Some(a) = self.audio.as_mut() {
             a.up_to(&mut self.w, self.t, Some(self.next))?;
@@ -414,13 +445,14 @@ fn pass(
     // Every pass (a restart's too) is vouched for before a frame is sent: a fallback that runs
     // on hardware the host did not qualify never encodes.
     vouch(session.entry(), modes(session), mux.qualified, cfg.codec)?;
-    let (w, track, audio) = start(session, cfg, mux)?;
+    let (w, track, audio, measure) = start(session, cfg, mux)?;
     let mut out = Out {
         w,
         track,
         audio,
         t: &mux.track,
         next: 0,
+        measure,
         #[cfg(feature = "test-hooks")]
         drop: super::test_faults::drop_last_video().then(|| frames.saturating_sub(1)),
     };
@@ -464,6 +496,10 @@ fn pass(
     }
     if let Some(a) = out.audio.as_mut() {
         a.up_to(&mut out.w, out.t, None)?;
+    }
+    // No file claiming a level its stream breaks (the caller removes it on an error).
+    if let Some(m) = &out.measure {
+        m.check(session.entry().name)?;
     }
     Ok(Pass::Done(out.w))
 }

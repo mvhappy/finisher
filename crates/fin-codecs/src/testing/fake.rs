@@ -215,6 +215,36 @@ pub enum EncodeBehaviour {
     Slow(u32),
 }
 
+/// An H.264 stream a fake encoder gives instead of its pts packets (6E Task 33's level check,
+/// tested through the mux): an `avcC` record of `profile_idc` and `level_idc`, and packet `n`
+/// of `sizes[n]` bytes (the last size for every later packet), its pts in its first bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct H264Script {
+    pub profile_idc: u8,
+    pub level_idc: u8,
+    pub sizes: Vec<usize>,
+}
+
+impl H264Script {
+    /// A minimal `avcC` record (ISO/IEC 14496-15 §5.3.3.1) with one SPS and one PPS of its
+    /// profile and level, as a muxer takes it.
+    fn avcc(&self) -> Vec<u8> {
+        let sps = [0x67, self.profile_idc, 0, self.level_idc, 0xac];
+        let pps = [0x68, 0xee, 0x3c, 0x80];
+        let mut a = vec![1, self.profile_idc, 0, self.level_idc, 0xff, 0xe1];
+        a.extend((sps.len() as u16).to_be_bytes());
+        a.extend(sps);
+        a.push(1);
+        a.extend((pps.len() as u16).to_be_bytes());
+        a.extend(pps);
+        // High profiles carry the chroma format and bit depths after the sets.
+        if self.profile_idc >= 100 {
+            a.extend([0xfd, 0xf8, 0xf8, 0]);
+        }
+        a
+    }
+}
+
 /// An encoder backend named after a `BACKENDS` entry. Its packets carry the frame's pts as
 /// their bytes, so a test can check that every frame came out.
 pub struct FakeEncoderBackend {
@@ -242,6 +272,8 @@ pub struct FakeEncoderBackend {
     pub adapter: Option<AdapterBinding>,
     /// Its software-held variant (`EncoderBackend::software`; `None`: it has none).
     pub held: Option<Arc<FakeEncoderBackend>>,
+    /// The H.264 stream its sessions give ([`Self::scripting`]; `None`: pts packets).
+    pub script: Option<Arc<H264Script>>,
 }
 
 impl FakeEncoderBackend {
@@ -260,7 +292,14 @@ impl FakeEncoderBackend {
             release: Duration::ZERO,
             adapter: None,
             held: None,
+            script: None,
         }
+    }
+
+    /// Its sessions give `script`'s H.264 stream.
+    pub fn scripting(mut self, script: H264Script) -> Self {
+        self.script = Some(Arc::new(script));
+        self
     }
 
     /// Bound to `adapter` (a hardware encoder of one GPU).
@@ -380,6 +419,7 @@ impl EncoderBackend for FakeEncoderBackend {
             all_key: self.intra && intra,
             release: self.release,
             held: None,
+            script: self.script.clone(),
         }))
     }
 }
@@ -396,6 +436,7 @@ struct FakeEncoder {
     release: Duration,
     /// `Reorder`'s even frame, waiting for the odd one.
     held: Option<EncodedPacket>,
+    script: Option<Arc<H264Script>>,
 }
 
 impl Drop for FakeEncoder {
@@ -411,8 +452,15 @@ impl VideoEncoder for FakeEncoder {
     fn send(&mut self, _frame: &RawFrame, pts: i64, _force_key: bool) -> Result<(), CoreError> {
         let n = self.sent;
         self.sent += 1;
+        let mut data = pts.to_le_bytes().to_vec();
+        if let Some(s) = &self.script {
+            let size = (s.sizes.get(n as usize).or(s.sizes.last()))
+                .copied()
+                .unwrap_or(8);
+            data.resize(size.max(data.len()), 0);
+        }
         let packet = EncodedPacket {
-            data: pts.to_le_bytes().to_vec(),
+            data,
             pts,
             dts: pts,
             keyframe: n == 0 || self.all_key,
@@ -456,7 +504,10 @@ impl VideoEncoder for FakeEncoder {
     }
 
     fn config(&self) -> CodecConfig {
-        CodecConfig::Other { fourcc: *b"fake" }
+        match &self.script {
+            Some(s) => CodecConfig::Avc { avcc: s.avcc() },
+            None => CodecConfig::Other { fourcc: *b"fake" },
+        }
     }
 
     fn hardware(&self) -> Option<bool> {

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use fin_audio::PcmSource;
 use fin_codecs::audio::{AudioLimits, AudioReader};
 use fin_codecs::av1::SvtBackend;
-use fin_codecs::testing::fake::{EncodeBehaviour, FakeEncoderBackend};
+use fin_codecs::testing::fake::{EncodeBehaviour, FakeEncoderBackend, H264Script};
 use fin_codecs::{DecoderBackend, EncoderBackend, FrameReader};
 use fin_compositor::Nv12Frame;
 use fin_container::{Demuxer, Limits};
@@ -290,6 +290,77 @@ fn export_config_is_the_templates() {
     assert_eq!(gop_frames(2000, ntsc).unwrap(), 60);
     assert_eq!(gop_frames(500, Rational::from_int(25)).unwrap(), 13);
     assert_eq!(gop_frames(1, Rational::from_int(24)).unwrap(), 1);
+}
+
+/// Review finding 2 (6E Task 33; the judge's ruling: an export never signals a level its stream
+/// breaks): the mux holds every H.264 export to the level its own `avcC` record signals, at the
+/// mux's decode times, whatever the encoder (a scripted one here, as Media Foundation's or
+/// VideoToolbox's). A second of the social template (1080 × 1920 at 30 fps, High 4.0): small
+/// packets are written whole; an IDR of 7 Mbit (past 4.0's MinCR limit of 6,266,880 bits for
+/// access unit 0) fails `ENCODE_FAILED {reason: level, limit: minCr}` with 4.1 as the level that
+/// fits, and packets of 2 Mbit (60 Mbit in a second, past 25 Mb/s through 31.25 Mbit) fail on the
+/// reference decoder (`limit: hrd`); neither leaves a file.
+#[test]
+fn an_h264_export_past_its_level_fails_at_the_mux() {
+    let t = find("social-9x16-1080p").unwrap();
+    let size = Size::new(1080, 1920);
+    let cfg = export_config(t, size, Rational::from_int(30), RenderPurpose::Export).unwrap();
+    let (j, r) = (job(), range(1));
+    let m = mux(&j.job, &r, None);
+    let export_of = |sizes: Vec<usize>| {
+        let script = H264Script {
+            profile_idc: 100,
+            level_idc: 40,
+            sizes,
+        };
+        let fake = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).scripting(script);
+        let caps = probe(vec![fake.arc()]);
+        export(
+            &caps,
+            &cfg,
+            &m,
+            &mut Pattern::new(size, 30),
+            &mut Ctl::default(),
+            None,
+        )
+    };
+    export_of(vec![6_250]).unwrap();
+    assert!(m.path.exists(), "a stream within 4.0 is written");
+    let e = export_of(vec![875_000, 6_250]).unwrap_err();
+    assert_eq!(
+        (
+            e.code.as_str(),
+            &e.details["reason"],
+            &e.details["level"],
+            &e.details["limit"]
+        ),
+        (
+            "ENCODE_FAILED",
+            &json!("level"),
+            &json!("4.0"),
+            &json!("minCr")
+        ),
+        "{e:?}"
+    );
+    assert_eq!(
+        (&e.details["fits"], &e.details["accessUnit"]),
+        (&json!("4.1"), &json!(0))
+    );
+    assert!(
+        e.details["fix"].as_str().unwrap_or("").contains("av1-web"),
+        "{e:?}"
+    );
+    assert!(!m.path.exists(), "no file claiming 4.0");
+    let e = export_of(vec![250_000]).unwrap_err();
+    assert_eq!(
+        (&e.details["reason"], &e.details["limit"]),
+        (&json!("level"), &json!("hrd"))
+    );
+    assert!(
+        e.details["worstSecondBits"].as_u64().unwrap() >= 60_000_000,
+        "{e:?}"
+    );
+    assert!(!m.path.exists(), "no file claiming 4.0");
 }
 
 // ---------------------------------------------------------------------------------------------

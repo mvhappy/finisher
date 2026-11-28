@@ -16,10 +16,11 @@
 //! `audio` booleans for `tracks`, strings or null for `editList`; `got`/`want` any JSON).
 //! Its `reason: level` (6E Task 33, the judge's ruling of 2026-11-28: an export never signals a
 //! level its stream violates) is raised by VideoToolbox's session for a level it cannot signal
-//! (`level`: the level, or null) and by a Media Foundation export whose measured stream breaks
-//! the level it signals (`fin_codecs::fit`): `level` the level signalled, `fits` the smallest
-//! level whose reference decoder admits the stream (null past 6.2), `worstSecondBits` its worst
-//! second; the fix offers `av1-web`. Failing is the interim until the owner decides whether such
+//! (`level`: the level, or null) and by the export's mux for any H.264 export whose measured
+//! stream breaks the level its record signals (`fin_codecs::fit::Measure`): `level` the level
+//! signalled, `fits` the smallest level that admits the stream (null past 6.2), `limit` `hrd`
+//! (its reference decoder) or `minCr` (an access unit past its compression ratio),
+//! `accessUnit` where, `worstSecondBits` its worst second; the fix offers `av1-web`. Failing is the interim until the owner decides whether such
 //! a stream is re-signalled at `fits` instead.
 
 use schemars::JsonSchema;

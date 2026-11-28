@@ -19,8 +19,10 @@
 //!
 //! Integer maths: a buffer's fill is kept in bits × `timescale`, so every removal time is exact.
 
+use fin_core::CoreError;
 use fin_media::export::fit::{H264Level, h264_levels, min_cr_applies};
 use fin_media::jobs::Profile;
+use serde_json::json;
 
 /// What a stream is, for its level's limits: its profile (Table A-2's `cpbBrVclFactor`: the
 /// units of MaxBR and MaxCPB), its frame in macroblocks, and the ticks a second of its decode
@@ -190,6 +192,118 @@ pub fn level_fit(aus: &[AccessUnit], shape: Shape, level: H264Level) -> LevelFit
     }
 }
 
+/// The H.264 profile a record's `profile_idc` names (Annex A): Baseline 66, Main 77 (Extended
+/// 88 as Main: the same `cpbBrVclFactor`), High 100, High 10 110, High 4:2:2 122; High 4:4:4
+/// (244) and CAVLC 4:4:4 Intra (44) as High 4:2:2 (factor 4000, no MinCR); anything else High.
+pub fn h264_profile(profile_idc: u8) -> Profile {
+    match profile_idc {
+        66 => Profile::Baseline,
+        77 | 88 => Profile::Main,
+        110 => Profile::High10,
+        122 | 244 | 44 => Profile::High422,
+        _ => Profile::High,
+    }
+}
+
+/// An H.264 export's stream as the mux writes it, held to the level its own `avcC` record
+/// signals (review finding 2: every encoder's, Media Foundation's and VideoToolbox's alike).
+///
+/// What is counted is each whole sample as written, its 4-byte NAL lengths and any SEI
+/// included, against the VCL `cpbBrVclFactor` limits: a little more than the VCL bits the level
+/// holds, so the check errs on the side of refusing (review finding 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Measure {
+    level: H264Level,
+    shape: Shape,
+    aus: Vec<AccessUnit>,
+}
+
+impl Measure {
+    /// The measure of a stream whose record is `avcc` (ISO/IEC 14496-15: `profile_idc` at byte 1,
+    /// `level_idc` at byte 3), of frames of `frame_mbs` macroblocks, decode times in `timescale`
+    /// ticks; `None` for a record too short to name them.
+    pub fn from_avcc(avcc: &[u8], frame_mbs: u64, timescale: u64) -> Option<Measure> {
+        let (&profile_idc, &level_idc) = (avcc.get(1)?, avcc.get(3)?);
+        Some(Measure {
+            level: H264Level { idc: level_idc },
+            shape: Shape {
+                profile: h264_profile(profile_idc),
+                frame_mbs,
+                timescale,
+            },
+            aus: Vec::new(),
+        })
+    }
+
+    /// One sample written at `dts` of `bytes`.
+    pub fn sample(&mut self, dts: i64, bytes: usize) {
+        self.aus.push(AccessUnit {
+            dts,
+            bits: 8 * bytes as u64,
+        });
+    }
+
+    /// `Ok` when the stream fits the level it signals, else [`level_error`].
+    pub fn check(&self, backend: &str) -> Result<(), CoreError> {
+        let f = level_fit(&self.aus, self.shape, self.level);
+        if f.fits {
+            return Ok(());
+        }
+        Err(level_error(backend, self.level, self.shape.profile, &f))
+    }
+}
+
+/// `ENCODE_FAILED {reason: level}` for a stream that breaks the `level` it signals (6E Task 33;
+/// the judge's ruling of 2026-11-28; failing is the interim until the owner decides whether
+/// such a stream is re-signalled at the smallest level that fits): `level`, `fits` (that level,
+/// or null past 6.2), `limit` (`hrd`: its reference decoder underflowed; `minCr`: an access unit
+/// past its compression ratio), `accessUnit` (where) and `worstSecondBits`.
+pub fn level_error(backend: &str, level: H264Level, profile: Profile, f: &LevelFit) -> CoreError {
+    let mbit = |bits: u64| bits as f64 / 1e6;
+    let (limit, at, why) = match (f.underflow, f.oversize) {
+        (Some(u), _) => (
+            "hrd",
+            u.index,
+            format!(
+                "its worst second holds {:.1} Mbit and level {level} reads {:.1} Mbit a second",
+                mbit(f.worst_second),
+                mbit(level.max_bitrate(profile).unwrap_or(0))
+            ),
+        ),
+        (None, o) => {
+            let o = o.unwrap_or(Oversize {
+                index: 0,
+                bits: 0,
+                limit: 0,
+            });
+            (
+                "minCr",
+                o.index,
+                format!(
+                    "access unit {} holds {:.2} Mbit, past level {level}'s {:.2}",
+                    o.index,
+                    mbit(o.bits),
+                    mbit(o.limit)
+                ),
+            )
+        }
+    };
+    CoreError::new(
+        "ENCODE_FAILED",
+        format!("the export's H.264 stream breaks level {level}, which it signals: {why}"),
+    )
+    .with_details(json!({
+        "backend": backend,
+        "reason": "level",
+        "level": level.to_string(),
+        "fits": f.smallest.map(|l| l.to_string()),
+        "limit": limit,
+        "accessUnit": at,
+        "worstSecondBits": f.worst_second,
+    }))
+    .with_fix("export with `av1-web`, or at a lower bitrate or from less grainy footage")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +352,43 @@ mod tests {
             ..social()
         };
         assert!(level_fit(&aus, high10, L40).fits);
+    }
+
+    /// Review finding 2: the mux's measure takes the level and the profile from the stream's own
+    /// `avcC` record (`profile_idc` at byte 1, `level_idc` at byte 3), so a Main 4.0 record is
+    /// held to Main's limits; its error names the limit broken and where.
+    #[test]
+    fn the_measure_reads_the_record() {
+        assert_eq!(h264_profile(66), Profile::Baseline);
+        assert_eq!(h264_profile(77), Profile::Main);
+        assert_eq!(h264_profile(100), Profile::High);
+        assert_eq!(h264_profile(110), Profile::High10);
+        assert_eq!(h264_profile(122), Profile::High422);
+        assert!(
+            Measure::from_avcc(&[1, 100, 0], 99, 30).is_none(),
+            "too short"
+        );
+        // 23 Mb/s for 15 s: High 4.0 admits it, Main 4.0 does not (the B2 stream).
+        let measure = |profile_idc| {
+            let mut m = Measure::from_avcc(&[1, profile_idc, 0, 40, 0xff], 99, 30).unwrap();
+            for (i, a) in steady(450, 23_000_000 / 30).iter().enumerate() {
+                m.sample(i as i64, (a.bits / 8) as usize);
+            }
+            m
+        };
+        assert!(measure(100).check("mf-ms").is_ok());
+        let e = measure(77).check("mf-ms").unwrap_err();
+        assert_eq!(e.code, "ENCODE_FAILED");
+        assert_eq!(
+            (
+                &e.details["reason"],
+                &e.details["level"],
+                &e.details["fits"],
+                &e.details["limit"]
+            ),
+            (&json!("level"), &json!("4.0"), &json!("4.1"), &json!("hrd"))
+        );
+        assert!(e.fix.unwrap().contains("av1-web"));
     }
 
     /// Review B2: the same stream, steady at 23 Mb/s for 15 s, against level 4.0 of two

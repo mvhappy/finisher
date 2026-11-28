@@ -918,9 +918,10 @@ fn export_on_light_grain_fits_its_level() {
 
 /// 6E Task 33 (the judge's ruling of 2026-11-28): an export's stream that breaks the level it
 /// signals is detected, whatever the encoder's rate settings made of it. Five seconds of ±32
-/// grain at 12 Mb/s on each MF encoder: the session's end is `ENCODE_FAILED {reason: level}`
-/// naming level 4.0, the smallest level that fits (or none) and the worst second, with a fix.
-/// The numbers depend on the driver: printed, not asserted.
+/// grain at 12 Mb/s on each MF encoder, measured as the export's mux measures it (the record's
+/// own level and profile, `fin_codecs::fit::Measure`): not within level 4.0, and the error the
+/// mux raises is `ENCODE_FAILED {reason: level}` naming 4.0, with a fix. The numbers depend on
+/// the driver: printed, not asserted.
 #[test]
 fn export_on_heavy_grain_is_detected_past_its_level() {
     let _h = hooks();
@@ -933,12 +934,17 @@ fn export_on_heavy_grain_is_detected_past_its_level() {
     );
     let mut results = Vec::new();
     for (name, mut s) in each_export_encoder(&c) {
-        let r = encode_all(&mut s, 150, |i| grain_frame(social, i, 32)).map(|p| p.len());
+        let CodecConfig::Avc { avcc } = s.config().unwrap() else {
+            panic!("{name}: not avcC")
+        };
+        let packets = encode_all(&mut s, 150, |i| grain_frame(social, i, 32)).unwrap();
+        let mut m = fit::Measure::from_avcc(&avcc, 68 * 120, 30).unwrap();
+        for (i, p) in packets.iter().enumerate() {
+            m.sample(i as i64, p.data.len());
+        }
+        let r = m.check(name);
         if let Err(e) = &r {
-            eprintln!(
-                "{name}: ±32 grain at 12 Mb/s: {} {} (worst second {:?} bits)",
-                e.code, e.details, e.details["worstSecondBits"]
-            );
+            eprintln!("{name}: ±32 grain at 12 Mb/s: {} {}", e.code, e.details);
         }
         results.push((name, r));
     }
