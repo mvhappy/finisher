@@ -73,7 +73,7 @@ export function offers(row: Pick<AnalyzerRow, "contribution" | "models">, langua
   return !row.models.some((m) => m.languages != null) || row.models.some((m) => lists(m, language));
 }
 
-const unsupported = (language: string | undefined, supported: ReadonlyArray<string> = []): FinError =>
+export const unsupported = (language: string | undefined, supported: ReadonlyArray<string> = []): FinError =>
   finError(
     "ANALYSIS_LANGUAGE_UNSUPPORTED",
     supported.length === 0 ? "no language passes this analyzer's quality gate yet" : `this analyzer does not run ${language}`,

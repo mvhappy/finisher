@@ -36,7 +36,7 @@ import { analysisArtifactRef, analyzeResultCheck } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { AnalysesService } from "../../analysis/api.ts";
 import { analyzersFor, qualifiedAnalyzer } from "../../analysis/choose.ts";
-import { detectedLanguageError, gated, offeredLanguages, PICKER_FIX, subsetRefusal } from "../../analysis/model-choice.ts";
+import { detectedLanguageError, gated, offeredLanguages, PICKER_FIX, subsetRefusal, unsupported } from "../../analysis/model-choice.ts";
 import type { OrtRuntime } from "../../analysis/ort.ts";
 import { finError, toFinError } from "../../errors.ts";
 import { coldPluginKind, type ColdHandle } from "../../plugins/host/cold.ts";
@@ -194,8 +194,7 @@ function prepareAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun 
     const row = fullRow(manifest, analyzer, job.via?.plugin);
     const refusal = subsetRefusal(row, p.recipe.input.language ?? undefined, p.models, (sha) => d.chosen(plugin, sha));
     if (refusal === "unsupported") {
-      const supported = gated(row) ? [] : offeredLanguages(row);
-      return yield* Effect.fail(finError("ANALYSIS_LANGUAGE_UNSUPPORTED", supported.length === 0 ? "no language passes this analyzer's quality gate yet" : "this analyzer does not run that language", { language: p.recipe.input.language ?? "und", supported }));
+      return yield* Effect.fail(unsupported(p.recipe.input.language ?? undefined, gated(row) ? [] : offeredLanguages(row)));
     }
     if (refusal === "models") return yield* Effect.fail(paramsInvalid("models", "is not the models a run in its language uses"));
     if (refusal === "notChosen") {

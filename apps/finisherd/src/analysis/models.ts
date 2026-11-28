@@ -69,6 +69,9 @@ function languagesOf(k: Known): string[] | undefined {
 /** A row's `received` is written at most every this many bytes (watchers see every event). */
 const ROW_EVERY = 8 * 1024 * 1024;
 
+/** `{partialBytes}` when a stopped download kept some (read once per row). */
+const partialOf = (bytes: number): { readonly partialBytes?: number } => (bytes > 0 ? { partialBytes: bytes } : {});
+
 export class ModelManager {
   readonly #deps: ModelManagerDeps;
   readonly #known = new Map<string, Known>();
@@ -230,7 +233,7 @@ export class ModelManager {
       ...(row?.error == null ? {} : { error: JSON.parse(row.error) }),
       ...(row?.last_used_at == null ? {} : { lastUsedAt: row.last_used_at }),
       // What a stopped download kept for resume (re-check O5); `models.rm` deletes it.
-      ...(row?.state === "failed" && this.#partial(sha256) > 0 ? { partialBytes: this.#partial(sha256) } : {}),
+      ...partialOf(row?.state === "failed" ? this.#partial(sha256) : 0),
     };
   }
 

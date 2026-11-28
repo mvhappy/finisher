@@ -641,6 +641,9 @@ describe("job.submit", () => {
     const run = r.cold.run(writes(), { models: [{ id: "vad", sha256: vad.sha256, files: ["vad.onnx"] }], language: "en" });
     const got = await submit(r, caller, run);
     expect(got.ok || got.error).toMatchObject({ code: "ANALYSIS_LANGUAGE_UNSUPPORTED", details: { language: "en", supported: [] } });
+    // The selection's own wording, as at the job's prepare (review of the re-check); a plugin
+    // call's error carries no fix.
+    expect(got.ok || got.error).toMatchObject({ message: "no language passes this analyzer's quality gate yet" });
     expect(r.cold.host.calls.submits.chains()).toBe(0);
   });
 

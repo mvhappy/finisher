@@ -259,7 +259,7 @@ describe("plugin.analyze v1", () => {
     mkdirSync(rig.modelDir(SHA_A), { recursive: true });
     const models = [{ id: "vad", sha256: SHA_A, files: ["vad.onnx"] }];
     const refused = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(writes(), { models, language: "en" }), { priority: "normal" })).id);
-    expect(errorOf(refused)).toMatchObject({ code: "ANALYSIS_LANGUAGE_UNSUPPORTED", details: { language: "en", supported: [] } });
+    expect(errorOf(refused)).toMatchObject({ code: "ANALYSIS_LANGUAGE_UNSUPPORTED", details: { language: "en", supported: [] }, fix: "no language passes this analyzer's quality gate yet" });
     // The analyzer source offering en (as a test-hooks build's FIN_TEST_SPEECH_LANGUAGES does): it runs.
     const row = { id: `${ID}:transcribe`, plugin: { id: ID, version: VERSION, source: "registry", bundled: true }, grants: GRANTS, contribution: { ...gated, appliesTo: { ...gated.appliesTo, languages: ["en"] } } as never, models: [vad as never] };
     const undo = setAnalyzerSource(() => [row]);
