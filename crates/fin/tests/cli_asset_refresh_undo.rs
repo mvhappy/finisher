@@ -39,7 +39,8 @@ fn server() -> Scripted {
             json!([{ "asset": "a1", "fingerprint": format!("fp-{n}"), "refreshTxId": tx }])
         );
         left.pop();
-        a["refreshUndone"]["txId"] = json!(format!("refresh-undo-x.{tx}"));
+        a["refreshUndone"]["txId"] =
+            json!(format!("refresh-undo-01jf00000000000000000000zz.a1.{tx}"));
         a["refreshUndone"]["rev"] = json!(10 + n);
         Reply::Ok(json!({ "assets": [a] }))
     })
@@ -87,7 +88,7 @@ fn fin_asset_refresh_undo_asks_then_undoes_the_latest() {
     assert_eq!(run.json["kind"], "undone", "{}", run.json);
     assert_eq!(
         run.json["assets"][0]["refreshUndone"],
-        json!({ "refreshTxId": "t2", "txId": "refresh-undo-x.t2", "rev": 12 })
+        json!({ "refreshTxId": "t2", "txId": "refresh-undo-01jf00000000000000000000zz.a1.t2", "rev": 12 })
     );
     assert_eq!(run.json["assets"][0]["to"], "fp-1");
     let calls = refresh_calls(&s);
