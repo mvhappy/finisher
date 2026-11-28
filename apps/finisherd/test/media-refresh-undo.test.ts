@@ -4,15 +4,18 @@
 // fingerprint declined, the vetted row back, the `refresh:<txId>` pins released. Over the real
 // engine, probe and vetted record (`support/refresh-harness.ts`).
 import type { FinError, Principal } from "@finisher/contracts";
-import { MediaCache } from "@finisher/fin-node";
-import { mkdirSync } from "node:fs";
+import { SCHEMA_VERSION } from "@finisher/core-types";
+import { blake3Hex, MediaCache, probe } from "@finisher/fin-node";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import { REFRESH_AUTHOR } from "../src/media/refresh.ts";
+import type { CommitReach } from "../src/media/template-gate.ts";
+import { commitGateOf } from "../src/media/wiring.ts";
 import { type MediaRefreshAnswer, type MediaRefreshRequest, mediaRefresh } from "../src/media/refresh-rpc.ts";
 import { writeEntry } from "./support/media-entry.ts";
-import { type S, setup, useRefreshHarness } from "./support/refresh-harness.ts";
+import { type S, setup, tx, useRefreshHarness } from "./support/refresh-harness.ts";
 
 useRefreshHarness();
 
@@ -21,10 +24,18 @@ const AGENT = { ...PERSON, kind: "agent", id: "01jf00000000000000000sess9", huma
 const MCP = { ...PERSON, kind: "mcp", id: "m1", human: false } as unknown as Principal;
 
 const deps = (s: S) => ({ ...s.deps, vetted: s.vetted, declined: s.declined, auto: s.auto });
-const undo = (s: S, req: Partial<MediaRefreshRequest> = {}, who: Principal = PERSON) =>
+const call = (s: S, req: Partial<MediaRefreshRequest> = {}, who: Principal = PERSON) =>
   Effect.runPromise(mediaRefresh(deps(s), who, undefined, { projectId: s.pid, branch: "main", asset: s.asset, action: "undo", author: "owner", ...req })) as Promise<MediaRefreshAnswer>;
+/** As the CLI: the dry run, then the real call binding what it showed (the record's fingerprint and the refresh). */
+async function undo(s: S, req: Partial<MediaRefreshRequest> = {}, who: Principal = PERSON): Promise<MediaRefreshAnswer> {
+  if (req.dryRun === true || req.expect !== undefined) return call(s, req, who);
+  const [seen] = (await call(s, { ...req, dryRun: true }, who)).assets;
+  return call(s, { ...req, expect: [{ asset: s.asset, fingerprint: seen!.fingerprint, refreshTxId: seen!.refreshUndone!.refreshTxId }] }, who);
+}
 const fails = (s: S, req: Partial<MediaRefreshRequest> = {}, who: Principal = PERSON) =>
   Effect.runPromise(Effect.flip(mediaRefresh(deps(s), who, undefined, { projectId: s.pid, branch: "main", asset: s.asset, action: "undo", author: "owner", ...req }))) as Promise<FinError>;
+/** A real call confirming the record's fingerprint now (what a dry run that failed could not list). */
+const failsSeen = async (s: S) => fails(s, { expect: [{ asset: s.asset, fingerprint: (await s.read()).fingerprint }] });
 
 /** The clip rewritten `seconds` long and refreshed on its own. */
 async function refreshed(s: S, seconds: number) {
@@ -33,6 +44,14 @@ async function refreshed(s: S, seconds: number) {
   const [r] = await s.consider();
   if (r === undefined || !("refreshed" in r)) throw new Error(`expected a refresh, got ${JSON.stringify(r)}`);
   return { was, txId: r.refreshed.txId, to: r.refreshed.fingerprint };
+}
+
+/** A commit straight to the engine (past the commit gate), told to the aftermath as `onCommitted` would. */
+async function commits(s: S, txId: string, ops: unknown[], author = "test") {
+  const head = await s.snapshot();
+  const done = JSON.parse(await s.engine.commit(JSON.stringify({ ...JSON.parse(tx(txId, head.rev, ops)), author })));
+  s.after.committed(s.pid, done);
+  return done;
 }
 
 describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
@@ -76,7 +95,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     expect(await s.read()).toEqual(first.was);
     expect([...s.declined.list(s.pid, s.asset)].sort()).toEqual([first.to, second.to].sort());
     expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(first.was.fingerprint);
-    const e = await fails(s);
+    const e = await failsSeen(s);
     expect([e.code, e.details]).toEqual(["INVALID_REQUEST", expect.objectContaining({ field: "action", reason: "nothingToUndo" })]);
   }, 60_000);
 
@@ -89,9 +108,24 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     expect((await s.read()).fingerprint).toBe(first.was.fingerprint);
   }, 60_000);
 
+  test("a_real_undo_binds_what_the_dry_run_showed", async () => {
+    const s = await setup();
+    const first = await refreshed(s, 5);
+    const [seen] = (await undo(s, { dryRun: true })).assets;
+    const rev = (await s.snapshot()).rev;
+    // No `expect`: refused, nothing written.
+    const e = await fails(s);
+    expect([e.code, e.details]).toEqual(["INVALID_REQUEST", expect.objectContaining({ field: "expect", reason: "missing" })]);
+    // Another refresh since the dry run (the file changed again): the one shown is no longer the latest.
+    const second = await refreshed(s, 6);
+    const moved = await fails(s, { expect: [{ asset: s.asset, fingerprint: second.to, refreshTxId: seen!.refreshUndone!.refreshTxId }] });
+    expect([moved.code, moved.details]).toEqual(["INVALID_REQUEST", expect.objectContaining({ field: "expect", reason: "changed", txId: second.txId, expected: first.txId })]);
+    expect((await s.snapshot()).rev).toBe(rev + 1);
+  }, 60_000);
+
   test("nothing_to_undo_without_a_refresh", async () => {
     const s = await setup();
-    const e = await fails(s);
+    const e = await failsSeen(s);
     expect([e.code, e.details]).toEqual(["INVALID_REQUEST", expect.objectContaining({ field: "action", reason: "nothingToUndo", asset: s.asset })]);
   }, 60_000);
 
@@ -103,7 +137,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     const seen = await Effect.runPromise(mediaRefresh(deps(s), PERSON, undefined, { projectId: s.pid, branch: "main", asset: s.asset, dryRun: true }));
     await Effect.runPromise(mediaRefresh(deps(s), PERSON, undefined, { projectId: s.pid, branch: "main", asset: s.asset, expect: [{ asset: s.asset, fingerprint: seen.assets[0]!.to! }], author: "owner" }));
     const rev = (await s.snapshot()).rev;
-    const e = await fails(s);
+    const e = await failsSeen(s);
     expect([e.code, e.details]).toEqual(["INVALID_REQUEST", expect.objectContaining({ field: "asset", reason: "changed", txId })]);
     expect((await s.snapshot()).rev).toBe(rev);
   }, 60_000);
@@ -124,5 +158,67 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     for (const who of [AGENT, MCP]) expect((await fails(s, {}, who)).code).toBe("SCOPE_DENIED");
     const e = await fails(s, { asset: undefined, all: true });
     expect([e.code, e.details]).toEqual(["INVALID_REQUEST", expect.objectContaining({ field: "asset", reason: "missing" })]);
+  }, 60_000);
+
+  test("a_client_commit_naming_a_revert_txid_is_refused", async () => {
+    // Only the server writes a revert (`refresh-undo-<x>.<txId>`): a client's commit, dry or not, is refused at the gate.
+    const gate = commitGateOf(undefined, () => Effect.void);
+    const forged = { txId: "refresh-undo-z.t-refresh", author: "agent:editor:s1", branch: "main", baseRev: 2, schemaVersion: SCHEMA_VERSION, ops: [] };
+    const reach = { principal: AGENT, projects: {} } as unknown as CommitReach;
+    const roots = { project: "/p", libraries: {}, folders: {} };
+    for (const g of [gate, gate.dry!]) {
+      const e = await Effect.runPromise(Effect.flip(g("p", roots, forged, reach)));
+      expect([e.code, e.details]).toEqual(["INVALID_OP", expect.objectContaining({ field: "txId", reason: "reserved" })]);
+    }
+    // The server's own commit (`refresh-undo.ts`: no reach) passes.
+    await Effect.runPromise(gate("p", roots, forged, undefined));
+  });
+
+  test("a_forged_revert_neither_declines_nor_unpins", async () => {
+    const s = await setup();
+    const { txId, to } = await refreshed(s, 5);
+    // An agent's harmless edit under a revert's txId, past the gate: not a person's revert.
+    const timeline = ((await s.snapshot()) as unknown as { project: { timelines: Array<{ id: string }> } }).project.timelines[0]!.id;
+    await commits(s, `refresh-undo-z.${txId}`, [{ op: "track.add", id: "$t", timeline, kind: "video" }], "agent:editor:s1");
+    expect(s.after.holds(txId)).toBe(true);
+    expect(s.declined.list(s.pid, s.asset)).toEqual([]);
+    expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
+    // Nor does `--undo` take the refresh for reverted.
+    expect((await undo(s)).assets[0]?.refreshUndone?.refreshTxId).toBe(txId);
+  }, 60_000);
+
+  test("undo_after_its_revert_was_undone_redone_and_undone_again", async () => {
+    const s = await setup();
+    const { was, txId, to } = await refreshed(s, 5);
+    await undo(s);
+    // The person's own undo (the refresh back), redo (reverted again) and undo (back again).
+    await s.history("undo", { txId: "v1", author: "owner" });
+    await s.history("redo", { txId: "w1", author: "owner" });
+    await s.history("undo", { txId: "x1", author: "owner" });
+    expect((await s.read()).fingerprint).toBe(to);
+    expect((await undo(s)).assets[0]?.refreshUndone?.refreshTxId).toBe(txId);
+    expect(await s.read()).toEqual(was);
+  }, 60_000);
+
+  test("undo_keeps_a_hash_set_after_the_asset_was_added", async () => {
+    const s = await setup();
+    const added = await s.read();
+    const contentHash = `blake3:${blake3Hex(readFileSync(s.clip))}`;
+    await commits(s, "t-hash", [{ op: "asset.hash", id: s.asset, fingerprint: added.fingerprint, contentHash }], "system:hash");
+    const { was } = await refreshed(s, 5);
+    expect((was as { contentHash?: string }).contentHash).toBe(contentHash);
+    await undo(s);
+    expect(await s.read()).toEqual(was);
+  }, 60_000);
+
+  test("undo_keeps_the_streams_a_reprobe_set", async () => {
+    // Added without its audio (as before a probe knew it), then reprobed: the audio is the asset's.
+    const s = await setup({ recorded: ({ audio: _, ...p }) => p });
+    const p = JSON.parse(await probe(s.clip)) as { video: unknown; audio: unknown };
+    await commits(s, "t-reprobe", [{ op: "asset.reprobe", asset: s.asset, video: p.video, audio: p.audio }], "system:reprobe");
+    const { was } = await refreshed(s, 5);
+    expect((was as { audio?: unknown }).audio).toBeDefined();
+    await undo(s);
+    expect(await s.read()).toEqual(was);
   }, 60_000);
 });

@@ -218,7 +218,12 @@ fn undo(
                 .with_fix("run fin asset refresh --undo again and answer y to go ahead"),
         );
     }
-    req["expect"] = json!([{ "asset": asset, "fingerprint": first["fingerprint"] }]);
+    // What the person confirmed: the record's fingerprint and the refresh the dry run showed.
+    req["expect"] = json!([{
+        "asset": asset,
+        "fingerprint": first["fingerprint"],
+        "refreshTxId": first["refreshUndone"]["refreshTxId"],
+    }]);
     let done = backend.project_call("media.refresh", req)?;
     let rev = plain(&done["assets"][0]["refreshUndone"]["rev"]);
     let lines = vec![format!(

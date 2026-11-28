@@ -136,6 +136,7 @@ export async function setup(opts: Setup = {}) {
           },
           catch: toFinError,
         }),
+      snapshotAt: (_: string, b: string, rev: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshotAt(b, rev)), catch: toFinError }),
       commit: (_: string, t: { author: string; ops: Array<Record<string, unknown>> }, _g: unknown, meta: unknown, _reach: unknown, dryRun = false) =>
         Effect.tryPromise({
           try: async () => {

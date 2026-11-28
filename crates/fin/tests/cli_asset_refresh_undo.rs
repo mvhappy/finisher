@@ -36,7 +36,7 @@ fn server() -> Scripted {
         }
         assert_eq!(
             payload["expect"],
-            json!([{ "asset": "a1", "fingerprint": format!("fp-{n}") }])
+            json!([{ "asset": "a1", "fingerprint": format!("fp-{n}"), "refreshTxId": tx }])
         );
         left.pop();
         a["refreshUndone"]["txId"] = json!(format!("refresh-undo-x.{tx}"));

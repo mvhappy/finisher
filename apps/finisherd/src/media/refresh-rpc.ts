@@ -39,7 +39,7 @@ export interface MediaRefreshRequest {
   readonly branch: string;
   readonly asset?: string | undefined;
   readonly all?: boolean | undefined;
-  readonly expect?: ReadonlyArray<{ readonly asset: string; readonly fingerprint: string }> | undefined;
+  readonly expect?: ReadonlyArray<{ readonly asset: string; readonly fingerprint: string; readonly refreshTxId?: string | undefined }> | undefined;
   readonly dryRun?: boolean | undefined;
   readonly action?: "keep" | "relink" | "undo" | undefined;
   readonly author?: string | undefined;
@@ -47,7 +47,7 @@ export interface MediaRefreshRequest {
 
 export interface MediaRefreshDeps extends RefreshDeps {
   /** The log too: `undo` finds the refresh there (`refresh-undo.ts`). */
-  readonly registry: RefreshDeps["registry"] & Pick<ProjectRegistryShape, "historyLog">;
+  readonly registry: RefreshDeps["registry"] & Pick<ProjectRegistryShape, "historyLog" | "snapshotAt">;
   readonly vetted?: Pick<VettedOriginals, "refreshed">;
   /** Where a keep is remembered (`declined.ts`); without it a keep is refused as unavailable. */
   readonly declined?: Pick<DeclinedFiles, "add">;
@@ -183,7 +183,10 @@ export function mediaRefresh(deps: MediaRefreshDeps, principal: Principal | unde
     const author = req.author ?? (principal === undefined ? "local" : `${principal.kind}:${principal.id}`);
     if (req.action === "undo") {
       if (req.asset === undefined) return yield* Effect.fail(finError("INVALID_REQUEST", "an undo names one asset", { field: "asset", reason: "missing" }, "pass the asset whose refresh to undo: fin asset refresh <asset> --undo"));
-      const undone = yield* undoRefresh(deps, { projectId: req.projectId, branch, asset: req.asset, author, meta, dryRun: req.dryRun, expect: req.expect?.find((e) => e.asset === req.asset)?.fingerprint });
+      const seen = req.expect?.find((e) => e.asset === req.asset);
+      // A real undo binds what the dry run showed, as a refresh, a keep and a relink do.
+      if (req.dryRun !== true && seen === undefined) return yield* Effect.fail(finError("INVALID_REQUEST", `expect names nothing for asset ${req.asset}`, { field: "expect", reason: "missing", asset: req.asset }, "run fin asset refresh <asset> --undo --dry-run and pass what it lists"));
+      const undone = yield* undoRefresh(deps, { projectId: req.projectId, branch, asset: req.asset, author, meta, dryRun: req.dryRun, expect: seen?.fingerprint, expectRefresh: seen?.refreshTxId });
       return req.dryRun === true ? { assets: [undone], dryRun: true } : { assets: [undone] };
     }
     const snap = yield* deps.registry.snapshot(req.projectId, branch);

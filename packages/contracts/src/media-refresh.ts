@@ -16,8 +16,11 @@ export const MediaRefreshPayload = Schema.Struct({
   branch: Schema.String,
   asset: Schema.optional(Schema.String),
   all: Schema.optional(Schema.Boolean),
-  /** What the person saw: each asset's new file fingerprint (from the dry run). Required for a real call. */
-  expect: Schema.optional(Schema.Array(Schema.Struct({ asset: Schema.String, fingerprint: Schema.String }))),
+  /**
+   * What the person saw: each asset's new file fingerprint (from the dry run). Required for a real
+   * call. An undo's is the record's fingerprint now and `refreshTxId`, the refresh it showed.
+   */
+  expect: Schema.optional(Schema.Array(Schema.Struct({ asset: Schema.String, fingerprint: Schema.String, refreshTxId: Schema.optional(Schema.String) }))),
   dryRun: Schema.optional(Schema.Boolean),
   action: Schema.optional(Schema.Literals(["keep", "relink", "undo"])),
   /** The transactions' author (the person). */

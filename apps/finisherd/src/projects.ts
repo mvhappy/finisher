@@ -489,6 +489,9 @@ export function makeProjectRegistry(
       snapshot: (projectId, requested) =>
         Effect.flatMap(resolveBranch(projectId, requested), (branch) => on(projectId, (e) => e.snapshot(branch))),
 
+      snapshotAt: (projectId, requested, rev) =>
+        Effect.flatMap(resolveBranch(projectId, requested), (branch) => on(projectId, (e) => e.snapshotAt(branch, rev))),
+
       branches: (projectId, all) =>
         Effect.map(on<BranchView[]>(projectId, (e) => e.branches(all)), (branches) => ({ branches })),
 

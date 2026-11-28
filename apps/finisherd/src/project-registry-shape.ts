@@ -32,6 +32,8 @@ export interface ProjectRegistryShape {
     projectId: string,
     branch: string,
   ) => Effect.Effect<{ rev: number; project: unknown; generation: Generation }, FinError>;
+  /** As `snapshot`, for the project after `rev` (the engine's `snapshotAt`: `REV_UNAVAILABLE {reason: afterHead | folded}`). */
+  readonly snapshotAt: (projectId: string, branch: string, rev: number) => Effect.Effect<{ rev: number; project: unknown; generation: Generation }, FinError>;
   /** Every branch (`all`: archived ones too). */
   readonly branches: (projectId: string, all: boolean) => Effect.Effect<{ branches: BranchView[] }, FinError>;
   /**

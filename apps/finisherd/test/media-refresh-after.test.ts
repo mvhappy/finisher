@@ -17,6 +17,7 @@ import { MEDIA_PROXY } from "../src/jobs/kinds/media.proxy.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { fileHolds, REFRESH_AUTHOR } from "../src/media/refresh.ts";
 import { RefreshAftermath } from "../src/media/refresh-after.ts";
+import { mediaRefresh } from "../src/media/refresh-rpc.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { rpcHandlers } from "../src/project-rpc.ts";
 import { makeProjectRegistry } from "../src/projects.ts";
@@ -216,6 +217,42 @@ describe("after an automatic refresh", () => {
       await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+    } finally {
+      await c.close();
+    }
+  }, 60_000);
+
+  test("a_persons_undo_of_their_revert_and_its_redo", async () => {
+    const s = await setup();
+    const c = await oldCaches(s, (await s.read()).fingerprint);
+    try {
+      const { was, txId, to } = await refreshed(s);
+      const held = { media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] };
+      const none = { media: [], analysis: [] };
+      /** Where the asset, the pins, the vetted row and the declined list stand after the revert. */
+      const at = async (fingerprint: string, pins: typeof held | typeof none) => {
+        expect((await s.read()).fingerprint).toBe(fingerprint);
+        expect(s.after.holds(txId)).toBe(pins === held);
+        await vi.waitFor(async () => expect(await c.pins()).toEqual(pins));
+        expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(fingerprint);
+        // Declined from the revert on, whichever way the refresh went since.
+        expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+      };
+      // `fin asset refresh --undo`: the person's revert.
+      const deps = { ...s.deps, vetted: s.vetted, declined: s.declined, auto: s.auto };
+      const who = { kind: "local", id: "owner", scopes: ["project.write"], projects: "*", branches: "*", human: true } as never;
+      const dry = await Effect.runPromise(mediaRefresh(deps, who, undefined, { projectId: s.pid, branch: "main", asset: s.asset, action: "undo", dryRun: true }));
+      await Effect.runPromise(mediaRefresh(deps, who, undefined, { projectId: s.pid, branch: "main", asset: s.asset, action: "undo", author: "owner", expect: [{ asset: s.asset, fingerprint: dry.assets[0]!.fingerprint, refreshTxId: txId }] }));
+      await at(was.fingerprint, none);
+      // The person's own undo of it: the refresh back (still declined, as after a redo).
+      await s.history("undo", { txId: "v1", author: "owner" });
+      await at(to, held);
+      // Their redo: the refresh undone again.
+      await s.history("redo", { txId: "w1", author: "owner" });
+      await at(was.fingerprint, none);
+      // And undone once more: back again.
+      await s.history("undo", { txId: "x1", author: "owner" });
+      await at(to, held);
     } finally {
       await c.close();
     }
