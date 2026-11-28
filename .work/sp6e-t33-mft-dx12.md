@@ -2,23 +2,19 @@
 
 ## Goal
 Vendor MFTs and Microsoft's AVC DX12 encoder (`mf-dx12`, class `gpu`) for Windows exports
-after the per-machine quality check; MF exports signal the derived H.264 level and keep the
-peak within it (plan 6E Task 33; as-built note under the task).
+after the per-machine quality check; an MF export never signals a level its stream breaks
+(the judge's ruling of 2026-11-28: measured with `fin_codecs::fit`).
 
 ## Status
-- Linux green; Windows green but the export peak row (owner decision pending).
 - mf-dx12: opens (D3D11 device first), record from a primer, T5 and quality check pass.
-- mf-hw (AMD dGPU, driver 32.0.32029): does not encode; its open fails in 3 s (primer).
+- mf-hw (AMD dGPU, driver 32.0.32029): gives no output; its open fails in 3 s (primer).
+- Level check built; interim: a breaking export fails `ENCODE_FAILED {reason: level}`.
 
 ## Next step
-- Owner: decide the export peak row (mf-ms and mf-dx12 exceed the peak on ±32 grain).
+- Owner: re-signal the smallest fitting level instead of failing (recommended), or keep failing.
 
 ## Blockers/questions
-- Export peak: worst second on ±32 grain at 12 Mb/s (peak 18 Mb/s): mf-ms 262 Mbit in
-  every rate mode tried, mf-dx12 63.1 Mbit. Test unchanged, fails until decided.
-- AMD dGPU MFT gives no output with this driver (every input variant tried).
+- The owner decision above (spec 6 §6.1, plan Task 33 note).
 
 ## Last verification
-- Windows: mf_encode 13/14 (peak row), media_render_t5 windows_h264 9/9, probe_mf 4/4,
-  policy, codecs lib mf::, media_render_platform: PASS.
-- Linux: pnpm gates, fin-media policy, vitest media-encoder-quality (rerun on the head).
+- See the latest commit's Windows and Linux runs (report of 2026-11-28).
