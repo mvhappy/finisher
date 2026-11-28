@@ -22,8 +22,11 @@ export interface ClockStepReport {
   /** |reading − the line|, ms, p50 / p99 / max: the raw `contextTime` and the shipped `AudioClock`. */
   rawResidualMs: { p50: number; p99: number; max: number };
   interpolatedResidualMs: { p50: number; p99: number; max: number };
-  /** The interpolated clock never ran backwards. */
-  monotonic: boolean;
+  /**
+   * Reads at which the shipped clock held (equal to the read before, though 0.4 ms or more had
+   * passed): `AudioClock` never runs backwards, so where its estimate would it holds instead.
+   */
+  heldReads: number;
   /** The line's slope: context seconds per performance second (1 when the device clock keeps time). */
   slope: number;
   /** Each step point's `performanceTime − contextTime` against the line's, ms (the pairs' own jitter): p50 / p99 / max of |·|. */
@@ -85,8 +88,8 @@ async function steps(seconds = 5): Promise<ClockStepReport> {
     const my = pts.reduce((a, p) => a + p.ctx, 0) / n;
     const slopeMs = pts.reduce((a, p) => a + (p.perf - mx) * (p.ctx - my), 0) / pts.reduce((a, p) => a + (p.perf - mx) ** 2, 0); // ctx s per perf ms
     const line = (atMs: number): number => my + slopeMs * (atMs - mx);
-    let monotonic = true;
-    for (let i = 1; i < reads.length; i++) if (reads[i]!.interp < reads[i - 1]!.interp) monotonic = false;
+    let heldReads = 0;
+    for (let i = 1; i < reads.length; i++) if (reads[i]!.interp === reads[i - 1]!.interp && reads[i]!.now - reads[i - 1]!.now >= 0.4) heldReads++;
     return {
       sampleRate: ctx.sampleRate,
       baseLatencyMs: r3(ctx.baseLatency * 1000),
@@ -97,7 +100,7 @@ async function steps(seconds = 5): Promise<ClockStepReport> {
       stepAdvanceMs: r3(quantile(advances, 0.5)),
       rawResidualMs: stats(reads.map((r) => Math.abs(r.ctx - line(r.now)) * 1000)),
       interpolatedResidualMs: stats(reads.map((r) => Math.abs(r.interp - line(r.now)) * 1000)),
-      monotonic,
+      heldReads,
       slope: Math.round(slopeMs * 1000 * 1e6) / 1e6,
       pairJitterMs: stats(pts.map((p) => Math.abs(p.ctx - line(p.perf)) * 1000)),
       points: pts.slice(0, 1000).map((p) => [r3(p.now), r3(p.perf), r3(p.ctx * 1000)]),
