@@ -1,6 +1,6 @@
 //! `item.relink {item, asset}` (plan 6E Task 28, owner decision OD2d): a clip or image item
 //! points at another asset of its kind, keeping its id, range, effects and keyframes. Its apply
-//! and exact inverse, undo and redo, each refusal, the source range at the new asset's end,
+//! and exact inverse, undo and redo, each refusal, a source range past the new asset's end (not checked),
 //! two items on one asset, rebase and merge beside a trim or another relink, and replay.
 
 mod common;
@@ -242,20 +242,8 @@ fn refusals() {
         code(try_apply(&with_still, vec![relink("c1", "a4")])).0,
         "TRACK_KIND_MISMATCH"
     );
-    // Too short for the clip's source range.
-    let short = with_others(&with_sourced(&[(5, 0), (3, 10)]), r("49/10"));
-    let (c, d) = code(try_apply(&short, vec![relink("c1", "a2")]));
-    assert_eq!(c, "INVALID_RANGE", "{d}");
-    assert_eq!(
-        (&d["needed"], &d["assetDuration"]),
-        (&"5".into(), &"49/10".into())
-    );
     // Policy refusals commit nothing; replay applies what was committed (a stored record).
-    for (q, op) in [
-        (&locked, relink("c1", "a2")),
-        (&short, relink("c1", "a2")),
-        (&p, relink("c1", "a1")),
-    ] {
+    for (q, op) in [(&locked, relink("c1", "a2")), (&p, relink("c1", "a1"))] {
         let replayed = apply_tx_mode(q, &tx(vec![op]), &mut MemIds::after(q), ApplyMode::Replay)
             .expect("replay skips policy");
         assert_eq!(
@@ -318,21 +306,47 @@ fn an_image_item_relinks_to_an_image_or_an_svg() {
     );
 }
 
+/// Owner decision 2026-11-28 (review B1, option a): the relink keeps the clip's range and does
+/// not check it against the new asset. A clip past the new file's end commits; eval reads its
+/// source past the asset's end, which the renderer reports as `SOURCE_OUT_OF_RANGE` (a
+/// warning: the last frame is shown).
 #[test]
-fn the_source_range_at_the_new_assets_end() {
-    // c1 reads 0..5: an asset exactly 5 s long fits, a frame shorter does not.
-    let fits = with_others(&with_sourced(&[(5, 0), (3, 10)]), secs(5));
-    golden_apply(&fits, vec![relink("c1", "a2")]);
+fn the_source_range_past_the_new_assets_end_commits() {
+    // c1 reads 0..5 of a2, which is a frame short of 5 s; c2 reads 10..13 of it.
     let short = with_others(&with_sourced(&[(5, 0), (3, 10)]), r("149/30"));
-    assert_eq!(
-        code(try_apply(&short, vec![relink("c1", "a2")])).0,
-        "INVALID_RANGE"
-    );
-    // c2 reads 10..13: it needs 13 s.
-    let p13 = with_others(&with_sourced(&[(5, 0), (3, 10)]), secs(13));
-    golden_apply(&p13, vec![relink("c2", "a2")]);
-    // At speed 2, c1 reads 0..10.
-    let fast = |a2: Rational| {
+    let before = (clip(&short, "c1"), clip(&short, "c2"));
+    let a = golden_apply(&short, vec![relink("c1", "a2"), relink("c2", "a2")]);
+    for (was, id) in [(before.0, "c1"), (before.1, "c2")] {
+        let now = clip(&a.project, id);
+        assert_eq!(now.asset, "a2");
+        assert_eq!(
+            ClipView {
+                asset: was.asset.clone(),
+                ..now
+            },
+            was,
+            "{id} keeps its range"
+        );
+    }
+    // Committed through the log as a person's transaction too.
+    let mut log = MemLog::new(short.clone());
+    log.commit("main", "r1", "alice", vec![relink("c2", "a2")]);
+    assert_eq!(clip(&log.state("main"), "c2").asset, "a2");
+    // Eval reads each past a2's end, as is (the renderer's SOURCE_OUT_OF_RANGE).
+    let end = r("149/30");
+    let at = |t: Rational| {
+        let plan = fin_core::eval::eval_frame(&a.project, "tl1", t, None).unwrap();
+        let l = plan.layers.into_iter().find(|l| l.track == "t1").unwrap();
+        (l.item, l.source.unwrap())
+    };
+    let (item, src) = at(r("299/60"));
+    assert_eq!((item.as_str(), src.asset.as_str()), ("c1", "a2"));
+    assert!(src.time > end, "{src:?}");
+    let (item, src) = at(secs(6));
+    assert_eq!((item.as_str(), src.time), ("c2", secs(11)));
+    assert!(src.time > end);
+    // At speed 2 the range is not checked either: c1 reads 0..10 of a 1 s asset.
+    let fast = {
         let p = apply(
             &project(),
             vec![
@@ -353,46 +367,36 @@ fn the_source_range_at_the_new_assets_end() {
             ],
         )
         .project;
-        with_others(&p, a2)
+        with_others(&p, secs(1))
     };
-    golden_apply(&fast(secs(10)), vec![relink("c1", "a2")]);
-    assert_eq!(
-        code(try_apply(&fast(r("299/30")), vec![relink("c1", "a2")])).0,
-        "INVALID_RANGE"
-    );
+    let a = golden_apply(&fast, vec![relink("c1", "a2")]);
+    assert_eq!(clip(&a.project, "c1").speed, secs(2));
 }
 
 #[test]
-fn an_outgoing_transition_reads_its_handle_past_the_clip() {
-    // A 1 s dissolve between c1 (0..5) and c2 (10..13): c1 reads to 5.5, c2 from 9.5.
-    let cut = |p: &Project| {
-        apply(
-            p,
-            vec![
-                TransitionSet {
-                    id: "$x".into(),
-                    track: "t1".into(),
-                    between: ["c1".into(), "c2".into()],
-                    kind: TransitionKind::Dissolve.into(),
-                    duration: secs(1),
-                    curve: Curve::Linear,
-                    params: Default::default(),
-                }
-                .into(),
-            ],
-        )
-        .project
-    };
-    let at = |d: Rational| cut(&with_others(&with_sourced(&[(5, 0), (3, 10)]), d));
-    let (c, d) = code(try_apply(&at(secs(5)), vec![relink("c1", "a2")]));
+fn an_outgoing_transition_is_not_checked_either() {
+    // A 1 s dissolve between c1 (0..5) and c2 (10..13): c1 reads to 5.5, past a 5 s asset.
+    let p = apply(
+        &with_others(&with_sourced(&[(5, 0), (3, 10)]), secs(5)),
+        vec![
+            TransitionSet {
+                id: "$x".into(),
+                track: "t1".into(),
+                between: ["c1".into(), "c2".into()],
+                kind: TransitionKind::Dissolve.into(),
+                duration: secs(1),
+                curve: Curve::Linear,
+                params: Default::default(),
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let a = golden_apply(&p, vec![relink("c1", "a2"), relink("c2", "a2")]);
     assert_eq!(
-        (c.as_str(), &d["needed"]),
-        ("INVALID_RANGE", &"11/2".into())
+        a.project.timelines[0].tracks[0].transitions,
+        p.timelines[0].tracks[0].transitions
     );
-    assert!(d["transition"].is_string(), "{d}");
-    golden_apply(&at(r("11/2")), vec![relink("c1", "a2")]);
-    // The incoming clip's handle lies before its sourceIn: 13 s is enough for c2.
-    golden_apply(&at(secs(13)), vec![relink("c2", "a2")]);
 }
 
 #[test]
@@ -422,14 +426,16 @@ fn rebased_beside_a_trim_or_another_relink() {
     )
     .unwrap();
     assert_eq!(clip(&r.applied.project, "c1").duration, secs(6));
-    // One that runs past it is refused where the later op re-runs at the head.
-    let e = rebase_over(
+    // One that runs past it: the relink does not check the range (owner, 2026-11-28), so a
+    // relink over the trim composes; a trim over the relink meets the trim's own range check.
+    let r = rebase_over(
         &p,
         vec![trim("c1", Edge::End, secs(2))],
         vec![relink("c1", "a4")],
     )
-    .unwrap_err();
-    assert_eq!(conflict_reason(&e), "INVALID_RANGE", "{e:?}");
+    .unwrap();
+    let c1 = clip(&r.applied.project, "c1");
+    assert_eq!((c1.asset.as_str(), c1.duration), ("a4", secs(7)));
     let e = rebase_over(
         &p,
         vec![relink("c1", "a4")],
@@ -462,16 +468,15 @@ fn merged_beside_a_relink_or_a_trim() {
     log.merge("br", "main", "alice", "mg", false).unwrap();
     let c1 = clip(&log.state("main"), "c1");
     assert_eq!((c1.asset.as_str(), c1.duration), ("a4", secs(6)));
-    // Over a trim past the new asset's end: refused.
+    // Over a trim past the new asset's end: merged too, the clip keeping its range (owner,
+    // 2026-11-28: eval warns SOURCE_OUT_OF_RANGE).
     let mut log = MemLog::new(p);
     log.fork("br", "main", 0);
     log.commit("br", "b1", "alice", vec![relink("c1", "a4")]);
     log.commit("main", "m1", BOB, vec![trim("c1", Edge::End, secs(2))]);
-    let err = log.merge("br", "main", "alice", "mg", false).unwrap_err();
-    assert_eq!(
-        err.details["conflicts"][0]["reason"], "INVALID_RANGE",
-        "{err:?}"
-    );
+    log.merge("br", "main", "alice", "mg", false).unwrap();
+    let c1 = clip(&log.state("main"), "c1");
+    assert_eq!((c1.asset.as_str(), c1.duration), ("a4", secs(7)));
 }
 
 #[test]

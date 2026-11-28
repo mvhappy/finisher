@@ -16,23 +16,21 @@
 //!   media for a clip; an image or an svg for an image item, which shows either (as
 //!   `item.insert` lets it);
 //! - (policy) the new asset is not the one the item shows (`INVALID_OP {reason: sameAsset}`);
-//! - (policy) the track is not locked (`TRACK_LOCKED`);
-//! - (policy) a clip's source range fits the new asset: `sourceIn + duration × speed`, plus
-//!   the handle a centred transition reads past the end of an outgoing clip (`duration / 2 ×
-//!   speed`, as `transition.set` and `asset.update`'s `tooShort` read it), ends within the new
-//!   asset's duration (`INVALID_RANGE`). An incoming clip's handle lies before its `sourceIn`,
-//!   which the asset's length does not move. This is policy, as every source range within an
-//!   asset is (sub-project 4 spec: "assets can be relinked"): what was committed replays as
-//!   written, and a clip that ends up past its asset's end (a record replayed, an asset
-//!   shortened by a stored edit) is eval's `SOURCE_OUT_OF_RANGE` warning, not an error.
+//! - (policy) the track is not locked (`TRACK_LOCKED`).
+//!
+//! A clip's source range is not checked against the new asset (owner, 2026-11-28, on 6E Task
+//! 28's "a clip past the new file's end then gets eval's `SOURCE_OUT_OF_RANGE` warning"): the
+//! clip keeps its range, a transition's handle included, and one that reads past the new
+//! asset's end is the renderer's `SOURCE_OUT_OF_RANGE` warning (its last frame is shown), not
+//! a refusal.
 //!
 //! The op relinks the item alone, not its link group: the caller names every item to repoint
 //! (6E Task 28 repoints every item on the branch that shows the old asset). The diff records
 //! the item's `asset` parameter; the footprint touches it (`SAME_PARAM` with a concurrent
 //! relink of the item) and uses the new asset (`REMOVED` when it was removed since). A
-//! concurrent trim, slip or move of the item composes with it; one that leaves the clip past
-//! the new asset's end is refused by the source-range check when it re-runs at the head, and a
-//! move onto a track locked since by `TRACK_LOCKED`. A concurrent `item.split` of the item is
+//! concurrent trim, slip or move of the item composes with it (a trim or slip re-run over the
+//! relink checks its range against the new asset, as it does any asset), and a move onto a
+//! track locked since is `TRACK_LOCKED`. A concurrent `item.split` of the item is
 //! `SAME_PARAM`: the split copies the item's `asset` to its right part (its footprint touches
 //! that parameter), and a relink that composed with it would leave the right part on the old
 //! asset, which 6E Task 28 must not (every item that shows it is repointed).
@@ -41,10 +39,8 @@ use serde_json::json;
 
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
-use crate::model::{Asset, AssetKind, ItemBody, Project, Track};
-use crate::ops::util::{
-    OpDiff, asset, check_kind, check_unlocked, invalid_range, item_index, media_duration, wrong_op,
-};
+use crate::model::{Asset, AssetKind, ItemBody, Project};
+use crate::ops::util::{OpDiff, asset, check_kind, check_unlocked, item_index, wrong_op};
 use crate::ops::{Bindings, ItemRelink, Op};
 use crate::rebase::{Footprint, Touch};
 use crate::time::Rational;
@@ -100,24 +96,6 @@ fn shown<'a>(id: &str, body: &'a ItemBody) -> Result<&'a str, CoreError> {
     }
 }
 
-/// The end of the source range clip `ci` of `track` reads: `sourceIn + duration × speed`,
-/// plus the handle an outgoing transition reads past it.
-fn source_end(
-    track: &Track,
-    ci: usize,
-    source_in: Rational,
-    speed: Rational,
-) -> Result<(Rational, Option<String>), CoreError> {
-    let it = &track.items[ci];
-    let mut end = source_in.checked_add(it.duration.checked_mul(speed)?)?;
-    let out = track.transitions.iter().find(|t| t.between[0] == it.id);
-    if let Some(t) = out {
-        let half = t.duration.checked_div(Rational::from_int(2))?;
-        end = end.checked_add(half.checked_mul(speed)?)?;
-    }
-    Ok((end, out.map(|t| t.id.clone())))
-}
-
 /// Checks the relink of item `id` to asset `to`: the checks of the module docs.
 fn validate(project: &Project, id: &str, to: &str, bindings: &Bindings) -> Result<(), CoreError> {
     let (ti, ci) = item_index(project, id)?;
@@ -153,29 +131,6 @@ fn validate(project: &Project, id: &str, to: &str, bindings: &Bindings) -> Resul
             ),
             "relink it to an asset of the same kind, or insert a new item for this asset",
             json!({ "asset": to, "from": from, "kind": old.kind, "to": new.kind }),
-        ));
-    }
-    let ItemBody::Clip {
-        source_in, speed, ..
-    } = it.body
-    else {
-        return Ok(());
-    };
-    let length = media_duration(new)?;
-    let (end, transition) = source_end(track, ci, source_in, speed)?;
-    if end > length {
-        let handle = transition.as_ref().map_or(String::new(), |t| {
-            format!(" (with the handle transition {t} reads)")
-        });
-        return Err(invalid_range(
-            format!("item {id} reads its source to {end}s{handle}; asset {to} is {length}s long"),
-            json!({ "item": id, "asset": to, "sourceIn": source_in, "duration": it.duration,
-                    "speed": speed, "needed": end, "assetDuration": length,
-                    "transition": transition }),
-            format!(
-                "use an asset at least {end}s long, or trim or slip item {id} to read at most \
-                 {length}s of it first"
-            ),
         ));
     }
     Ok(())

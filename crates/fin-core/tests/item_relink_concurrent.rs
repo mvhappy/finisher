@@ -136,14 +136,13 @@ fn rebased_beside_a_slip() {
         let c1 = clip(&r.applied.project, "c1");
         assert_eq!((c1.asset.as_str(), c1.source_in), ("a3", secs(1)));
     }
-    // One past its end (2..7): the relink's range check, or the slip's, where it re-runs.
-    for (theirs, ours) in [
-        (slip("c1", secs(2)), relink("c1", "a3")),
-        (relink("c1", "a3"), slip("c1", secs(2))),
-    ] {
-        let e = rebase_over(&p, vec![theirs], vec![ours]).unwrap_err();
-        assert_eq!(conflict_reason(&e), "INVALID_RANGE", "{e:?}");
-    }
+    // One past its end (2..7): the relink does not check the range, so over the slip it
+    // composes (eval warns SOURCE_OUT_OF_RANGE); the slip over the relink meets its own check.
+    let r = rebase_over(&p, vec![slip("c1", secs(2))], vec![relink("c1", "a3")]).unwrap();
+    let c1 = clip(&r.applied.project, "c1");
+    assert_eq!((c1.asset.as_str(), c1.source_in), ("a3", secs(2)));
+    let e = rebase_over(&p, vec![relink("c1", "a3")], vec![slip("c1", secs(2))]).unwrap_err();
+    assert_eq!(conflict_reason(&e), "INVALID_RANGE", "{e:?}");
 }
 
 #[test]
