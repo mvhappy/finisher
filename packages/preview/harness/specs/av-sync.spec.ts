@@ -1,7 +1,8 @@
 // 6F Task 22: the in-page A/V offset (arch §12.7: "±1 frame at 30 fps in preview" is the CI
 // budget; spec §14). On the page's own clocks, not the glass: the audio side is each beep of the
 // generated flash/beep timeline found in the mixer's real output stream (a tap after the worklet:
-// its first sample's context frame, mapped to performance time through `getOutputTimestamp`, so
+// its first sample's context frame, mapped to performance time through `AudioClock` (the averaged
+// `getOutputTimestamp` line the player uses), so
 // it is when that sample is heard); the video side is each frame the player draws fresh while
 // playing, at its screen time: the scheduler's `displayAtMs` for the rAF that asked it (the frame
 // event's `due`) when it was drawn by then, else (late) the time the draw landed plus the

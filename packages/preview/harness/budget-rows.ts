@@ -7,6 +7,7 @@
 import { measureQuanta, QuantumBudget } from "./audio/mix-ahead.ts";
 import { instantiate, MixerCore, QUANTUM } from "./audio/worklet.ts";
 import { tone, wholeRing } from "./audio-rows.ts";
+import { AudioClock } from "./clock/scheduler.ts";
 import { mount } from "./mount.ts";
 import type { Player, PlayerReport } from "./player.ts";
 import type { FrameSeen } from "./player-rows.ts";
@@ -122,10 +123,15 @@ async function attachTap(l: Live): Promise<void> {
     URL.revokeObjectURL(url);
   }
   const tap = new AudioWorkletNode(ctx, "fin-beep-tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+  // Each beep is mapped to performance time through the averaged clock (`AudioClock`), not one raw
+  // `getOutputTimestamp` pair: on Windows a single pair is off the true line by up to ±5 ms (6F Task
+  // 25), which spread the beeps' mapping past this row's 5 ms bound.
+  const clock = new AudioClock(ctx);
   tap.port.onmessage = (e: MessageEvent<{ frame: number }>) => {
-    const ts = ctx.getOutputTimestamp();
-    if (ts.contextTime === undefined || ts.performanceTime === undefined) return;
-    l.beeps.push({ frame: e.data.frame, perfMs: ts.performanceTime + (e.data.frame / ctx.sampleRate - ts.contextTime) * 1000 });
+    const now = performance.now();
+    const heard = clock.at(now);
+    if (heard === undefined) return;
+    l.beeps.push({ frame: e.data.frame, perfMs: now + (e.data.frame / ctx.sampleRate - heard) * 1000 });
   };
   node.connect(tap);
   tap.connect(ctx.destination);
