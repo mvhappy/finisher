@@ -122,14 +122,17 @@ Linux-only.
 
 ### Task 7: incremental builds for the edit-test loop
 
-The dotfiles turn incremental off everywhere (disk), and sccache refuses incremental builds
-outright ("incremental compilation is prohibited"). Measured (`cargo test -p fin --no-run`, sccache
-off for both, load 12–28): a comment edit in `crates/fin` 23–24 s → 8–9 s; an added function in
-`fin-core` 64–82 s → 22–35 s. Cost: the dir's `debug/incremental` grew 4.5 GB (8.5 → 13 GB). Since
-sccache barely hits Rust across target dirs (above) but does cache C/C++ for the `-sys` crates,
-measure keeping only the C cache (`CC="sccache cc"`, `CXX="sccache c++"`, no `RUSTC_WRAPPER`)
-against today's wrapper on a cold build, then bring the owner: incremental for the dev profile,
-sccache for C only, and Task 5's per-lane dir (which recovers the third-party reuse).
+Owner chose option A (2026-11-28): dev-profile incremental, sccache for C/C++ only (no
+`RUSTC_WRAPPER`), one persistent target dir per lane (Task 5). Findings that shaped it: sccache
+refuses incremental compiles, and refuses even C compiles when `CARGO_INCREMENTAL` is in the
+environment, so incremental comes from dropping the dotfiles' `[build] incremental = false` (which
+overrides every profile); sccache is the host triple's `CC_<triple>`/`CXX_<triple>` so wasm builds
+keep their own compiler. Paired on pc-worker-ubuntu (`cargo test -p fin --no-run`, alternating in
+one load window, load 7-17): a fin-core edit 62-81 s -> 37-45 s; a `crates/fin` edit 22-29 s ->
+7-16 s; cold builds about equal; a target dir 4.9 -> 9.4 GB. Piloted on pc-worker-ubuntu by a
+hostname gate in the dotfiles (`env.sh.tmpl`, `dot_cargo/config.toml.tmpl`); next: a few hours of
+real lane work there before and after, then the gate is removed for every machine (Windows has
+its own profile script).
 
 ### Task 8: measurement coverage
 
