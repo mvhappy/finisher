@@ -71,9 +71,10 @@ describe("a media job's read grants", () => {
     mkdirSync(mount, { recursive: true });
     mkdirSync(healthy, { recursive: true });
     writeFileSync(join(healthy, "ok.mov"), "x");
-    // Room for a stuck call and a healthy one in one lane: Windows has no mount table, so both
-    // folders are in the system drive's lane there (lanes are shares and other drives).
-    const originals = new OriginalFs({ budget: 4, deadlines: { meta: 100 }, mounts: () => [mount, healthy] });
+    // Windows has no mount table, so both folders are in the system drive's lane there (lanes are
+    // shares and other drives): room for a stuck call and a healthy one in it. Elsewhere the share
+    // has a lane of its own, and a budget of 2 fills it with the one stuck call.
+    const originals = new OriginalFs({ budget: WIN ? 4 : 2, deadlines: { meta: 100 }, mounts: () => [mount, healthy] });
     // A call on the share's mount point marks the share; on Windows, where the folder is no mount,
     // a call on a file in it marks it (the folder holding the file).
     void originals.call(WIN ? join(mount, "held.mov") : mount, never).catch(() => undefined);

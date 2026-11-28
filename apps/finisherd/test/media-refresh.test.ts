@@ -296,8 +296,11 @@ describe("the refresh's server side (refresh-wiring.ts)", () => {
     const base = process.platform === "win32" ? "/fin-test-no-such-folder" : work;
     const home = posix.join(base, "no-such-home");
     const linux = await cliWritePlaces("linux", { HOME: home });
-    // Each as the grant holds it: resolved as far as it exists (`<drive>:\/fin-test-…` on a Windows host).
-    for (const p of [".claude", ".claude.json", ".codex", ".cache/claude-cli-nodejs", ".local/state/claude"]) expect(linux).toContain(await resolveNearest(posix.join(home, p), undefined, "linux"));
+    // Each as the grant holds it. On a Windows host resolved as far as it exists
+    // (`<drive>:\/fin-test-…`); elsewhere the home's own path, joined.
+    for (const p of [".claude", ".claude.json", ".codex", ".cache/claude-cli-nodejs", ".local/state/claude"]) {
+      expect(linux).toContain(process.platform === "win32" ? await resolveNearest(posix.join(home, p), undefined, "linux") : posix.join(home, p));
+    }
     expect(linux.some((p) => p.includes("anthropic"))).toBe(true);
     const set = await cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: posix.join(base, "cfg-claude"), CODEX_HOME: posix.join(base, "cfg-codex") });
     expect(set).toEqual(expect.arrayContaining([posix.join(base, "cfg-claude"), posix.join(base, "cfg-codex")]));
