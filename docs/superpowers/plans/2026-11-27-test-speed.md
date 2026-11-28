@@ -141,3 +141,15 @@ its own profile script).
 
 Extend `scripts/dev/measure-agent-test-time.mjs` to Codex session logs and T3 child threads, so
 fleet numbers include delegated runs, and re-measure the fleet after Tasks 1–7 land.
+
+### Task 9: the slow vitest files
+
+Single files cost 5-28 min each in lanes' transcripts: `workspace-watch.test.ts` (avg 19 min, max
+28), `speech-tasks.test.ts` (5, max 16), and on worker1 `analysis-catalog`, `analysis-stage`,
+`analysis-api` and `media-encoder-quality` (6-13 min). Profile each one alone on a quiet machine
+with the addon already built (`FIN_NODE_TEST_PREBUILT=1` once L4's build.ts change is in): how much
+is the global setup, server start-up, real media or model work, fixed waits or polling, and the
+tests themselves. Then cut what is not the test (shared fixtures, a started server reused within
+the file, waits replaced by the event they wait for), never a test or an assertion, and split a
+file only where its tests are independent. Done: before/after per file on one machine, the same
+tests passing.
