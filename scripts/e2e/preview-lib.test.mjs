@@ -258,7 +258,9 @@ test("the browser is required or skipped with a notice, by FIN_REQUIRE_BROWSER",
 test("the browser's flags: SwiftShader WebGPU on Linux, none (and WebGPU refused) for the no-WebGPU run", () => {
   // A WebGPU canvas on SwiftShader also needs Vulkan, ANGLE and Vulkan's compositing on SwiftShader (6F Task 9).
   assert.deepEqual(browserArgs({ webgpu: true, platform: "linux", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader"]);
-  assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
+  // macOS: the headless shell takes SwiftShader unless its GPU is enabled (6F Task 24: Metal with it).
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "darwin", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required", "--enable-gpu"]);
+  assert.deepEqual(browserArgs({ webgpu: true, platform: "win32", env: {} }), ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
   assert.ok(browserArgs({ webgpu: true, platform: "darwin", env: { FIN_HARNESS_SWIFTSHADER: "1" } }).includes("--use-webgpu-adapter=swiftshader"));
   assert.deepEqual(browserArgs({ webgpu: false, platform: "linux", env: {} }), ["--disable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"]);
 });

@@ -51,6 +51,9 @@ export interface RunningHarness {
 export function gpuArgs(platform = process.platform, env = process.env): string[] {
   const args = ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"];
   if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
+  // macOS: the headless shell keeps its GPU off and WebGPU falls back to SwiftShader unless it is
+  // enabled; with `--enable-gpu` the adapter is the Mac's own (Metal). 6F Task 24.
+  else if (platform === "darwin") args.push("--enable-gpu");
   return args;
 }
 
@@ -277,9 +280,8 @@ export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: 
     { scope: "worker", timeout: 180_000 },
   ],
   opened: async ({ harness, shell }, use, testInfo) => {
-    // The swapped copy of Electron is built from the Linux library and tree layout only; macOS and
-    // Windows rows are Tasks 24-25.
-    testInfo.skip(shell === "electron-open-codecs" && process.platform !== "linux", "the open-codecs Electron copy is verified on Linux only (macOS and Windows rows: 6F Tasks 24-25)");
+    // The swapped copy of Electron is verified on Linux and macOS (6F Task 24); the Windows row is Task 25.
+    testInfo.skip(shell === "electron-open-codecs" && process.platform === "win32", "the open-codecs Electron copy is verified on Linux and macOS only (the Windows row: 6F Task 25)");
     const { opened, close } = await openHarness(shell, harness.origin);
     try {
       await use(opened);
