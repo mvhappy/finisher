@@ -10,6 +10,8 @@ repository.workspace = true
 fixtures = ["dep:zip"]
 
 [dependencies]
+# `sync_file`: `F_FULLFSYNC`, with a plain `fsync` where a volume refuses it (macOS smbfs).
+fin-shm = { path = "../fin-shm" }
 blake3 = "1"
 dunce = "1"
 # MP4/MOV media: sample tables, edit lists and limits (sub-project 6A Task 8); its muxer writes

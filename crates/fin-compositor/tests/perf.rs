@@ -7,6 +7,9 @@
 //! with `cargo test --release -p fin-compositor --test perf -- --ignored --nocapture
 //! --test-threads=1`. Numbers are recorded in the media spec's 6D Linux validation section.
 
+// Timings only: `Instant` is native here (clippy.toml keeps it out of the library, 6F Task 8).
+#![allow(clippy::disallowed_methods)]
+
 mod common;
 
 use std::collections::BTreeMap;

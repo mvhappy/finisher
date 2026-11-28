@@ -439,7 +439,7 @@ impl HandleFile {
 
     /// Flushes it to disk.
     pub(crate) fn sync(&self) -> Result<(), PluginError> {
-        self.file.sync_all().map_err(|e| self.at().io("written", e))
+        crate::durable::sync_file(&self.file).map_err(|e| self.at().io("written", e))
     }
 
     /// Writes all of `bytes` at `offset` (the file grows as needed).

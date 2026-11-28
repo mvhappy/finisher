@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { BUDGETS, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
+import { BUDGETS, PARITY_WASM, WASM_PROFILE, builtWasm, cargoArgs, checkBudget, installCommand, locateWasmBindgen, lockedVersion, moduleImports, outDir, parityDir, repoRoot, verifyWasmBindgen } from "./build-wasm.mjs";
 import { loadMain, rasterHashesEqualUnderWasm } from "../crates/fin-wasm/tests/node/t0.mjs";
 import { loadWorklet } from "../crates/fin-wasm/tests/node/a0.mjs";
 
@@ -42,11 +42,24 @@ test("main_build_instantiates", async (t) => {
   const LOADERS = ["default", "initSync"];
   assert.deepEqual(
     Object.keys(wasm).filter((k) => !LOADERS.includes(k)).sort(),
-    ["FetchedFonts", "LottieTemplate", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "schemaVersion", "version"],
+    ["Compositor", "FetchedFonts", "LottieTemplate", "ProxyChunk", "ProxyDemux", "Session", "SourceFrames", "blake3Hex", "rasterImage", "rasterSvg", "schemaVersion", "version"],
   );
   // #720: the model schema the build reads and writes its edits at (the skew harness reads it).
   assert.ok(Number.isInteger(wasm.schemaVersion()) && wasm.schemaVersion() > 0, String(wasm.schemaVersion()));
   for (const k of LOADERS) assert.equal(typeof wasm[k], "function", k);
+});
+
+test("wasm_compositor_exports_present", async (t) => {
+  if (needsBuild(t, MAIN)) return;
+  // 6F Task 8: the compositor on WebGPU. Node has no WebGPU, so only the surface and the
+  // argument check that runs before any GPU call are exercised here; rendering is the harness's.
+  const wasm = await loadMain();
+  assert.equal(typeof wasm.Compositor, "function", "the main build exports the Compositor class");
+  assert.equal(typeof wasm.Compositor.open, "function", "Compositor.open");
+  for (const m of ["renderReadback", "setPicture", "clearPictures", "adapterJson", "free", "renderToCanvas", "attachCanvas", "importVideoFrame", "importBitmap", "importTexture", "setFrame", "device", "warm"]) {
+    assert.equal(typeof wasm.Compositor.prototype[m], "function", `Compositor.prototype.${m}`);
+  }
+  await assert.rejects(wasm.Compositor.open("rgb565"), (e) => e.code === "INVALID_ARGUMENT" && e.details.field === "canvasFormat" && e.details.value === "rgb565");
 });
 
 test("raster_hashes_equal_under_wasm", async (t) => {
@@ -175,4 +188,43 @@ test("entry_points_run_from_a_path_with_spaces", async () => {
     const r = spawnSync(process.execPath, [join(dir, name)], { encoding: "utf8", env: { ...process.env, WASM_BINDGEN: "/nonexistent/wasm-bindgen" } });
     assert.notEqual(r.status, 0, `${name} exited 0 from a path with a space: it did not run (stdout: ${r.stdout}, stderr: ${r.stderr})`);
   }
+});
+
+test("wasm_build_uses_the_wasm_release_profile_and_its_directory", () => {
+  for (const features of [[], ["--no-default-features", "--features", "worklet"]]) {
+    const args = cargoArgs(features);
+    assert.equal(args[args.indexOf("--profile") + 1], "wasm-release");
+    assert.ok(!args.includes("--release"), "--release would build the native profile");
+    assert.deepEqual(args.slice(args.length - features.length), features);
+  }
+  assert.equal(WASM_PROFILE, "wasm-release");
+  assert.equal(builtWasm(join("t", "x")), join("t", "x", "wasm32-unknown-unknown", "wasm-release", "fin_wasm.wasm"));
+});
+
+test("cargo_toml_defines_wasm_release_and_leaves_release_symbols_alone", () => {
+  const toml = readFileSync(join(repoRoot(), "Cargo.toml"), "utf8");
+  const section = (name) => toml.match(new RegExp(`^\\[profile\\.${name}\\]\\n((?:(?!\\[).*\\n?)*)`, "m"))?.[1];
+  const wasm = section("wasm-release");
+  assert.ok(wasm, "Cargo.toml has no [profile.wasm-release]");
+  assert.match(wasm, /^inherits = "release"$/m);
+  assert.match(wasm, /^codegen-units = 1$/m);
+  assert.match(wasm, /^strip = "symbols"$/m);
+  // Native release builds keep their symbols (check-release-binaries.mjs fails a stripped release).
+  assert.doesNotMatch(section("release") ?? "", /strip/);
+});
+
+// 6F Task 21: the parity build (the CPU reference in the page) is the harness's alone: it lands
+// outside the checkout's `dist/` and is refused there, and its features are `parity`.
+test("parity_build_never_in_dist", () => {
+  const root = repoRoot();
+  const dist = join(root, "packages/preview/dist");
+  const dir = parityDir(root, { ...process.env, FIN_PARITY_WASM_DIR: undefined });
+  assert.ok(!dir.startsWith(dist), `${dir} is under dist/`);
+  assert.notEqual(dir, outDir(root, { ...process.env, FIN_WASM_DIR: undefined }));
+  for (const bad of [dist, join(dist, "wasm"), join(dist, "parity")]) assert.throws(() => parityDir(root, { FIN_PARITY_WASM_DIR: bad }), /must not go into/);
+  assert.equal(parityDir(root, { FIN_PARITY_WASM_DIR: join(root, "..", "elsewhere") }), join(root, "..", "elsewhere"));
+  assert.equal(PARITY_WASM, "fin_wasm_parity_bg.wasm");
+  const args = cargoArgs(["--features", "parity"]);
+  assert.deepEqual(args.slice(-2), ["--features", "parity"]);
+  assert.ok(!args.includes("--no-default-features"), "parity is the main build plus the reference");
 });

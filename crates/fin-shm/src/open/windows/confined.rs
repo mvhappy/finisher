@@ -428,7 +428,7 @@ pub(super) fn commit(
         }
     }
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
-        .and_then(|()| out.sync_all().map_err(Fail::io))
+        .and_then(|()| crate::sync::sync_file(&out).map_err(Fail::io))
         .and_then(|()| move_into(&out, dir, &name).map_err(|e| move_refusal(e, plan)));
     if let Err(f) = done {
         return Err(with_removal(

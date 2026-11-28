@@ -44,7 +44,9 @@ export function protectedOutcome(
 
 export const protectedBranches: PolicyRule = ({ tag, rule, principal, payload, projects, reviews }) =>
   Effect.gen(function* () {
-    if (rule.writes === undefined && rule.targets === undefined) return undefined;
+    // A call that writes no records into its targets (`limitsOnly`: a lease takeover) is
+    // limited by branch limits alone: protection guards records (spec 4 §4.9.4).
+    if ((rule.writes === undefined && rule.targets === undefined) || rule.limitsOnly === true) return undefined;
     // A rule with `protectedNeeds` is checked whatever else the principal holds: that scope, not
     // `branch.protected`, reaches its targets (Decision 16). Stage 4 asks for it only when the
     // resolver saw the project open (Task 5 review, S1), and the policy may have changed since.

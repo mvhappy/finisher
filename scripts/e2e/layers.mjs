@@ -16,7 +16,10 @@
 // pictures) gives frames each PNG is within T1 of, and their T0 hashes equal
 // `layers-golden/t0.json`'s entry for these fixtures on this machine class. `E2E_LAYERS_BLESS=1`
 // rewrites the goldens (refused under CI); `E2E_LAYERS_PNG=<dir>` keeps the PNGs, and
-// `E2E_LAYERS_PERF=<n>` times warm looks (6D Task 26). Needs a GPU adapter (`FIN_GPU`) and the warmed font
+// `E2E_LAYERS_PERF=<n>` times warm looks (6D Task 26). Then (6E Task 19) `fin render --template
+// av1-web` exports the project: nothing refused or skipped, and every eighth frame and the last
+// held at T5 against the CPU reference's frames of a look at those times (`reference_render
+// --t5-pngs`). Needs a GPU adapter (`FIN_GPU`) and the warmed font
 // cache (`FIN_FONT_CACHE`, as the look scenario's drawn captions); without either it is skipped,
 // unless `FIN_REQUIRE_GPU=1` or `FIN_REQUIRE_FONTS=1`.
 import { spawnSync } from "node:child_process";
@@ -118,6 +121,48 @@ async function lookPerf(sd, project, runs) {
   log(`perf fin look, five frames a look, per frame: ${stats(perFrame)}`);
 }
 
+/** The look's job directory's inputs, copied aside for the reference. */
+const LOOK_INPUTS = ["snapshot.json", "manifest.json", "params.json", "inputs.json", "inputs.local.json", "svg-checks.json", "template-checks.json"];
+
+/**
+ * `fin look --at <at> --size <size> --originals` (`SIZE` unless given) while its job directory is copied aside to
+ * `asideDir` (the reference's input), up to three times; answers the look's JSON.
+ */
+async function lookAside(sd, project, jobs, asideDir, at, size = SIZE.join("x")) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    rmSync(asideDir, { recursive: true, force: true });
+    let done = false;
+    const pending = finAsync(sd, project, ["look", "--at", at.join(","), "--size", size, "--originals"]).finally(() => (done = true));
+    // The template list follows the job: the host writes each size class the look checked mid-job
+    // into it, and the replay must draw with that list (6E Task 19).
+    const jobDir = await copyJobAside(jobs, asideDir, () => done, LOOK_INPUTS, { follow: ["template-checks.json"] });
+    const r = await pending;
+    if (r.status !== 0) throw new Error(`fin look exited ${r.status}: ${r.text} ${r.stderr}`);
+    if (jobDir) return r.json;
+    log(`attempt ${attempt}: the look ended before its job directory could be copied; again`);
+  }
+  throw new Error("could not copy the look's job directory aside in 3 attempts");
+}
+
+/** `reference_render --t5-pngs`: each listed frame of the export against its reference PNG. */
+function t5Pngs(file, pairs) {
+  const out = cargo(["run", "-q", "--release", "-p", "fin-workers", "--example", "reference_render", "--", "--t5-pngs", file, ...pairs.flat().map(String)]);
+  return JSON.parse(out.trim().split("\n").pop());
+}
+
+/** The export's frames held at T5 against the reference (6E Task 19): every eighth and the last. */
+const exportFrames = (n) => [...Array.from({ length: Math.ceil(n / 8) }, (_, i) => i * 8), n - 1].filter((v, i, a) => a.indexOf(v) === i);
+
+/** Frame `k`'s time at `rate` fps as a canonical rational (`fin`'s grammar: lowest terms). */
+function frameAt(k, rate) {
+  const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+  const g = gcd(k, rate) || 1;
+  return rate / g === 1 ? String(k / g) : `${k / g}/${rate / g}`;
+}
+
+/** T5's floors (spec §13.2). */
+const T5 = { psnr: 38, ssim: 0.97 };
+
 /** Top-level layer kinds of a plan. */
 const kindsOf = (plan) => plan.layers.map((l) => l.kind);
 
@@ -129,7 +174,8 @@ const kindsOf = (plan) => plan.layers.map((l) => l.kind);
 // reference that `fin-workers media --replay --reference` (the test-hooks worker) draws over the
 // same job directory, whose T0 hashes equal `layers-golden/t0.json`'s entry for the fixtures on
 // this machine class (`E2E_LAYERS_BLESS=1` rewrites them, refused under CI). Needs a GPU adapter
-// and the warmed font cache (`FIN_FONT_CACHE`), as "look"'s drawn captions.
+// and the warmed font cache (`FIN_FONT_CACHE`), as "look"'s drawn captions. Then (6E Task 19) the project is
+// exported with `av1-web` and every eighth frame and the last are held at T5 against the CPU reference.
 // Builds the fixture writer and the CPU reference (run with `cargo run`, which finds them built).
 export const SCENARIO = { order: 210, builds: FIXTURE_BUILDS };
 
@@ -252,22 +298,8 @@ export async function run() {
 
     step(10, `fin look --at ${AT.join(",")} --size ${SIZE.join("x")} --originals: nothing skipped`);
     const asideDir = join(tmp, "aside");
-    let result;
-    let jobDir;
-    let lookStarted = 0;
-    const inputs = ["snapshot.json", "manifest.json", "params.json", "inputs.json", "inputs.local.json", "svg-checks.json", "template-checks.json"];
-    for (let attempt = 1; attempt <= 3 && !jobDir; attempt++) {
-      rmSync(asideDir, { recursive: true, force: true });
-      let done = false;
-      lookStarted = Date.now();
-      const pending = finAsync(sd, project, ["look", "--at", AT.join(","), "--size", SIZE.join("x"), "--originals"]).finally(() => (done = true));
-      jobDir = await copyJobAside(jobs, asideDir, () => done, inputs);
-      const r = await pending;
-      if (r.status !== 0) throw new Error(`fin look exited ${r.status}: ${r.text} ${r.stderr}`);
-      result = r.json;
-      if (!jobDir) log(`attempt ${attempt}: the look ended before its job directory could be copied; again`);
-    }
-    if (!jobDir) throw new Error("could not copy the look's job directory aside in 3 attempts");
+    const lookStarted = Date.now();
+    const result = await lookAside(sd, project, jobs, asideDir, AT);
     log(`fin look: ${AT.length} frames in ${((Date.now() - lookStarted) / 1000).toFixed(1)}s`);
     assertEqual(result.skipped, [], "skipped");
     assertEqual(result.stills.map((fr) => [fr.width, fr.height]), AT.map(() => SIZE), "frame sizes");
@@ -300,9 +332,33 @@ export async function run() {
     if (new Set(t0.map((x) => x.blake3)).size !== AT.length) throw new Error(`two looked-at times drew the same frame: ${JSON.stringify(t0)}`);
     checkT0(t0, fixtures);
 
+    step(13, "fin render --template av1-web: the layers project exported, nothing refused or skipped; its frames within T5 of the CPU reference (every eighth and the last)");
+    const renderStarted = Date.now();
+    const exported = f(["render", "--template", "av1-web", "--json"]);
+    log(`fin render: ${exported.frames} frames in ${((Date.now() - renderStarted) / 1000).toFixed(1)}s`);
+    // The project sounds nothing: the loudness target is the only warning it may carry.
+    assertEqual(exported.warnings.map((w) => w.code).filter((c) => c !== "LOUDNESS_TARGET_UNREACHABLE"), [], "the export's warnings");
+    const n = exported.frames;
+    const picked = exportFrames(n);
+    const times = picked.map((k) => frameAt(k, 30));
+    const asideExport = join(tmp, "aside-export");
+    // At the timeline's own size, the export's picture (`av1-web` exports at the timeline's size).
+    const refLook = await lookAside(sd, project, jobs, asideExport, times, TIMELINE_SIZE);
+    assertEqual(refLook.skipped, [], "the export frames' look skipped");
+    mkdirSync(join(asideExport, "out"), { recursive: true });
+    const refs = replayReference(asideExport);
+    assertEqual(refs.skipped, [], "the export frames' reference skipped");
+    const t5 = t5Pngs(join(project, exported.file.path), picked.map((k, i) => [k, join(asideExport, "out", refs.frames[i].file)]));
+    assertEqual(t5.decoded, n, "frames decoded");
+    for (const fr of t5.frames) {
+      const psnr = fr.psnr ?? Infinity;
+      if (!(psnr >= T5.psnr && fr.ssim >= T5.ssim)) throw new Error(`T5 of the export's frame ${fr.n}: PSNR ${psnr} dB, SSIM ${fr.ssim}`);
+    }
+    log(`T5 of the export: ${t5.frames.length} frames, worst PSNR ${Math.min(...t5.frames.map((x) => x.psnr ?? Infinity)).toFixed(2)} dB, worst SSIM ${Math.min(...t5.frames.map((x) => x.ssim)).toFixed(4)}`);
+
     const perfRuns = Number(process.env.E2E_LAYERS_PERF ?? 0);
     if (perfRuns > 0) {
-      step(13, `E2E_LAYERS_PERF=${perfRuns}: warm fin look at the timeline's full size`);
+      step(14, `E2E_LAYERS_PERF=${perfRuns}: warm fin look at the timeline's full size`);
       await lookPerf(sd, project, perfRuns);
     }
 

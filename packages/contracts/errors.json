@@ -212,6 +212,15 @@
             "null"
           ]
         },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "model": {
           "type": [
             "string",
@@ -487,6 +496,15 @@
             "null"
           ]
         },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "reason": {
           "description": "`feedMissing`: the input is in reach but its PCM feed is not cached; `unverified`: the\nserver cannot tell that the asset's file is the project's (`analysis.run`).",
           "type": [
@@ -549,6 +567,15 @@
         "job": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -2672,10 +2699,20 @@
     },
     "ChangedAsset": {
       "additionalProperties": false,
-      "description": "One changed asset of an export's preflight (`ASSET_CHANGED.assets`).",
+      "description": "One changed asset of an export's preflight (`ASSET_CHANGED.assets`): with the automatic\nrefresh (6E Task 27), whether it refreshes on its own.",
       "properties": {
         "asset": {
           "type": "string"
+        },
+        "refreshable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Refreshable"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -5911,6 +5948,35 @@
       },
       "type": "object"
     },
+    "FetchingModel": {
+      "additionalProperties": false,
+      "description": "A model `analysis.run` fetches before the analysis runs: its size in bytes, licence and\nattribution (`AnalysisRunModelSchema`).",
+      "properties": {
+        "attribution": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "licence": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "bytes",
+        "licence"
+      ],
+      "type": "object"
+    },
     "FileChanged": {
       "additionalProperties": false,
       "description": "`FILE_CHANGED`: the file is not the content asked for: the fingerprint `expected` and the `actual` one (the probe worker's `path`), or a binding's `reason: changed`; a media job's opener names the file's `library`.",
@@ -6819,7 +6885,7 @@
     },
     "GpuUnavailable": {
       "additionalProperties": false,
-      "description": "`GPU_UNAVAILABLE`: no GPU to draw or decode on. `reason`: the compositor's (`fin-compositor`)\n`noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`), `unknownChoice`\nand `badAdapterPin` (the `env` variable and its `value`: `FIN_GPU`; `FIN_GPU_ADAPTER` or D3D11VA's `FIN_D3D11VA_ADAPTER`),\n`pinOutsideChoice` (`wanted`), `adapterMissing` (`wanted`, the last enumeration's pins\n`seen`, `attempts`; D3D11VA's names its `backend`), `noDevice` (`choice`, `pinned`); a\nhardware decoder's `deviceRemoved` (`backend`; D3D11VA's failed `call` and its `hr`) or\n`stalled` (`backend`, `stalledMs`); a frame feed's `adapterChanged` (the `expected` GPU and\nthe worker's `actual` one); `finisherd`'s `noAdapter` and `driverUnknown` for a frame feed.",
+      "description": "`GPU_UNAVAILABLE`: no GPU to draw or decode on. `reason`: the compositor's (`fin-compositor`)\n`noAdapter` / `noSoftwareAdapter` (with the `FIN_GPU` `choice`; the browser's `Gpu::open_web`\nsends `choice: webgpu`, and `noDevice` from it is never `pinned`), `unknownChoice`\nand `badAdapterPin` (the `env` variable and its `value`: `FIN_GPU`; `FIN_GPU_ADAPTER` or D3D11VA's `FIN_D3D11VA_ADAPTER`),\n`pinOutsideChoice` (`wanted`), `adapterMissing` (`wanted`, the last enumeration's pins\n`seen`, `attempts`; D3D11VA's names its `backend`), `noDevice` (`choice`, `pinned`); a\nhardware decoder's `deviceRemoved` (`backend`; D3D11VA's failed `call` and its `hr`) or\n`stalled` (`backend`, `stalledMs`); a frame feed's `adapterChanged` (the `expected` GPU and\nthe worker's `actual` one); `finisherd`'s `noAdapter` and `driverUnknown` for a frame feed.",
       "properties": {
         "actual": {
           "anyOf": [
@@ -7045,7 +7111,7 @@
     },
     "HistoryRewound": {
       "additionalProperties": false,
-      "description": "`HISTORY_REWOUND`: `branch`'s history from `rev` is gone since the caller read it\n(`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its\n`generation` now and the `expected` one, the database's `incarnation` (and the\n`expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).",
+      "description": "`HISTORY_REWOUND`: `branch`'s history from `rev` is gone since the caller read it\n(`reason`: `REWOUND`, `REBUILT`, `GENERATION`, `TOO_FAR_BEHIND`, `EVENTS_LAGGED`): its\n`generation` now and the `expected` one, the database's `incarnation` (and the\n`expectedIncarnation`), the commit's `baseRev` and `seenRev`; a project's (`projectId`).\nA client queue's sent edit that crossed a rewind or rebuild (`@finisher/preview`\n`PendingQueue`, arch D50) adds what `tx.get` said of it on the new history: `status`\n(`setAside`, `unseen`, or `unknown` with the `cause` code `tx.get` failed with) and, when\nset aside, its `setAside` reason and origin.",
       "properties": {
         "asset": {
           "type": [
@@ -7062,6 +7128,12 @@
           ]
         },
         "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
           "type": [
             "string",
             "null"
@@ -7140,6 +7212,22 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "setAside": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RewoundSetAside"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -7604,9 +7692,43 @@
     },
     "InvalidArgument": {
       "additionalProperties": false,
-      "description": "`INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range\nthat is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);\nthe worklet's own check sends `{}`.",
+      "description": "`INVALID_ARGUMENT` (the preview): a seek past the mixer's samples (`sample`), a byte range\nthat is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);\nthe worklet's own check sends `{}`. The compositor binding (6F Task 8) names the argument\nit refused (`field`: `canvasFormat` or `colour` with its `value`, `rgba` with the\n`expected` and `actual` byte counts, `planJson`). Raised in `fin-compositor` too (6F Task 9's\ncanvas output), so a media job can end with it: `job`, `asset` and `fix` are relayed.",
       "properties": {
+        "actual": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "call": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
           "type": [
             "string",
             "null"
@@ -7616,6 +7738,12 @@
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -7637,6 +7765,12 @@
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -11691,6 +11825,34 @@
       },
       "type": "object"
     },
+    "ModelsFetching": {
+      "additionalProperties": false,
+      "description": "`MODELS_FETCHING` (8C Decision 11, Task 20b): `fin transcript` asked `analysis.run` for the\n`artifact` of `asset` by `analyzer`, which answered `making` with the `models` it downloads\nfirst; nothing else starts until they are ready. Raised by `fin` alone, from that answer\n(the server keeps answering `making`): each model as the answer names it.",
+      "properties": {
+        "analyzer": {
+          "type": "string"
+        },
+        "artifact": {
+          "type": "string"
+        },
+        "asset": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/FetchingModel"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "asset",
+        "artifact",
+        "analyzer",
+        "models"
+      ],
+      "type": "object"
+    },
     "MountCacheUnsafe": {
       "additionalProperties": false,
       "description": "`MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its\nclient serve the lease files and listings from a cache longer than the lease's timing allows\n(cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,\n`vers=1.0`; NFS `nocto`). The fix is a remount.",
@@ -13651,6 +13813,27 @@
       },
       "type": "object"
     },
+    "PendingDropped": {
+      "additionalProperties": false,
+      "description": "`PENDING_DROPPED` (arch D50, #321): a pending edit of the client's queue\n(`@finisher/preview`'s `PendingQueue`) was dropped **before it was sent**, so the server never\nsaw it and proposing it again is safe: the branch was read again (`resync`; `cause` the code\nthat forced it), its history changed (`historyChanged`), or the user withdrew it\n(`withdrawn`). Never a sent edit's: that one settles with the server's own answer. A reader\ntakes a `reason` it does not know as a drop of either kind.",
+      "properties": {
+        "cause": {
+          "description": "The code that forced the new read (`REPLAY_FAILED`, `REV_GAP`, `HISTORY_REWOUND`,\n`REV_UNAVAILABLE`, …), when one did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why it was dropped: `resync`, `historyChanged` or `withdrawn` so far. An open string, so\na reader keeps a newer reason (and takes it as a drop) rather than refusing the details.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "PendingFull": {
       "additionalProperties": false,
       "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then. Also why a queued tx is\ndropped behind a sent one held past 4,096 records (#586), and why a new drag overlay is\nrefused while 8 are set (`core::transient`; nothing changes): clear one, then set it.",
@@ -15238,13 +15421,31 @@
     },
     "PricingUnknown": {
       "additionalProperties": false,
-      "description": "`PRICING_UNKNOWN`: no price for the `provider`'s `model`.",
+      "description": "`PRICING_UNKNOWN`: no price for the `provider`'s `model`; for Codex on an API key, `reason:\n\"serviceTier\"` and the unpriced `tier` (plan 7E Task 13, Decision 11).",
       "properties": {
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "type": "string"
         },
         "provider": {
           "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tier": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -15658,7 +15859,7 @@
     },
     "ProjectReadOnly": {
       "additionalProperties": false,
-      "description": "`PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by\n`holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP`, `REMOTE_OWNER`, a subtree's `scope`, a\nseed's `seedBranch` and the code its rebuild failed with as `seedRebuildFailed`); a write\nacross several names the `branches` refused. The server's hash and relink refusals name\nthe `asset` alone.",
+      "description": "`PROJECT_READ_ONLY`: the project or `branch` is read-only for `reason` (`LEASE_HELD` by\n`holder`, `LEASE_LOST` for a `cause`, `CATCHING_UP` with the ordering rule's remaining\nwait as `retryAfterMs`, `REMOTE_OWNER`, a subtree's `scope`, a seed's `seedBranch` and the\ncode its rebuild failed with as `seedRebuildFailed`); a write across several names the\n`branches` refused. The server's hash and relink refusals name\nthe `asset` alone.",
       "properties": {
         "asset": {
           "type": [
@@ -15722,6 +15923,14 @@
         "reason": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "retryAfterMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -16741,6 +16950,15 @@
       ],
       "type": "object"
     },
+    "Refreshable": {
+      "description": "Whether a changed original refreshes on its own (`auto`), once a person confirms it\n(`confirm`, `fin asset refresh`) or not at all (`no`: the new file is not one `asset.update`\ntakes).",
+      "enum": [
+        "auto",
+        "confirm",
+        "no"
+      ],
+      "type": "string"
+    },
     "RegistryAmbiguous": {
       "additionalProperties": false,
       "description": "`REGISTRY_AMBIGUOUS`: several `registries` list plugin `id`, or the `registry` it was\ninstalled from has another root now (`reason: rootChanged`).",
@@ -17370,6 +17588,23 @@
       "required": [
         "itemId",
         "pending"
+      ],
+      "type": "object"
+    },
+    "RewoundSetAside": {
+      "additionalProperties": false,
+      "description": "`HISTORY_REWOUND.setAside`: why `tx.get` says the edit was set aside, and where it came from.",
+      "properties": {
+        "origin": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "origin"
       ],
       "type": "object"
     },
@@ -21765,6 +22000,15 @@
             "null"
           ]
         },
+        "line": {
+          "description": "`fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "reason": {
           "type": "string"
         },
@@ -24013,6 +24257,14 @@
     },
     {
       "class": "unavailable",
+      "code": "MODELS_FETCHING",
+      "details": {
+        "$ref": "#/$defs/ModelsFetching"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "unavailable",
       "code": "MODEL_CONTEXT_EXCEEDED",
       "details": {
         "$ref": "#/$defs/ModelContextExceeded"
@@ -24320,6 +24572,14 @@
         "$ref": "#/$defs/PathNotAllowed"
       },
       "feature": "auth"
+    },
+    {
+      "class": "conflict",
+      "code": "PENDING_DROPPED",
+      "details": {
+        "$ref": "#/$defs/PendingDropped"
+      },
+      "feature": "core"
     },
     {
       "class": "unavailable",

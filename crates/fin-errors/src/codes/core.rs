@@ -117,6 +117,7 @@ pub const CODES: &[Entry] = &[
     // a job directory, media I/O). Raised before the catalogue knew it; admitted untyped (#323).
     Entry::typed::<io::IoError>(F, Internal),
     Entry::typed::<PendingFull>(F, Unavailable),
+    Entry::typed::<PendingDropped>(F, Conflict),
     Entry::typed::<TransientTooLarge>(F, Usage),
     Entry::typed::<RevGap>(F, Conflict),
     // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
@@ -159,6 +160,28 @@ pub enum PendingFullWhat {
 
 impl Details for PendingFull {
     const CODE: &'static str = "PENDING_FULL";
+}
+
+/// `PENDING_DROPPED` (arch D50, #321): a pending edit of the client's queue
+/// (`@finisher/preview`'s `PendingQueue`) was dropped **before it was sent**, so the server never
+/// saw it and proposing it again is safe: the branch was read again (`resync`; `cause` the code
+/// that forced it), its history changed (`historyChanged`), or the user withdrew it
+/// (`withdrawn`). Never a sent edit's: that one settles with the server's own answer. A reader
+/// takes a `reason` it does not know as a drop of either kind.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PendingDropped {
+    /// Why it was dropped: `resync`, `historyChanged` or `withdrawn` so far. An open string, so
+    /// a reader keeps a newer reason (and takes it as a drop) rather than refusing the details.
+    pub reason: String,
+    /// The code that forced the new read (`REPLAY_FAILED`, `REV_GAP`, `HISTORY_REWOUND`,
+    /// `REV_UNAVAILABLE`, …), when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+}
+
+impl Details for PendingDropped {
+    const CODE: &'static str = "PENDING_DROPPED";
 }
 
 /// `TRANSIENT_TOO_LARGE` (arch D50, #321): a drag's transient overlay (`fin-wasm`

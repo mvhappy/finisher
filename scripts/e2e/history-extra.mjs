@@ -82,7 +82,11 @@ export async function recover({ tmp, sd, server, servers, sockets, writeFixture 
   const serverB = await startServer(sdB);
   servers.push(serverB);
   fb(["project", "open", b]);
-  await waitFor("server B to take its own lease", () => !fb(["project", "status"]).projectStatus.readOnly, 40_000);
+  // Leases are taken on demand: B takes `main`'s now, then waits out the ordering rule (its
+  // block is `main`'s own reason, U2 stage 3 Task 12), so its writes are not refused CATCHING_UP.
+  fb(["project", "takeover"]);
+  const mainWritable = (st) => !st.readOnly && !st.branches.find((x) => x.branch === "main")?.readOnly;
+  await waitFor("server B to take its own lease", () => mainWritable(fb(["project", "status"]).projectStatus), 40_000);
   const bTail = [
     fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "2s"]),
     fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "1s"]),

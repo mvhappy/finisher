@@ -87,8 +87,8 @@ pub(super) struct Ctx<'a> {
 
 /// The passing checks a job's pictures draw with: a look's `in/svg-checks.json` and
 /// `in/template-checks.json` (none: nothing of either kind is drawn). Every provider that draws
-/// SVG or template layers through [`Pictures`] (a look; an export once it renders them) passes
-/// its job's lists here.
+/// SVG or template layers through [`Pictures`] passes
+/// its job's lists here: a look and an export (6E Task 19).
 #[derive(Default)]
 pub(crate) struct Checks {
     pub svgs: SvgChecks,
@@ -148,7 +148,7 @@ macro_rules! ctx {
             inputs: &$p.inputs,
             fonts: $p.fonts,
             project: $p.project,
-            reads: $p.sources.reads,
+            reads: $p.sources.mode.reads($p.sources.reads),
             svg_checks: &$p.checks.svgs,
             template_checks: &$p.checks.templates,
             template_sizes: Some(&$p.checks.sizes),

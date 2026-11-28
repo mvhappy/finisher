@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use fin_core::{Op, Rational, SCHEMA_VERSION, Tx};
+use fin_store::lease::LeaseState;
 use fin_store::{BranchCreate, MAIN, RecoverReq, RecoverSel, Store, db_path};
 use integration_support::{asset, insert};
 use rusqlite::Connection;
@@ -402,7 +403,6 @@ fn a_copy_waits_for_its_sources_files() {
 /// record and beat names its writer by device hash.
 #[test]
 fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
-    use fin_store::lease::{beat, names, record};
     use integration_support::{commit, held_epoch};
     let e = integration_support::env();
     let mut a = e.create("a");
@@ -454,8 +454,45 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
     let (id_b, hash_b) = (b.server_id().to_string(), b.device_hash_for_test());
     b.close().unwrap();
 
-    let dot = e.dir.join(".finisher");
-    let all = files(&e.dir); // `.finisher/` and the user's own files alike
+    let n = assert_whole_folder_private(&e.dir, &[&id_a, &id_b], &[&hash_a, &hash_b]);
+    assert!(
+        n.records >= 1 && n.beats >= 1 && n.claims >= 1 && n.probes >= 1,
+        "{n:?}"
+    );
+}
+
+/// Every directory under `dir`, recursively (empty ones included).
+fn dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(dirs(&p));
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// What [`assert_whole_folder_private`] read.
+#[derive(Debug, Default)]
+struct LeaseFiles {
+    records: usize,
+    released: usize,
+    beats: usize,
+    claims: usize,
+    probes: usize,
+}
+
+/// No server id of `ids` (whole, or its random part, in either case) in any byte or name of
+/// any file under `dir` (`.finisher/` and the user's own files alike), lease files included,
+/// nor in the name of any directory (an empty one included);
+/// every lease record (its `serverId`, `holder` and `relayFor`), beat, claim and probe names one
+/// of `hashes`.
+fn assert_whole_folder_private(dir: &Path, ids: &[&str], hashes: &[&str]) -> LeaseFiles {
+    use fin_store::lease::{beat, names, record};
+    let dot = dir.join(".finisher");
+    let all = files(dir);
     let leases = dot.join(names::LEASES_DIR);
     assert!(
         all.iter().any(|p| p.starts_with(&leases)),
@@ -464,13 +501,13 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
     for f in &all {
         let bytes = fs::read(f).unwrap();
         let rel = f
-            .strip_prefix(&e.dir)
+            .strip_prefix(dir)
             .unwrap()
             .to_string_lossy()
             .to_lowercase();
         // A ULID's last 16 characters are its random part: a truncated id is caught too.
-        for id in [&id_a, &id_b] {
-            for part in [id.as_str(), &id[id.len() - 16..]] {
+        for id in ids {
+            for part in [*id, &id[id.len() - 16..]] {
                 for form in [part.to_lowercase(), part.to_uppercase()] {
                     assert!(
                         !contains(&bytes, form.as_bytes()),
@@ -484,21 +521,40 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
             }
         }
     }
-    let hashes = [hash_a.as_str(), hash_b.as_str()];
-    let mut records = 0;
-    let (mut beats, mut claims, mut probes) = (0, 0, 0);
+    for d in dirs(dir) {
+        let rel = d
+            .strip_prefix(dir)
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase();
+        for id in ids {
+            for part in [*id, &id[id.len() - 16..]] {
+                assert!(
+                    !rel.contains(&part.to_lowercase()),
+                    "{rel}/ names server id {id}"
+                );
+            }
+        }
+    }
+    let mut n = LeaseFiles::default();
     for f in fs::read_dir(&leases).unwrap() {
         let p = f.unwrap().path();
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
         let bytes = fs::read(&p).unwrap();
         if name.ends_with(".json") {
             let rec = record::decode_branch(&bytes).expect("a v4 record");
-            assert!(
-                hashes.contains(&rec.server_id.as_str()),
-                "{name}: {}",
-                rec.server_id
-            );
-            records += 1;
+            for who in [
+                Some(&rec.server_id),
+                Some(&rec.holder),
+                rec.relay_for.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                assert!(hashes.contains(&who.as_str()), "{name}: {who}");
+            }
+            n.records += 1;
+            n.released += usize::from(rec.released);
         } else if name.ends_with(".beat") {
             let bt = beat::decode(&bytes).expect("a v1 beat");
             assert!(
@@ -506,22 +562,133 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
                 "{name}: {}",
                 bt.server_id
             );
-            beats += 1;
+            assert!(hashes.iter().any(|h| name.starts_with(h)), "{name}");
+            n.beats += 1;
         } else if name.contains(".claim-") {
             let who = String::from_utf8(bytes).unwrap();
             assert!(hashes.contains(&who.as_str()), "{name}: {who}");
-            claims += 1;
+            n.claims += 1;
         }
     }
     for f in fs::read_dir(&dot).unwrap() {
         let name = f.unwrap().file_name().to_string_lossy().into_owned();
         if let Some(who) = names::parse_probe(&name) {
             assert!(hashes.contains(&who), "{name}");
-            probes += 1;
+            n.probes += 1;
         }
     }
+    n
+}
+
+/// The whole-folder scan with stage 3's per-branch leases (U2 stage 3 Task 14, spec 4 §4.9.2
+/// "Privacy", §4.9.3): two servers hold different branches at once, each with its own record,
+/// claims and beat; a branch is idle-released (its record left released); a stopped server's
+/// branch is taken over; the taker compacts and closes cleanly. No raw server id is in any byte
+/// or name under the folder, and every record, beat, claim and probe names a device hash.
+#[test]
+fn no_raw_server_id_in_any_folder_byte_or_name_after_idle_releases_and_branch_leases() {
+    use integration_support::{bind_main, commit};
+    let e = integration_support::env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let branch = |s: &mut Store, tx: &str, name: &str| {
+        s.create_branch(BranchCreate {
+            tx_id: tx.into(),
+            author: "test".into(),
+            name: Some(name.into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap()
+        .branch
+        .id
+    };
+    let side = branch(&mut a, "b1", "side");
+    for i in 0..4 {
+        ins(&mut a, &format!("m{i}"), MAIN, 0);
+    }
+    ins(&mut a, "s1", &side, 0);
+    e.flush(&mut a);
+    let (id_a, hash_a) = (a.server_id().to_string(), a.device_hash_for_test());
+
+    // B opens beside A and writes a branch of its own: two holders of different branches.
+    let mut b = e.open("b");
+    e.poll(&mut b);
+    let own = branch(&mut b, "c1", "own");
+    ins(&mut b, "o1", &own, 0);
+    e.flush(&mut b);
+    e.flush(&mut a);
+    let held = |s: &Store, br: &str| matches!(s.lease_state_of(br), LeaseState::Held { .. });
     assert!(
-        records >= 1 && beats >= 1 && claims >= 1 && probes >= 1,
-        "records {records}, beats {beats}, claims {claims}, probes {probes}"
+        held(&a, MAIN) && held(&a, &side) && held(&b, &own),
+        "both hold"
+    );
+    assert!(!held(&b, MAIN) && !held(&a, &own));
+
+    // Idle release: past the window with everything exported, A lets `side` go (its record
+    // stays, released) while `main` is bound; B lets its own branch go.
+    let bound = bind_main(&a);
+    e.advance(35);
+    e.poll(&mut a);
+    e.poll(&mut b);
+    assert!(!held(&a, &side) && !held(&b, &own), "idle-released");
+    assert!(held(&a, MAIN), "bound");
+    // The idle release left `side`'s record in place, released, naming A by its device hash.
+    let rec = |br: &str| {
+        let p = e
+            .dir
+            .join(".finisher")
+            .join(fin_store::lease::names::LEASES_DIR);
+        let bytes = fs::read(p.join(fin_store::lease::names::branch_record(br))).unwrap();
+        fin_store::lease::record::decode_branch(&bytes).expect("a v4 record")
+    };
+    let side_rec = rec(&side);
+    assert!(side_rec.released, "{side_rec:?}");
+    assert_eq!(
+        (side_rec.server_id.as_str(), side_rec.holder.as_str()),
+        (hash_a.as_str(), hash_a.as_str())
+    );
+    assert!(rec(&own).released);
+    drop(bound);
+
+    // A stops without a clean close; B takes `main` over once A's lease is stale, writes,
+    // takes `side` (released) on demand, compacts and closes.
+    drop(a);
+    e.advance(46);
+    // The first look starts the confirmation; one 5 s on confirms A stopped.
+    let mut waited = 0;
+    while b.takeover_branch(MAIN, true).is_err() {
+        assert!(waited < 120, "{:?}", b.lease_state_of(MAIN));
+        e.advance(2);
+        waited += 2;
+    }
+    for _ in 0..3 {
+        e.advance(5);
+        e.poll(&mut b);
+        if b.read_only_for(MAIN).is_none() {
+            break;
+        }
+    }
+    assert!(held(&b, MAIN), "taken over: {:?}", b.lease_state_of(MAIN));
+    integration_support::catch_up(&mut b);
+    ins(&mut b, "n1", MAIN, 0);
+    e.take_branch(&mut b, &side);
+    ins(&mut b, "s2", &side, 0);
+    e.flush(&mut b);
+    b.compact(true).unwrap();
+    e.flush(&mut b);
+    assert!(
+        !files(&e.dir.join(".finisher/compaction")).is_empty(),
+        "the compaction wrote nothing"
+    );
+    let (id_b, hash_b) = (b.server_id().to_string(), b.device_hash_for_test());
+    b.close().unwrap();
+
+    let n = assert_whole_folder_private(&e.dir, &[&id_a, &id_b], &[&hash_a, &hash_b]);
+    assert!(
+        n.records >= 3 && n.released >= 1 && n.beats >= 2 && n.claims >= 2 && n.probes >= 2,
+        "{n:?}"
     );
 }

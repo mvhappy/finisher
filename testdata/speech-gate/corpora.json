@@ -69,7 +69,8 @@
           "url": "https://dl.fbaipublicfiles.com/mls/mls_german_opus.tar.gz",
           "sha256": "e92083e2f85a2ace9ba5fe45015a265d3d18ee45701dd99de5c76bf5453ab454",
           "md5": "b24a9dfd3a8dd1aeabc1341982cc4775",
-          "bytes": 31063916640
+          "bytes": 31063916640,
+          "sha256From": "computed on its first fetch (speech-fixtures.mjs pin, 2026-11-27); the publisher's MD5 and the pinned size matched"
         },
         {
           "name": "mls_spanish.tar.gz",
@@ -84,7 +85,8 @@
           "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish_opus.tar.gz",
           "sha256": "3cabe3f3a4661df1ad4768cfa39c245c3479f5bc3dc76ccc16541d0c230007af",
           "md5": "a2c4b0ff02a71f10ddb21beffbe640ce",
-          "bytes": 14661858849
+          "bytes": 14661858849,
+          "sha256From": "computed on its first fetch (speech-fixtures.mjs pin, 2026-11-27); the publisher's MD5 and the pinned size matched"
         },
         {
           "name": "mls_french.tar.gz",
@@ -99,7 +101,8 @@
           "url": "https://dl.fbaipublicfiles.com/mls/mls_french_opus.tar.gz",
           "sha256": "29fbfcdbe5c70ea5bce31c550aaa78cb310c4aa2ae6a7dcc1fc07fe24267f7ed",
           "md5": "b4716b2fd4f67b07c17c6b2a6068641f",
-          "bytes": 17050067550
+          "bytes": 17050067550,
+          "sha256From": "computed on its first fetch (speech-fixtures.mjs pin, 2026-11-27); the publisher's MD5 and the pinned size matched"
         },
         {
           "name": "mls_portuguese.tar.gz",
@@ -114,7 +117,8 @@
           "url": "https://dl.fbaipublicfiles.com/mls/mls_portuguese_opus.tar.gz",
           "sha256": "2763fbc2df15211014e6c117b9036d6f9b4e7bf87ca3f67df95885cc63a6eed9",
           "md5": "4dbd6cbdda61268e5d26c4117b0bf769",
-          "bytes": 2597205013
+          "bytes": 2597205013,
+          "sha256From": "computed on its first fetch (speech-fixtures.mjs pin, 2026-11-27); the publisher's MD5 and the pinned size matched"
         }
       ],
       "files": []
@@ -132,9 +136,10 @@
       "use": "the reference set for uk (and pt-BR where MLS lacks Brazilian speakers); training (train split)",
       "terms": {
         "required": true,
-        "accepted": false,
+        "accepted": true,
+        "acceptedOn": "2026-11-27",
         "owedBy": "owner",
-        "note": "Downloads go through the Mozilla Data Collective with an account, under its terms of use (which forbid trying to identify the speakers). The owner accepts them, downloads Corpus 27.0 for uk and pt and records the date here. Nothing was downloaded in Task 1."
+        "note": "Downloads go through the Mozilla Data Collective with an account, under its terms of use (which forbid trying to identify the speakers). The owner accepted them on 2026-11-27 and downloaded Corpus 27.0 for uk and pt; both archives match the pinned SHA-256 and were imported with speech-fixtures.mjs import. Nothing was downloaded in Task 1."
       },
       "archives": [
         {

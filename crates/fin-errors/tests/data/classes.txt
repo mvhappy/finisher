@@ -221,6 +221,7 @@ MEDIA_CORRUPT	validation
 MEDIA_FETCH_FAILED	internal
 MEDIA_LIMIT	validation
 MISSING_FROM_FOLDER	internal
+MODELS_FETCHING	unavailable
 MODEL_CONTEXT_EXCEEDED	unavailable
 MODEL_DOWNLOAD_FAILED	unavailable
 MODEL_HASH_MISMATCH	conflict
@@ -259,6 +260,7 @@ PARAM_TYPE	validation
 PARAM_UNKNOWN	validation
 PATH_AMBIGUOUS	validation
 PATH_NOT_ALLOWED	denied
+PENDING_DROPPED	conflict
 PENDING_FULL	unavailable
 PIPE_BUSY	internal
 PIPE_NOT_FOUND	internal

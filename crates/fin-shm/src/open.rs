@@ -135,7 +135,7 @@ pub fn write_input(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), CoreError
     let mut file = create_output(&tmp)?;
     let done = file
         .write_all(bytes)
-        .and_then(|()| file.sync_all())
+        .and_then(|()| crate::sync::sync_file(&file))
         .map_err(|e| io_refusal(&tmp, &e));
     drop(file);
     done?;

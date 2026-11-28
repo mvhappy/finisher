@@ -11,7 +11,8 @@
 //! Arch D40 (plan arch-schema9): `hash` has the server hash an asset's file whole now (Task 11:
 //! its `media.hash` job commits `asset.hash`; `--wait` has the server wait for the hash to be
 //! recorded, so no access to its job is needed), `relink` has it convert a `legacy` asset
-//! (schema 8's path) to a root (Task 15: one `asset.update`).
+//! (schema 8's path) to a root (Task 15: one `asset.update`). `refresh` (6E Task 28) is
+//! `asset_refresh.rs`: a person confirms the refresh of a file that changed on disk.
 
 use clap::{Args, Subcommand};
 use fin_core::{AssetMove, CoreError, Op};
@@ -34,7 +35,38 @@ pub enum AssetCmd {
     Reprobe(ReprobeArgs),
     Hash(HashArgs),
     Relink(RelinkArgs),
+    Refresh(super::asset_refresh::RefreshArgs),
     Ls(super::inspect::AssetLsArgs),
+}
+
+impl AssetCmd {
+    /// The commands the server carries out ([`served`]); the others are `Write`s or reads.
+    pub fn served(&self) -> bool {
+        match self {
+            AssetCmd::Reprobe(_)
+            | AssetCmd::Hash(_)
+            | AssetCmd::Relink(_)
+            | AssetCmd::Refresh(_) => true,
+            AssetCmd::Add(_) | AssetCmd::Update(_) | AssetCmd::Move(_) | AssetCmd::Remove(_) => {
+                false
+            }
+            AssetCmd::Ls(_) => false,
+        }
+    }
+}
+
+/// `fin asset reprobe|hash|relink|refresh`: what the server carries out.
+pub fn served(backend: &dyn Backend, g: &Globals, cmd: &AssetCmd) -> Result<Value, CoreError> {
+    match cmd {
+        AssetCmd::Reprobe(a) => reprobe(backend, g, a),
+        AssetCmd::Hash(a) => hash(backend, g, a),
+        AssetCmd::Relink(a) => relink(backend, g, a),
+        AssetCmd::Refresh(a) => super::asset_refresh::run(backend, g, a),
+        _ => Err(crate::output::internal(
+            "not a served asset command",
+            json!({}),
+        )),
+    }
 }
 
 /// The asset edits that are not probes (`fin asset move|remove`).

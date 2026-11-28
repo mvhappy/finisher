@@ -19,8 +19,9 @@
 //   (`drive.ts`), must still be a plan's (a sign-in can change after preflight); otherwise that
 //   CLI stops before anything starts or is counted.
 // - **After each session**: a cost basis other than a plan's (`subscription`) or free (the fake,
-//   the local preset, no model use) stops the run; a plan limit stops that CLI (`planLimit`); its
-//   first session ending infra, or two infra results in a row, stop that CLI. A resume applies
+//   the local preset, no model use) stops the run; a plan limit stops that CLI (`planLimit`), as
+//   does a start the server refused for an account change waiting for a person (`accountChanged`);
+//   its first session ending infra, or two infra results in a row, stop that CLI. A resume applies
 //   the cost check and the infra rules to the run's results so far before it starts anything.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -166,6 +167,9 @@ export function costStop(record: RunRecord | null): string | undefined {
   return `session ${record.session.id} (${harness}) cost basis ${u.costBasis ?? "missing"}, not a plan's: an API may have been billed`;
 }
 
+/** The server's refusal while an account change waits for a person (`agent/cli/account.ts`). */
+export const ACCOUNT_CHANGED = "PROVIDER_ACCOUNT_CHANGED";
+
 /** Why the CLI with these session results (in order) stops: its first ended infra, or its last two. */
 export function infraStop(results: readonly ResultEntry[]): string | undefined {
   const infra = results.map((r) => r.score.status === "infra");
@@ -228,7 +232,9 @@ export class SubscriptionGuard implements RunGuard {
     const t = this.#lock.tookOver;
     if (t !== undefined) this.log(`eval: took over the ledger lock of ${t === "unreadable" ? "a run that died writing it" : `run ${t.runId} (pid ${t.pid}, not running)`}`);
     // A resume starts with the cost check and the infra rules over the results so far (a plan
-    // limit is not carried over: resuming is the owner's call that the plan's window has reset).
+    // limit is not carried over: resuming is the owner's call that the plan's window has reset;
+    // nor is an account change: resuming is the owner's call that it was confirmed on the run's
+    // server, and if it was not, the key's retry is refused again and stops the CLI).
     // A runner killed after a costly session's result, before its stop, stops here.
     for (const r of this.o.history ?? []) {
       const cost = costStop(r.record);
@@ -308,6 +314,9 @@ export class SubscriptionGuard implements RunGuard {
     const results = [...(this.sessions.get(s.cli) ?? []), s.result];
     this.sessions.set(s.cli, results);
     if (s.result.score.process.planLimit === true) return this.stop(s.cli, "planLimit");
+    // Another account than the one the run started on (still a plan's): the server refuses new
+    // sessions until a person confirms it, which the runner never does (Task 10), so no retry.
+    if (s.result.score.process.stopReason === ACCOUNT_CHANGED) return this.stop(s.cli, "accountChanged");
     const why = infraStop(results);
     return why === undefined ? { go: true } : this.stop(s.cli, why);
   }

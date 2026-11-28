@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9bd4d8cf5cc3d73fe48c6dc6193b95aebbc72241ec14ff5fc7080f89270a7fcd # shrinks to servers = 2, steps = [Lose { b: 0 }, Commit { s: 0, b: 0 }, Commit { s: 0, b: 0 }, Commit { s: 0, b: 0 }, Commit { s: 0, b: 0 }, Commit { s: 0, b: 0 }]
+cc 2a726855d19725e7769f49f4864eed1118b15d084917444c207b716362496d8f # shrinks to servers = 2, steps = [Commit { s: 1, b: 3 }, Commit { s: 0, b: 2 }, Export { s: 1 }, Lose { b: 2 }, Commit { s: 1, b: 3 }, Poll { s: 0 }, Commit { s: 1, b: 4 }, Poll { s: 0 }, Export { s: 1 }, Poll { s: 2 }]
+cc 7abc587acf61bd612d45c54651c20c38ed318f374a16a3abdc4217095dc0ac75 # shrinks to servers = 2, steps = [Commit { s: 0, b: 1 }, Stall { s: 0, secs: 6 }, Stall { s: 0, secs: 25 }, Stall { s: 2, secs: 25 }, Commit { s: 0, b: 0 }, Commit { s: 0, b: 0 }]

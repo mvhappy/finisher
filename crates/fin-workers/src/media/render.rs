@@ -5,7 +5,8 @@
 //!    `prepare` computed win from `start.job.extra`, as `media.look`'s do; `--replay` reads them
 //!    from `in/params.json`), `in/snapshot.json` (the branch at the rev preflight checked) and
 //!    `in/manifest.json` (originals only: a listed proxy is `PLAN_MISMATCH {reason:
-//!    proxyInRender}` before anything is read).
+//!    proxyInRender}` before anything is read), and the passing SVG and template checks the
+//!    host listed (`in/svg-checks.json`, `in/template-checks.json`, Task 19).
 //! 2. **The audio first** (`render_audio.rs`, Decision 12): the range's audio plan
 //!    (`eval_audio`) against the host's hash (`PLAN_MISMATCH {reason: hash | noSample, what:
 //!    audio}`), mixed twice from the decoded originals (`mix_sources::Mode::Render`), the
@@ -45,7 +46,8 @@ use fin_media::jobs::render::{
     ExportFile, ExportReport, RenderResult, ReportDigests, ReportRange, ReportVideo,
 };
 use fin_media::jobs::{
-    JobSnapshot, PlanSample, QualityWorst, RenderManifest, RenderParams, audio_plan_hash,
+    JobSnapshot, PlanSample, QualityWorst, RenderManifest, RenderParams, SVG_CHECKS_FILE,
+    TEMPLATE_CHECKS_FILE, audio_plan_hash,
 };
 use fin_media::{AUDIO_VERSION, RENDER_VERSION, VideoCodec};
 use fin_shm::JobDir;
@@ -53,8 +55,10 @@ use serde_json::{Value, json};
 
 use super::diag::{self, RenderBook, RenderFacts};
 use super::encode_pipeline::{Track, timing};
-use super::inputs::{self, SNAPSHOT_CAP};
+use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
+use super::lottie_sizes::SizeAsk;
 use super::mix_sources::{Mode, Opener};
+use super::pictures::Checks;
 use super::render_audio::{self, AudioCtl, AudioOut, AudioPhase, ExportAudio, export_audio};
 use super::render_encode::{self, ExportMux, export_config};
 use super::render_pipeline::{self, JobCtl, Rendered, VideoOut};
@@ -239,6 +243,21 @@ fn render(
     let diagnostics = ctx.diagnostics();
     let mut frames = RenderFrames::new(p, &p.plan_samples, project, manifest)?;
     frames.diagnostics = diagnostics;
+    // The passing SVG and template checks the host listed (Task 19, as a look's): none listed,
+    // none drawn, so the export refuses. A template's size class they do not cover is asked of
+    // the host (`media.templateSizeCheck`, answered by a direct check for a render); `--replay`
+    // asks no host and draws with what the job directory lists.
+    frames.checks = Checks {
+        svgs: inputs::read_json_if_granted(ctx, dir, SVG_CHECKS_FILE, MANIFEST_CAP)?
+            .unwrap_or_default(),
+        templates: inputs::read_json_if_granted(ctx, dir, TEMPLATE_CHECKS_FILE, MANIFEST_CAP)?
+            .unwrap_or_default(),
+        sizes: if warm.replay {
+            SizeAsk::default()
+        } else {
+            SizeAsk::host(ctx)
+        },
+    };
     let plan = audio_plan(p, project)?;
     // The GPU before anything is decoded or an encoder chosen (6E Batch J review, Windows dual
     // GPU): the audio's decoders and the encoders an export may open are the compositor's

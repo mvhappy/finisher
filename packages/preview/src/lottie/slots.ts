@@ -155,49 +155,55 @@ export class LottieLayer {
     const raster = this.#t.rasterSize(d.scale);
     // The look's size classes (#238): a raster its verdicts do not cover is not drawn.
     this.#t.sizeGate(raster, d.checked.side, d.checked.sizeRefusal?.side, d.checked.sizeRefusal?.reason);
-    const w = this.#t.prepareFrame(d.graphic, raster, d.pins, d.fonts, d.images);
-    if (w.load !== undefined) {
-      this.#setSurface(raster);
-      const config = { ...PLAYER_CONFIG, data: w.load };
-      try {
-        if (this.#player === undefined) {
-          const p = this.#make(this.#surface, config);
-          this.#player = p;
-          await loaded(p);
-        } else {
-          const done = loaded(this.#player);
-          this.#player.load(config);
-          await done;
+    // Past the gate: a refusal from here on says so (`pastGate`), so the compositor provider tells
+    // a frame the gate let through from one it stopped.
+    try {
+      const w = this.#t.prepareFrame(d.graphic, raster, d.pins, d.fonts, d.images);
+      if (w.load !== undefined) {
+        this.#setSurface(raster);
+        const config = { ...PLAYER_CONFIG, data: w.load };
+        try {
+          if (this.#player === undefined) {
+            const p = this.#make(this.#surface, config);
+            this.#player = p;
+            await loaded(p);
+          } else {
+            const done = loaded(this.#player);
+            this.#player.load(config);
+            await done;
+          }
+        } catch (e) {
+          this.#t.forget();
+          throw e;
         }
-      } catch (e) {
-        this.#t.forget();
-        throw e;
       }
+      const p = this.#player;
+      if (p === undefined) throw err("INTERNAL", "no template is loaded for this frame", { where: "lottieWorker" });
+      if (this.#surface.width !== raster.width || this.#surface.height !== raster.height) {
+        this.#setSurface(raster);
+        p.resize();
+      }
+      // Refused after its load (the look keeps the loaded template too).
+      if (w.error !== undefined) throw w.error;
+      const slots = w.slots ?? "keep";
+      // As natively: a document replaces the one applied, none clears back to the template's own.
+      if (slots === "clear") p.clearSlots();
+      else if (slots !== "keep") p.setSlots(JSON.parse(slots.set) as Record<string, unknown>);
+      const changed = w.load !== undefined || slots !== "keep";
+      const total = p.totalFrames;
+      const frame = this.#t.frame(d.graphic, total);
+      if (changed) p.setFrame(frame + 0.5 < total ? frame + 0.5 : frame - 0.5);
+      p.setFrame(frame);
+      const buf = p.buffer;
+      const n = raster.width * raster.height * 4;
+      if (buf === null || buf.length !== n) throw err("TEMPLATE_INVALID", `dotlottie-web drew no ${raster.width} × ${raster.height} frame`, { reason: "renderFailed", frame });
+      // The one copy of the frame: dotlottie-web's buffer is a view of its wasm memory (the
+      // renderer's canvas), and this copy is the raster the frame budget's canvas cost already
+      // counts (`budget::canvas_cost`: raster and canvas); it is transferred, never copied again.
+      return { width: raster.width, height: raster.height, display: this.#t.intrinsic(), frame, rgba: buf.slice() };
+    } catch (e) {
+      throw pastGate(e);
     }
-    const p = this.#player;
-    if (p === undefined) throw err("INTERNAL", "no template is loaded for this frame", { where: "lottieWorker" });
-    if (this.#surface.width !== raster.width || this.#surface.height !== raster.height) {
-      this.#setSurface(raster);
-      p.resize();
-    }
-    // Refused after its load (the look keeps the loaded template too).
-    if (w.error !== undefined) throw w.error;
-    const slots = w.slots ?? "keep";
-    // As natively: a document replaces the one applied, none clears back to the template's own.
-    if (slots === "clear") p.clearSlots();
-    else if (slots !== "keep") p.setSlots(JSON.parse(slots.set) as Record<string, unknown>);
-    const changed = w.load !== undefined || slots !== "keep";
-    const total = p.totalFrames;
-    const frame = this.#t.frame(d.graphic, total);
-    if (changed) p.setFrame(frame + 0.5 < total ? frame + 0.5 : frame - 0.5);
-    p.setFrame(frame);
-    const buf = p.buffer;
-    const n = raster.width * raster.height * 4;
-    if (buf === null || buf.length !== n) throw err("TEMPLATE_INVALID", `dotlottie-web drew no ${raster.width} × ${raster.height} frame`, { reason: "renderFailed", frame });
-    // The one copy of the frame: dotlottie-web's buffer is a view of its wasm memory (the
-    // renderer's canvas), and this copy is the raster the frame budget's canvas cost already
-    // counts (`budget::canvas_cost`: raster and canvas); it is transferred, never copied again.
-    return { width: raster.width, height: raster.height, display: this.#t.intrinsic(), frame, rgba: buf.slice() };
   }
 
   #setSurface(s: Size): void {
@@ -210,4 +216,9 @@ export class LottieLayer {
     this.#player = undefined;
     this.#t.free();
   }
+}
+
+/** `e` tagged as a refusal from past the size gate (a `{code, message}` object; anything else as it is). */
+function pastGate(e: unknown): unknown {
+  return typeof e === "object" && e !== null && typeof (e as { code?: unknown }).code === "string" ? { ...(e as object), pastGate: true } : e;
 }

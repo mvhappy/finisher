@@ -1,8 +1,8 @@
 // 6F Task 17: Lottie layers through dotlottie-web in the Lottie worker. The shipped worker (its
 // module, the main wasm build and dotlottie-web vendored beside it, loaded by relative URLs) draws
 // a template generated on the page (`lottie-rows.ts`: a rectangle moving across 200 × 120, its
-// fill a colour slot) at three times, with client Lottie forced on for the row (the switch,
-// `lottie/client.json`, stays off until Task 18's T2 measurement). Parity with native thorvg is
+// fill a colour slot) at three times, with client Lottie forced on for the row (independent of
+// the switch, `lottie/client.json`, on since Task 18's T2 measurement). Parity with native thorvg is
 // Task 18's (`t2.spec.ts`); this row proves the path: frames drawn, non-empty, exactly the ladder
 // size, the slot applied and the frame rule moving the picture.
 import type {} from "../harness.ts";
