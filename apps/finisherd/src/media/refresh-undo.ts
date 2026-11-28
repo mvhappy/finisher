@@ -3,10 +3,10 @@
 // still in effect on the branch. It writes a revert record by that person: the inverse
 // `asset.update` (the asset's fields as the branch held them just before the refresh, read at the
 // rev before it, `snapshotAt`; its location as it is), txId `refresh-undo-<ulid>.<refresh txId>`
-// (`refresh-after.ts`' `revertTxId`; only the server writes one: the commit gate refuses it from a
-// client). The aftermath takes that record as an undo of the refresh, as for an undo on its own
-// stack: the refreshed fingerprint declined, the vetted row back on the old one, its
-// `refresh:<txId>` pins (media and analysis) released.
+// (`refresh-after.ts`' `revertTxId`; only the server writes one: the registry refuses it from any
+// other request, `reservedTxId`). The aftermath takes that record as an undo of the refresh, as
+// for an undo on its own stack: the refreshed fingerprint declined, the vetted row back on the old
+// one, its `refresh:<txId>` pins (media and analysis) released.
 //
 // The refresh is found in the branch's log, newest first (the aftermath's list holds only this
 // run's): a `system:refresh` edit with an `asset.update` of the asset, neither undone (a later
@@ -30,7 +30,7 @@ import type { CallMeta } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { REFRESH_AUTHOR } from "./refresh.ts";
-import { assetUpdates, revertedBy, revertTxId } from "./refresh-after.ts";
+import { assetUpdates, revertedBy, revertTxId, serverRevert } from "./refresh-after.ts";
 import { type AssetRecord, PROBE_FIELDS } from "./refresh-op.ts";
 
 /** Records read per page of the log. */
@@ -80,8 +80,9 @@ function findRefresh(deps: RefreshUndoDeps, projectId: string, branch: string, a
         // A redo itself taken back puts nothing back.
         if (c.link?.kind === "redo" && !takenBack.has(c.tx.txId)) redone.add(c.link.redoes);
         if (c.link?.kind === "undo" && !redone.has(c.tx.txId)) for (const u of c.link.undoes) takenBack.add(u);
+        // A revert of this asset's refresh (a forged one of another asset names none).
         const r = revertedBy(c);
-        if (r !== undefined && !takenBack.has(c.tx.txId)) reverted.add(r);
+        if (r !== undefined && r.asset === asset && !takenBack.has(c.tx.txId)) reverted.add(r.refresh);
         if (c.tx.author !== REFRESH_AUTHOR || (c.link !== undefined && c.link.kind !== "edit") || takenBack.has(c.tx.txId) || reverted.has(c.tx.txId)) continue;
         const u = assetUpdates(c).find((x) => x.asset === asset);
         if (u?.fingerprint !== undefined) return { refresh: c, to: u.fingerprint };
@@ -127,7 +128,8 @@ export function undoRefresh(deps: RefreshUndoDeps, req: RefreshUndoRequest): Eff
     if (b.contentHash !== undefined) op.contentHash = b.contentHash;
     for (const f of PROBE_FIELDS) if (b[f] != null) op[f] = b[f];
     const txId = revertTxId(ulid(), refreshTxId);
-    const tx = { txId, author: req.author, branch: req.branch, baseRev: snap.rev, schemaVersion: project.schemaVersion as number, ops: [op] };
+    // The one request the registry lets name a revert's txId (`reservedTxId`).
+    const tx = serverRevert({ txId, author: req.author, branch: req.branch, baseRev: snap.rev, schemaVersion: project.schemaVersion as number, ops: [op] });
     const meta: CallMeta = { ...(req.meta ?? { actor: { kind: "system" } }), expectRev: snap.rev };
     const done = yield* deps.registry.commit(req.projectId, tx, undefined, meta, undefined, req.dryRun === true);
     const base = { asset: req.asset, fingerprint: record.fingerprint, to: b.fingerprint };

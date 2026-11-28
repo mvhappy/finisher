@@ -10,6 +10,7 @@ import { type CommittedTx, type Recipe, SCHEMA_VERSION } from "@finisher/core-ty
 import { AnalysisCache, analysisArtifactRef, blake3Hex, MediaCache, probe, testHooks } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { describe, expect, test, vi } from "vitest";
+import { toFinError } from "../src/errors.ts";
 import type { HandlerCtx } from "../src/handler-ctx.ts";
 import { MEDIA_CAPABILITIES } from "../src/jobs/kinds/media.capabilities.ts";
 import { MEDIA_PCM } from "../src/jobs/kinds/media.pcm.ts";
@@ -93,6 +94,43 @@ async function oldCaches(s: S, fingerprint: string) {
   return { cache, analysis, entry, artifact, pins, close };
 }
 
+const PERSON = { kind: "local", id: "owner", scopes: ["project.write"], projects: "*", branches: "*", human: true } as never;
+const deps = (s: S) => ({ ...s.deps, vetted: s.vetted, declined: s.declined, auto: s.auto });
+
+/** `fin asset refresh --undo` of refresh `txId`: the dry run, then the real call binding what it showed. */
+async function personReverts(s: S, txId: string, d: ReturnType<typeof deps>): Promise<void> {
+  const req = { projectId: s.pid, branch: "main", asset: s.asset, action: "undo" as const, author: "owner" };
+  const dry = await Effect.runPromise(mediaRefresh(d, PERSON, undefined, { ...req, dryRun: true }));
+  await Effect.runPromise(mediaRefresh(d, PERSON, undefined, { ...req, expect: [{ asset: s.asset, fingerprint: dry.assets[0]!.fingerprint, refreshTxId: txId }] }));
+}
+
+/**
+ * A new server run: a fresh aftermath (over the same declined and vetted records) that hears the
+ * records written from now on, and the caches opened again (no pin outlives a run).
+ */
+async function restarted(s: S) {
+  const c = await oldCaches(s, (await s.read()).fingerprint);
+  const fresh = new RefreshAftermath({ cache: () => c.cache, analysis: () => c.analysis, declined: s.declined, vetted: s.vetted, log: () => undefined });
+  const registry = {
+    ...s.deps.registry,
+    commit: (_p: string, t: unknown, _g: unknown, meta: unknown, _r: unknown, dryRun = false) =>
+      Effect.tryPromise({
+        try: async () => {
+          const m = meta === undefined ? undefined : JSON.stringify(meta);
+          const done = JSON.parse(await (dryRun ? s.engine.planCommit(JSON.stringify(t), undefined, m) : s.engine.commit(JSON.stringify(t), undefined, m))) as CommittedTx;
+          if (!dryRun) fresh.committed(s.pid, done);
+          return done;
+        },
+        catch: toFinError,
+      }),
+  };
+  const history = async (op: "undo" | "redo", txId: string) => {
+    const r = JSON.parse(await s.engine[op](JSON.stringify({ txId, author: "owner", branch: "main" }))) as { committed: CommittedTx[] };
+    for (const done of r.committed) fresh.committed(s.pid, done);
+  };
+  return { c, fresh, history, revert: (txId: string) => personReverts(s, txId, { ...deps(s), registry } as never) };
+}
+
 describe("after an automatic refresh", () => {
   test("auto_refresh_notice_and_status", async () => {
     const s = await setup();
@@ -164,6 +202,50 @@ describe("after an automatic refresh", () => {
     expect((await s.read()).fingerprint).toBe(first.was.fingerprint);
     expect([...s.declined.list(s.pid, s.asset)].sort()).toEqual([first.to, second.to].sort());
     expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(first.was.fingerprint);
+  }, 60_000);
+
+  test("a_persons_undo_after_a_restart_declines_the_refresh", async () => {
+    const s = await setup();
+    const { was, txId, to } = await refreshed(s);
+    // A new server run: its aftermath never saw the refresh, and no pin outlived the last run.
+    const r = await restarted(s);
+    try {
+      await r.revert(txId);
+      expect((await s.read()).fingerprint).toBe(was.fingerprint);
+      expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
+      expect(r.fresh.holds(txId)).toBe(false);
+      expect(await r.c.pins()).toEqual({ media: [], analysis: [] });
+    } finally {
+      await r.c.close();
+    }
+  }, 60_000);
+
+  test("undo_of_a_persons_revert_after_a_restart_puts_the_refresh_back", async () => {
+    const s = await setup();
+    const { was, txId, to } = await refreshed(s);
+    // The person's revert, before the restart: the row on the old file, the new one declined.
+    await personReverts(s, txId, deps(s));
+    expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
+    const r = await restarted(s);
+    try {
+      // Their own undo of it, after: the refresh back, as a redo would (the original file is not declined).
+      await r.history("undo", "v1");
+      expect((await s.read()).fingerprint).toBe(to);
+      expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
+      expect(r.fresh.holds(txId)).toBe(true);
+      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [`refresh:${txId}`], analysis: [`refresh:${txId}`] }));
+      // And their redo of that undo: reverted again.
+      await r.history("redo", "w1");
+      expect((await s.read()).fingerprint).toBe(was.fingerprint);
+      expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
+      expect(r.fresh.holds(txId)).toBe(false);
+      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [], analysis: [] }));
+    } finally {
+      await r.c.close();
+    }
   }, 60_000);
 
   test("two_refreshes_of_one_asset", async () => {

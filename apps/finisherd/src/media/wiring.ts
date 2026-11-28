@@ -41,6 +41,7 @@
 // #363: after each engine load of a project, the orphan matte sweep (`matte-sweep.ts`; a project
 // opened before `start` is swept once it runs).
 import type { DatabaseSync } from "node:sqlite";
+import type { FinError } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -80,7 +81,7 @@ import { makeLookCheckQueue } from "./look-check-queue.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
 import { type MediaProbeWorker, mediaProbeWorker } from "./probe-worker.ts";
 import { makeTemplateChecks, type TemplateChecks } from "./template-check.ts";
-import { type CommitCheck, type CommitGate, type CommitReach, templateGate } from "./template-gate.ts";
+import { type CommitCheck, type CommitGate, templateGate } from "./template-gate.ts";
 import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
 import { sweepHeldFrames } from "./held-frames.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
@@ -90,7 +91,7 @@ import { type MatteSweep, makeMatteSweep } from "./matte-sweep.ts";
 import { UnconfinedSessions, VettedOriginals } from "./vetted.ts";
 import { AutoRefresh, changedOfJob } from "./refresh.ts";
 import { DeclinedFiles } from "./declined.ts";
-import { assetUpdates, clientRevertTxId, type Refreshed, RefreshAftermath } from "./refresh-after.ts";
+import { assetUpdates, type Refreshed, RefreshAftermath, reservedTxId } from "./refresh-after.ts";
 import type { RefreshPolicy } from "./refresh-wiring.ts";
 import { type AnalysisCache, libraryCanonicalRoot } from "@finisher/fin-node";
 import type { VolumeIdentity } from "@finisher/core-types";
@@ -128,6 +129,8 @@ export interface MediaWiring {
   readonly templateJobs: LookTemplateJobs;
   /** The registry's `commitGate` (6D Decision 27). */
   readonly commitGate: CommitGate;
+  /** The registry's `reservedTxId`: a refresh revert's txId, which only the server writes (6E Task 29). */
+  readonly reservedTxId: (request: unknown) => FinError | undefined;
   /** For `registerMediaKinds`' `renderHooks` (bound to the hook engine by `startAgentReviews`). */
   readonly renderHooks: RenderHooks;
   /** For `registerMediaKinds`' `exportsSwept`: the start-up sweep of export commit temporaries. */
@@ -167,13 +170,8 @@ export function probeAtStart(libraries: number, env: Readonly<Record<string, str
  * alone, read-only (`checkFolders`): it registers nothing and submits no template check.
  */
 export function commitGateOf(vetted: Pick<VettedOriginals, "claimFolders" | "checkFolders"> | undefined, templates: CommitGate): CommitGate {
-  // First, dry or not: a client's tx under a refresh revert's txId, which only the server writes (6E Task 29).
-  const ours = (tx: unknown, reach: CommitReach | undefined) => {
-    const refused = clientRevertTxId(tx, reach !== undefined);
-    return refused === undefined ? Effect.void : Effect.fail(refused);
-  };
-  const gate: CommitGate = (projectId, roots, tx, reach) => Effect.andThen(ours(tx, reach), Effect.andThen(vetted?.claimFolders(tx, reach?.principal) ?? Effect.void, templates(projectId, roots, tx, reach)));
-  return Object.assign(gate, { dry: ((_p, _r, tx, reach) => Effect.andThen(ours(tx, reach), vetted?.checkFolders(tx) ?? Effect.void)) satisfies CommitCheck });
+  const gate: CommitGate = (projectId, roots, tx, reach) => Effect.andThen(vetted?.claimFolders(tx, reach?.principal) ?? Effect.void, templates(projectId, roots, tx, reach));
+  return Object.assign(gate, { dry: ((_p, _r, tx) => vetted?.checkFolders(tx) ?? Effect.void) satisfies CommitCheck });
 }
 
 export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions, audit?: Pick<Audit, "append">, analysis?: () => AnalysisCache | undefined): MediaWiring {
@@ -351,6 +349,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     templateChecks,
     templateJobs,
     commitGate: commitGateOf(vetted, templateGate({ checks: templateChecks })),
+    reservedTxId,
     renderHooks: new RenderHooks(),
     exportsSwept,
     rootDirs,

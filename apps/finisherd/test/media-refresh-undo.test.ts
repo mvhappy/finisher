@@ -11,8 +11,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import { REFRESH_AUTHOR } from "../src/media/refresh.ts";
-import type { CommitReach } from "../src/media/template-gate.ts";
-import { commitGateOf } from "../src/media/wiring.ts";
+import { reservedTxId, serverRevert } from "../src/media/refresh-after.ts";
 import { type MediaRefreshAnswer, type MediaRefreshRequest, mediaRefresh } from "../src/media/refresh-rpc.ts";
 import { writeEntry } from "./support/media-entry.ts";
 import { type S, setup, tx, useRefreshHarness } from "./support/refresh-harness.ts";
@@ -160,18 +159,17 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     expect([e.code, e.details]).toEqual(["INVALID_REQUEST", expect.objectContaining({ field: "asset", reason: "missing" })]);
   }, 60_000);
 
-  test("a_client_commit_naming_a_revert_txid_is_refused", async () => {
-    // Only the server writes a revert (`refresh-undo-<x>.<txId>`): a client's commit, dry or not, is refused at the gate.
-    const gate = commitGateOf(undefined, () => Effect.void);
-    const forged = { txId: "refresh-undo-z.t-refresh", author: "agent:editor:s1", branch: "main", baseRev: 2, schemaVersion: SCHEMA_VERSION, ops: [] };
-    const reach = { principal: AGENT, projects: {} } as unknown as CommitReach;
-    const roots = { project: "/p", libraries: {}, folders: {} };
-    for (const g of [gate, gate.dry!]) {
-      const e = await Effect.runPromise(Effect.flip(g("p", roots, forged, reach)));
-      expect([e.code, e.details]).toEqual(["INVALID_OP", expect.objectContaining({ field: "txId", reason: "reserved" })]);
+  test("a_revert_txid_the_server_did_not_mint_is_refused", () => {
+    // Only the server writes a revert (`refresh-undo-<x>.<txId>`): any other request under it, a
+    // commit (a client's, a reprobe's, a plugin's) or a history write, is refused by the registry.
+    const forged = { txId: "refresh-undo-z.t-refresh", author: "owner", branch: "main", baseRev: 2, schemaVersion: SCHEMA_VERSION, ops: [] };
+    for (const request of [forged, { ...forged }, { txId: forged.txId, author: "owner", branch: "main" }]) {
+      const e = reservedTxId(request);
+      expect([e?.code, e?.details]).toEqual(["INVALID_OP", expect.objectContaining({ field: "txId", reason: "reserved" })]);
     }
-    // The server's own commit (`refresh-undo.ts`: no reach) passes.
-    await Effect.runPromise(gate("p", roots, forged, undefined));
+    // The server's own revert (`refresh-undo.ts`) passes; any other txId does.
+    expect(reservedTxId(serverRevert({ ...forged }))).toBeUndefined();
+    expect(reservedTxId({ ...forged, txId: "01refresh" })).toBeUndefined();
   });
 
   test("a_forged_revert_neither_declines_nor_unpins", async () => {
@@ -184,6 +182,18 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     expect(s.declined.list(s.pid, s.asset)).toEqual([]);
     expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
     // Nor does `--undo` take the refresh for reverted.
+    expect((await undo(s)).assets[0]?.refreshUndone?.refreshTxId).toBe(txId);
+  }, 60_000);
+
+  test("a_persons_reprobe_under_a_revert_txid_is_no_revert", async () => {
+    const s = await setup();
+    const { txId, to } = await refreshed(s, 5);
+    // A person's `asset.reprobe` under a revert's txId, past the registry: a revert is one `asset.update`.
+    const p = JSON.parse(await probe(s.clip)) as { video: unknown; audio: unknown };
+    await commits(s, `refresh-undo-z.${txId}`, [{ op: "asset.reprobe", asset: s.asset, video: p.video, audio: p.audio }], "owner");
+    expect(s.after.holds(txId)).toBe(true);
+    expect(s.declined.list(s.pid, s.asset)).toEqual([]);
+    expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
     expect((await undo(s)).assets[0]?.refreshUndone?.refreshTxId).toBe(txId);
   }, 60_000);
 

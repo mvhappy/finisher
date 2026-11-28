@@ -38,7 +38,7 @@ const MAIN = "main";
 
 export function makeProjectRegistry(
   serverData: string,
-  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onRebuilt, onCommitted, commitGate, rootDirs, onRootsChanged, openedForTest }: RegistryOptions = {},
+  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onRebuilt, onCommitted, commitGate, reservedTxId, rootDirs, onRootsChanged, openedForTest }: RegistryOptions = {},
 ): Effect.Effect<ProjectRegistryShape, never, Scope.Scope> {
   return Effect.gen(function* () {
     const index = yield* Effect.acquireRelease(
@@ -417,6 +417,12 @@ export function makeProjectRegistry(
         return once(0);
       };
 
+    /** `reservedTxId`'s refusal of a request (none: it passes). */
+    const reserved = (request: unknown): Effect.Effect<void, FinError> => {
+      const refused = reservedTxId?.(request);
+      return refused === undefined ? Effect.void : Effect.fail(refused);
+    };
+
     /** A history call's locks: its branches (`historyBranches`), or the project lock for a call that names none to lock (`recover`). */
     const underHistory =
       (p: OpenProject, op: HistoryOp, payload: HistoryPayload) =>
@@ -474,7 +480,7 @@ export function makeProjectRegistry(
 
       commit: (projectId, tx, generation, meta, reach, dryRun = false) =>
         withOpen(projectId, (p) =>
-          using(p, Effect.andThen((dryRun ? commitGate?.dry : commitGate)?.(projectId, rootsFor(p.dir, rootDirs), tx, reach) ?? Effect.void, underBranches(p, [txBranch(tx)])(
+          using(p, Effect.andThen(Effect.andThen(reserved(tx), (dryRun ? commitGate?.dry : commitGate)?.(projectId, rootsFor(p.dir, rootDirs), tx, reach) ?? Effect.void), underBranches(p, [txBranch(tx)])(
             Effect.uninterruptible(
               Effect.map(
                 call<Written<CommitAnswer>>(p, (e) =>
@@ -497,14 +503,14 @@ export function makeProjectRegistry(
 
       history: <O extends HistoryOp>(projectId: string, op: O, payload: HistoryPayload, meta?: CallMeta) =>
         withOpen(projectId, (p) =>
-          using(p, underHistory(p, op, payload)(
+          using(p, Effect.andThen(reserved(payload), underHistory(p, op, payload)(
             Effect.uninterruptible(
               Effect.map(
                 call<Written<HistoryResults[O]>>(p, (e) => callEngine(e, op, payload, meta)),
                 (written) => publishResult(hubs, projectId, written, payload.dryRun === true, (c) => onCommitted?.(projectId, c)),
               ),
             ),
-          )),
+          ))),
         ),
 
       subscribe: (projectId, requested, fromRev, generation, source) =>

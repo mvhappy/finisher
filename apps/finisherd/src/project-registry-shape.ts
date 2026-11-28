@@ -171,6 +171,12 @@ export interface RegistryOptions {
   readonly onCommitted?: (projectId: string, committed: CommittedTx) => void;
   /** Asked before `commit` takes the commit lock; a failure commits nothing (6D Decision 27: `media/template-gate.ts`). */
   readonly commitGate?: CommitGate;
+  /**
+   * A txId the server keeps for itself (6E Task 29: a refresh's revert, `media/refresh-after.ts`):
+   * asked first of every `commit` (dry too) and `history` request, whoever sends it; its error
+   * refuses the request, nothing written.
+   */
+  readonly reservedTxId?: (request: unknown) => FinError | undefined;
   /** The libraries' and linked folders' dirs (arch D40), read on each use; absent: none mapped. */
   readonly rootDirs?: () => RootDirs;
   readonly onRootsChanged?: () => void; // #697: a project opened or closed here, or `rootsChanged` was told (the plugin log scrub's roots)
