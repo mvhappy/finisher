@@ -637,8 +637,12 @@ describe("session bindings", () => {
     const bound = await run(r.bind(projectId, "main"));
     await v;
     await until("bound after the long call", () => e.bindingsForTest("main") === 1, 5_000);
+    // The store counts the retry's binding once its bind runs on the libuv pool, a turn before
+    // the registry holds it in JS; a release in that turn is the registry's to apply when it
+    // arrives (`#attach`), so the binding goes soon after, not at once (#861: Windows' coarse
+    // timers make the poll land in that turn).
     bound.release();
-    expect(e.bindingsForTest("main")).toBe(0);
+    await until("released", () => e.bindingsForTest("main") === 0, 5_000);
   });
 
   test("a release while the bind waits out a long call leaves nothing bound", async () => {
