@@ -74,11 +74,18 @@ serial (they share the cargo lock), keep output grouped per step and the summary
 each check writes nothing (or only to its own temp dir) before it joins the parallel set. Tell L4
 first. Done: warm and cold gates before/after.
 
-### Task 4: typecheck in parallel
+### Task 4: typecheck without stalls
 
-`scripts/check-typecheck.mjs` runs `tsc --noEmit` per package config serially. Run them
-concurrently, bounded by cores, same diagnostics. Done: before/after on olhapi-t3code's worst case
-and here.
+Measured on pc-worker-ubuntu, `tsc --noEmit -p apps/finisherd` (TypeScript 7.0.2, 2194 files):
+default threads usually 8 s wall, 30 s CPU, 4.2 GB peak; `--singleThreaded` 14-21 s, 2.1 GB;
+`--checkers 2` 33 s (one run); but default runs also stalled: 618 s wall on 73 s CPU, and others of
+25-37 min (olhapi-t3code's worst: 64 min). `GOMEMLIMIT=2GiB` thrashes the collector (692 s, 506 s
+CPU): the live heap is above 2 GB. So running the gate's configs in parallel would multiply the
+peak and is dropped. Next: catch a stall (CPU, RSS, major faults, MemAvailable, other tsc processes)
+to confirm or rule out memory pressure, then decide between `--singleThreaded` under low memory and
+a lock that keeps one heavy tsc per machine. Pitfall found: `--checkers 2` placed after
+`-p <config>` makes tsc check nothing and exit 0 in 0.03 s (before `-p` it works; `--singleThreaded`
+works either way); the gate passes `-p` last.
 
 ### Task 5: keep target dirs warm across a lane's tasks
 
