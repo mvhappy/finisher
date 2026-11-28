@@ -247,9 +247,6 @@ impl H264Level {
             .map(|l| l.3 * cpb_br_vcl_factor(profile))
     }
 
-    /// The level's MaxCPB in bits for `profile` (Table A-1 × [`cpb_br_vcl_factor`]): the coded
-    /// picture buffer of its hypothetical reference decoder (6E Task 33); `None` as
-    /// [`Self::max_bitrate`].
     /// The level's MaxMBPS (macroblocks a second, Table A-1).
     pub fn max_mbps(self) -> Option<u64> {
         LEVELS.iter().find(|l| l.0 == self.idc).map(|l| l.1)
@@ -266,6 +263,9 @@ impl H264Level {
         if self.idc >= 60 { 300 } else { 172 }
     }
 
+    /// The level's MaxCPB in bits for `profile` (Table A-1 × [`cpb_br_vcl_factor`]): the coded
+    /// picture buffer of its hypothetical reference decoder (6E Task 33); `None` as
+    /// [`Self::max_bitrate`].
     pub fn max_cpb(self, profile: Profile) -> Option<u64> {
         (MAX_CPB.iter())
             .find(|l| l.0 == self.idc)
