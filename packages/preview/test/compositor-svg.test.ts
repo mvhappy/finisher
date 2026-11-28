@@ -8,6 +8,7 @@ import { type CompositorGlue, CompositorProvider, type CompositorOptions, resetM
 import type { DrawRequest, ProviderContext } from "../src/provider.ts";
 import { pictureContext } from "../src/mount.ts";
 import type { RasterWorkerLike } from "../src/raster-host.ts";
+import { SVG_CRASH_RETRY_MS, SVG_VERDICT_RETRY_MS } from "../src/svg-layers.ts";
 
 const base = { blend: "normal", crop: { top: 0, left: 0, right: 0, bottom: 0 }, opacity: 1, local: "0", transform: { scale: [1, 1] } };
 const svg = (item: string, asset: string, scale = 1) => ({ ...base, transform: { scale: [scale, scale] }, item, kind: "image", track: "t1", source: { asset, time: "0" } });
@@ -20,9 +21,21 @@ const VERDICTS: Record<string, unknown> = {
   bad: { state: "fail", blake3: "b-bad", code: "SVG_UNSAFE" },
   slow: { state: "checking", blake3: "b-slow" },
   hang: { state: "pass", blake3: "b-hang", raster: { width: 4096, height: 2048 } },
+  other: { state: "pass", blake3: "b-other", raster: { width: 4096, height: 2048 } },
 };
 
-function setup(o: { now?: () => number; verdict?: (asset: string) => Promise<unknown> } = {}) {
+interface SetupOptions {
+  now?: () => number;
+  verdict?: (asset: string) => Promise<unknown>;
+  /** The worker: none at all, or the default fake. */
+  worker?: false;
+  rasterModule?: () => Promise<WebAssembly.Module>;
+  bytes?: (asset: string) => Promise<Uint8Array>;
+  /** The fake raster's size at a layer's scale (default 4 × 2). */
+  size?: (scale: number) => [number, number];
+}
+
+function setup(o: SetupOptions = {}) {
   const imported: unknown[][] = [];
   const created: unknown[] = [];
   const written: unknown[][] = [];
@@ -43,6 +56,7 @@ function setup(o: { now?: () => number; verdict?: (asset: string) => Promise<unk
     free: () => undefined,
   } as unknown as WasmCompositor;
   const asked: string[] = [];
+  const read: string[] = [];
   const spawned: Array<{ terminated: boolean; requests: unknown[] }> = [];
   const rasterWorker = (): RasterWorkerLike => {
     const rec = { terminated: false, requests: [] as unknown[] };
@@ -55,16 +69,20 @@ function setup(o: { now?: () => number; verdict?: (asset: string) => Promise<unk
         if ((m as { init?: boolean }).init === true) return void queueMicrotask(() => w.onmessage?.({ data: { ready: true } }));
         const r = m as { id: number; bytes: Uint8Array; verdict?: string; scale: number };
         rec.requests.push({ text: new TextDecoder().decode(r.bytes), verdict: r.verdict === undefined ? undefined : JSON.parse(r.verdict), scale: r.scale });
-        if (new TextDecoder().decode(r.bytes) === "hang") return; // never answers: the deadline ends it
-        const rgba = new Uint8Array(4 * 2 * 4).fill(r.id + 1);
-        queueMicrotask(() => w.onmessage?.({ data: { id: r.id, ok: true, raster: { width: 4, height: 2, display: { width: 40, height: 20 }, rgba } } }));
+        const text = new TextDecoder().decode(r.bytes);
+        if (text === "hang") return; // never answers: the deadline ends it
+        // The raster's own check: the file is not the verdict's bytes (`fin-wasm` `rasters.rs`).
+        if (text === "other") return void queueMicrotask(() => w.onmessage?.({ data: { id: r.id, ok: false, error: { code: "LAYER_UNAVAILABLE", message: "x", details: { reason: "svgUnchecked", why: "otherBytes", retryable: true } } } }));
+        const [width, height] = o.size?.(r.scale) ?? [4, 2];
+        const rgba = new Uint8Array(width * height * 4).fill(r.id + 1);
+        queueMicrotask(() => w.onmessage?.({ data: { id: r.id, ok: true, raster: { width, height, display: { width: 40, height: 20 }, rgba } } }));
       },
     };
     return w;
   };
   const ctx = {
     rpc: { mediaProxy: async () => ({}), jobsWatch: () => undefined, mediaSvgVerdict: async (p: { asset: string }) => (asked.push(p.asset), o.verdict === undefined ? VERDICTS[p.asset] : o.verdict(p.asset)) },
-    bytes: { readAll: async (t: { asset: string }) => new TextEncoder().encode(t.asset) },
+    bytes: { readAll: async (t: { asset: string }) => (read.push(t.asset), o.bytes === undefined ? new TextEncoder().encode(t.asset) : o.bytes(t.asset)) },
     projectId: "p1",
     branch: "main",
     timeline: "tl1",
@@ -79,11 +97,12 @@ function setup(o: { now?: () => number; verdict?: (asset: string) => Promise<unk
     assets: Object.fromEntries(Object.keys(VERDICTS).map((a) => [a, { kind: "svg", size: { width: 40, height: 20 } }])),
     lottie: false,
     pool: { seek: async () => ({ frame: null, stale: true }) as never, close: () => undefined },
-    rasterWorker,
+    ...(o.worker === false ? {} : { rasterWorker }),
+    ...(o.rasterModule === undefined ? {} : { rasterModule: o.rasterModule }),
     rasterDeadlineMs: 30,
     ...(o.now === undefined ? {} : { now: o.now }),
   };
-  return { imported, created, written, removed, destroyed: () => destroyed, asked, spawned, open: () => CompositorProvider.open(ctx, opts) };
+  return { imported, created, written, removed, destroyed: () => destroyed, asked, read, spawned, open: () => CompositorProvider.open(ctx, opts) };
 }
 
 const reasons = (d: { skipped: readonly { item: string; code: string; details: Readonly<Record<string, unknown>> }[] }) => d.skipped.map((s) => [s.item, s.code, s.details.reason, s.details.why ?? s.details.cause]);
@@ -196,8 +215,137 @@ describe("compositor provider: checked SVGs", () => {
     p.close();
   });
 
+  it("an_asset_changed_fail_is_asked_again_after_30s_and_a_pass_draws", async () => {
+    // The server's `{fail, ASSET_CHANGED}` is the answer of a check that ended without a verdict
+    // (the fingerprint moved under it), kept 30 s there: never this client's answer for good.
+    let now = 0;
+    const answers: unknown[] = [{ state: "fail", blake3: "b-ok", code: "ASSET_CHANGED" }, VERDICTS.ok];
+    const s = setup({ now: () => now, verdict: async () => answers.shift() });
+    const p = await s.open();
+    expect(reasons(await p.draw(req(1, plan(svg("s1", "ok")))))).toEqual([["s1", "LAYER_UNAVAILABLE", "svgUnchecked", "noVerdict"]]);
+    now = SVG_VERDICT_RETRY_MS - 1;
+    await p.draw(req(2, plan(svg("s1", "ok"))));
+    expect(s.asked).toHaveLength(1);
+    now = SVG_VERDICT_RETRY_MS;
+    expect(reasons(await p.draw(req(3, plan(svg("s1", "ok")))))).toEqual([]);
+    expect(s.asked).toHaveLength(2);
+    expect(s.imported.map((a) => a[0])).toEqual(["s1"]);
+    p.close();
+  });
+
+  it("a_raster_module_that_fails_to_load_is_raster_worker_crashed_for_each_svg_layer_for_30s", async () => {
+    let now = 0;
+    let loads = 0;
+    const s = setup({ now: () => now, rasterModule: async () => (loads++, Promise.reject(new Error("no wasm"))) });
+    const p = await s.open();
+    const crashed = [
+      ["s1", "LAYER_UNAVAILABLE", "rasterWorkerCrashed", "load"],
+      ["s2", "LAYER_UNAVAILABLE", "rasterWorkerCrashed", "load"],
+    ];
+    // Each SVG layer's own skip; the frame itself draws (no rejection).
+    expect(reasons(await p.draw(req(1, plan(svg("s1", "ok"), svg("s2", "ok2")))))).toEqual(crashed);
+    expect(loads).toBe(1);
+    now = SVG_CRASH_RETRY_MS - 1;
+    expect(reasons(await p.draw(req(2, plan(svg("s1", "ok"), svg("s2", "ok2")))))).toEqual(crashed);
+    expect(loads).toBe(1);
+    now = SVG_CRASH_RETRY_MS;
+    await p.draw(req(3, plan(svg("s1", "ok"), svg("s2", "ok2"))));
+    expect(loads).toBe(2);
+    expect(s.spawned).toHaveLength(0);
+    p.close();
+  });
+
+  it("no_raster_worker_is_raster_worker_crashed_load_for_each_svg_layer", async () => {
+    const s = setup({ worker: false });
+    const p = await s.open();
+    expect(reasons(await p.draw(req(1, plan(svg("s1", "ok"), svg("s2", "ok2")))))).toEqual([
+      ["s1", "LAYER_UNAVAILABLE", "rasterWorkerCrashed", "load"],
+      ["s2", "LAYER_UNAVAILABLE", "rasterWorkerCrashed", "load"],
+    ]);
+    expect(s.imported).toHaveLength(0);
+    p.close();
+  });
+
+  it("other_bytes_is_the_looks_skip_and_drops_the_verdict_and_bytes_until_the_next_frame", async () => {
+    const s = setup();
+    const p = await s.open();
+    const d = await p.draw(req(1, plan(svg("s1", "other"))));
+    // As `fin look` sends it (`svgs.rs` `unchecked`): the asset, and not retryable.
+    expect(d.skipped.map((x) => [x.item, x.code, x.details])).toEqual([["s1", "LAYER_UNAVAILABLE", { reason: "svgUnchecked", asset: "other", why: "otherBytes", retryable: false }]]);
+    expect(s.asked).toEqual(["other"]);
+    expect(s.read).toEqual(["other"]);
+    // The next frame asks the verdict and reads the bytes again.
+    await p.draw(req(2, plan(svg("s1", "other"))));
+    expect(s.asked).toEqual(["other", "other"]);
+    expect(s.read).toEqual(["other", "other"]);
+    p.close();
+  });
+
+  it("a_crash_is_tried_again_after_30s", async () => {
+    let now = 0;
+    const s = setup({ now: () => now });
+    const p = await s.open();
+    await p.draw(req(1, plan(svg("s1", "hang"))));
+    expect(s.spawned).toHaveLength(1);
+    now = SVG_CRASH_RETRY_MS - 1;
+    await p.draw(req(2, plan(svg("s1", "hang"))));
+    expect(s.spawned).toHaveLength(1);
+    now = SVG_CRASH_RETRY_MS;
+    expect(reasons(await p.draw(req(3, plan(svg("s1", "hang")))))).toEqual([["s1", "LAYER_UNAVAILABLE", "rasterWorkerCrashed", "timeout"]]);
+    expect(s.spawned).toHaveLength(2);
+    p.close();
+  });
+
+  it("a_bytes_read_failure_is_the_layers_skip_and_read_again_after_its_retry", async () => {
+    let now = 0;
+    let fail = true;
+    const s = setup({ now: () => now, bytes: async (a) => (fail ? Promise.reject(new Error("gone")) : new TextEncoder().encode(a)) });
+    const p = await s.open();
+    expect(reasons(await p.draw(req(1, plan(svg("s1", "ok")))))).toEqual([["s1", "ORIGINALS_MISSING", "io", undefined]]);
+    fail = false;
+    now = SVG_VERDICT_RETRY_MS - 1;
+    expect(reasons(await p.draw(req(2, plan(svg("s1", "ok")))))).toEqual([["s1", "ORIGINALS_MISSING", "io", undefined]]);
+    expect(s.read).toHaveLength(1);
+    now = SVG_VERDICT_RETRY_MS;
+    expect(reasons(await p.draw(req(3, plan(svg("s1", "ok")))))).toEqual([]);
+    expect(s.read).toHaveLength(2);
+    expect(s.imported.map((a) => a[0])).toEqual(["s1"]);
+    p.close();
+  });
+
+  it("a_layer_that_leaves_the_frame_loses_its_picture_and_its_texture_is_freed_on_close", async () => {
+    const s = setup();
+    const p = await s.open();
+    await p.draw(req(1, plan(svg("s1", "ok"), svg("s2", "ok2"))));
+    expect(s.created).toHaveLength(2);
+    // s2 left: its picture is removed; its texture stays in the raster budget, so it comes back with no raster and no upload.
+    await p.draw(req(2, plan(svg("s1", "ok"))));
+    expect(s.removed).toContain("s2");
+    expect(s.removed).not.toContain("s1");
+    await p.draw(req(3, plan(svg("s1", "ok"), svg("s2", "ok2"))));
+    expect(s.spawned).toHaveLength(1);
+    expect(s.created).toHaveLength(2);
+    expect(s.imported.map((a) => a[0])).toEqual(["s1", "s2", "s2"]);
+    p.close();
+    expect(s.destroyed()).toBe(2);
+  });
+
+  it("two_instances_of_one_svg_item_at_two_steps_draw_its_larger_raster", async () => {
+    // An image's picture is keyed by its item (`pictureKey`, as `fin-wasm` reads it), so the item
+    // nested twice holds one picture: the larger raster, which the smaller instance draws downscaled.
+    const s = setup({ size: (scale) => [Math.ceil(4 * scale), Math.ceil(2 * scale)] });
+    const p = await s.open();
+    const nest = (item: string, child: unknown) => ({ ...base, item, kind: "nested", track: "t0", children: [child] });
+    const d = await p.draw(req(1, plan(nest("n1", svg("s1", "ok", 2)), nest("n2", svg("s1", "ok", 1)))));
+    expect(reasons(d).filter(([item]) => item === "s1")).toEqual([]);
+    expect(s.spawned[0]!.requests).toHaveLength(2);
+    const big = Math.ceil(4 * 2 * Math.min(64 / 40, 36 / 20));
+    expect(s.imported.filter((a) => a[0] === "s1").map((a) => a[2])).toEqual([big]);
+    p.close();
+  });
+
   it("an_svg_assets_intrinsic_size_is_its_raster_scales", () => {
-    const project = { assets: { s1: { kind: "svg", image: { width: 40, height: 20 } }, i1: { kind: "image", image: { width: 8, height: 8 } } } };
-    expect(pictureContext(project as never).assets).toEqual({ s1: { kind: "svg", size: { width: 40, height: 20 } }, i1: { kind: "image" } });
+    const project = { assets: { s1: { kind: "svg", fingerprint: "fp2:s1", image: { width: 40, height: 20 } }, i1: { kind: "image", fingerprint: "fp2:i1", image: { width: 8, height: 8 } } } };
+    expect(pictureContext(project as never).assets).toEqual({ s1: { kind: "svg", size: { width: 40, height: 20 }, fingerprint: "fp2:s1" }, i1: { kind: "image" } });
   });
 });

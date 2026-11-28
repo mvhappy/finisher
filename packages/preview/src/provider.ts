@@ -124,7 +124,7 @@ export interface ProviderContext {
   /** The render worker's transferred canvas (the compositor provider draws on it with WebGPU). */
   readonly canvas?: OffscreenCanvas;
   /** Each asset's kind and a video's display size, from the project at mount (the compositor provider's). */
-  readonly assets?: Readonly<Record<string, { readonly kind: string; readonly display?: { readonly width: number; readonly height: number }; readonly fontFamilies?: readonly string[]; readonly size?: { readonly width: number; readonly height: number } }>>;
+  readonly assets?: Readonly<Record<string, { readonly kind: string; readonly display?: { readonly width: number; readonly height: number }; readonly fontFamilies?: readonly string[]; readonly size?: { readonly width: number; readonly height: number }; readonly fingerprint?: string }>>;
   /** `project.fonts` as JSON (the Lottie text slots' pins). */
   readonly fontPins?: string;
   /** Said once a compositor holds the canvas's WebGPU context (a later provider's surface then goes through a compositor). */
@@ -198,7 +198,7 @@ interface LayerOf extends PlanLayerLike {
  * items}` (`captions_src.rs`); an SVG without a passing check of its bytes is `LAYER_UNAVAILABLE
  * {reason: svgUnchecked, asset, why: noVerdict, retryable: true}` (`svgs.rs`: no passing check is
  * listed for its bytes, a failed one included; look's one non-retryable case, `otherBytes`, is a
- * file that changed after its check, which the client never reads); a graphic with no Lottie raster is `LAYER_UNAVAILABLE {reason:
+ * file that changed after its check, which the raster worker answers and `svg-layers.ts` forwards); a graphic with no Lottie raster is `LAYER_UNAVAILABLE {reason:
  * lottieUnmeasured, asset}` (Decision 20 (4)). A clip whose proxy is not ready is the reused
  * `PROXY_UNAVAILABLE {asset, tier}`: look falls back to the original there, which the browser is
  * never served (Decision 17). A nested item's children are walked.

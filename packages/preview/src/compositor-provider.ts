@@ -48,9 +48,9 @@ import { lottieUpload, writeLottieFrame } from "./lottie/upload.ts";
 import type { FrameReply } from "./lottie/worker.ts";
 import type { FramePlanLike, PlanLayerLike } from "./notices.ts";
 import { type Adapter, type DrawRequest, type Drawn, type FrameProvider, LOTTIE_CLIENT, lottieSource, type ProviderContext, type ProviderReport, type Skipped, skipsFor } from "./provider.ts";
-import { type LayerError, rasterSvgLayers, type SvgRaster } from "./raster-host.ts";
+import { type LayerError, rasterSvgLayers } from "./raster-host.ts";
 import type { FinErrorLike } from "./session/rpc.ts";
-import { SvgLayers, SvgTextures } from "./svg-layers.ts";
+import { type SvgPicture, SvgLayers } from "./svg-layers.ts";
 
 export type { AssetInfo, CompositorGlue, CompositorOptions, GpuDeviceLike, WasmCompositor } from "./compositor-types.ts";
 
@@ -128,9 +128,8 @@ export class CompositorProvider implements FrameProvider {
   readonly #slotImages = new Map<string, Uint8Array>();
   /** Font files by SHA-256, fetched and checked once (`font-files.ts`). */
   readonly #fontFiles: FontFiles;
-  /** Checked SVGs: verdicts and rasters (`svg-layers.ts`), and their textures by key. */
+  /** Checked SVGs: verdicts, rasters and their textures (`svg-layers.ts`). */
   readonly #svg: SvgLayers;
-  readonly #svgTextures = new SvgTextures();
   /** The keys set last frame, and what each holds (an image raster set once is not set again). */
   #held = new Map<string, unknown>();
   #queue: Promise<unknown> = Promise.resolve();
@@ -149,6 +148,7 @@ export class CompositorProvider implements FrameProvider {
     this.#svg = new SvgLayers({
       verdict: (asset) => ctx.rpc.mediaSvgVerdict(target(asset)),
       bytes: (asset) => ctx.bytes.readAll(target(asset)),
+      fingerprint: (asset) => o.assets?.[asset]?.fingerprint,
       raster: async (jobs) => {
         if (o.rasterWorker === undefined) return jobs.map((j) => ({ layer: j.layer, ok: false, error: { code: "LAYER_UNAVAILABLE", message: "no raster worker", details: { reason: "rasterWorkerCrashed", layer: j.layer, cause: "load" } } }) as const);
         return rasterSvgLayers(jobs, { spawn: o.rasterWorker, ...(o.rasterModule === undefined ? {} : { module: await o.rasterModule() }), ...(o.rasterDeadlineMs === undefined ? {} : { deadlineMs: o.rasterDeadlineMs }) });
@@ -221,7 +221,6 @@ export class CompositorProvider implements FrameProvider {
     for (const k of this.#held.keys()) if (!set.has(k)) this.#gpu().removePicture(k);
     for (const k of set.keys()) if (k.startsWith("!")) this.#gpu().removePicture(k.slice(1));
     this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
-    this.#svgTextures.keep(this.#held);
     const drawn = await this.#gpu().renderToCanvas(r.planJson);
     // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.
     for (const s of drawn.skipped) {
@@ -242,14 +241,22 @@ export class CompositorProvider implements FrameProvider {
     const layers = flatten(plan.layers);
     // Every SVG layer of the frame at once: one raster worker for the batch.
     const svgs = layers.filter(({ l }) => l.kind === "image" && l.source !== undefined && this.#kind(l.source.asset) === "svg");
-    const rasters = await this.#svg.rasters(svgs.map(({ l }) => ({ item: l.item, asset: l.source!.asset, scale: this.#scale(l, l.source!.asset, plan) })));
-    const svgOf = new Map(svgs.map(({ path }, i) => [path, rasters[i]]));
+    const rasters = await this.#svg.rasters(svgs.map(({ l }) => ({ item: l.item, asset: l.source!.asset, scale: this.#scale(l, l.source!.asset, plan), intrinsic: this.#o.assets?.[l.source!.asset]?.size })));
+    // An image's picture is keyed by its item (`pictureKey`, as `fin-wasm` reads it), so an item
+    // drawn twice at two sizes holds one picture: its larger raster, the smaller instance downscaled.
+    const best = new Map<string, SvgPicture>();
+    for (const [i, { l }] of svgs.entries()) {
+      const r = rasters[i];
+      const b = best.get(pictureKey(l));
+      if (r !== undefined && !("code" in r) && (b === undefined || r.raster.width * r.raster.height > b.raster.width * b.raster.height)) best.set(pictureKey(l), r);
+    }
+    const svgOf = new Map(svgs.map(({ l, path }, i) => [path, rasters[i] === undefined || "code" in rasters[i]! ? rasters[i] : best.get(pictureKey(l))]));
     for (const { l, path } of layers) {
       const key = pictureKey(l);
       const before = skips.length;
       let held: unknown;
       if (l.kind === "clip" && l.source !== undefined) held = await this.#clip(l, path, key, r, skip);
-      else if (svgOf.has(path)) held = this.#svgLayer(l, key, svgOf.get(path), skip);
+      else if (svgOf.has(path)) held = this.#svgLayer(l, key, svgOf.get(path), skip, set.get(key) ?? this.#held.get(key));
       else if (l.kind === "image" && l.source !== undefined) held = await this.#image(l, key, skip);
       else if (l.kind === "graphic" && l.graphic !== undefined && this.#lottie !== undefined) {
         held = await this.#graphic(l, path, key, plan, skip);
@@ -308,7 +315,7 @@ export class CompositorProvider implements FrameProvider {
       this.#held.clear();
       for (const u of this.#uploads.values()) u.texture.destroy();
       this.#uploads.clear();
-      this.#svgTextures.clear();
+      this.#svg.lostDevice();
     } else {
       this.#gpu().removePicture("ingest probe");
     }
@@ -335,17 +342,16 @@ export class CompositorProvider implements FrameProvider {
     return raster;
   }
 
-  /** An SVG layer's raster under `key` (none without a passing verdict: the look's skip); what it holds. */
-  #svgLayer(l: Layer, key: string, r: SvgRaster | LayerError | undefined, skip: Skip): unknown {
+  /** An SVG layer's raster under `key` (none without a passing verdict: the look's skip), unless `held` there already; what it holds (its texture). */
+  #svgLayer(l: Layer, key: string, r: SvgPicture | LayerError | undefined, skip: Skip, held: unknown): unknown {
     if (r === undefined) return undefined;
     if ("code" in r) return void skip(l, r.code, { ...r.details });
     try {
-      this.#svgTextures.set(this.#gpu(), key, r);
+      return this.#svg.picture(this.#gpu(), key, r, held);
     } catch (e) {
       const f = finError(e) ?? { code: "INTERNAL", message: String((e as Error)?.message ?? e), details: { where: "importTexture" } };
       return void skip(l, f.code, { ...(f.details ?? {}) });
     }
-    return r;
   }
 
   /** The look's effective scale of a layer of `asset` (an SVG's, a template's) at the canvas's size. */
@@ -509,7 +515,7 @@ export class CompositorProvider implements FrameProvider {
     this.#lottie?.close();
     for (const u of this.#uploads.values()) u.texture.destroy();
     this.#uploads.clear();
-    this.#svgTextures.clear();
+    this.#svg.clear();
     void this.#queue.finally(() => {
       if (this.#c !== undefined) freeQuietly(this.#c);
       this.#c = undefined;

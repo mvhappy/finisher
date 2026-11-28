@@ -51,7 +51,17 @@ async function session(o: PlayerOptions, onProject: (project: unknown) => void, 
       return measure === undefined ? h : measure.track(h, pinShas(project.fonts));
     },
   });
-  return s as unknown as SessionLike;
+  const started = s;
+  return {
+    ready: started.ready,
+    current: () => started.current(),
+    on: (f) => started.on(f),
+    // A closed session asks for no font file again (`SessionFonts.close`).
+    close: async () => {
+      measure?.close();
+      await started.close();
+    },
+  } satisfies SessionLike;
 }
 
 /** Each asset's audio as the snapshot holds it (the feeder's routing, `sourcesFor`). */
@@ -61,7 +71,7 @@ function audioAssets(project: Project): AudioTarget["assets"] {
   return out;
 }
 
-/** What the compositor provider reads of the project at mount: each asset's kind, a video's display size, the font pins. */
+/** What the compositor provider reads of the project at mount: each asset's kind, a video's display size, an SVG's size and fingerprint, the font pins. */
 export function pictureContext(project: Project | undefined): { assets: Record<string, AssetInfo>; fontPins: string } {
   const assets: Record<string, AssetInfo> = {};
   for (const [id, a] of Object.entries(project?.assets ?? {}) as Array<[string, Asset]>) {
@@ -75,6 +85,7 @@ export function pictureContext(project: Project | undefined): { assets: Record<s
       kind: a.kind,
       ...(display === undefined ? {} : { display: { width: display.width, height: display.height } }),
       ...(image === undefined ? {} : { size: { width: image.width, height: image.height } }),
+      ...(a.kind === "svg" && typeof a.fingerprint === "string" ? { fingerprint: a.fingerprint } : {}),
       ...(lottie === undefined ? {} : { size: { width: lottie.width, height: lottie.height }, ...(lottie.fonts === undefined ? {} : { fontFamilies: [...lottie.fonts] }) }),
     };
   }
