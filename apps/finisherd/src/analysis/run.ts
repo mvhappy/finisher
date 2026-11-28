@@ -203,7 +203,8 @@ export function needModels(deps: Pick<RunDeps, "models" | "planSession">, princi
       "MODEL_MISSING",
       `models ${names.join(", ")} are not ready on this server, and a plan session never downloads them`,
       { models: [...names] },
-      `a draft or auto session, or a person, fetches them: ${PICKER_FIX}`,
+      // Chosen already (the selection checked it): a person or another session fetches them (8C Task 29: never `fin`'s choice).
+      `a draft or auto session, or a person, fetches them (the client's models picker, or finisherd models fetch ${names.join(" ")} on the server); then run this again`,
     );
   });
 }

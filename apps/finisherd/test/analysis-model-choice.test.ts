@@ -20,12 +20,13 @@ const ASR_EN = ref("asr-en", "b", ["en"]);
 const ASR = ref("asr", "c", ["de", "uk"]);
 const ALIGN = ref("align", "d");
 
-function rowOf(models: ModelRef[], languages: string[] | undefined = ["en", "de", "uk"]): AnalyzerRow {
+/** `languages: null`: the analyzer lists none (it covers any language). */
+function rowOf(models: ModelRef[], languages: string[] | null = ["en", "de", "uk"]): AnalyzerRow {
   return {
     id: "@acme/speech:speech",
     plugin: { id: "@acme/speech", version: "1.0.0", source: "registry", bundled: false },
     grants: [],
-    contribution: { id: "speech", version: "1.0.0", artifact: "transcript", kv: 1, inputs: { type: "audio", rate: 16000, channels: 1 }, params: { type: "object" }, appliesTo: { ...(languages === undefined ? {} : { languages }), media: ["audio"] }, resources: { memoryMiB: 1024, threads: 1 }, models: models.map((m) => m.id) } as never,
+    contribution: { id: "speech", version: "1.0.0", artifact: "transcript", kv: 1, inputs: { type: "audio", rate: 16000, channels: 1 }, params: { type: "object" }, appliesTo: { ...(languages === null ? {} : { languages }), media: ["audio"] }, resources: { memoryMiB: 1024, threads: 1 }, models: models.map((m) => m.id) } as never,
     models,
   };
 }
@@ -115,7 +116,7 @@ describe("the model choice", () => {
     expect(got.row.models.map((m) => m.id)).toEqual(["vad", "asr"]);
     expect((selectModels(plain, undefined, view([plain.models[0]!])) as FinError).details).toEqual({ models: ["asr"] });
     // The analyzer's own list absent: the languages are the models' own.
-    const open = rowOf([VAD, ASR_EN, ALIGN], undefined);
+    const open = rowOf([VAD, ASR_EN, ALIGN], null);
     const forced = selectModels(open, undefined, view([VAD, ASR_EN, ALIGN]));
     expect("code" in forced ? forced : forced.language).toBe("en");
   });

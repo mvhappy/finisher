@@ -5,9 +5,9 @@
 //   language. **A language's models** are the analyzer's models that serve it.
 // - **A forced language** (the request's, the project's content language): its models, each
 //   chosen, else `MODEL_MISSING {models}` naming the unchosen ones, the fix the picker.
-// - **No language** (the analyzer detects it): the analyzer's languages are its
-//   `appliesTo.languages` when listed and non-empty, else every language its models list. None
-//   (no model lists one): every model. Otherwise a language is **available** when its models are
+// - **No language** (the analyzer detects it): when no model lists languages, every model (owner,
+//   2026-11-28). Otherwise the analyzer's languages are its `appliesTo.languages` when listed and
+//   non-empty, else every language its models list, and a language is **available** when its models are
 //   all chosen and ready (none ready yet: all chosen, so a download is waited for): exactly one
 //   available is forced, as a forced run, so the recipe holds it; two or more detect on the
 //   union of their models; none is `MODEL_MISSING` naming every unchosen model.
@@ -40,8 +40,9 @@ export interface Selection {
 /** Whether `m` serves `language` (absent `languages`: every one). */
 export const serves = (m: Pick<ModelRef, "languages">, language: string): boolean => m.languages === undefined || m.languages === null || m.languages.includes(language);
 
-/** The analyzer's languages a detecting run picks among (module docs); empty: no model lists one. */
+/** The analyzer's languages a detecting run picks among (module docs); empty: no model lists one (every model is used). */
 export function languagesOf(row: Pick<AnalyzerRow, "contribution" | "models">): string[] {
+  if (!row.models.some((m) => m.languages != null)) return [];
   const listed = row.contribution.appliesTo.languages;
   if (listed !== undefined && listed.length > 0) return [...listed];
   return [...new Set(row.models.flatMap((m) => m.languages ?? []))].sort();

@@ -11,7 +11,7 @@ import { MODEL } from "./support/plugin-cold-rig.ts";
 
 afterEach(closeRunRigs);
 
-const ref = (id: string, c: string, languages?: string[]) => ({ ...MODEL, id, url: `https://models.example.org/${id}.onnx`, sha256: c.repeat(64), ...(languages === undefined ? {} : { languages }) });
+const ref = (id: string, c: string, languages?: string[]) => ({ ...MODEL, id, purpose: "model.test", url: `https://models.example.org/${id}.onnx`, sha256: c.repeat(64), ...(languages === undefined ? {} : { languages }) });
 const VAD = ref("vad", "a");
 const ASR_EN = ref("asr-en", "b", ["en"]);
 /** The other languages' recogniser (whisper's place in the speech package). */
