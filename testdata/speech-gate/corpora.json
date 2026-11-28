@@ -188,7 +188,8 @@
           "source": "http://freemusicarchive.org/music/Aaron_Dunn/Muzio_Clementis_Sonatina_No_1_in_C_Major",
           "sha256": "924bc0e0c9403b9b923898ebe77d92972a156e7fdf5b431191be44ed8c9e1d30",
           "bytes": 3092106,
-          "credit": "Muzio Clementi's Sonatina No. 1 in C Major by Aaron Dunn"
+          "credit": "Muzio Clementi's Sonatina No. 1 in C Major by Aaron Dunn",
+          "samples": 1546031
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0001.wav",
@@ -197,7 +198,8 @@
           "source": "http://freemusicarchive.org/music/Aaron_Dunn/Muzio_Clementis_Sonatina_No_1_in_C_Major",
           "sha256": "5ae501de30342aa6e29d4e2f6a3e2e928e963702217c1106a0ade44ae95bc0f8",
           "bytes": 3111332,
-          "credit": "Muzio Clementi's Sonatina No. 1 in C Major by Aaron Dunn"
+          "credit": "Muzio Clementi's Sonatina No. 1 in C Major by Aaron Dunn",
+          "samples": 1555644
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0002.wav",
@@ -206,7 +208,8 @@
           "source": "http://freemusicarchive.org/music/Aaron_Dunn/Muzio_Clementis_Sonatina_No_1_in_C_Major",
           "sha256": "a3fee7796c16acc3d3e3fff9ca704735b73689701340c860fb06ca4ded7478e4",
           "bytes": 2364858,
-          "credit": "Muzio Clementi's Sonatina No. 1 in C Major by Aaron Dunn"
+          "credit": "Muzio Clementi's Sonatina No. 1 in C Major by Aaron Dunn",
+          "samples": 1182407
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0029.wav",
@@ -215,7 +218,8 @@
           "source": "http://freemusicarchive.org/music/Brendan_Kinsella/Mozarts_Piano_Sonata_in_B-flat_Major/",
           "sha256": "19fa6fa4c2a530291f28eed4febf4c19c8e33fc1ba80a89b411c4be7f69ce6e2",
           "bytes": 12724394,
-          "credit": "Mozart's Piano Sonata in B-flat Major by Brendan Kinsella; Mozart's Sonata No. 13 in B-flat Major by Brendan Kinsella"
+          "credit": "Mozart's Piano Sonata in B-flat Major by Brendan Kinsella; Mozart's Sonata No. 13 in B-flat Major by Brendan Kinsella",
+          "samples": 6362175
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0030.wav",
@@ -224,7 +228,8 @@
           "source": "http://freemusicarchive.org/music/Brendan_Kinsella/Mozarts_Piano_Sonata_in_B-flat_Major/",
           "sha256": "96e30be3c45610f06e46287fecfeac8bb9418186fcaba79cae23bdb88fc8d63f",
           "bytes": 10658004,
-          "credit": "Mozart's Piano Sonata in B-flat Major by Brendan Kinsella; Mozart's Sonata No. 13 in B-flat Major by Brendan Kinsella"
+          "credit": "Mozart's Piano Sonata in B-flat Major by Brendan Kinsella; Mozart's Sonata No. 13 in B-flat Major by Brendan Kinsella",
+          "samples": 5328980
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0031.wav",
@@ -233,7 +238,8 @@
           "source": "http://freemusicarchive.org/music/Brendan_Kinsella/Mozarts_Piano_Sonata_in_B-flat_Major/",
           "sha256": "85161c2ce34a6c493864d55bca49c0fe8bbd8fbf3ae60c4ba706ab592f95fc8b",
           "bytes": 12028074,
-          "credit": "Mozart's Piano Sonata in B-flat Major by Brendan Kinsella; Mozart's Sonata No. 13 in B-flat Major by Brendan Kinsella"
+          "credit": "Mozart's Piano Sonata in B-flat Major by Brendan Kinsella; Mozart's Sonata No. 13 in B-flat Major by Brendan Kinsella",
+          "samples": 6014015
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0032.wav",
@@ -242,7 +248,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "b8e2b17845ef2ef018724d854bdc738ca0f3d6d26478b07ea0cb1ccea610ece3",
           "bytes": 14430502,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 7215229
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0033.wav",
@@ -251,7 +258,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "0dd52fbf916ed13d0d04352680e34fa4980aab75428e4dbb752b530153bea579",
           "bytes": 10300230,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 5150093
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0034.wav",
@@ -260,7 +268,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "8164b75b36426f24ffe44acf01b0235a0e0194d076d942e21859b49720a6795c",
           "bytes": 20676484,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 10338220
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0035.wav",
@@ -269,7 +278,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "6a672cdf95b81c50562cff1d0df0a9d242e3091c896f803bf0b0bcfdbb0889ad",
           "bytes": 10892060,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 5446008
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0036.wav",
@@ -278,7 +288,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "ac4f13f846821cda268d7ec0704791bb00e010850da7a35ceb486a656d14d5c5",
           "bytes": 6358876,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 3179416
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0037.wav",
@@ -287,7 +298,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "a2b671e9c7495551fa6086b84d6449d852e7d800221b5a89e68077bbc445de0b",
           "bytes": 5812184,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 2906070
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0038.wav",
@@ -296,7 +308,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "4e62364e43c59795c31956eaa87930a83d4d8053fe7c34fd99e531c17fc84a3e",
           "bytes": 12884054,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 6442005
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0039.wav",
@@ -305,7 +318,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "8cfbe6a40a30b323a73183e961f7ffb6729959143b412e5e4452970f29a622f7",
           "bytes": 14290904,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 7145430
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0040.wav",
@@ -314,7 +328,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "d85b7a1ea506771c8d1c46bab13708a29fb112c4635bd1ecf4a4d786943d38a1",
           "bytes": 11530702,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 5765329
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0041.wav",
@@ -323,7 +338,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "0947bf6cffdc5f63f25abfc06e3e5aede1e18b0d3e7110651bbb860a6cd42001",
           "bytes": 4318398,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 2159177
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0042.wav",
@@ -332,7 +348,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "e8af3cda6a9234b0dc1d2f9a7d3cd1e9271b3e2ff66cc9f89daa6a2744dbcfd4",
           "bytes": 6684884,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 3342420
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0043.wav",
@@ -341,7 +358,8 @@
           "source": "http://freemusicarchive.org/music/Daniel_Veesey/",
           "sha256": "77b42941ef9f8bd46866b4002cad9b1b66d371c2074a5bcad1f29848a41711f0",
           "bytes": 10919646,
-          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey"
+          "credit": "Beethoven's Sonata No. 1 In F Minor by Daniel Veesey; Beethoven's Sonata No. 11 in B Flat Major by Daniel Veesey; Beethoven's Sonata No. 13 in E Flat Major by Daniel Veesey",
+          "samples": 5459801
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0044.wav",
@@ -350,7 +368,8 @@
           "source": "http://freemusicarchive.org/music/Jason_Weinberger__the_WCFSO/Jason_Weinberger__the_Waterloo-Cedar_Falls_Symphony_Orchestra/",
           "sha256": "f51c2e3979a459430fd0bd21a91f3d48ac0ca56860ced58e24c67347f716b349",
           "bytes": 23041298,
-          "credit": "wcfsymphony In Concert by Jason Weinberger & wcfsymphony"
+          "credit": "wcfsymphony In Concert by Jason Weinberger & wcfsymphony",
+          "samples": 11520627
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0045.wav",
@@ -359,7 +378,8 @@
           "source": "http://freemusicarchive.org/music/Jason_Weinberger__the_WCFSO/Jason_Weinberger__the_Waterloo-Cedar_Falls_Symphony_Orchestra/",
           "sha256": "ff7a288661d5866d5278332aa00ab873495dc29f048fcfebb8eac67cf5e79f9e",
           "bytes": 11717948,
-          "credit": "wcfsymphony In Concert by Jason Weinberger & wcfsymphony"
+          "credit": "wcfsymphony In Concert by Jason Weinberger & wcfsymphony",
+          "samples": 5858952
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0046.wav",
@@ -368,7 +388,8 @@
           "source": "http://freemusicarchive.org/music/Jason_Weinberger__the_WCFSO/Jason_Weinberger__the_Waterloo-Cedar_Falls_Symphony_Orchestra/",
           "sha256": "09b826d18a61be03a142af12a8889d7ef8756e12c9edfa541783fc6195a573c0",
           "bytes": 13641396,
-          "credit": "wcfsymphony In Concert by Jason Weinberger & wcfsymphony"
+          "credit": "wcfsymphony In Concert by Jason Weinberger & wcfsymphony",
+          "samples": 6820676
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0055.wav",
@@ -377,7 +398,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "d0e8c718f20b85c7bf4863047d5e25d2bd2b3bf8a335ddb7881e86594abf7f0c",
           "bytes": 688840,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 344398
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0056.wav",
@@ -386,7 +408,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "b05d5da175776bb9d3f15e008f6d55f2d6a31f3cad762eca309c545c87fc7742",
           "bytes": 12997738,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 6498847
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0057.wav",
@@ -395,7 +418,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "84c25aa9c5ba410e12decedd759ddcc2cb80df42ddfff6f8580e664b58484c75",
           "bytes": 11381908,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 5690932
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0058.wav",
@@ -404,7 +428,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "aab1bb660531f6501036e3eb01b9fa36765d8cd61aa6a792653fa5c3ef99c3a5",
           "bytes": 2719532,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 1359744
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0059.wav",
@@ -413,7 +438,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "7631cfb2af65544034d08d37dad1a5c3f0bdd86ea37bd02da1a21b1ca598f49f",
           "bytes": 4887658,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 2443807
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0060.wav",
@@ -422,7 +448,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "ebb0dc2c52bd1457be2aef625adb68af3440e508a0560a4897c106c2aed7fa72",
           "bytes": 14003348,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 7001652
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0061.wav",
@@ -431,7 +458,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "17068ba390d912645a42fd59243119bfec7ebdc837597bf02eab48e5a71c16d0",
           "bytes": 4124204,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 2062080
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0062.wav",
@@ -440,7 +468,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "4192ea9f62514ef9bcd4e1ac781bf6979d0d8b6878cfb229123d09668bafd70a",
           "bytes": 11315036,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 5657496
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0063.wav",
@@ -449,7 +478,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "5f2a31b8158dfa6eafa3795b7c2a782bd53d1af6836fa3e4883182fcdecd35ce",
           "bytes": 5717726,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 2858841
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0064.wav",
@@ -458,7 +488,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "87b452d0a3be0ebe19381148766475b5883ecf0916b4bbbc6c2cf7372a07f347",
           "bytes": 7601050,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 3800503
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0065.wav",
@@ -467,7 +498,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "841e731f1654f1180cb4fbd23f2bcd22b7d61d5441f721b6c588cb6db7c8322f",
           "bytes": 16674944,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 8337450
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0066.wav",
@@ -476,7 +508,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "e0d2cf3976d272d29e935c863fd7bd54555120b5f8ae8c86767e794c0ba05288",
           "bytes": 4107746,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 2053851
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0067.wav",
@@ -485,7 +518,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "fae8924a7836e244443eb0f35de734ff34ce0c10c365771d205eea3ddec3e70a",
           "bytes": 3836074,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 1918015
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0068.wav",
@@ -494,7 +528,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "5da378e1ab2e12acb7bf4d3822a9b1c4fe5a95381dff1a27f3759d1e0c28cf94",
           "bytes": 2753560,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 1376758
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0069.wav",
@@ -503,7 +538,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "d878d738567f504cb9cb1f21f7bcce06f769b6b85cc18a7fe527fb981eb3ca1b",
           "bytes": 3277100,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 1638528
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0070.wav",
@@ -512,7 +548,8 @@
           "source": "http://freemusicarchive.org/music/Kevin_MacLeod/Classical_Sampler",
           "sha256": "bb5d55e6fcc71d50014312942ed1b1564ecc5e68db34b681779152da2313b757",
           "bytes": 4449068,
-          "credit": "Classical Sampler by Kevin MacLeod"
+          "credit": "Classical Sampler by Kevin MacLeod",
+          "samples": 2224512
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0072.wav",
@@ -521,7 +558,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "9f302702788835ff383bae888541384b8c8626164a24114f7843f8a7d30841dd",
           "bytes": 5237036,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 2618496
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0073.wav",
@@ -530,7 +568,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "4750b89e56a92ce42fc38379da4409829d242877a418bc0eedfe88982c2de57b",
           "bytes": 1862444,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 931200
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0074.wav",
@@ -539,7 +578,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "34dc7529a86eff72871b67a89bcbe60532b8f3ba6859a95df138c660442516e9",
           "bytes": 2037548,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 1018752
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0075.wav",
@@ -548,7 +588,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "36d404dea663e14cab59e06c4d2361b4d65015f2b370fc30c821acd081ccf7e4",
           "bytes": 4501292,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 2250624
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0076.wav",
@@ -557,7 +598,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "01489ebab8f6162619714e14942d9c825d8cb51300869ca754b5be20eee8f1d8",
           "bytes": 1368620,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 684288
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0077.wav",
@@ -566,7 +608,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "647e608e4e24b0b493b77fdddf91a6f7d1ace65e9c42a67ee547a9eae646b25d",
           "bytes": 2562092,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 1281024
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0078.wav",
@@ -575,7 +618,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "7edff6a1db7077cb0a7a7d3b77be4ce2a6c9ebfbef5c07f646ca84090f092067",
           "bytes": 4167980,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 2083968
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0079.wav",
@@ -584,7 +628,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "64650414623f8c1e1af0d7bd0ebc5c233da8395140e19d63f1b2d9c14defe005",
           "bytes": 3205676,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 1602816
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0080.wav",
@@ -593,7 +638,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "2f37fa1a97ad7bdab5c31b45058af5817fd32006ad3b76235a254f145edf7900",
           "bytes": 3623468,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 1811712
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0081.wav",
@@ -602,7 +648,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "e28251c3e97cb9b3e3601dbac34d8c542cae28fbdc2292511ed53afba4efb5bf",
           "bytes": 6811436,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 3405696
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0082.wav",
@@ -611,7 +658,8 @@
           "source": "http://freemusicarchive.org/music/Skidmore_College_Orchestra/Mussorgskys_Pictures_at_an_Exhibition/",
           "sha256": "df9f93df5659ba901ada9fbc1d948c688a9cbb2a267cc52bbe89fc6590be91d3",
           "bytes": 10541612,
-          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra"
+          "credit": "Mussorgsky's Pictures at an Exhibition by Skidmore College Orchestra",
+          "samples": 5270784
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0083.wav",
@@ -620,7 +668,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "ccb17d63c4cd56ad58a76bddd1a194ec2e8d1ae9b9b6d054e57a1394927b340a",
           "bytes": 5128404,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 2564180
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0084.wav",
@@ -629,7 +678,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "4838cc3ba7482a2491a746356fae7a7c0c2dc22f4121492bac9f867f10eb07f3",
           "bytes": 7164700,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 3582328
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0085.wav",
@@ -638,7 +688,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "a0912778fcd4b524e4c33e61da46d966b8dbafa1d902627fae2c4d2eba5a321c",
           "bytes": 4911064,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 2455510
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0086.wav",
@@ -647,7 +698,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "e145a4e13516b735420ffd619e3f51fefb029f6e8d93b6e452f385c0bd89e487",
           "bytes": 3179878,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 1589917
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0087.wav",
@@ -656,7 +708,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "4ecc0081b5ef80d132f8586341514c71f65aba38ee30279bf9cf8f28f4899c93",
           "bytes": 5183574,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 2591765
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0088.wav",
@@ -665,7 +718,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "2c71843508d6dc1d5c3bc8372bf02ef00116b37c625fcdc0a0a395fc44b693c1",
           "bytes": 1888384,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 944170
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0089.wav",
@@ -674,7 +728,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "d4134fffceb5ebfa8e5c981f06a40f3839c3820b13a2410ddf157743b7179159",
           "bytes": 4432920,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 2216438
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0090.wav",
@@ -683,7 +738,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "fbe4c2d8da902ff3564b36879caf16a31f3c79093a1baaf63194231c1d710811",
           "bytes": 5416796,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 2708376
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0091.wav",
@@ -692,7 +748,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "f5038f6664623452fcefbbcd4fe61a0856d65b5a4138ce3fdf5d7ee3828d681b",
           "bytes": 4152050,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 2076003
         },
         {
           "path": "music/fma-western-art/music-fma-wa-0092.wav",
@@ -701,7 +758,8 @@
           "source": "http://freemusicarchive.org/music/The_Tudor_Consort/Stabat_Mater_-_Domenico_Scarlatti",
           "sha256": "2c1e51f94637e9269fd18ca8360d6d7f3f3a43b768e76b851bbc7eda6a5385ab",
           "bytes": 4936142,
-          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort"
+          "credit": "Stabat Mater - Domenico Scarlatti by The Tudor Consort",
+          "samples": 2468049
         },
         {
           "path": "music/fma/music-fma-0000.wav",
@@ -710,7 +768,8 @@
           "source": "http://freemusicarchive.org/music/Airglow/Memory_Bank",
           "sha256": "0f7abd39d9a044e89966d3ff5a60ca0ccdedd076546068af2fb4226e9f774afc",
           "bytes": 9535364,
-          "credit": "“Electrifying Landscape” (by Airglow); Memory Bank by Airglow"
+          "credit": "“Electrifying Landscape” (by Airglow); Memory Bank by Airglow",
+          "samples": 4767660
         },
         {
           "path": "music/fma/music-fma-0001.wav",
@@ -719,7 +778,8 @@
           "source": "http://freemusicarchive.org/music/Airglow/Memory_Bank",
           "sha256": "ff51c346d1b8663ce83991dcfafd3b91ed5611ba4b7f33d5dfd01ee2c26e557b",
           "bytes": 6977454,
-          "credit": "“Blueshift” (by Airglow); Memory Bank by Airglow"
+          "credit": "“Blueshift” (by Airglow); Memory Bank by Airglow",
+          "samples": 3488705
         },
         {
           "path": "music/fma/music-fma-0002.wav",
@@ -728,7 +788,8 @@
           "source": "http://freemusicarchive.org/music/Airglow/Memory_Bank",
           "sha256": "86e0ea8e63a2a2a07747cfe711e15a8d86c990a2a0035acdb426dc163bbbd320",
           "bytes": 7985572,
-          "credit": "“Far Apart” (by Airglow); Memory Bank by Airglow"
+          "credit": "“Far Apart” (by Airglow); Memory Bank by Airglow",
+          "samples": 3992764
         },
         {
           "path": "music/fma/music-fma-0003.wav",
@@ -737,7 +798,8 @@
           "source": "http://freemusicarchive.org/music/Airglow/Memory_Bank",
           "sha256": "ebb2ef7dbdf7b42c602531529b328474c284557d7c755ef2ec57c7712b670d20",
           "bytes": 10393018,
-          "credit": "“Lisa” (by Airglow); Memory Bank by Airglow"
+          "credit": "“Lisa” (by Airglow); Memory Bank by Airglow",
+          "samples": 5196487
         },
         {
           "path": "music/fma/music-fma-0004.wav",
@@ -746,7 +808,8 @@
           "source": "http://freemusicarchive.org/music/Airglow/Memory_Bank",
           "sha256": "c06bdd62189d8d385c31835295b42ed18db4193e561333e1555ca517d7c18026",
           "bytes": 10313604,
-          "credit": "“Cepheid Disk” (by Airglow); Memory Bank by Airglow"
+          "credit": "“Cepheid Disk” (by Airglow); Memory Bank by Airglow",
+          "samples": 5156780
         },
         {
           "path": "music/fma/music-fma-0005.wav",
@@ -755,7 +818,8 @@
           "source": "http://freemusicarchive.org/music/Airglow/Memory_Bank",
           "sha256": "4b1f3667339b53ef52e3365aedae5b7378b4caea2da3a1256a4b1a25eef4b002",
           "bytes": 9679978,
-          "credit": "Memory Bank by Airglow"
+          "credit": "Memory Bank by Airglow",
+          "samples": 4839967
         },
         {
           "path": "music/fma/music-fma-0006.wav",
@@ -764,7 +828,8 @@
           "source": "http://freemusicarchive.org/music/Alecs_Band/none_given_1794",
           "sha256": "23860173298b0bcb78424c2a621d5587b1c3526aaae2b6b3ed7c4bc9f2b90fce",
           "bytes": 9109036,
-          "credit": "“A Young Griffin Boyle In Drag” (by Alec's Band); Alec's band by Alec's Band"
+          "credit": "“A Young Griffin Boyle In Drag” (by Alec's Band); Alec's band by Alec's Band",
+          "samples": 4554496
         },
         {
           "path": "music/fma/music-fma-0007.wav",
@@ -773,7 +838,8 @@
           "source": "http://freemusicarchive.org/music/Alecs_Band/none_given_1794",
           "sha256": "8d642bba3bc8037acc75867c286e04cda23a3a53c3eb8a88d71f7f085cf0bb3d",
           "bytes": 9068908,
-          "credit": "“Young Adult Friction” (by Alec's Band); Alec's band by Alec's Band"
+          "credit": "“Young Adult Friction” (by Alec's Band); Alec's band by Alec's Band",
+          "samples": 4534432
         },
         {
           "path": "music/fma/music-fma-0008.wav",
@@ -782,7 +848,8 @@
           "source": "http://freemusicarchive.org/music/Alecs_Band/none_given_1794",
           "sha256": "2d7c1b9a8f72d2dbec1dc7be313fe63392a7fabcf8dd5dc6330061b9a167073c",
           "bytes": 5833900,
-          "credit": "“Well Water” (by Alec's Band); Alec's band by Alec's Band"
+          "credit": "“Well Water” (by Alec's Band); Alec's band by Alec's Band",
+          "samples": 2916928
         },
         {
           "path": "music/fma/music-fma-0009.wav",
@@ -791,7 +858,8 @@
           "source": "http://freemusicarchive.org/music/Alecs_Band/none_given_1794",
           "sha256": "d8d2b00c98aaad9de600ecbf4c576a793417cbc85afd9db8bfc3cb2596797192",
           "bytes": 11522316,
-          "credit": "Alec's band by Alec's Band"
+          "credit": "Alec's band by Alec's Band",
+          "samples": 5761136
         },
         {
           "path": "music/fma/music-fma-0010.wav",
@@ -800,7 +868,8 @@
           "source": "http://freemusicarchive.org/music/arnebhus/arnebhus_-_Singles/",
           "sha256": "0de07614156fadb4f206242228c0564a9a630f38fa7af0180d22d524d3615b08",
           "bytes": 4661960,
-          "credit": "Stormy Blues by Arne Huseby; Warm Duck Shuffle by Arne Huseby"
+          "credit": "Stormy Blues by Arne Huseby; Warm Duck Shuffle by Arne Huseby",
+          "samples": 2330958
         },
         {
           "path": "music/fma/music-fma-0011.wav",
@@ -809,7 +878,8 @@
           "source": "http://freemusicarchive.org/music/arnebhus/arnebhus_-_Singles/",
           "sha256": "1775f1f12e979647f13052da1958324e9e88b4a52aadeb1af5eb30ef1b4a5ff8",
           "bytes": 4732178,
-          "credit": "Stormy Blues by Arne Huseby; Warm Duck Shuffle by Arne Huseby"
+          "credit": "Stormy Blues by Arne Huseby; Warm Duck Shuffle by Arne Huseby",
+          "samples": 2366067
         },
         {
           "path": "music/fma/music-fma-0012.wav",
@@ -818,7 +888,8 @@
           "source": "http://freemusicarchive.org/music/BrokeMC/Seeing_Things",
           "sha256": "36ec33a0d5cee31d5096f48bb32ff18a8f7cf64c155d33816b3122bd023e0ded",
           "bytes": 5441036,
-          "credit": "“Every Damn Day People” (by BrokeMC); Seeing Things by BrokeMC"
+          "credit": "“Every Damn Day People” (by BrokeMC); Seeing Things by BrokeMC",
+          "samples": 2720496
         },
         {
           "path": "music/fma/music-fma-0013.wav",
@@ -827,7 +898,8 @@
           "source": "http://freemusicarchive.org/music/BrokeMC/Seeing_Things",
           "sha256": "6e0a3926c9ebb4f6dc46cb356655302edb687ebe0f324ea52dadffa8cafa1531",
           "bytes": 8871646,
-          "credit": "“The Discovery” (by BrokeMC); Seeing Things by BrokeMC"
+          "credit": "“The Discovery” (by BrokeMC); Seeing Things by BrokeMC",
+          "samples": 4435801
         },
         {
           "path": "music/fma/music-fma-0014.wav",
@@ -836,7 +908,8 @@
           "source": "http://freemusicarchive.org/music/BrokeMC/Seeing_Things",
           "sha256": "bc99e278eed13bd1f12de5dc066fbc1175ae03edff4949e2602d07c2237602a7",
           "bytes": 10185710,
-          "credit": "“Follow That” (by BrokeMC); Seeing Things by BrokeMC"
+          "credit": "“Follow That” (by BrokeMC); Seeing Things by BrokeMC",
+          "samples": 5092833
         },
         {
           "path": "music/fma/music-fma-0015.wav",
@@ -845,7 +918,8 @@
           "source": "http://freemusicarchive.org/music/BrokeMC/Seeing_Things",
           "sha256": "9caabde66eb113056d3991145c5ebd51861a9c7b0cf2c4bb57f327a7ec1a6bdd",
           "bytes": 9731806,
-          "credit": "Seeing Things by BrokeMC"
+          "credit": "Seeing Things by BrokeMC",
+          "samples": 4865881
         },
         {
           "path": "music/fma/music-fma-0016.wav",
@@ -854,7 +928,8 @@
           "source": "http://freemusicarchive.org/music/BrokeMC/Seeing_Things",
           "sha256": "55d0ac1d24fe23934f1c8a56b8c270d0ac77c46326bcd33e0224d0ec00214886",
           "bytes": 9881436,
-          "credit": "“Dust In my Attic” (by BrokeMC); Seeing Things by BrokeMC"
+          "credit": "“Dust In my Attic” (by BrokeMC); Seeing Things by BrokeMC",
+          "samples": 4940696
         },
         {
           "path": "music/fma/music-fma-0017.wav",
@@ -863,7 +938,8 @@
           "source": "http://freemusicarchive.org/music/Bryan_Mathys/Wild_Heart",
           "sha256": "c28ed7d75b233ea50c717e8d277e8fab7fc266baddc46af6b817e139a6f819f2",
           "bytes": 5609056,
-          "credit": "“It's Not Hard to Get Lost” (by Bryan Mathys); Wild Heart by Bryan Mathys"
+          "credit": "“It's Not Hard to Get Lost” (by Bryan Mathys); Wild Heart by Bryan Mathys",
+          "samples": 2804506
         },
         {
           "path": "music/fma/music-fma-0018.wav",
@@ -872,7 +948,8 @@
           "source": "http://freemusicarchive.org/music/Bryan_Mathys/Wild_Heart",
           "sha256": "372d272b398a1bd5bc58a3ee2b370c1790130e26322a41951ada64776176b9c9",
           "bytes": 7186434,
-          "credit": "“Wild Heart” (by Bryan Mathys); Wild Heart by Bryan Mathys"
+          "credit": "“Wild Heart” (by Bryan Mathys); Wild Heart by Bryan Mathys",
+          "samples": 3593195
         },
         {
           "path": "music/fma/music-fma-0019.wav",
@@ -881,7 +958,8 @@
           "source": "http://freemusicarchive.org/music/Bryan_Mathys/Wild_Heart",
           "sha256": "279aaf9895e865a9d33e41e0ed01ff2dec3b1a64180aad8b463ae6bdaa72c12b",
           "bytes": 7628636,
-          "credit": "“Hard Miles” (by Bryan Mathys); Wild Heart by Bryan Mathys"
+          "credit": "“Hard Miles” (by Bryan Mathys); Wild Heart by Bryan Mathys",
+          "samples": 3814296
         },
         {
           "path": "music/fma/music-fma-0020.wav",
@@ -890,7 +968,8 @@
           "source": "http://freemusicarchive.org/music/Bryan_Mathys/Wild_Heart",
           "sha256": "2b94f5ec5c2dc7ec38127a7257367671731977861da348d95619b77ac1b62709",
           "bytes": 7071914,
-          "credit": "Wild Heart by Bryan Mathys"
+          "credit": "Wild Heart by Bryan Mathys",
+          "samples": 3535935
         },
         {
           "path": "music/fma/music-fma-0029.wav",
@@ -899,7 +978,8 @@
           "source": "http://freemusicarchive.org/music/Fabian_Measures/Emotion_Music",
           "sha256": "31550ccc49743856ed44901987644a9df2cf382db29e340f9e8d33f24a35900f",
           "bytes": 8640932,
-          "credit": "“Higekitekina (悲劇的な)” (by Fabian Measures); Emotion Music by Fabian Measures"
+          "credit": "“Higekitekina (悲劇的な)” (by Fabian Measures); Emotion Music by Fabian Measures",
+          "samples": 4320444
         },
         {
           "path": "music/fma/music-fma-0030.wav",
@@ -908,7 +988,8 @@
           "source": "http://freemusicarchive.org/music/Fabian_Measures/Emotion_Music",
           "sha256": "c6733283da80c1c88bfe8ef252f4fa34e86f6f7f6d1e5ef69693a98adb34011c",
           "bytes": 5633298,
-          "credit": "“Melody of The Strings” (by Fabian Measures); Emotion Music by Fabian Measures"
+          "credit": "“Melody of The Strings” (by Fabian Measures); Emotion Music by Fabian Measures",
+          "samples": 2816627
         },
         {
           "path": "music/fma/music-fma-0031.wav",
@@ -917,7 +998,8 @@
           "source": "http://freemusicarchive.org/music/Fabian_Measures/Emotion_Music",
           "sha256": "72abf5e6eec0f5cd6969962f5667661216e117b9e00b3747540b3efd5f23e7fe",
           "bytes": 6913088,
-          "credit": "“Subtle Library” (by Fabian Measures); Emotion Music by Fabian Measures"
+          "credit": "“Subtle Library” (by Fabian Measures); Emotion Music by Fabian Measures",
+          "samples": 3456522
         },
         {
           "path": "music/fma/music-fma-0032.wav",
@@ -926,7 +1008,8 @@
           "source": "http://freemusicarchive.org/music/Fabian_Measures/Emotion_Music",
           "sha256": "3bf5d019f3a0983b6698f9b5a29e7143d0a275f75e116a1925da325c5ae06a03",
           "bytes": 5097474,
-          "credit": "Emotion Music by Fabian Measures"
+          "credit": "Emotion Music by Fabian Measures",
+          "samples": 2548715
         },
         {
           "path": "music/fma/music-fma-0033.wav",
@@ -935,7 +1018,8 @@
           "source": "http://freemusicarchive.org/music/Fabian_Measures/Emotion_Music",
           "sha256": "daaa1e658f45aca925337f797a5192c5484b1f4f41668c1b019f00f45e34f2a4",
           "bytes": 4763106,
-          "credit": "“Hanami (花見)” (by Fabian Measures); Emotion Music by Fabian Measures"
+          "credit": "“Hanami (花見)” (by Fabian Measures); Emotion Music by Fabian Measures",
+          "samples": 2381531
         },
         {
           "path": "music/fma/music-fma-0034.wav",
@@ -944,7 +1028,8 @@
           "source": "http://freemusicarchive.org/music/Factory_Sounds/baby_boys_summer_1411",
           "sha256": "ee4d1b4f1fabc10c114a6c2e16e766eaa5c3ad4e563eae3e7b9922d152586dbc",
           "bytes": 9676620,
-          "credit": "“The Titular Jam” (by Factory Sounds); baby boys' summer by Factory Sounds"
+          "credit": "“The Titular Jam” (by Factory Sounds); baby boys' summer by Factory Sounds",
+          "samples": 4838288
         },
         {
           "path": "music/fma/music-fma-0035.wav",
@@ -953,7 +1038,8 @@
           "source": "http://freemusicarchive.org/music/Factory_Sounds/baby_boys_summer_1411",
           "sha256": "d7db7b4777200b5834660f92785174c4f9f8d926ff8d744b90a21b64f4d98eea",
           "bytes": 6291980,
-          "credit": "“.May Again” (by Factory Sounds); baby boys' summer by Factory Sounds"
+          "credit": "“.May Again” (by Factory Sounds); baby boys' summer by Factory Sounds",
+          "samples": 3145968
         },
         {
           "path": "music/fma/music-fma-0036.wav",
@@ -962,7 +1048,8 @@
           "source": "http://freemusicarchive.org/music/Factory_Sounds/baby_boys_summer_1411",
           "sha256": "d4bc49da73c696a87bc7fe971a9292f476440507d85441acc52575cacdbd3cea",
           "bytes": 9099820,
-          "credit": "“Modulative” (by Factory Sounds); baby boys' summer by Factory Sounds"
+          "credit": "“Modulative” (by Factory Sounds); baby boys' summer by Factory Sounds",
+          "samples": 4549888
         },
         {
           "path": "music/fma/music-fma-0037.wav",
@@ -971,7 +1058,8 @@
           "source": "http://freemusicarchive.org/music/Factory_Sounds/baby_boys_summer_1411",
           "sha256": "129ca2d408316f78770b2842db0efa00f1a553cefe3b2b013406bcf4b67d1a2b",
           "bytes": 9404940,
-          "credit": "baby boys' summer by Factory Sounds"
+          "credit": "baby boys' summer by Factory Sounds",
+          "samples": 4702448
         },
         {
           "path": "music/fma/music-fma-0038.wav",
@@ -980,7 +1068,8 @@
           "source": "http://freemusicarchive.org/music/Factory_Sounds/baby_boys_summer_1411",
           "sha256": "905098d8017bc8978ababa919f8d9d91875c49706e5b273020dc7640bf85892d",
           "bytes": 10473260,
-          "credit": "“Spiderman works for US postal” (by Factory Sounds); baby boys' summer by Factory Sounds"
+          "credit": "“Spiderman works for US postal” (by Factory Sounds); baby boys' summer by Factory Sounds",
+          "samples": 5236608
         },
         {
           "path": "music/fma/music-fma-0039.wav",
@@ -989,7 +1078,8 @@
           "source": "http://freemusicarchive.org/music/Factory_Sounds/baby_boys_summer_1411",
           "sha256": "fe35b6b5bfcd4133428c9136d595c556159d14c6e64bb5a5083b544d6dc5b4a6",
           "bytes": 8604972,
-          "credit": "“Dookage Storm” (by Factory Sounds); baby boys' summer by Factory Sounds"
+          "credit": "“Dookage Storm” (by Factory Sounds); baby boys' summer by Factory Sounds",
+          "samples": 4302464
         },
         {
           "path": "music/fma/music-fma-0040.wav",
@@ -998,7 +1088,8 @@
           "source": "http://freemusicarchive.org/music/Factory_Sounds/baby_boys_summer_1411",
           "sha256": "a1c0ad2a2d89170c12c03434b1a0e695f299d2636ccd2e32ca4665ff1d48b9b7",
           "bytes": 3201580,
-          "credit": "“Brush the sCrufF off” (by Factory Sounds); baby boys' summer by Factory Sounds"
+          "credit": "“Brush the sCrufF off” (by Factory Sounds); baby boys' summer by Factory Sounds",
+          "samples": 1600768
         },
         {
           "path": "music/fma/music-fma-0041.wav",
@@ -1007,7 +1098,8 @@
           "source": "http://freemusicarchive.org/music/Factory_Sounds/baby_boys_summer_1411",
           "sha256": "fe880e053854276807f4532e0f0551b88a435843d7bb9ece5f6e6e905e6bb582",
           "bytes": 5254604,
-          "credit": "“Fox News Encounters logistics” (by Factory Sounds); baby boys' summer by Factory Sounds"
+          "credit": "“Fox News Encounters logistics” (by Factory Sounds); baby boys' summer by Factory Sounds",
+          "samples": 2627280
         },
         {
           "path": "music/fma/music-fma-0042.wav",
@@ -1016,7 +1108,8 @@
           "source": "http://freemusicarchive.org/music/Hi-Rez/Lost_Time",
           "sha256": "510c9fb69e217723c451d8644433f98ee3668067d436af486fa9899457b570c9",
           "bytes": 9182608,
-          "credit": "“Dark Thoughts (Prod. Joel Johnston)” (by Hi-Rez); Lost Time by Hi-Rez"
+          "credit": "“Dark Thoughts (Prod. Joel Johnston)” (by Hi-Rez); Lost Time by Hi-Rez",
+          "samples": 4591282
         },
         {
           "path": "music/fma/music-fma-0043.wav",
@@ -1025,7 +1118,8 @@
           "source": "http://freemusicarchive.org/music/Hi-Rez/Lost_Time",
           "sha256": "ef9b78720ec6dca25c143c743d3a813a9d95efe1eafafed1a4cef05c3bfa7602",
           "bytes": 7426342,
-          "credit": "“Throw It Up Ft. BDG (Prod. Joel Johnston)” (by Hi-Rez); Lost Time by Hi-Rez"
+          "credit": "“Throw It Up Ft. BDG (Prod. Joel Johnston)” (by Hi-Rez); Lost Time by Hi-Rez",
+          "samples": 3713149
         },
         {
           "path": "music/fma/music-fma-0044.wav",
@@ -1034,7 +1128,8 @@
           "source": "http://freemusicarchive.org/music/Hi-Rez/Lost_Time",
           "sha256": "82c702de88988076040b5a62163ce8fbb071ed1c55027adb380ff08a73c50785",
           "bytes": 7959658,
-          "credit": "“The Remedy (Prod. Joel Johnston)” (by Hi-Rez); Lost Time by Hi-Rez"
+          "credit": "“The Remedy (Prod. Joel Johnston)” (by Hi-Rez); Lost Time by Hi-Rez",
+          "samples": 3979807
         },
         {
           "path": "music/fma/music-fma-0045.wav",
@@ -1043,7 +1138,8 @@
           "source": "http://freemusicarchive.org/music/Hi-Rez/Lost_Time",
           "sha256": "1f5a57e646fa652d4c375b5a094d8adec3c4a8a4d87bcb192ad21002cdf163ed",
           "bytes": 6629712,
-          "credit": "“Race With Time (Prod. Joel Johnston)” (by Hi-Rez); Lost Time by Hi-Rez"
+          "credit": "“Race With Time (Prod. Joel Johnston)” (by Hi-Rez); Lost Time by Hi-Rez",
+          "samples": 3314834
         },
         {
           "path": "music/fma/music-fma-0046.wav",
@@ -1052,7 +1148,8 @@
           "source": "http://freemusicarchive.org/music/Hi-Rez/Lost_Time",
           "sha256": "a599b785414200b6fb08485b3ff9fb1daacb185452cf03e62d56f30176fc97db",
           "bytes": 8070000,
-          "credit": "“Better Place (Prod. by Instinctz Beats)” (by Hi-Rez); Lost Time by Hi-Rez"
+          "credit": "“Better Place (Prod. by Instinctz Beats)” (by Hi-Rez); Lost Time by Hi-Rez",
+          "samples": 4034978
         },
         {
           "path": "music/fma/music-fma-0047.wav",
@@ -1061,7 +1158,8 @@
           "source": "http://freemusicarchive.org/music/Hi-Rez/Lost_Time",
           "sha256": "c926a1ac143942ec5b52ebc8773d5f9c1f3f1b4bfcd8d78a3e84bd3e2c385d5d",
           "bytes": 5339890,
-          "credit": "Lost Time by Hi-Rez"
+          "credit": "Lost Time by Hi-Rez",
+          "samples": 2669923
         },
         {
           "path": "music/fma/music-fma-0058.wav",
@@ -1070,7 +1168,8 @@
           "source": "http://audionautix.com/index",
           "sha256": "cdeadcd65d50392be39a53ccd02a7db212ad431827ad3f448987e42e3d6fecb4",
           "bytes": 4908556,
-          "credit": "“ACOUSTIC BLUES” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw"
+          "credit": "“ACOUSTIC BLUES” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw",
+          "samples": 2454256
         },
         {
           "path": "music/fma/music-fma-0059.wav",
@@ -1079,7 +1178,8 @@
           "source": "http://audionautix.com/index",
           "sha256": "6137c195bbfc603dd5eec8103e2caa38029fde85499c78f6a3a039b5b697dc68",
           "bytes": 4893510,
-          "credit": "“HOEDOWN” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw"
+          "credit": "“HOEDOWN” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw",
+          "samples": 2446733
         },
         {
           "path": "music/fma/music-fma-0060.wav",
@@ -1088,7 +1188,8 @@
           "source": "http://audionautix.com/index",
           "sha256": "8d45ceb346cb54e50040e91203ee4ec864c3f8ac96b7d89505bda8572e9d3792",
           "bytes": 4269916,
-          "credit": "“WORDS” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw"
+          "credit": "“WORDS” (by Jason Shaw); Audionautix: Acoustic by Jason Shaw",
+          "samples": 2134936
         },
         {
           "path": "music/fma/music-fma-0061.wav",
@@ -1097,7 +1198,8 @@
           "source": "http://audionautix.com/index",
           "sha256": "23f0c44d9ed96adb7603a26f567233bd77274a3b3c00ca6c1f2d4f2fba0c570a",
           "bytes": 4977938,
-          "credit": "Audionautix: Acoustic by Jason Shaw"
+          "credit": "Audionautix: Acoustic by Jason Shaw",
+          "samples": 2488947
         },
         {
           "path": "music/fma/music-fma-0067.wav",
@@ -1106,7 +1208,8 @@
           "source": "http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street",
           "sha256": "000b94e2190e5edf1c0bb4e0fd627dfc6ef4dcc43eb6645a4a9ae015949b5d22",
           "bytes": 8864108,
-          "credit": "“The Pawnbroker's Stepdaughter” (by Josh Woodward); Crawford Street by Josh Woodward"
+          "credit": "“The Pawnbroker's Stepdaughter” (by Josh Woodward); Crawford Street by Josh Woodward",
+          "samples": 4432032
         },
         {
           "path": "music/fma/music-fma-0068.wav",
@@ -1115,7 +1218,8 @@
           "source": "http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street",
           "sha256": "67f12f4f624b25c971262eed0759f1715796c6b8fba362a9e30baede456709b7",
           "bytes": 8037388,
-          "credit": "“Shower Scene (Instrumental Version)” (by Josh Woodward); Crawford Street by Josh Woodward"
+          "credit": "“Shower Scene (Instrumental Version)” (by Josh Woodward); Crawford Street by Josh Woodward",
+          "samples": 4018672
         },
         {
           "path": "music/fma/music-fma-0069.wav",
@@ -1124,7 +1228,8 @@
           "source": "http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street",
           "sha256": "4d16975a8fbada2e0209a783494bc2d07cb8c288c9487b8b39bfeaa076e0c9e9",
           "bytes": 7217356,
-          "credit": "“Thanks For Coming” (by Josh Woodward); Crawford Street by Josh Woodward"
+          "credit": "“Thanks For Coming” (by Josh Woodward); Crawford Street by Josh Woodward",
+          "samples": 3608656
         },
         {
           "path": "music/fma/music-fma-0070.wav",
@@ -1133,7 +1238,8 @@
           "source": "http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street",
           "sha256": "685ab4212382fa8ac35782cadbe539e8d662b2737ce7c0233d75f8b25360f9f6",
           "bytes": 7552566,
-          "credit": "Crawford Street by Josh Woodward"
+          "credit": "Crawford Street by Josh Woodward",
+          "samples": 3776261
         },
         {
           "path": "music/fma/music-fma-0071.wav",
@@ -1142,7 +1248,8 @@
           "source": "http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street",
           "sha256": "96a8f048e8ae5d0ff6f7a5bc13ed6dcc7de9cb0591ce539e42df62b6964355dd",
           "bytes": 7879404,
-          "credit": "“Cherry” (by Josh Woodward); Crawford Street by Josh Woodward"
+          "credit": "“Cherry” (by Josh Woodward); Crawford Street by Josh Woodward",
+          "samples": 3939680
         },
         {
           "path": "music/fma/music-fma-0072.wav",
@@ -1151,7 +1258,8 @@
           "source": "http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street",
           "sha256": "d423f00f99f3fe77ce79f8e642d4a9a916681d99523b9e6dc3949a24d539691b",
           "bytes": 4182144,
-          "credit": "“Can't Take Our Love Away” (by Josh Woodward); Crawford Street by Josh Woodward"
+          "credit": "“Can't Take Our Love Away” (by Josh Woodward); Crawford Street by Josh Woodward",
+          "samples": 2091050
         },
         {
           "path": "music/fma/music-fma-0073.wav",
@@ -1160,7 +1268,8 @@
           "source": "http://freemusicarchive.org/music/Josh_Woodward/Crawford_Street",
           "sha256": "6b4070bc9a7c347a6fc8a0c73a9c233750920498a33f98c257b038330b5eef03",
           "bytes": 7335212,
-          "credit": "“Big Disco Ball (Instrumental Version)” (by Josh Woodward); Crawford Street by Josh Woodward"
+          "credit": "“Big Disco Ball (Instrumental Version)” (by Josh Woodward); Crawford Street by Josh Woodward",
+          "samples": 3667584
         },
         {
           "path": "music/fma/music-fma-0074.wav",
@@ -1169,7 +1278,8 @@
           "source": "http://freemusicarchive.org/music/Kellee_Maize/The_Remixes",
           "sha256": "2030e325f3c4d0fea387a918020d2ac757decf632f2c280f181e621ef36de7d3",
           "bytes": 11101040,
-          "credit": "“I Insist (J. Glaze Remix)” (by Kellee Maize & J. Glaze Productions); The Remixes by Kellee Maize"
+          "credit": "“I Insist (J. Glaze Remix)” (by Kellee Maize & J. Glaze Productions); The Remixes by Kellee Maize",
+          "samples": 5550498
         },
         {
           "path": "music/fma/music-fma-0075.wav",
@@ -1178,7 +1288,8 @@
           "source": "http://freemusicarchive.org/music/Kellee_Maize/The_Remixes",
           "sha256": "3cc594626c5f64530d2aa43c45a79b4bc88289e8fa76cd71cd8a80f073cc4bc4",
           "bytes": 9751032,
-          "credit": "“Mad Humans (J. Glaze Remix)” (by Kellee Maize & J. Glaze Productions); The Remixes by Kellee Maize"
+          "credit": "“Mad Humans (J. Glaze Remix)” (by Kellee Maize & J. Glaze Productions); The Remixes by Kellee Maize",
+          "samples": 4875494
         },
         {
           "path": "music/fma/music-fma-0076.wav",
@@ -1187,7 +1298,8 @@
           "source": "http://freemusicarchive.org/music/Kellee_Maize/The_Remixes",
           "sha256": "842363ebe8bf2af648fc54aba82bd9f9644eae6aa5754e28542e145fecb1847a",
           "bytes": 7550058,
-          "credit": "“Big Plans (J. Glaze Remix)” (by Kellee Maize & J. Glaze Productions); The Remixes by Kellee Maize"
+          "credit": "“Big Plans (J. Glaze Remix)” (by Kellee Maize & J. Glaze Productions); The Remixes by Kellee Maize",
+          "samples": 3775007
         },
         {
           "path": "music/fma/music-fma-0077.wav",
@@ -1196,7 +1308,8 @@
           "source": "http://freemusicarchive.org/music/Kellee_Maize/The_Remixes",
           "sha256": "52a17516ef9278fd5cbd0dfbc127a676d3b186744631562374de257a01578181",
           "bytes": 8221302,
-          "credit": "“Catch Me (J. Glaze Remix)” (by Kellee Maize & J. Glaze Productions); The Remixes by Kellee Maize"
+          "credit": "“Catch Me (J. Glaze Remix)” (by Kellee Maize & J. Glaze Productions); The Remixes by Kellee Maize",
+          "samples": 4110629
         },
         {
           "path": "music/fma/music-fma-0078.wav",
@@ -1205,7 +1318,8 @@
           "source": "http://freemusicarchive.org/music/Kellee_Maize/The_Remixes",
           "sha256": "125ea346f8622ed26f2468d8704612713a3ce85bb7e85d44b322b9e69b0a8fb8",
           "bytes": 9580504,
-          "credit": "“Owl Time (J. Glaze and Udachi Remix)” (by Kellee Maize & J. Glaze & Udachi); The Remixes by Kellee Maize"
+          "credit": "“Owl Time (J. Glaze and Udachi Remix)” (by Kellee Maize & J. Glaze & Udachi); The Remixes by Kellee Maize",
+          "samples": 4790230
         },
         {
           "path": "music/fma/music-fma-0079.wav",
@@ -1214,7 +1328,8 @@
           "source": "http://freemusicarchive.org/music/Kellee_Maize/The_Remixes",
           "sha256": "dd7b7453b86affdcb160aa54a8deae416525a163a959568a7ef38e7cb552329e",
           "bytes": 7120396,
-          "credit": "“Fact Is Remix (J. Glaze and Udachi Remix)” (by Kellee Maize & J. Glaze & Udachi); The Remixes by Kellee Maize"
+          "credit": "“Fact Is Remix (J. Glaze and Udachi Remix)” (by Kellee Maize & J. Glaze & Udachi); The Remixes by Kellee Maize",
+          "samples": 3560176
         },
         {
           "path": "music/fma/music-fma-0080.wav",
@@ -1223,7 +1338,8 @@
           "source": "http://freemusicarchive.org/music/Kellee_Maize/The_Remixes",
           "sha256": "b814db9b812e5b2fbf6cdb7cc536a853852338ddd2104f9a46d5b2e99770bbec",
           "bytes": 6913088,
-          "credit": "The Remixes by Kellee Maize"
+          "credit": "The Remixes by Kellee Maize",
+          "samples": 3456522
         },
         {
           "path": "music/fma/music-fma-0081.wav",
@@ -1232,7 +1348,8 @@
           "source": "http://freemusicarchive.org/music/Kelly_Latimore/Prelude",
           "sha256": "056562bd5d5b8a4d1cccfb699fcb2b5215680bdcd94c8f2548b03a77ecc75c2f",
           "bytes": 9025452,
-          "credit": "“Fields of Phosphene” (by Kelly Latimore); Prelude by Kelly Latimore"
+          "credit": "“Fields of Phosphene” (by Kelly Latimore); Prelude by Kelly Latimore",
+          "samples": 4512704
         },
         {
           "path": "music/fma/music-fma-0082.wav",
@@ -1241,7 +1358,8 @@
           "source": "http://freemusicarchive.org/music/Kelly_Latimore/Prelude",
           "sha256": "1fc323261f373aa58451cb702e42f12b61541351cad8b43f86b2029098f75fcc",
           "bytes": 2370700,
-          "credit": "“Armitage” (by Kelly Latimore); Prelude by Kelly Latimore"
+          "credit": "“Armitage” (by Kelly Latimore); Prelude by Kelly Latimore",
+          "samples": 1185328
         },
         {
           "path": "music/fma/music-fma-0083.wav",
@@ -1250,7 +1368,8 @@
           "source": "http://freemusicarchive.org/music/Kelly_Latimore/Prelude",
           "sha256": "b9c5a773ac1fb982b7cc709625b80a0ad4abae9005e45126b6e2dd8cc3fee502",
           "bytes": 8289004,
-          "credit": "“No More Solos” (by Kelly Latimore); Prelude by Kelly Latimore"
+          "credit": "“No More Solos” (by Kelly Latimore); Prelude by Kelly Latimore",
+          "samples": 4144480
         },
         {
           "path": "music/fma/music-fma-0084.wav",
@@ -1259,7 +1378,8 @@
           "source": "http://freemusicarchive.org/music/Kelly_Latimore/Prelude",
           "sha256": "ff965e5594ab3ccac572b819c9b658c4104afb3d2495a2ded196b81b5b0abf07",
           "bytes": 8321580,
-          "credit": "“Tuning” (by Kelly Latimore); Prelude by Kelly Latimore"
+          "credit": "“Tuning” (by Kelly Latimore); Prelude by Kelly Latimore",
+          "samples": 4160768
         },
         {
           "path": "music/fma/music-fma-0085.wav",
@@ -1268,7 +1388,8 @@
           "source": "http://freemusicarchive.org/music/Kelly_Latimore/Prelude",
           "sha256": "629ccc9f623cd49d54c7ad5fcaa392e6a68e9b70b8568dcc97e513c988b9edd3",
           "bytes": 2514476,
-          "credit": "“Useful and Useless” (by Kelly Latimore); Prelude by Kelly Latimore"
+          "credit": "“Useful and Useless” (by Kelly Latimore); Prelude by Kelly Latimore",
+          "samples": 1257216
         },
         {
           "path": "music/fma/music-fma-0086.wav",
@@ -1277,7 +1398,8 @@
           "source": "http://freemusicarchive.org/music/Kelly_Latimore/Prelude",
           "sha256": "2d8589c322b9d90a91499e0ca8151891e75a7eadb77bfd6c2bb9b5275bd4e33d",
           "bytes": 9591340,
-          "credit": "Prelude by Kelly Latimore"
+          "credit": "Prelude by Kelly Latimore",
+          "samples": 4795648
         },
         {
           "path": "music/fma/music-fma-0087.wav",
@@ -1286,7 +1408,8 @@
           "source": "http://freemusicarchive.org/music/Kelly_Latimore/Prelude",
           "sha256": "531a2ef5b412149064e0310921cedc3cfbf4c2e9a99b2efa5fb4f369ec44cf96",
           "bytes": 5133388,
-          "credit": "“Snacilep Gnivid ot Edo” (by Kelly Latimore); Prelude by Kelly Latimore"
+          "credit": "“Snacilep Gnivid ot Edo” (by Kelly Latimore); Prelude by Kelly Latimore",
+          "samples": 2566672
         },
         {
           "path": "music/fma/music-fma-0097.wav",
@@ -1295,7 +1418,8 @@
           "source": "http://freemusicarchive.org/music/Quiet_Music_for_Tiny_Robots/The_February_Album",
           "sha256": "bc4077397e34ff163e82ddf2e91ad77fc3d0fba9426a2c669c74705ec2b39965",
           "bytes": 7753164,
-          "credit": "\"Tiny Robot Armies” (by Quiet Music for Tiny Robots)"
+          "credit": "\"Tiny Robot Armies” (by Quiet Music for Tiny Robots)",
+          "samples": 3876560
         },
         {
           "path": "music/fma/music-fma-0098.wav",
@@ -1304,7 +1428,8 @@
           "source": "http://freemusicarchive.org/music/Quiet_Music_for_Tiny_Robots/The_February_Album",
           "sha256": "c58ec872a26dfaf1b9a6915ab5f31c6e4edfa8efadb1a361340e499d0f671b62",
           "bytes": 6450796,
-          "credit": "“No Tears, No Rust” (by Quiet Music for Tiny Robots)"
+          "credit": "“No Tears, No Rust” (by Quiet Music for Tiny Robots)",
+          "samples": 3225376
         },
         {
           "path": "music/fma/music-fma-0099.wav",
@@ -1313,7 +1438,8 @@
           "source": "http://freemusicarchive.org/music/Quiet_Music_for_Tiny_Robots/The_February_Album",
           "sha256": "c9e5952b0627d121f93d74cf7f118f668e39ff304b94bb7f8c9ac8862fdc8495",
           "bytes": 5471948,
-          "credit": "“You Were My Robot Lover” (by Quiet Music for Tiny Robots)"
+          "credit": "“You Were My Robot Lover” (by Quiet Music for Tiny Robots)",
+          "samples": 2735952
         },
         {
           "path": "music/fma/music-fma-0100.wav",
@@ -1322,7 +1448,8 @@
           "source": "http://freemusicarchive.org/music/Quiet_Music_for_Tiny_Robots/The_February_Album",
           "sha256": "33749df1eb6d41987b0f967371ceaa9fae215e3ef7a0d29783759354b81509df",
           "bytes": 1538124,
-          "credit": "“Quiet” (by Quiet Music for Tiny Robots)"
+          "credit": "“Quiet” (by Quiet Music for Tiny Robots)",
+          "samples": 769040
         },
         {
           "path": "music/fma/music-fma-0101.wav",
@@ -1331,7 +1458,8 @@
           "source": "http://freemusicarchive.org/music/Rolemusic/Pop_Singles_Compilation_2014",
           "sha256": "1495f8052b6971616526cc3d646b28000b22bdcc03e21d0a0a4f8121795839b7",
           "bytes": 8400188,
-          "credit": "“Ants” (by Rolemusic); Pop Singles Compilation 2014 by Rolemusic"
+          "credit": "“Ants” (by Rolemusic); Pop Singles Compilation 2014 by Rolemusic",
+          "samples": 4200072
         },
         {
           "path": "music/fma/music-fma-0102.wav",
@@ -1340,7 +1468,8 @@
           "source": "http://freemusicarchive.org/music/Rolemusic/Pop_Singles_Compilation_2014",
           "sha256": "d7541577457f600f5438940f52f8ad78607e36ae355c9f228e1564aeafa46fc6",
           "bytes": 6784358,
-          "credit": "“Python” (by Rolemusic); Pop Singles Compilation 2014 by Rolemusic"
+          "credit": "“Python” (by Rolemusic); Pop Singles Compilation 2014 by Rolemusic",
+          "samples": 3392157
         },
         {
           "path": "music/fma/music-fma-0103.wav",
@@ -1349,7 +1478,8 @@
           "source": "http://freemusicarchive.org/music/Rolemusic/Pop_Singles_Compilation_2014",
           "sha256": "377b50705ded7d178b9de621cab209e4a696f716ec49060f4b380441fe3370ec",
           "bytes": 5151808,
-          "credit": "Pop Singles Compilation 2014 by Rolemusic"
+          "credit": "Pop Singles Compilation 2014 by Rolemusic",
+          "samples": 2575882
         },
         {
           "path": "music/fma/music-fma-0112.wav",
@@ -1358,7 +1488,8 @@
           "source": null,
           "sha256": "4e41043bea4c70f80920c2a80949f761ffada65e5276ea098f437e0d4ddc059d",
           "bytes": 7349438,
-          "credit": "Holly And The Ivy by Three Jolly Rogues"
+          "credit": "Holly And The Ivy by Three Jolly Rogues",
+          "samples": 3674697
         },
         {
           "path": "music/fma/music-fma-0113.wav",
@@ -1367,7 +1498,8 @@
           "source": "http://freemusicarchive.org/music/Tricky_Diesel/Give_Me_a_Beat",
           "sha256": "5d1dd12129a1b3d4637ec277bfe22278e858c2c101766f574dd0b5752cd68cfe",
           "bytes": 5671750,
-          "credit": "“Yup” (by Tricky Diesel); Give Me a Beat by Tricky Diesel"
+          "credit": "“Yup” (by Tricky Diesel); Give Me a Beat by Tricky Diesel",
+          "samples": 2835853
         },
         {
           "path": "music/fma/music-fma-0114.wav",
@@ -1376,7 +1508,8 @@
           "source": "http://freemusicarchive.org/music/Tricky_Diesel/Give_Me_a_Beat",
           "sha256": "6e1a90f68e9ee77c04feb6f1e8684bc38233f8ea8a7566bde8bf945f404189c2",
           "bytes": 6617174,
-          "credit": "“Freestyle Joint” (by Tricky Diesel); Give Me a Beat by Tricky Diesel"
+          "credit": "“Freestyle Joint” (by Tricky Diesel); Give Me a Beat by Tricky Diesel",
+          "samples": 3308565
         },
         {
           "path": "music/fma/music-fma-0115.wav",
@@ -1385,7 +1518,8 @@
           "source": "http://freemusicarchive.org/music/Tricky_Diesel/Give_Me_a_Beat",
           "sha256": "5e02f05b7322024a74614f5bc174f2dbb7a27e2025254afa1413377ee5c4f2ea",
           "bytes": 5318156,
-          "credit": "“My Love” (by Tricky Diesel); Give Me a Beat by Tricky Diesel"
+          "credit": "“My Love” (by Tricky Diesel); Give Me a Beat by Tricky Diesel",
+          "samples": 2659056
         },
         {
           "path": "music/fma/music-fma-0116.wav",
@@ -1394,7 +1528,8 @@
           "source": "http://freemusicarchive.org/music/Tricky_Diesel/Give_Me_a_Beat",
           "sha256": "adbfb15f24d76bcc7e398a57b8f2bb157cc45c0474cf7867be2ae35dd448d033",
           "bytes": 2659100,
-          "credit": "Give Me a Beat by Tricky Diesel"
+          "credit": "Give Me a Beat by Tricky Diesel",
+          "samples": 1329528
         },
         {
           "path": "music/fma/music-fma-0117.wav",
@@ -1403,7 +1538,8 @@
           "source": "http://freemusicarchive.org/music/Tricky_Diesel/Give_Me_a_Beat",
           "sha256": "b83149a2fccfe75e949210ece4103088a5a87f9b5463e8faa8abfded21eca525",
           "bytes": 3900440,
-          "credit": "“Heat” (by Tricky Diesel); Give Me a Beat by Tricky Diesel"
+          "credit": "“Heat” (by Tricky Diesel); Give Me a Beat by Tricky Diesel",
+          "samples": 1950198
         },
         {
           "path": "music/fma/music-fma-0118.wav",
@@ -1412,7 +1548,8 @@
           "source": "http://freemusicarchive.org/music/US_Army_Blues/Live_At_Blues_Alley/",
           "sha256": "94146a86728df27d2539f3075be0c38a7d189c83427ad0f214bf165df82aae80",
           "bytes": 5444364,
-          "credit": "Live At Blues Alley by U.S. Army Blues"
+          "credit": "Live At Blues Alley by U.S. Army Blues",
+          "samples": 2722160
         },
         {
           "path": "music/fma/music-fma-0119.wav",
@@ -1421,7 +1558,8 @@
           "source": "http://freemusicarchive.org/music/US_Army_Blues/Live_At_Blues_Alley/",
           "sha256": "7af767d6ebb3d7e0f1372f23a0f534a1b876ec5bbc5660ffe1695e5f3a14130f",
           "bytes": 22481228,
-          "credit": "Live At Blues Alley by U.S. Army Blues"
+          "credit": "Live At Blues Alley by U.S. Army Blues",
+          "samples": 11240592
         },
         {
           "path": "music/fma/music-fma-0120.wav",
@@ -1430,7 +1568,8 @@
           "source": "http://freemusicarchive.org/music/US_Army_Blues/Live_At_Blues_Alley/",
           "sha256": "db849d87649ad6823def0729aa450ebe74f9f02b67e3550c3a9e29a96d14826e",
           "bytes": 16017068,
-          "credit": "Live At Blues Alley by U.S. Army Blues"
+          "credit": "Live At Blues Alley by U.S. Army Blues",
+          "samples": 8008512
         },
         {
           "path": "music/fma/music-fma-0121.wav",
@@ -1439,7 +1578,8 @@
           "source": "http://freemusicarchive.org/music/US_Army_Blues/Live_At_Blues_Alley/",
           "sha256": "c22a59a3ab49de049e3b989d5b215dc21cec579ad18be5a683f8411cbd98ee06",
           "bytes": 20964012,
-          "credit": "Live At Blues Alley by U.S. Army Blues"
+          "credit": "Live At Blues Alley by U.S. Army Blues",
+          "samples": 10481984
         },
         {
           "path": "music/fma/music-fma-0122.wav",
@@ -1448,7 +1588,8 @@
           "source": "http://freemusicarchive.org/music/US_Army_Blues/Live_At_Blues_Alley/",
           "sha256": "c7452046a077c4c4f74b664e10234bf68cf23c842a16ee0e1824513c165ad9ed",
           "bytes": 14111180,
-          "credit": "Live At Blues Alley by U.S. Army Blues"
+          "credit": "Live At Blues Alley by U.S. Army Blues",
+          "samples": 7055568
         },
         {
           "path": "music/fma/music-fma-0123.wav",
@@ -1457,7 +1598,8 @@
           "source": "http://freemusicarchive.org/music/US_Army_Blues/Live_At_Blues_Alley/",
           "sha256": "3e89484aaca22cd49283ce5b3e2264a6f38592c1cc47c44147c94a1adca394b2",
           "bytes": 16701676,
-          "credit": "Live At Blues Alley by U.S. Army Blues"
+          "credit": "Live At Blues Alley by U.S. Army Blues",
+          "samples": 8350816
         },
         {
           "path": "music/fma/music-fma-0124.wav",
@@ -1466,7 +1608,8 @@
           "source": "http://freemusicarchive.org/music/US_Army_Blues/Live_At_Blues_Alley/",
           "sha256": "e5a8a753f6ba207fa826ee58702201371b1523cd16f010c32d976c79ec08f9b0",
           "bytes": 7203980,
-          "credit": "Live At Blues Alley by U.S. Army Blues"
+          "credit": "Live At Blues Alley by U.S. Army Blues",
+          "samples": 3601968
         },
         {
           "path": "music/hd-classical/music-hd-0023.wav",
@@ -1475,7 +1618,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=5",
           "sha256": "a24493bc125719ef94867b4e04235b70fc091a58fe5770f5aac6ab15bf075183",
           "bytes": 21598502,
-          "credit": "Slavonic, String Quartet No. 10, 1st Mvt. - classic Antonín Dvořák; Composer:Antonín Dvořák; Performer:Musopen String Quartet; Source: Musopen"
+          "credit": "Slavonic, String Quartet No. 10, 1st Mvt. - classic Antonín Dvořák; Composer:Antonín Dvořák; Performer:Musopen String Quartet; Source: Musopen",
+          "samples": 10799229
         },
         {
           "path": "music/hd-classical/music-hd-0024.wav",
@@ -1484,7 +1628,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=5",
           "sha256": "6ce17755a27900cdf30a359fb37c2b62e7159bbef7eafeb5ef1c42001355cf54",
           "bytes": 14903632,
-          "credit": "Slavonic, String Quartet No. 10, 2nd Mvt. - elegant, sublime, Dvořák; Composer:Antonín Dvořák; Performer:Musopen String Quartet; Source: Musopen"
+          "credit": "Slavonic, String Quartet No. 10, 2nd Mvt. - elegant, sublime, Dvořák; Composer:Antonín Dvořák; Performer:Musopen String Quartet; Source: Musopen",
+          "samples": 7451794
         },
         {
           "path": "music/hd-classical/music-hd-0025.wav",
@@ -1493,7 +1638,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=5",
           "sha256": "3e3742dc53743e9ce7d504700e9976a474748ee868fa3a0f5bb68619dae3cef9",
           "bytes": 14903632,
-          "credit": "Slavonic, String Quartet No. 10, 3rd Mvt. - passionate, emotional; Composer:Antonín Dvořák; Performer:Musopen String Quartet; Source: Musopen"
+          "credit": "Slavonic, String Quartet No. 10, 3rd Mvt. - passionate, emotional; Composer:Antonín Dvořák; Performer:Musopen String Quartet; Source: Musopen",
+          "samples": 7451794
         },
         {
           "path": "music/hd-classical/music-hd-0026.wav",
@@ -1502,7 +1648,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=5",
           "sha256": "d0897e6fd7c881de4e95836284cacdea0ec838d8f8c68f1f97f89c5e8e584aeb",
           "bytes": 13895516,
-          "credit": "Slavonic, String Quartet No. 10, 4th Mvt. (Finale) - Antonín Dvořák; Composer:Antonín Dvořák; Performer:Musopen String Quartet; Source: Musopen"
+          "credit": "Slavonic, String Quartet No. 10, 4th Mvt. (Finale) - Antonín Dvořák; Composer:Antonín Dvořák; Performer:Musopen String Quartet; Source: Musopen",
+          "samples": 6947736
         },
         {
           "path": "music/hd-classical/music-hd-0027.wav",
@@ -1511,7 +1658,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=3",
           "sha256": "590226a0e954813bf0729be59062f00f756f34edae26c354ec7e1c61deab1a6d",
           "bytes": 24340316,
-          "credit": "Brahms' Last Symphony: Symphony No. 4 in E Minor, Op. 98, 1st; Composer:Johannes Brahms; Performer:Czech National Symphony Orchestra; Source: Musopen"
+          "credit": "Brahms' Last Symphony: Symphony No. 4 in E Minor, Op. 98, 1st; Composer:Johannes Brahms; Performer:Czech National Symphony Orchestra; Source: Musopen",
+          "samples": 12170136
         },
         {
           "path": "music/hd-classical/music-hd-0028.wav",
@@ -1520,7 +1668,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=3",
           "sha256": "e70d6cb34f14d3fb76c6101810d428851aec8699670ec94241f6af5f33c87559",
           "bytes": 21571754,
-          "credit": "Brahms' Last Symphony: Symphony No. 4 in E Minor, Op. 98, 2nd Mvt; Composer:Johannes Brahms; Performer:Czech National Symphony Orchestra; Source: Musopen"
+          "credit": "Brahms' Last Symphony: Symphony No. 4 in E Minor, Op. 98, 2nd Mvt; Composer:Johannes Brahms; Performer:Czech National Symphony Orchestra; Source: Musopen",
+          "samples": 10785855
         },
         {
           "path": "music/hd-classical/music-hd-0029.wav",
@@ -1529,7 +1678,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=3",
           "sha256": "2ebdb4ca35578706aa070c4a89ff699cd2964d8265735c023d3d098a3af30fae",
           "bytes": 12133400,
-          "credit": "Brahms' Last Symphony: Symphony No. 4 in E Minor, Op. 98, 3rd Mvt; Composer:Johannes Brahms; Performer:Czech National Symphony Orchestra; Source: Musopen"
+          "credit": "Brahms' Last Symphony: Symphony No. 4 in E Minor, Op. 98, 3rd Mvt; Composer:Johannes Brahms; Performer:Czech National Symphony Orchestra; Source: Musopen",
+          "samples": 6066678
         },
         {
           "path": "music/hd-classical/music-hd-0030.wav",
@@ -1538,7 +1688,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=3",
           "sha256": "ff90cb47bf19ee6ab9f75fbb662f7b8c30b29807b204d3690a0902578c638210",
           "bytes": 21365282,
-          "credit": "Brahms' Last Symphony: Symphony No. 4 in E Minor, Op. 98, 4th Mvt; Composer:Johannes Brahms; Performer:Czech National Symphony Orchestra; Source: Musopen"
+          "credit": "Brahms' Last Symphony: Symphony No. 4 in E Minor, Op. 98, 4th Mvt; Composer:Johannes Brahms; Performer:Czech National Symphony Orchestra; Source: Musopen",
+          "samples": 10682619
         },
         {
           "path": "music/hd-classical/music-hd-0034.wav",
@@ -1547,7 +1698,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=5",
           "sha256": "8c5579f462436530dd8f43b79b707026e9d5ca0960fce8e7398469e9d12643ca",
           "bytes": 31413020,
-          "credit": "String Quartet In D, Op. 645, H 363, Lark - Joseph Haydn; Composer:Joseph Haydn; Performer:Musopen String Quartet; Source: Musopen"
+          "credit": "String Quartet In D, Op. 645, H 363, Lark - Joseph Haydn; Composer:Joseph Haydn; Performer:Musopen String Quartet; Source: Musopen",
+          "samples": 15706488
         },
         {
           "path": "music/hd-classical/music-hd-0039.wav",
@@ -1556,7 +1708,8 @@
           "source": "http://www.hdclassicalmusic.com/listen/?id_song=512",
           "sha256": "37833a79daaa1030379631e5df583e189e69fbe0924537ffba6088e1567153f1",
           "bytes": 5986056,
-          "credit": "Gymnopedie No. 1; Performer: Kevin MacLoad; Source: Kevin MacLoad; Composer: Erik Satie"
+          "credit": "Gymnopedie No. 1; Performer: Kevin MacLoad; Source: Kevin MacLoad; Composer: Erik Satie",
+          "samples": 2993006
         },
         {
           "path": "music/hd-classical/music-hd-0040.wav",
@@ -1565,7 +1718,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=149",
           "sha256": "c86feb6ce3fd78d6452f5834681b538fb11e7605bc4dcb473ce8dab996e67468",
           "bytes": 3772544,
-          "credit": "Aufzug - Entry Dance from \"The Fairy Queen\" (Henry Purcell); Composer:Henry Purcell; Performer:Jon Sayles; Source: Jon Sayles"
+          "credit": "Aufzug - Entry Dance from \"The Fairy Queen\" (Henry Purcell); Composer:Henry Purcell; Performer:Jon Sayles; Source: Jon Sayles",
+          "samples": 1886250
         },
         {
           "path": "music/hd-classical/music-hd-0041.wav",
@@ -1574,7 +1728,8 @@
           "source": "http://www.hdclassicalmusic.com/listen/?id_song=570",
           "sha256": "90b97ead9e783b2bd98791900f0711fde413927dd348d5b94b391d184cd5141b",
           "bytes": 5804662,
-          "credit": "Browning - Elway Bevin; Composer:Elway Bevin; Performer:Jon Sayles; Source: Jon Sayles"
+          "credit": "Browning - Elway Bevin; Composer:Elway Bevin; Performer:Jon Sayles; Source: Jon Sayles",
+          "samples": 2902309
         },
         {
           "path": "music/hd-classical/music-hd-0042.wav",
@@ -1583,7 +1738,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=149",
           "sha256": "440ceabfaef891f875e378b8e7df89104dd23fe961aeee613e8f9b3a489b9551",
           "bytes": 2252008,
-          "credit": "Hornpipe from the Faerie Queene - Purcell; Composer:Henry Purcell; Performer:Jon Sayles; Source: Jon Sayles"
+          "credit": "Hornpipe from the Faerie Queene - Purcell; Composer:Henry Purcell; Performer:Jon Sayles; Source: Jon Sayles",
+          "samples": 1125982
         },
         {
           "path": "music/hd-classical/music-hd-0043.wav",
@@ -1592,7 +1748,8 @@
           "source": "http://www.hdclassicalmusic.com/listen/?id_song=577",
           "sha256": "7062d3ee87f73db94eff82c1667f877ca04a60b9be49d3f91880e929b382a16f",
           "bytes": 2776964,
-          "credit": "O' Rosetta - Claudio Monteverdi; Composer:Claudio Monteverdi; Performer:Jon Sayles; Source: Jon Sayles"
+          "credit": "O' Rosetta - Claudio Monteverdi; Composer:Claudio Monteverdi; Performer:Jon Sayles; Source: Jon Sayles",
+          "samples": 1388460
         },
         {
           "path": "music/hd-classical/music-hd-0044.wav",
@@ -1601,7 +1758,8 @@
           "source": "http://www.hdclassicalmusic.com/listen/?id_song=578",
           "sha256": "c78a2424dd8373e813af1c88076a326c51414e1622dcc464020d18a45db8281f",
           "bytes": 5092428,
-          "credit": "Composer:Peter Philips; Performer:Jon Sayles; Source: Jon Sayles"
+          "credit": "Composer:Peter Philips; Performer:Jon Sayles; Source: Jon Sayles",
+          "samples": 2546192
         },
         {
           "path": "music/hd-classical/music-hd-0045.wav",
@@ -1610,7 +1768,8 @@
           "source": "http://www.hdclassicalmusic.com/listen/?id_song=586",
           "sha256": "300f6b8767adf3cd03a09a4901088a466efe0ceab2655fb36cedf1b4e48624d3",
           "bytes": 2180956,
-          "credit": "What If I Never Speed - John Dowland; Composer:John Dowland; Performer:Jon Sayles; Source: Jon Sayles"
+          "credit": "What If I Never Speed - John Dowland; Composer:John Dowland; Performer:Jon Sayles; Source: Jon Sayles",
+          "samples": 1090456
         },
         {
           "path": "music/hd-classical/music-hd-0046.wav",
@@ -1619,7 +1778,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=149",
           "sha256": "96d84e842102a9dfebda9a9fa1a02cd90a814dbccbe3af0bdac18c94d20bec4a",
           "bytes": 6996680,
-          "credit": "Ich will dir mein herze, St Matthew Passion - Bach (Guitar); Composer:Johann Sebastian Bach; Performer:Jon Sayles; Source: Jon Sayles"
+          "credit": "Ich will dir mein herze, St Matthew Passion - Bach (Guitar); Composer:Johann Sebastian Bach; Performer:Jon Sayles; Source: Jon Sayles",
+          "samples": 3498318
         },
         {
           "path": "music/hd-classical/music-hd-0047.wav",
@@ -1628,7 +1788,8 @@
           "source": "http://www.hdclassicalmusic.com/browse/?by=performer&id_performer=149",
           "sha256": "33c91acffbbfd6698d7a4be3614095850cde611d8a612073083d53aa85095291",
           "bytes": 8400108,
-          "credit": "Blute nur, St. Matthew Passion - Bach (Guitar); Composer:Johann Sebastian Bach; Performer:Jon Sayles; Source: Jon Sayles"
+          "credit": "Blute nur, St. Matthew Passion - Bach (Guitar); Composer:Johann Sebastian Bach; Performer:Jon Sayles; Source: Jon Sayles",
+          "samples": 4200032
         },
         {
           "path": "music/hd-classical/music-hd-0052.wav",
@@ -1637,7 +1798,8 @@
           "source": "http://www.hdclassicalmusic.com/listen/?id_song=6",
           "sha256": "cdaaac645a6962dc028b92472e3d271f2e798d26bbba92f6929f0e627ce87966",
           "bytes": 10878686,
-          "credit": "Composer:Johann Sebastian Bach; Performer:Shelley Katz; Source: Musopen"
+          "credit": "Composer:Johann Sebastian Bach; Performer:Shelley Katz; Source: Musopen",
+          "samples": 5439321
         },
         {
           "path": "music/jamendo/music-jamendo-0042.wav",
@@ -1646,7 +1808,8 @@
           "source": "https://www.jamendo.com/en/list/a85814/male-magnetics",
           "sha256": "739a5cdeaf3ab29e0d8b7778dcd7139f846c9c355305d0a1b85ae7d7313d0f15",
           "bytes": 9809516,
-          "credit": "infradrums; by Bod"
+          "credit": "infradrums; by Bod",
+          "samples": 4904736
         },
         {
           "path": "music/jamendo/music-jamendo-0043.wav",
@@ -1655,7 +1818,8 @@
           "source": "https://www.jamendo.com/en/list/a85814/male-magnetics",
           "sha256": "355f29473d1952b9688672d6c406d47232569d3a8a70f6442b136a44f376acaf",
           "bytes": 9750188,
-          "credit": "komodovegan; by Bod"
+          "credit": "komodovegan; by Bod",
+          "samples": 4875072
         },
         {
           "path": "music/jamendo/music-jamendo-0044.wav",
@@ -1664,7 +1828,8 @@
           "source": "https://www.jamendo.com/en/list/a85814/male-magnetics",
           "sha256": "1d647f011574c35ccbe3a471959af53d9782cb16310ff35907d747c989ce9a4b",
           "bytes": 7616908,
-          "credit": "lensflares; by Bod"
+          "credit": "lensflares; by Bod",
+          "samples": 3808432
         },
         {
           "path": "music/jamendo/music-jamendo-0045.wav",
@@ -1673,7 +1838,8 @@
           "source": "https://www.jamendo.com/en/list/a85814/male-magnetics",
           "sha256": "21f5c0b79f83d35f58566ecb45d5461a71067840abef48f6737bd149617387fa",
           "bytes": 8425260,
-          "credit": "morphium drill; by Bod"
+          "credit": "morphium drill; by Bod",
+          "samples": 4212608
         },
         {
           "path": "music/jamendo/music-jamendo-0046.wav",
@@ -1682,7 +1848,8 @@
           "source": "https://www.jamendo.com/en/list/a85814/male-magnetics",
           "sha256": "ef619162e910e6d66983da3617932e97a973b98aa4311ca6abe0e51b5b206710",
           "bytes": 9241932,
-          "credit": "optical spasm; by Bod"
+          "credit": "optical spasm; by Bod",
+          "samples": 4620944
         },
         {
           "path": "music/jamendo/music-jamendo-0101.wav",
@@ -1691,7 +1858,8 @@
           "source": "https://www.jamendo.com/en/list/a137608/directo-al-sol",
           "sha256": "fb0043ef6a05e5c4f6a43c2e8724422e02ea44c2ba541d9ec3b48cf46add3132",
           "bytes": 2074764,
-          "credit": "DIRECTO AL SOL"
+          "credit": "DIRECTO AL SOL",
+          "samples": 1037360
         },
         {
           "path": "music/jamendo/music-jamendo-0102.wav",
@@ -1700,7 +1868,8 @@
           "source": "https://www.jamendo.com/en/list/a137608/directo-al-sol",
           "sha256": "df78af5deee639707a7ab416d4afd4294f1d10e224e3bf4054682ffff70012ba",
           "bytes": 6851212,
-          "credit": "EL HOMBRE FELIZ"
+          "credit": "EL HOMBRE FELIZ",
+          "samples": 3425584
         },
         {
           "path": "music/jamendo/music-jamendo-0103.wav",
@@ -1709,7 +1878,8 @@
           "source": "https://www.jamendo.com/en/list/a137608/directo-al-sol",
           "sha256": "8ab9e6b011c7befc8e2edbf73768f2f4c0e6866de47328eaa65636dfe83b872d",
           "bytes": 5416780,
-          "credit": "EN SILENCO"
+          "credit": "EN SILENCO",
+          "samples": 2708368
         },
         {
           "path": "music/jamendo/music-jamendo-0104.wav",
@@ -1718,7 +1888,8 @@
           "source": "https://www.jamendo.com/en/list/a137608/directo-al-sol",
           "sha256": "8f8f70be150e23346498a3b17d9080d3b6bf1f544c8feaa62e1fa70ec8da9034",
           "bytes": 6140684,
-          "credit": "ESPERAR"
+          "credit": "ESPERAR",
+          "samples": 3070320
         },
         {
           "path": "music/jamendo/music-jamendo-0105.wav",
@@ -1727,7 +1898,8 @@
           "source": "https://www.jamendo.com/en/list/a137608/directo-al-sol",
           "sha256": "c279a5368ec8b8a64a8af416d872daeae2f4e60439cf34d0daab235da34085a5",
           "bytes": 3916300,
-          "credit": "MACANUDO"
+          "credit": "MACANUDO",
+          "samples": 1958128
         },
         {
           "path": "music/jamendo/music-jamendo-0106.wav",
@@ -1736,7 +1908,8 @@
           "source": "https://www.jamendo.com/en/list/a137608/directo-al-sol",
           "sha256": "7ad1a62ecf5affe37cf7501d22f0709acd732d15e3be7d2a9887acbd9de020cc",
           "bytes": 7378668,
-          "credit": "COMO UN ARBOL VIEJO"
+          "credit": "COMO UN ARBOL VIEJO",
+          "samples": 3689312
         },
         {
           "path": "music/jamendo/music-jamendo-0119.wav",
@@ -1745,7 +1918,8 @@
           "source": "https://www.jamendo.com/en/list/a77214/latashanlee",
           "sha256": "7b78e4324e1ae133a2b20bf5e20bad433644f1766ebbc4c49cecd7d4dcceb274",
           "bytes": 5983532,
-          "credit": "LatashanLee"
+          "credit": "LatashanLee",
+          "samples": 2991744
         },
         {
           "path": "music/jamendo/music-jamendo-0136.wav",
@@ -1754,7 +1928,8 @@
           "source": "https://www.jamendo.com/en/list/a144705/what-is-love",
           "sha256": "7bdee016db410ad5962c8e15c3882ef600da5d0a67a61825c8a368166ef4a32a",
           "bytes": 7359468,
-          "credit": "Deeper For You"
+          "credit": "Deeper For You",
+          "samples": 3679712
         },
         {
           "path": "music/jamendo/music-jamendo-0137.wav",
@@ -1763,7 +1938,8 @@
           "source": "https://www.jamendo.com/en/list/a144705/what-is-love",
           "sha256": "066d334a480fc3095238ae3204efbdb94e6c7bbfd6ec18ca7c4b6ea098663192",
           "bytes": 7370316,
-          "credit": "Lets Start Again"
+          "credit": "Lets Start Again",
+          "samples": 3685136
         },
         {
           "path": "music/jamendo/music-jamendo-0138.wav",
@@ -1772,7 +1948,8 @@
           "source": "https://www.jamendo.com/en/list/a144705/what-is-love",
           "sha256": "7f663eb8202f385fe09a72e8f4cbd5ba522734a89c8f3261ee48049e275b7ef2",
           "bytes": 8012300,
-          "credit": "Madly, Deeply"
+          "credit": "Madly, Deeply",
+          "samples": 4006128
         },
         {
           "path": "music/jamendo/music-jamendo-0139.wav",
@@ -1781,7 +1958,8 @@
           "source": "https://www.jamendo.com/en/list/a144705/what-is-love",
           "sha256": "5ad015b22a6ee6346b44b84675f6f03fd6bfdf447b73f73f719115d0fbe534c3",
           "bytes": 7438860,
-          "credit": "One Day"
+          "credit": "One Day",
+          "samples": 3719408
         },
         {
           "path": "music/jamendo/music-jamendo-0140.wav",
@@ -1790,7 +1968,8 @@
           "source": "https://www.jamendo.com/en/list/a144705/what-is-love",
           "sha256": "b14b203d671a3f24b51677f31342c8faf676c0033a221df5684390addaa30d9c",
           "bytes": 7790796,
-          "credit": "Open"
+          "credit": "Open",
+          "samples": 3895376
         },
         {
           "path": "music/jamendo/music-jamendo-0141.wav",
@@ -1799,7 +1978,8 @@
           "source": "https://www.jamendo.com/en/list/a144705/what-is-love",
           "sha256": "a8ebffd78158904538336a9f83f76a785920a069bd08575dbd88820ffe6bfa88",
           "bytes": 6786028,
-          "credit": "What Is Love"
+          "credit": "What Is Love",
+          "samples": 3392992
         },
         {
           "path": "music/rfm/music-rfm-0000.wav",
@@ -1808,7 +1988,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "c103f77ab4e5cdd5228bb27b290e3c1ff4d24bf4f7401c901fe9ad827f661c09",
           "bytes": 5503532,
-          "credit": "\"8bit Dungeon Boss\" (by Kevin MacLeod)"
+          "credit": "\"8bit Dungeon Boss\" (by Kevin MacLeod)",
+          "samples": 2751744
         },
         {
           "path": "music/rfm/music-rfm-0001.wav",
@@ -1817,7 +1998,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "6a42ab00f0fdd421e5ebc40f33661678c3cf264a8da9d29b6bb1d91150550573",
           "bytes": 9844654,
-          "credit": "\"Airport Lounge\" (by Kevin MacLeod)"
+          "credit": "\"Airport Lounge\" (by Kevin MacLeod)",
+          "samples": 4922305
         },
         {
           "path": "music/rfm/music-rfm-0002.wav",
@@ -1826,7 +2008,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "aac439ed6be76dc941305e14b093a6a88c033cf94ac1442fccaf8512ae8333e3",
           "bytes": 4828308,
-          "credit": "\"Aitech\" (by Kevin MacLeod)"
+          "credit": "\"Aitech\" (by Kevin MacLeod)",
+          "samples": 2414132
         },
         {
           "path": "music/rfm/music-rfm-0003.wav",
@@ -1835,7 +2018,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9b345083e5ef7cfad504c4d4e60010078790340a62c12ba0c746ebef352befc1",
           "bytes": 1482128,
-          "credit": "\"Ambler\" (by Kevin MacLeod)"
+          "credit": "\"Ambler\" (by Kevin MacLeod)",
+          "samples": 741042
         },
         {
           "path": "music/rfm/music-rfm-0004.wav",
@@ -1844,7 +2028,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "20da3a63ee118f2237993cf31145413209a6aa7f2f5001d959f68190e1bdfbea",
           "bytes": 6938156,
-          "credit": "\"As I Figure\" (by Kevin MacLeod)"
+          "credit": "\"As I Figure\" (by Kevin MacLeod)",
+          "samples": 3469056
         },
         {
           "path": "music/rfm/music-rfm-0005.wav",
@@ -1853,7 +2038,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "7e684f8442a5abf653d2f736dd22d50058657ecf2987ea38e23b4930e359363c",
           "bytes": 8168638,
-          "credit": "\"Babylon\" (by Kevin MacLeod)"
+          "credit": "\"Babylon\" (by Kevin MacLeod)",
+          "samples": 4084297
         },
         {
           "path": "music/rfm/music-rfm-0006.wav",
@@ -1862,7 +2048,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "90f9374b8028b7b861511ff59d49957e9f12ff685559d751d10efab8cd234746",
           "bytes": 7308478,
-          "credit": "\"Backed Vibes\" (by Kevin MacLeod)"
+          "credit": "\"Backed Vibes\" (by Kevin MacLeod)",
+          "samples": 3654217
         },
         {
           "path": "music/rfm/music-rfm-0007.wav",
@@ -1871,7 +2058,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "e064e5507ff7b36a62ad51827680a23cb29235658b374b5b39501d013b348695",
           "bytes": 3396380,
-          "credit": "\"Basement Floor\" (by Kevin MacLeod)"
+          "credit": "\"Basement Floor\" (by Kevin MacLeod)",
+          "samples": 1698168
         },
         {
           "path": "music/rfm/music-rfm-0008.wav",
@@ -1880,7 +2068,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "08d687ca5ce22e4202345fc2d8a7bd5616fcd03ca8a174bd9ab240483e1ba4a2",
           "bytes": 5410944,
-          "credit": "\"Bass Vibes\" (by Kevin MacLeod)"
+          "credit": "\"Bass Vibes\" (by Kevin MacLeod)",
+          "samples": 2705450
         },
         {
           "path": "music/rfm/music-rfm-0009.wav",
@@ -1889,7 +2078,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "6baaa0f6de51323c7378f878cdcac7b9875b1281d2112459d527e497d4cf939c",
           "bytes": 5168684,
-          "credit": "\"Bass Walker\" (by Kevin MacLeod)"
+          "credit": "\"Bass Walker\" (by Kevin MacLeod)",
+          "samples": 2584320
         },
         {
           "path": "music/rfm/music-rfm-0010.wav",
@@ -1898,7 +2088,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "8aa85c1ae7319b11e7223840eb027978c5fef506118bb2f386695bc017ccfbab",
           "bytes": 1674284,
-          "credit": "\"Beach Bum\" (by Kevin MacLeod)"
+          "credit": "\"Beach Bum\" (by Kevin MacLeod)",
+          "samples": 837120
         },
         {
           "path": "music/rfm/music-rfm-0011.wav",
@@ -1907,7 +2098,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "89e77ff5fa01101b93d84201d49d6451dd66aff6f1a06a58842d2481c8b1c49d",
           "bytes": 4993820,
-          "credit": "\"Bet You Can ver 2\" (by Kevin MacLeod)"
+          "credit": "\"Bet You Can ver 2\" (by Kevin MacLeod)",
+          "samples": 2496888
         },
         {
           "path": "music/rfm/music-rfm-0012.wav",
@@ -1916,7 +2108,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "fd8da3f208d0917bdfc0c3164464684de653e150a9e57d38581475d71bc00ff5",
           "bytes": 7389562,
-          "credit": "\"Big Rock\" (by Kevin MacLeod)"
+          "credit": "\"Big Rock\" (by Kevin MacLeod)",
+          "samples": 3694759
         },
         {
           "path": "music/rfm/music-rfm-0013.wav",
@@ -1925,7 +2118,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "1e9502bf8d65639e0a150a41e543584c23cbe546f2305cc06e1a6c3f40af0509",
           "bytes": 4770630,
-          "credit": "\"Blipotron\" (by Kevin MacLeod)"
+          "credit": "\"Blipotron\" (by Kevin MacLeod)",
+          "samples": 2385293
         },
         {
           "path": "music/rfm/music-rfm-0014.wav",
@@ -1934,7 +2128,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "4c2b858b9d0e027755f7b578cd0f609263be7d007c28704c53d59dc6113faaf2",
           "bytes": 6322220,
-          "credit": "\"Blue Scorpion\" (by Kevin MacLeod)"
+          "credit": "\"Blue Scorpion\" (by Kevin MacLeod)",
+          "samples": 3161088
         },
         {
           "path": "music/rfm/music-rfm-0015.wav",
@@ -1943,7 +2138,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "d12048dab6354f508fd4b5f324d1c6405df3624e5297def43054264c85df86ab",
           "bytes": 6529402,
-          "credit": "\"Breakdown\" (by Kevin MacLeod)"
+          "credit": "\"Breakdown\" (by Kevin MacLeod)",
+          "samples": 3264679
         },
         {
           "path": "music/rfm/music-rfm-0016.wav",
@@ -1952,7 +2148,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "49e8f7c2f4189818cc0c12ebbf8edabb88fd173fbd9444f5887f3b7e94c13bc5",
           "bytes": 6983306,
-          "credit": "\"Broken Reality\" (by Kevin MacLeod)"
+          "credit": "\"Broken Reality\" (by Kevin MacLeod)",
+          "samples": 3491631
         },
         {
           "path": "music/rfm/music-rfm-0017.wav",
@@ -1961,7 +2158,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9603a46d59e9bbf674609b5ce9e32d26f46890effb7096e7cffadb089ff0677d",
           "bytes": 7928876,
-          "credit": "\"Cephalopod\" (by Kevin MacLeod)"
+          "credit": "\"Cephalopod\" (by Kevin MacLeod)",
+          "samples": 3964416
         },
         {
           "path": "music/rfm/music-rfm-0018.wav",
@@ -1970,7 +2168,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "08de5140476e77efd68714816a66261b5eb04d2ecd95281a5388378c00867f43",
           "bytes": 6035374,
-          "credit": "\"Chipper Doodle\" (by Kevin MacLeod)"
+          "credit": "\"Chipper Doodle\" (by Kevin MacLeod)",
+          "samples": 3017665
         },
         {
           "path": "music/rfm/music-rfm-0019.wav",
@@ -1979,7 +2178,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "7401fd84dc950df15f02614053e62337c121689d5c4b82901acf7f7c06ac9dcc",
           "bytes": 7399594,
-          "credit": "\"Cipher2\" (by Kevin MacLeod)"
+          "credit": "\"Cipher2\" (by Kevin MacLeod)",
+          "samples": 3699775
         },
         {
           "path": "music/rfm/music-rfm-0020.wav",
@@ -1988,7 +2188,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "09a2ef418b60b7d340596e1b7cd42c21198a1ea99a41faa6c7b29ae3d5dd863b",
           "bytes": 4661124,
-          "credit": "\"Club Diver\" (by Kevin MacLeod)"
+          "credit": "\"Club Diver\" (by Kevin MacLeod)",
+          "samples": 2330540
         },
         {
           "path": "music/rfm/music-rfm-0021.wav",
@@ -1997,7 +2198,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "6d0dab2867bdce41dcac2113f38b099a90c9864a79359a92d7613b905732a9fa",
           "bytes": 9225132,
-          "credit": "\"Cold Funk\" (by Kevin MacLeod)"
+          "credit": "\"Cold Funk\" (by Kevin MacLeod)",
+          "samples": 4612544
         },
         {
           "path": "music/rfm/music-rfm-0022.wav",
@@ -2006,7 +2208,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "580ff558454332dc85e680f00f05bebaa1c6b5050a75204f2739748fd988b957",
           "bytes": 2450956,
-          "credit": "\"Cool Blast\" (by Kevin MacLeod)"
+          "credit": "\"Cool Blast\" (by Kevin MacLeod)",
+          "samples": 1225456
         },
         {
           "path": "music/rfm/music-rfm-0023.wav",
@@ -2015,7 +2218,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "5d43731d4e5fcb861311889839317151ac1c7ae40d4bafd03ca88eeb5c03a0ae",
           "bytes": 4371062,
-          "credit": "\"Cool Hard Facts\" (by Kevin MacLeod)"
+          "credit": "\"Cool Hard Facts\" (by Kevin MacLeod)",
+          "samples": 2185509
         },
         {
           "path": "music/rfm/music-rfm-0024.wav",
@@ -2024,7 +2228,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "60864ffef5c328be9d40b0d581f3303ada7c07bdb3b0d5e280ccea7734a4a583",
           "bytes": 6987486,
-          "credit": "\"Cool Vibes\" (by Kevin MacLeod)"
+          "credit": "\"Cool Vibes\" (by Kevin MacLeod)",
+          "samples": 3493721
         },
         {
           "path": "music/rfm/music-rfm-0025.wav",
@@ -2033,7 +2238,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9f511a79833ee9d54fbbc0f3d843181621dc5824f65bf403922b606e97f59824",
           "bytes": 1725380,
-          "credit": "\"Corncob\" (by Kevin MacLeod)"
+          "credit": "\"Corncob\" (by Kevin MacLeod)",
+          "samples": 862668
         },
         {
           "path": "music/rfm/music-rfm-0026.wav",
@@ -2042,7 +2248,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "3e270e10e70815db71c253ba8a1bc830713b9784afeea1b4fcd2b1ca2b1aba7d",
           "bytes": 6213426,
-          "credit": "\"Covert Affair\" (by Kevin MacLeod)"
+          "credit": "\"Covert Affair\" (by Kevin MacLeod)",
+          "samples": 3106691
         },
         {
           "path": "music/rfm/music-rfm-0027.wav",
@@ -2051,7 +2258,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "b26229c9c12770bda9bf228d6b0009fe555380b4039bf8113da08d30b820eba4",
           "bytes": 7114546,
-          "credit": "\"Cut and Dry\" (by Kevin MacLeod)"
+          "credit": "\"Cut and Dry\" (by Kevin MacLeod)",
+          "samples": 3557251
         },
         {
           "path": "music/rfm/music-rfm-0028.wav",
@@ -2060,7 +2268,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "c01036083e01e9a31960a73c1b39cec35cdc37053fc4b9025b0b134af0f0a09c",
           "bytes": 6873800,
-          "credit": "\"Cut and Run\" (by Kevin MacLeod)"
+          "credit": "\"Cut and Run\" (by Kevin MacLeod)",
+          "samples": 3436878
         },
         {
           "path": "music/rfm/music-rfm-0029.wav",
@@ -2069,7 +2278,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "452c5381ff15751372356fdc91811e5c3c5f875a5fd00fe47940a8925b81e6a9",
           "bytes": 7052688,
-          "credit": "\"Cut Trance\" (by Kevin MacLeod)"
+          "credit": "\"Cut Trance\" (by Kevin MacLeod)",
+          "samples": 3526322
         },
         {
           "path": "music/rfm/music-rfm-0030.wav",
@@ -2078,7 +2288,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "22ab4f1279666d12ef70558f3dfc6cec59329eaabfe19af3470548ac37a2bf05",
           "bytes": 6402342,
-          "credit": "\"Dance Monster\" (by Kevin MacLeod)"
+          "credit": "\"Dance Monster\" (by Kevin MacLeod)",
+          "samples": 3201149
         },
         {
           "path": "music/rfm/music-rfm-0031.wav",
@@ -2087,7 +2298,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9382ab78c9f783f9eea0e02f55dd17df261926b30890599c5ca9ddb0513a3d25",
           "bytes": 4697906,
-          "credit": "\"Dances and Dames\" (by Kevin MacLeod)"
+          "credit": "\"Dances and Dames\" (by Kevin MacLeod)",
+          "samples": 2348931
         },
         {
           "path": "music/rfm/music-rfm-0032.wav",
@@ -2096,7 +2308,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "a80bd8f1617a033c2db7eda9eb04fd032512fe38d003d3bbc7df0666c1271eba",
           "bytes": 7081108,
-          "credit": "\"DD Groove\" (by Kevin MacLeod)"
+          "credit": "\"DD Groove\" (by Kevin MacLeod)",
+          "samples": 3540532
         },
         {
           "path": "music/rfm/music-rfm-0033.wav",
@@ -2105,7 +2318,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "2eb2a8f74f00b8f84eb20b68cde5eae9eb56dd05e038e4d8d5c75d54ba6fa423",
           "bytes": 4566666,
-          "credit": "\"Dead Drop\" (by Kevin MacLeod)"
+          "credit": "\"Dead Drop\" (by Kevin MacLeod)",
+          "samples": 2283311
         },
         {
           "path": "music/rfm/music-rfm-0034.wav",
@@ -2114,7 +2328,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "012237c9571708d953e5fb072253f53eabd0bf36f0e022e9b6813d3b780b1d73",
           "bytes": 5677868,
-          "credit": "\"Deliberate Thought\" (by Kevin MacLeod)"
+          "credit": "\"Deliberate Thought\" (by Kevin MacLeod)",
+          "samples": 2838912
         },
         {
           "path": "music/rfm/music-rfm-0035.wav",
@@ -2123,7 +2338,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "74b0ee0018a9e283ab37ef1581f13404c33c32ef9f385976e6fc8d5f95391640",
           "bytes": 3841088,
-          "credit": "\"Dirt Rhodes\" (by Kevin MacLeod)"
+          "credit": "\"Dirt Rhodes\" (by Kevin MacLeod)",
+          "samples": 1920522
         },
         {
           "path": "music/rfm/music-rfm-0036.wav",
@@ -2132,7 +2348,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "f32e0b715f12e63fca1db181fea4bd85b20b475e73f2c826178669a3f9d10db0",
           "bytes": 7812908,
-          "credit": "\"Dispersion Relation\" (by Kevin MacLeod)"
+          "credit": "\"Dispersion Relation\" (by Kevin MacLeod)",
+          "samples": 3906432
         },
         {
           "path": "music/rfm/music-rfm-0037.wav",
@@ -2141,7 +2358,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "41f36eb2561a0cc31cbd3324ff8c8d8c76773b67559b6edc5ec961d681fb0d3e",
           "bytes": 7516622,
-          "credit": "\"Double O\" (by Kevin MacLeod)"
+          "credit": "\"Double O\" (by Kevin MacLeod)",
+          "samples": 3758289
         },
         {
           "path": "music/rfm/music-rfm-0038.wav",
@@ -2150,7 +2368,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "e2382f18d723133b3bd606223f311c95009db665e1c15d083a69a63970e7034e",
           "bytes": 11701230,
-          "credit": "\"EDM Detection Mode\" (by Kevin MacLeod)"
+          "credit": "\"EDM Detection Mode\" (by Kevin MacLeod)",
+          "samples": 5850593
         },
         {
           "path": "music/rfm/music-rfm-0039.wav",
@@ -2159,7 +2378,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9106b96762112f0561b2a8557fd9873f4445376d63723da8bafe70a6ff26d9b2",
           "bytes": 5470294,
-          "credit": "\"Eighties Action\" (by Kevin MacLeod)"
+          "credit": "\"Eighties Action\" (by Kevin MacLeod)",
+          "samples": 2735125
         },
         {
           "path": "music/rfm/music-rfm-0040.wav",
@@ -2168,7 +2388,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "b27e95ea87b95c78f2d607cf8467d35491df93fea46111aad73f6dfb738e978f",
           "bytes": 5313142,
-          "credit": "\"Electrodoodle\" (by Kevin MacLeod)"
+          "credit": "\"Electrodoodle\" (by Kevin MacLeod)",
+          "samples": 2656549
         },
         {
           "path": "music/rfm/music-rfm-0041.wav",
@@ -2177,7 +2398,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "72473106c92d0f9b654fcf5b44760b58e115b2a44055f8d489c50fd91c98eef7",
           "bytes": 5990236,
-          "credit": "\"Electro Sketch\" (by Kevin MacLeod)"
+          "credit": "\"Electro Sketch\" (by Kevin MacLeod)",
+          "samples": 2995096
         },
         {
           "path": "music/rfm/music-rfm-0042.wav",
@@ -2186,7 +2408,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "128e0833cd107bd1f21750f12b4de9747fee81912d2b39c5627bec44c26128c3",
           "bytes": 7856840,
-          "credit": "\"El Magicia\" (by Kevin MacLeod)"
+          "credit": "\"El Magicia\" (by Kevin MacLeod)",
+          "samples": 3928398
         },
         {
           "path": "music/rfm/music-rfm-0043.wav",
@@ -2195,7 +2418,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "e9539d8030bfc86b0fe8e8cf242a36fc9f08058156149a0a0b55eb4cfebf198c",
           "bytes": 4654438,
-          "credit": "\"Exhilarate\" (by Kevin MacLeod)"
+          "credit": "\"Exhilarate\" (by Kevin MacLeod)",
+          "samples": 2327197
         },
         {
           "path": "music/rfm/music-rfm-0044.wav",
@@ -2204,7 +2428,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "731db3df94466615418a9985d72b68540a06f79e9385b1c50a4a6406e9f3d7d2",
           "bytes": 6721664,
-          "credit": "\"Exit the Premises\" (by Kevin MacLeod)"
+          "credit": "\"Exit the Premises\" (by Kevin MacLeod)",
+          "samples": 3360810
         },
         {
           "path": "music/rfm/music-rfm-0045.wav",
@@ -2213,7 +2438,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "3f6b58bf706770caf2a24c4d92f6a6d6505fd22ce388ed03399ed709e92209e3",
           "bytes": 5818036,
-          "credit": "\"Faster Does It\" (by Kevin MacLeod)"
+          "credit": "\"Faster Does It\" (by Kevin MacLeod)",
+          "samples": 2908996
         },
         {
           "path": "music/rfm/music-rfm-0046.wav",
@@ -2222,7 +2448,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "10f7b67f7a0cf88aa3825223a68894c752aa38bbe1c575eed2dbe50d40c66c16",
           "bytes": 7212348,
-          "credit": "\"Feelin Good\" (by Kevin MacLeod)"
+          "credit": "\"Feelin Good\" (by Kevin MacLeod)",
+          "samples": 3606152
         },
         {
           "path": "music/rfm/music-rfm-0047.wav",
@@ -2231,7 +2458,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9f2bb554d11a66eef9cb47b4a46da454947576ab0683c23079f0e3fccd8ada64",
           "bytes": 8888364,
-          "credit": "\"Future Cha Cha\" (by Kevin MacLeod)"
+          "credit": "\"Future Cha Cha\" (by Kevin MacLeod)",
+          "samples": 4444160
         },
         {
           "path": "music/rfm/music-rfm-0048.wav",
@@ -2240,7 +2468,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "3cf52c9a1a445eb1b63258aeec55bcbd2533bcfddc9c2183e74ec6f09894198e",
           "bytes": 4462124,
-          "credit": "\"Gearhead\" (by Kevin MacLeod)"
+          "credit": "\"Gearhead\" (by Kevin MacLeod)",
+          "samples": 2231040
         },
         {
           "path": "music/rfm/music-rfm-0049.wav",
@@ -2249,7 +2478,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "2580dc95bae7e05810d7519e0493a6fc3dfec5ac057eb2fbaae35d198a8da705",
           "bytes": 8584926,
-          "credit": "\"George Street Shuffle\" (by Kevin MacLeod)"
+          "credit": "\"George Street Shuffle\" (by Kevin MacLeod)",
+          "samples": 4292441
         },
         {
           "path": "music/rfm/music-rfm-0050.wav",
@@ -2258,7 +2488,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "47dc012dac30875b67910f451e435e7be0e7e2a1c0c80797da4d5bfafc48ea14",
           "bytes": 6812778,
-          "credit": "\"Go Cart\" (by Kevin MacLeod)"
+          "credit": "\"Go Cart\" (by Kevin MacLeod)",
+          "samples": 3406367
         },
         {
           "path": "music/rfm/music-rfm-0051.wav",
@@ -2267,7 +2498,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "0feedcd5b4edb302f0f828bd6d8d55997c7e05f41542f0c5715463a811b72398",
           "bytes": 6583738,
-          "credit": "\"Groove Grove\" (by Kevin MacLeod)"
+          "credit": "\"Groove Grove\" (by Kevin MacLeod)",
+          "samples": 3291847
         },
         {
           "path": "music/rfm/music-rfm-0052.wav",
@@ -2276,7 +2508,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "4814efa2e79bc0b92dac41774651baac52c0002f547be5150d6266a122ae96ce",
           "bytes": 4558124,
-          "credit": "\"Half Bit\" (by Kevin MacLeod)"
+          "credit": "\"Half Bit\" (by Kevin MacLeod)",
+          "samples": 2279040
         },
         {
           "path": "music/rfm/music-rfm-0053.wav",
@@ -2285,7 +2518,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "e8943355a841db0feaf45be9a07fd4648a56a58dbbad066693d6fb6d6aaf8cfd",
           "bytes": 9663260,
-          "credit": "\"Happy Bee\" (by Kevin MacLeod)"
+          "credit": "\"Happy Bee\" (by Kevin MacLeod)",
+          "samples": 4831608
         },
         {
           "path": "music/rfm/music-rfm-0054.wav",
@@ -2294,7 +2528,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "6c8091874426621a392ac035cd6296a3ba9232bd0c9629e08bce3709639d9884",
           "bytes": 8022352,
-          "credit": "\"Hep Cats\" (by Kevin MacLeod)"
+          "credit": "\"Hep Cats\" (by Kevin MacLeod)",
+          "samples": 4011154
         },
         {
           "path": "music/rfm/music-rfm-0055.wav",
@@ -2303,7 +2538,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "8893834d4d68d8c42e4919559a5bfb0dedec44b085b60cfe69b16df2de1069a8",
           "bytes": 5629954,
-          "credit": "\"Highlight Reel\" (by Kevin MacLeod)"
+          "credit": "\"Highlight Reel\" (by Kevin MacLeod)",
+          "samples": 2814955
         },
         {
           "path": "music/rfm/music-rfm-0056.wav",
@@ -2312,7 +2548,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "074a6a15f926af49035629dde78f0074a3074f0f6bc27fdfe28e566afaec1800",
           "bytes": 1601324,
-          "credit": "\"Hot Swing\" (by Kevin MacLeod)"
+          "credit": "\"Hot Swing\" (by Kevin MacLeod)",
+          "samples": 800640
         },
         {
           "path": "music/rfm/music-rfm-0057.wav",
@@ -2321,7 +2558,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "e182fb75651a756ee7016c9a2cbca127a3360cd4d1377ec6eb51ce94fb31e488",
           "bytes": 6081350,
-          "credit": "\"How it Begins\" (by Kevin MacLeod)"
+          "credit": "\"How it Begins\" (by Kevin MacLeod)",
+          "samples": 3040653
         },
         {
           "path": "music/rfm/music-rfm-0058.wav",
@@ -2330,7 +2568,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "0bb1a90b140578456f6bd9426436ae3e15ac7df3c4ed2381bed0f0aabbf183f4",
           "bytes": 3856972,
-          "credit": "\"Hustle\" (by Kevin MacLeod)"
+          "credit": "\"Hustle\" (by Kevin MacLeod)",
+          "samples": 1928464
         },
         {
           "path": "music/rfm/music-rfm-0059.wav",
@@ -2339,7 +2578,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "e4d81f4c22191984b9cb542dd730ed0e4cc825d8a73c2c9dcc9652c12990221e",
           "bytes": 9070594,
-          "credit": "\"Hypnothis\" (by Kevin MacLeod)"
+          "credit": "\"Hypnothis\" (by Kevin MacLeod)",
+          "samples": 4535275
         },
         {
           "path": "music/rfm/music-rfm-0060.wav",
@@ -2348,7 +2588,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "2152e23720ca6ed8e90dfee1a8ab04a257fa6492242ec2c79012fbfdb7e878c6",
           "bytes": 4554284,
-          "credit": "\"Ice Flow\" (by Kevin MacLeod)"
+          "credit": "\"Ice Flow\" (by Kevin MacLeod)",
+          "samples": 2277120
         },
         {
           "path": "music/rfm/music-rfm-0061.wav",
@@ -2357,7 +2598,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "202b70154e05acdc30907fa2d0f20b1cc9eb5d4ed3f8ebd5580a6bd75572f105",
           "bytes": 6016984,
-          "credit": "\"I Feel You\" (by Kevin MacLeod)"
+          "credit": "\"I Feel You\" (by Kevin MacLeod)",
+          "samples": 3008470
         },
         {
           "path": "music/rfm/music-rfm-0062.wav",
@@ -2366,7 +2608,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "be0692935f9b61bc054e83f642cbf9f38d23cff69b2165260d5cc2c7b07946d0",
           "bytes": 5342398,
-          "credit": "\"I Knew a Guy\" (by Kevin MacLeod)"
+          "credit": "\"I Knew a Guy\" (by Kevin MacLeod)",
+          "samples": 2671177
         },
         {
           "path": "music/rfm/music-rfm-0063.wav",
@@ -2375,7 +2618,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "7d52803d847c12fefc9b1d77ee3fb8561b3f9402082cff7884d80541b2f9d905",
           "bytes": 1761324,
-          "credit": "\"Iron Bacon\" (by Kevin MacLeod)"
+          "credit": "\"Iron Bacon\" (by Kevin MacLeod)",
+          "samples": 880640
         },
         {
           "path": "music/rfm/music-rfm-0064.wav",
@@ -2384,7 +2628,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "5d67ffabf28cd846a4915fa28833f28426982f19daaf5c6cb9ea160c01597b7e",
           "bytes": 6201644,
-          "credit": "\"Itty Bitty 8 Bit\" (by Kevin MacLeod)"
+          "credit": "\"Itty Bitty 8 Bit\" (by Kevin MacLeod)",
+          "samples": 3100800
         },
         {
           "path": "music/rfm/music-rfm-0065.wav",
@@ -2393,7 +2638,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "d23ee4088fe69c2333e838dfce7d3109340492d22090269751936e13ecad6646",
           "bytes": 3788426,
-          "credit": "\"Jaunty Gumption\" (by Kevin MacLeod)"
+          "credit": "\"Jaunty Gumption\" (by Kevin MacLeod)",
+          "samples": 1894191
         },
         {
           "path": "music/rfm/music-rfm-0066.wav",
@@ -2402,7 +2648,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "4123165f1e1894d487dbfb1a4ad049a0ee106105cb0b113658ee56b837c1d68b",
           "bytes": 2004576,
-          "credit": "\"Kick Shock\" (by Kevin MacLeod)"
+          "credit": "\"Kick Shock\" (by Kevin MacLeod)",
+          "samples": 1002266
         },
         {
           "path": "music/rfm/music-rfm-0067.wav",
@@ -2411,7 +2658,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "5f33e7213d2399f7677f4e718ed34b6e4f4784b8f57cb29ba8e3d6c7e6c42882",
           "bytes": 6529402,
-          "credit": "\"Killing Time\" (by Kevin MacLeod)"
+          "credit": "\"Killing Time\" (by Kevin MacLeod)",
+          "samples": 3264679
         },
         {
           "path": "music/rfm/music-rfm-0068.wav",
@@ -2420,7 +2668,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "f826cfe3a8347e9800f0664af2536b69477f10de18b334f4bd74fdf20b536ae5",
           "bytes": 7740648,
-          "credit": "\"Klockworx\" (by Kevin MacLeod)"
+          "credit": "\"Klockworx\" (by Kevin MacLeod)",
+          "samples": 3870302
         },
         {
           "path": "music/rfm/music-rfm-0069.wav",
@@ -2429,7 +2678,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "d845cb4b1417a4ef879d6ef35972ab822ecaeac52dfe55c1d73bd5814ca57fee",
           "bytes": 6424076,
-          "credit": "\"Kool Kats\" (by Kevin MacLeod)"
+          "credit": "\"Kool Kats\" (by Kevin MacLeod)",
+          "samples": 3212016
         },
         {
           "path": "music/rfm/music-rfm-0070.wav",
@@ -2438,7 +2688,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9cc93d0de0f537277d43157553aa39698fb30ee3db86f358bfa3a03afa64cba2",
           "bytes": 5956798,
-          "credit": "\"Last Kiss Goodnight\" (by Kevin MacLeod)"
+          "credit": "\"Last Kiss Goodnight\" (by Kevin MacLeod)",
+          "samples": 2978377
         },
         {
           "path": "music/rfm/music-rfm-0071.wav",
@@ -2447,7 +2698,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "58959aeba87d9cf20ca219905ee7d47f9c2dca9da3ccd8c1095ca3db37636e87",
           "bytes": 6422404,
-          "credit": "\"Latin Industries\" (by Kevin MacLeod)"
+          "credit": "\"Latin Industries\" (by Kevin MacLeod)",
+          "samples": 3211180
         },
         {
           "path": "music/rfm/music-rfm-0072.wav",
@@ -2456,7 +2708,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "c23044447fd626e0f3d146b1b4b515b071c35e287205cb89d8b7e7762f34cf7c",
           "bytes": 7007548,
-          "credit": "\"Level Up\" (by Kevin MacLeod)"
+          "credit": "\"Level Up\" (by Kevin MacLeod)",
+          "samples": 3503752
         },
         {
           "path": "music/rfm/music-rfm-0073.wav",
@@ -2465,7 +2718,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "faf3b1b8d6032716d8a37e4bfcf3328bc28d2c2ef02f269a4a35f689f2e94d83",
           "bytes": 12154298,
-          "credit": "\"Lightless Dawn\" (by Kevin MacLeod)"
+          "credit": "\"Lightless Dawn\" (by Kevin MacLeod)",
+          "samples": 6077127
         },
         {
           "path": "music/rfm/music-rfm-0074.wav",
@@ -2474,7 +2728,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "a147dfdb4a004b729a1b202b704dbd27c94bfd0573818ccbf453a1924b81d6aa",
           "bytes": 5286392,
-          "credit": "\"Local Forecast\" (by Kevin MacLeod)"
+          "credit": "\"Local Forecast\" (by Kevin MacLeod)",
+          "samples": 2643174
         },
         {
           "path": "music/rfm/music-rfm-0075.wav",
@@ -2483,7 +2738,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "92e3deb7834f75745fc09f5a78943a6a4a30a8756f99d6780a03c4f2cf4966f5",
           "bytes": 8150248,
-          "credit": "\"Long Stroll\" (by Kevin MacLeod)"
+          "credit": "\"Long Stroll\" (by Kevin MacLeod)",
+          "samples": 4075102
         },
         {
           "path": "music/rfm/music-rfm-0076.wav",
@@ -2492,7 +2748,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "33a040d601d05c5c965b36ce5eae7d334a84acd01035e82fb2fa557f4b9eb763",
           "bytes": 8778858,
-          "credit": "\"Long Time Coming\" (by Kevin MacLeod)"
+          "credit": "\"Long Time Coming\" (by Kevin MacLeod)",
+          "samples": 4389407
         },
         {
           "path": "music/rfm/music-rfm-0077.wav",
@@ -2501,7 +2758,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "8f4ee093f3fae99c1df0cbe7be06fe728b0a26cc82a906d266cbf671e8ef1458",
           "bytes": 5313978,
-          "credit": "\"Malt Shop Bop\" (by Kevin MacLeod)"
+          "credit": "\"Malt Shop Bop\" (by Kevin MacLeod)",
+          "samples": 2656967
         },
         {
           "path": "music/rfm/music-rfm-0078.wav",
@@ -2510,7 +2768,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "c8794ecb7b6353892ec853f3f7dd5d3ef7da1bce4e9d3b8c1527bb211a631b17",
           "bytes": 5334876,
-          "credit": "\"Matt's Blues\" (by Kevin MacLeod)"
+          "credit": "\"Matt's Blues\" (by Kevin MacLeod)",
+          "samples": 2667416
         },
         {
           "path": "music/rfm/music-rfm-0079.wav",
@@ -2519,7 +2778,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "22560db488e79fde380b9692a1b6cb8174d6f194796ef599d844dd0aed71b6fa",
           "bytes": 1707826,
-          "credit": "\"Mellowtron\" (by Kevin MacLeod)"
+          "credit": "\"Mellowtron\" (by Kevin MacLeod)",
+          "samples": 853891
         },
         {
           "path": "music/rfm/music-rfm-0080.wav",
@@ -2528,7 +2788,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "55aaebffc661ebad91202ca373e0fa77a70c05e0d32ca624fc8ac3b37a67aa38",
           "bytes": 6516524,
-          "credit": "\"Mining by Moonlight\" (by Kevin MacLeod)"
+          "credit": "\"Mining by Moonlight\" (by Kevin MacLeod)",
+          "samples": 3258240
         },
         {
           "path": "music/rfm/music-rfm-0081.wav",
@@ -2537,7 +2798,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "55efb60d2648b3f092efb1e62bed1df2f420a658fb3467587873f197e8f2efeb",
           "bytes": 13137338,
-          "credit": "\"Misuse\" (by Kevin MacLeod)"
+          "credit": "\"Misuse\" (by Kevin MacLeod)",
+          "samples": 6568647
         },
         {
           "path": "music/rfm/music-rfm-0082.wav",
@@ -2546,7 +2808,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "53c0581305c78835570da53f356beeae1f39a6d2932042b1430f6500dcbab4f9",
           "bytes": 7596034,
-          "credit": "\"Motherlode\" (by Kevin MacLeod)"
+          "credit": "\"Motherlode\" (by Kevin MacLeod)",
+          "samples": 3797995
         },
         {
           "path": "music/rfm/music-rfm-0083.wav",
@@ -2555,7 +2818,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "e1ecdc7e42c9382f2fa45eabcc72b057948225040e5aa2b3eb5ee06816f2c1dd",
           "bytes": 7609408,
-          "credit": "\"Motivator\" (by Kevin MacLeod)"
+          "credit": "\"Motivator\" (by Kevin MacLeod)",
+          "samples": 3804682
         },
         {
           "path": "music/rfm/music-rfm-0084.wav",
@@ -2564,7 +2828,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "8e39b658692a1c730e498c3ea626a53b9ea4cf6a22c286e73da7358bddba5d47",
           "bytes": 2215228,
-          "credit": "\"Move Forward\" (by Kevin MacLeod)"
+          "credit": "\"Move Forward\" (by Kevin MacLeod)",
+          "samples": 1107592
         },
         {
           "path": "music/rfm/music-rfm-0085.wav",
@@ -2573,7 +2838,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "a7500cdf732ac3f98de1833f9c4caf902036c6beec46b2fec1be4f1c3c6de3cf",
           "bytes": 5660048,
-          "credit": "\"MTA\" (by Kevin MacLeod)"
+          "credit": "\"MTA\" (by Kevin MacLeod)",
+          "samples": 2830002
         },
         {
           "path": "music/rfm/music-rfm-0086.wav",
@@ -2582,7 +2848,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "7e8c08db3a3ed1c91af5deea66e58cfd5a8329419c5cdc60098c450b3807be81",
           "bytes": 5350700,
-          "credit": "\"Neolith\" (by Kevin MacLeod)"
+          "credit": "\"Neolith\" (by Kevin MacLeod)",
+          "samples": 2675328
         },
         {
           "path": "music/rfm/music-rfm-0087.wav",
@@ -2591,7 +2858,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "82d4c454a3ea4361a1192151a5537c126983f4b8516121df120e4344fd42849c",
           "bytes": 4664468,
-          "credit": "\"Neo Western\" (by Kevin MacLeod)"
+          "credit": "\"Neo Western\" (by Kevin MacLeod)",
+          "samples": 2332212
         },
         {
           "path": "music/rfm/music-rfm-0088.wav",
@@ -2600,7 +2868,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "7ec3213b54ed9c86c84f842e95a6fa1daf9cb20fc3a8359bb7520035aa2613e7",
           "bytes": 5410604,
-          "credit": "\"New Friendly\" (by Kevin MacLeod)"
+          "credit": "\"New Friendly\" (by Kevin MacLeod)",
+          "samples": 2705280
         },
         {
           "path": "music/rfm/music-rfm-0089.wav",
@@ -2609,7 +2878,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "2d2cd51d0063d375ba99bff6422094d34ae95f2c16d7f65c8308582c8c32ef3a",
           "bytes": 4910228,
-          "credit": "\"Nile's Blues\" (by Kevin MacLeod)"
+          "credit": "\"Nile's Blues\" (by Kevin MacLeod)",
+          "samples": 2455092
         },
         {
           "path": "music/rfm/music-rfm-0090.wav",
@@ -2618,7 +2888,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "1f4079e2c7a0da1830ac086e3952382f2e063cf0241f1dd23e9f8cecf70e1735",
           "bytes": 5962650,
-          "credit": "\"No Good Layabout\" (by Kevin MacLeod)"
+          "credit": "\"No Good Layabout\" (by Kevin MacLeod)",
+          "samples": 2981303
         },
         {
           "path": "music/rfm/music-rfm-0091.wav",
@@ -2627,7 +2898,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "2933ba4b54f984d40adb65e398ce74c3ba9014caf87024469f2ecae8904b8780",
           "bytes": 5175214,
-          "credit": "\"One Sly Move\" (by Kevin MacLeod)"
+          "credit": "\"One Sly Move\" (by Kevin MacLeod)",
+          "samples": 2587585
         },
         {
           "path": "music/rfm/music-rfm-0092.wav",
@@ -2636,7 +2908,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "cfb74b62d9c78a5cc714ad6cbf163240c0a89483aef3e9f521c004bba30fbcb8",
           "bytes": 5090786,
-          "credit": "\"On the Ground\" (by Kevin MacLeod)"
+          "credit": "\"On the Ground\" (by Kevin MacLeod)",
+          "samples": 2545371
         },
         {
           "path": "music/rfm/music-rfm-0093.wav",
@@ -2645,7 +2918,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "b3642a2a74eee86e1e4da4894acf2c3bbdf9e0d3201a1eb8dddd37feab5f01c9",
           "bytes": 5171036,
-          "credit": "\"Opportunity Walks\" (by Kevin MacLeod)"
+          "credit": "\"Opportunity Walks\" (by Kevin MacLeod)",
+          "samples": 2585496
         },
         {
           "path": "music/rfm/music-rfm-0094.wav",
@@ -2654,7 +2928,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "486f387bc8b4a93f17edc327fefeac41ca4ba917bc906db13422cba9dca73d85",
           "bytes": 5169364,
-          "credit": "\"Ouroboros\" (by Kevin MacLeod)"
+          "credit": "\"Ouroboros\" (by Kevin MacLeod)",
+          "samples": 2584660
         },
         {
           "path": "music/rfm/music-rfm-0095.wav",
@@ -2663,7 +2938,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "98f106abc2ceb0096c8bc80a627263823e312c6501fb9655588ad0dfd88eee4c",
           "bytes": 5393390,
-          "credit": "\"Pamgaea\" (by Kevin MacLeod)"
+          "credit": "\"Pamgaea\" (by Kevin MacLeod)",
+          "samples": 2696673
         },
         {
           "path": "music/rfm/music-rfm-0096.wav",
@@ -2672,7 +2948,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "588a2d41ada23166177765919dc3b1560db8027ebf96b87c6509ca2c7ee95158",
           "bytes": 2081480,
-          "credit": "\"Phat Sketch\" (by Kevin MacLeod)"
+          "credit": "\"Phat Sketch\" (by Kevin MacLeod)",
+          "samples": 1040718
         },
         {
           "path": "music/rfm/music-rfm-0097.wav",
@@ -2681,7 +2958,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "79413facc3464a67faa6a8d70ef19e643473f8867d778bf902cf97b0f7b091f3",
           "bytes": 4979610,
-          "credit": "\"Pilot Error\" (by Kevin MacLeod)"
+          "credit": "\"Pilot Error\" (by Kevin MacLeod)",
+          "samples": 2489783
         },
         {
           "path": "music/rfm/music-rfm-0098.wav",
@@ -2690,7 +2968,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "cbddd2dccc23b78e83261e3401fb64dccbc8ec9316dd68942a09db8b187acd53",
           "bytes": 7549222,
-          "credit": "\"Pinball Spring\" (by Kevin MacLeod)"
+          "credit": "\"Pinball Spring\" (by Kevin MacLeod)",
+          "samples": 3774589
         },
         {
           "path": "music/rfm/music-rfm-0099.wav",
@@ -2699,7 +2978,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "565ae8efc3907f4ea62dbb9b941f85f2d8994802885a0ce755e807e2695c6fd3",
           "bytes": 3698982,
-          "credit": "\"Porch Blues\" (by Kevin MacLeod)"
+          "credit": "\"Porch Blues\" (by Kevin MacLeod)",
+          "samples": 1849469
         },
         {
           "path": "music/rfm/music-rfm-0100.wav",
@@ -2708,7 +2988,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "192a216f2757050d3f5a4c18e6228efd6bd032aca798515fcc308dab365108fa",
           "bytes": 8180342,
-          "credit": "\"Presenterator\" (by Kevin MacLeod)"
+          "credit": "\"Presenterator\" (by Kevin MacLeod)",
+          "samples": 4090149
         },
         {
           "path": "music/rfm/music-rfm-0101.wav",
@@ -2717,7 +2998,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "d1e71c96b5c692d6067439d4035af9920cc053eeae16caa8efac84971739fba1",
           "bytes": 425526,
-          "credit": "\"Pump Sting\" (by Kevin MacLeod)"
+          "credit": "\"Pump Sting\" (by Kevin MacLeod)",
+          "samples": 212741
         },
         {
           "path": "music/rfm/music-rfm-0102.wav",
@@ -2726,7 +3008,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "586e691966bd9c53b25101e3dfea51704aece32d11aba81ddabf49f55106ebbd",
           "bytes": 6427420,
-          "credit": "\"Pure Attitude\" (by Kevin MacLeod)"
+          "credit": "\"Pure Attitude\" (by Kevin MacLeod)",
+          "samples": 3213688
         },
         {
           "path": "music/rfm/music-rfm-0103.wav",
@@ -2735,7 +3018,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "770caa3f5946671a70a09c1886aaf20c9a0977607b67f635f1af948656e8ba0f",
           "bytes": 3765020,
-          "credit": "\"Raw\" (by Kevin MacLeod)"
+          "credit": "\"Raw\" (by Kevin MacLeod)",
+          "samples": 1882488
         },
         {
           "path": "music/rfm/music-rfm-0104.wav",
@@ -2744,7 +3028,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "ddcaa31607db85209408287761f8c31d7d91570299fa185f3efacb0a2f642d38",
           "bytes": 6941510,
-          "credit": "\"Ready Aim Fire\" (by Kevin MacLeod)"
+          "credit": "\"Ready Aim Fire\" (by Kevin MacLeod)",
+          "samples": 3470733
         },
         {
           "path": "music/rfm/music-rfm-0105.wav",
@@ -2753,7 +3038,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "8ff9e310bfba36d0fdc473c364b6828267f24922503746125043f1f9e9ad7cb8",
           "bytes": 7022594,
-          "credit": "\"Reformat\" (by Kevin MacLeod)"
+          "credit": "\"Reformat\" (by Kevin MacLeod)",
+          "samples": 3511275
         },
         {
           "path": "music/rfm/music-rfm-0106.wav",
@@ -2762,7 +3048,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "a706f3c44f853155c13b238fa8247211d08ee2b86f79e37d8120cebfcee1938f",
           "bytes": 6597932,
-          "credit": "\"RetroFuture Clean\" (by Kevin MacLeod)"
+          "credit": "\"RetroFuture Clean\" (by Kevin MacLeod)",
+          "samples": 3298944
         },
         {
           "path": "music/rfm/music-rfm-0107.wav",
@@ -2771,7 +3058,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "744791a1d3acae5d9d6f8f7846a6878db236ed28f0a2e92bea327dc000467a5b",
           "bytes": 6523550,
-          "credit": "\"Rhinoceros\" (by Kevin MacLeod)"
+          "credit": "\"Rhinoceros\" (by Kevin MacLeod)",
+          "samples": 3261753
         },
         {
           "path": "music/rfm/music-rfm-0108.wav",
@@ -2780,7 +3068,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "1b13a1d8fd5cea660948865786725a127182f497714be7493240f0be8778d0d0",
           "bytes": 10666028,
-          "credit": "\"Riptide\" (by Kevin MacLeod)"
+          "credit": "\"Riptide\" (by Kevin MacLeod)",
+          "samples": 5332992
         },
         {
           "path": "music/rfm/music-rfm-0109.wav",
@@ -2789,7 +3078,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9af0428d19fbcc77c4505cc6132646b5aaef17c9c316ddcfa189afdf94a807f6",
           "bytes": 4702084,
-          "credit": "\"Rocket\" (by Kevin MacLeod)"
+          "credit": "\"Rocket\" (by Kevin MacLeod)",
+          "samples": 2351020
         },
         {
           "path": "music/rfm/music-rfm-0110.wav",
@@ -2798,7 +3088,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "d33dcaac090d7f6eb39ec89afec1b7fc5c31a2c3f63764a38f7f54685a5d0cb2",
           "bytes": 3179042,
-          "credit": "\"Rock on Chicago\" (by Kevin MacLeod)"
+          "credit": "\"Rock on Chicago\" (by Kevin MacLeod)",
+          "samples": 1589499
         },
         {
           "path": "music/rfm/music-rfm-0111.wav",
@@ -2807,7 +3098,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "f95c1b3a284baf47f49987885fbf0ea0055532f1d16998dea7279e84746012a9",
           "bytes": 4462176,
-          "credit": "\"Rock Over London\" (by Kevin MacLeod)"
+          "credit": "\"Rock Over London\" (by Kevin MacLeod)",
+          "samples": 2231066
         },
         {
           "path": "music/rfm/music-rfm-0112.wav",
@@ -2816,7 +3108,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "2102330a11d950ec6730e5ce1be14ef50a120b2583dbe35e05e9ea7339e5f01b",
           "bytes": 4183816,
-          "credit": "\"Rollin at 5\" (by Kevin MacLeod)"
+          "credit": "\"Rollin at 5\" (by Kevin MacLeod)",
+          "samples": 2091886
         },
         {
           "path": "music/rfm/music-rfm-0113.wav",
@@ -2825,7 +3118,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "2f5ddad804a8748272305a6e79a3e5620bebf7eee51f42b3c3c2af507e328d2b",
           "bytes": 6550300,
-          "credit": "\"Sax Rock and Roll\" (by Kevin MacLeod)"
+          "credit": "\"Sax Rock and Roll\" (by Kevin MacLeod)",
+          "samples": 3275128
         },
         {
           "path": "music/rfm/music-rfm-0114.wav",
@@ -2834,7 +3128,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "a2c37f72a680efed4bd5f963dc67505b130c54b9a03230a2db158a7211552fbb",
           "bytes": 5684288,
-          "credit": "\"Secrets of the Schoolyard\" (by Kevin MacLeod)"
+          "credit": "\"Secrets of the Schoolyard\" (by Kevin MacLeod)",
+          "samples": 2842122
         },
         {
           "path": "music/rfm/music-rfm-0115.wav",
@@ -2843,7 +3138,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "1d7dbfc852d60ad969c221184e81fd5d5f5d372108b837d220a8a791d525aa6c",
           "bytes": 13181640,
-          "credit": "\"Severe Tire Damage\" (by Kevin MacLeod)"
+          "credit": "\"Severe Tire Damage\" (by Kevin MacLeod)",
+          "samples": 6590798
         },
         {
           "path": "music/rfm/music-rfm-0116.wav",
@@ -2852,7 +3148,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "53a2d3a884bcb0baa15fef58c3aec735a17300d676afa173a2628045f375f69a",
           "bytes": 7124576,
-          "credit": "\"Shiny Tech2\" (by Kevin MacLeod)"
+          "credit": "\"Shiny Tech2\" (by Kevin MacLeod)",
+          "samples": 3562266
         },
         {
           "path": "music/rfm/music-rfm-0117.wav",
@@ -2861,7 +3158,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "8ecbda0049b84f75b4c6dc73d0ca5f93df0e9da6925e59b8f10b089a7a77e2fc",
           "bytes": 6890520,
-          "credit": "\"Show Your Moves\" (by Kevin MacLeod)"
+          "credit": "\"Show Your Moves\" (by Kevin MacLeod)",
+          "samples": 3445238
         },
         {
           "path": "music/rfm/music-rfm-0118.wav",
@@ -2870,7 +3168,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "129acabed38a68d03c4c5b700c76d787c736ce7b3bcb36103aa1ec7a2126554d",
           "bytes": 5042304,
-          "credit": "\"Sidewalk Shade\" (by Kevin MacLeod)"
+          "credit": "\"Sidewalk Shade\" (by Kevin MacLeod)",
+          "samples": 2521130
         },
         {
           "path": "music/rfm/music-rfm-0119.wav",
@@ -2879,7 +3178,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "db50cd2f5d7721e68f002675201bd39ff029f275b7d0d5f8966d743056be2772",
           "bytes": 2384920,
-          "credit": "\"Silly Fun\" (by Kevin MacLeod)"
+          "credit": "\"Silly Fun\" (by Kevin MacLeod)",
+          "samples": 1192438
         },
         {
           "path": "music/rfm/music-rfm-0120.wav",
@@ -2888,7 +3188,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9709a963350cc7b5d7bb296c6495c497bb767467775248d02007c3d0d110d6cd",
           "bytes": 7320182,
-          "credit": "\"Slow Burn\" (by Kevin MacLeod)"
+          "credit": "\"Slow Burn\" (by Kevin MacLeod)",
+          "samples": 3660069
         },
         {
           "path": "music/rfm/music-rfm-0121.wav",
@@ -2897,7 +3198,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "63e83f4ba62a1b9cad02f2a25b439827880bff8d16711cf70b148459976f9da4",
           "bytes": 5327352,
-          "credit": "\"Sock Hop\" (by Kevin MacLeod)"
+          "credit": "\"Sock Hop\" (by Kevin MacLeod)",
+          "samples": 2663654
         },
         {
           "path": "music/rfm/music-rfm-0122.wav",
@@ -2906,7 +3208,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "3c1faf3285fa4b1a7b667a0455ec34b64b603e31e3870e49991641a952ad3c36",
           "bytes": 3235048,
-          "credit": "\"Space Fighter Loop\" (by Kevin MacLeod)"
+          "credit": "\"Space Fighter Loop\" (by Kevin MacLeod)",
+          "samples": 1617502
         },
         {
           "path": "music/rfm/music-rfm-0123.wav",
@@ -2915,7 +3218,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "e979296f77c1558cdb7bfe690fff68fb944464cc88860d30f68277f621e23668",
           "bytes": 20928932,
-          "credit": "\"Spacial Harvest\" (by Kevin MacLeod)"
+          "credit": "\"Spacial Harvest\" (by Kevin MacLeod)",
+          "samples": 10464444
         },
         {
           "path": "music/rfm/music-rfm-0124.wav",
@@ -2924,7 +3228,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "1ee730b9d0c3a22b6ccabce45e4c51c30f045ccaf118c78f926dd6f9a38f96ad",
           "bytes": 6658970,
-          "credit": "\"Summon the Rawk\" (by Kevin MacLeod)"
+          "credit": "\"Summon the Rawk\" (by Kevin MacLeod)",
+          "samples": 3329463
         },
         {
           "path": "music/rfm/music-rfm-0125.wav",
@@ -2933,7 +3238,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "732c90300d573b3c5741f7e2b845dc5c8279bc05aeb5179bd41a5beb9aff3fa8",
           "bytes": 11023300,
-          "credit": "\"Sunflower Dance Party\" (by Kevin MacLeod)"
+          "credit": "\"Sunflower Dance Party\" (by Kevin MacLeod)",
+          "samples": 5511628
         },
         {
           "path": "music/rfm/music-rfm-0126.wav",
@@ -2942,7 +3248,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "de5120994b4e22c6361a611f05ab07abfc0a6050b19bcca30b4ad2feac487032",
           "bytes": 4299172,
-          "credit": "\"Super Friendly\" (by Kevin MacLeod)"
+          "credit": "\"Super Friendly\" (by Kevin MacLeod)",
+          "samples": 2149564
         },
         {
           "path": "music/rfm/music-rfm-0127.wav",
@@ -2951,7 +3258,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "93479aebb3ef41ca7587890142c6872a8b63fa0c33e33a5cedc95f05203aab05",
           "bytes": 6401506,
-          "credit": "\"Surf Inspector\" (by Kevin MacLeod)"
+          "credit": "\"Surf Inspector\" (by Kevin MacLeod)",
+          "samples": 3200731
         },
         {
           "path": "music/rfm/music-rfm-0128.wav",
@@ -2960,7 +3268,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "5b86ca5ecf1f2daf3558dcfa2ea7d5c5cdac79de835f1246e46c31d5c72de396",
           "bytes": 788780,
-          "credit": "\"Sweeter Vermouth\" (by Kevin MacLeod)"
+          "credit": "\"Sweeter Vermouth\" (by Kevin MacLeod)",
+          "samples": 394368
         },
         {
           "path": "music/rfm/music-rfm-0129.wav",
@@ -2969,7 +3278,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "fa5e806641b0968d9566ba0e63ac807ba221e86bda8d768ae685e1de2cb1db5f",
           "bytes": 7187756,
-          "credit": "\"Take the Lead\" (by Kevin MacLeod)"
+          "credit": "\"Take the Lead\" (by Kevin MacLeod)",
+          "samples": 3593856
         },
         {
           "path": "music/rfm/music-rfm-0130.wav",
@@ -2978,7 +3288,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "27560575dcd4bd12c752086dcc1e61cc29182e7e3119faf380f0de2fee6f6878",
           "bytes": 7743020,
-          "credit": "\"Tech Talk\" (by Kevin MacLeod)"
+          "credit": "\"Tech Talk\" (by Kevin MacLeod)",
+          "samples": 3871488
         },
         {
           "path": "music/rfm/music-rfm-0131.wav",
@@ -2987,7 +3298,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "86cc176e28ba8ab0f538c5d97b87294374dfc71b6c74d7a9365b8386f82e11cf",
           "bytes": 2445106,
-          "credit": "\"Theme for Harold var 3\" (by Kevin MacLeod)"
+          "credit": "\"Theme for Harold var 3\" (by Kevin MacLeod)",
+          "samples": 1222531
         },
         {
           "path": "music/rfm/music-rfm-0132.wav",
@@ -2996,7 +3308,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "fe870e30f7971da238771269fe1f1bba113fde01ae7d7c862bba2d8b23adfb10",
           "bytes": 5521284,
-          "credit": "\"The Way Out\" (by Kevin MacLeod)"
+          "credit": "\"The Way Out\" (by Kevin MacLeod)",
+          "samples": 2760620
         },
         {
           "path": "music/rfm/music-rfm-0133.wav",
@@ -3005,7 +3318,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "2c03222065e74ece223b4427bf5dca6c42f698c8d8167464d9787595a6aa3d87",
           "bytes": 9105702,
-          "credit": "\"Thinking Out Loud\" (by Kevin MacLeod)"
+          "credit": "\"Thinking Out Loud\" (by Kevin MacLeod)",
+          "samples": 4552829
         },
         {
           "path": "music/rfm/music-rfm-0134.wav",
@@ -3014,7 +3328,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "4ddbe018c88611dc99a1f10f881ae2b0360877333079cad32020f12ff64dc587",
           "bytes": 31585220,
-          "credit": "\"Tranquility\" (by Kevin MacLeod)"
+          "credit": "\"Tranquility\" (by Kevin MacLeod)",
+          "samples": 15792588
         },
         {
           "path": "music/rfm/music-rfm-0135.wav",
@@ -3023,7 +3338,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "e37bd9904945f2f99074b6fdfebcdb4e9b5f3d276a49a3b1391c680b8c6f0534",
           "bytes": 8325790,
-          "credit": "\"Trips It\" (by Kevin MacLeod)"
+          "credit": "\"Trips It\" (by Kevin MacLeod)",
+          "samples": 4162873
         },
         {
           "path": "music/rfm/music-rfm-0136.wav",
@@ -3032,7 +3348,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "c8ea30d8e393fdfe6e2385c4685fc6acf0392253f7de24a51c479996ef7826b4",
           "bytes": 5989400,
-          "credit": "\"Twisted\" (by Kevin MacLeod)"
+          "credit": "\"Twisted\" (by Kevin MacLeod)",
+          "samples": 2994678
         },
         {
           "path": "music/rfm/music-rfm-0137.wav",
@@ -3041,7 +3358,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "fd0f08590db6b1b532a601a222a91e7db472b697fcd0e1e653c343d4266638e0",
           "bytes": 10138898,
-          "credit": "\"Ultralounge\" (by Kevin MacLeod)"
+          "credit": "\"Ultralounge\" (by Kevin MacLeod)",
+          "samples": 5069427
         },
         {
           "path": "music/rfm/music-rfm-0138.wav",
@@ -3050,7 +3368,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "19c666adb3f4861bfc1fa87fabb991a3bfd88691b4fd9e97bceb143a2eee6370",
           "bytes": 9888958,
-          "credit": "\"Unwritten Return\" (by Kevin MacLeod)"
+          "credit": "\"Unwritten Return\" (by Kevin MacLeod)",
+          "samples": 4944457
         },
         {
           "path": "music/rfm/music-rfm-0139.wav",
@@ -3059,7 +3378,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "87fc937f8c976e5bb04a7290c4782cbaf7dc3f29814eecdc9708e6432c4b88b6",
           "bytes": 1660460,
-          "credit": "\"Vegas Glitz\" (by Kevin MacLeod)"
+          "credit": "\"Vegas Glitz\" (by Kevin MacLeod)",
+          "samples": 830208
         },
         {
           "path": "music/rfm/music-rfm-0140.wav",
@@ -3068,7 +3388,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "b4cad7090577d46a439c6edf87b1c82385e95b32608f63e9849be8afb333f975",
           "bytes": 1965288,
-          "credit": "\"Vibe Ace\" (by Kevin MacLeod)"
+          "credit": "\"Vibe Ace\" (by Kevin MacLeod)",
+          "samples": 982622
         },
         {
           "path": "music/rfm/music-rfm-0141.wav",
@@ -3077,7 +3398,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "9f962b9e8831762df9d7a50ef17d72596e70dd716f6eee925123d24bed92959f",
           "bytes": 6827564,
-          "credit": "\"Video Dungeon Crawl\" (by Kevin MacLeod)"
+          "credit": "\"Video Dungeon Crawl\" (by Kevin MacLeod)",
+          "samples": 3413760
         },
         {
           "path": "music/rfm/music-rfm-0142.wav",
@@ -3086,7 +3408,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "853977a2c7250df973b26631cf5f32489dad96bbd50ce6f96c53fb266fd576af",
           "bytes": 2568822,
-          "credit": "\"Wah Game Loop\" (by Kevin MacLeod)"
+          "credit": "\"Wah Game Loop\" (by Kevin MacLeod)",
+          "samples": 1284389
         },
         {
           "path": "music/rfm/music-rfm-0143.wav",
@@ -3095,7 +3418,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "b6ecc40edbaf8bff972ed424911fa394e448f568e7e13cab05760b067d1691ec",
           "bytes": 9046316,
-          "credit": "\"Welcome to the Show\" (by Kevin MacLeod)"
+          "credit": "\"Welcome to the Show\" (by Kevin MacLeod)",
+          "samples": 4523136
         },
         {
           "path": "music/rfm/music-rfm-0144.wav",
@@ -3104,7 +3428,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "68958bfacdd7ca57c12920fed1e7a6e016457562ed6d41a5d3effb3f0eec4f38",
           "bytes": 6251564,
-          "credit": "\"Whiskey on the Mississippi\" (by Kevin MacLeod)"
+          "credit": "\"Whiskey on the Mississippi\" (by Kevin MacLeod)",
+          "samples": 3125760
         },
         {
           "path": "music/rfm/music-rfm-0145.wav",
@@ -3113,7 +3438,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "a00b90974829d1a1e93622d4874dc694e1524d2a6157bf6f2b24732a17aa171c",
           "bytes": 4544932,
-          "credit": "\"Winter Reflections\" (by Kevin MacLeod)"
+          "credit": "\"Winter Reflections\" (by Kevin MacLeod)",
+          "samples": 2272444
         },
         {
           "path": "music/rfm/music-rfm-0146.wav",
@@ -3122,7 +3448,8 @@
           "source": "http://incompetech.com/music/royalty-free/index.html?genre=Blues",
           "sha256": "150c94a6a027ddcbc2ed80f9d495e560b24669e221c3fd0c1e07898df15e6537",
           "bytes": 3762512,
-          "credit": "\"Zap Beat\" (by Kevin MacLeod)"
+          "credit": "\"Zap Beat\" (by Kevin MacLeod)",
+          "samples": 1881234
         }
       ]
     }

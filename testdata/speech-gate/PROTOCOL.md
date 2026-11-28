@@ -1,6 +1,8 @@
 # Speech gate reference set: protocol
 
-**Revision 1, 2026-11-27.** Sub-project 8C, Task 23 (Decision 24; owner question 1 (b), 2026-11-15). This protocol is fixed **before any label exists**, and nothing in it changes once a label has been produced. A change needs revision 2, which draws a fresh `gate` half of new clips and re-runs the selection and the gate.
+**Revision 1, 2026-11-27; amended 2026-11-28.** Sub-project 8C, Task 23 (Decision 24; owner question 1 (b), 2026-11-15). This protocol is fixed **before any label exists**, and nothing in it changes once a label has been produced. A change needs revision 2, which draws a fresh `gate` half of new clips and re-runs the selection and the gate.
+
+**Amendment, 2026-11-28 (Task 24, owner decision; no label existed):** §1 records the MUSAN licence reading, §9 states how the clip's length is taken, and `clips.json` gains §9's music copies. This is a new revision of this directory, so §6's 7-day clock restarts on 2026-11-28, counted from the integration commit that first contains it.
 
 The rules are carried out by `scripts/speech-labels.mjs`, and its tests pin them. If this text and that code ever disagree, this text governs, and the code is fixed.
 
@@ -16,7 +18,7 @@ All evaluation data is permissive. No NC, ND or SA file enters any list. The pin
 | uk | Common Voice 27.0 uk test | CC0 | |
 
 - **Common Voice** must be downloaded by the owner. It needs an account on the Mozilla Data Collective, under terms that forbid trying to identify speakers. The owner imports the archive with `node scripts/speech-fixtures.mjs import common-voice <file>`, which accepts it only if its SHA-256 matches the pin. uk and pt are drawn after that import, by the same rule and seed as every other language. The draw is deterministic, so it does not matter who runs it.
-- **MUSAN (OpenSLR 17)** is used only for the music condition (§9). Its music files carry their own licences, set per directory in each LICENSE file. A file is used only if its licence is public domain, CC0 or CC BY (any version); NC, ND and SA files are excluded. Task 1 read music/fma and music/fma-western-art. Both mix CC BY-SA, CC BY-ND, CC BY and public-domain files, so the filter is applied file by file. hd-classical, jamendo and rfm are not read yet. MUSAN publishes no checksum, so it is not fetched before Task 24 pins it.
+- **MUSAN (OpenSLR 17)** is used only for the music condition (§9). Its music files carry their own licences, set per directory in each LICENSE file. A file is used only if its licence is public domain, CC0 or CC BY (any version); NC, ND and SA files are excluded. Task 24 read every music directory's LICENSE (2026-11-27): 327 of the 660 music files pass (54 public domain, 4 CC BY 4.0, 188 CC BY 3.0, 81 CC BY with no version stated, in FMA's wording). `corpora.json` lists each with its licence, licence text, credit and source, and pins `musan.tar.gz` by SHA-256 (first fetch; OpenSLR publishes no checksum).
 - **The text and the times have different owners.** The reference text comes from the corpora and keeps their attribution. The times are the owner's own work, given to the project under CC0. Both facts are stated in `DATA_CARD.md` (23b).
 - **No audio is committed.** `clips.json` lists clip references only: corpus, archive, member path, SHA-256, size, speaker and reference text. `node scripts/speech-fixtures.mjs --clips <lang>` fetches the audio by hash into the local cache.
 - **Excluded from every draw:** every clip in `testdata/speech-fixtures.json`. Those are the unit and e2e clips, and developers see the model's output on them.
@@ -116,9 +118,9 @@ The MUSAN copies are filled by Task 24 mechanically, by this rule. They add no l
 - **Which clips:** every clip in a language's final set gets one copy. The final set is the drawn clips plus the replacements called up, minus the excluded clips.
 - **Music list:** every MUSAN music file, from all directories, that passes §1's licence filter, sorted by path. Task 24 may not sub-select.
 - **File:** list[key(`music:` ‖ clip id) mod N], with the key read as a big-endian integer.
-- **Excerpt:** starts at sample key(`offset:` ‖ clip id) mod (M − C + 1), where M is the music's length and C the clip's, both in samples at 16 kHz mono. If the chosen file is shorter than the clip (M < C), the next file of the sorted list is taken instead, cyclically.
+- **Excerpt:** starts at sample key(`offset:` ‖ clip id) mod (M − C + 1), where M is the music's length and C the clip's, both in samples at 16 kHz mono. M is the file's `samples` in `corpora.json`; C is the clip's `durationMs` × 16, rounded up. If the chosen file is shorter than the clip (M < C), the next file of the sorted list is taken instead, cyclically.
 - **Decoding:** speech and music are both decoded to mono and resampled to 16 kHz f32 by the product's own PCM feed (fin-media's `pcm16m`, which `media.pcm` serves to analyzers). The analyzer therefore hears what the gate scores, MLS Opus at 48 kHz included.
 - **Level:** **10 dB SNR**, as the mean-square of the speech over the whole clip against the mean-square of the music excerpt. If the mix peaks above 0.99, the whole mix is scaled down.
 - **Labels:** a copy inherits its clean clip's labels. Copies are scored as a separate condition and never pooled into `n`.
 
-`clips.json` lists them as `musicCopies: [{clip, musanFile, snrDb, seed}]`, empty until Task 24 fills it.
+`clips.json` lists them as `musicCopies: [{clip, musanFile, snrDb, seed}]`, in the languages' and the draw's order. `node scripts/speech-labels.mjs music` writes the list from `clips.json`, the labels and `corpora.json`. `check` refuses a list that is not the rule's, so an exclusion or a replacement that changes the final set means running `music` again.
