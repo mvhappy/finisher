@@ -315,7 +315,7 @@ impl AnalysisCache {
         self.run(env, move |c| c.projects_of(&artifact))
     }
 
-    /// Pins `ref` for `holder` (`job:<id>`, `project:<id>`, `refresh:<branch>:<txId>`); false when there is no such entry.
+    /// Pins `ref` for `holder` (`job:<id>`, `project:<id>`, `refresh:<branch>:<key>`); false when there is no such entry.
     #[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
     pub fn pin<'e>(&self, env: &'e Env, artifact: String, holder: String) -> Result<Object<'e>> {
         self.run(env, move |c| c.pin(&artifact, &holder))
@@ -326,7 +326,7 @@ impl AnalysisCache {
         self.run(env, move |c| c.unpin(&artifact, &holder))
     }
 
-    /// Pins every entry made from the content `fingerprint` for `holder` (`refresh:<branch>:<txId>`, 6E
+    /// Pins every entry made from the content `fingerprint` for `holder` (`refresh:<branch>:<key>`, 6E
     /// Task 29); how many it newly pinned.
     #[napi(catch_unwind, ts_return_type = "Promise<number>")]
     pub fn pin_fingerprint<'e>(

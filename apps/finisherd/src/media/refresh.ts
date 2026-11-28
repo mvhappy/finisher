@@ -40,13 +40,14 @@ import { under } from "../mounts.ts";
 import { fingerprintMatches } from "./asset-url.ts";
 import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { type AssetRecord, type RefreshDeps, type RefreshHeld, refreshOp } from "./refresh-op.ts";
+import { REFRESH_AUTHOR } from "./refresh-chain.ts";
 import { assetFile } from "./roots.ts";
 import type { DeclinedFiles } from "./declined.ts";
 import type { RefreshDone } from "./refresh-after.ts";
 import { type FileId, fileIdOf, type UnconfinedSessions, type VettedOriginals, type VettedRow } from "./vetted.ts";
 
-/** The author of an automatic refresh. */
-export const REFRESH_AUTHOR = "system:refresh";
+/** The author of an automatic refresh (defined once, in `refresh-chain.ts`). */
+export { REFRESH_AUTHOR };
 /** The branch the open's sweep considers. */
 const OPEN_BRANCH = "main";
 

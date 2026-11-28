@@ -113,6 +113,7 @@ export async function setup(opts: Setup = {}) {
     snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)), catch: toFinError }),
     snapshotAt: (_: string, b: string, rev: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshotAt(b, rev)), catch: toFinError }),
     historyLog: (_: string, b: string, before: number | undefined, limit: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.log(b, before, limit)), catch: toFinError }),
+    assetLog: (_: string, b: string, a: string, before: number | undefined, limit: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.logOfAsset(b, a, before, limit)), catch: toFinError }),
     txGet: (_: string, txId: string) => Effect.tryPromise({ try: async () => JSON.parse((await engine.txGet(txId)) ?? "null"), catch: toFinError }),
   } as unknown as AftermathRegistry;
   const makeAftermath = () => new RefreshAftermath({ cache: () => mediaCache, analysis: () => analysisCache, declined, vetted, registry: () => aftermathRegistry, log: (m) => logs.push(m), clock });
@@ -167,6 +168,7 @@ export async function setup(opts: Setup = {}) {
       dirOf: () => dir,
       rootsOf: () => roots,
       historyLog: (_: string, b: string, before: number | undefined, limit: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.log(b, before, limit)), catch: toFinError }),
+      assetLog: (_: string, b: string, a: string, before: number | undefined, limit: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.logOfAsset(b, a, before, limit)), catch: toFinError }),
       txGet: (_: string, txId: string) => Effect.tryPromise({ try: async () => JSON.parse((await engine.txGet(txId)) ?? "null"), catch: toFinError }),
     },
     projects,

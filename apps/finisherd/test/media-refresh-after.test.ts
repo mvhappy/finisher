@@ -17,7 +17,7 @@ import { MEDIA_PCM } from "../src/jobs/kinds/media.pcm.ts";
 import { MEDIA_PROXY } from "../src/jobs/kinds/media.proxy.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { fileHolds, REFRESH_AUTHOR } from "../src/media/refresh.ts";
-import { RefreshAftermath } from "../src/media/refresh-after.ts";
+import { type AftermathRegistry, holderOf, RefreshAftermath } from "../src/media/refresh-after.ts";
 import { mediaRefresh } from "../src/media/refresh-rpc.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { rpcHandlers } from "../src/project-rpc.ts";
@@ -132,8 +132,8 @@ async function restarted(s: S, more: ReadonlyArray<string> = [], was?: { close: 
   return { c, history, revert: (txId: string) => personReverts(s, txId, deps(s)) };
 }
 
-/** A refresh's pin holder on `branch` (`refresh:<branch>:<txId>`). */
-const holder = (txId: string, branch = "main") => `refresh:${branch}:${txId}`;
+/** A refresh's pin holder on `branch` (`holderOf`). */
+const holder = (txId: string, branch = "main") => holderOf(branch, txId);
 
 describe("after an automatic refresh", () => {
   test("auto_refresh_notice_and_status", async () => {
@@ -287,6 +287,48 @@ describe("after an automatic refresh", () => {
       expect([s.after.holds(first.txId), s.after.holds(second.txId)]).toEqual([false, false]);
       await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [], analysis: [] }));
       await vi.waitFor(async () => expect(await r.c.pinsOf(first.to)).toEqual([]));
+    } finally {
+      await r.c.close();
+    }
+  }, 120_000);
+
+  test("undo_to_over_a_revert_and_another_assets_update_after_a_restart", async () => {
+    const s = await setup();
+    const b = await s.second();
+    const made = JSON.parse(await s.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branchInfo: { id: string } };
+    // B refreshed on a child branch: its vetted row (per project) on the refreshed file, main on the old one.
+    const rb = await refreshed(s, 5, made.branchInfo.id, b);
+    const { was, txId, to } = await refreshed(s, 5);
+    await checkpoint(s, "c0");
+    await personReverts(s, txId, deps(s));
+    // A person's own `asset.update` of B on main, to the file as it is now.
+    const { kind, location, fingerprint, duration, video, audio } = (await b.read(made.branchInfo.id)) as unknown as Record<string, unknown>;
+    await personCommits(s, "t-b", [{ op: "asset.update", id: b.asset, kind, location, fingerprint, duration, video, audio }]);
+    expect((await b.read()).fingerprint).toBe(rb.to);
+    const r = await restarted(s, [was.fingerprint, rb.to]);
+    try {
+      // `fin undo --to c0`: the revert and the person's edit of B taken back in one record.
+      const u = await r.history("undo", "u1", { to: "c0" });
+      expect(u.committed.map((c) => (c.link as { undoes?: unknown[] } | undefined)?.undoes?.length)).toEqual([2]);
+      expect((await s.read()).fingerprint).toBe(to);
+      expect((await b.read()).fingerprint).toBe(rb.was.fingerprint);
+      // The refresh is the first asset's alone: its row forward, its old content pinned for it.
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
+      expect(s.after.holds(txId)).toBe(true);
+      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([holder(txId)]));
+      // B's row and caches are not the revert's: the row stays on the refreshed file (B's refresh is the feature branch's), nothing pinned on main.
+      expect(s.vetted.get(s.pid, b.asset)?.fingerprint).toBe(rb.to);
+      expect(await r.c.pinsOf(rb.to)).toEqual([]);
+      expect(s.declined.list(s.pid, b.asset)).toEqual([]);
+      // Its redo takes back the refresh only.
+      await r.history("redo", "w1");
+      expect((await s.read()).fingerprint).toBe(was.fingerprint);
+      expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
+      expect(s.after.holds(txId)).toBe(false);
+      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([]));
+      expect(s.vetted.get(s.pid, b.asset)?.fingerprint).toBe(rb.to);
+      expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
+      expect(s.declined.list(s.pid, b.asset)).toEqual([]);
     } finally {
       await r.c.close();
     }
@@ -489,6 +531,49 @@ describe("after an automatic refresh", () => {
       await c.close();
     }
   }, 60_000);
+
+  test("old_caches_pinned_again_when_an_undo_brings_the_asset_back", async () => {
+    const s = await setup();
+    const c = await oldCaches(s, (await s.read()).fingerprint);
+    try {
+      const { txId } = await refreshed(s);
+      const snap = (await s.snapshot()) as unknown as { project: { timelines: Array<{ tracks: Array<{ items: Array<{ id: string }> }> }> } };
+      const items = snap.project.timelines.flatMap((t) => t.tracks.flatMap((tr) => tr.items.map((i) => i.id)));
+      await personCommits(s, "t-rm", [...items.map((id) => ({ op: "item.delete", item: id, mode: "lift" })), { op: "asset.remove", id: s.asset }]);
+      await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
+      // The person's undo of the removal: the asset, and its refresh with it, back; its old content pinned again.
+      await s.history("undo", { txId: "u1", author: "test" });
+      expect((await s.read()).fingerprint).toBeDefined();
+      await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] }));
+      expect(s.after.holds(txId)).toBe(true);
+    } finally {
+      await c.close();
+    }
+  }, 60_000);
+
+  test("settle_waits_for_the_reconciles_running_when_called_not_later_ones", async () => {
+    const gates = new Map<string, () => void>();
+    const registry = {
+      snapshot: (_p: string, b: string) => Effect.promise(() => new Promise<void>((done) => gates.set(b, done))).pipe(Effect.as({ rev: 1, project: { assets: {} } })),
+      snapshotAt: () => Effect.die("unused"),
+      assetLog: () => Effect.die("unused"),
+      txGet: () => Effect.succeed(null),
+    } as unknown as AftermathRegistry;
+    const after = new RefreshAftermath({ cache: () => undefined, registry: () => registry, log: () => undefined });
+    const touch = (branch: string) => ({ rev: 2, tx: { txId: `t-${branch}`, author: "owner", branch, ops: [{ op: "asset.update", id: "a", fingerprint: "B" }] }, bindings: {}, diff: { changes: [] } }) as unknown as CommittedTx;
+    after.committed("p", touch("one"));
+    await vi.waitFor(() => expect(gates.has("one")).toBe(true));
+    let settled = false;
+    const done = after.settle("p").then(() => (settled = true));
+    // A reconcile of another branch, started after the call, never ends while the first does.
+    after.committed("p", touch("two"));
+    await vi.waitFor(() => expect(gates.has("two")).toBe(true));
+    gates.get("one")!();
+    await done;
+    expect(settled).toBe(true);
+    gates.get("two")!();
+    await after.settle();
+  });
 
   test("journal_has_no_path", async () => {
     const s = await setup();

@@ -79,6 +79,8 @@ export interface ProjectRegistryShape {
   readonly txGet: (projectId: string, txId: string) => Effect.Effect<TxGetResult, FinError>;
   /** `history.log`: the head and the last `limit` records of `branch` below `before`, oldest first. */
   readonly historyLog: (projectId: string, branch: string, before: number | undefined, limit: number) => Effect.Effect<HistoryLogResult, FinError>;
+  /** As `historyLog`, with only the records naming `asset` (fin-store's `log_of_asset`: an asset's refreshes and what undoes them, 6E Task 29). */
+  readonly assetLog: (projectId: string, branch: string, asset: string, before: number | undefined, limit: number) => Effect.Effect<HistoryLogResult, FinError>;
   /** `meta`'s guard names the caller's credential: refused once it is revoked (review of 5A Tasks 8–9, L1). */
   readonly acknowledgeRewind: (projectId: string, branch: string, generation: number, meta?: CallMeta) => Effect.Effect<boolean, FinError>;
   readonly acknowledgeSalvage: (projectId: string, copy: string, meta?: CallMeta) => Effect.Effect<boolean, FinError>;

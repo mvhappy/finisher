@@ -422,7 +422,7 @@ fn lru_respects_pins() {
 }
 
 /// 6E Task 29: an automatic refresh pins every artifact of the asset's old content for
-/// `refresh:<branch>:<txId>` until it can no longer be undone; another content's are not held.
+/// `refresh:<branch>:<key>` until it can no longer be undone; another content's are not held.
 #[test]
 fn pin_fingerprint_holds_the_old_content_until_released() {
     let fx = Fx::new();
@@ -447,7 +447,7 @@ fn pin_fingerprint_holds_the_old_content_until_released() {
     let g = cache.gc(Some(0)).unwrap();
     assert_eq!(g.evicted, 1);
     assert!(cache.get(&old[0], None).unwrap().is_some());
-    // Per branch too (`refresh:<branch>:<txId>`), released on its own.
+    // Per branch too (`refresh:<branch>:<key>`), released on its own.
     assert_eq!(
         cache.pin_fingerprint("fp:old", "refresh:main:t1").unwrap(),
         2

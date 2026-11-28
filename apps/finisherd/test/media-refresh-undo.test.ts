@@ -1,7 +1,7 @@
 // `media.refresh {action: undo}` (`fin asset refresh <asset> --undo`; owner, 2026-11-28): a person
 // reverts the latest automatic refresh of an asset still in effect, by a revert record of their
 // own (`refresh-undo.ts`), which the aftermath takes as that refresh's undo: the refreshed
-// fingerprint declined, the vetted row back, the `refresh:<txId>` pins released. Over the real
+// fingerprint declined, the vetted row back, the `refresh:<branch>:<key>` pins released. Over the real
 // engine, probe and vetted record (`support/refresh-harness.ts`).
 import type { FinError, Principal } from "@finisher/contracts";
 import { SCHEMA_VERSION } from "@finisher/core-types";
@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import { REFRESH_AUTHOR } from "../src/media/refresh.ts";
+import { holderOf } from "../src/media/refresh-after.ts";
 import { reservedTxId, serverRevert } from "../src/media/refresh-revert.ts";
 import { type MediaRefreshAnswer, type MediaRefreshRequest, mediaRefresh } from "../src/media/refresh-rpc.ts";
 import { writeEntry } from "./support/media-entry.ts";
@@ -65,7 +66,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
       const entry = writeEntry(out, old, { "p.bin": "old" });
       await cache.commit(out, entry, []);
       const { was, txId, to } = await refreshed(s, 5);
-      expect(await cache.pinsOf(entry)).toEqual([`refresh:main:${txId}`]);
+      expect(await cache.pinsOf(entry)).toEqual([holderOf("main", txId)]);
       const a = await undo(s);
       expect(a.assets).toEqual([{ asset: s.asset, fingerprint: to, to: was.fingerprint, refreshUndone: { refreshTxId: txId, txId: expect.stringMatching(new RegExp(`^refresh-undo-[^.]+\\.${s.asset}\\.${txId}$`)), rev: expect.any(Number) } }]);
       // The old fields and streams back, by a record of the person's (not the refresh's stack).

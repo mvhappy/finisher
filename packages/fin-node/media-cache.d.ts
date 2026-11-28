@@ -70,7 +70,7 @@ export declare class MediaCache {
    * meta is answered and the projects are added. Evicts down to the cap afterwards.
    */
   commit(jobOutDir: string, key: string, projects: ReadonlyArray<string>): Promise<EntryMeta>;
-  /** Pins `key` for `holder` (`job:<id>`, `project:<id>`, `http:<id>`, `refresh:<branch>:<txId>`); false when there is no such entry. */
+  /** Pins `key` for `holder` (`job:<id>`, `project:<id>`, `http:<id>`, `refresh:<branch>:<key>`); false when there is no such entry. */
   pin(key: string, holder: string): Promise<boolean>;
   unpin(key: string, holder: string): Promise<boolean>;
   /**
@@ -79,7 +79,7 @@ export declare class MediaCache {
    */
   discard(key: string): Promise<"removed" | "absent" | "held">;
   /**
-   * Pins every entry made from the content `fingerprint` for `holder` (`refresh:<branch>:<txId>`: an
+   * Pins every entry made from the content `fingerprint` for `holder` (`refresh:<branch>:<key>`: an
    * automatic refresh's old content while it can be undone, 6E Task 29); how many it newly pinned.
    */
   pinFingerprint(fingerprint: string, holder: string): Promise<number>;

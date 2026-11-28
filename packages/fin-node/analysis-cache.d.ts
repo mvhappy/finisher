@@ -184,10 +184,10 @@ export declare class AnalysisCache {
   /** Records that `ref` serves `projectId` (reach); false when there is no such entry. */
   serve(projectId: string, ref: string): Promise<boolean>;
   projectsOf(ref: string): Promise<string[]>;
-  /** Pins `ref` for `holder` (`job:<id>`, `project:<id>`, `refresh:<branch>:<txId>`); false when there is no such entry. */
+  /** Pins `ref` for `holder` (`job:<id>`, `project:<id>`, `refresh:<branch>:<key>`); false when there is no such entry. */
   pin(ref: string, holder: string): Promise<boolean>;
   /**
-   * Pins every entry made from the content `fingerprint` for `holder` (`refresh:<branch>:<txId>`: an
+   * Pins every entry made from the content `fingerprint` for `holder` (`refresh:<branch>:<key>`: an
    * automatic refresh's old content while it can be undone, 6E Task 29); how many it newly pinned.
    */
   pinFingerprint(fingerprint: string, holder: string): Promise<number>;

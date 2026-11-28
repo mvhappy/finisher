@@ -6,13 +6,16 @@
 // - **lists it for `fin status`** (`project.status`'s `autoRefreshed`): every `system:refresh` record
 //   committed since the project opened on this server, from the registry's `onCommitted`,
 //   oldest first (at most `REFRESHED_MAX` per project, the oldest dropped);
-// - **reconciles the asset with its log** after every record that updates or removes it (a
+// - **reconciles the asset with its log** after every record that updates, removes or adds it (a
 //   refresh, an undo or redo, which carry the inverse ops, a person's revert, a merge): its
 //   refreshes on that branch are read from the log (`refresh-chain.ts`, the reader `fin asset
 //   refresh --undo` uses too), and from them, nothing kept in memory across records:
 //   - the **old content** of each refresh in effect (the asset's fingerprint at the rev before it,
 //     `snapshotAt`) is pinned in the media cache (proxies, thumbnails, waveforms, PCM feeds) and
-//     the analysis cache for `refresh:<branch>:<txId>`, so an undo finds its caches; this run's
+//     the analysis cache for `refresh:<branch>:<key>` (`holderOf`: `<key>` the first 32 hex digits
+//     of the txId's SHA-256, as a holder's parts are ids and a copy's txId may hold any character
+//     its merge id or pick key does), so an undo finds its caches; a pin is this run's only once
+//     both caches took it (one refused is released and tried again by the next reconcile); this run's
 //     other `refresh:` pins of the asset on that branch go (an undone or reverted refresh, a
 //     removed asset). No cache pin outlives a run, and fin-store keeps no undo horizon, so a pin
 //     otherwise lasts the run;
@@ -22,8 +25,11 @@
 //     keeps its file declined;
 //   - the **vetted row** follows the asset to its fingerprint now, only while it is a refresh's
 //     (`how: refresh`, `by: system`) and both its fingerprint and the asset's are of the asset's
-//     refreshes (one's old or new content), so a later change of the file is still refreshed on
-//     its own (condition 1); a person's `asset.update` to a file no one vetted never becomes vetted.
+//     refreshes: one's new content, or one's old content where a refresh moved from it (a
+//     `system:refresh` edit's, or a copy's that is its root's own: a copy's old content is
+//     whatever the branch held, maybe a person's file no one vetted). So a later change of the
+//     file is still refreshed on its own (condition 1); a person's `asset.update` to a file no one
+//     vetted never becomes vetted, through a copy either.
 //   The vetted row and `declined_files` are per project, not per branch (a schema change for the
 //   owner): a reconcile of one branch moves them for all.
 // - **frees what a review drops**: a `history.drop` record frees this run's pins of the refreshes
@@ -33,13 +39,14 @@
 // and their copies are this module's: a person's confirmed refresh (Task 28, `by: person`) is that
 // person's edit, undone on their own stack, and is neither noticed, listed, pinned nor declined
 // here (spec 6 §31.2). The new content's caches are queued by the media wiring's `onCommitted`.
+import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { CommittedTx } from "@finisher/core-types";
 import type { AnalysisCache, MediaCache } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { DeclinedFiles } from "./declined.ts";
-import { type ChainRefresh, MAX_PAGES, PAGE, readChains, REFRESH_AUTHOR } from "./refresh-chain.ts";
+import { type ChainRefresh, type OriginOf, readChains, REFRESH_AUTHOR } from "./refresh-chain.ts";
 import { assetUpdates } from "./refresh-revert.ts";
 import type { VettedOriginals } from "./vetted.ts";
 
@@ -71,7 +78,7 @@ export interface RefreshDone {
 }
 
 /** What a reconcile reads (the project registry, bound once it runs; a part of one reconciles nothing). */
-export type AftermathRegistry = Partial<Pick<ProjectRegistryShape, "snapshot" | "snapshotAt" | "historyLog" | "txGet">>;
+export type AftermathRegistry = Partial<Pick<ProjectRegistryShape, "snapshot" | "snapshotAt" | "assetLog" | "txGet">>;
 
 export interface RefreshAfterDeps {
   readonly cache: () => Pick<MediaCache, "pinFingerprint" | "release"> | undefined;
@@ -94,7 +101,8 @@ interface Pin {
   readonly fingerprint: string;
 }
 
-const holderOf = (branch: string, txId: string): string => `refresh:${branch}:${txId}`;
+/** The pin holder of refresh `txId` on `branch` (module docs): `refresh:<branch>:<first 32 hex of SHA-256(txId)>`. */
+export const holderOf = (branch: string, txId: string): string => `refresh:${branch}:${createHash("sha256").update(txId).digest("hex").slice(0, 32)}`;
 const keyOf = (projectId: string, rest: string): string => `${projectId}\0${rest}`;
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -109,8 +117,8 @@ export class RefreshAftermath {
   readonly #bare = new Set<string>();
   /** Project and refresh txId → the asset's fingerprint before it (`null`: no longer readable). */
   readonly #from = new Map<string, string | null>();
-  /** Per project: whether an origin txId is a refresh (`refresh-chain.ts`' memo). */
-  readonly #origins = new Map<string, Map<string, boolean>>();
+  /** Per project: what an origin txId is (`refresh-chain.ts`' `originEffect` memo). */
+  readonly #origins = new Map<string, Map<string, OriginOf>>();
   /** Per project: the refreshes a `history.drop` dropped this run, and where each was pinned. */
   readonly #dropped = new Map<string, Map<string, Array<{ branch: string; asset: string }>>>();
   /** Project and branch → the assets waiting for a reconcile, and the run draining them. */
@@ -150,22 +158,20 @@ export class RefreshAftermath {
     try {
       this.#note(projectId, c);
       this.#drop(projectId, c);
-      const removed = c.diff.changes.filter((ch) => ch.kind === "asset" && ch.change === "removed").map((ch) => ch.id);
-      const touched = [...new Set([...assetUpdates(c).map((u) => u.asset), ...removed])];
+      // Removed, or added (an undo of a removal puts the asset and its refreshes back).
+      const comeOrGone = c.diff.changes.filter((ch) => ch.kind === "asset" && (ch.change === "removed" || ch.change === "added")).map((ch) => ch.id);
+      const touched = [...new Set([...assetUpdates(c).map((u) => u.asset), ...comeOrGone])];
       if (touched.length > 0) void this.#enqueue(projectId, c.tx.branch, touched);
     } catch (e) {
       this.#deps.log(`media: a refresh's aftermath was not updated for a record: ${message(e)}`);
     }
   }
 
-  /** Until no reconcile is waiting or running (of `projectId`, and on `branch`, when given). */
+  /** Until the reconciles running when called (of `projectId`, and on `branch`, when given) are done, with what each had queued; not the ones started since. */
   async settle(projectId?: string, branch?: string): Promise<void> {
     const want = projectId === undefined ? undefined : branch === undefined ? `${projectId}\0` : keyOf(projectId, branch);
-    for (;;) {
-      const runs = [...this.#running].filter(([k]) => want === undefined || (branch === undefined ? k.startsWith(want) : k === want)).map(([, p]) => p);
-      if (runs.length === 0) return;
-      await Promise.all(runs);
-    }
+    const runs = [...this.#running].filter(([k]) => want === undefined || (branch === undefined ? k.startsWith(want) : k === want)).map(([, p]) => p);
+    await Promise.all(runs);
   }
 
   #note(projectId: string, c: CommittedTx): void {
@@ -218,7 +224,7 @@ export class RefreshAftermath {
   /** `assets` on `branch` against the branch's log (module docs). */
   async #reconcile(projectId: string, branch: string, assets: ReadonlyArray<string>): Promise<void> {
     const r = this.#deps.registry?.();
-    if (r?.snapshot === undefined || r.snapshotAt === undefined || r.historyLog === undefined || r.txGet === undefined) return;
+    if (r?.snapshot === undefined || r.snapshotAt === undefined || r.assetLog === undefined || r.txGet === undefined) return;
     const registry = r as Required<AftermathRegistry>;
     let origins = this.#origins.get(projectId);
     if (origins === undefined) this.#origins.set(projectId, (origins = new Map()));
@@ -235,28 +241,32 @@ export class RefreshAftermath {
         if (present.length === 0) return;
         const read = yield* readChains(registry, projectId, branch, snap.rev, present, memo);
         if (!read.complete) {
-          const why = read.why === "cap" ? `holds more than ${MAX_PAGES * PAGE} records since it was added` : "is cut short (compacted)";
-          self.#deps.log(`media: the refreshes of ${present.length === 1 ? `asset ${present[0]}` : `assets ${present.join(", ")}`} on branch ${branch} were not reconciled: its log ${why}; their pins, declined files and vetted row are left as they are`);
+          self.#deps.log(`media: the refreshes of ${present.length === 1 ? `asset ${present[0]}` : `assets ${present.join(", ")}`} on branch ${branch} were not reconciled: its log has a gap (the project database needs a rebuild); their pins, declined files and vetted row are left as they are`);
           return;
         }
         for (const a of present) {
           const chain = read.chains.get(a) ?? [];
           const from = new Map<string, string>();
+          // The fingerprints a refresh moved from: a `system:refresh` edit's, and a copy's that is its root's own.
+          const vetted = new Set<string>();
           for (const x of chain) {
-            const f = yield* self.#fromOf(registry, projectId, branch, a, x);
-            if (f !== undefined) from.set(x.txId, f);
+            const f = yield* self.#fromOf(registry, projectId, branch, a, x.txId, x.rev);
+            if (f === undefined) continue;
+            from.set(x.txId, f);
+            const root = x.root === undefined ? f : yield* self.#fromOf(registry, projectId, x.root.branch, a, x.root.txId, x.root.rev);
+            if (root === f) vetted.add(f);
           }
-          yield* Effect.promise(() => self.#apply(projectId, branch, a, now(a)!, chain, from));
+          yield* Effect.promise(() => self.#apply(projectId, branch, a, now(a)!, chain, from, vetted));
         }
       }),
     );
   }
 
-  /** The fingerprint of `asset` before refresh `x` (the rev before it), memoised; `undefined` when the store can no longer rebuild it. */
-  #fromOf(registry: Required<AftermathRegistry>, projectId: string, branch: string, asset: string, x: ChainRefresh): Effect.Effect<string | undefined> {
-    const k = keyOf(projectId, x.txId);
+  /** The fingerprint of `asset` on `branch` before record `txId` at `rev` (the rev before it), memoised; `undefined` when the store can no longer rebuild it. */
+  #fromOf(registry: Required<AftermathRegistry>, projectId: string, branch: string, asset: string, txId: string, rev: number): Effect.Effect<string | undefined> {
+    const k = keyOf(projectId, txId);
     if (this.#from.has(k)) return Effect.succeed(this.#from.get(k) ?? undefined);
-    return registry.snapshotAt(projectId, branch, x.rev - 1).pipe(
+    return registry.snapshotAt(projectId, branch, rev - 1).pipe(
       Effect.map((s) => {
         const f = ((s.project ?? {}) as { assets?: Record<string, { fingerprint?: unknown }> }).assets?.[asset]?.fingerprint;
         const from = typeof f === "string" ? f : null;
@@ -271,7 +281,7 @@ export class RefreshAftermath {
   }
 
   /** One asset's pins, declines and vetted row from its refreshes on `branch` (module docs). */
-  async #apply(projectId: string, branch: string, asset: string, current: string, chain: ReadonlyArray<ChainRefresh>, from: ReadonlyMap<string, string>): Promise<void> {
+  async #apply(projectId: string, branch: string, asset: string, current: string, chain: ReadonlyArray<ChainRefresh>, from: ReadonlyMap<string, string>, movedFrom: ReadonlySet<string>): Promise<void> {
     const dropped = this.#dropped.get(projectId);
     const want = new Map<string, Pin>();
     for (const x of chain) {
@@ -282,7 +292,7 @@ export class RefreshAftermath {
     for (const x of chain) if (!x.inEffect) this.#decline(projectId, asset, x.to);
     const vetted = this.#deps.vetted;
     const row = vetted?.get(projectId, asset);
-    const known = new Set([...chain.map((x) => x.to), ...from.values()]);
+    const known = new Set([...chain.map((x) => x.to), ...movedFrom]);
     if (row !== undefined && row.how === "refresh" && row.by === "system" && row.fingerprint !== current && known.has(row.fingerprint) && known.has(current)) vetted!.followed(projectId, asset, row.fingerprint, current);
   }
 
@@ -294,16 +304,35 @@ export class RefreshAftermath {
     await Promise.all(work);
   }
 
-  /** The old content `p` pinned in both caches for `holder` (each best effort, logged); kept without a cache, and pinned by a later reconcile once one is up. */
+  /**
+   * The old content `p` pinned in both caches for `holder`, this run's once both took it; one
+   * refused is logged and released, and the next reconcile tries again. Kept without a cache, and
+   * pinned by a later reconcile once one is up.
+   */
   async #pin(holder: string, p: Pin): Promise<void> {
     const caches = [[this.#deps.cache(), "caches"], [this.#deps.analysis?.(), "analysis artifacts"]] as const;
-    this.#pins.set(holder, p);
     if (caches.every(([c]) => c === undefined)) {
+      this.#pins.set(holder, p);
       this.#bare.add(holder);
       return;
     }
-    this.#bare.delete(holder);
-    await Promise.all(caches.map(([c, what]) => c?.pinFingerprint(p.fingerprint, holder).catch((e: unknown) => this.#deps.log(`media: the old ${what} of asset ${p.asset} were not kept for an undo: ${message(e)}`))));
+    const took = await Promise.all(
+      caches.map(([c, what]) =>
+        c === undefined
+          ? true
+          : c.pinFingerprint(p.fingerprint, holder).then(
+              () => true,
+              (e: unknown) => {
+                this.#deps.log(`media: the old ${what} of asset ${p.asset} were not kept for an undo: ${message(e)}`);
+                return false;
+              },
+            ),
+      ),
+    );
+    if (took.every(Boolean)) {
+      this.#pins.set(holder, p);
+      this.#bare.delete(holder);
+    } else await this.#release(holder);
   }
 
   async #release(holder: string): Promise<void> {

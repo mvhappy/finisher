@@ -365,7 +365,7 @@ fn pinned_not_evicted() {
 }
 
 /// 6E Task 29: an automatic refresh pins every entry of the old content,
-/// `refresh:<branch>:<txId>` (or `refresh:<txId>`), until it can no longer be undone.
+/// `refresh:<branch>:<key>` (or `refresh:<txId>`), until it can no longer be undone.
 #[test]
 fn refresh_pins_every_entry_of_a_fingerprint() {
     let fx = Fx::new();
@@ -377,7 +377,7 @@ fn refresh_pins_every_entry_of_a_fingerprint() {
     assert_eq!(c.pin_fingerprint(&fp_a, "refresh:01jtx").unwrap(), 0);
     assert_eq!(c.pin_fingerprint("fp2:none", "refresh:01jtx").unwrap(), 0);
     assert!(c.pin_fingerprint(&fp_a, "refresh:").is_err());
-    // Per branch: `refresh:<branch>:<txId>`, each part an id.
+    // Per branch: `refresh:<branch>:<key>`, each part an id.
     assert_eq!(c.pin_fingerprint(&fp_a, "refresh:main:01jtx").unwrap(), 1);
     for bad in [
         "refresh:main:",

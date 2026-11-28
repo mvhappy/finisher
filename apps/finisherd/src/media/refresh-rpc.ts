@@ -47,7 +47,7 @@ export interface MediaRefreshRequest {
 
 export interface MediaRefreshDeps extends RefreshDeps {
   /** The log too: `undo` finds the refresh there (`refresh-undo.ts`). */
-  readonly registry: RefreshDeps["registry"] & Pick<ProjectRegistryShape, "historyLog" | "snapshotAt" | "txGet">;
+  readonly registry: RefreshDeps["registry"] & Pick<ProjectRegistryShape, "assetLog" | "snapshotAt" | "txGet">;
   readonly vetted?: Pick<VettedOriginals, "refreshed">;
   /** Where a keep is remembered (`declined.ts`); without it a keep is refused as unavailable. */
   readonly declined?: Pick<DeclinedFiles, "add">;

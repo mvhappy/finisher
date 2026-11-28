@@ -6,14 +6,15 @@
 // (`refresh-revert.ts`' `revertTxId`; only the server writes one: the registry refuses it from any
 // other request, `reservedTxId`). The aftermath reads that record as an undo of the refresh, as
 // for an undo on its own stack: the refreshed fingerprint declined, the vetted row back on the old
-// one, its `refresh:<branch>:<txId>` pins (media and analysis) released.
+// one, its `refresh:<branch>:<key>` pins (media and analysis) released.
 //
-// The refresh is the newest of the asset's refreshes on the branch still in effect, read from its
-// log (`refresh-chain.ts`, the aftermath's reader too): a `system:refresh` edit, or a merge or
+// The refresh is the newest of the asset's refreshes on the branch still in effect, read from the
+// asset's records on its log (`refresh-chain.ts`, the aftermath's reader too: only the records
+// naming the asset, however long the project's log): a `system:refresh` edit, or a merge or
 // cherry-pick copy of one, neither undone nor reverted since, down any chain of undos and redos.
 // A second `--undo` so goes one refresh further back. What the asset held before it is the project at the refresh's rev less one, as the store rebuilds it at the current
 // model: every op since the asset was added counts (`asset.reprobe`, `asset.hash`, …).
-// - None, a log too long (`MAX_PAGES`) or cut short to read back to its refreshes, or a state
+// - None, a log with a gap (the store's `DB_ERROR`: a database to rebuild), or a state
 //   before it the store can no longer rebuild (`REV_UNAVAILABLE`, after a compaction):
 //   `INVALID_REQUEST {field: action, reason: nothingToUndo}`.
 // - The asset's record no longer holds that refresh's fingerprint (something moved it on):
@@ -33,7 +34,7 @@ import { revertTxId, serverRevert } from "./refresh-revert.ts";
 import { type AssetRecord, PROBE_FIELDS } from "./refresh-op.ts";
 
 export interface RefreshUndoDeps {
-  readonly registry: Pick<ProjectRegistryShape, "snapshot" | "snapshotAt" | "commit" | "historyLog" | "txGet">;
+  readonly registry: Pick<ProjectRegistryShape, "snapshot" | "snapshotAt" | "commit" | "assetLog" | "txGet">;
 }
 
 export interface RefreshUndoRequest {
@@ -84,7 +85,7 @@ export function undoRefresh(deps: RefreshUndoDeps, req: RefreshUndoRequest): Eff
     }
     const found = yield* findRefresh(deps, req.projectId, req.branch, req.asset);
     if (found === undefined) return yield* Effect.fail(nothing(req.asset, ""));
-    if (found === "incomplete") return yield* Effect.fail(nothing(req.asset, ": its log is too long or too short to read back to its refreshes"));
+    if (found === "incomplete") return yield* Effect.fail(nothing(req.asset, ": its log has a gap (fin project rebuild mends the database)"));
     const refreshTxId = found.txId;
     if (req.expectRefresh !== undefined && req.expectRefresh !== refreshTxId) {
       return yield* Effect.fail(finError("INVALID_REQUEST", `the latest refresh of asset ${req.asset} is ${refreshTxId}, not the one shown`, { field: "expect", reason: "changed", asset: req.asset, txId: refreshTxId, expected: req.expectRefresh }, "run fin asset refresh --undo again and confirm what it lists now"));

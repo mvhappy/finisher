@@ -2,7 +2,7 @@
 //! `store.rs`): pins, the status, the cap and eviction.
 //!
 //! - **Pins:** `job:<id>` (a running job's input), `project:<id>` (an artifact an open
-//!   project's captions cite) and `refresh:<branch>:<txId>` (every artifact made from an automatically
+//!   project's captions cite) and `refresh:<branch>:<key>` (every artifact made from an automatically
 //!   refreshed asset's old content, kept while the refresh can be undone: 6E Task 29,
 //!   [`Cache::pin_fingerprint`]) hold an entry against eviction; none outlives a server run.
 //! - **Eviction:** least recently used first, unpinned only, down to the cap
@@ -15,8 +15,9 @@ use fin_core::analysis::ArtifactRef;
 
 use super::store::{Cache, DEFAULT_CAP, GcResult, Status, bad, remove_any, valid_id};
 
-/// A pin holder: `job:<id>`, `project:<id>` or `refresh:<branch>:<txId>` (`refresh:<txId>`,
-/// as before branches, too).
+/// A pin holder: `job:<id>`, `project:<id>` or `refresh:<branch>:<key>` (`refresh:<txId>`,
+/// as before branches, too); each part an id (finisherd's `<key>`: the SHA-256 of the refresh's
+/// txId, its first 32 hex digits).
 pub fn check_holder(holder: &str) -> Result<(), CoreError> {
     let refresh = holder.strip_prefix("refresh:").is_some_and(|r| {
         r.split_once(':')
@@ -32,7 +33,7 @@ pub fn check_holder(holder: &str) -> Result<(), CoreError> {
     } else {
         Err(bad(
             "holder",
-            "a pin holder is job:<id>, project:<id> or refresh:<branch>:<txId>",
+            "a pin holder is job:<id>, project:<id> or refresh:<branch>:<key>",
         ))
     }
 }
@@ -47,7 +48,7 @@ impl Cache {
         }
     }
 
-    /// Pins every entry made from the source with `fingerprint` for `holder` (`refresh:<branch>:<txId>`,
+    /// Pins every entry made from the source with `fingerprint` for `holder` (`refresh:<branch>:<key>`,
     /// 6E Task 29: an automatically refreshed asset's old content, while the refresh can be
     /// undone); how many it newly pinned.
     pub fn pin_fingerprint(&mut self, fingerprint: &str, holder: &str) -> Result<u64, CoreError> {
