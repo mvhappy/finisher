@@ -155,9 +155,9 @@ fn sp2_fixture_migrates_to_identical_state() {
     assert_eq!(pragma(&conn, "user_version"), i64::from(DB_VERSION));
     assert_eq!(pragma(&conn, "application_id"), i64::from(APPLICATION_ID));
     assert!(!columns(&conn, "txs").contains(&"json".to_string()));
-    // Migrations 0002 to 0017 run after 0001.
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("17"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("17"));
+    // Migrations 0002 to 0018 run after 0001.
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("18"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("18"));
     assert!(
         meta(&conn, "lastOpenedBy")
             .unwrap()
@@ -307,8 +307,8 @@ fn fresh_and_migrated_schemas_match() {
     for table in ["segments", "lease_state", "quarantine"] {
         assert!(!columns(&a, table).is_empty(), "{table}");
     }
-    assert_eq!(meta(&a, "formatVersion").as_deref(), Some("17"));
-    assert_eq!(meta(&a, "minReaderVersion").as_deref(), Some("17"));
+    assert_eq!(meta(&a, "formatVersion").as_deref(), Some("18"));
+    assert_eq!(meta(&a, "minReaderVersion").as_deref(), Some("18"));
     let created_by = meta(&a, "createdBy").unwrap();
     assert_eq!(
         created_by,
@@ -324,7 +324,7 @@ fn migration_backs_up_first() {
     drop(sp2.open().unwrap());
     let names = backup_names(&sp2.backups());
     assert_eq!(names.len(), 1, "{names:?}");
-    assert!(names[0].starts_with("pre-migrate-0-17-"), "{names:?}");
+    assert!(names[0].starts_with("pre-migrate-0-18-"), "{names:?}");
     assert!(names[0].ends_with(".fdb"), "{names:?}");
     // The backup is the database as it was before the first step.
     let conn = read_only(&sp2.backups().join(&names[0]));
@@ -768,8 +768,8 @@ fn rows(conn: &Connection, table: &str) -> Vec<Vec<Option<String>>> {
 }
 
 /// What the frozen migrations from a fixture's database leave (plan 4C Decision 3, plan 5E
-/// Decision 4, spec §5.12.2, §5.13): the fixture opened, migrated from `from` to version 17:
-/// `user_version` 17, the version `meta` keys `"17"`, the tables of before plus `added` only, and
+/// Decision 4, spec §5.12.2, §5.13): the fixture opened, migrated from `from` to version 18:
+/// `user_version` 18, the version `meta` keys `"18"`, the tables of before plus `added` only, and
 /// every stored record, diff, snapshot and branch row as stored.
 fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
     let id = fin_store::read_project_file(folder).unwrap().id;
@@ -789,9 +789,9 @@ fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
     };
     drop(Store::open_with(data, folder, opts).unwrap());
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 17);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("17"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("17"));
+    assert_eq!(pragma(&conn, "user_version"), 18);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("18"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("18"));
     let mut want: Vec<String> = schema_before.iter().map(|(n, _)| n.clone()).collect();
     want.extend(added.iter().map(|n| n.to_string()));
     want.sort();
@@ -828,7 +828,7 @@ fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
         .unwrap();
     assert_eq!(n, 0, "no drop record before 5E");
     let names = backup_names(&db.parent().unwrap().join("backups"));
-    let prefix = format!("pre-migrate-{from}-17-");
+    let prefix = format!("pre-migrate-{from}-18-");
     assert!(
         names.len() == 1 && names[0].starts_with(&prefix),
         "{names:?}"
@@ -860,87 +860,87 @@ const ADDED: &[&str] = &[
 /// model-v11 bump), 0016 (U2 stage 3) and 0017 (the model-v13 bump) are frozen: on the 4B fixture (a v2 database) they
 /// add exactly the tables and indexes in `ADDED` and change nothing else.
 #[test]
-fn migrations_0003_to_0017_are_frozen() {
+fn migrations_0003_to_0018_are_frozen() {
     let tmp = tempfile::tempdir().unwrap();
     let (data, folder) = integration_support::fixture_4b(tmp.path());
     assert_frozen_from(&data, &folder, 2, ADDED);
 }
 
-/// Migrations 0004 to 0017 are frozen: on the 4C fixture (a v3 database) they add exactly
+/// Migrations 0004 to 0018 are frozen: on the 4C fixture (a v3 database) they add exactly
 /// the tables and indexes in `ADDED` and change nothing else.
 #[test]
-fn migrations_0004_to_0017_are_frozen() {
+fn migrations_0004_to_0018_are_frozen() {
     let tmp = tempfile::tempdir().unwrap();
     let (data, folder) = integration_support::fixture_4c(tmp.path());
     assert_frozen_from(&data, &folder, 3, ADDED);
 }
 
-/// Migrations 0005 to 0017: a 5E database (version 4) becomes version 17 with only the
+/// Migrations 0005 to 0018: a 5E database (version 4) becomes version 18 with only the
 /// version keys changed.
 #[test]
 fn migration_0005_from_a_v4_database() {
     bump_only_from(4);
 }
 
-/// Migrations 0006 to 0017 (spec §5.13): a keyframe-ids database (version 5) becomes version
-/// 17 with only the version keys changed.
+/// Migrations 0006 to 0018 (spec §5.13): a keyframe-ids database (version 5) becomes version
+/// 18 with only the version keys changed.
 #[test]
 fn migration_0006_from_a_v5_database() {
     bump_only_from(5);
 }
 
-/// Migrations 0007 to 0017 (plan 6B-1 Task 11): a model-v4 database (version 6) becomes
-/// version 17 with only the version keys changed.
+/// Migrations 0007 to 0018 (plan 6B-1 Task 11): a model-v4 database (version 6) becomes
+/// version 18 with only the version keys changed.
 #[test]
 fn migration_0007_from_a_v6_database() {
     bump_only_from(6);
 }
 
-/// Migrations 0008 to 0017 (plan 6C Task 5): a model-v5 database (version 7) becomes version
-/// 17 with only the version keys changed.
+/// Migrations 0008 to 0018 (plan 6C Task 5): a model-v5 database (version 7) becomes version
+/// 18 with only the version keys changed.
 #[test]
 fn migration_0008_from_a_v7_database() {
     bump_only_from(7);
 }
 
-/// Migrations 0009 to 0017 (plan 6D Task 4): a model-v6 database (version 8) becomes version
-/// 17 with only the version keys changed (a database with `id_counters` already, as a fresh one
+/// Migrations 0009 to 0018 (plan 6D Task 4): a model-v6 database (version 8) becomes version
+/// 18 with only the version keys changed (a database with `id_counters` already, as a fresh one
 /// has it).
 #[test]
 fn migration_0009_from_a_v8_database() {
     bump_only_from(8);
 }
 
-/// Migrations 0010 to 0017 (plan 7G Task 9, version only): a model-v7 database (version 9)
-/// becomes version 17 with only the version keys changed.
+/// Migrations 0010 to 0018 (plan 7G Task 9, version only): a model-v7 database (version 9)
+/// becomes version 18 with only the version keys changed.
 #[test]
 fn migration_0010_from_a_v9_database() {
     bump_only_from(9);
 }
 
-/// Migrations 0011 to 0017 (U2 stage 1, spec 4 §4.9.5): an `asset.update` database (version
-/// 10) becomes version 17.
+/// Migrations 0011 to 0018 (U2 stage 1, spec 4 §4.9.5): an `asset.update` database (version
+/// 10) becomes version 18.
 #[test]
 fn migration_0011_from_a_v10_database() {
     bump_only_from(10);
 }
 
-/// Migrations 0012 to 0017 (plan arch-schema9 Task 8): a model-v8 database (version 11)
-/// becomes version 17 with only the version keys changed (a fresh database has `txs_newer`).
+/// Migrations 0012 to 0018 (plan arch-schema9 Task 8): a model-v8 database (version 11)
+/// becomes version 18 with only the version keys changed (a fresh database has `txs_newer`).
 #[test]
 fn migration_0012_from_a_v11_database() {
     bump_only_from(11);
 }
 
 /// Migrations 0013 (U2 stage 2, spec 4 §4.9.5, version only), 0014, 0015 and 0016: a model-v9
-/// database (version 12) becomes version 17 with only the version keys changed (a fresh
+/// database (version 12) becomes version 18 with only the version keys changed (a fresh
 /// database has `record_links_present` and `lease_branches`).
 #[test]
 fn db_version_only_migration() {
     bump_only_from(12);
 }
 
-/// Migration 0014 (#639, the `present` mark): a version-13 database becomes version 17 with the
+/// Migration 0014 (#639, the `present` mark): a version-13 database becomes version 18 with the
 /// version keys and the partial index `record_links_present`, nothing else; the marks along a
 /// lineage are read through it.
 #[test]
@@ -957,7 +957,7 @@ fn migration_0014_adds_the_present_index() {
         .unwrap();
     drop(Store::open(&data, &dir).unwrap());
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 17);
+    assert_eq!(pragma(&conn, "user_version"), 18);
     let plan: Vec<String> = conn
         .prepare(
             "EXPLAIN QUERY PLAN SELECT targets FROM record_links
@@ -1030,8 +1030,8 @@ fn a_db_12_database_indexes_records_by_model_version() {
     assert!(plan.iter().any(|p| p.contains("txs_newer")), "{plan:?}");
 }
 
-/// A fresh database set back to version `from` (header and `meta`) opens at version 17, with
-/// its tables and rows as they were and a `pre-migrate-<from>-17-` backup.
+/// A fresh database set back to version `from` (header and `meta`) opens at version 18, with
+/// its tables and rows as they were and a `pre-migrate-<from>-18-` backup.
 fn bump_only_from(from: u32) {
     let (_tmp, data, dir, db) = fresh();
     {
@@ -1051,9 +1051,9 @@ fn bump_only_from(from: u32) {
     drop(before);
     drop(Store::open(&data, &dir).unwrap());
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 17);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("17"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("17"));
+    assert_eq!(pragma(&conn, "user_version"), 18);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("18"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("18"));
     assert_eq!(schema(&conn), schema_before);
     assert_eq!(rows(&conn, "txs"), txs);
     assert_eq!(rows(&conn, "snapshots"), snapshots);
@@ -1061,31 +1061,38 @@ fn bump_only_from(from: u32) {
     assert!(
         names
             .iter()
-            .any(|n| n.starts_with(&format!("pre-migrate-{from}-17-"))),
+            .any(|n| n.starts_with(&format!("pre-migrate-{from}-18-"))),
         "{names:?}"
     );
 }
 
 /// Migration 0015 (#724, `track.closeRange`, version only): a version-14 database becomes
-/// version 17 with only the version keys changed.
+/// version 18 with only the version keys changed.
 #[test]
 fn migration_0015_from_a_v14_database() {
     bump_only_from(14);
 }
 
 /// Migration 0017 (#728, the merge-source bump, version only): a version-16 database becomes
-/// version 17 with only the version keys changed.
+/// version 18 with only the version keys changed.
 #[test]
 fn migration_0017_from_a_v16_database() {
     bump_only_from(16);
 }
 
-/// Migration 0016 (U2 stage 3, spec 4 §4.9.5): a version-15 database becomes version 17 (0017
+/// Migration 0018 (6E Task 28, the `item.relink` bump, version only): a version-17 database
+/// becomes version 18 with only the version keys changed.
+#[test]
+fn migration_0018_from_a_v17_database() {
+    bump_only_from(17);
+}
+
+/// Migration 0016 (U2 stage 3, spec 4 §4.9.5): a version-15 database becomes version 18 (0017 and 0018
 /// after it) with the version keys and the table `lease_branches(branch TEXT PRIMARY KEY, epoch INTEGER NOT
 /// NULL)`, empty, nothing else (no `run`, no `released`: the folder's record is the authority).
 #[test]
 fn migration_0016_adds_lease_branches() {
-    assert_eq!(DB_VERSION, 17);
+    assert_eq!(DB_VERSION, 18);
     bump_only_from(15);
     let (_tmp, data, dir, db) = fresh();
     let fresh_schema = schema(&read_only(&db));
@@ -1107,8 +1114,8 @@ fn migration_0016_adds_lease_branches() {
         .unwrap();
     drop(Store::open(&data, &dir).unwrap());
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 17);
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("17"));
+    assert_eq!(pragma(&conn, "user_version"), 18);
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("18"));
     assert_eq!(schema(&conn), fresh_schema, "as a fresh database has it");
     assert_eq!(columns(&conn, "lease_branches"), ["branch", "epoch"]);
     let n: i64 = conn
@@ -1117,22 +1124,22 @@ fn migration_0016_adds_lease_branches() {
     assert_eq!(n, 0, "no floor before stage 3");
 }
 
-/// A database with #728's merge-source bump says `user_version` 17 and `minReaderVersion` "17",
-/// so a reader before it (N = 16) refuses it (`DB_TOO_NEW`, untouched;
-/// `migrations::m0016_branch_leases::tests` pins the step before it with its old constant).
-/// Shown here one version up, through the refusal helper: this reader (N = 17) refuses a
-/// breaking version 18. Since arch D39 the floor decides, not the version: a version 18 at
-/// floor 17 opens (`newer_db_with_a_readable_floor_opens_untouched`).
+/// A database with the `item.relink` bump (6E Task 28) says `user_version` 18 and
+/// `minReaderVersion` "18", so a reader before it (N = 17) refuses it (`DB_TOO_NEW`, untouched;
+/// `migrations::m0016_branch_leases::tests` pins an earlier step with its old constant). Shown
+/// here one version up, through the refusal helper: this reader (N = 18) refuses a breaking
+/// version 19. Since arch D39 the floor decides, not the version: a version 19 at floor 18
+/// opens (`newer_db_with_a_readable_floor_opens_untouched`).
 #[test]
-fn db_v17_is_refused_by_a_v16_reader() {
+fn db_v18_is_refused_by_a_v17_reader() {
     let (_tmp, _data, _dir, db) = fresh();
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 17);
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("17"));
+    assert_eq!(pragma(&conn, "user_version"), 18);
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("18"));
     drop(conn);
-    assert_eq!(DB_VERSION, 17);
+    assert_eq!(DB_VERSION, 18);
     for e in refused(
-        "PRAGMA user_version = 18; UPDATE meta SET value = '18' WHERE key = 'minReaderVersion'",
+        "PRAGMA user_version = 19; UPDATE meta SET value = '19' WHERE key = 'minReaderVersion'",
     ) {
         assert_eq!(e.code, "DB_TOO_NEW");
         assert_eq!(
@@ -1141,12 +1148,12 @@ fn db_v17_is_refused_by_a_v16_reader() {
                 e.details["minReaderVersion"].clone(),
                 e.details["supported"].clone()
             ),
-            (18.into(), 18.into(), 17.into())
+            (19.into(), 19.into(), 18.into())
         );
     }
-    for e in refused("UPDATE meta SET value = '18' WHERE key = 'minReaderVersion'") {
+    for e in refused("UPDATE meta SET value = '19' WHERE key = 'minReaderVersion'") {
         assert_eq!(e.code, "DB_TOO_NEW");
-        assert_eq!(e.details["minReaderVersion"], 18);
+        assert_eq!(e.details["minReaderVersion"], 19);
     }
 }
 

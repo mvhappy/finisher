@@ -70,7 +70,8 @@ pub use transition_kind::{
 /// the ops `mask.add`, `mask.update`, `mask.move` and `mask.drop` (arch D47, #314; an additive
 /// step: the ops write only the list and its keyframes). 13: a merged caption has no source,
 /// and `caption.merge`'s internal `keepSource` for merges stored before (#728; a breaking step:
-/// an existing op changes meaning).
+/// an existing op changes meaning). 14: the op `item.relink` (6E Task 28, OD2d; a breaking step:
+/// it changes the asset of an item older readers know).
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION;
 /// Version of the serialized model and op format: under the test-only skew features (#317),
@@ -80,7 +81,7 @@ pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION + 1;
 
 /// The schema of the real model steps: [`SCHEMA_VERSION`] in every build but the test-only
 /// skew ones (#317), whose synthetic step goes from here. A real bump changes this one.
-pub const REAL_SCHEMA_VERSION: u32 = 13;
+pub const REAL_SCHEMA_VERSION: u32 = 14;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the
 /// last breaking step of the upgrade tables.
