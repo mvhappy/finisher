@@ -31,8 +31,10 @@ export interface AnalyzerRow {
   /** The permissions its plugin's owner approved for this version. */
   readonly grants: ReadonlyArray<Permission>;
   readonly contribution: AnalyzerContribution;
-  /** The manifest's models this analyzer names, in its order. */
+  /** The manifest's models this analyzer names, in its order; a run's, the subset it uses (`model-choice.ts`). */
   readonly models: ReadonlyArray<ModelRef>;
+  /** Every model the analyzer names, when `models` is a run's subset (8C Task 29). */
+  readonly allModels?: ReadonlyArray<ModelRef>;
 }
 
 /** The analyzers enabled for a project (`undefined`: a library file's, no project). */

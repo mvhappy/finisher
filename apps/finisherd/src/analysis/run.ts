@@ -3,7 +3,10 @@
 // 1. **The input**: the asset (a clip's asset) on the branch, by the fingerprint its record holds.
 // 2. **The language**: the request's, else the project's content language (`contentLanguageOf`,
 //    arch §17.1), in fin-core's one spelling; none: the analyzer detects it.
-// 3. **The analyzer** (`chooseAnalyzer`), its **params** (`resolveAnalyzerParams`), the feed's
+// 3. **The analyzer** (`chooseAnalyzer`), **its models** (8C Task 29, `model-choice.ts`: the
+//    chosen ones serving the language; with none asked, the one available language is forced,
+//    or two or more detect on their models' union; none chosen is `MODEL_MISSING` naming the
+//    picker), its **params** (`resolveAnalyzerParams`), the feed's
 //    plan (6C's `pcm16m` decoder class, no decode) and this host's **runtime class**: the
 //    **recipe** and its artifact id (`recipe.ts`), computed here, never by the plugin.
 // 4. **The evidence** (`fingerprintReach`, Gitea #684, the live check allowed) that the project
@@ -35,6 +38,7 @@ import { ownerOf } from "../jobs/access.ts";
 import { analyzeSubmitAs } from "./run-submit.ts";
 import type { AnalysesService } from "./api.ts";
 import { type AnalyzerRow, chooseAnalyzer } from "./choose.ts";
+import { type ModelChoiceView, PICKER_FIX, type Selection, selectModels } from "./model-choice.ts";
 import type { Making, MakingNote } from "./making.ts";
 import type { MakingModels } from "./models.ts";
 import type { OrtRuntime } from "./ort.ts";
@@ -115,8 +119,11 @@ export interface RunDeps {
   /** The input the submitted job may read (`calls-analysis.ts` `admit`). */
   readonly admit: (job: string, fingerprint: string) => void;
   readonly ort: () => OrtRuntime | FinError;
-  /** The model manager's `need` (none: an analyzer that declares models cannot run here); `fetch: false` starts none. */
-  readonly models?: { readonly need: (plugin: string, ids: ReadonlyArray<string>, opts?: { readonly fetch?: boolean }) => Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> };
+  /**
+   * The model manager (none: an analyzer that declares models cannot run here): `need`
+   * (`fetch: false` starts none) and the choice (`chosen`, `ready`: 8C Task 29).
+   */
+  readonly models?: { readonly need: (plugin: string, ids: ReadonlyArray<string>, opts?: { readonly fetch?: boolean }) => Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> } & ModelChoiceView;
   /** Whether `principal` is a plan-mode agent session, by the server's own session record (never the request). */
   readonly planSession?: (principal: Principal) => boolean;
   /** The project's content language (arch §17.1); none until that setting exists. */
@@ -175,7 +182,9 @@ const unverified = (asset: string, kind: string): FinError =>
  */
 export const jobError = (job: JobView): FinError => {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the analysis ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details ?? {}, e.fix);
+  if (e === undefined || e === null) return finError("JOB_FAILED", `the analysis ended ${job.state}`, { job: job.id, state: job.state });
+  // A detected language whose models are not chosen (8C Task 29): the job's error has no fix field; the picker is it.
+  return finErrorRaw(e.code, e.message, e.details ?? {}, e.fix ?? (e.code === "ANALYSIS_LANGUAGE_NOT_CHOSEN" ? PICKER_FIX : undefined));
 };
 
 /**
@@ -194,9 +203,21 @@ export function needModels(deps: Pick<RunDeps, "models" | "planSession">, princi
       "MODEL_MISSING",
       `models ${names.join(", ")} are not ready on this server, and a plan session never downloads them`,
       { models: [...names] },
-      `a draft or auto session, or the user, fetches them (fin models fetch ${names.join(" ")}, or the models UI); then run this again`,
+      `a draft or auto session, or a person, fetches them: ${PICKER_FIX}`,
     );
   });
+}
+
+/**
+ * The models a run of `row` in `language` uses (8C Task 29, `model-choice.ts`): `row` narrowed
+ * to them, and the language it forces (a detecting run with one available language). An
+ * analyzer that declares none runs as it is.
+ */
+export function selectionOf(deps: Pick<RunDeps, "models">, row: AnalyzerRow, language: string | undefined): Effect.Effect<Selection, FinError> {
+  if (row.models.length === 0) return Effect.succeed({ row, ...(language === undefined ? {} : { language }) });
+  if (deps.models === undefined) return Effect.fail(finError("MODEL_MISSING", "this server has no model store", { models: row.models.map((m) => m.id) }));
+  const got = selectModels(row, language, deps.models);
+  return "code" in got ? Effect.fail(got as FinError) : Effect.succeed(got.language === undefined && language !== undefined ? { ...got, language } : got);
 }
 
 export function makeAnalysisRun(deps: RunDeps) {
@@ -230,8 +251,9 @@ export function makeAnalysisRun(deps: RunDeps) {
         return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} is not a media file this server can analyze`, { asset, kind: record.kind ?? null }, "analyze an asset with a fingerprint and a duration"));
       }
       const asked = req.language ?? deps.contentLanguageOf?.(req.projectId, branch);
-      const language = asked === undefined ? undefined : yield* canonicalLanguage(asked);
-      const row = yield* chooseAnalyzer(req.kind, language, req.projectId, req.analyzer);
+      const requested = asked === undefined ? undefined : yield* canonicalLanguage(asked);
+      const chosen = yield* chooseAnalyzer(req.kind, requested, req.projectId, req.analyzer);
+      const { row, language } = yield* selectionOf(deps, chosen, requested);
       const params = yield* resolveAnalyzerParams(row, req.params);
       const runtime = runtimeClassOf(row, deps.ort);
       if (isFinError(runtime)) return yield* Effect.fail(runtime);

@@ -6,10 +6,10 @@ on the chosen subset for the run's language, stages per chosen language, `fin mo
 
 ## Status
 - done: fin-plugin-api `ModelRef.languages`, validation, `field:models[].languages`; `ModelInfo.languages|chosen`; `ANALYSIS_LANGUAGE_NOT_CHOSEN`
-- todo: control.db plugins 0009, manager choose/gating, models.choose RPC, selection module
-- todo: run/run-library/recipe, analyze prepare + job.submit subset checks, workerError mapping
-- todo: stage per chosen subset, console + fin commands, picker (contracts), speech manifest languages
-- todo: tick Task 29 + As-built note; full verification list
+- written (untested yet): plugins 0009, manager choice, models.choose, model-choice.ts, run/run-library,
+  prepare + job.submit subset, KindSpec.workerError, stages, console choose, picker, speech languages
+- written: plan tick + As-built note (re-check against test results)
+- todo: run vitest list, cargo tests, clippy, gates; fix fallout
 
 ## Owner decisions (2026-11-28)
 - picker: headless view-model in packages/contracts; apps/web wiring is open
@@ -18,7 +18,7 @@ on the chosen subset for the run's language, stages per chosen language, `fin mo
 - detect run: 1 available language forced; ≥2 detect on the union; outside: typed error
 
 ## Next step
-plugins 0009 migration and the manager tests (analysis-models.test.ts).
+run the vitest list (binaries building), then cargo/clippy/gates.
 
 ## Last verification
 cargo test -p fin-plugin-api: pass.

@@ -142,8 +142,9 @@ Agent sessions (sub-project 7):
   cache status [--json]                    the media cache: its size against the cap, by recipe
   workspace ls --project <dir|id> [--session <id>] [--json]
                                            a project's agent workspace: its files, and which the edit uses
-  models ls [--json]                       the models enabled plugins name: size, licence, attribution, state
-  models fetch <model>...                  fetch models now (also with analysis.models.autoFetch off)
+  models ls [--json]                       the models enabled plugins name: chosen, languages, size, licence,
+                                           attribution, state
+  models fetch <model>...                  fetch chosen models now (also with analysis.models.autoFetch off)
   review policy show --project <dir|id> [--json]
                                            protected branches, required review, auto merge
   sandbox network status [--json]          Windows: whether the no-network firewall filter is installed
@@ -173,6 +174,8 @@ These change something (each needs an interactive terminal and your confirmation
                                            delete what no edit needs: ended sessions' drafts, old looks,
                                            copies no commit ever named (shows the list first)
   models rm <model>...                     delete models' files (refused while a stage or a job uses one)
+  models choose <model> [--off] [--plugin <id>]
+                                           choose a model to download and analyze with (--off: stop using it)
   sandbox network install|uninstall        Windows: add or remove the no-network firewall filter
                                            (asks for an administrator's approval)
   review policy set --project <dir|id> [--protect <branch>]... [--unprotect <branch>]...

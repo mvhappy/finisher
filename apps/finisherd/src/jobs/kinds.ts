@@ -147,6 +147,13 @@ export interface KindSpec<P = unknown, R = unknown> {
    */
   readonly workerParams?: (params: P) => unknown;
   /**
+   * A worker's own error answer (`t: error`) as this kind reads it, before the family's
+   * `workerError`: an answer is the host's own error, made from what the host knows, and takes
+   * the family's place (8C Task 29: the analyze kind's detected language whose models are not
+   * chosen); `undefined` leaves the answer to the family.
+   */
+  readonly workerError?: (e: JobErrorMsg, job: JobView & { params: P }) => JobErrorMsg | undefined;
+  /**
    * The variables this kind's (cold) processes get in place of the family's `spawnExtras`, from
    * the job's directory (`media.shaderCache`: Mesa's cache pointed at its `out/`).
    */

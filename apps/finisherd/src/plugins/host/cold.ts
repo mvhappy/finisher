@@ -58,6 +58,8 @@ export interface ColdKindSpec<P, R> {
   /** The kind's checks and extra handles, before the process starts (each attempt). */
   readonly prepareCold?: (job: JobView & { params: P }) => Effect.Effect<ColdPrepared, FinError>;
   /** After the process exited: the answer checked and committed from `outDir` (the host's path). */
+  /** The kind's reading of the plugin's error answer (`KindSpec.workerError`). */
+  readonly workerError?: KindSpec<P, R>["workerError"];
   readonly onOutput: (ctx: { readonly job: JobView & { params: P }; readonly result: unknown; readonly outDir: string }) => Effect.Effect<R, FinError>;
 }
 
@@ -148,6 +150,7 @@ export function coldPluginKind<P, R>(spec: ColdKindSpec<P, R>): KindSpec<P, R> {
     ...(spec.crashRestarts === undefined ? {} : { crashRestarts: spec.crashRestarts }),
     ...(spec.dedupe === undefined ? {} : { dedupe: spec.dedupe }),
     ...(spec.memory === undefined ? {} : { memory: spec.memory }),
+    ...(spec.workerError === undefined ? {} : { workerError: spec.workerError }),
     files: [
       { name: "in/", mode: "read" },
       { name: "out/", mode: "write" },

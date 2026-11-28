@@ -2,7 +2,11 @@
 // plugins name, their rows in control.db (`models`, `model_uses`, plugins 0007), fetching on
 // demand and the `analysis.models.autoFetch` switch, the `models.watch` stream, removal (refused
 // while a registered stage or a running job uses the model, or while it is fetched or checked)
-// and the start-up checks (each `ready` model the first time this process sees it). Downloads,
+// and the start-up checks (each `ready` model the first time this process sees it). The model
+// choice (Task 29, `model_choices`, plugins 0009): a person chooses a plugin's models
+// (`choose`); nothing is fetched until chosen (`need` and `fetch` refuse an unchosen model with
+// the picker's fix, whatever `autoFetch` says), choosing fetches it, and unchoosing stops its
+// use (its files stay until `models.rm`). Downloads,
 // hashes and file identities are fin-node's `ModelStore`, inside this process (Decision 10:
 // never a job). A row's `verified` is fin-node's JSON text, stored and handed back unparsed.
 import type { DatabaseSync, StatementSync } from "node:sqlite";
@@ -12,6 +16,7 @@ import type { ModelEvent, ModelInfo, ModelRef, ModelState } from "@finisher/core
 import { type ModelSpec, ModelStore } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
+import { PICKER_FIX } from "./model-choice.ts";
 
 /** What uses a model while a job runs (a stage's job): `models.rm` names it. */
 export interface ModelUse {
@@ -50,6 +55,8 @@ interface Row {
 interface Known {
   readonly spec: ModelSpec;
   readonly plugins: Set<string>;
+  /** The languages its manifest lists (Task 29; absent: every language). */
+  readonly languages?: ReadonlyArray<string>;
 }
 
 /** A row's `received` is written at most every this many bytes (watchers see every event). */
@@ -61,12 +68,13 @@ export class ModelManager {
   readonly #holds = new Map<string, Map<number, ModelUse>>();
   readonly #watchers = new Set<(e: ModelWatchEvent) => void>();
   readonly #failed = new Set<(sha256: string) => void>();
+  readonly #choices = new Set<(plugin: string, sha256: string, chosen: boolean) => void>();
   /** Models whose start-up check has begun in this process. */
   readonly #checked = new Set<string>();
   /** The start-up checks still running. */
   readonly #checks = new Set<Promise<void>>();
   #started = false;
-  readonly #q: Record<"get" | "all" | "upsert" | "used" | "del" | "use" | "unuse", StatementSync>;
+  readonly #q: Record<"get" | "all" | "upsert" | "used" | "del" | "use" | "unuse" | "chosen" | "choose" | "unchoose", StatementSync>;
   #holdSeq = 0;
   #closed = false;
 
@@ -85,6 +93,9 @@ export class ModelManager {
       del: db.prepare("DELETE FROM models WHERE sha256 = ?"),
       use: db.prepare("INSERT OR IGNORE INTO model_uses (sha256, plugin_id) VALUES (?, ?)"),
       unuse: db.prepare("DELETE FROM model_uses WHERE plugin_id = ?"),
+      chosen: db.prepare("SELECT 1 AS y FROM model_choices WHERE plugin_id = ? AND sha256 = ?"),
+      choose: db.prepare("INSERT OR IGNORE INTO model_choices (plugin_id, sha256, chosen_at) VALUES (?, ?, ?)"),
+      unchoose: db.prepare("DELETE FROM model_choices WHERE plugin_id = ? AND sha256 = ?"),
     };
     deps.store.onEvent((e) => this.#onEvent(e));
   }
@@ -131,7 +142,7 @@ export class ModelManager {
     this.unregister(plugin);
     for (const r of refs) {
       const spec = ModelStore.specOf(r, plugin, source);
-      const k = this.#known.get(spec.sha256) ?? { spec, plugins: new Set<string>() };
+      const k = this.#known.get(spec.sha256) ?? { spec, plugins: new Set<string>(), ...(r.languages == null ? {} : { languages: [...r.languages] }) };
       k.plugins.add(plugin);
       this.#known.set(spec.sha256, k);
       this.#q.use.run(spec.sha256, plugin);
@@ -192,6 +203,8 @@ export class ModelManager {
       ...(attribution === undefined ? {} : { attribution }),
       ...(provenance === undefined ? {} : { provenance }),
       plugins: [...(k?.plugins ?? [])].sort(),
+      ...(k?.languages === undefined ? {} : { languages: [...k.languages] }),
+      chosen: k !== undefined && this.#chosenByAny(k),
       ...(row === undefined ? {} : { state: row.state }),
       received: row?.received ?? 0,
       ...(row?.error == null ? {} : { error: JSON.parse(row.error) }),
@@ -230,6 +243,43 @@ export class ModelManager {
     });
   }
 
+  /** Whether a person chose `sha256` for `plugin` on this server (Task 29). */
+  isChosen(plugin: string, sha256: string): boolean {
+    return this.#q.chosen.get(plugin, sha256) !== undefined;
+  }
+
+  #chosenByAny(k: Known): boolean {
+    return [...k.plugins].some((p) => this.isChosen(p, k.spec.sha256));
+  }
+
+  /** Whether `sha256` is usable now: its row `ready` and nothing fetching or checking it. */
+  isReady(sha256: string): boolean {
+    return this.#row(sha256)?.state === "ready" && this.#inFlight(sha256) === undefined;
+  }
+
+  /** Called with each choice made or taken back (the stages sync, the picker's rows move). */
+  onChosen(f: (plugin: string, sha256: string, chosen: boolean) => void): () => void {
+    this.#choices.add(f);
+    return () => this.#choices.delete(f);
+  }
+
+  /**
+   * `models.choose` (a person's): chooses `plugin`'s model `name` (an id or a SHA-256), which
+   * starts its fetch when it is not ready, or takes the choice back (its files stay). Its row.
+   */
+  choose(plugin: string, name: string, chosen: boolean): Effect.Effect<ModelInfo, FinError> {
+    if (this.#closed) return Effect.fail(closedError());
+    return Effect.map(this.#resolve([name], plugin), ([k]) => {
+      const sha = k!.spec.sha256;
+      const was = this.isChosen(plugin, sha);
+      if (chosen) this.#q.choose.run(plugin, sha, this.#now());
+      else this.#q.unchoose.run(plugin, sha);
+      if (chosen) this.#start(k!);
+      if (was !== chosen) for (const f of this.#choices) f(plugin, sha, chosen);
+      return this.list().find((r) => r.sha256 === sha)!;
+    });
+  }
+
   /** What fin-node is doing with it now, if anything (a row left `fetching` by a restart is idle). */
   #inFlight(sha256: string): "fetching" | "verifying" | undefined {
     const s = this.#deps.store.status().find((x) => x.sha256 === sha256);
@@ -248,13 +298,15 @@ export class ModelManager {
     });
   }
 
-  /** `models.fetch`: starts fetching the named models that are not ready; their rows. */
+  /** `models.fetch`: starts fetching the named models that are not ready; their rows. A model no plugin's choice names is refused. */
   fetch(names: ReadonlyArray<string>): Effect.Effect<ModelInfo[], FinError> {
     if (this.#closed) return Effect.fail(closedError());
-    return Effect.map(this.#resolve(names), (ks) => {
+    return Effect.flatMap(this.#resolve(names), (ks) => {
+      const unchosen = ks.filter((k) => !this.#chosenByAny(k)).map((k) => k.spec.id);
+      if (unchosen.length > 0) return Effect.fail(notChosen(unchosen));
       for (const k of ks) this.#start(k);
       const rows = this.list();
-      return ks.map((k) => rows.find((r) => r.sha256 === k.spec.sha256)!);
+      return Effect.succeed(ks.map((k) => rows.find((r) => r.sha256 === k.spec.sha256)!));
     });
   }
 
@@ -263,12 +315,15 @@ export class ModelManager {
    * `autoFetch` on, the fetch starts and the answer names what downloads; off, `MODEL_MISSING`
    * with the fetch command. A model fetched or checked now is waited for (`making`), whatever
    * `autoFetch` says. `fetch: false` (a plan session's run, owner 2026-11-27) starts nothing:
-   * any model not ready is `MODEL_MISSING {models}`.
+   * any model not ready is `MODEL_MISSING {models}`. A model not chosen for `plugin` (Task 29) is
+   * `MODEL_MISSING` with the picker's fix, before anything else.
    */
   need(plugin: string, ids: ReadonlyArray<string>, opts: { readonly fetch?: boolean } = {}): Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> {
     type Need = { readonly state: "ready" } | MakingModels;
     if (this.#closed) return Effect.fail(closedError());
     return Effect.flatMap(this.#resolve(ids, plugin), (ks): Effect.Effect<Need, FinError> => {
+      const unchosen = ks.filter((k) => !this.isChosen(plugin, k.spec.sha256)).map((k) => k.spec.id);
+      if (unchosen.length > 0) return Effect.fail(notChosen(unchosen));
       // A `ready` model being checked again is waited for too (its check may yet fail).
       const missing = ks.filter((k) => this.#row(k.spec.sha256)?.state !== "ready" || this.#inFlight(k.spec.sha256) !== undefined);
       // A row left `fetching` by a restart restarts here (fin-node resumes from part.json).
@@ -362,10 +417,20 @@ export class ModelManager {
     this.#closed = true;
     this.#watchers.clear();
     this.#failed.clear();
+    this.#choices.clear();
   }
 }
 
+/** Models no choice names (Task 29): `MODEL_MISSING {models}`, the fix the picker. */
+const notChosen = (ids: ReadonlyArray<string>): FinError => finError("MODEL_MISSING", `models ${ids.join(", ")} are not chosen on this server`, { models: [...ids] }, PICKER_FIX);
+
 const closedError = (): FinError => finError("SERVER_UNAVAILABLE", "the server is shutting down: its model manager is closed", {});
+
+/** Whether a person chose model `sha256` for `plugin` (8C Task 29), read from control.db (the analyze kind's `prepare`). */
+export function chosenModels(db: DatabaseSync): (plugin: string, sha256: string) => boolean {
+  const q = db.prepare("SELECT 1 AS y FROM model_choices WHERE plugin_id = ? AND sha256 = ?");
+  return (plugin, sha256) => q.get(plugin, sha256) !== undefined;
+}
 
 /**
  * Each of `models`' folder when its row is `ready` (8C Task 15: an analyze job's `model:<id>`
