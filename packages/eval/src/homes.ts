@@ -1,7 +1,9 @@
 // Which CLI home and account a run used (#831; owner decision 2026-11-28): eval runs use the
 // owner's own signed-in homes (`CLAUDE_CONFIG_DIR`, else `~/.claude`; `CODEX_HOME`, else
 // `~/.codex`), and `run.json` records which, with the plan's sign-in facts. The account hash is
-// keyed by the server's data folder, so it names an account within one run only.
+// finisherd's, keyed by the eval ledger's one account key (`account-key.ts`) that every eval
+// server is seeded with: the preflight server's hash is the run server's own, and the same
+// account has the same hash in every run of this ledger (a different ledger hashes differently).
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SignInCheck } from "./guard.ts";

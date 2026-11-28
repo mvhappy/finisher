@@ -4,8 +4,8 @@
 // stores no host path; a resume whose link dangles says the data is gone. The short folder is
 // made under a test cache folder (`XDG_CACHE_HOME`), never the user's.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
@@ -14,7 +14,8 @@ import { main } from "./cli.ts";
 import { FORMAT, killedItself, makeRoot } from "./drive.fixtures.ts";
 import { readResults } from "./results.ts";
 import { evalClean } from "./run.ts";
-import { berlinDate, finOnPath, liveServerPid, portablePath, resolvePortable, runDirOf, shortServerData, socketFits } from "./server.ts";
+import { finOnPath } from "./fin-path.ts";
+import { berlinDate, liveServerPid, portablePath, resolvePortable, runDirOf, serverEnv, shortServerData, socketFits } from "./server.ts";
 
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const roots: string[] = [];
@@ -105,8 +106,33 @@ describe("fin on the sessions' PATH (#831)", () => {
     const fin = join(sep, "t", "release", "fin");
     const dir = dirname(fin);
     expect(finOnPath(fin, ["/usr/bin", "/bin"].join(delimiter))).toBe([dir, "/usr/bin", "/bin"].join(delimiter));
-    expect(finOnPath(fin, [ "/usr/bin", dir].join(delimiter))).toBe([dir, "/usr/bin"].join(delimiter));
+    expect(finOnPath(fin, ["/usr/bin", dir].join(delimiter))).toBe([dir, "/usr/bin"].join(delimiter));
     expect(finOnPath(fin, undefined)).toBe(dir);
+  });
+
+  it.skipIf(process.platform === "win32")("fin_dir_real: a target directory reached through a link is named by its real path (the sandbox grants that one)", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "fin-path-")));
+    try {
+      mkdirSync(join(root, "real", "release"), { recursive: true });
+      writeFileSync(join(root, "real", "release", "fin"), "");
+      symlinkSync(join(root, "real"), join(root, "link"));
+      expect(finOnPath(join(root, "link", "release", "fin"), "/bin")).toBe([join(root, "real", "release"), "/bin"].join(delimiter));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("server_env_path_key: the PATH key is found whatever its case (Windows' Path), updated, and never doubled", () => {
+    const fin = join(sep, "t", "release", "fin");
+    const dir = dirname(fin);
+    const win = serverEnv(fin, {}, { Path: ["/w", "/x"].join(delimiter), HOME: "/h" });
+    expect(Object.keys(win).filter((k) => k.toUpperCase() === "PATH")).toEqual(["Path"]);
+    expect(win.Path).toBe([dir, "/w", "/x"].join(delimiter));
+    // Two spellings (an `env` that set `PATH` over the runner's `Path`): one key is left.
+    const both = serverEnv(fin, { PATH: "/p" }, { Path: "/w" });
+    expect(Object.keys(both).filter((k) => k.toUpperCase() === "PATH")).toHaveLength(1);
+    expect(Object.values(both)).toContain([dir, "/w"].join(delimiter));
+    expect(serverEnv(fin, {}, { PATH: "/usr/bin" }).PATH).toBe([dir, "/usr/bin"].join(delimiter));
   });
 });
 

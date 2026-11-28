@@ -9,14 +9,14 @@ const codex = { cli: "codex", harness: "codex" };
 
 describe("homes in run.json", () => {
   it("homes_recorded: each signed-in CLI's home and account, from its environment or the default", () => {
-    const homes = homesOf([claude, codex, { cli: "fake", harness: "fake" }], [{ harness: "claudeCode", ok: true, authMethod: "claude.ai", accountHash: "71d87f11" }], { CLAUDE_CONFIG_DIR: join(homedir(), ".claude-o") });
+    const homes = homesOf([claude, codex, { cli: "fake", harness: "fake" }], [{ harness: "claudeCode", ok: true, authMethod: "claude.ai", accountHash: "71d87f11" }], { CLAUDE_CONFIG_DIR: join(homedir(), ".claude-eval") });
     expect(homes).toEqual([
-      { cli: "claude", harness: "claudeCode", home: "~/.claude-o", authMethod: "claude.ai", accountHash: "71d87f11" },
+      { cli: "claude", harness: "claudeCode", home: "~/.claude-eval", authMethod: "claude.ai", accountHash: "71d87f11" },
       { cli: "codex", harness: "codex", home: "~/.codex" },
     ]);
   });
 
   it("codex_home_from_env: CODEX_HOME names Codex's home", () => {
-    expect(homesOf([codex], [], { CODEX_HOME: join(homedir(), ".codex-o") })).toEqual([{ cli: "codex", harness: "codex", home: "~/.codex-o" }]);
+    expect(homesOf([codex], [], { CODEX_HOME: join(homedir(), ".codex-eval") })).toEqual([{ cli: "codex", harness: "codex", home: "~/.codex-eval" }]);
   });
 });
