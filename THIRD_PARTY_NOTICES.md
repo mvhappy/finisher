@@ -1065,7 +1065,8 @@ own model card and `conversion.json`: `finisher-editor/finisher-parakeet-tdt-0.6
 `finisher-editor/finisher-wav2vec2-base-960h-onnx` at `3d182528`; the lock pins those commits and
 each file's SHA-256 (`scripts/check-model-pins.mjs`).
 
-### Word-boundary models (sub-project 8C Task 24) — shipped in the package
+## Word-boundary models (sub-project 8C Task 24) — in the repository, in the bundled speech package
+status: used (8C Task 24): the analyzer applies the start model to every word start; the end model ships as a Task 25 candidate only.
 `data/boundary-start-v1.bin` and `data/boundary-end-v1.bin` in `resources/plugins/bundled/speech/`
 are Finisher's own gradient-boosted tree models (MIT, this repository's `LICENSE`), trained by the
 project. Training data, all permissively licensed: LibriSpeech train-clean-100 and

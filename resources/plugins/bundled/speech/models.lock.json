@@ -549,7 +549,7 @@
           "xgboost-cpu": "3.4.1",
           "numpy": "2.5.5",
           "scipy": "1.18.1",
-          "python": "3.12.16 (MFA), 3.13 (training)",
+          "python": "3.12.16 (MFA), 3.13.13 (training)",
           "fin-speech features": "boundary features v1 (0x7a3d2dc23d6b611a)",
           "aligner logits": "wav2vec2-base-960h (this lock)"
         }
@@ -590,7 +590,7 @@
           "xgboost-cpu": "3.4.1",
           "numpy": "2.5.5",
           "scipy": "1.18.1",
-          "python": "3.12.16 (MFA), 3.13 (training)",
+          "python": "3.12.16 (MFA), 3.13.13 (training)",
           "fin-speech features": "boundary features v1 (0x7a3d2dc23d6b611a)",
           "aligner logits": "wav2vec2-base-960h (this lock)"
         }
