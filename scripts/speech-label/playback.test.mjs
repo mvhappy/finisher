@@ -1,6 +1,6 @@
 // The labelling page in real browsers (#847: the owner heard nothing for most marked words, and
 // horizontal scrolling did not work). Each engine Playwright can launch here (Firefox, the
-// owner's, then Chromium and WebKit) loads the page on a tone clip:
+// owner's, then Chromium and WebKit) loads the page on a noise clip:
 // - every play (a marked word of 60 to 400 ms, the gap, the view, the clip; 20 times each, some
 //   replayed before the last one ends) starts one Web Audio source on a running context over the
 //   right span, stops the one before, and the signal reaches the output (an analyser on it);
@@ -27,7 +27,8 @@ function playwright() {
 }
 
 const CLIP_MS = 6000;
-/** A mono 16-bit PCM WAV of a 440 Hz tone at a quarter of full scale. */
+/** A mono 16-bit PCM WAV of seeded noise at up to a quarter of full scale: no stretch repeats,
+ * so a span played from the wrong place cannot match the right one. */
 function wav(ms, rate = 16000) {
   const n = Math.round((ms / 1000) * rate);
   const b = Buffer.alloc(44 + n * 2);
@@ -35,7 +36,8 @@ function wav(ms, rate = 16000) {
   b.write("fmt ", 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
   b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
   b.write("data", 36); b.writeUInt32LE(n * 2, 40);
-  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(8192 * Math.sin((2 * Math.PI * 440 * i) / rate)), 44 + i * 2);
+  let x = 12345;
+  for (let i = 0; i < n; i++) { x = (Math.imul(x, 1103515245) + 12345) >>> 0; b.writeInt16LE((x >>> 16) % 16384 - 8192, 44 + i * 2); }
   return b;
 }
 
@@ -313,6 +315,10 @@ for (const [name, launch] of ENGINES) {
     await page.mouse.click(box.x + ((1575 - a) / (b - a)) * box.width, box.y + 70);
     assert.equal(await page.getAttribute("#words span >> nth=2", "title"), "1500–1650 ms", "a click on the current word leaves its marks");
     assert.equal(await page.evaluate(() => window.__sound.buffers.length), n0 + 1, "and plays it");
+    // So does a click on its very edge (a short word is mostly edge); only a drag moves the edge.
+    await page.mouse.click(box.x + ((1501 - a) / (b - a)) * box.width, box.y + 70);
+    assert.equal(await page.getAttribute("#words span >> nth=2", "title"), "1500–1650 ms", "a click on its edge leaves its marks");
+    assert.equal(await page.evaluate(() => window.__sound.buffers.length), n0 + 2, "and plays it");
     // A drag on an unmarked stretch marks the current word: word 5, after word 4.
     for (let i = 0; i < 4; i++) await page.click("#zoomout");
     await page.click("#words span >> nth=4");
@@ -321,5 +327,12 @@ for (const [name, launch] of ENGINES) {
     await page.mouse.move(xAt(2600), box.y + 70); await page.mouse.down(); await page.mouse.move(xAt(2800), box.y + 70, { steps: 6 }); await page.mouse.up();
     const [s5, e5] = (await page.getAttribute("#words span >> nth=4", "title")).match(/\d+/g).map(Number);
     assert.ok(Math.abs(s5 - 2600) <= 15 && Math.abs(e5 - 2800) <= 15, `a drag marks the word where it went (${s5}–${e5})`);
+    // Context and 0.5× are off again after a reload, even where the browser restores boxes.
+    await page.keyboard.press("c"); await page.click("#slow");
+    assert.ok((await page.isChecked("#context")) && (await page.isChecked("#slow")));
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById("clipname").textContent === "c1");
+    assert.equal(await page.isChecked("#context"), false, "context is off after a reload");
+    assert.equal(await page.isChecked("#slow"), false, "0.5× is off after a reload");
   });
 }

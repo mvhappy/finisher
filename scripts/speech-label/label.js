@@ -275,13 +275,12 @@
     bar = { x: e.clientX, a: view.a };
     track.setPointerCapture(e.pointerId);
   });
-  // Firefox reports a captured pointer that leaves the window at clientX 0, on either side: one
-  // that was last in the right half left on the right, so it is taken as the window's edge.
+  // Firefox reports a captured pointer that leaves the window at clientX 0, whichever side it
+  // left by: such a move keeps the last real position.
   let lastX = 0;
   function clientXOf(e) {
-    const x = e.clientX === 0 && lastX > innerWidth / 2 ? innerWidth : e.clientX;
-    lastX = x;
-    return x;
+    if (e.clientX !== 0 || e.type === "pointerdown") lastX = e.clientX;
+    return lastX;
   }
   track.addEventListener("pointermove", (e) => {
     if (!bar) return;
@@ -336,7 +335,7 @@
   function play(a, b) {
     if (!clip || !(b > a)) return stop();
     const me = ++seq;
-    player.play(clip.buffer, clip.mono, a, b, $("slow").checked ? 0.5 : 1, (text) => { draw(); setSound({ error: text }); });
+    player.play(clip.buffer, clip.mono, a, b, $("slow").checked ? 0.5 : 1, (text) => { draw(); setSound(text ? { error: text } : soundOf()); });
     setSound(soundOf());
     const tick = () => {
       if (me !== seq) return;
@@ -393,9 +392,10 @@
     if (!clip) return;
     const { x, w } = pointer(e);
     const m = clip.marks[cur];
+    // Near an edge of the current word: a click plays it, a drag moves that edge.
     if (m.startMs !== undefined) {
       for (const edge of ["startMs", "endMs"]) {
-        if (Math.abs(xOf(m[edge], w) - x) <= GRAB * devicePixelRatio) { snapshot(); drag = { edge, i: cur }; return; }
+        if (Math.abs(xOf(m[edge], w) - x) <= GRAB * devicePixelRatio) { drag = { press: x, edge, i: cur, inside: true }; return; }
       }
     }
     const at0 = msOf(x, w);
@@ -409,11 +409,14 @@
     const { x, w } = pointer(e);
     if (drag.press !== undefined) {
       if (Math.abs(x - drag.press) < 3 * devicePixelRatio) return;
-      const [lo, hi] = room(drag.i), at = Math.max(lo, Math.min(hi, drag.at0));
       snapshot();
-      clip.marks[drag.i] = { startMs: at, endMs: Math.min(hi, at + 1) };
-      drag = { edge: "endMs", i: drag.i, from: at };
-      words();
+      if (drag.edge) drag = { edge: drag.edge, i: drag.i };
+      else {
+        const [lo, hi] = room(drag.i), at = Math.max(lo, Math.min(hi, drag.at0));
+        clip.marks[drag.i] = { startMs: at, endMs: Math.min(hi, at + 1) };
+        drag = { edge: "endMs", i: drag.i, from: at };
+        words();
+      }
     }
     const m = clip.marks[drag.i], [lo, hi] = room(drag.i);
     let at = Math.max(lo, Math.min(hi, msOf(x, w)));
@@ -454,6 +457,8 @@
   on("save", save);
   // A select keeps the focus after a choice and would take Space and the letter keys: give it back.
   for (const id of ["reason", "slow", "context"]) $(id).addEventListener("change", (e) => e.target.blur());
+  // Off on every load: Firefox would otherwise restore a ticked box on a reload.
+  $("context").checked = $("slow").checked = false;
   // The first click or key press anywhere starts the sound output, so it is awake before a play.
   for (const ev of ["pointerdown", "pointerup", "keydown"]) addEventListener(ev, () => player.wake(), true); // a touch counts on its release
   $("langsel").onchange = async (e) => {
@@ -467,7 +472,8 @@
   for (const c of [$("wave"), $("spec")]) {
     c.addEventListener("pointerdown", (e) => { c.setPointerCapture(e.pointerId); down(e); });
     c.addEventListener("pointermove", move);
-    c.addEventListener("pointerup", up);
+    // A drag the browser takes over (a touch pan) ends like a release.
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) c.addEventListener(ev, up);
   }
   // Wheel or trackpad, on the picture or the bar: along time (lines and pages in pixels, the
   // dominant axis); with Ctrl or Cmd (a pinch too), zoom at the pointer, in proportion.

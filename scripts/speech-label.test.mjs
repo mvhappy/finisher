@@ -372,7 +372,7 @@ test("page_has_its_player_and_view_controls", async (t) => {
   const page = (await call(s, tok(s, "/"))).body.toString();
   assert.match(page, /<button id="playclip"[^>]*>/, "a visible Play clip button");
   assert.match(page, /<div id="sound">/, "a sound line that shows the output's state and errors");
-  assert.match(page, /<input type="checkbox" id="context">/, "context around a word, off by default");
+  assert.match(page, /<input type="checkbox" id="context" autocomplete="off">/, "context around a word, off by default");
   assert.match(page, /<div id="scroller"[^>]*><div id="thumb">/, "a scrollbar under the picture");
   const at = (f) => page.indexOf(`/${f}?token=${s.token}`);
   assert.ok(at("play.js") !== -1 && at("play.js") < at("sound.js") && at("sound.js") < at("label.js"), "play.js, sound.js, then label.js");

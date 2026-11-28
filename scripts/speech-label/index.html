@@ -25,7 +25,7 @@
   #bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   #bar button, #bar select { font: inherit; padding: 3px 8px; }
   #view { position: relative; border: 1px solid var(--line); user-select: none; }
-  canvas { display: block; width: 100%; }
+  canvas { display: block; width: 100%; touch-action: none; }
   #wave { height: 140px; } #spec { height: 200px; }
   #scroller { position: relative; height: 14px; border: 1px solid var(--line); border-top: 0; cursor: pointer; touch-action: none; }
   #thumb { position: absolute; top: 2px; bottom: 2px; min-width: 8px; border-radius: 5px; background: var(--muted); opacity: 0.6; }
@@ -59,8 +59,8 @@
     <button id="playgap" title="play the gap before the word (G)">▶ gap</button>
     <button id="playview" title="play what is in view (V)">▶ view</button>
     <button id="stop" title="stop (Esc)">■</button>
-    <label title="also play 150 ms before and after a marked word (C); off each time the page loads"><input type="checkbox" id="context"> context</label>
-    <label><input type="checkbox" id="slow"> 0.5×</label>
+    <label title="also play 150 ms before and after a marked word (C); off each time the page loads"><input type="checkbox" id="context" autocomplete="off"> context</label>
+    <label><input type="checkbox" id="slow" autocomplete="off"> 0.5×</label>
     <button id="zoomin" title="zoom in (+)">+</button>
     <button id="zoomout" title="zoom out (−)">−</button>
     <button id="fit" title="fit the word (F)">fit</button>

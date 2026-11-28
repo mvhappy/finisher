@@ -94,12 +94,14 @@
         const t = ctx.currentTime + LEAD;
         src.start(t);
         me.t0 = t;
+        if (me.slow) onError(undefined); // it did start: take the notice back
       };
       const fail = (why) => { if (cur === me && me.t0 === undefined) { cur = undefined; onError(why); } };
       if (ctx.state === "running") go();
       else {
         ctx.resume().then(go, (e) => fail(`the browser did not start the sound (${e?.name || e})`));
-        setTimeout(() => fail(`the browser did not start the sound (audio ${ctx.state}): click the page or press a key`), 1500);
+        // Slow to start (a waking Bluetooth output): say so, but still play once it runs.
+        setTimeout(() => { if (cur === me && me.t0 === undefined) (me.slow = true), onError(`the sound is slow to start (audio ${ctx.state}): click the page or press a key if nothing plays`); }, 1500);
       }
     }
 
@@ -109,7 +111,7 @@
       el = el || Object.assign(document.createElement("audio"), { preload: "auto" });
       el.setAttribute("playsinline", "");
       const old = url;
-      url = URL.createObjectURL(new Blob([wav(mono, sr, a, b, LEAD_MS)], { type: "audio/wav" }));
+      url = URL.createObjectURL(new Blob([wav(mono, sr, a, b, LEAD_MS * rate)], { type: "audio/wav" })); // 250 ms heard
       for (const k of ["preservesPitch", "webkitPreservesPitch"]) if (k in el) el[k] = false;
       el.defaultPlaybackRate = rate;
       el.src = url;
@@ -117,7 +119,7 @@
       if (old) URL.revokeObjectURL(old);
       const me = { a, b, rate };
       me.stop = () => el.pause();
-      me.at = () => Math.min(b, a + Math.max(0, el.currentTime * 1000 - LEAD_MS));
+      me.at = () => Math.min(b, a + Math.max(0, el.currentTime * 1000 - LEAD_MS * rate));
       el.onended = el.onpause = () => { if (cur === me && el.paused) { cur = undefined; onChange(); } };
       cur = me;
       el.play().catch((e) => { if (cur === me) { cur = undefined; onError(`the browser did not play the clip (${e?.name || e})`); } });
