@@ -59,6 +59,9 @@ export const steps = [
   ["node", ["scripts/check-test-hooks.mjs"]],
   // Workers never start processes (5C-1 plan Decision 24).
   ro("scripts/check-worker-spawn.mjs"),
+  // Test servers keep their secrets in files, never the OS keychain (6F Task 25).
+  // Serial: it reads vitest configs (gate-runner.test.mjs keeps any script naming vitest out of the parallel ones).
+  ["node", ["scripts/check-test-secrets.mjs"]],
   ro("scripts/check-agent-spawn.mjs"),
   // The pinned Codex keeps only Apache-2.0 files (never bwrap) and its committed schema is the pin's (7E Task 2).
   ro("scripts/check-codex-pin.mjs"),
