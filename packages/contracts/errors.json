@@ -11796,8 +11796,26 @@
     },
     "ModelMissing": {
       "additionalProperties": false,
-      "description": "`MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server\nwhile `analysis.models.autoFetch` is off, or a placed model whose directory is gone.",
+      "description": "`MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server\nwhile `analysis.models.autoFetch` is off, or a placed model whose directory is gone; or that no\nperson chose on this server (8C Task 29, `models.choose`: the fix names the models picker).\nThe analyze kind's `prepare` raises it too, so a job's relays may add `job`, `asset`, `fix`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "models": {
           "items": {
             "type": "string"

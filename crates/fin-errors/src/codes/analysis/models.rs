@@ -52,11 +52,19 @@ impl Details for ModelDownloadFailed {
 }
 
 /// `MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server
-/// while `analysis.models.autoFetch` is off, or a placed model whose directory is gone.
+/// while `analysis.models.autoFetch` is off, or a placed model whose directory is gone; or that no
+/// person chose on this server (8C Task 29, `models.choose`: the fix names the models picker).
+/// The analyze kind's `prepare` raises it too, so a job's relays may add `job`, `asset`, `fix`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ModelMissing {
     pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ModelMissing {

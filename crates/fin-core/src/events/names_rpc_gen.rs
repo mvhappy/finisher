@@ -140,6 +140,7 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "media.thumbs",
     "media.url",
     "media.waveform",
+    "models.choose",
     "models.fetch",
     "models.list",
     "models.rm",

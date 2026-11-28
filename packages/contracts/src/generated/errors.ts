@@ -4769,12 +4769,17 @@ export interface ModelLicenceRefused {
 }
 /**
  * `MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server
- * while `analysis.models.autoFetch` is off, or a placed model whose directory is gone.
+ * while `analysis.models.autoFetch` is off, or a placed model whose directory is gone; or that no
+ * person chose on this server (8C Task 29, `models.choose`: the fix names the models picker).
+ * The analyze kind's `prepare` raises it too, so a job's relays may add `job`, `asset`, `fix`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ModelMissing".
  */
 export interface ModelMissing {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   models: string[];
 }
 /**
@@ -10808,6 +10813,9 @@ export const ModelLicenceRefusedSchema = Schema.Struct({
 });
 export const modelLicenceRefusedMatches: Same<typeof ModelLicenceRefusedSchema.Type, ModelLicenceRefused> = true;
 export const ModelMissingSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   models: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const modelMissingMatches: Same<typeof ModelMissingSchema.Type, ModelMissing> = true;
