@@ -132,6 +132,17 @@ pub struct LauncherProbe {
 ///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place
 ///   of the macOS 26 minimum (2026-11-22, #189); a blocking hook starts within #190's p95 of
 ///   100 ms under the launcher (53.0 ms once it stopped walking a million descriptors).
+/// - `agent` on macOS (2026-11-28, #189), once O11's macOS lists let a confined session run the
+///   user's toolchains (`data/macos/toolchain-{home,roots}.txt`): with it in `READY` on macOS 27
+///   (Apple M4, Seatbelt, `FIN_REQUIRE_SANDBOX=1`), `cargo test -p fin-sandbox --features
+///   test-hooks` (159 passed, escape_common 6, escape_macos 21) and the e2e claude (manual and
+///   auto, both under the launcher), hooks and sandbox steps pass; finisherd's agent, hook,
+///   sandbox, Claude and Codex tests (182 files): 4,195 passed, 153 skipped, 5 failed outside the
+///   row (`sandbox-login-path` 3, `printenv` outside a `PATH` of `/bin` on macOS;
+///   `agent-adopt-roots`' format 20 against 21; `agent-codex-detect`'s 5 s bound under load).
+///   `pnpm sandbox:suite`: agent 55 denied / 0 uncontrolled / 11 allowed / 25 skipped
+///   (Linux-only) / 0 failed. Codex's own Seatbelt cannot nest in the profile, so its probe
+///   answers `unavailable` there (AM-8's fallback), keyed by the sandbox mode.
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),
@@ -140,6 +151,7 @@ pub const READY: &[(Profile, Os)] = &[
     (Profile::Hook, Os::Linux),
     (Profile::Hook, Os::Macos),
     (Profile::Agent, Os::Linux),
+    (Profile::Agent, Os::Macos),
 ];
 
 /// The variable of the test hook (`test-hooks` builds only).

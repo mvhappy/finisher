@@ -1,0 +1,22 @@
+# The install roots of toolchain managers on macOS (owner answer O11, spec 7 §8.6.5; the macOS
+# `agent` row, #189): the Linux list's managers (`data/linux/toolchain-roots.txt` says why each),
+# pnpm's macOS home (`~/Library/pnpm`), and Homebrew's two prefixes by their tool subtrees only:
+# `var/` holds brew services' databases and `etc/` their configs (only openssl's and the CA
+# certificates are granted), so a login PATH entry in a prefix never grants it whole.
+~/miniconda3
+~/anaconda3
+~/miniforge3
+~/mambaforge
+~/.conda/{envs,pkgs}
+~/.sdkman
+~/.pyenv
+~/.volta
+~/.bun
+~/.asdf
+~/.ghcup
+~/.elan
+~/.pixi/{bin,envs}
+~/.local/share/pnpm
+~/Library/pnpm
+/opt/homebrew/{bin,sbin,Cellar,opt,lib,share,include,etc/openssl@3,etc/ca-certificates,Homebrew}
+/usr/local/{bin,sbin,Cellar,opt,lib,share,include,etc/openssl@3,etc/ca-certificates,Homebrew}
