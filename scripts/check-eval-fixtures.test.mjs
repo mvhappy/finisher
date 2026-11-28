@@ -125,6 +125,64 @@ test("derived items: known sources, a known recipe, the source's licence, no cyc
 });
 
 const goodManifest = JSON.stringify(manifest(source(), excerpt()));
+const member = (over = {}) =>
+  source({ id: "corpus-utt", url: "https://example.org/corpus/test.tar.gz", file: "utt-0001.flac", member: { path: "corpus/test/utt-0001.flac", within: 4_000_000 }, ...over });
+const trans = (over = {}) => member({ id: "corpus-trans", file: "utt.trans.txt", member: { path: "corpus/test/utt.trans.txt", within: 4_000_000 }, ...over });
+
+test("member items: a plain path inside a .tar.gz or .zip url, read at most `within` bytes", () => {
+  assert.deepEqual(errorsOf(manifest(member(), member({ id: "z", url: "https://example.org/a.zip", member: { path: "w/x.xml", within: 1000 } }))), []);
+  const cases = [
+    [member({ member: { path: "../etc/x", within: 4_000_000 } }), /member path/],
+    [member({ member: { path: "/abs/x", within: 4_000_000 } }), /member path/],
+    [member({ member: { path: "a/x", within: 10 } }), /within/],
+    [member({ member: { path: "a/x" } }), /within/],
+    [member({ member: { path: "a/x", within: 4_000_000, extra: 1 } }), /member has an unknown key extra/],
+    [member({ url: "https://example.org/corpus/test.flac" }), /member.*\.tar\.gz/],
+    [excerpt({ member: { path: "a/x", within: 4_000_000 } }), /member.*only with a url/],
+  ];
+  for (const [item, re] of cases) {
+    const errs = errorsOf(manifest(source(), item));
+    assert.ok(errs.some((e) => re.test(e)), `${JSON.stringify(item.member)}: ${errs.join("; ")}`);
+  }
+});
+
+const words = (recipe, over = {}) => ({ ...excerpt({ id: "words", file: "words.json", segment: undefined, derived: { from: ["corpus-trans", "corpus-utt"], recipe } }), ...over });
+
+test("utterances and amiWords recipes: a transcript among the sources, an asset id (a task's <tag> allowed), segments", () => {
+  const ok = [
+    words({ kind: "utterances", transcript: "corpus-trans", asset: "a1_<tag>" }),
+    words({ kind: "utterances", transcript: "corpus-trans", assets: ["a2_<tag>"] }),
+    words({ kind: "amiWords", asset: "a1_<tag>", speakers: { "corpus-trans": "PM", "corpus-utt": "ID" } }, { segment: { startUs: 0, endUs: 120_000_000 } }),
+    words({ kind: "amiWords", asset: "a1_<tag>", meetings: "corpus-trans" }),
+  ];
+  for (const w of ok) assert.deepEqual(errorsOf(manifest(member(), trans(), w)), [], JSON.stringify(w.derived.recipe));
+  const cases = [
+    [words({ kind: "utterances", transcript: "nope", asset: "a1" }), /transcript must be one of its sources/],
+    [words({ kind: "utterances", transcript: "corpus-trans" }), /exactly one of asset or assets/],
+    [words({ kind: "utterances", transcript: "corpus-trans", asset: "a1", assets: ["a1"] }), /exactly one of asset or assets/],
+    [words({ kind: "utterances", transcript: "corpus-trans", assets: ["a1", "a2"] }), /one asset per utterance/],
+    [words({ kind: "utterances", transcript: "corpus-trans", asset: "a1 <x>" }), /asset/],
+    [words({ kind: "amiWords", asset: "a1_<tag>x", speakers: { "corpus-trans": "PM", "corpus-utt": "ID" } }), /asset/],
+    [words({ kind: "concat" }, { segment: { startUs: 0, endUs: 1 } }), /segment is only for/],
+    [words({ kind: "amiWords", asset: "a1_<tag>", meetings: "nope" }), /amiWords.meetings must be one of its sources/],
+    [words({ kind: "amiWords", asset: "a1_<tag>", meetings: "corpus-trans", speakers: { "corpus-trans": "PM", "corpus-utt": "ID" } }), /exactly one of speakers or meetings/],
+    [words({ kind: "amiWords", asset: "a1_<tag>" }), /exactly one of speakers or meetings/],
+  ];
+  for (const [w, re] of cases) {
+    const errs = errorsOf(manifest(member(), trans(), w));
+    assert.ok(errs.some((e) => re.test(e)), `${JSON.stringify(w.derived.recipe)}: ${errs.join("; ")}`);
+  }
+});
+
+test("a task's word table must be a manifest item too", () => {
+  const root = fixtureRoot({
+    "evals/fixtures.json": goodManifest,
+    "evals/tasks/w/task.json": JSON.stringify({ v: 1, id: "w", fixtures: [], words: { source: "fixture", fixture: "no-words" } }),
+  });
+  assert.deepEqual(checkEvalFixtures(root, { today: "2026-11-18" }), ["evals/tasks/w/task.json: word table no-words is not in evals/fixtures.json"]);
+});
+
+
 const task = (refs) => JSON.stringify({ v: 1, id: "t", fixtures: refs.map((ref) => ({ ref, as: `${ref}.mp4` })) });
 
 test("gate_refuses_task_fixture_not_in_manifest", () => {

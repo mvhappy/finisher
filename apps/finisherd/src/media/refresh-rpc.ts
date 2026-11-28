@@ -46,18 +46,46 @@ export interface MediaRefreshDeps extends RefreshDeps {
   readonly auto?: Pick<AutoRefresh, "reasonsFor" | "changedOn" | "forget">;
 }
 
-type Change = { readonly from: unknown; readonly to: unknown };
-type Reason = { readonly reason: string; readonly details?: Record<string, unknown> };
+/** One thing that differs, each side as text (contracts' `MediaRefreshDiffer`). */
+export interface Differ {
+  readonly what: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** Why a refresh was held, its details as text (contracts' `MediaRefreshHold`). */
+export interface Hold {
+  readonly reason: string;
+  readonly branch?: string;
+  readonly fingerprint?: string;
+  readonly code?: string;
+  readonly from?: string;
+  readonly to?: string;
+}
+
+/** What `asset.update` refused (contracts' `MediaRefreshRefusal`). */
+export interface Refusal {
+  readonly code: string;
+  readonly reason: string;
+  readonly notice: string;
+  readonly actions: ReadonlyArray<"keep" | "relink">;
+  readonly items?: ReadonlyArray<string>;
+  readonly needed?: string;
+  readonly got?: string;
+  readonly what?: string;
+  readonly from?: string;
+  readonly to?: string;
+}
 
 /** One asset's answer (contracts' `MediaRefreshAsset`). */
 export interface MediaRefreshAssetAnswer {
   readonly asset: string;
   readonly fingerprint: string;
   readonly to?: string;
-  readonly differs?: Record<string, Change>;
+  readonly differs?: ReadonlyArray<Differ>;
   readonly auto?: boolean;
-  readonly reasons?: ReadonlyArray<Reason>;
-  readonly refused?: { readonly code: string; readonly reason: string; readonly details?: Record<string, unknown>; readonly notice: string; readonly actions: ReadonlyArray<"keep" | "relink"> };
+  readonly holds?: ReadonlyArray<Hold>;
+  readonly refusal?: Refusal;
   readonly refreshed?: { readonly txId: string; readonly rev: number };
   readonly unchanged?: true;
   readonly kept?: boolean;
@@ -73,26 +101,38 @@ export interface MediaRefreshAnswer {
 /** What a person may do about a refusal: `relink` joins once `item.relink` lands (OD2d). */
 const ACTIONS = ["keep"] as const;
 
-/** What differs between the record and the file probed (the dry run's list). */
-export function differsOf(record: AssetRecord & { readonly duration?: unknown }, probed: Probe): Record<string, Change> {
-  const out: Record<string, Change> = {};
-  const put = (k: string, from: unknown, to: unknown) => {
-    if (JSON.stringify(from ?? null) !== JSON.stringify(to ?? null)) out[k] = { from: from ?? null, to: to ?? null };
+/** A value as text: a rational or a string as it is, a number in decimal, anything else as JSON. */
+const text = (v: unknown): string => (v === null || v === undefined ? "none" : typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : JSON.stringify(v));
+
+/** What differs between the record and the file probed (the dry run's list), each side as text. */
+export function differsOf(record: AssetRecord & { readonly duration?: unknown }, probed: Probe): Differ[] {
+  const out: Differ[] = [];
+  const put = (what: string, from: string, to: string) => {
+    if (from !== to) out.push({ what, from, to });
   };
-  put("duration", record.duration, probed.duration);
-  put("frameRate", record.video?.rate, probed.video?.rate);
-  put("size", record.video === undefined ? null : { width: record.video.width, height: record.video.height }, probed.video === undefined ? null : { width: probed.video.width, height: probed.video.height });
-  put("streams", [...(record.video == null ? [] : ["video"]), ...(record.audio == null ? [] : ["audio"])], [...(probed.video == null ? [] : ["video"]), ...(probed.audio == null ? [] : ["audio"])]);
-  put("channels", record.audio?.channels, probed.audio?.channels);
-  put("sampleRate", record.audio?.sampleRate, probed.audio?.sampleRate);
+  const size = (v: { readonly width?: number; readonly height?: number } | undefined | null) => (v == null ? "none" : `${v.width}x${v.height}`);
+  const streams = (v: unknown, a: unknown) => [...(v == null ? [] : ["video"]), ...(a == null ? [] : ["audio"])].join(",") || "none";
+  put("duration", text(record.duration), text(probed.duration));
+  put("frameRate", text(record.video?.rate), text(probed.video?.rate));
+  put("size", size(record.video), size(probed.video));
+  put("streams", streams(record.video, record.audio), streams(probed.video, probed.audio));
+  put("channels", text(record.audio?.channels), text(probed.audio?.channels));
+  put("sampleRate", text(record.audio?.sampleRate), text(probed.audio?.sampleRate));
   return out;
+}
+
+/** A held reason with its details as the contract's text fields. */
+export function holdOf(r: { readonly reason: string; readonly details?: Readonly<Record<string, unknown>> }): Hold {
+  const d = r.details ?? {};
+  const str = (k: string) => (d[k] === undefined ? {} : { [k]: text(d[k]) });
+  return { reason: r.reason, ...str("branch"), ...str("fingerprint"), ...str("code"), ...str("from"), ...str("to") };
 }
 
 const itemIds = (v: unknown): string[] => (Array.isArray(v) ? v.map((i) => (typeof i === "string" ? i : (i as { id?: unknown; item?: unknown } | null)?.id ?? (i as { item?: unknown } | null)?.item)).filter((i): i is string => typeof i === "string") : []);
 
 /** The notice a refusal of `asset.update` names (OD2b). */
 export function refusalNotice(reason: string, d: Record<string, unknown>): string {
-  const change = `${String(d.from)} → ${String(d.to)}`;
+  const change = `${text(d.from)} → ${text(d.to)}`;
   switch (reason) {
     case "tooShort": {
       const items = itemIds(d.items);
@@ -111,10 +151,12 @@ export function refusalNotice(reason: string, d: Record<string, unknown>): strin
   }
 }
 
-function refusedOf(e: FinError): NonNullable<MediaRefreshAssetAnswer["refused"]> {
-  const details = (e.details ?? {}) as Record<string, unknown>;
-  const reason = typeof details.reason === "string" ? details.reason : e.code;
-  return { code: e.code, reason, details, notice: refusalNotice(reason, details), actions: ACTIONS };
+function refusalOf(e: FinError): Refusal {
+  const d = (e.details ?? {}) as Record<string, unknown>;
+  const reason = typeof d.reason === "string" ? d.reason : e.code;
+  const str = (k: string) => (d[k] === undefined ? {} : { [k]: text(d[k]) });
+  const items = itemIds(d.items);
+  return { code: e.code, reason, notice: refusalNotice(reason, d), actions: ACTIONS, ...(items.length === 0 ? {} : { items }), ...str("needed"), ...str("got"), ...str("what"), ...str("from"), ...str("to") };
 }
 
 /** Only a person confirms a file (review S2): an agent session, an MCP client or a plugin is refused. */
@@ -204,8 +246,8 @@ async function dryAnswer(deps: MediaRefreshDeps, projectId: string, branch: stri
   if (!("probed" in o)) return { asset, fingerprint: record.fingerprint };
   const probed = o.probed;
   const reasons = deps.auto === undefined ? [{ reason: "unavailable" }] : await deps.auto.reasonsFor(projectId, branch, asset, record, probed);
-  const common = { asset, fingerprint: record.fingerprint, to: probed.fingerprint, differs: differsOf(record, probed), reasons: reasons.map((r) => ({ reason: r.reason, ...(r.details === undefined ? {} : { details: { ...r.details } }) })) };
-  if ("refused" in o) return { ...common, auto: false, refused: refusedOf(o.refused) };
+  const common = { asset, fingerprint: record.fingerprint, to: probed.fingerprint, differs: differsOf(record, probed), holds: reasons.map(holdOf) };
+  if ("refused" in o) return { ...common, auto: false, refusal: refusalOf(o.refused) };
   return { ...common, auto: reasons.length === 0 };
 }
 
@@ -213,7 +255,7 @@ async function realAnswer(deps: MediaRefreshDeps, projectId: string, branch: str
   const base = { asset, fingerprint: record.fingerprint };
   if ("unchanged" in o) return { ...base, unchanged: true };
   if ("held" in o) return { ...base, to: o.probed.fingerprint, changed: true };
-  if ("refused" in o) return { ...base, to: o.probed.fingerprint, refused: refusedOf(o.refused) };
+  if ("refused" in o) return { ...base, to: o.probed.fingerprint, refusal: refusalOf(o.refused) };
   if (!("refreshed" in o)) return base;
   // The person confirmed the file the server probed for them: the row moves to it.
   const path = await canonicalPath(o.path).catch(() => undefined);

@@ -10,6 +10,11 @@ decode.
 
 Playwright and its browsers are test tooling, never shipped. Test data is generated in code.
 
+`specs/h264.spec.ts` is the host row of spec §12's *(verify)* (6F Tasks 24–25): a frame-id clip
+the OS encoder makes at run time (VideoToolbox, Media Foundation; skipped where there is none) is
+decoded by WebCodecs in each shell, and the decoder that ran is read from Chromium's media log.
+Build `make_fixture` first (`cargo build --release -p fin-codecs --features testing --example make_fixture`).
+
 ## The client-path run (#317, arch D49)
 
 `specs/client-path.spec.ts` is the headless run of the real client path: a page that uses only
@@ -67,7 +72,8 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
   user cache dir; `scripts/cache-root.mjs`), never inside the checkout; in the user cache dir
   the copy and the results get a folder per checkout.
 - Hosts (#593): macOS and Windows run the Chromium and Electron rows; the open-codecs Electron
-  row skips off Linux until 6F Tasks 24–25. On Windows the server data's temp folder inherits
+  row runs on Linux and macOS (6F Task 24) and skips on Windows until Task 25. On macOS the
+  headless shell needs `--enable-gpu` for Metal WebGPU (`fixtures.ts` `gpuArgs` passes it). On Windows the server data's temp folder inherits
   its parent's access: a TEMP that grants another account or an AppContainer capability (some
   sandboxing tools add such entries) makes finisherd refuse it (`SERVER_DATA_UNSAFE`), as it
   would its own server data; point TEMP at a folder only you can open. The run's folders are

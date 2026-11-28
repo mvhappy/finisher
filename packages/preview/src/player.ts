@@ -461,7 +461,7 @@ class Core implements Player {
     return {
       ...p,
       audioPath: this.#mode === "fallback" ? "videoElement" : (this.#o.audio?.path() ?? "worklet"),
-      codec: this.#o.codec ?? "av1",
+      codec: p.codec ?? this.#o.codec ?? "av1",
       notices: this.#log.list(),
       mode: this.#mode,
       provider: this.#provider?.name ?? (this.#mode === "fallback" ? "serverFrames" : "compositor"),

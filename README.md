@@ -50,6 +50,15 @@ Conventional Commits (`merge: <what> into <where>` for merges; git's own `Merge 
 of `home/sp4c-edit-breadth`, `origin/sp4c-edit-breadth` and `origin/main` that exists, so history
 already on the integration branch never fails a run. CI sets both to the push's or the PR's range.
 
+Landing: the merge queue runs `scripts/land-check.sh` on each merged commit before it pushes it to the
+integration branch: `pnpm gates`, `scripts/check-golden-schema.mjs` (a model schema bump re-blesses
+every golden of the old current schema) and the cargo, wasm and vitest tests of the crates and
+packages the range touches and their dependents, as CI runs them (`scripts/land-plan.mjs` says which
+and why; the default members are built once as CI builds them and only the selected crates' test
+binaries run, beside vitest). `LAND_CHECK_PLAN=1 bash scripts/land-check.sh` prints the plan for your
+branch against the integration branch (`LAND_BASE=<rev>` for another range) and runs nothing; the
+script's header lists its settings.
+
 Timing: tests assert their absolute latency budgets only with `FIN_STRICT_TIMING=1` (a quiet
 machine; it also shrinks vitest's timeouts to 5 s and 10 s). The nightly `strict-timing` job
 (`.github/workflows/nightly.yml`) runs every test file that reads it with it set.

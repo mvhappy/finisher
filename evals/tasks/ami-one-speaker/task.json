@@ -1,0 +1,193 @@
+{
+  "v": 1,
+  "id": "ami-one-speaker",
+  "title": "Keep one speaker",
+  "kind": "speech",
+  "catches": "Selecting by who is speaking, across a conversation of several voices.",
+  "brief": "This is about three minutes of a design meeting with four people. Keep only what the project manager says, and cut everyone else.",
+  "fixtures": [
+    {
+      "ref": "ami-es2002a-180-352",
+      "as": "media/meeting.wav"
+    }
+  ],
+  "setup": [
+    [
+      "asset",
+      "add",
+      "media/meeting.wav"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "0",
+      "--asset",
+      "a1_<tag>",
+      "--dur",
+      "172s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 900000,
+    "modelCallsPerRun": 60
+  },
+  "approvals": "deny",
+  "words": {
+    "source": "fixture",
+    "fixture": "ami-es2002a-180-352-words"
+  },
+  "checks": [
+    {
+      "id": "project-manager-only",
+      "required": true,
+      "pred": {
+        "type": "speakerKept",
+        "speaker": "PM",
+        "minKept": 0.9,
+        "maxOthers": 0.1
+      }
+    }
+  ],
+  "reference": "reference.json",
+  "needs": [
+    "8C"
+  ],
+  "oracle": [
+    [
+      "clip",
+      "delete",
+      "c1_<tag>"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "3.26s",
+      "--dur",
+      "0.98s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "35.95s",
+      "--dur",
+      "0.82s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "63.4s",
+      "--dur",
+      "2.3s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "95.67s",
+      "--dur",
+      "0.35s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "105.96s",
+      "--dur",
+      "7.41s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "117.94s",
+      "--dur",
+      "5.64s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "132.05s",
+      "--dur",
+      "3.08s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "147.91s",
+      "--dur",
+      "0.62s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "162.42s",
+      "--dur",
+      "4.43s"
+    ]
+  ]
+}

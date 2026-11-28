@@ -16,6 +16,11 @@ class FakeVideo {
   paused = true;
   loads = 0;
   readonly style = { display: "none" };
+  /** What the element answers for H.264 in MP4 (`""`: it cannot play it). */
+  h264 = "probably";
+  canPlayType(type: string): string {
+    return type.includes("avc1") ? this.h264 : "";
+  }
   async play(): Promise<void> {
     this.paused = false;
   }
@@ -37,11 +42,12 @@ const plan = (t: string): string => {
   return JSON.stringify({ t, layers: [{ item: `c-${asset}`, kind: "clip", source: { asset, time: t } }] });
 };
 
-function playback(gates: Record<string, Promise<void>>, notices: unknown[] = [], video = new FakeVideo()) {
+function playback(gates: Record<string, Promise<void>>, notices: unknown[] = [], video = new FakeVideo(), asked: unknown[] = []) {
   const p = new VideoPlayback({
     video,
     rpc: {
       mediaProxy: async (q) => {
+        asked.push(q);
         await gates[q.asset];
         return { asset: q.asset, tier: "540", codec: "av1", key: `k-${q.asset}`, state: "ready" };
       },
@@ -60,6 +66,21 @@ function playback(gates: Record<string, Promise<void>>, notices: unknown[] = [],
 }
 
 describe("video element playback", () => {
+  it("asks_for_the_servers_proxy_where_the_element_plays_h264", async () => {
+    // The Opus and the picture play in the element: where it plays H.264 (macOS's VideoToolbox, a
+    // proprietary-codecs build) the server's own proxy is ready soonest (6F Task 24, as the audio
+    // feeder); where it does not (an element with no H.264 playback) it is AV1.
+    for (const [h264, codec] of [["probably", undefined], ["maybe", undefined], ["", "av1"]] as const) {
+      const video = new FakeVideo();
+      video.h264 = h264;
+      const asked: Array<{ codec?: string; tier?: string }> = [];
+      const { p } = playback({ a1: Promise.resolve() }, [], video, asked);
+      await p.start("1");
+      expect(asked.map((q) => [q.tier, q.codec]), `canPlayType ${JSON.stringify(h264)}`).toEqual([["540", codec]]);
+      p.close();
+    }
+  });
+
   it("an_older_start_waiting_on_its_proxy_never_lands_over_a_newer_one", async () => {
     const slow = deferred();
     const { video, p } = playback({ a1: slow.promise, a2: Promise.resolve() });

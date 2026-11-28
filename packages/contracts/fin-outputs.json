@@ -8942,7 +8942,7 @@
                 }
               ]
             },
-            "refused": {
+            "refusal": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/AssetRefreshRefusal"
@@ -9006,16 +9006,49 @@
             "code": {
               "type": "string"
             },
-            "details": {
-              "additionalProperties": true,
-              "default": {},
-              "type": "object"
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "got": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "items": {
+              "description": "`tooShort`: the clips past the new file's end, the length they need and the file's.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "message": {
               "type": "string"
             },
+            "needed": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "reason": {
               "type": "string"
+            },
+            "to": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "what": {
+              "description": "`layoutChanged`: `dimensions`, `rotation` or `channelLayout`.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
