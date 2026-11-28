@@ -1,0 +1,207 @@
+//! Whether an H.264 stream fits the level it signals (6E Task 33; the judge's ruling of
+//! 2026-11-28: an export never signals a level its stream violates). Media Foundation's rate
+//! settings steer an encoder's peaks but do not bound them (measured: peak-constrained VBR and
+//! CBR both passed the level on grain), so an export's stream is measured: its access units'
+//! sizes and decode times, as the mux takes them, against the level's hypothetical reference
+//! decoder (ITU-T H.264 Annex C, VBR), with no decode.
+//!
+//! - [`hrd`]: a coded picture buffer of `cpb` bits fills at `rate` bit/s from the start and is
+//!   first read when full (after `cpb / rate`), then each access unit is removed at its decode
+//!   time; an access unit not wholly in the buffer when removed is an [`Underflow`].
+//! - [`level_fit`]: the level's own decoder (High: Table A-1's MaxBR and MaxCPB × 1250,
+//!   `fin_media::export::fit`), the smallest level at or above it whose decoder admits the
+//!   stream, and the stream's worst second.
+//!
+//! Integer maths: a buffer's fill is kept in bits × `timescale`, so every removal time is exact.
+
+use fin_media::export::fit::{H264Level, h264_levels};
+
+/// One access unit as the mux takes it: its decode time in `timescale` ticks and its size in
+/// bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccessUnit {
+    pub dts: i64,
+    pub bits: u64,
+}
+
+/// The first access unit that was not wholly in the buffer when it was removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Underflow {
+    /// Its index in decode order.
+    pub index: usize,
+    pub bits: u64,
+    /// What the buffer held when it was removed, in bits (rounded down).
+    pub held: u64,
+}
+
+/// What a stream is to a level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LevelFit {
+    /// The level's decoder admits the stream.
+    pub fits: bool,
+    /// The smallest level at or above the one asked whose decoder admits it; `None` when none
+    /// does (past 6.2).
+    pub smallest: Option<H264Level>,
+    /// The most bits in any one second of decode time.
+    pub worst_second: u64,
+    /// Where the asked level's decoder first underflowed.
+    pub underflow: Option<Underflow>,
+}
+
+/// The VBR reference decoder of `cpb` bits filling at `rate` bit/s over `aus` (decode order,
+/// times in `timescale` ticks a second): the lowest fill after any removal, in bits, or the first
+/// [`Underflow`].
+pub fn hrd(aus: &[AccessUnit], timescale: u64, rate: u64, cpb: u64) -> Result<u64, Underflow> {
+    let ts = u128::from(timescale.max(1));
+    let full = u128::from(cpb) * ts;
+    // Full at the first removal: it filled at `rate` for `cpb / rate` seconds.
+    let (mut fill, mut low) = (full, full);
+    let mut last = aus.first().map_or(0, |a| a.dts);
+    for (index, a) in aus.iter().enumerate() {
+        let elapsed = u128::try_from(a.dts.saturating_sub(last)).unwrap_or(0);
+        last = a.dts;
+        fill = fill.saturating_add(u128::from(rate) * elapsed).min(full);
+        let need = u128::from(a.bits) * ts;
+        if fill < need {
+            let held = u64::try_from(fill / ts).unwrap_or(u64::MAX);
+            return Err(Underflow {
+                index,
+                bits: a.bits,
+                held,
+            });
+        }
+        fill -= need;
+        low = low.min(fill);
+    }
+    Ok(u64::try_from(low / ts).unwrap_or(u64::MAX))
+}
+
+/// The most bits of `aus` whose decode times fall within any one second.
+pub fn worst_second(aus: &[AccessUnit], timescale: u64) -> u64 {
+    let second = i64::try_from(timescale).unwrap_or(i64::MAX);
+    let (mut start, mut sum, mut worst) = (0usize, 0u64, 0u64);
+    for a in aus {
+        sum += a.bits;
+        while aus[start].dts.saturating_add(second) <= a.dts {
+            sum -= aus[start].bits;
+            start += 1;
+        }
+        worst = worst.max(sum);
+    }
+    worst
+}
+
+/// `aus` against `level`'s decoder and every level above it (module docs).
+pub fn level_fit(aus: &[AccessUnit], timescale: u64, level: H264Level) -> LevelFit {
+    let at = |l: H264Level| match (l.max_bitrate(), l.max_cpb()) {
+        (Some(rate), Some(cpb)) => hrd(aus, timescale, rate, cpb).map(|_| ()),
+        // A level the table does not know admits nothing.
+        _ => Err(Underflow {
+            index: 0,
+            bits: 0,
+            held: 0,
+        }),
+    };
+    let underflow = at(level).err();
+    let smallest = h264_levels()
+        .filter(|l| *l >= level)
+        .find(|l| at(*l).is_ok());
+    LevelFit {
+        fits: underflow.is_none(),
+        smallest,
+        worst_second: worst_second(aus, timescale),
+        underflow,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const L40: H264Level = H264Level { idc: 40 };
+
+    /// `n` access units of `bits` each at 30 fps (`timescale` 30: one tick a frame).
+    fn steady(n: usize, bits: u64) -> Vec<AccessUnit> {
+        (0..n)
+            .map(|i| AccessUnit {
+                dts: i as i64,
+                bits,
+            })
+            .collect()
+    }
+
+    /// A stream at exactly the rate stays full; one a bit over it drains only as far as its
+    /// excess, and never underflows within the buffer.
+    #[test]
+    fn a_stream_at_the_rate_fits() {
+        // 24 Mb/s: 800 kbit a frame at 30 fps, exactly the arrival.
+        let rate = 24_000_000;
+        assert_eq!(
+            hrd(&steady(300, rate / 30), 30, rate, 31_250_000),
+            Ok(31_250_000 - rate / 30)
+        );
+        // 26 Mb/s against 25 for 10 s: 10 Mbit short, within the 31.25 Mbit buffer.
+        let low = hrd(&steady(300, 26_000_000 / 30), 30, 25_000_000, 31_250_000).unwrap();
+        assert!(low < 31_250_000 - 9_000_000, "{low}");
+        let f = level_fit(&steady(300, rate / 30), 30, L40);
+        assert_eq!((f.fits, f.smallest, f.underflow), (true, Some(L40), None));
+        assert_eq!(f.worst_second, rate);
+    }
+
+    /// An access unit larger than the buffer underflows where it is removed; a stream that
+    /// outruns the rate for long enough underflows once its excess passes the buffer.
+    #[test]
+    fn a_stream_past_the_buffer_underflows() {
+        let mut aus = steady(30, 100_000);
+        aus[10].bits = 40_000_000;
+        let e = hrd(&aus, 30, 25_000_000, 31_250_000).unwrap_err();
+        assert_eq!((e.index, e.bits), (10, 40_000_000));
+        assert!(e.held <= 31_250_000, "{e:?}");
+        // 30 Mb/s against 25: 5 Mbit a second short, so past 31.25 Mbit after about 6.25 s.
+        let e = hrd(&steady(300, 1_000_000), 30, 25_000_000, 31_250_000).unwrap_err();
+        assert!((180..200).contains(&e.index), "{e:?}");
+    }
+
+    /// The smallest level that admits a stream: 30 Mb/s for 10 s is past 4.0 (25 Mb/s, 31.25
+    /// Mbit) and within 4.1 (62.5 Mb/s, 78.125 Mbit).
+    #[test]
+    fn the_smallest_level_that_fits() {
+        let f = level_fit(&steady(300, 1_000_000), 30, L40);
+        assert!(!f.fits);
+        assert_eq!(f.smallest, Some(H264Level { idc: 41 }));
+        assert_eq!(f.worst_second, 30_000_000);
+        assert!(f.underflow.is_some());
+        // Asked from 4.1, 4.1 itself.
+        let f = level_fit(&steady(300, 1_000_000), 30, H264Level { idc: 41 });
+        assert_eq!((f.fits, f.smallest), (true, Some(H264Level { idc: 41 })));
+    }
+
+    /// An access unit past every level's buffer (6.2's MaxCPB is 1 Gbit): no level fits.
+    #[test]
+    fn no_level_fits() {
+        let mut aus = steady(30, 100_000);
+        aus[3].bits = 2_000_000_000;
+        let f = level_fit(&aus, 30, L40);
+        assert_eq!((f.fits, f.smallest), (false, None));
+        assert_eq!(f.underflow.map(|u| u.index), Some(3));
+    }
+
+    /// The worst second counts every access unit whose decode time is within a second of the
+    /// first in the window, at any timescale.
+    #[test]
+    fn the_worst_second() {
+        let mut aus = steady(90, 10);
+        aus[40].bits = 1_000;
+        // 30 of them in a window: 29 × 10 + 1,000.
+        assert_eq!(worst_second(&aus, 30), 1_290);
+        // The same times in 100 ns units.
+        let hns: Vec<_> = (aus.iter())
+            .map(|a| AccessUnit {
+                dts: a.dts * 10_000_000 / 30,
+                ..*a
+            })
+            .collect();
+        assert_eq!(worst_second(&hns, 10_000_000), 1_290);
+        assert_eq!(worst_second(&[], 30), 0);
+    }
+}

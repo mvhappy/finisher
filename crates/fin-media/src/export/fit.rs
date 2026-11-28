@@ -15,6 +15,8 @@
 //!   (High: `cpbBrVclFactor` 1250) admit the frame, its macroblock rate and the bitrate.
 //! - [`h264_peak`]: an H.264 export's peak bitrate over one second (6E Task 20: VideoToolbox's
 //!   data-rate limit), 1.5 × the average and never past the level's MaxBR.
+//! - [`H264Level::max_bitrate`] and [`H264Level::max_cpb`]: a level's hypothetical reference
+//!   decoder (High: × 1250), which `fin_codecs::fit` holds an export's measured stream to.
 //! - [`h264_level_within`]: a level no candidate encoder signals is a level refusal
 //!   (VideoToolbox names High 3.0 to 5.2 only, [`h264_ceiling`]).
 
@@ -231,6 +233,43 @@ impl H264Level {
             .find(|l| l.0 == self.idc)
             .map(|l| l.3 * HIGH_BR_FACTOR)
     }
+
+    /// The level's MaxCPB for High profile in bits (Table A-1 × 1250): the coded picture
+    /// buffer of its hypothetical reference decoder (6E Task 33); `None` as [`Self::max_bitrate`].
+    pub fn max_cpb(self) -> Option<u64> {
+        (MAX_CPB.iter())
+            .find(|l| l.0 == self.idc)
+            .map(|l| l.1 * HIGH_BR_FACTOR)
+    }
+}
+
+/// ITU-T H.264 Table A-1's MaxCPB per `level_idc`, in cpbBrVclFactor bit units (the rows of
+/// [`LEVELS`]).
+const MAX_CPB: [(u8, u64); 19] = [
+    (10, 175),
+    (11, 500),
+    (12, 1_000),
+    (13, 2_000),
+    (20, 2_000),
+    (21, 4_000),
+    (22, 4_000),
+    (30, 10_000),
+    (31, 14_000),
+    (32, 20_000),
+    (40, 25_000),
+    (41, 62_500),
+    (42, 62_500),
+    (50, 135_000),
+    (51, 240_000),
+    (52, 240_000),
+    (60, 240_000),
+    (61, 480_000),
+    (62, 800_000),
+];
+
+/// Every level of Table A-1 (but 1b), lowest first.
+pub fn h264_levels() -> impl Iterator<Item = H264Level> {
+    LEVELS.iter().map(|l| H264Level { idc: l.0 })
 }
 
 /// An H.264 export's peak bitrate at the average `bps` and `level`, over any one second:

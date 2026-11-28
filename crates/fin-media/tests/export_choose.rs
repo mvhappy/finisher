@@ -169,6 +169,30 @@ fn bitrate_unvalidated_min_above_max_does_not_panic() {
     assert_eq!(fit::bitrate(&bad, size(1920, 1080), r(30, 1)), 3_000_000);
 }
 
+/// 6E Task 33: each level's hypothetical reference decoder for High profile, MaxBR and MaxCPB of
+/// Table A-1 × 1250 (bit/s and bits), and every level in order.
+#[test]
+fn h264_level_hrd_of_the_table() {
+    let l = |idc| fit::H264Level { idc };
+    assert_eq!(l(40).max_cpb(), Some(31_250_000));
+    assert_eq!(l(41).max_cpb(), Some(78_125_000));
+    assert_eq!(l(51).max_cpb(), Some(300_000_000));
+    assert_eq!(l(62).max_cpb(), Some(1_000_000_000));
+    assert_eq!(l(10).max_cpb(), Some(218_750));
+    assert_eq!(l(39).max_cpb(), None);
+    let all: Vec<u8> = fit::h264_levels().map(|l| l.idc).collect();
+    assert_eq!(
+        all,
+        [
+            10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61, 62
+        ]
+    );
+    // At every level the buffer holds at least a second at MaxBR.
+    for l in fit::h264_levels() {
+        assert!(l.max_cpb() >= l.max_bitrate(), "{l}");
+    }
+}
+
 /// The export's H.264 peak (6E Task 20, VideoToolbox's data-rate limit): 1.5 × the average,
 /// never past the level's MaxBR (Table A-1, High: × 1250 bit/s).
 #[test]
