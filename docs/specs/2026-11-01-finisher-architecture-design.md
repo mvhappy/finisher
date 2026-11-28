@@ -1096,7 +1096,7 @@ Spike code, evidence and the report are throwaway and live in the git-ignored `a
      - `--ozone-platform=headless` is unusable.
    - **HEVC on Linux:** Chromium has no software HEVC decoder there, so HEVC preview needs VA-API or a proxy.
    - **Without a GPU:** only the SwiftShader/llvmpipe fallback is available, behind unsafe flags. Such machines use proxies and server-rendered preview (D31).
-   - A real-desktop Linux run with real vsync is still pending.
+   - A real-desktop Linux run with real vsync is still pending: owed until a physical Linux desktop with a hardware GPU exists (owner decision, 2026-11-28; spec 6 §29.5, #812).
    - **Windows (RX 9070 XT, 4K 144 Hz HDR desktop): confirmed.**
      - WebGPU runs on D3D12, not the fallback adapter; ANGLE and the compositor run on D3D11; `importExternalTexture` works.
      - The 1080p60 preview ran at 59.96 fps with 0.06 % drops, ingest 0.2 ms and scrub p95 27 ms.
