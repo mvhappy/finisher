@@ -487,7 +487,7 @@ fn write_file(
         }
     };
     let file = w.finish()?;
-    file.sync_all().map_err(|e| {
+    fin_shm::sync_file(&file).map_err(|e| {
         CoreError::new("IO_ERROR", format!("the export could not be synced: {e}"))
             .with_details(json!({ "reason": "sync" }))
     })?;

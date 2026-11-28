@@ -413,7 +413,9 @@ impl Cache {
             artifact.hex16
         ));
         let mut file = fin_shm::create_new_output(&path)?;
-        let done = file.write_all(bytes).and_then(|()| file.sync_all());
+        let done = file
+            .write_all(bytes)
+            .and_then(|()| fin_store::fsio::sync_file(&file));
         drop(file);
         if let Err(e) = done {
             let _ = std::fs::remove_file(&path);
@@ -590,7 +592,7 @@ impl Cache {
 /// placed is adopted at the next open (#509).
 fn sync_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
-    std::fs::File::open(dir)?.sync_all()?;
+    fin_store::fsio::sync_file(&std::fs::File::open(dir)?)?;
     #[cfg(not(unix))]
     let _ = dir;
     Ok(())

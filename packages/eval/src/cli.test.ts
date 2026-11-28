@@ -47,8 +47,9 @@ describe("pnpm eval run and resume", () => {
       [["run"], "name at least one --cli"],
       [["run", "--cli", "claude:"], "claude:<model>"],
       [["run", "--cli", "claude:bad model"], "is not a model name"],
-      [["run", "--cli", "fake", "--model", "sonnet"], "--model names the model of a bare --cli claude"],
-      [["run", "--cli", "codex"], "not built yet (plan 7H Task 10)"],
+      [["run", "--cli", "fake", "--model", "sonnet"], "--model names the model of one bare --cli claude or --cli codex"],
+      [["run", "--cli", "codex:"], "codex:<model>"],
+      [["run", "--cli", "claude", "--cli", "codex", "--model", "m"], "--model names the model of one bare --cli"],
       [["run", "--cli", "local"], "local:<model>"],
       [["run", "--cli", "fake:maybe"], "oracle or null"],
       // The variant is checked before a run starts, not by each session's INVALID_REQUEST (#581).

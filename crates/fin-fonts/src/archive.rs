@@ -39,7 +39,7 @@ pub(crate) fn extract(
         let mut out = File::create(&temp)?;
         let n = io::copy(&mut (&mut entry).take(size + 1), &mut out)?;
         out.flush()?;
-        out.sync_all()?;
+        fin_shm::sync_file(&out)?;
         Ok(n)
     })();
     match copied {

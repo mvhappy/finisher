@@ -63,6 +63,35 @@ impl Details for ModelMissing {
     const CODE: &'static str = "MODEL_MISSING";
 }
 
+/// `MODELS_FETCHING` (8C Decision 11, Task 20b): `fin transcript` asked `analysis.run` for the
+/// `artifact` of `asset` by `analyzer`, which answered `making` with the `models` it downloads
+/// first; nothing else starts until they are ready. Raised by `fin` alone, from that answer
+/// (the server keeps answering `making`): each model as the answer names it.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ModelsFetching {
+    pub asset: String,
+    pub artifact: String,
+    pub analyzer: String,
+    pub models: Vec<FetchingModel>,
+}
+
+impl Details for ModelsFetching {
+    const CODE: &'static str = "MODELS_FETCHING";
+}
+
+/// A model `analysis.run` fetches before the analysis runs: its size in bytes, licence and
+/// attribution (`AnalysisRunModelSchema`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FetchingModel {
+    pub id: String,
+    pub bytes: u64,
+    pub licence: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<String>,
+}
+
 /// `MODEL_IN_USE` (8C Decision 21): `models.rm` of a `model` a registered `stage` or a running
 /// job uses (`analyze:<plugin>:<analyzer>`), or one being fetched or checked (`reason`:
 /// `fetching`, `verifying`).

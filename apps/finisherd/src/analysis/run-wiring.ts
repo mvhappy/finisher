@@ -81,7 +81,7 @@ export function analysisRunsOf(s: RunSources): RunHandlers {
   const rightsOf = (p: Principal, grants: ReadonlyArray<Permission>) =>
     s.host.rightsOf({ kind: p.kind, id: p.id, scopes: p.scopes, projects: p.projects }, grants, isAgentSession(p) ? sessionReach(s.sessionOf(p)) : undefined);
   const models = {
-    need: (plugin: string, ids: ReadonlyArray<string>) =>
+    need: (plugin: string, ids: ReadonlyArray<string>, opts?: { readonly fetch?: boolean }) =>
       Effect.suspend(() => {
         const m = s.models();
         if (m === undefined) return Effect.fail(finError("MODEL_MISSING", "this server has no model store", { models: [...ids] }));
@@ -89,9 +89,11 @@ export function analysisRunsOf(s: RunSources): RunHandlers {
         const rows = analyzersFor(undefined).filter((r) => r.plugin.id === plugin);
         const refs = new Map(rows.flatMap((r) => r.models.map((x) => [x.id, x] as const)));
         if (rows[0] !== undefined) m.register(plugin, rows[0].plugin.source, [...refs.values()]);
-        return m.need(plugin, ids);
+        return m.need(plugin, ids, opts);
       }),
   };
+  // The session's mode as this server records it (owner, 2026-11-27: a plan session never downloads a model).
+  const planSession = (p: Principal) => isAgentSession(p) && s.sessionOf(p)?.mode === "plan";
   const runs = makeAnalysisRun({
     analyses: s.analyses,
     project: s.project,
@@ -106,6 +108,7 @@ export function analysisRunsOf(s: RunSources): RunHandlers {
     admit: (job, fp) => s.host.calls.analysis.admit(job, fp),
     ort: s.ort,
     models,
+    planSession,
     making,
     ...(s.log === undefined ? {} : { log: s.log }),
     ...(s.journal === undefined ? {} : { journal: s.journal }),
@@ -118,6 +121,7 @@ export function analysisRunsOf(s: RunSources): RunHandlers {
       rightsOf,
       ort: s.ort,
       models,
+      planSession,
       making,
       libraryOf: (p, ref) => libraryOf(s.library, p, ref),
       libraries: s.library,

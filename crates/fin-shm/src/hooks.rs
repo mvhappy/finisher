@@ -1,7 +1,8 @@
 //! Test hooks (feature `test-hooks`): count the `mmap` calls this thread made, force the copy
 //! path of [`crate::commit_output`], run a callback between its checks and its rename (to swap
 //! the file under it) or between a confined commit's walk and its move (to swap a folder), force the `link` + `unlink` fallback of a no-replace commit, watch a
-//! copy's cancel checks, and throttle copies or fail their writes. Per thread, except the
+//! copy's cancel checks, throttle copies or fail their writes, and fail the full sync of a file
+//! (`F_FULLFSYNC`, Apple) and count the plain `fsync` that replaces it. Per thread, except the
 //! throttle and the write fault (process-wide: a napi commit runs on a libuv pool thread its test
 //! cannot reach). Without the feature every hook is inert.
 
@@ -20,6 +21,8 @@ mod imp {
         before_rename: Option<Box<dyn FnMut()>>,
         after_walk: Option<Box<dyn FnMut()>>,
         on_chunk: Option<Box<dyn FnMut(u64)>>,
+        full_sync_fault: i32,
+        plain_syncs: u64,
     }
 
     thread_local! { static STATE: RefCell<State> = RefCell::default(); }
@@ -108,6 +111,30 @@ mod imp {
         }
     }
 
+    /// From now on, on this thread, a file sync's `F_FULLFSYNC` (Apple) fails with OS error
+    /// `errno` (0: none), as on a volume that refuses it (macOS smbfs: `ENOTSUP`).
+    pub fn fail_full_sync(errno: i32) {
+        STATE.with(|s| s.borrow_mut().full_sync_fault = errno);
+    }
+
+    /// The plain `fsync`s this thread's file syncs fell back to so far (Apple).
+    pub fn plain_syncs() -> u64 {
+        STATE.with(|s| s.borrow().plain_syncs)
+    }
+
+    #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
+    pub(crate) fn full_sync_fault() -> Option<std::io::Error> {
+        match STATE.with(|s| s.borrow().full_sync_fault) {
+            0 => None,
+            e => Some(std::io::Error::from_raw_os_error(e)),
+        }
+    }
+
+    #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
+    pub(crate) fn count_plain_sync() {
+        STATE.with(|s| s.borrow_mut().plain_syncs += 1);
+    }
+
     pub(crate) fn count_map() {
         STATE.with(|s| s.borrow_mut().maps += 1);
     }
@@ -152,6 +179,14 @@ mod imp {
 #[cfg(not(feature = "test-hooks"))]
 mod imp {
     pub(crate) fn count_map() {}
+
+    #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
+    pub(crate) fn full_sync_fault() -> Option<std::io::Error> {
+        None
+    }
+
+    #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
+    pub(crate) fn count_plain_sync() {}
 
     pub(crate) fn copy_forced() -> bool {
         false

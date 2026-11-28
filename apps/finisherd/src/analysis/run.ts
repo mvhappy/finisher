@@ -115,8 +115,10 @@ export interface RunDeps {
   /** The input the submitted job may read (`calls-analysis.ts` `admit`). */
   readonly admit: (job: string, fingerprint: string) => void;
   readonly ort: () => OrtRuntime | FinError;
-  /** The model manager's `need` (none: an analyzer that declares models cannot run here). */
-  readonly models?: { readonly need: (plugin: string, ids: ReadonlyArray<string>) => Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> };
+  /** The model manager's `need` (none: an analyzer that declares models cannot run here); `fetch: false` starts none. */
+  readonly models?: { readonly need: (plugin: string, ids: ReadonlyArray<string>, opts?: { readonly fetch?: boolean }) => Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> };
+  /** Whether `principal` is a plan-mode agent session, by the server's own session record (never the request). */
+  readonly planSession?: (principal: Principal) => boolean;
   /** The project's content language (arch §17.1); none until that setting exists. */
   readonly contentLanguageOf?: (projectId: string, branch: string) => string | undefined;
   readonly making: Making;
@@ -176,6 +178,27 @@ export const jobError = (job: JobView): FinError => {
   return e === undefined || e === null ? finError("JOB_FAILED", `the analysis ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details ?? {}, e.fix);
 };
 
+/**
+ * The models `row` needs before it runs (Decision 11): ready, or `making` while they download.
+ * A plan session's run never starts a download (owner, 2026-11-27): models not ready are
+ * `MODEL_MISSING {models}`, for a draft or auto session, or the user, to fetch.
+ */
+export function needModels(deps: Pick<RunDeps, "models" | "planSession">, principal: Principal, row: AnalyzerRow): Effect.Effect<{ readonly state: "ready" } | MakingModels, FinError> {
+  const ids = row.models.map((m) => m.id);
+  if (deps.models === undefined) return Effect.fail(finError("MODEL_MISSING", "this server has no model store", { models: ids }));
+  if (deps.planSession?.(principal) !== true) return deps.models.need(row.plugin.id, ids);
+  return Effect.mapError(deps.models.need(row.plugin.id, ids, { fetch: false }), (e) => {
+    if (e.code !== "MODEL_MISSING") return e;
+    const names = (e.details as { models?: ReadonlyArray<string> }).models ?? ids;
+    return finError(
+      "MODEL_MISSING",
+      `models ${names.join(", ")} are not ready on this server, and a plan session never downloads them`,
+      { models: [...names] },
+      `a draft or auto session, or the user, fetches them (fin models fetch ${names.join(" ")}, or the models UI); then run this again`,
+    );
+  });
+}
+
 export function makeAnalysisRun(deps: RunDeps) {
   const waitMs = deps.waitMs ?? RUN_WAIT_MS;
   /**
@@ -233,8 +256,7 @@ export function makeAnalysisRun(deps: RunDeps) {
       }
       // 5. The models.
       if (row.models.length > 0) {
-        if (deps.models === undefined) return yield* Effect.fail(finError("MODEL_MISSING", "this server has no model store", { models: row.models.map((m) => m.id) }));
-        const need = yield* deps.models.need(row.plugin.id, row.models.map((m) => m.id));
+        const need = yield* needModels(deps, principal, row);
         if (need.state === "making") return { ...base, state: "making", cached: false, job: null, models: need.models } satisfies AnalysisRunReply;
       }
       // 6–7. The feed, then the job. Each caller is counted on the making row until it settles.

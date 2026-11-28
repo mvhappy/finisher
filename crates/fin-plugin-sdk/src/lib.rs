@@ -52,6 +52,7 @@
 
 pub mod analyzer;
 pub mod command;
+mod durable;
 #[cfg(feature = "files")]
 pub mod files;
 pub mod hook;

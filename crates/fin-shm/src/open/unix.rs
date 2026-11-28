@@ -316,7 +316,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         if let Some(mode) = plan.mode {
             fchmod(&src.file, mode)?;
         }
-        src.file.sync_all().map_err(Fail::io)?;
+        crate::sync::sync_file(&src.file).map_err(Fail::io)?;
         let pfd = src.anchor.parent.as_raw_fd();
         let moved = if plan.replace {
             renameat(pfd, &src.anchor.name, dir.as_raw_fd(), &name)

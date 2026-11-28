@@ -566,6 +566,10 @@ export class LibraryService implements Libraries {
     this.stages.register(spec);
   }
 
+  unregisterStage(name: string): Effect.Effect<void> {
+    return Effect.promise(() => this.stages.unregister(name).catch((e: unknown) => this.log("warning", `library service: unregistering ${name}: ${toFin(e).code}`)));
+  }
+
   prioritize(fp: string, stage: string): Effect.Effect<void, FinError> {
     return this.stages.prioritize(fp, stage);
   }

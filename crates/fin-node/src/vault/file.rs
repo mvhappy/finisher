@@ -263,7 +263,7 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     let result = (|| {
         let mut f = opts.open(&tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
+        fin_store::fsio::sync_file(&f)?;
         drop(f);
         fs::rename(&tmp, dir.join(name))?;
         sync_dir(dir)
@@ -276,7 +276,7 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
 
 #[cfg(unix)]
 fn sync_dir(dir: &Path) -> std::io::Result<()> {
-    fs::File::open(dir)?.sync_all()
+    fin_store::fsio::sync_file(&fs::File::open(dir)?)
 }
 
 #[cfg(not(unix))]
