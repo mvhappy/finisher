@@ -246,6 +246,9 @@ fn main() {
         &gen_dir.join("vcs_version.h"),
         &format!("/* auto-generated, do not edit */\n#define DAV1D_VERSION \"{VERSION}\"\n"),
     );
+    if t.msvc {
+        compat_msvc(&root, &gen_dir);
+    }
     let src = root.join("src");
     let base = || base_build(&t, &root, &gen_dir);
 
@@ -301,6 +304,24 @@ fn write(path: &Path, text: &str) {
     }
 }
 
+/// The directory under `gen/` that holds the MSVC <stdatomic.h> replacement.
+const COMPAT_MSVC: &str = "compat-msvc";
+
+/// Copies dav1d's MSVC <stdatomic.h> replacement into `gen/compat-msvc/`, first defining
+/// `__has_include_next` as 0 where the compiler has none. Its `defined(__clang__) &&
+/// __has_include_next(<stdatomic.h>)` line is evaluated in full by MSVC, which since 14.52
+/// refuses the unknown function-like macro (C7780, C1017). Upstream dav1d a34e0685 makes the
+/// same change in the header itself; the pinned 1.5.4 predates it. clang-cl defines the macro,
+/// so it still reaches clang's own header.
+fn compat_msvc(root: &Path, gen_dir: &Path) {
+    let original = fs::read_to_string(root.join("include/compat/msvc/stdatomic.h"))
+        .expect("dav1d's include/compat/msvc/stdatomic.h is readable");
+    let dir = gen_dir.join(COMPAT_MSVC);
+    fs::create_dir_all(&dir).expect("OUT_DIR is writable");
+    let guard = "#ifndef __has_include_next\n#define __has_include_next(x) 0\n#endif\n";
+    write(&dir.join("stdatomic.h"), &format!("{guard}{original}"));
+}
+
 /// The compiler settings every dav1d object shares: dav1d's release build (`-O3`, `NDEBUG`,
 /// its own warning set off), whatever Cargo profile is building.
 fn base_build(t: &Target, root: &Path, gen_dir: &Path) -> cc::Build {
@@ -318,18 +339,9 @@ fn base_build(t: &Target, root: &Path, gen_dir: &Path) -> cc::Build {
         b.define("_GNU_SOURCE", None);
     }
     if t.msvc {
-        // MSVC's own C11 atomics (VS 2022 17.5 and newer; upstream dav1d bb20d70 builds this
-        // way and drops its compat header, which MSVC 14.52 refuses: `__has_include_next` is
-        // C7780 there). Older MSVC keeps dav1d's replacement <stdatomic.h>. The flag is probed
-        // with /std:c11, as upstream does. /std:c11 also turns on MSVC's conforming
-        // preprocessor, which wants Windows SDK 10.0.20348 or newer.
-        let mut c11 = b.clone();
-        c11.flag("/std:c11");
-        if c11.is_flag_supported("/experimental:c11atomics").unwrap_or(false) {
-            b.flag("/std:c11").flag("/experimental:c11atomics");
-        } else {
-            b.include(root.join("include/compat/msvc"));
-        }
+        // dav1d's replacement <stdatomic.h> (MSVC has none in C mode), from the copy
+        // `compat_msvc` writes: the original's `__has_include_next` line is C7780 on MSVC 14.52.
+        b.include(gen_dir.join(COMPAT_MSVC));
         for w in ["/wd4028", "/wd4090", "/wd4996", "/wd5287"] {
             b.flag(w);
         }
