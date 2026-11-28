@@ -125,10 +125,9 @@ async function open(ctx: CommandContext, target: string): Promise<number> {
 }
 
 interface MediaRefreshListing {
-  readonly assets: ReadonlyArray<{ readonly asset: string; readonly differs?: Record<string, { readonly from: unknown; readonly to: unknown }>; readonly auto?: boolean; readonly refused?: { readonly notice: string } }>;
+  readonly assets: ReadonlyArray<{ readonly asset: string; readonly differs?: ReadonlyArray<{ readonly what: string; readonly from: string; readonly to: string }>; readonly auto?: boolean; readonly refusal?: { readonly notice: string } }>;
 }
 
-const shown = (v: unknown): string => (v !== null && typeof v === "object" ? JSON.stringify(v) : String(v));
 
 /** One line per changed original: what differs, and what refreshing it takes (`fin asset refresh`). */
 export function changedLines(listing: MediaRefreshListing | undefined): string[] {
@@ -136,8 +135,8 @@ export function changedLines(listing: MediaRefreshListing | undefined): string[]
   if (assets.length === 0) return [];
   const lines = [`${assets.length} original(s) changed on disk:`];
   for (const a of assets) {
-    const differs = Object.entries(a.differs ?? {}).map(([k, d]) => `${k} ${shown(d.from)} → ${shown(d.to)}`);
-    const what = a.refused !== undefined ? `${a.refused.notice}: fin asset refresh ${a.asset} --keep` : a.auto === true ? "refreshes on its own" : `fin asset refresh ${a.asset}`;
+    const differs = (a.differs ?? []).map((d) => `${d.what} ${d.from} → ${d.to}`);
+    const what = a.refusal !== undefined ? `${a.refusal.notice}: fin asset refresh ${a.asset} --keep` : a.auto === true ? "refreshes on its own" : `fin asset refresh ${a.asset}`;
     lines.push(safe(`  ${a.asset}: ${differs.length === 0 ? "its content" : differs.join(", ")} (${what})`));
   }
   return lines;

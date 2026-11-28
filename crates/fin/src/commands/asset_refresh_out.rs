@@ -5,7 +5,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 /// `fin asset refresh`: `{kind, assets, lines}` (`--json`: without `lines`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -50,7 +50,7 @@ pub struct AssetRefreshItem {
     pub needs: Vec<String>,
     /// `asset.update` refuses the file (OD2b): nothing is committed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refused: Option<AssetRefreshRefusal>,
+    pub refusal: Option<AssetRefreshRefusal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refreshed: Option<AssetRefreshCommit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,9 +84,21 @@ pub struct AssetRefreshRefusal {
     pub code: String,
     pub message: String,
     pub reason: String,
-    #[serde(default)]
-    pub details: Map<String, Value>,
     pub actions: Vec<String>,
+    /// `tooShort`: the clips past the new file's end, the length they need and the file's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub got: Option<String>,
+    /// `layoutChanged`: `dimensions`, `rotation` or `channelLayout`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -137,28 +149,21 @@ fn flag(v: &Value) -> Option<bool> {
 
 /// One asset of `media.refresh`'s answer in this document's shape.
 fn item(x: &Value) -> AssetRefreshItem {
-    let differs = DIFFERS
-        .iter()
-        .filter_map(|(key, _)| {
-            let c = x["differs"].get(*key)?;
-            Some(AssetRefreshDiff {
-                what: key.to_string(),
-                from: plain(&c["from"]),
-                to: plain(&c["to"]),
-            })
-        })
+    let differs = differs_of(x)
+        .into_iter()
+        .map(|(what, from, to)| AssetRefreshDiff { what, from, to })
         .collect();
-    let refused = x.get("refused").map(|r| AssetRefreshRefusal {
+    let refusal = x.get("refusal").map(|r| AssetRefreshRefusal {
         code: text(&r["code"]).unwrap_or_default(),
         message: text(&r["notice"]).unwrap_or_default(),
         reason: text(&r["reason"]).unwrap_or_default(),
-        details: r["details"].as_object().cloned().unwrap_or_default(),
-        actions: r["actions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(text)
-            .collect(),
+        actions: strings(&r["actions"]),
+        items: strings(&r["items"]),
+        needed: text(&r["needed"]),
+        got: text(&r["got"]),
+        what: text(&r["what"]),
+        from: text(&r["from"]),
+        to: text(&r["to"]),
     });
     AssetRefreshItem {
         asset: text(&x["asset"]).unwrap_or_default(),
@@ -167,7 +172,7 @@ fn item(x: &Value) -> AssetRefreshItem {
         differs,
         auto: flag(&x["auto"]),
         needs: needs(x),
-        refused,
+        refusal,
         refreshed: x.get("refreshed").map(|r| AssetRefreshCommit {
             tx_id: text(&r["txId"]).unwrap_or_default(),
             rev: r["rev"].as_u64().unwrap_or_default(),
@@ -182,13 +187,34 @@ fn item(x: &Value) -> AssetRefreshItem {
     }
 }
 
-/// The reason codes of an answer's `reasons` (`noVettedRow`, …).
+/// The reason codes of an answer's `holds` (`noVettedRow`, …).
 pub(super) fn needs(x: &Value) -> Vec<String> {
-    x["reasons"]
+    x["holds"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|r| text(&r["reason"]))
+        .collect()
+}
+
+/// The strings of an array (anything else: none).
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(text)
+        .collect()
+}
+
+/// An answer's `differs` (`[{what, from, to}]`, each side text), in `DIFFERS`' order.
+pub(super) fn differs_of(x: &Value) -> Vec<(String, String, String)> {
+    let listed = x["differs"].as_array().cloned().unwrap_or_default();
+    DIFFERS
+        .iter()
+        .filter_map(|(key, _)| {
+            let d = listed.iter().find(|d| d["what"] == *key)?;
+            Some((key.to_string(), plain(&d["from"]), plain(&d["to"])))
+        })
         .collect()
 }
 
