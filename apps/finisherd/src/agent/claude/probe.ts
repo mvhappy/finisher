@@ -206,17 +206,17 @@ export function probeFlagsHash(os: NodeJS.Platform = process.platform, flags: Pr
   return flagsHashOf(probePlan("claude", dirs, os, "stdio", "00000000-0000-0000-0000-000000000000", flags, workspace, probeReadDeny(dirs, os, [root])), flags.helpers);
 }
 
-/**
- * The probe's own read denies (#189): its server data `data` (default the agents root's parent,
- * where the proof's canary lies; given and resolved at a run), the shell's holes its own
- * folders, as a session's are (`read-deny.ts`).
- */
 /** Server data of a host sandbox's directories: the agents root's parent. */
 const dataOf = (dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform): string => {
   const path = os === "win32" ? win32 : posix;
   return path.dirname(path.dirname(dirs.dir));
 };
 
+/**
+ * The probe's own read denies (#189): its server data `data` (default the agents root's parent,
+ * where the proof's canary lies; given and resolved at a run), the shell's holes its own
+ * folders, as a session's are (`read-deny.ts`).
+ */
 export function probeReadDeny(dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, data: readonly string[] = [dataOf(dirs, os)]): ReadDenyPaths {
   return { roots: [...new Set(data)], holes: [dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git] };
 }

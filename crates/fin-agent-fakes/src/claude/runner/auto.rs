@@ -71,7 +71,9 @@ fn names(rule: &str, tool: &str) -> bool {
 }
 
 /// A rule's glob over an absolute path: `**` any run, `*` any run within a segment, `?` one
-/// character but `/`, `[c]` the one character `c` (the CLI's literal class); the rest literal.
+/// character but `/`, `[c]` the one character `c` (the CLI's literal class); the rest literal,
+/// ignoring ASCII case as the CLI's matcher does. Links are not resolved: the fake matches the
+/// path as the call names it (the real CLI also folds macOS's data-volume firmlink).
 fn glob(pat: &[u8], path: &[u8]) -> bool {
     match pat {
         [] => path.is_empty(),
@@ -80,8 +82,12 @@ fn glob(pat: &[u8], path: &[u8]) -> bool {
             .take_while(|&i| i == 0 || path[i - 1] != b'/')
             .any(|i| glob(rest, &path[i..])),
         [b'?', rest @ ..] => path.first().is_some_and(|&c| c != b'/') && glob(rest, &path[1..]),
-        [b'[', c, b']', rest @ ..] => path.first() == Some(c) && glob(rest, &path[1..]),
-        [c, rest @ ..] => path.first() == Some(c) && glob(rest, &path[1..]),
+        [b'[', c, b']', rest @ ..] => {
+            path.first().is_some_and(|p| p.eq_ignore_ascii_case(c)) && glob(rest, &path[1..])
+        }
+        [c, rest @ ..] => {
+            path.first().is_some_and(|p| p.eq_ignore_ascii_case(c)) && glob(rest, &path[1..])
+        }
     }
 }
 
@@ -324,6 +330,8 @@ mod tests {
         assert!(m("/p/workspace/**/*.png", "/p/workspace/S/a/b.png"));
         assert!(!m("/p/workspace/**/*.png", "/p/workspace/S/a/b.txt"));
         assert!(m("/u [(]x[)]/d/**", "/u (x)/d/f"));
+        // Case is ignored, as the CLI's matcher ignores it.
+        assert!(m("/Users/U/.SSH/**", "/users/u/.ssh/id"));
         assert_eq!(rule_form(r"C:\Users\u\.ssh"), "/c/Users/u/.ssh");
         assert_eq!(rule_form("/home/u"), "/home/u");
     }
