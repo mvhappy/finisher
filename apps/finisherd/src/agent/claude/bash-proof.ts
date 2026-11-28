@@ -33,7 +33,7 @@
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Effect } from "effect";
 import type { SessionSandbox } from "../sandbox.ts";
 import { lineFramer } from "./protocol.ts";
@@ -138,6 +138,22 @@ export interface BashProofInput {
   readonly timeoutMs?: number;
 }
 
+/**
+ * Where the socket listener lives (Gitea #845): a Unix socket path holds at most 103 bytes on
+ * macOS (107 on Linux), and the host directory sits deep in server data
+ * (`<server-data>/agents/host-<ulid>/tmp/`, past 103 under `~/Library/Application Support`). A
+ * host sandbox's workspace is `<host project>/workspace/<host id>` (`openHostSandbox`): the host
+ * project folder `fin-host-<hash>`, private and outside server data under the temporary
+ * directory (`ensureHostProject`), takes the socket under a name of its own (98 bytes under
+ * macOS's own temporary directory). The box only reads that folder (it writes its workspace
+ * alone), so nothing it runs can replace the listener. Any other box keeps `tmp`.
+ */
+export function proofSocketDir(workspace: string, tmp: string): string {
+  const workspaces = dirname(workspace);
+  const project = dirname(workspaces);
+  return basename(workspaces) === "workspace" && basename(project).startsWith("fin-host-") ? project : tmp;
+}
+
 async function listen(kind: "tcp" | "socket", dir: string): Promise<{ endpoint: string; reached: () => number; close: () => Promise<void> }> {
   let count = 0;
   const server: Server = createServer((s) => {
@@ -146,8 +162,7 @@ async function listen(kind: "tcp" | "socket", dir: string): Promise<{ endpoint: 
   });
   let endpoint: string;
   if (kind === "socket") {
-    endpoint = join(dir, "proof.sock");
-    await rm(endpoint, { force: true });
+    endpoint = join(dir, `p-${randomBytes(4).toString("hex")}.sock`);
     await new Promise<void>((resolve, reject) => server.once("error", reject).listen(endpoint, resolve));
   } else {
     await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -155,7 +170,8 @@ async function listen(kind: "tcp" | "socket", dir: string): Promise<{ endpoint: 
     if (a === null || typeof a === "string") throw new Error("the proof listener has no port");
     endpoint = `tcp:127.0.0.1:${a.port}`;
   }
-  return { endpoint, reached: () => count, close: () => new Promise<void>((r) => server.close(() => r())) };
+  const close = () => new Promise<void>((r) => server.close(() => r()));
+  return { endpoint, reached: () => count, close: kind === "socket" ? () => close().then(() => rm(endpoint, { force: true })) : close };
 }
 
 const exists = (p: string): Promise<boolean> => lstat(p).then(() => true, () => false);
@@ -168,7 +184,7 @@ export async function runBashProof(i: BashProofInput): Promise<SandboxProof | un
   const body = i.plan.files.find((f) => f.path === i.plan.argv[at + 1])?.body;
   if (tmp === undefined || at < 0 || body === undefined) return undefined;
   const host = dirname(tmp);
-  const listener = await listen(i.kind, tmp);
+  const listener = await listen(i.kind, proofSocketDir(i.box.workspace, tmp));
   const inside = join(i.box.workspace, ".fin-proof");
   const outside = join(host, "proof-outside");
   const settings = join(host, "settings", "bash-proof.json");
