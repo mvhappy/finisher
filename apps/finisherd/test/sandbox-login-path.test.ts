@@ -240,9 +240,10 @@ describe("a failed read", () => {
     expect(await fix(zsh)).toContain(`${zsh} -l -c 'printenv PATH'`);
     expect(await fix(zsh)).toMatch(/10 seconds/);
     expect(await fix(tcsh)).toContain(`${tcsh} -c 'printenv PATH'`);
-    expect(await fix(tcsh)).not.toMatch(/-l/);
+    // The flag as an argument (the temp folder's random name may hold `-l` or `-i` itself).
+    expect(await fix(tcsh)).not.toMatch(/ -l /);
     expect(await fix(dash)).toContain(`${dash} -l -c 'printenv PATH'`);
-    expect(await fix(dash)).not.toMatch(/-i/);
+    expect(await fix(dash)).not.toMatch(/ -i /);
   });
 
   test("the_servers_failed_read_is_one_of_the_agent_runtimes_warnings", async () => {
