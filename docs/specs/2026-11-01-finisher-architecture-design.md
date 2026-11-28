@@ -606,14 +606,14 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 ## 14. Plugins
 
-*Design, not built (2026-11-15):* what "first-class" means and its CI tests, the catalogue of every contribution point, the customisation model (layers, profiles, per-project enablement, the op-log lockfile) and the contract for UI surfaces are in `docs/specs/2026-11-15-plugins-first-class-design.md`. It amends this section only as its batches land (its §11) and has open owner questions (its §14).
+*Design (2026-11-15; status updated 2026-11-28):* what "first-class" means and its CI tests, the catalogue of every contribution point, the customisation model (layers, profiles, per-project enablement, the op-log lockfile) and the contract for UI surfaces are in `docs/specs/2026-11-15-plugins-first-class-design.md`. It amends this section only as its batches land (its §11); its owner questions are decided (its §14.0, the plugin UI ones on 2026-11-28). Built so far: the plugin runtime with OS confinement on all three OSes, `analyzers` with the bundled `@finisher/speech` (8C), and the D39, D45–D48 and D53 rows below; its batches P0 and 8I–8L are not (§24).
 
 ### 14.1 Principle and kinds
 
 - **Small kernel:** op log, edit engine, compositor, audio, jobs, plugin host, gateway.
 - First-party plugins are bundled and use the same API, manifest and registry protocol as third-party ones.
 - **Code plugin:** separate process, ~~JSON-RPC over stdio~~ *(corrected 2026-11-19, D46)* the `fin-jobs` NDJSON envelope over stdio (as built in 8B, §27 item 24), versioned host API. Written in Rust, Node, or Python.
-  - **Decided (owner, 2026-11-19; D46):** the plugin protocol has its own version, separate from the internal worker job envelope it rides on. Not built: a plugin's hello carries the envelope's `v` and the SDK minor.
+  - **Decided (owner, 2026-11-19; D46):** the plugin protocol has its own version, separate from the internal worker job envelope it rides on. *Built (2026-11-22, #312):* plugin protocol 1.0, which a plugin's `hello` must state; files reach a plugin as handles (plugins §3.4, §3.5).
 - **Content pack:** data only. Templates, presets, skills, WGSL effects, LUTs.
 
 ### 14.2 Contributions
@@ -630,7 +630,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 **Plugins cannot define primitive ops.**
 
-- **Decided (owner, 2026-11-19; D47):** primitive ops stay kernel (D24), and four vocabularies open to plugin packs: analysis artifact kinds (publisher-qualified names), transitions (kind name plus parameters, two-input shader ABI), masks (a list per item) and generator items (an item kind whose pixels come from a pack shader) (§6.2). Not built.
+- **Decided (owner, 2026-11-19; D47):** primitive ops stay kernel (D24), and four vocabularies open to plugin packs: analysis artifact kinds (publisher-qualified names), transitions (kind name plus parameters, two-input shader ABI), masks (a list per item) and generator items (an item kind whose pixels come from a pack shader) (§6.2). *Built in the model (2026-11-22 to 2026-11-24):* publisher-qualified artifact kinds (#313), transition kinds with parameters and the generator item kind (schema 9, #314) and the mask list (schema 12, #314); pack transitions, generators and masks draw with 8H.
 - **Decided (owner, 2026-11-19; D48):** the only public effect ABI for WGSL effects is the stage ABI the built-in effects use (multi-pass, with the pixel scale and input textures beyond the source today; its public form adds time, a seed and output larger than the layer, which no built-in has yet); the narrower `fn effect(uv, src)` form and a separately specified "ABI 2" are superseded by it. Caption presets and safe zones are copied into the record when applied (§12.4).
 
 ### 14.3 Generation providers
@@ -646,13 +646,13 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 ### 14.4 Data, permissions, lifecycle
 
 - **Data:** shared-memory frames and PCM; content-addressed outputs.
-  - **Decided (owner, 2026-11-19; D46, D53):** files, model folders and runtimes reach a plugin as named handles the host resolves (plain local files underneath today), never as absolute host paths. A plugin's stored data is keyed by plugin + project + subject or session, not by a hash of the caller's rights. Not built for handles. **Design (2026-11-19, #310):** plugin data is built as `plugins/pdata/<plugin>/<project>/<holder>/`, the holder the server's owner, an agent session's tree or a credential (plugins §3.3, §5.1).
+  - **Decided (owner, 2026-11-19; D46, D53):** files, model folders and runtimes reach a plugin as named handles the host resolves (plain local files underneath today), never as absolute host paths. A plugin's stored data is keyed by plugin + project + subject or session, not by a hash of the caller's rights. *Built:* handles with plugin protocol 1.0 (2026-11-22, #312). **Design (2026-11-19, #310):** plugin data is built as `plugins/pdata/<plugin>/<project>/<holder>/`, the holder the server's owner, an agent session's tree or a credential (plugins §3.3, §5.1).
 - **Permissions:** `project:read`, `project:write` (ops only), `media:read`, `net`, `gpu`, `fs:<scope>`, `hooks:modify`. Approved at install by a person; re-approved when an update adds permissions.
 - **Isolation:** cleared env, sandbox, scoped credentials (not env), lazy start, crash isolation, timeouts.
 - **Third-party code plugins before sub-project 7C** (D8): allowed. Installing one shows a high-risk warning, its permissions need a person's explicit approval, and it never auto-updates. Until 7C's `plugin` sandbox profile exists, the env allow-list, the absence of credentials, brokered egress and the in/out rules are the boundary; the profile is then enforced on every code plugin automatically, with no reinstall.
 - **Python plugins:** **wheels only.** The package bundles a hash-pinned lockfile, and `uv` installs with `--no-build` and `--require-hashes`, so no sdist builds run at install.
 - **Versioning:** `host-api` range enforced; per-project lockfile pins versions and hashes.
-  - **Decided (owner, 2026-11-19; D39, D45):** the host API gets a feature id per catalogue row; a plugin declares the features it requires and the host announces those it has; semver majors remain for removals, and a model bump no longer forces a host-API bump. The host upcasts ops written by an older plugin, so the promise of one major back for at least 12 months (first-class plugins spec §14.0 question 12) holds for writes as well as reads. This replaces the D5 note below that makes the model vocabulary part of `hostApi`. Not built. Design: the feature catalogue and the upcaster for plugin writes, in the first-class plugins plans.
+  - **Decided (owner, 2026-11-19; D39, D45):** the host API gets a feature id per catalogue row; a plugin declares the features it requires and the host announces those it has; semver majors remain for removals, and a model bump no longer forces a host-API bump. The host upcasts ops written by an older plugin, so the promise of one major back for at least 12 months (first-class plugins spec §14.0 question 12) holds for writes as well as reads. This replaces the D5 note below that makes the model vocabulary part of `hostApi`. *Built:* feature ids, `requires` and the host's announcement (2026-11-21, #300); the curated SDK surface and the client-op upcaster table (#311). Design: the feature catalogue and the upcaster for plugin writes, in the first-class plugins plans.
   - *Owner decision 2026-11-16 (D5):* host API 1.x and the model contract are **pre-release until sub-project 11** publishes the SDKs. Before then: plugins decode model enums tolerantly, and the model vocabulary is part of `hostApi`; `SCHEMA_VERSION` is exported to TypeScript; a change in an op's meaning is a new op or mode, never a reinterpretation of existing records (upcasters only rewrite shapes, §6.6). Breaking changes inside 1.x are allowed while it is pre-release and each is listed in the changelog of `docs/specs/2026-11-15-plugins-first-class-design.md` §3.14.
 - **Developer loop:** `finisherd --plugin-dir` (8B), `fin-plugin validate <dir>` (the publisher tool; `fin` does not link the font and catalog readers an offline check needs). The manifest, permissions, plans and approvals of this section are recorded as built in `docs/specs/2026-11-07-sub-project-8-plugins-design.md` §4–5 and §23 (item 17 of §27).
 - **SDKs (MIT):** Rust, TS, Python. `fin-plugin-test`; conformance suites for codec backends, generation providers and matte producers.
@@ -972,6 +972,16 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 | 10 | Reviewer + skills | QA gate, critic, markers, share page; Uncut skills/rubrics ported |
 | 11 | v1 features + hardening | Clip finder, reframe, caption templates, Lottie template packs, onboarding, signing/notarisation, release |
 | 12 | After v1 | Public registry, raw Lottie, background-removal plugin, mobile, `finisher-cloud`, copyleft plugin repo |
+
+**Plugin batches of the first-class plugins spec** (its §8.1; owner decisions 2026-11-18 and 2026-11-28). They sit inside sub-project 8, beside 8C–8H, and none makes 8C–8H wait:
+
+| Batch | Outcome | Can start |
+|---|---|---|
+| P0 Parity gates and dogfood packs | P0a: the fork, deletion and "no private door" gates and the generated catalogue with its drift gate. P0b: `@finisher/agents` (roles, saved prompt, skills) and `@finisher/formats` replace host files | P0a now; P0b after 8J's consumers |
+| 8I Customisation | layers and the resolver, settings, profiles, per-project enablement, the `local` source, `customise.*` | now |
+| 8J Agent content | security items first (per-project crash loops, the install tick for unasked agent calls, scrubbed and spilled `data`, `default.plugin-egress`, the critic by declaration, hook-context replay); then roles, prompts and skills from packs | now |
+| 8K Headless UI | declarative half (the `ui.*` vocabulary, handles, tools, editors' schema, cards, `ui.reveal`, the console renderer); panel half after spike S-UI1 (#244) passes | declarative half after 8I |
+| 8L Workflows and file commands | file commands (v1), then workflows (after v1) | after 8C and 8G |
 
 **Mobile (owner decisions 2026-11-08):** native iOS/Android with limited offline editing becomes sub-project 12, "mobile core and offline editing" (not designed yet); see `docs/specs/2026-11-08-mobile-offline-editing-decisions.md`.
 
