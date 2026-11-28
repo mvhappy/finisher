@@ -2,11 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { cargoTestInvocations, WORKFLOW } from "./check-ci-tests.mjs";
 import {
-  changedFiles, CI_STEPS, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
+  changedFiles, CI_STEPS, CLIENT_GATE_ENTRIES, CLIENT_GATE_FILES, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
@@ -136,6 +136,20 @@ test("the client gates run for anything that reaches the server, the client or t
     assert.equal(p.clientGates, false, f);
     assert.ok(!names(p).some((n) => n.startsWith("client")), f);
   }
+});
+
+test("every script the client gates start, and all it imports, selects them", () => {
+  const seen = new Set();
+  const stack = [...CLIENT_GATE_ENTRIES];
+  while (stack.length) {
+    const f = stack.pop();
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    for (const m of src.matchAll(/(?:from|import\()\s*["'](\.{1,2}\/[^"']+)["']/g)) stack.push(posix.normalize(posix.join(posix.dirname(f), m[1])));
+  }
+  for (const f of seen) assert.ok(CLIENT_GATE_FILES.has(f), `${f} (a client-gates script imports it) is not in CLIENT_GATE_FILES`);
+  assert.ok(seen.size > CLIENT_GATE_ENTRIES.length, "the walk followed imports");
 });
 
 test("the client gates come after every build they read, beside the other tests, with no rerun", () => {

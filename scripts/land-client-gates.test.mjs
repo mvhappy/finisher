@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { lacksMessage, lavapipeFound, missingLibs, RUN_ENV, SKEW_NEXT_INPUTS, skewNextKey, verdict } from "./land-client-gates.mjs";
+import {
+  buildSkewNext, checkLibs, CI_SKEW_NEXT_INPUTS, freeDisk, lacksMessage, lavapipeFound, MachineLacks, missingLibs, RUN_ENV, runEnv, SKEW_NEXT_INPUTS, skewClientKey, skewNextKey, verdict,
+} from "./land-client-gates.mjs";
 import { REQUIRE_VARS } from "./check-client-gates.mjs";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
@@ -64,12 +66,74 @@ test("the step fails when Playwright fails or the report check fails", () => {
   assert.equal(verdict(3, 1), 3);
 });
 
-test("preview.yml's skew-next cache key names the inputs the land key hashes", () => {
+test("the land key hashes every input of preview.yml's skew-next cache key, and the root manifest, cargo config and third_party", () => {
   const yml = readFileSync(new URL("../.github/workflows/preview.yml", import.meta.url), "utf8");
   const key = /key: skew-next-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\(([^)]*)\) \}\}/.exec(yml)?.[1];
   assert.ok(key, "the skew-next cache key in preview.yml");
   const paths = [...key.matchAll(/'([^']+)'/g)].map((m) => m[1].replace(/\/\*\*$/, ""));
-  assert.deepEqual([...paths].sort(), [...SKEW_NEXT_INPUTS].sort());
+  assert.deepEqual([...paths].sort(), [...CI_SKEW_NEXT_INPUTS].sort());
+  for (const p of [...CI_SKEW_NEXT_INPUTS, "Cargo.toml", ".cargo", "third_party"]) assert.ok(SKEW_NEXT_INPUTS.includes(p), p);
+});
+
+test("the previous client's key changes with its pin and with the recipe that builds it", () => {
+  const a = skewClientKey("abc", "recipe 1");
+  assert.equal(skewClientKey("abc", "recipe 1"), a);
+  assert.notEqual(skewClientKey("abd", "recipe 1"), a);
+  assert.notEqual(skewClientKey("abc", "recipe 2"), a);
+});
+
+test("checkLibs: a missing library is the machine's (MachineLacks), an unreadable shell or a failed ldd is not a pass", () => {
+  const exe = join(fixtureRoot({ "shell": "" }), "shell");
+  const ldd = (out, status = 0) => () => ({ stdout: out, stderr: "", status });
+  assert.doesNotThrow(() => checkLibs("x", exe, ldd("\tlibc.so.6 => /lib/libc.so.6 (0x1)\n")));
+  assert.throws(() => checkLibs("x", exe, ldd("\tlibgtk-3.so.0 => not found\n", 1)), (e) => e instanceof MachineLacks && /libgtk-3-0t64/.test(e.message));
+  assert.throws(() => checkLibs("x", exe, ldd("\tnot a dynamic executable\n", 1)), (e) => !(e instanceof MachineLacks) && /ldd .* failed/.test(e.message));
+  assert.throws(() => checkLibs("x", join(exe, "..", "missing"), ldd("")), (e) => !(e instanceof MachineLacks) && /is not at/.test(e.message));
+});
+
+test("the run drops any display (as CI: Electron on headless Ozone) and sets CI's REQUIRE variables", () => {
+  const env = runEnv({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", PATH: "/bin" }, "/c", "/r.json");
+  assert.equal(env.DISPLAY, undefined);
+  assert.equal(env.WAYLAND_DISPLAY, undefined);
+  assert.deepEqual([env.PATH, env.PLAYWRIGHT_BROWSERS_PATH, env.PLAYWRIGHT_JSON_OUTPUT_NAME, env.FIN_REQUIRE_BROWSER, env.FIN_REQUIRE_BROWSER_GPU], ["/bin", "/c/ms-playwright", "/r.json", "1", "1"]);
+});
+
+test("freeDisk fails below the skew builds' floor, naming the machine", () => {
+  const dir = fixtureRoot({});
+  const fs = (gb) => () => ({ bavail: gb * 4, bsize: 2 ** 28 });
+  assert.doesNotThrow(() => freeDisk(join(dir, "not", "made"), {}, fs(30)));
+  assert.throws(() => freeDisk(dir, {}, fs(10)), /only 10 GB free .*need 25.*not this branch's fault/);
+  assert.doesNotThrow(() => freeDisk(dir, { FIN_SKEW_MIN_FREE_GB: "8" }, fs(10)));
+});
+
+test("buildSkewNext reuses a class built under the same key, rebuilds on another key, a null key or a partial build", () => {
+  const target = fixtureRoot({});
+  const env = { CARGO_TARGET_DIR: target };
+  const built = [];
+  const runStep = (_cmd, args) => {
+    const cls = args.at(-1);
+    built.push(cls);
+    mkdirSync(join(target, "skew-next", cls, "addon"), { recursive: true });
+    mkdirSync(join(target, "skew-next", cls, "client", "wasm"), { recursive: true });
+  };
+  const keyOf = (cls) => readFileSync(join(target, "skew-next", cls, "land-key"), "utf8").trim();
+  buildSkewNext({ env, key: "k1", runStep });
+  assert.deepEqual(built.splice(0), ["additive", "breaking"]);
+  assert.equal(keyOf("breaking"), "k1");
+  buildSkewNext({ env, key: "k1", runStep });
+  assert.deepEqual(built.splice(0), [], "same key: both kept");
+  buildSkewNext({ env, key: "k2", runStep });
+  assert.deepEqual(built.splice(0), ["additive", "breaking"]);
+  writeFileSync(join(target, "skew-next", "additive", "land-key"), "k2\n");
+  buildSkewNext({ env, key: null, runStep });
+  assert.deepEqual(built.splice(0), ["additive", "breaking"], "a dirty tree: no reuse");
+  assert.equal(existsSync(join(target, "skew-next", "additive", "land-key")), false, "and no key written");
+  writeFileSync(join(target, "skew-next", "additive", "land-key"), "k3\n");
+  writeFileSync(join(target, "skew-next", "breaking", "land-key"), "k3\n");
+  // A partial build (no client) is rebuilt even under its key.
+  rmSync(join(target, "skew-next", "breaking", "client"), { recursive: true, force: true });
+  buildSkewNext({ env, key: "k3", runStep });
+  assert.deepEqual(built.splice(0), ["breaking"]);
 });
 
 /** A repository with land-check.sh and a fake land-client-gates.mjs whose `tools` exits `code`; a fake pnpm. */

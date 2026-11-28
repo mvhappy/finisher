@@ -9,7 +9,7 @@ Stacked on home/l4-land-blame + home/l4-unred-849-skew (queued ahead; avoids lan
 - scripts/land-client-gates.mjs (tools/build/run) + land-client-gates.test.mjs; land-plan tests updated.
 
 ## Next step
-- Real run of the steps (worker1 is below the 25 GB disk floor: run on worker2), measure time, decide the group.
+- Real run of the steps on a machine above the 25 GB disk floor; measure time, decide the group.
 - Fresh Opus review of the diff; fix; land submit --lane l4 --remote home (no --task).
 
 ## Blockers/questions

@@ -77,11 +77,18 @@ export const CLIENT_GATE_PACKAGES = ["finisherd", "@finisher/preview", "@finishe
  * builds made before the group, its own server and browsers are its own).
  */
 export const CLIENT_GATES_GROUP = "tests";
-/** Files the client gates read that no package or crate owns. */
+/**
+ * Files the client gates read that no package or crate owns: the pins, the workflow they mirror,
+ * the land check's own wiring of them, and every script the run starts with all it imports
+ * (land-plan.test.mjs walks the imports, so the list cannot fall behind them).
+ */
 export const CLIENT_GATE_FILES = new Set([
-  "third_party/skew-client.json", "third_party/preview-tools.json", ".github/workflows/preview.yml",
-  ...["land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "check-skew-pin", "fetch-electron-ffmpeg", "build-preview", "build-wasm", "cache-root", "run-pnpm"].map((n) => `scripts/${n}.mjs`),
+  "third_party/skew-client.json", "third_party/preview-tools.json", ".github/workflows/preview.yml", "THIRD_PARTY_NOTICES.md", "scripts/land-check.sh",
+  ...["land-plan", "land-refs", "land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "check-skew-pin", "fetch-electron-ffmpeg",
+    "build-preview", "check-vendored-notices", "build-wasm", "cache-root", "run-pnpm", "walk"].map((n) => `scripts/${n}.mjs`),
 ]);
+/** The scripts the client gates start (land-client-gates.mjs and what it runs). */
+export const CLIENT_GATE_ENTRIES = ["land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "fetch-electron-ffmpeg", "build-preview", "build-wasm"].map((n) => `scripts/${n}.mjs`);
 /** The plugin tooling, tested as one cargo call (one feature resolution) and two conformance runs. */
 export const PLUGIN_CRATES = ["fin-plugin-test", "fin-plugin-cli", "example-rust-tools", "fin-plugin-sdk"];
 export const PLUGIN_TS_DIR = "examples/plugins/ts-tools/";
