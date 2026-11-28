@@ -8,15 +8,12 @@
 //   own `settings.json` (`server.ts` `evalSettings`), never in the owner's. Nothing else is set:
 //   auto mode (the guardian) stays on and `chargePlanMoney` off, so a ChatGPT plan's sessions
 //   record `costBasis: subscription` (7E Decision 11).
-// - **The model is named** (`--cli codex:<model>`, or `--model <model>`): an id (or entry id) of
-//   the bundled app-server's `model/list`, sent as is; the server checks the account is offered it
-//   once it has the list (`MODEL_UNKNOWN`, an infra refusal at start). The variant is
-//   `codex:<model>`. *Deviation from the plan's "default unless named" (judge ruling, Task 10):*
-//   every eval run is the first on fresh server data, where the planner knows no `model/list` yet
-//   (the probe and the instance that record it run only once a session opens), so an unnamed
-//   model is refused `MODEL_UNKNOWN {reason: noDefault}`; a bare `--cli codex` and `codex:default`
-//   are refused at usage time instead, before anything starts or is counted. A pinned name also
-//   keeps runs comparable.
+// - **The model** is Codex's own default (`model/list`'s `isDefault`, which the server picks when
+//   the start names none: on a fresh eval server it runs the capability probe first, #834) unless
+//   the run names one (`--cli codex:<model>`, or `--model <model>`): an id (or entry id) of the
+//   bundled app-server's `model/list`, sent as is; the server checks the account is offered it once
+//   it has the list (`MODEL_UNKNOWN`, an infra refusal at start). The variant is `codex:<model>`,
+//   `codex:default` when none is named (`codex:default` sends no model either).
 // - **The sign-in check** reads `agent.providers`' Codex line (7E's `ProviderInfo`): only
 //   `authMethod: "chatgpt"` runs; `apiKey`, `amazonBedrock`, `gcp`, `other`, signed out or not
 //   bundled are refused `EVAL_NOT_SUBSCRIPTION` before anything is counted (`guard.ts`
@@ -44,23 +41,22 @@ import { isFakeCodex, TEST_HOOKS_BUILD } from "../server.ts";
 /** The harness name 7E's adapter answers to (`Harness` in contracts `agent-events.ts`). */
 export const CODEX = "codex";
 
-/** Why a run must name the model (see the header). */
-export const NEEDS_MODEL = "--cli codex needs a model (codex:<model> or --model <model>): a fresh eval server learns Codex's model/list only once a session has opened, so it has no default to pick";
+/** The variant's model when the run names none: the server picks `model/list`'s `isDefault`. */
+export const DEFAULT_MODEL = "default";
 
 /** What `--model` may name: a model id or entry id of `model/list`; the server checks it is offered. */
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._\-[\]]{0,79}$/;
 
 export interface CodexOptions {
-  /** The model: an id of `model/list` (required; `default` is not one). */
-  readonly model: string | undefined;
+  /** The model: an id of `model/list`; absent or `default`: Codex's own default. */
+  readonly model?: string | undefined;
   /** A `fake-codex` install to run in place of the bundled Codex (tests, CI); nothing else is taken. */
   readonly fakeBin?: string;
 }
 
-/** `codex:<model>` → cli `codex`, variant `codex:<model>`. */
-export function codexHarness(o: CodexOptions): Harness {
-  const model = o.model;
-  if (model === undefined || model === "default") throw new Error(NEEDS_MODEL);
+/** `codex[:<model>]` → cli `codex`, variant `codex:<model>` (`codex:default` when none is named). */
+export function codexHarness(o: CodexOptions = {}): Harness {
+  const model = o.model ?? DEFAULT_MODEL;
   if (!MODEL.test(model)) throw new Error(`--cli codex: ${JSON.stringify(model)} is not a model name`);
   const fake = o.fakeBin;
   if (fake !== undefined && !isFakeCodex(fake)) throw new Error(`--codex-bin must be a fake-codex install (an absolute path, its fake-codex.json beside it), not ${fake}: Finisher runs only the Codex it bundles`);
@@ -70,6 +66,7 @@ export function codexHarness(o: CodexOptions): Harness {
     harness: CODEX,
     agents: () => ({ codex: { enabled: true } }),
     ...(fake === undefined ? {} : { serverEnv: () => ({ FIN_CODEX_BIN: fake, FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: TEST_HOOKS_BUILD }) }),
-    startFields: () => ({ harness: CODEX, model }),
+    // `default` is no id of `model/list`: the start names none and the server picks the list's.
+    startFields: () => ({ harness: CODEX, ...(model === DEFAULT_MODEL ? {} : { model }) }),
   };
 }

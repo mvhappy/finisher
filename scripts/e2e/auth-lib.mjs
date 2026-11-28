@@ -20,7 +20,8 @@ export function consoleCli(serverData, args, extraEnv = {}) {
   const out = spawnSync(process.execPath, [MAIN, ...args, "--server-data", serverData], {
     cwd: ROOT,
     encoding: "utf8",
-    env: { ...process.env, ...extraEnv },
+    // The server data's secrets stay in files, never in the OS keychain (6F Task 25).
+    env: { ...process.env, ...extraEnv, FIN_SECRETS: "file" },
     timeout: 60_000,
     input: "",
   });

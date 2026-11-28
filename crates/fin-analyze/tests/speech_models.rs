@@ -1,13 +1,13 @@
 //! The speech analyzer end to end on the real models (plan 8C Task 12, `FIN_REQUIRE_MODELS`):
 //! the LibriSpeech fixture clips, joined by silence into one input, through `speech::run` with
-//! the ONNX engines over a host side that serves the input and the model store
-//! ([`support::StoreIo`]; the SDK's analyzer entry and Task 16's host calls run this pipeline
-//! through the real binary later, Task 12's As-built note).
+//! the ONNX engines over a host side that serves the input, the model store and the package's
+//! `pkg` folder (the start model) ([`support::StoreIo`]; `tests/binary.rs` runs the same input
+//! through the real binary and the SDK's handles).
 
 mod support;
 
 use fin_analyze::engines::OnnxEngines;
-use fin_analyze::speech::{self, OUTPUT, Options, PARAKEET};
+use fin_analyze::speech::{self, CORRECTOR_NAME, NONE, OUTPUT, Options, PARAKEET, StartCorrector};
 use fin_core::analysis::{Transcript, WordTiming};
 use fin_plugin_api::protocol::{AnalyzeRun, ModelPath};
 use serde_json::json;
@@ -51,7 +51,7 @@ fn job(duration_ms: u64, language: Option<&str>, models: Vec<ModelPath>) -> Anal
         "analyzer": "speech",
         "artifact": "ar:transcript:0123456789abcdef",
         "recipe": {
-            "spec": { "analyzer": "speech", "analyzerVersion": "0.1.0+s5", "models": shas, "params": {} },
+            "spec": { "analyzer": "speech", "analyzerVersion": format!("{}+s{}", fin_analyze::speech::ANALYZER_VERSION, fin_speech::SPEECH_VERSION), "models": shas, "params": {} },
             "input": {
                 "fingerprint": "fp-fixtures",
                 "stream": 0,
@@ -159,5 +159,45 @@ fn speech_end_to_end_on_fixture_clip() {
             );
         }
         assert!(!t.segments.is_empty());
+        // Starts took the package's start model, read under `pkg`.
+        assert_eq!(t.models.corrector, CORRECTOR_NAME);
+    }
+
+    // The same input with raw CTC starts: the same words and ends, the starts moved.
+    let run_with = |corrector: StartCorrector| -> Transcript {
+        let mut io = support::StoreIo::new(env, samples.clone());
+        let mut engines = OnnxEngines::new(env.models(), &models);
+        engines.load_vocabularies(&mut io).unwrap();
+        let o = Options {
+            corrector,
+            ..Options::default()
+        };
+        speech::run(
+            &mut io,
+            &mut engines,
+            &job(duration_ms, Some("en"), models.clone()),
+            o,
+        )
+        .unwrap();
+        serde_json::from_slice(&io.outputs[OUTPUT]).unwrap()
+    };
+    let raw = run_with(StartCorrector::Identity);
+    let corrected = run_with(Options::default().corrector);
+    assert_eq!(raw.models.corrector, NONE);
+    assert_eq!(raw.words.len(), corrected.words.len());
+    let moved = raw
+        .words
+        .iter()
+        .zip(&corrected.words)
+        .filter(|(r, c)| r.start_ms != c.start_ms)
+        .count();
+    eprintln!(
+        "{moved} of {} starts moved by the start model",
+        raw.words.len()
+    );
+    assert!(moved > 0);
+    for (r, c) in raw.words.iter().zip(&corrected.words) {
+        assert_eq!((r.text.as_str(), r.end_ms), (c.text.as_str(), c.end_ms));
+        assert!(c.start_ms < c.end_ms);
     }
 }

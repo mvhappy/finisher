@@ -46,9 +46,10 @@ export function lines(n) {
   return Array.from({ length: n }, (_, i) => `// line ${i + 1}`).join("\n") + "\n";
 }
 
-export function runGate(script, args) {
+export function runGate(script, args, { env } = {}) {
   const result = spawnSync(process.execPath, [fileURLToPath(new URL(script, import.meta.url)), ...args], {
     encoding: "utf8",
+    env,
   });
   return { code: result.status, out: result.stdout + result.stderr };
 }

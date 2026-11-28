@@ -606,7 +606,9 @@ describe("session bindings", () => {
     const engine = r.engineOf(projectId)!;
     await until("bound on the new engine", () => engine.bindingsForTest("main") === 1);
     bound.release();
-    expect(engine.bindingsForTest("main")).toBe(0);
+    // The count is 1 as soon as the rebind's native call made its binding, which may be before
+    // that call has handed it back: such a release lands with the call (`ProjectBindings.add`, #862).
+    await until("released", () => engine.bindingsForTest("main") === 0);
   });
 
   /** A client's long call (`verify`, held 1.5 s) running on `projectId`: the engine reports `busy`. */
@@ -642,6 +644,7 @@ describe("session bindings", () => {
     // arrives (`#attach`), so the binding goes soon after, not at once (#861: Windows' coarse
     // timers make the poll land in that turn).
     bound.release();
+    // (#862 found the same race under load on Linux.)
     await until("released", () => e.bindingsForTest("main") === 0, 5_000);
   });
 

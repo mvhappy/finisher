@@ -85,7 +85,7 @@ export interface ProviderReport {
    * `FONT_UNPINNED`); and size refusals at a side already past the gate.
    */
   readonly lottieDraws?: { readonly drawn: number; readonly pastSizeGate: number; readonly sizeRefusedAfterPass: number };
-  /** The proxy codec the provider's decoder pool asks `media.proxy` for (Decision 8), where it has one. */
+  /** The codec of the proxies the provider's decoder pool has open (its `report().codec`: H.264 if any is; the preference while none is), where it has a pool (Decision 8). */
   readonly codec?: "av1" | "h264";
 }
 

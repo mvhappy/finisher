@@ -13,6 +13,9 @@
 //   and its utterances' audio (WAV, FLAC or Ogg Opus, each named `<id>.<ext>`) into a word table
 //   of one row per utterance: on one `asset` laid end to end as `concat` lays them, or each on
 //   its own asset of `assets` from 0. The row is the utterance: its text, its exact span.
+// - `srt`: a word table (one source, as `utterances` or `amiWords` write it) into SubRip, one cue
+//   per row in time order at the row's exact span (on the millisecond grid) with its text, for
+//   `fin caption import --srt` (which spreads a cue's words over its time by their characters).
 import { decodeFlac } from "./flac.mjs";
 
 /** RIFF WAVE, PCM or float, as the recipes read and write it. `encode` writes the canonical
@@ -144,6 +147,25 @@ export const RUN = {
       }
     });
     return Buffer.from(`${JSON.stringify(rows)}\n`);
+  },
+  srt(it, [src]) {
+    const rows = JSON.parse(src.bytes.toString("utf8"));
+    if (!Array.isArray(rows)) throw new Error(`${it.id}: ${src.id} is not a word table`);
+    const stamp = (us, id) => {
+      if (!Number.isSafeInteger(us) || us < 0 || us % 1000 !== 0) throw new Error(`${it.id}: row ${id}: ${us} µs is not on the millisecond grid`);
+      const ms = us / 1000;
+      const p = (n, w) => String(n).padStart(w, "0");
+      return `${p(Math.floor(ms / 3_600_000), 2)}:${p(Math.floor(ms / 60_000) % 60, 2)}:${p(Math.floor(ms / 1000) % 60, 2)},${p(ms % 1000, 3)}`;
+    };
+    const cues = [...rows]
+      .sort((p, q) => p.startUs - q.startUs || p.endUs - q.endUs)
+      .map((r, i) => {
+        const text = typeof r.text === "string" ? r.text.trim().replace(/\s+/g, " ") : "";
+        if (text === "") throw new Error(`${it.id}: row ${r.id} has no text`);
+        if (!(r.endUs > r.startUs)) throw new Error(`${it.id}: row ${r.id} ends before it starts`);
+        return `${i + 1}\n${stamp(r.startUs, r.id)} --> ${stamp(r.endUs, r.id)}\n${text}\n`;
+      });
+    return Buffer.from(cues.join("\n"));
   },
 };
 

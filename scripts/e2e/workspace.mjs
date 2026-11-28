@@ -18,7 +18,7 @@
 //   lavapipe): without one those assertions are skipped with a reason, unless `FIN_REQUIRE_GPU=1`;
 //   what does not draw (the job's admission, the card, the approval) is asserted either way.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getSession, waitSession } from "./agent-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
@@ -63,15 +63,18 @@ export async function run() {
   live.tmp = tmp;
   const sd = join(tmp, "server");
   const project = join(tmp, "film");
-  const cmdFile = join(tmp, "steps.json");
-  const outFile = join(tmp, "results.json");
+  // What a session's child reads sits in the project, its results in the session's TMPDIR
+  // (`workspace-lib.mjs` RUNNER: the Linux agent profile allows nothing else, #850).
+  const e2eDir = join(project, ".e2e");
+  const cmdFile = join(e2eDir, "steps.json");
+  const outName = "results.json";
   let server;
   let ws;
   try {
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false } }))}\n`);
     const scripts = join(tmp, "fake-scripts.json");
-    writeFileSync(scripts, JSON.stringify(script(cmdFile, outFile)));
+    writeFileSync(scripts, JSON.stringify(script(cmdFile, outName)));
     server = await startServer(sd, { FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_TEST_FAKE_SCRIPTS: scripts });
     const person = (args, cwd = project) => fin(sd, cwd, args);
     const personRaw = (args, cwd = project) => finRaw(sd, cwd, args);
@@ -81,6 +84,7 @@ export async function run() {
     // media file the agent will link; nothing else is catalogued yet.
     const projectId = person(["project", "create", project, "--name", "Film"], tmp).project.projectId;
     person(["timeline", "set", "tl1", "resolution", "160x90"]); // renders stay tiny
+    mkdirSync(e2eDir, { recursive: true });
     mkdirSync(join(project, "media"), { recursive: true });
     await writeFixtureOf("png", join(project, "media", "base.png")); // a still: every host decodes it (the MP4 fixtures are H.264)
     await writeFixture(join(project, "media", "interview.mp4"));
@@ -97,11 +101,10 @@ export async function run() {
     const interviewSha = sha(interview);
     ws = await connectWs(server);
 
-    const runner = turns({ server, cmdFile, outFile });
-    const gate = (name) => join(tmp, `gate-${name}`);
+    const runner = turns({ server, cmdFile, outName });
+    const gate = (name) => join(e2eDir, `gate-${name}`);
     const start = (steps) => {
       writeFileSync(cmdFile, JSON.stringify(steps));
-      rmSync(outFile, { force: true });
       return consoleRpc(server, "agent.session.start", { projectId, harness: "fake", role: "editor", mode: "draft", prompt: "go" });
     };
     const ok = (r, what) => {
@@ -298,7 +301,7 @@ export async function run() {
     // A child still holding its turn (`wait`) is released, so a failure never leaves one spinning.
     for (const name of ["render", "gc"]) {
       try {
-        writeFileSync(join(tmp, `gate-${name}`), "stop");
+        writeFileSync(join(e2eDir, `gate-${name}`), "stop");
       } catch {
         // The temp dir is gone or never made.
       }

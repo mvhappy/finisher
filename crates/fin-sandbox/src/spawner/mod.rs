@@ -187,6 +187,20 @@ impl SandboxSpawner {
     }
 }
 
+/// The worker builds its policy with the same test hook as this spawner (#850): its own
+/// environment is explicit, so the hook's value (or its absence) is passed on.
+#[cfg(feature = "test-hooks")]
+fn pass_test_write(
+    env: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    value: Option<std::ffi::OsString>,
+) {
+    let k = crate::profile::TEST_WORKER_WRITE_ENV;
+    env.retain(|(name, _)| name != k);
+    if let Some(v) = value {
+        env.push((k.into(), v));
+    }
+}
+
 impl Spawner for SandboxSpawner {
     fn name(&self) -> &'static str {
         "fin-sandbox"
@@ -265,6 +279,11 @@ impl Spawner for SandboxSpawner {
                 }
                 cmd.self_sandbox = Some(req);
                 cmd.job_limits.active_processes = Some(1);
+                #[cfg(feature = "test-hooks")]
+                pass_test_write(
+                    &mut cmd.env,
+                    std::env::var_os(crate::profile::TEST_WORKER_WRITE_ENV),
+                );
                 Ok(())
             }
             _ => {
@@ -464,6 +483,25 @@ fn plugin_steps(_policy: &crate::SandboxPolicy, _cmd: &mut PlatformCommand) -> R
 mod tests {
     use super::*;
     use crate::status::DisabledReason;
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn the_test_write_hook_reaches_the_worker_once() {
+        let k = crate::profile::TEST_WORKER_WRITE_ENV;
+        let mut env = vec![("PATH".into(), "/bin".into()), (k.into(), "/stale".into())];
+        pass_test_write(&mut env, Some("/tmp/e2e/log".into()));
+        let mine = |env: &Vec<(std::ffi::OsString, std::ffi::OsString)>| {
+            env.iter()
+                .filter(|(n, _)| n == k)
+                .map(|(_, v)| v.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(mine(&env), ["/tmp/e2e/log"]);
+        // Unset here: a value the request carried is not the spawner's, so it goes.
+        pass_test_write(&mut env, None);
+        assert!(mine(&env).is_empty());
+        assert_eq!(env.len(), 1);
+    }
 
     #[test]
     fn decide_follows_decision_5() {
