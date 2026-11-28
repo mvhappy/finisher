@@ -85,11 +85,16 @@ test("a recorded commitDate that is not the host's date is refused", async () =>
   assert.match(at(await run([r])), /MODEL_AGE_DATE: silero-vad/);
 });
 
-test("own_file_published_under_7_days_fails: our converted file's published commit is the clock", async () => {
+test("own_republish_young_passes: our conversion's published commit has no age rule (owner, 2026-11-28); its upstream pin keeps it", async () => {
   const young = "2026-11-14T00:00:00Z";
   const s = good();
   const src = { ...s, commitDate: async (r) => (r.commit === C3 ? young : s.commitDate(r)) };
-  assert.match(at(await run([published(young)], src)), /MODEL_AGE_YOUNG: parakeet-tdt-0.6b-v2: finisher-models\/parakeet-onnx@3{40}/);
+  assert.deepEqual(await run([published(young)], src), []);
+  // The recorded commitDate must still be the host's.
+  assert.match(at(await run([published("2026-09-01T00:00:00Z")], src)), /MODEL_AGE_DATE: parakeet-tdt-0.6b-v2/);
+  // The upstream source pin stays under the 7-day rule.
+  const upYoung = { ...s, commitDate: async (r) => (r.commit === C3 ? young : young) };
+  assert.match(at(await run([published(young)], upYoung)), /MODEL_AGE_YOUNG: parakeet-tdt-0.6b-v2: (?!finisher-models)/);
 });
 
 test("pending_publication_fails: a converted model not yet published can never pass the age gate", async () => {
@@ -196,9 +201,9 @@ test("trained_pending_fails: a trained model not yet published can never pass th
   assert.match(at(await run([{ ...trainedPending(), training: undefined }], trainedSrc())), /MODEL_AGE_UNPUBLISHED: boundary-start-v1: .*training missing/);
 });
 
-test("trained_published_young_fails: the published commit under 7 days old", async () => {
+test("trained_published_young_passes: our own trained model has no age rule (owner, 2026-11-28)", async () => {
   const young = "2026-11-14T00:00:00Z";
-  assert.match(at(await run([trainedPublished(young)], trainedSrc(young))), /MODEL_AGE_YOUNG: boundary-start-v1: finisher-editor\/boundary-v1@4{40}/);
+  assert.deepEqual(await run([trainedPublished(young)], trainedSrc(young)), []);
   // The recorded commitDate must be the host's.
   assert.match(at(await run([trainedPublished("2026-09-01T00:00:00Z")], trainedSrc())), /MODEL_AGE_DATE: boundary-start-v1/);
 });

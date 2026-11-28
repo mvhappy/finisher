@@ -1072,6 +1072,8 @@ Agent §8 defines `SandboxPolicy` and its use for agents and hooks, with a worke
 
 ### 18.2 Models (v1 defaults)
 
+*Owner decision, 2026-11-28 ("we trust models that we ship ourselves"):* the 7-day age rule does not apply to models the project trains and publishes itself (lock rows of source `trained`, published in `finisher-editor`), nor to our own republication of a conversion; a conversion keeps the age check on its **upstream source pin** only. `check-model-age.mjs` still requires our published commit's date to exist and equal the row's `commitDate`, its card's licence, and (trained rows) each file's SHA-256 and size at that commit. The label-revision freeze of 8C's `testdata/speech-gate/` (the anti-tuning rule) is a different rule and is unchanged.
+
 | Model | Use | Weight licence | Attribution | Training data (provenance note) | Status |
 |---|---|---|---|---|---|
 | Parakeet-TDT 0.6B v2 | English ASR | CC-BY-4.0 | **required** (notices, model manager, About; ONNX conversion stated) | NVIDIA's published English speech mix | default |

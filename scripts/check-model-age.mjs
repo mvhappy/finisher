@@ -9,10 +9,13 @@
 //   list) and licence (GitHub's licence API at that ref; the model card's YAML `license:` tag,
 //   `other` keeping its `license_name`) at that commit;
 // - converted rows: the same for the upstream commit, then the **published** commit's date
-//   (our own file is under the same 7-day rule) and the licence its card carries;
+//   (recorded and answered, but not aged: owner decision 2026-11-28, "we trust models that we
+//   ship ourselves", so the age rule stays on the upstream source pin only) and the licence its
+//   card carries;
 //   a row still `pendingPublication` always fails: nothing unpublished can pass this gate;
-// - trained rows (ours, shipped in the package's `data/`): no upstream; the **published**
-//   commit's date and the licence its card carries there, as for a converted row, and each file at
+// - trained rows (ours, shipped in the package's `data/`): no upstream and no age rule (owner
+//   decision 2026-11-28); the **published** commit's date (recorded and answered, not aged) and
+//   the licence its card carries there, as for a converted row, and each file at
 //   that commit must be the row's (SHA-256 and size; Hugging Face's LFS entry, else downloaded and
 //   hashed; missing, different or unreadable fails); a row still
 //   `pendingPublication` always fails;
@@ -40,7 +43,9 @@ function age(at, now) {
 export async function checkAges({ locks, ort, corpora }, source, { now = new Date(), minDays = DEFAULT_MIN_DAYS } = {}) {
   const out = [];
   const min = minDays * DAY_MS;
-  const dated = async (id, ref, recorded) => {
+  // `aged` false: our own publication (owner decision 2026-11-28): its date must exist and be
+  // the recorded one, but no minimum age applies.
+  const dated = async (id, ref, recorded, aged = true) => {
     let at;
     try {
       at = await source.commitDate(ref);
@@ -50,7 +55,7 @@ export async function checkAges({ locks, ort, corpora }, source, { now = new Dat
     }
     const ms = at ? age(at, now) : null;
     if (ms === null) return out.push(`MODEL_AGE_NO_DATE: ${id}: ${ref.repo}@${ref.commit}: the host gives no commit date`);
-    if (ms < min) out.push(`MODEL_AGE_YOUNG: ${id}: ${ref.repo}@${ref.commit} is from ${at} (${Math.floor(ms / DAY_MS)} days ago, need >= ${minDays})`);
+    if (aged && ms < min) out.push(`MODEL_AGE_YOUNG: ${id}: ${ref.repo}@${ref.commit} is from ${at} (${Math.floor(ms / DAY_MS)} days ago, need >= ${minDays})`);
     if (recorded !== undefined && Date.parse(recorded) !== Date.parse(at)) out.push(`MODEL_AGE_DATE: ${id}: the lock records commitDate ${recorded}, the host says ${at}`);
   };
   const licensed = async (id, ref, want) => {
@@ -86,7 +91,7 @@ export async function checkAges({ locks, ort, corpora }, source, { now = new Dat
           out.push(`MODEL_AGE_UNPUBLISHED: ${r.id}: the trained model is not published yet (training ${r.training?.state ?? "missing"}); it fails this gate until the owner publishes it and the lock pins the published commit`);
           continue;
         }
-        await dated(r.id, pub, r.commitDate);
+        await dated(r.id, pub, r.commitDate, false);
         await licensed(r.id, pub, r.license);
         for (const f of r.files ?? []) await published(r.id, pub, f);
         if (!(r.files ?? []).length) out.push(`MODEL_AGE_FILE: ${r.id}: the row names no file to check at ${pub.repo}@${pub.commit}`);
@@ -104,7 +109,7 @@ export async function checkAges({ locks, ort, corpora }, source, { now = new Dat
         out.push(`MODEL_AGE_UNPUBLISHED: ${r.id}: the converted model is not published yet (conversion ${r.conversion?.state ?? "missing"}); it fails this gate until the owner publishes it and the lock pins the published commit`);
         continue;
       }
-      await dated(r.id, pub, r.commitDate);
+      await dated(r.id, pub, r.commitDate, false);
       await licensed(r.id, pub, r.license);
     }
   }
@@ -252,7 +257,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (!Number.isFinite(minDays) || minDays < 0) throw new Error("--days needs a non-negative number");
   const v = await checkAges(readInputs(root), httpSource(fetch, env), { now: new Date(), minDays });
   for (const x of v) console.log(x);
-  if (!v.length) console.error(`model-age: every model commit, the ONNX Runtime release and every corpus are at least ${minDays} days old, licences unchanged`);
+  if (!v.length) console.error(`model-age: every upstream model commit, the ONNX Runtime release and every corpus are at least ${minDays} days old (our own publications are exempt), licences unchanged`);
   process.exitCode = v.length ? 1 : 0;
 }
 
