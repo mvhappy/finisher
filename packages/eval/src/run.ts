@@ -35,6 +35,7 @@ import { finSuffix, RUN_ID, variantProblem } from "./eval-tag.ts";
 import { claudeCodeHarness } from "./harness/claude-code.ts";
 import { codexHarness } from "./harness/codex.ts";
 import { finReach } from "./fin-reach.ts";
+import { homesOf } from "./homes.ts";
 import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRecord, GuardError, needsSignIn, preflight, type ProviderInfo, type SignInCheck, stopDeadRunServer, SubscriptionGuard } from "./guard.ts";
 import { ledgerDir, readLedger, readLockHolder, runIdCounted } from "./ledger.ts";
 import { FontMissing, taskFonts } from "./fonts.ts";
@@ -382,6 +383,7 @@ export function evalRun(args: readonly string[], out: CliOut, defaultRoot: strin
         tasks: p.tasks.map((t) => t.task.id),
         ...(finBlake3 === undefined ? {} : { fin: { path: portablePath(p.fin, root), blake3: finBlake3 } }),
         ...(serverData === join(runDir, "server") ? {} : { serverData: portablePath(serverData, root) }),
+        homes: homesOf(p.harnesses, p.signIns),
       });
       out.log(`eval: run ${runId}: ${p.tasks.length} tasks x ${p.harnesses.length} CLIs in ${runDir}`);
       const r = await drive({ root, runId, runDir, tasks: p.tasks, harnesses: p.harnesses, fin: p.fin, finEval: p.finEval, ...(finBlake3 === undefined ? {} : { finBlake3 }), guard, realClis: p.realClis, log: out.log });
