@@ -1,7 +1,7 @@
 // #860 (6F Decision 18): the preview session's fonts. The project's pinned font files are fetched
 // through `fonts.url`, checked against their SHA-256 and fed to every wasm `Session` handle
 // (`setFonts`), so captions are measured; a record that pins a face fetches its file too.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FONT_RETRY_MS, FontFiles, pinShas } from "../src/font-files.ts";
 import { recordPinShas, SessionFonts } from "../src/session/fonts.ts";
 
@@ -45,6 +45,14 @@ async function fixture(o: { fetchBytes?: (url: string) => Promise<Uint8Array>; n
   const fonts = new SessionFonts({ files: ff, fonts: fetched, changed: () => void changed++ });
   return { inter, noto, interSha: await sha256(inter), notoSha: await sha256(noto), asked, fetches: () => fetches, fetched, fonts, changed: () => changed };
 }
+
+async function fixtureFiles(): Promise<Record<string, Uint8Array>> {
+  const inter = new TextEncoder().encode("inter font");
+  const noto = new TextEncoder().encode("noto font");
+  return { [await sha256(inter)]: inter, [await sha256(noto)]: noto };
+}
+
+afterEach(() => void vi.useRealTimers());
 
 describe("session fonts", () => {
   it("pinned_fonts_are_fed_to_the_session", async () => {
@@ -103,10 +111,67 @@ describe("session fonts", () => {
 
   it("font_files_share_one_fetch_and_hold_the_bytes", async () => {
     const f = await fixture();
-    const ff = new FontFiles({ rpc: { fontsUrl: async (p: { sha256: string }) => ({ url: `/fonts/${p.sha256}`, expiresAt: 0 }) }, projectId: "p1", branch: "main", fetchBytes: async () => f.inter });
+    let urls = 0;
+    let fetches = 0;
+    const ff = new FontFiles({ rpc: { fontsUrl: async (p: { sha256: string }) => (urls++, { url: `/fonts/${p.sha256}`, expiresAt: 0 }) }, projectId: "p1", branch: "main", fetchBytes: async () => (fetches++, f.inter) });
     const [a, b] = await Promise.all([ff.get(f.interSha), ff.get(f.interSha)]);
     expect(a).toEqual(f.inter);
     expect(b).toBe(a);
     expect(await ff.get(f.interSha)).toBe(a);
+    // One mint and one fetch for the two concurrent asks and the later one.
+    expect(urls).toBe(1);
+    expect(fetches).toBe(1);
+  });
+
+  it("an_asset_update_that_moves_pins_fetches_the_new_file", async () => {
+    // `asset.update` re-points every pin naming the asset at the new file's face (OD11): its op
+    // stays `asset.update`, and the diff records each moved `font/<key>`'s `sha256`. So do an
+    // undo and a revert through it (the inverse carries the previous file and `pins`).
+    const f = await fixture();
+    const h = f.fonts.track(new FakeHandle(), []);
+    await f.fonts.idle();
+    const moved = { kind: "font", id: "k0", change: "param", op: 0, path: "sha256" };
+    const update = (sha: string, changes: unknown[]) => JSON.stringify({ rev: 4, bindings: {}, diff: { changes, shifts: [] }, tx: { ops: [{ op: "asset.update", id: "a1", kind: "font", location: { path: "x.ttf" }, fingerprint: "fp2:x", font: { sha256: sha, size: 9, format: "ttf", faces: [] } }] } });
+    expect(recordPinShas(update(f.interSha, [moved]))).toEqual([f.interSha]);
+    h.apply(update(f.interSha, [moved]));
+    await f.fonts.idle();
+    expect(f.asked).toEqual([f.interSha]);
+    expect(f.fetched.has(f.interSha)).toBe(true);
+    // An undo: the inverse's `pins` as they were.
+    const undo = JSON.stringify({ rev: 5, bindings: {}, diff: { changes: [moved], shifts: [] }, tx: { ops: [{ op: "asset.update", id: "a1", kind: "font", font: { sha256: f.notoSha }, pins: { k0: { family: "Noto", sha256: f.notoSha } } }] } });
+    expect(recordPinShas(undo)).toEqual([f.notoSha]);
+    // An update that moved no pin (the diff records none) fetches nothing.
+    expect(recordPinShas(update(f.notoSha, [{ kind: "asset", id: "a1", change: "param", op: 0, path: "fingerprint" }]))).toEqual([]);
+  });
+
+  it("a_failed_fetch_is_tried_again_after_font_retry_ms", async () => {
+    vi.useFakeTimers();
+    let fail = true;
+    const f = await fixture({ now: () => Date.now(), fetchBytes: async (url) => (fail ? Promise.reject(new Error("offline")) : (await fixtureFiles())[url.split("/").pop()!]!) });
+    const h = new FakeHandle();
+    await f.fonts.attach(h, [f.interSha]);
+    expect(f.asked).toHaveLength(1);
+    expect(f.fetched.files.size).toBe(0);
+    fail = false;
+    await vi.advanceTimersByTimeAsync(FONT_RETRY_MS - 1);
+    expect(f.asked).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await f.fonts.idle();
+    expect(f.asked).toHaveLength(2);
+    expect(f.fetched.has(f.interSha)).toBe(true);
+    expect(h.set.at(-1)).toBe(f.fetched);
+    expect(f.changed()).toBe(1);
+    // Held now: no more tries.
+    await vi.advanceTimersByTimeAsync(FONT_RETRY_MS * 2);
+    expect(f.asked).toHaveLength(2);
+  });
+
+  it("a_closed_session_tries_no_fetch_again", async () => {
+    vi.useFakeTimers();
+    const f = await fixture({ now: () => Date.now(), fetchBytes: async () => Promise.reject(new Error("offline")) });
+    await f.fonts.attach(new FakeHandle(), [f.interSha]);
+    f.fonts.close();
+    await vi.advanceTimersByTimeAsync(FONT_RETRY_MS * 3);
+    expect(f.asked).toHaveLength(1);
   });
 });
