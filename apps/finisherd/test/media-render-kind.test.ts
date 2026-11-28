@@ -561,6 +561,55 @@ describe("a real export (fin-workers media)", () => {
     expect(existsSync(dest)).toBe(false);
     expect(leftovers(dirname(dest))).toEqual([]);
   });
+
+  test("render_commit_interrupted_by_a_stop_commits_on_restart (#863)", { timeout: 600_000 }, async () => {
+    // The hook stops mid-copy: its temporary written beside the destination, then the server dies.
+    let dest = "";
+    let held = false;
+    const devOf = async (path: string): Promise<bigint> => {
+      if (path !== dirname(dest)) return 1n;
+      writeFileSync(join(path, `.${basename(dest)}.fin-shm-${process.pid}-1.tmp`), "half a copy");
+      held = true;
+      return new Promise<bigint>(() => undefined);
+    };
+    const r = await rig(clip, "1/2", { keepData: true }, { devOf });
+    dest = join(r.p.dir, "workspace", "shared", "exports", "tl1-av1-web.mp4");
+    const v = await r.t.submit(MEDIA_RENDER, await paramsFor(r.serverData, r.p), { project: r.p.id });
+    await until(() => held || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000);
+    const early = r.t.jobs.get(v.id);
+    if (early?.finishedAt !== undefined && noGpu(early)) return;
+    expect({ held, error: early?.error }).toEqual({ held: true, error: undefined });
+    await r.t.crash();
+    expect(existsSync(join(r.serverData, "jobs", v.id, "out", "export.mp4"))).toBe(true);
+    expect(leftovers(dirname(dest))).toHaveLength(1);
+    // The next start, before any client opened the project: the rerun opens it from the registry.
+    const opened: string[] = [];
+    const projects = projectsOf(r.p);
+    const ensure = (id: string) => Effect.sync(() => void opened.push(id));
+    const later = { onBranch: projects.onBranch, ensure, dirOf: (id: string) => (opened.includes(id) ? projects.dirOf(id) : undefined) };
+    const observed = observedHooks();
+    // The killed server's pid stands for a dead one.
+    const swept = sweepExportTemporaries(r.serverData, () => false);
+    const second = await testEngine({
+      serverData: r.serverData,
+      register: (reg) => {
+        registerMediaFamily(reg);
+        reg.registerKind(mediaRenderKind({ serverData: r.serverData, projects: later, hooks: observed.hooks, swept }));
+      },
+    });
+    await until(() => second.jobs.get(v.id)?.finishedAt !== undefined, 120_000);
+    const done = second.jobs.get(v.id);
+    expect(done?.error).toBeUndefined();
+    expect(done?.state).toBe("succeeded");
+    expect(opened).toEqual([r.p.id]);
+    const report = (done?.result as RenderResult).report;
+    expect(statSync(dest).size).toBe(report.bytes);
+    expect(await exportFileMatches(dest, report.bytes, report.blake3)).toBe(true);
+    expect(leftovers(dirname(dest))).toEqual([]);
+    // The job's directory goes once it ended (5C), its `out/` committed, not lost.
+    await until(() => !existsSync(join(r.serverData, "jobs", v.id)), 30_000);
+    expect(observed.calls.map((x) => x.event)).toEqual(["PostRender"]);
+  });
 });
 
 describe("the commit (onSucceeded)", () => {
@@ -663,6 +712,31 @@ describe("the commit (onSucceeded)", () => {
     const after = statSync(c.dest);
     expect([after.ino, after.mtimeMs, after.size]).toEqual([before.ino, before.mtimeMs, before.size]);
     expect(c.observed.calls.map((x) => x.event)).toEqual(["PostRender"]);
+  });
+
+  test("a rerun whose project cannot be opened says the export was not committed (#863)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const fix = "open the project at its folder, then render again";
+    const cases: Array<[string, ReturnType<typeof Effect.fail<FinError>> | typeof Effect.void, Record<string, unknown>]> = [
+      // Not in the index, or its folder now holds another project (the reason kept, never the folder).
+      ["unknown", Effect.fail(finError("PROJECT_NOT_FOUND", "no project", { projectId: f.p.id })), { code: "PROJECT_NOT_FOUND", details: { projectId: f.p.id }, fix }],
+      ["changed", Effect.fail(finError("PROJECT_NOT_FOUND", "replaced", { projectId: f.p.id, dir: f.p.dir, reason: "changed" })), { code: "PROJECT_NOT_FOUND", details: { projectId: f.p.id, reason: "changed" }, fix }],
+      // Another failure of the open keeps its code, details and fix.
+      ["busy", Effect.fail(finError("ENGINE_BUSY", "busy", { operation: "compact", sinceMs: 1 }, "try again")), { code: "ENGINE_BUSY", details: { operation: "compact", sinceMs: 1 }, fix: "try again" }],
+      // Opened, and still no folder.
+      ["no folder", Effect.void, { code: "PROJECT_NOT_FOUND", details: { projectId: f.p.id }, fix }],
+    ];
+    for (const [name, opened, expected] of cases) {
+      const c = commitRig(f, { projects: { onBranch: projectsOf(f.p).onBranch, dirOf: () => undefined, ensure: () => opened } });
+      const s = stage(f.serverData, f.file);
+      const out = await commit(c.k, ctxOf(s, c.params, f.report, f.sizeCap, true));
+      expect(out, name).toMatchObject({ ok: false, error: expected });
+      const error = (out as { error: FinError }).error;
+      expect(error.message, name).toContain("the export was not committed");
+      expect(error.details, name).not.toHaveProperty("dir");
+      expect(existsSync(c.dest), name).toBe(false);
+    }
   });
 
   test("render_commit_crash_between_rename_and_unlink", { timeout: 600_000 }, async () => {
