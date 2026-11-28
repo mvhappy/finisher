@@ -39,7 +39,7 @@ fn refused(asset: &str) -> Value {
             "from": "30",
             "to": "25",
             "notice": "the frame rate changed 30 → 25",
-            "actions": ["keep"],
+            "actions": ["relink", "keep"],
         },
     })
 }
@@ -51,16 +51,11 @@ fn server(dry: Vec<Value>) -> Scripted {
         if tag != "media.refresh" {
             return basics(tag).unwrap_or_else(|| Reply::fail("INTERNAL", json!({})));
         }
-        if payload["action"] == "relink" {
-            return Reply::fail(
-                "INVALID_REQUEST",
-                json!({ "field": "action", "reason": "notYet" }),
-            );
-        }
         if payload["dryRun"] == true {
             return Reply::Ok(json!({ "assets": dry, "dryRun": true }));
         }
         let keep = payload["action"] == "keep";
+        let relink = payload["action"] == "relink";
         let assets: Vec<Value> = payload["expect"]
             .as_array()
             .unwrap()
@@ -70,6 +65,8 @@ fn server(dry: Vec<Value>) -> Scripted {
                     json!({ "asset": e["asset"], "fingerprint": "old", "to": e["fingerprint"] });
                 if keep {
                     a["kept"] = json!(true);
+                } else if relink {
+                    a["relinkedTo"] = json!({ "asset": format!("{}_new", e["asset"].as_str().unwrap()), "txId": "tx1", "rev": 2, "items": ["c1", "c2"] });
                 } else {
                     a["refreshed"] = json!({ "txId": "tx1", "rev": 2 });
                 }
@@ -211,10 +208,7 @@ fn fin_asset_refresh_lists_the_refusal_notice() {
     let lines = run.json["lines"].to_string();
     assert!(lines.contains("the frame rate changed 30 → 25"), "{lines}");
     assert!(lines.contains("fin asset refresh a1 --keep"), "{lines}");
-    assert!(
-        !lines.contains("--relink"),
-        "relink is not offered yet: {lines}"
-    );
+    assert!(lines.contains("fin asset refresh a1 --relink"), "{lines}");
     assert_eq!(refresh_calls(&s).len(), 1);
 }
 
@@ -238,16 +232,33 @@ fn fin_asset_refresh_keep_declines_what_was_seen() {
     );
 }
 
-/// OD2d: relink is not built; the server's refusal is fin's, before anything is asked.
+/// OD2d: `--relink` imports the refused file as a new asset and prints its id: the dry run
+/// without `action`, then `action: relink` with what was shown.
 #[test]
-fn fin_asset_refresh_relink_not_yet() {
+fn fin_asset_refresh_relink_imports_and_prints_the_new_asset() {
     let s = server(vec![refused("a1")]);
     let run = s.run(&["asset", "refresh", "a1", "--relink", "--yes"]);
-    assert_error(&run, 3, "INVALID_REQUEST");
-    assert_eq!(run.json["error"]["details"]["reason"], "notYet");
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.json["kind"], "relinked");
+    assert_eq!(run.json["assets"][0]["relinkedTo"]["asset"], "a1_new");
+    assert_eq!(
+        run.json["assets"][0]["relinkedTo"]["items"],
+        json!(["c1", "c2"])
+    );
+    let lines = run.json["lines"].to_string();
+    assert!(lines.contains("asset a1_new"), "{lines}");
     let calls = refresh_calls(&s);
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0]["action"], "relink");
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0]["action"],
+        Value::Null,
+        "the dry run relinks nothing"
+    );
+    assert_eq!(calls[1]["action"], "relink");
+    assert_eq!(
+        calls[1]["expect"],
+        json!([{ "asset": "a1", "fingerprint": "fp-a1-new" }])
+    );
 }
 
 /// `--json`: the assets alone, without the lines.
@@ -424,13 +435,29 @@ fn fin_asset_refresh_asset_error_keeps_its_details() {
     assert_eq!(run.json["error"]["details"]["limit"], "memory");
 }
 
-/// Review 5: `--relink` hears the server's refusal without a terminal, not a question's.
+/// Re-check B1: `--all --relink` relinks only the assets whose refusal offers it.
 #[test]
-fn fin_asset_refresh_relink_needs_no_terminal() {
+fn fin_asset_refresh_all_relinks_only_what_offers_it() {
+    let mut keep_only = refused("a2");
+    keep_only["refusal"]["actions"] = json!(["keep"]);
+    let s = server(vec![refused("a1"), keep_only]);
+    let run = s.run(&["asset", "refresh", "--all", "--relink", "--yes"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let calls = refresh_calls(&s);
+    assert_eq!(
+        calls[1]["expect"],
+        json!([{ "asset": "a1", "fingerprint": "fp-a1-new" }])
+    );
+}
+
+/// `--relink` is a change like any other: without a terminal and without `--yes` it is refused
+/// before anything is sent.
+#[test]
+fn fin_asset_refresh_relink_asks_a_person() {
     let s = server(vec![refused("a1")]);
     let run = s.run(&["asset", "refresh", "a1", "--relink"]);
-    assert_error(&run, 3, "INVALID_REQUEST");
-    assert_eq!(run.json["error"]["details"]["reason"], "notYet");
+    assert_error(&run, 7, "CONFIRMATION_REQUIRED");
+    assert_eq!(refresh_calls(&s).len(), 0);
 }
 
 /// Review 4: a file that changed again during the call fails as one that changed before it.

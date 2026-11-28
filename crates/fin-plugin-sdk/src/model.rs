@@ -22,12 +22,13 @@ pub use fin_core::{
     AssetAdd, AssetHash, AssetMove, AssetReprobe, BinAdd, BinMove, BinRemove, CaptionMerge,
     CaptionSetStyle, CaptionSetText, CaptionSetWords, CaptionSplit, DeleteMode, Edge, EffectAdd,
     EffectMove, EffectRemove, EffectRestore, FontPinOp, FontRepin, FontUnpin, InsertMode,
-    ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove, ItemRestore, ItemSlide, ItemSlip,
-    ItemSplit, ItemTrim, ItemUnlink, KeyframeRemove, KeyframeRestore, KeyframeSet, MarkerAdd,
-    MarkerRemove, MarkerSet, MaskAdd, MaskDrop, MaskMove, MaskRemove, MaskSet, MaskUpdate, Op,
-    ParamSet, SlideSides, StyleAdd, StyleRemove, StyleSet, StyleSetSafeArea, TimelineAdd,
-    TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackCloseRange, TrackMove,
-    TrackOpenRange, TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet, TrimMode,
+    ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRelink, ItemRemove, ItemRestore, ItemSlide,
+    ItemSlip, ItemSplit, ItemTrim, ItemUnlink, KeyframeRemove, KeyframeRestore, KeyframeSet,
+    MarkerAdd, MarkerRemove, MarkerSet, MaskAdd, MaskDrop, MaskMove, MaskRemove, MaskSet,
+    MaskUpdate, Op, ParamSet, SlideSides, StyleAdd, StyleRemove, StyleSet, StyleSetSafeArea,
+    TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackCloseRange,
+    TrackMove, TrackOpenRange, TrackRemove, TrackRestore, TrackSet, TransitionRemove,
+    TransitionSet, TrimMode,
 };
 // A caption style's text (`CaptionStyle.text`).
 pub use fin_core::layout::{Align, TextStyle};
