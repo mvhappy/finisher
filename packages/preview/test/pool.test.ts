@@ -212,6 +212,19 @@ describe("DecoderPool", () => {
     pool.close();
   });
 
+  it("source_decode_refusal_is_not_an_h264_fallback", async () => {
+    // `CODEC_UNAVAILABLE` also names a source no backend decodes (`direction: decode`): asking for
+    // AV1 cannot help, so the entry fails with that error as any other (a notice, no frame) and no
+    // fallback is recorded.
+    const { pool, rpc, events } = setup({ codec: "h264" });
+    rpc.answer = () => ({ error: { code: "CODEC_UNAVAILABLE", message: "no decoder for prores", details: { codec: "prores", direction: "decode" } } });
+    expect(await pool.seek("a1", T(12))).toMatchObject({ frame: null, stale: true, reason: "error" });
+    expect(events.some((e) => e.type === "notice" && e.notice.code === "CODEC_UNAVAILABLE")).toBe(true);
+    expect(rpc.proxyCalls.map((c) => c.codec)).toEqual(["h264", "h264"]); // 1080, then 540: never AV1
+    expect(pool.report().codecFallback).toEqual([]);
+    pool.close();
+  });
+
   it("decoder_idle_close_5s", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { pool } = setup();

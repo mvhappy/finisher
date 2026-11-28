@@ -148,8 +148,9 @@ export class ProxyEntries {
         r = await rpc.mediaProxy({ projectId, asset, ...(branch === undefined ? {} : { branch }), tier, codec, wait: false });
       } catch (e) {
         if (isFinError(e) && e.code === "PROXY_UNAVAILABLE") return this.#making(id, asset, tier, (e.details as { job?: unknown } | undefined)?.job);
-        // The server cannot make an H.264 proxy (no encoder): the asset is asked for as AV1.
-        if (codec === "h264" && isFinError(e) && e.code === "CODEC_UNAVAILABLE") {
+        // The server cannot make an H.264 proxy (no H.264 encoder, `encodeRefusal`): the asset is
+        // asked for as AV1. A source no backend decodes (`direction: decode`) is not helped by that.
+        if (codec === "h264" && isFinError(e) && e.code === "CODEC_UNAVAILABLE" && h264EncodeRefusal(e.details)) {
           this.fallBack(asset, tier, "encode");
           continue;
         }
@@ -229,4 +230,10 @@ export class ProxyEntries {
       again();
     })();
   }
+}
+
+/** `CODEC_UNAVAILABLE`'s details when the server has no H.264 encoder (`{codec: h264, direction: encode}`). */
+function h264EncodeRefusal(details: unknown): boolean {
+  const d = details as { codec?: unknown; direction?: unknown } | undefined;
+  return d?.direction === "encode" && d.codec === "h264";
 }
