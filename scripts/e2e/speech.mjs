@@ -357,7 +357,8 @@ export async function run() {
     const runs = entries.filter((e) => e.kind === "analysis.run");
     const fetches = entries.filter((e) => e.kind === "model.fetch");
     need(runs.length >= 4, `analysis.run entries: ${runs.length}`);
-    assertEqual(fetches.map((e) => e.payload.outcome), lock.models.map(() => "cached"), "one cached model.fetch per model, none again for the fork");
+    // One per chosen model (8C Task 29: an unchosen one, whisper with en, is never fetched).
+    assertEqual(fetches.map((e) => e.payload.outcome), chosen.map(() => "cached"), "one cached model.fetch per chosen model, none again for the fork");
     const named = runs.filter((e) => JSON.stringify(e.payload.analyzer).includes("finisher/speech/speech"));
     const keyed = runs.filter((e) => JSON.stringify(e.payload.analyzer).includes("hash"));
     need(named.length >= 2 && keyed.length >= 2 && named.length + keyed.length === runs.length, `analysis.run analyzers: ${JSON.stringify(runs.map((e) => e.payload.analyzer))}`);
