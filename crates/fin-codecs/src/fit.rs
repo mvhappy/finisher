@@ -8,13 +8,25 @@
 //! - [`hrd`]: a coded picture buffer of `cpb` bits fills at `rate` bit/s from the start and is
 //!   first read when full (after `cpb / rate`), then each access unit is removed at its decode
 //!   time; an access unit not wholly in the buffer when removed is an [`Underflow`].
-//! - [`level_fit`]: the level's own decoder (High: Table A-1's MaxBR and MaxCPB × 1250,
+//! - [`level_fit`]: the level's own decoder (Table A-1's MaxBR and MaxCPB in the profile's
+//!   `cpbBrVclFactor` units, Table A-2: 1250 for High, 1000 for Main and Baseline;
 //!   `fin_media::export::fit`), the smallest level at or above it whose decoder admits the
 //!   stream, and the stream's worst second.
 //!
 //! Integer maths: a buffer's fill is kept in bits × `timescale`, so every removal time is exact.
 
 use fin_media::export::fit::{H264Level, h264_levels};
+use fin_media::jobs::Profile;
+
+/// What a stream is, for its level's limits: its profile (Table A-2's `cpbBrVclFactor`: the
+/// units of MaxBR and MaxCPB), its frame in macroblocks, and the ticks a second of its decode
+/// times.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    pub profile: Profile,
+    pub frame_mbs: u64,
+    pub timescale: u64,
+}
 
 /// One access unit as the mux takes it: its decode time in `timescale` ticks and its size in
 /// bits.
@@ -92,8 +104,9 @@ pub fn worst_second(aus: &[AccessUnit], timescale: u64) -> u64 {
 }
 
 /// `aus` against `level`'s decoder and every level above it (module docs).
-pub fn level_fit(aus: &[AccessUnit], timescale: u64, level: H264Level) -> LevelFit {
-    let at = |l: H264Level| match (l.max_bitrate(), l.max_cpb()) {
+pub fn level_fit(aus: &[AccessUnit], shape: Shape, level: H264Level) -> LevelFit {
+    let timescale = shape.timescale;
+    let at = |l: H264Level| match (l.max_bitrate(shape.profile), l.max_cpb(shape.profile)) {
         (Some(rate), Some(cpb)) => hrd(aus, timescale, rate, cpb).map(|_| ()),
         // A level the table does not know admits nothing.
         _ => Err(Underflow {
@@ -120,6 +133,37 @@ mod tests {
 
     const L40: H264Level = H264Level { idc: 40 };
 
+    /// A High-profile stream of 30 fps ticks and a small frame.
+    fn high() -> Shape {
+        Shape {
+            profile: Profile::High,
+            frame_mbs: 99,
+            timescale: 30,
+        }
+    }
+
+    /// Review B2: the same stream, steady at 23 Mb/s for 15 s, against level 4.0 of two
+    /// profiles: High's decoder (25 Mb/s through 31.25 Mbit, `cpbBrVclFactor` 1250) admits it,
+    /// Main's (20 Mb/s through 25 Mbit, factor 1000) does not, so a Main export needs 4.1.
+    #[test]
+    fn main_and_high_at_the_same_level() {
+        let stream = steady(450, 23_000_000 / 30);
+        let main = Shape {
+            profile: Profile::Main,
+            ..high()
+        };
+        let f = level_fit(&stream, high(), L40);
+        assert_eq!((f.fits, f.smallest), (true, Some(L40)), "High: {f:?}");
+        let f = level_fit(&stream, main, L40);
+        assert!(!f.fits, "Main: {f:?}");
+        assert_eq!(f.smallest, Some(H264Level { idc: 41 }), "Main: {f:?}");
+        let baseline = Shape {
+            profile: Profile::Baseline,
+            ..high()
+        };
+        assert_eq!(level_fit(&stream, baseline, L40), f, "Baseline as Main");
+    }
+
     /// `n` access units of `bits` each at 30 fps (`timescale` 30: one tick a frame).
     fn steady(n: usize, bits: u64) -> Vec<AccessUnit> {
         (0..n)
@@ -143,7 +187,7 @@ mod tests {
         // 26 Mb/s against 25 for 10 s: 10 Mbit short, within the 31.25 Mbit buffer.
         let low = hrd(&steady(300, 26_000_000 / 30), 30, 25_000_000, 31_250_000).unwrap();
         assert!(low < 31_250_000 - 9_000_000, "{low}");
-        let f = level_fit(&steady(300, rate / 30), 30, L40);
+        let f = level_fit(&steady(300, rate / 30), high(), L40);
         assert_eq!((f.fits, f.smallest, f.underflow), (true, Some(L40), None));
         assert_eq!(f.worst_second, rate);
     }
@@ -166,13 +210,13 @@ mod tests {
     /// Mbit) and within 4.1 (62.5 Mb/s, 78.125 Mbit).
     #[test]
     fn the_smallest_level_that_fits() {
-        let f = level_fit(&steady(300, 1_000_000), 30, L40);
+        let f = level_fit(&steady(300, 1_000_000), high(), L40);
         assert!(!f.fits);
         assert_eq!(f.smallest, Some(H264Level { idc: 41 }));
         assert_eq!(f.worst_second, 30_000_000);
         assert!(f.underflow.is_some());
         // Asked from 4.1, 4.1 itself.
-        let f = level_fit(&steady(300, 1_000_000), 30, H264Level { idc: 41 });
+        let f = level_fit(&steady(300, 1_000_000), high(), H264Level { idc: 41 });
         assert_eq!((f.fits, f.smallest), (true, Some(H264Level { idc: 41 })));
     }
 
@@ -181,7 +225,7 @@ mod tests {
     fn no_level_fits() {
         let mut aus = steady(30, 100_000);
         aus[3].bits = 2_000_000_000;
-        let f = level_fit(&aus, 30, L40);
+        let f = level_fit(&aus, high(), L40);
         assert_eq!((f.fits, f.smallest), (false, None));
         assert_eq!(f.underflow.map(|u| u.index), Some(3));
     }

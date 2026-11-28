@@ -392,7 +392,7 @@ impl MfEncoder {
             shift: None,
             primers: 0,
             key_next: false,
-            measured: limits.map(|l| level::Measured::new(l.level)),
+            measured: limits.map(|l| level::Measured::new(l.level, level::shape(cfg))),
         };
         // The record from a primer (`prime.rs`) where the header is not the stream's (the DX12
         // encoder's) or missing (AMD's on the RX 9070 XT with a device of ours).

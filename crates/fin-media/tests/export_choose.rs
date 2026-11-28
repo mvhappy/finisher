@@ -169,17 +169,47 @@ fn bitrate_unvalidated_min_above_max_does_not_panic() {
     assert_eq!(fit::bitrate(&bad, size(1920, 1080), r(30, 1)), 3_000_000);
 }
 
+/// Review B2 (Table A-2): MaxBR and MaxCPB count in the profile's `cpbBrVclFactor` units, 1250
+/// for High and 1000 for Main and Baseline, so the same level admits less under Main: 4.0 is 25
+/// Mb/s through 31.25 Mbit for High and 20 Mb/s through 25 Mbit for Main; 1080p30 at 22 Mb/s
+/// is High 4.0 but Main 4.1, and an export's peak is capped by its own profile's MaxBR.
+#[test]
+fn h264_level_limits_by_profile() {
+    let l = |idc| fit::H264Level { idc };
+    for (p, br, cpb) in [
+        (Profile::High, 25_000_000, 31_250_000),
+        (Profile::Main, 20_000_000, 25_000_000),
+        (Profile::Baseline, 20_000_000, 25_000_000),
+    ] {
+        assert_eq!(
+            (l(40).max_bitrate(p), l(40).max_cpb(p)),
+            (Some(br), Some(cpb)),
+            "{p:?}"
+        );
+    }
+    assert_eq!(fit::cpb_br_vcl_factor(Profile::High), 1250);
+    assert_eq!(fit::cpb_br_vcl_factor(Profile::Main), 1000);
+    let at = |p| {
+        fit::h264_level(size(1920, 1080), r(30, 1), 22_000_000, p)
+            .unwrap()
+            .idc
+    };
+    assert_eq!((at(Profile::High), at(Profile::Main)), (40, 41));
+    assert_eq!(fit::h264_peak(l(40), 20_000_000, Profile::High), 25_000_000);
+    assert_eq!(fit::h264_peak(l(40), 20_000_000, Profile::Main), 20_000_000);
+}
+
 /// 6E Task 33: each level's hypothetical reference decoder for High profile, MaxBR and MaxCPB of
 /// Table A-1 × 1250 (bit/s and bits), and every level in order.
 #[test]
 fn h264_level_hrd_of_the_table() {
     let l = |idc| fit::H264Level { idc };
-    assert_eq!(l(40).max_cpb(), Some(31_250_000));
-    assert_eq!(l(41).max_cpb(), Some(78_125_000));
-    assert_eq!(l(51).max_cpb(), Some(300_000_000));
-    assert_eq!(l(62).max_cpb(), Some(1_000_000_000));
-    assert_eq!(l(10).max_cpb(), Some(218_750));
-    assert_eq!(l(39).max_cpb(), None);
+    assert_eq!(l(40).max_cpb(Profile::High), Some(31_250_000));
+    assert_eq!(l(41).max_cpb(Profile::High), Some(78_125_000));
+    assert_eq!(l(51).max_cpb(Profile::High), Some(300_000_000));
+    assert_eq!(l(62).max_cpb(Profile::High), Some(1_000_000_000));
+    assert_eq!(l(10).max_cpb(Profile::High), Some(218_750));
+    assert_eq!(l(39).max_cpb(Profile::High), None);
     let all: Vec<u8> = fit::h264_levels().map(|l| l.idc).collect();
     assert_eq!(
         all,
@@ -189,7 +219,10 @@ fn h264_level_hrd_of_the_table() {
     );
     // At every level the buffer holds at least a second at MaxBR.
     for l in fit::h264_levels() {
-        assert!(l.max_cpb() >= l.max_bitrate(), "{l}");
+        assert!(
+            l.max_cpb(Profile::High) >= l.max_bitrate(Profile::High),
+            "{l}"
+        );
     }
 }
 
@@ -198,14 +231,14 @@ fn h264_level_hrd_of_the_table() {
 #[test]
 fn h264_peak_within_level() {
     let l = |idc| fit::H264Level { idc };
-    assert_eq!(l(40).max_bitrate(), Some(25_000_000));
-    assert_eq!(l(51).max_bitrate(), Some(300_000_000));
-    assert_eq!(l(62).max_bitrate(), Some(1_000_000_000));
-    assert_eq!(l(39).max_bitrate(), None);
+    assert_eq!(l(40).max_bitrate(Profile::High), Some(25_000_000));
+    assert_eq!(l(51).max_bitrate(Profile::High), Some(300_000_000));
+    assert_eq!(l(62).max_bitrate(Profile::High), Some(1_000_000_000));
+    assert_eq!(l(39).max_bitrate(Profile::High), None);
     // social-9x16-1080p, master-16x9-1080p (capped by 4.0's 25 Mb/s), master-16x9-2160p.
-    assert_eq!(fit::h264_peak(l(40), 12_000_000), 18_000_000);
-    assert_eq!(fit::h264_peak(l(40), 20_000_000), 25_000_000);
-    assert_eq!(fit::h264_peak(l(51), 45_000_000), 67_500_000);
+    assert_eq!(fit::h264_peak(l(40), 12_000_000, Profile::High), 18_000_000);
+    assert_eq!(fit::h264_peak(l(40), 20_000_000, Profile::High), 25_000_000);
+    assert_eq!(fit::h264_peak(l(51), 45_000_000, Profile::High), 67_500_000);
 }
 
 /// VideoToolbox names H.264 High 3.0 to 5.2 only (6E Task 20): a level past 5.2 is a level
@@ -234,7 +267,7 @@ fn h264_level_beyond_videotoolbox_refused() {
 
 #[test]
 fn h264_level_table() {
-    let level = |w, h, rate, bps| fit::h264_level(size(w, h), rate, bps);
+    let level = |w, h, rate, bps| fit::h264_level(size(w, h), rate, bps, Profile::High);
     let ok = |w, h, rate, bps| level(w, h, rate, bps).unwrap().to_string();
     assert_eq!(ok(1080, 1920, r(30, 1), 12_000_000), "4.0");
     assert_eq!(ok(1080, 1920, r(60, 1), 12_000_000), "4.2");

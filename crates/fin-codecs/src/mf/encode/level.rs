@@ -11,6 +11,7 @@
 
 use fin_core::CoreError;
 use fin_media::export::fit::H264Level;
+use fin_media::jobs::Profile;
 use serde_json::json;
 
 use super::MfEncoder;
@@ -19,13 +20,25 @@ use crate::fit::{self, AccessUnit, LevelFit};
 /// The level a session signals and the bits of each packet it gave, in decode order.
 pub(super) struct Measured {
     level: H264Level,
+    shape: fit::Shape,
     bits: Vec<u64>,
 }
 
+/// The stream `cfg` makes: its profile (High when none is named), its frame in macroblocks, a
+/// tick of `1 / rate.num` s.
+pub(super) fn shape(cfg: &crate::EncoderConfig) -> fit::Shape {
+    fit::Shape {
+        profile: cfg.profile.unwrap_or(Profile::High),
+        frame_mbs: u64::from(cfg.size.width.div_ceil(16)) * u64::from(cfg.size.height.div_ceil(16)),
+        timescale: u64::try_from(cfg.rate.num()).unwrap_or(1).max(1),
+    }
+}
+
 impl Measured {
-    pub(super) fn new(level_idc: u8) -> Measured {
+    pub(super) fn new(level_idc: u8, shape: fit::Shape) -> Measured {
         Measured {
             level: H264Level { idc: level_idc },
+            shape,
             bits: Vec::new(),
         }
     }
@@ -44,26 +57,25 @@ impl MfEncoder {
             return Ok(());
         };
         // Frame `i` is decoded at `i · den / num` seconds: ticks of `1 / num` s.
-        let (num, den) = self.rate;
-        let timescale = u64::try_from(num).unwrap_or(1).max(1);
+        let den = self.rate.1;
         let aus: Vec<AccessUnit> = (m.bits.iter().enumerate())
             .map(|(i, &bits)| AccessUnit {
                 dts: i64::try_from(i as i128 * den).unwrap_or(i64::MAX),
                 bits,
             })
             .collect();
-        let f = fit::level_fit(&aus, timescale, m.level);
+        let f = fit::level_fit(&aus, m.shape, m.level);
         if f.fits {
             return Ok(());
         }
-        Err(breaks(self.name(), m.level, &f))
+        Err(breaks(self.name(), m.level, m.shape.profile, &f))
     }
 }
 
 /// `ENCODE_FAILED {reason: level}` for a stream that breaks `level` (module docs).
-pub(super) fn breaks(backend: &str, level: H264Level, f: &LevelFit) -> CoreError {
+pub(super) fn breaks(backend: &str, level: H264Level, profile: Profile, f: &LevelFit) -> CoreError {
     let mbit = |bits: u64| bits as f64 / 1e6;
-    let peak = level.max_bitrate().unwrap_or(0);
+    let peak = level.max_bitrate(profile).unwrap_or(0);
     CoreError::new(
         "ENCODE_FAILED",
         format!(

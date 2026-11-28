@@ -816,6 +816,16 @@ fn each_export_encoder(c: &EncoderConfig) -> Vec<(&'static str, EncoderSession)>
         .collect()
 }
 
+/// The social template's stream for `fin_codecs::fit`: High, 1080 × 1920 (68 × 120 macroblocks),
+/// one tick a frame at 30 fps.
+fn social_shape() -> fit::Shape {
+    fit::Shape {
+        profile: fin_media::jobs::Profile::High,
+        frame_mbs: 68 * 120,
+        timescale: 30,
+    }
+}
+
 /// The access units of `packets` (one a frame at 30 fps) as `fin_codecs::fit` takes them.
 fn access_units(packets: &[EncodedPacket]) -> Vec<fit::AccessUnit> {
     (packets.iter().enumerate())
@@ -836,8 +846,13 @@ fn export_signals_its_level() {
     let _h = hooks();
     let social = Size::new(1080, 1920);
     let uhd = Size::new(3840, 2160);
-    let level =
-        fin_media::export::fit::h264_level(social, Rational::from_int(30), 12_000_000).unwrap();
+    let level = fin_media::export::fit::h264_level(
+        social,
+        Rational::from_int(30),
+        12_000_000,
+        fin_media::jobs::Profile::High,
+    )
+    .unwrap();
     assert_eq!(level.idc, 40);
     let vbr = |bps| RateControl::Vbr { bps };
     let export = cfg(social, gop(30), vbr(12_000_000), EncodePurpose::Export);
@@ -886,7 +901,7 @@ fn export_on_light_grain_fits_its_level() {
         let f = packets
             .as_ref()
             .ok()
-            .map(|p| fit::level_fit(&access_units(p), 30, level));
+            .map(|p| fit::level_fit(&access_units(p), social_shape(), level));
         eprintln!(
             "{name}: ±8 grain at 12 Mb/s: worst second {:?} Mbit, fits 4.0's decoder {:?}",
             f.map(|f| f.worst_second as f64 / 1e6),

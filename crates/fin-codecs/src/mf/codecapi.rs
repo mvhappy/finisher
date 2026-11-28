@@ -39,14 +39,15 @@ pub(crate) fn export_limits(cfg: &EncoderConfig) -> Result<Option<ExportLimits>,
     let (RateControl::Vbr { bps }, VideoCodec::H264, true) = (cfg.rc, cfg.codec, export) else {
         return Ok(None);
     };
-    let level = fit::h264_level(cfg.size, cfg.rate, bps).map_err(|_| {
+    let profile = cfg.profile.unwrap_or(fin_media::jobs::Profile::High);
+    let level = fit::h264_level(cfg.size, cfg.rate, bps, profile).map_err(|_| {
         CoreError::new(
             "ENCODE_FAILED",
             "Media Foundation names no H.264 level for this size, rate and bitrate",
         )
         .with_details(serde_json::json!({ "reason": "level", "level": null }))
     })?;
-    let peak = u32::try_from(fit::h264_peak(level, bps)).unwrap_or(u32::MAX);
+    let peak = u32::try_from(fit::h264_peak(level, bps, profile)).unwrap_or(u32::MAX);
     Ok(Some(ExportLimits {
         level: level.idc,
         peak,
