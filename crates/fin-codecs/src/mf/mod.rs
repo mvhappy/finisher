@@ -58,6 +58,9 @@ pub(crate) enum Kind {
     Ms,
     /// A GPU vendor's hardware MFT on one adapter (class `gpu`): encoders only.
     Hw,
+    /// Microsoft's AVC DX12 encoder MFT (`VEN_1414`) on one adapter (class `gpu`, 6B-1 OD2,
+    /// 6E Task 33): encoders only.
+    Dx12,
 }
 
 impl Kind {
@@ -65,6 +68,7 @@ impl Kind {
         match self {
             Kind::Ms => "mf-ms",
             Kind::Hw => "mf-hw",
+            Kind::Dx12 => "mf-dx12",
         }
     }
 }
@@ -172,7 +176,7 @@ pub(crate) fn choose(
     })?;
     match kind {
         Kind::Ms => list.into_iter().find(is_ours).ok_or_else(none),
-        Kind::Hw => Err(none()),
+        Kind::Hw | Kind::Dx12 => Err(none()),
     }
 }
 
@@ -389,8 +393,8 @@ pub fn decodes(codec: VideoCodec) -> bool {
 }
 
 /// Microsoft's decoders on `adapter` (the compositor's) before dav1d, its H.264 encoders
-/// (the adapter's hardware MFT, then Microsoft's) before SVT-AV1: what Task 8's probe lists on
-/// Windows.
+/// (the adapter's GPU vendor's MFT, then Microsoft's AVC DX12 one on it, 6B-1 OD2, then
+/// Microsoft's software MFT) before SVT-AV1: what Task 8's probe lists on Windows.
 pub fn platform(adapter: Option<AdapterBinding>) -> ProbeResult {
     let decoders: Vec<Arc<dyn DecoderBackend>> = vec![
         Arc::new(MfDecoderBackend::on(adapter)),
@@ -398,6 +402,7 @@ pub fn platform(adapter: Option<AdapterBinding>) -> ProbeResult {
     ];
     let encoders: Vec<Arc<dyn EncoderBackend>> = vec![
         Arc::new(MfEncoderBackend::hardware(adapter)),
+        Arc::new(MfEncoderBackend::dx12(adapter)),
         Arc::new(MfEncoderBackend::microsoft()),
         Arc::new(crate::av1::SvtBackend),
     ];
@@ -423,6 +428,18 @@ pub mod testing {
     /// would); their sessions' threads stay blocked until this is called with `false`.
     pub fn stall_hardware_encoders(stall: bool) {
         encode::stall_hardware(stall)
+    }
+
+    /// Hides (or shows again) the GPU vendors' hardware H.264 encoder MFTs, as on a GPU whose
+    /// driver has none (Microsoft's AVC DX12 one stays).
+    pub fn hide_vendor_encoders(hide: bool) {
+        encode::hide_vendor(hide)
+    }
+
+    /// Starts (`true`) or stops logging the in-band SPS and PPS the H.264 encoders' streams
+    /// carry; stopping returns them, in stream order (6E Task 33: a record equals its stream's).
+    pub fn log_parameter_sets(on: bool) -> Vec<Vec<u8>> {
+        encode::log_sets(on)
     }
 
     /// Starts (`true`) or stops logging [`hardware_decode`]'s queries; stopping returns them

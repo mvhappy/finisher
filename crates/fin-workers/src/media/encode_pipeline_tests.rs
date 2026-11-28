@@ -144,6 +144,22 @@ fn proxy_may_use_gpu_encoder() {
     assert_eq!(e.code, "INTERNAL");
 }
 
+/// 6E Task 33: the export choice holds Microsoft's AVC DX12 encoder back
+/// (`fin_media::export::choose::EXPORT_HELD_BACK`) while the owner rules on the level; a proxy
+/// still takes it, ahead of Microsoft's software MFT.
+#[test]
+fn a_proxy_still_takes_the_dx12_encoder() {
+    assert!(fin_media::export::choose::EXPORT_HELD_BACK.contains(&"mf-dx12"));
+    let dx12 = FakeEncoderBackend::new("mf-dx12", true, &[VideoCodec::H264]).arc();
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![ms, dx12]);
+    let mut src = Src::new();
+    let cfg = cfg(VideoCodec::H264, EncodePurpose::Proxy);
+    let out = encode(&caps, &cfg, &TRACK, 3, &mut src).unwrap();
+    assert_eq!(out.entry.name, "mf-dx12");
+    assert_eq!(out.entry.class, VendorClass::Gpu);
+}
+
 /// No H.264 encoder at all (Linux before 6B-2): typed, with the guidance of `open_encoder`.
 #[test]
 fn no_encoder_for_the_codec_is_codec_unavailable() {

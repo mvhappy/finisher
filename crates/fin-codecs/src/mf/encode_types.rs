@@ -1,17 +1,17 @@
 //! The media types of a Media Foundation H.264 encoder session and the pictures it takes
-//! (plan 6B-1 Task 7): the H.264 output type (size, rate, mean bitrate, profile, colour), the
-//! NV12 input type, and a picture as tight NV12 bytes.
+//! (plan 6B-1 Task 7): the H.264 output type (size, rate, mean bitrate, profile, an export's
+//! level (6E Task 33), colour), the NV12 input type, and a picture as tight NV12 bytes.
 
 use fin_media::jobs::Profile;
 use fin_media::{Matrix, PixelFormat, Primaries, Range, Transfer};
 use windows::Win32::Media::MediaFoundation::{
     MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-    MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE,
-    MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MFMediaType_Video, MFNominalRange_0_255,
-    MFNominalRange_16_235, MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
-    MFVideoPrimaries_BT709, MFVideoPrimaries_BT2020, MFVideoTransFunc_709, MFVideoTransFunc_2084,
-    MFVideoTransFunc_HLG, MFVideoTransFunc_sRGB, MFVideoTransferMatrix_BT601,
-    MFVideoTransferMatrix_BT709, MFVideoTransferMatrix_BT2020_10,
+    MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
+    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MFMediaType_Video,
+    MFNominalRange_0_255, MFNominalRange_16_235, MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoPrimaries_BT2020,
+    MFVideoTransFunc_709, MFVideoTransFunc_2084, MFVideoTransFunc_HLG, MFVideoTransFunc_sRGB,
+    MFVideoTransferMatrix_BT601, MFVideoTransferMatrix_BT709, MFVideoTransferMatrix_BT2020_10,
 };
 
 use super::codecapi;
@@ -19,8 +19,13 @@ use super::sys::{Hr, MediaType, Mfplat};
 use crate::config::EncoderConfig;
 use crate::frame::RawFrame;
 
-/// The output type: H.264 of `cfg`'s size, rate, bitrate, profile and colour.
-pub(super) fn output_type(mf: &Mfplat, cfg: &EncoderConfig) -> Result<MediaType, Hr> {
+/// The output type: H.264 of `cfg`'s size, rate, bitrate, profile and colour, at `level`
+/// (`level_idc`) when given (an export's), else the MFT's own.
+pub(super) fn output_type(
+    mf: &Mfplat,
+    cfg: &EncoderConfig,
+    level: Option<u8>,
+) -> Result<MediaType, Hr> {
     let t = MediaType::new(mf)?;
     t.set_guid(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
     t.set_guid(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
@@ -34,6 +39,9 @@ pub(super) fn output_type(mf: &Mfplat, cfg: &EncoderConfig) -> Result<MediaType,
         _ => 100,
     };
     t.set_u32(&MF_MT_MPEG2_PROFILE, profile)?;
+    if let Some(l) = level {
+        t.set_u32(&MF_MT_MPEG2_LEVEL, u32::from(l))?;
+    }
     let c = cfg.colour;
     let primaries = match c.primaries {
         Primaries::Bt709 => Some(MFVideoPrimaries_BT709.0),
