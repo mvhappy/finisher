@@ -484,3 +484,51 @@ fn a_stored_record_replays() {
     assert_eq!(replayed.project, head);
     assert_eq!(replayed.diff, c.diff);
 }
+
+#[test]
+fn a_graphic_or_a_nested_item_is_refused_in_every_mode() {
+    let p = base();
+    let mut graphic = p.clone();
+    graphic.timelines[0].tracks[0].items[0].body = ItemBody::Graphic {
+        asset: "a2".into(),
+        slots: Default::default(),
+        source_in: secs(0),
+    };
+    let mut nested = p.clone();
+    nested.timelines[0].tracks[0].items[0].body = ItemBody::Nested {
+        timeline: "tl1".into(),
+        source_in: secs(0),
+    };
+    for (q, kind) in [(&graphic, "graphic"), (&nested, "nested")] {
+        let (c, d) = code(try_apply(q, vec![relink("c1", "a1")]));
+        assert_eq!((c.as_str(), &d["kind"]), ("INVALID_OP", &kind.into()));
+        // Structural: replay refuses it too.
+        let e = apply_tx_mode(
+            q,
+            &tx(vec![relink("c1", "a1")]),
+            &mut MemIds::after(q),
+            ApplyMode::Replay,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "INVALID_OP", "{kind}");
+    }
+}
+
+#[test]
+fn rebased_beside_a_removal() {
+    let p = apply(&base(), vec![media("$d", secs(6), true, true)]).project;
+    // The new asset removed since: REMOVED.
+    let e = rebase_over(
+        &p,
+        vec![Op::AssetRemove { id: "a4".into() }],
+        vec![relink("c1", "a4")],
+    )
+    .unwrap_err();
+    assert_eq!(conflict_reason(&e), "REMOVED", "{e:?}");
+    // The item deleted since: REMOVED.
+    let e = rebase_over(&p, vec![delete("c1")], vec![relink("c1", "a4")]).unwrap_err();
+    assert_eq!(conflict_reason(&e), "REMOVED", "{e:?}");
+    // The other item deleted: the relink composes.
+    let r = rebase_over(&p, vec![delete("c2")], vec![relink("c1", "a4")]).unwrap();
+    assert_eq!(clip(&r.applied.project, "c1").asset, "a4");
+}
