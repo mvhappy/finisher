@@ -1,10 +1,22 @@
-//! Media Foundation H.264 encode (plan 6B-1 Task 7, Decisions 3, 5, 8, 20): a GPU vendor's
-//! hardware encoder MFT of the compositor's adapter (`mf-hw`, class `gpu`: proxies only, the
-//! policy decides) and Microsoft's software H.264 encoder MFT (`mf-ms`, class `os`: proxies and
-//! exports). One of the two files that may name `CLSID_MSH264EncoderMFT`, the video encoder
-//! category and the encoder properties (`check-encoder-call-sites`); [`MfEncoder`] is reached
-//! only through `open_encoder` (an `OpenToken`).
+//! Media Foundation H.264 encode (plan 6B-1 Task 7, Decisions 3, 5, 8, 20; 6E Task 33): a GPU
+//! vendor's hardware encoder MFT of the compositor's adapter (`mf-hw`, class `gpu`), Microsoft's
+//! AVC DX12 encoder MFT on that adapter (`mf-dx12`, class `gpu`, vendor `VEN_1414`: 6B-1 OD2)
+//! and Microsoft's software H.264 encoder MFT (`mf-ms`, class `os`). Proxies take them in that
+//! order; an export takes a hardware one only once it passed the machine's quality check (OD4:
+//! the chooser and the worker decide, the policy allows it). One of the two files that may name
+//! `CLSID_MSH264EncoderMFT`, the video encoder category and the encoder properties
+//! (`check-encoder-call-sites`); [`MfEncoder`] is reached only through `open_encoder` (an
+//! `OpenToken`).
 //!
+//! - **Level and peak** (6E Task 33, Task 3's note on MaxBR): an export's or a QA render's VBR
+//!   H.264 signals the level the export derives (`fit::h264_level` of its size, rate and
+//!   bitrate, ITU-T H.264 Table A-1) in its output type, and is peak-constrained at
+//!   `fit::h264_peak` (1.5 × the average, never past the level's MaxBR) through a buffer of one
+//!   second at that rate, so within the level's MaxCPB too (`codecapi::configure`). An MFT that
+//!   refuses either fails the open (the next candidate opens). Proxies keep the MFT's own level
+//!   and unconstrained VBR. The settings steer the peaks but do not bound them (measured on
+//!   grain), so the export's mux holds the stream to the level its record signals
+//!   (`fin_codecs::fit::Measure`, fin-workers' `render_encode.rs`).
 //! - **Types:** the output type (H.264, size, rate, mean bitrate, profile, colour) before the
 //!   input type (NV12), the properties before both (`codecapi::configure`: GOP, no B-frames but
 //!   in test fixtures, rate control).
@@ -42,13 +54,19 @@ use windows::Win32::Media::MediaFoundation::{
 };
 
 use super::encode_types::{input_type, nv12, output_type};
-use super::sys::{self, CodecApi, Event, Hr, Mfplat, Mft, Output, Side};
+use super::sys::{self, CodecApi, D3d, Event, Hr, Mfplat, Mft, Output, Side};
 use super::{Kind, MICROSOFT, avc, codecapi};
 use crate::config::{AdapterBinding, EncoderConfig};
 use crate::frame::{EncodedPacket, RawFrame};
 use crate::probe::guidance::Gap;
 use crate::registry::{EncoderBackend, OpenToken, entry};
 use crate::traits::VideoEncoder;
+
+mod input;
+mod prime;
+
+#[cfg(feature = "testing")]
+pub(crate) use prime::log_sets;
 
 /// 100 ns units a second (Media Foundation's sample times).
 const HNS: i128 = 10_000_000;
@@ -60,6 +78,14 @@ static STALL: AtomicBool = AtomicBool::new(false);
 #[cfg(feature = "testing")]
 pub(crate) fn stall_hardware(on: bool) {
     STALL.store(on, Ordering::SeqCst);
+}
+
+/// Test hook: the GPU vendors' hardware MFTs are hidden (`testing::hide_vendor_encoders`).
+static HIDE_VENDOR: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "testing")]
+pub(crate) fn hide_vendor(on: bool) {
+    HIDE_VENDOR.store(on, Ordering::SeqCst);
 }
 
 fn failed(backend: &str, reason: &str, hr: Option<Hr>) -> CoreError {
@@ -94,28 +120,49 @@ fn unavailable(backend: &str, gap: Option<Gap>, hr: Option<Hr>) -> CoreError {
     }
 }
 
-/// A GPU vendor's hardware H.264 encoder MFT of the adapter `luid` names (any adapter's when
-/// `None`): not Microsoft's own hardware MFTs (`VEN_1414`, the DX12 ones; fail closed).
-fn hardware_mft(mf: &Mfplat, luid: Option<u64>) -> Result<Option<sys::Found>, Hr> {
-    let list = sys::enumerate(
-        mf,
-        &MFT_CATEGORY_VIDEO_ENCODER,
-        &MFVideoFormat_H264,
-        Side::Output,
-        true,
-        false,
-        luid,
-    )?;
-    Ok(list
-        .into_iter()
-        .find(|f| f.hardware && f.vendor != Some(MICROSOFT)))
+/// The hardware H.264 encoder MFT of `kind` on the adapter `luid` names (any adapter's when
+/// `None`): a GPU vendor's (`Hw`: one that names a vendor other than Microsoft's; none while the
+/// hide hook is on) or Microsoft's AVC DX12 one (`Dx12`: vendor `VEN_1414`).
+fn hardware_mft(mf: &Mfplat, kind: Kind, luid: Option<u64>) -> Result<Option<sys::Found>, Hr> {
+    if kind == Kind::Hw && HIDE_VENDOR.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
+    // The DX12 one is left out by the sorted, filtered enumeration: it comes from the
+    // unfiltered one (both of the adapter `luid` names).
+    let list = match kind {
+        Kind::Dx12 => sys::all_hardware(
+            mf,
+            &MFT_CATEGORY_VIDEO_ENCODER,
+            &MFVideoFormat_H264,
+            Side::Output,
+            luid,
+        ),
+        _ => sys::enumerate(
+            mf,
+            &MFT_CATEGORY_VIDEO_ENCODER,
+            &MFVideoFormat_H264,
+            Side::Output,
+            true,
+            false,
+            luid,
+        ),
+    }?;
+    let microsoft = |f: &sys::Found| f.vendor == Some(MICROSOFT);
+    Ok(list.into_iter().find(|f| {
+        f.hardware
+            && match kind {
+                Kind::Dx12 => microsoft(f),
+                _ => !microsoft(f),
+            }
+    }))
 }
 
-/// Whether the `kind` of H.264 encoder MFT is here (cached per process and adapter).
+/// Whether the `kind` of H.264 encoder MFT is here (cached per process and adapter; the hide
+/// hook is read before the cache).
 fn available(kind: Kind, luid: Option<u64>) -> bool {
     type Seen = Mutex<Vec<((Kind, Option<u64>), bool)>>;
     static SEEN: OnceLock<Seen> = OnceLock::new();
-    if sys::startup().is_err() {
+    if sys::startup().is_err() || (kind == Kind::Hw && HIDE_VENDOR.load(Ordering::SeqCst)) {
         return false;
     }
     let seen = SEEN.get_or_init(|| Mutex::new(Vec::new()));
@@ -129,9 +176,9 @@ fn available(kind: Kind, luid: Option<u64>) -> bool {
         let Ok(mf) = sys::startup() else { return false };
         match kind {
             Kind::Ms => Mft::create(&CLSID_MSH264EncoderMFT).is_ok(),
-            Kind::Hw => {
+            Kind::Hw | Kind::Dx12 => {
                 let luid = luid.or_else(|| sys::adapter(None).ok().map(|a| a.luid));
-                hardware_mft(mf, luid).is_ok_and(|f| f.is_some())
+                hardware_mft(mf, kind, luid).is_ok_and(|f| f.is_some())
             }
         }
     };
@@ -159,6 +206,14 @@ impl MfEncoderBackend {
         }
     }
 
+    /// Microsoft's AVC DX12 encoder MFT on `adapter` (`mf-dx12`, `gpu`, 6B-1 OD2).
+    pub fn dx12(adapter: Option<AdapterBinding>) -> MfEncoderBackend {
+        MfEncoderBackend {
+            kind: Kind::Dx12,
+            adapter,
+        }
+    }
+
     /// The hardware H.264 encoder MFT of `adapter`'s GPU vendor (`mf-hw`, `gpu`).
     pub fn hardware(adapter: Option<AdapterBinding>) -> MfEncoderBackend {
         MfEncoderBackend {
@@ -174,7 +229,7 @@ impl EncoderBackend for MfEncoderBackend {
     }
 
     fn hw(&self) -> bool {
-        self.kind == Kind::Hw
+        self.kind != Kind::Ms
     }
 
     fn adapter(&self) -> Option<AdapterBinding> {
@@ -207,6 +262,9 @@ struct MfEncoder {
     kind: Kind,
     mft: Mft,
     api: CodecApi,
+    /// The D3D11 device an MFT that needs one was given (dropped after the MFT, which holds its
+    /// own reference to the manager).
+    _d3d: Option<D3d>,
     width: u32,
     height: u32,
     config: CodecConfig,
@@ -229,6 +287,10 @@ struct MfEncoder {
     shift: Option<i64>,
     /// A packet that could not be taken (its typed error), reported by the call that read it.
     failed: Option<CoreError>,
+    /// Primer pictures sent first (`prime.rs`): their packets are dropped, one sets the record.
+    primers: i64,
+    /// The next picture is forced to a keyframe (the first after the primer).
+    key_next: bool,
 }
 
 impl MfEncoder {
@@ -240,8 +302,9 @@ impl MfEncoder {
             return Err(unavailable(name, None, None));
         }
         // The hardware MFT measured (AMD's) makes no B-frames when asked: a B-frame test
-        // fixture opens Microsoft's MFT instead (the next candidate).
-        if kind == Kind::Hw && cfg.gop.b_frames {
+        // fixture opens Microsoft's MFT instead (the next candidate). The DX12 one likewise
+        // (never measured with them).
+        if kind != Kind::Ms && cfg.gop.b_frames {
             return Err(failed(name, "bFrames", None));
         }
         // A hardware MFT and its device on one adapter: the session's, else the default one.
@@ -250,8 +313,8 @@ impl MfEncoder {
         let mut mft = match kind {
             Kind::Ms => Mft::create(&CLSID_MSH264EncoderMFT)
                 .map_err(|hr| unavailable(name, None, Some(hr)))?,
-            Kind::Hw => {
-                let f = hardware_mft(mf, luid)
+            Kind::Hw | Kind::Dx12 => {
+                let f = hardware_mft(mf, kind, luid)
                     .map_err(|hr| unavailable(name, None, Some(hr)))?
                     .ok_or_else(|| unavailable(name, None, None))?;
                 let mut m =
@@ -263,18 +326,31 @@ impl MfEncoder {
                 m
             }
         };
-        // No device of ours: a hardware MFT enumerated for an adapter (`MFT_ENUM_ADAPTER_LUID`)
-        // works on that adapter's own; given ours, AMD's on the RX 9070 XT accepted it and then
-        // produced nothing (measured), so system-memory pictures go in.
+        // A D3D11 device on its adapter first: AMD's (driver 32.0.32029) and the DX12 encoder
+        // refuse the type without one (`MF_E_UNSUPPORTED_D3D_TYPE`); pictures stay in memory.
+        let d3d = match kind {
+            Kind::Ms => None,
+            Kind::Hw | Kind::Dx12 => {
+                let device = D3d::on(mf, luid).map_err(|h| failed(name, "device", Some(h)))?;
+                mft.set_device(&device)
+                    .map_err(|h| failed(name, "device", Some(h)))?;
+                Some(device)
+            }
+        };
         let api = mft
             .codec_api()
             .ok_or_else(|| failed(name, "property", None))?;
-        codecapi::configure(&api, cfg).map_err(|r| {
+        let limits = codecapi::export_limits(cfg).map_err(|mut e| {
+            e.details["backend"] = json!(name);
+            e
+        })?;
+        codecapi::configure(&api, cfg, limits).map_err(|r| {
             failed(name, "property", Some(r.hr)).with_details(json!({
                 "backend": name, "reason": "property", "property": r.property, "hresult": r.hr,
             }))
         })?;
-        let out = output_type(mf, cfg).map_err(|hr| failed(name, "type", Some(hr)))?;
+        let out = output_type(mf, cfg, limits.map(|l| l.level))
+            .map_err(|hr| failed(name, "type", Some(hr)))?;
         mft.set_output(&out)
             .map_err(|hr| failed(name, "outputType", Some(hr)))?;
         let input = input_type(mf, cfg).map_err(|hr| failed(name, "type", Some(hr)))?;
@@ -297,6 +373,7 @@ impl MfEncoder {
             kind,
             mft,
             api,
+            _d3d: d3d,
             width: cfg.size.width,
             height: cfg.size.height,
             config: CodecConfig::Avc { avcc: Vec::new() },
@@ -312,9 +389,18 @@ impl MfEncoder {
             pts_of: std::collections::HashMap::new(),
             failed: None,
             shift: None,
+            primers: 0,
+            key_next: false,
         };
+        // The record from a primer (`prime.rs`) where the header is not the stream's (the DX12
+        // encoder's) or missing (AMD's on the RX 9070 XT with a device of ours).
         let (sps, pps) = header.map(|h| avc::parameter_sets(&h)).unwrap_or_default();
-        e.adopt(sps, pps)?;
+        let missing = sps.is_empty() || pps.is_empty();
+        if kind == Kind::Dx12 || (kind == Kind::Hw && missing) {
+            e.prime()?;
+        } else {
+            e.adopt(sps, pps)?;
+        }
         Ok(e)
     }
 
@@ -360,6 +446,10 @@ impl MfEncoder {
                 })),
             );
         };
+        if at - shift < self.primers {
+            return self.primed(&data);
+        }
+        prime::logged(&sets);
         if !sets.is_empty() && sets.iter().any(|s| !self.sets.contains(s)) {
             return Err(failed(self.name(), "configChanged", None));
         }
@@ -391,9 +481,9 @@ impl MfEncoder {
     }
 
     /// The stall hook (`testing::stall_hardware_encoders`): a hardware MFT's session blocks here
-    /// for good, as one whose driver stopped answering would.
+    /// for good, as one whose driver stopped answering would (once open: not in its primer).
     fn stall_point(&self) {
-        while self.kind == Kind::Hw && STALL.load(Ordering::SeqCst) {
+        while self.kind != Kind::Ms && !self.sets.is_empty() && STALL.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
@@ -426,32 +516,6 @@ impl MfEncoder {
         }
         Ok(())
     }
-
-    /// Sends one picture's NV12 bytes.
-    fn feed(&mut self, bytes: &[u8], pts: i64, key: bool) -> Result<(), Hr> {
-        sys::startup().map_err(|m| m.0)?;
-        if key {
-            codecapi::force_key(&self.api).map_err(|r| r.hr)?;
-        }
-        let (time, next) = (self.frame_time(self.sent), self.frame_time(self.sent + 1));
-        self.sent += 1;
-        self.pts_of.insert(self.sent - 1, pts);
-        let s = sys::input(self.mf, bytes, time, next - time, false)?;
-        if self.mft.is_async() {
-            while self.need == 0 {
-                self.pump(true)?;
-            }
-            self.need -= 1;
-            if !self.mft.input(&s)? {
-                return Err(windows::Win32::Foundation::E_UNEXPECTED.0);
-            }
-            return self.pump(false);
-        }
-        while !self.mft.input(&s)? {
-            self.pump(false)?;
-        }
-        self.pump(false)
-    }
 }
 
 impl VideoEncoder for MfEncoder {
@@ -460,7 +524,7 @@ impl VideoEncoder for MfEncoder {
             failed(self.name(), "frame", None)
                 .with_details(json!({ "backend": self.name(), "reason": "frame", "format": format!("{:?}", frame.format) }))
         })?;
-        let key = force_key || self.intra_only;
+        let key = force_key || self.intra_only || std::mem::take(&mut self.key_next);
         self.feed(&bytes, pts, key)
             .map_err(|hr| self.error("frame", hr))
     }
@@ -508,6 +572,6 @@ impl VideoEncoder for MfEncoder {
     }
 
     fn hardware(&self) -> Option<bool> {
-        Some(self.kind == Kind::Hw)
+        Some(self.kind != Kind::Ms)
     }
 }

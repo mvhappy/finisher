@@ -25,7 +25,7 @@ fn golden(name: &str) -> Value {
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_step_to_13_is_breaking_and_the_floor_is_the_version() {
-    assert_eq!(SCHEMA_VERSION, 13);
+    assert_eq!(SCHEMA_VERSION, 14);
     assert_eq!(step_class(12), Some(StepClass::Breaking));
     assert_eq!(MIN_READER_SCHEMA, SCHEMA_VERSION);
 }
@@ -34,9 +34,10 @@ fn the_step_to_13_is_breaking_and_the_floor_is_the_version() {
 #[test]
 fn a_v12_merge_record_upcasts_to_the_v13_golden() {
     let got = upcast_record(golden("record_v12_merge.json")).unwrap();
-    assert_eq!((got.schema_version, got.upcast_from), (13, Some(12)));
+    assert_eq!((got.schema_version, got.upcast_from), (14, Some(12)));
     let bytes: Value = serde_json::from_slice(&encode_record(&got)).unwrap();
-    assert_eq!(bytes, golden("record_v13_merge.json"));
+    // Then the 13 → 14 identity (`item.relink`) stamps the version.
+    assert_eq!(bytes, golden("record_v14_merge.json"));
 }
 
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
@@ -45,7 +46,7 @@ fn a_v12_snapshot_upcasts_to_the_v13_golden() {
     let got = upcast_snapshot(golden("snapshot_v12.json")).unwrap();
     assert_eq!(
         serde_json::to_value(&got).unwrap(),
-        golden("snapshot_v13.json")
+        golden("snapshot_v14.json")
     );
 }
 
@@ -72,5 +73,5 @@ fn an_older_record_without_a_merge_keeps_its_ops() {
     for at in ["/intent/ops", "/resolved", "/inverse"] {
         assert_eq!(bytes.pointer(at), stored.pointer(at), "{at}");
     }
-    assert_eq!(bytes["schemaVersion"], json!(13));
+    assert_eq!(bytes["schemaVersion"], json!(14));
 }

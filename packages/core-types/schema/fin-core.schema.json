@@ -2351,6 +2351,16 @@
         }
       ]
     },
+    "AudioShapeKind": {
+      "description": "Which fade a [`Shape`] is.",
+      "enum": [
+        "fadeIn",
+        "fadeOut",
+        "crossIn",
+        "crossOut"
+      ],
+      "type": "string"
+    },
     "AudioSpec": {
       "additionalProperties": false,
       "description": "AAC-LC (32–320 kb/s) or Opus (6–510 kb/s), stereo at 48 kHz.",
@@ -11490,6 +11500,22 @@
       ],
       "type": "object"
     },
+    "ItemRelink": {
+      "description": "`item.relink`: points `item` (a clip or an image item) at `asset`, another asset of the\nkind it shows; its id, place, source range, effects and keyframes stay. The source range\nfitting the new asset is policy.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "asset"
+      ],
+      "type": "object"
+    },
     "ItemRemove": {
       "description": "`item.remove` (internal): takes item `id` off its track.",
       "properties": {
@@ -18205,6 +18231,26 @@
             }
           ],
           "description": "Takes an entry (and the keyframes of its params) off an item's mask list."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ItemRelink"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "item.relink",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Points a clip or image item at another asset of the same kind, keeping everything else."
         },
         {
           "description": "Client alias of `item.insert` of a clip in ripple mode.",
@@ -26088,7 +26134,7 @@
           "$ref": "#/$defs/Curve"
         },
         "kind": {
-          "$ref": "#/$defs/ShapeKind2"
+          "$ref": "#/$defs/AudioShapeKind"
         },
         "p": {
           "items": {
@@ -26112,15 +26158,6 @@
       "enum": [
         "rect",
         "ellipse"
-      ],
-      "type": "string"
-    },
-    "ShapeKind2": {
-      "enum": [
-        "fadeIn",
-        "fadeOut",
-        "crossIn",
-        "crossOut"
       ],
       "type": "string"
     },
@@ -30985,6 +31022,6 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
-  "x-minReaderSchema": 13,
-  "x-schemaVersion": 13
+  "x-minReaderSchema": 14,
+  "x-schemaVersion": 14
 }
