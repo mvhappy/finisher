@@ -104,7 +104,7 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RefreshArgs) -> Result<Value,
     }
     let listed = backend.project_call("media.refresh", dry)?;
     let assets = listed["assets"].as_array().cloned().unwrap_or_default();
-    let can = |x: &&Value| x["to"].is_string() && (a.keep || x.get("refused").is_none());
+    let can = |x: &&Value| x["to"].is_string() && (a.keep || x.get("refusal").is_none());
     // Only what the person is asked about is confirmed (review 1): a refused asset is never sent,
     // so it cannot pass between the question and the call (OD2b: nothing changes unasked).
     let expect: Vec<Value> = assets
@@ -208,15 +208,11 @@ fn confirmed(lines: &[String], question: &str) -> bool {
 }
 
 fn differs(x: &Value) -> String {
-    DIFFERS
-        .iter()
-        .filter_map(|(key, name)| {
-            let c = x["differs"].get(*key)?;
-            Some(format!(
-                "{name} {} → {}",
-                plain(&c["from"]),
-                plain(&c["to"])
-            ))
+    super::asset_refresh_out::differs_of(x)
+        .into_iter()
+        .map(|(key, from, to)| {
+            let name = DIFFERS.iter().find(|(k, _)| *k == key).map_or(key.as_str(), |(_, n)| *n);
+            format!("{name} {from} → {to}")
         })
         .collect::<Vec<_>>()
         .join("; ")
@@ -260,7 +256,7 @@ fn listed_line(x: &Value) -> String {
     } else {
         format!("{asset}: its file changed on disk ({what})")
     };
-    if let Some(r) = x.get("refused") {
+    if let Some(r) = x.get("refusal") {
         line.push_str(&format!("; {}", notice(asset, r)));
     } else if x["auto"] == true {
         line.push_str("; it refreshes on its own");
@@ -297,7 +293,7 @@ fn done_line(x: &Value) -> String {
             quote(asset)
         );
     }
-    if let Some(r) = x.get("refused") {
+    if let Some(r) = x.get("refusal") {
         return format!("{asset}: {}", notice(asset, r));
     }
     format!("{asset}: unchanged")
