@@ -23,6 +23,8 @@ export interface HarnessOptions {
   shell: Shell;
   /** The server runs the scripted agent (`StartOptions.fakeAgent`); the client-path spec's `presence` step needs it. */
   fakeAgent: boolean;
+  /** The page in a shown, visible window (the glass capture, `specs/glass.spec.ts`): headed Chromium, a shown Electron window. */
+  visible: boolean;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -196,9 +198,9 @@ async function electronExecutable(shell: Shell): Promise<string> {
   return swappedElectron({ exe, root: repo });
 }
 
-async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(): Promise<void> }> {
+async function open(shell: Shell, url: string, visible = false): Promise<{ opened: Opened; close(): Promise<void> }> {
   if (shell === "chromium") {
-    const browser = await chromium.launch({ headless: true, args: gpuArgs() });
+    const browser = await chromium.launch({ headless: !visible, args: gpuArgs() });
     try {
       const page = await browser.newPage();
       await page.goto(url);
@@ -221,7 +223,7 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
       app = await _electron.launch({
         executablePath,
         args: ["--no-sandbox", ...displayArgs(), join(here, "electron-main.mjs")],
-        env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url, FIN_HARNESS_USER_DATA: userData },
+        env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url, FIN_HARNESS_USER_DATA: userData, ...(visible ? { FIN_HARNESS_SHOW: "1" } : {}) },
         timeout: 30_000 + attempt * 30_000,
       });
       const page = await app.firstWindow({ timeout: 30_000 });
@@ -241,8 +243,8 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
 }
 
 /** The harness page of the server at `origin` in `shell`, once its `window.__harness` is up. */
-export async function openHarness(shell: Shell, origin: string): Promise<{ opened: Opened; close(): Promise<void> }> {
-  const o = await open(shell, `${origin}/harness/`);
+export async function openHarness(shell: Shell, origin: string, visible = false): Promise<{ opened: Opened; close(): Promise<void> }> {
+  const o = await open(shell, `${origin}/harness/`, visible);
   try {
     await o.opened.page.waitForFunction(() => (window as unknown as { __harness?: unknown }).__harness !== undefined);
     return o;
@@ -255,6 +257,7 @@ export async function openHarness(shell: Shell, origin: string): Promise<{ opene
 export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: RunningHarness }>({
   shell: ["chromium", { option: true, scope: "worker" }],
   fakeAgent: [false, { option: true, scope: "worker" }],
+  visible: [false, { option: true, scope: "worker" }],
   harness: [
     async ({ fakeAgent }, use) => {
       const started = await startHarness({ fakeAgent });
@@ -266,8 +269,8 @@ export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: 
     },
     { scope: "worker", timeout: 180_000 },
   ],
-  opened: async ({ harness, shell }, use) => {
-    const { opened, close } = await openHarness(shell, harness.origin);
+  opened: async ({ harness, shell, visible }, use) => {
+    const { opened, close } = await openHarness(shell, harness.origin, visible);
     try {
       await use(opened);
     } finally {

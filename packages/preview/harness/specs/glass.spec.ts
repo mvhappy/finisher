@@ -1,0 +1,172 @@
+// 6F Task 24 (#810): A/V latency on the glass, macOS, with ScreenCaptureKit (`../av-capture/README.md`):
+// spec §14's preview row, compensated |offset| p95 ≤ 16 ms of light and sound leaving the machine,
+// and the macOS display constant (`src/clock/display-constants.ts`) re-measured. The real player
+// plays the flash/beep timeline in a visible window while the capture tool records that window's
+// frames and its audio on the host clock; a DOM marker with `elementtiming` flashes beside the
+// canvas, so Element Timing's `presentationTime` (mapped to the host clock through Node's
+// `hrtime`, which is `mach_absolute_time` too) can be set against the marker's own glass time.
+// It needs a person's session: unlocked, the display awake, the window uncovered, sound on.
+// Skipped unless `FIN_GLASS=1` on macOS; `pnpm --filter @finisher/preview glass` runs it.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkoutTarget } from "../../../../scripts/fetch-electron-ffmpeg.mjs";
+import type {} from "../harness.ts";
+import { flashBeepProject, record } from "../budgets.ts";
+import { rationalSeconds } from "../flash-beep.ts";
+import { clockMapping } from "../glass.ts";
+import { analyseRunDir, buildTool, check, type Check, type PageRecord, startCapture } from "../glass-run.ts";
+import { expect, test } from "../fixtures.ts";
+
+const GLASS = process.env.FIN_GLASS === "1";
+const RUNS = Number(process.env.FIN_GLASS_RUNS ?? "20");
+const AUDIO = process.env.FIN_GLASS_AUDIO ?? "display";
+const VIDEO = process.env.FIN_GLASS_VIDEO ?? "display";
+/** The player's canvas (CSS px, at the page's top-left) and the marker beside it. */
+const W = 640;
+const H = 360;
+const MARK = { left: W + 40, top: 0, size: 240 };
+
+test.use({ visible: true });
+
+test.describe("A/V on the glass", () => {
+  test.skip(!GLASS || process.platform !== "darwin", "the glass capture runs on a macOS host with FIN_GLASS=1 (av-capture/README.md)");
+
+  test("av_offset_on_the_glass", async ({ opened, harness }, info) => {
+    test.setTimeout(RUNS * 20_000 + 300_000);
+    const target = checkoutTarget();
+    const tool = process.env.FIN_GLASS_TOOL ?? buildTool(join(target, "glass"));
+    const pre = check(tool);
+    if (!pre.ok) throw new Error(`the glass capture cannot run: ${pre.problem}`);
+    const out = process.env.FIN_GLASS_OUT ?? join(target, "glass-runs", `${new Date().toISOString().replace(/[:.]/g, "-")}-${info.project.name}`);
+    mkdirSync(out, { recursive: true });
+    console.log(`glass run: raw data in ${out}`);
+
+    const p = await flashBeepProject(harness);
+    const page = opened.page;
+    const title = `fin-glass-${process.pid}-${Date.now()}`;
+    await page.exposeFunction("__finTicket", () => harness.ticket());
+    await page.evaluate((t) => {
+      document.title = t;
+      document.documentElement.style.background = "#000";
+      Object.assign(document.body.style, { background: "#000", margin: "0" });
+    }, title);
+    await page.evaluate((o) => window.__harness.budgets.mount(o), { ws: `${harness.origin.replace(/^http/, "ws")}/rpc`, projectId: p.projectId, timeline: p.timeline, width: W, height: H });
+    await page.bringToFront();
+
+    // The window, once the window server lists it uncovered.
+    let found: Check | undefined;
+    for (const until = Date.now() + 15_000; Date.now() < until; await page.waitForTimeout(250)) {
+      found = check(tool, title);
+      if (found.ok) break;
+    }
+    if (found?.ok !== true || found.window === undefined) throw new Error(`the glass capture cannot run: ${found?.problem ?? "no check"}`);
+    // Regions in points from the window's top-left: the page's content is the window's bottom
+    // `innerHeight` (the title bar and toolbar above it); the middle half of each, so a point or
+    // two of misplacement never reaches an edge.
+    const inner = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    const top = found.window.frame[3] - inner.h;
+    const regions = [`canvas:${W / 4},${top + H / 4},${W / 2},${H / 2}`, `marker:${MARK.left + MARK.size / 4},${top + MARK.top + MARK.size / 4},${MARK.size / 2},${MARK.size / 2}`];
+
+    const mapping = async () => {
+      const s: Array<{ beforeMs: number; perfMs: number; afterMs: number }> = [];
+      for (let i = 0; i < 60; i++) {
+        const beforeMs = Number(process.hrtime.bigint()) / 1e6;
+        const perfMs = await page.evaluate(() => performance.now());
+        s.push({ beforeMs, perfMs, afterMs: Number(process.hrtime.bigint()) / 1e6 });
+      }
+      return clockMapping(s);
+    };
+    const before = await mapping();
+
+    const seconds = rationalSeconds(p.tl.end);
+    const cap = await startCapture(tool, ["--title", title, "--out", out, "--seconds", `${Math.ceil(RUNS * (seconds + 8) + 120)}`, "--audio", AUDIO, "--video", VIDEO, ...regions.flatMap((r) => ["--region", r])]);
+    let code: number | null;
+    const runs: PageRecord["runs"] = [];
+    let marks: PageRecord["marks"];
+    let display: PageRecord["display"] | undefined;
+    try {
+      // The marker: a fresh `elementtiming` text element (Element Timing reports a first paint
+      // only), white on black, every 30 rAFs for 6 rAFs, as the scheduler's probe is made.
+      await page.evaluate((m) => {
+        const got: Array<{ id: number; presentationTime: number; renderTime: number }> = [];
+        const obs = new PerformanceObserver((list) => {
+          for (const e of list.getEntries() as Array<PerformanceEntry & { identifier?: string; presentationTime?: number; renderTime?: number }>) {
+            if (!e.identifier?.startsWith("fin-glass-")) continue;
+            got.push({ id: Number(e.identifier.slice(10)), presentationTime: e.presentationTime ?? 0, renderTime: e.renderTime ?? 0 });
+          }
+        });
+        obs.observe({ type: "element", buffered: false });
+        let n = 0;
+        let id = 0;
+        let on = true;
+        let live: { el: HTMLElement; at: number } | undefined;
+        const loop = (): void => {
+          if (!on) return;
+          n++;
+          if (live !== undefined && n - live.at >= 6) {
+            live.el.remove();
+            live = undefined;
+          }
+          if (live === undefined && n % 30 === 0) {
+            const el = document.createElement("div");
+            el.setAttribute("elementtiming", `fin-glass-${id++}`);
+            Object.assign(el.style, { position: "fixed", left: `${m.left}px`, top: `${m.top}px`, width: `${m.size}px`, height: `${m.size}px`, background: "#fff", color: "#fff", fontSize: `${m.size}px`, lineHeight: `${m.size}px`, overflow: "hidden" });
+            el.textContent = "M";
+            document.body.append(el);
+            live = { el, at: n };
+          }
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+        (window as unknown as { __glassStop: () => typeof got }).__glassStop = () => {
+          on = false;
+          live?.el.remove();
+          obs.disconnect();
+          return got;
+        };
+      }, MARK);
+
+      for (let k = 0; k < RUNS; k++) {
+        const r = await page.evaluate((s) => window.__harness.budgets.play(s), seconds);
+        const s = r.report.scheduler;
+        if (s !== undefined) display = { os: s.display.os, browser: s.display.browser, offsetMs: s.display.offsetMs, measured: s.display.measured };
+        runs.push({ fromPerfMs: r.startedAt, toPerfMs: r.stoppedAt, played: r.played, displayDelayMs: s?.displayDelayMs ?? Number.NaN, probes: s?.probes ?? 0, lateFrames: s?.lateFrames ?? 0, inPageBeeps: r.beeps.length });
+        await page.waitForTimeout(1000);
+      }
+      marks = await page.evaluate(() => (window as unknown as { __glassStop: () => PageRecord["marks"] }).__glassStop());
+    } finally {
+      code = await cap.stop();
+      await page.evaluate(() => window.__harness.budgets.close()).catch(() => undefined);
+    }
+    const after = await mapping();
+    expect(code, "the capture tool's exit (3: the session locked or the display slept; 4: the stream failed)").toBe(0);
+    if (display === undefined) throw new Error("the player reported no scheduler (the fallback player ran: no WebGPU?)");
+
+    const rec: PageRecord = { shell: info.project.name, userAgent: await page.evaluate(() => navigator.userAgent), title, display, mapping: { before, after }, runs, marks, canvasRegion: "canvas", markerRegion: "marker" };
+    writeFileSync(join(out, "page.json"), JSON.stringify(rec, null, 2));
+    const res = analyseRunDir(out);
+    writeFileSync(join(out, "result.json"), JSON.stringify(res, null, 2));
+    const a = res.analysis;
+    const v = record(info, "glass", res.rows, {
+      out,
+      refreshHz: found.refreshHz,
+      window: found.window,
+      audio: AUDIO,
+      video: VIDEO,
+      display,
+      capture: res.capture,
+      uncompensated: a.uncompensated,
+      compensated: a.compensated,
+      displayEstimate: a.display === undefined ? undefined : { ...a.display, offsetsMs: undefined },
+      displayClock: { uncompensated: res.displayClock.uncompensated, compensated: res.displayClock.compensated },
+      offsetsMs: a.events.map((e) => ({ run: e.run, index: e.index, half: e.half, offsetMs: +e.offsetMs.toFixed(3) })),
+      markOffsetsMs: a.display?.offsetsMs.map((x) => +x.toFixed(3)),
+    });
+    expect(res.capture.errors, "the capture's errors").toEqual([]);
+    const perRun = p.tl.events.length;
+    expect(res.capture.lightOnsets, `flashes seen in the canvas region (none: the window was covered or the region is off; ${out})`).toBeGreaterThanOrEqual(RUNS * (perRun - 2));
+    expect(res.capture.soundOnsets, `beeps in the captured audio (none: the output muted or another device chosen; ${out})`).toBeGreaterThanOrEqual(RUNS * (perRun - 2));
+    expect(a.compensated.held.n, "held-out events").toBeGreaterThanOrEqual(Math.floor((RUNS * (perRun - 3)) / 2));
+    expect(v.failures).toEqual([]);
+  });
+});

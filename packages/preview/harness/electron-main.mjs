@@ -51,8 +51,12 @@ void app.whenReady().then(async () => {
   // WebGPU; `backgroundThrottling: false` and Chromium's occlusion and backgrounding switches do not
   // change it), which starved every playback row there (6F Task 25). It is shown without taking focus
   // or a taskbar button instead; elsewhere it stays hidden.
-  const shown = process.platform === "win32";
+  // `FIN_HARNESS_SHOW=1` (the glass capture, `specs/glass.spec.ts`) shows it on every platform, in
+  // front and focusable: the capture needs it uncovered at the display's own refresh.
+  const glass = process.env.FIN_HARNESS_SHOW === "1";
+  const shown = process.platform === "win32" && !glass;
   const win = new BrowserWindow({ show: false, width: 1280, height: 720, ...(shown ? { skipTaskbar: true, focusable: false } : {}), webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
   if (shown) win.showInactive();
+  if (glass) win.show();
   await win.loadURL(url);
 });
