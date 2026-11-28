@@ -22,8 +22,9 @@
 // **Read** only the asset's records (the registry's `assetLog`, fin-store's `log_of_asset`: the
 // records whose stored record or diff names the asset, which every refresh, undo, redo, revert
 // and copy of the asset does), a page of `PAGE` at a time from the head down (across the fork
-// into the branch's ancestors), back to the asset's `asset.add` (an edit's, merge's or pick's:
-// the inverse of a removal, in an undo, is no add; the store stops there too) or the log's start.
+// into the branch's ancestors), back to the asset's `asset.add` that allocates its id (`assetAdds`:
+// a placeholder, an edit's or a copy of one; the inverse of a removal, in an undo, redo or revert
+// or a copy of one, names the id itself and is no add; the store stops there too) or the log's start.
 // A log with a gap (the store's `DB_ERROR` for one: `details.seq` expected and `found`, no
 // `reason`; `isGap`) is not read: `complete: false`. Any other `DB_ERROR` (SQLite, decode, a lost
 // connection, no snapshot) is the reader's error: the database is not known to need a rebuild.
@@ -87,8 +88,6 @@ export const isRefresh = (c: Pick<CommittedTx, "tx" | "link">): boolean => c.tx.
 const originOf = (c: Pick<CommittedTx, "link">): string | undefined => (c.link?.kind === "merge" || c.link?.kind === "cherryPick" ? c.link.origin : undefined);
 
 type Effects = ReadonlyArray<readonly [string, boolean]>;
-/** The assets a record adds: an edit's, merge's or pick's (the inverse of a removal, in an undo or redo, is no add). */
-const addsOf = (c: CommittedTx): string[] => (c.link === undefined || c.link.kind === "edit" || c.link.kind === "merge" || c.link.kind === "cherryPick" ? assetAdds(c) : []);
 const inverse = (e: Effects): Effects => [...e].reverse().map(([r, on]) => [r, !on] as const);
 const inverseRoots = (e: ReadonlyArray<RootEffect>): RootEffect[] => [...e].reverse().map((x) => ({ ...x, on: !x.on }));
 const asEffects = (o: OriginOf): ReadonlyArray<RootEffect> => (o.kind === "refresh" ? [{ root: o.root.txId, on: true }] : o.effects);
@@ -151,11 +150,11 @@ function readLog(registry: ChainRegistry, projectId: string, branch: string, thr
       const records = (page as { records?: CommittedTx[] }).records ?? [];
       pages.unshift(records);
       const oldest = records[0];
-      if (records.some((c) => addsOf(c).includes(asset)) || oldest === undefined || records.length < PAGE || oldest.rev <= 1) break;
+      if (records.some((c) => assetAdds(c).includes(asset)) || oldest === undefined || records.length < PAGE || oldest.rev <= 1) break;
       before = oldest.rev;
     }
     const all = pages.flat();
-    return all.slice(Math.max(all.findLastIndex((c) => addsOf(c).includes(asset)), 0));
+    return all.slice(Math.max(all.findLastIndex((c) => assetAdds(c).includes(asset)), 0));
   });
 }
 

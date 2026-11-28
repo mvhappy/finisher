@@ -24,12 +24,18 @@ export function assetUpdates(c: Pick<CommittedTx, "tx">): Array<{ asset: string;
   return out;
 }
 
-/** The assets a record adds (`asset.add`, its id literal or bound). */
+/**
+ * The assets a record creates: each `asset.add` that allocates its id (a placeholder, by its
+ * binding). One with a literal id puts a removed asset back (a removal's inverse, in an undo, redo
+ * or revert, or a merge's or pick's copy of one, which copies ops as they are); a client names a
+ * new entity only by a placeholder (fin-core's `Bindings::create`).
+ */
 export function assetAdds(c: Pick<CommittedTx, "tx" | "bindings">): string[] {
   const out: string[] = [];
   for (const op of c.tx.ops as unknown as OpJson[]) {
-    if (op?.op !== "asset.add" || typeof op.id !== "string") continue;
-    out.push(c.bindings?.[op.id] ?? op.id);
+    if (op?.op !== "asset.add" || typeof op.id !== "string" || !op.id.startsWith("$")) continue;
+    const id = c.bindings?.[op.id];
+    if (id !== undefined) out.push(id);
   }
   return out;
 }

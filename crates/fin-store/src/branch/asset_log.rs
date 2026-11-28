@@ -9,30 +9,31 @@
 //! As `history.log` (`Store::log`): the newest `limit` such records below rev `before`
 //! (default: through the head), oldest first, across the fork into the branch's ancestors
 //! (`lineage`), as the read surfaces serve them, pending diffs filled first. The read ends at
-//! the asset's newest `asset.add` (an edit's, merge's or pick's: the inverse of a removal, in an
-//! undo or redo, is no add), the oldest record served: nothing below it is read, on its
-//! branch or an ancestor. The rows a read spans (from the oldest it served, or its segment's
+//! the asset's newest `asset.add` that allocates its id (a placeholder: an edit's, or a merge's
+//! or pick's copy of one; the inverse of a removal, in an undo, redo or revert or a copy of
+//! one, names the id itself and is no add), the oldest record served: nothing below it is
+//! read, on its branch or an ancestor. The rows a read spans (from the oldest it served, or its segment's
 //! start, through `before`) are checked contiguous by their keys (`DB_ERROR` for a gap), without
 //! reading them; a gap below the add is not this asset's.
 
-use fin_core::{CommittedTx, Link, Op};
+use fin_core::{CommittedTx, Op};
 use rusqlite::{Connection, params};
 
 use super::lineage::{check_contiguous, lineage};
 use crate::db::{self, to_i64};
 use crate::{ServedTx, StoreError};
 
-/// Whether `c` adds `asset` (module docs).
+/// Whether `c` adds `asset` (module docs): an `asset.add` that allocates its id (a placeholder,
+/// bound to `asset`). One with a literal id puts a removed asset back (a removal's inverse, in
+/// an undo, redo or revert, or a merge's or pick's copy of one, which copies ops as they are);
+/// a client names a new entity only by a placeholder (`Bindings::create`).
 fn adds(c: &CommittedTx, asset: &str) -> bool {
-    let copy_or_edit = matches!(
-        c.link.as_deref(),
-        None | Some(Link::Edit | Link::Merge { .. } | Link::CherryPick { .. })
-    );
-    copy_or_edit
-        && c.tx.ops.iter().any(|op| match op {
-            Op::AssetAdd(a) => c.bindings.get(&a.id).unwrap_or(&a.id) == asset,
-            _ => false,
-        })
+    c.tx.ops.iter().any(|op| match op {
+        Op::AssetAdd(a) => {
+            a.id.starts_with('$') && c.bindings.get(&a.id).is_some_and(|id| id == asset)
+        }
+        _ => false,
+    })
 }
 
 /// The rows `after < seq <= through` of `branch`, checked contiguous by their keys.

@@ -205,11 +205,15 @@ fn log_of_asset_stops_at_the_add_and_checks_only_what_it_read() {
     )
     .unwrap();
     assert_eq!(ids(&s.log_of_asset(MAIN, &a, None, 256).unwrap()), want);
-    // A page ending at the add, and one below it, read nothing below either.
+    // A page ending at the add reads nothing below it.
     assert_eq!(
         ids(&s.log_of_asset(MAIN, &a, Some(303), 256).unwrap()),
         strs(&[("add-a", 302)])
     );
+    // Read from a branch made after: the add is in its ancestor's segment, and the read stops
+    // there as well.
+    let child = branch(&mut s, "child");
+    assert_eq!(ids(&s.log_of_asset(&child, &a, None, 256).unwrap()), want);
     // A gap below the add.
     db.execute("DELETE FROM txs WHERE tx_id = 'b10'", [])
         .unwrap();
@@ -325,4 +329,74 @@ fn log_of_asset_reads_undos_redos_copies_and_reverts() {
     );
     s.undo(history("u2")).unwrap();
     assert_eq!(txids(&s, &c), ["add2", "mvc", "u1", "r1", "rm-c", "u2"]);
+    // Copies of what puts an asset back (a literal id: no new one allocated) are no add either,
+    // so the read goes on past them to the asset's own (review 6, item 1). b removed on a
+    // branch, the removal undone there, both merged into main.
+    let rmb = branch(&mut s, "rmb");
+    commit(
+        &mut s,
+        "rm-b",
+        &rmb,
+        vec![Op::AssetRemove { id: b.clone() }],
+    );
+    s.undo(HistoryReq {
+        branch: rmb.clone(),
+        ..history("u-rmb")
+    })
+    .unwrap();
+    merge(&mut s, "g2", &rmb, MAIN);
+    assert_eq!(txids(&s, &b), ["add1", "p1", "g2-1", "g2-2"]);
+    // d, added on a branch, the add undone and redone there, merged: the copy of the redo is
+    // no add, the copy of the add is.
+    let readd = branch(&mut s, "readd");
+    commit(&mut s, "add-d", &readd, vec![is::asset("media/d.mov")]);
+    let d = is::tg(&s, "a4");
+    let on_readd = |tx_id: &str| HistoryReq {
+        branch: readd.clone(),
+        ..history(tx_id)
+    };
+    s.undo(on_readd("u-d")).unwrap();
+    s.redo(on_readd("r-d")).unwrap();
+    commit(&mut s, "mvd", &readd, vec![mv(&d, Some(&bin))]);
+    merge(&mut s, "g3", &readd, MAIN);
+    assert_eq!(txids(&s, &d), ["g3-1", "g3-2", "g3-3", "g3-4"]);
+    // a: removed on one branch, merged into another and the merge group reverted there, that
+    // branch merged into main: the copy of the `history.revert` is no add.
+    let (rma, side) = (branch(&mut s, "rma"), branch(&mut s, "side"));
+    commit(
+        &mut s,
+        "rm-a",
+        &rma,
+        vec![Op::AssetRemove { id: a.clone() }],
+    );
+    merge(&mut s, "g4", &rma, &side);
+    s.revert(RevertReq {
+        tx_id: "rv4".into(),
+        author: "test".into(),
+        merge_id: "g4".into(),
+        branch: side.clone(),
+        dry_run: false,
+        args_hash: None,
+    })
+    .unwrap();
+    merge(&mut s, "g5", &side, MAIN);
+    // (g5-1 copies g4-1, the removal's copy; g5-2 the revert.)
+    assert_eq!(txids(&s, &a), ["add0", "g1-1", "rv1", "g5-1", "g5-2"]);
+}
+
+/// Branch `from` merged into `into` as merge group `id`.
+fn merge(s: &mut Store, id: &str, from: &str, into: &str) {
+    s.merge(MergeReq {
+        tx_id: id.into(),
+        author: "test".into(),
+        from: from.into(),
+        into: into.into(),
+        skip_conflicting: false,
+        dry_run: false,
+        args_hash: None,
+        include: None,
+        source_up_to: None,
+        source_generation: None,
+    })
+    .unwrap();
 }

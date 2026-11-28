@@ -398,7 +398,7 @@ describe("merges, drops and long logs", () => {
     test(`a_persons_file_is_not_vetted_through_a_copy_of_a_refresh_${how}`, async () => {
       // main: the asset added (A), a person's update to Y; C, a pick of R (feature's refresh A → Z) moving it Y → Z; then the person's undo of C, or `--undo` of it.
       const upd = (rev: number, txId: string, author: string, fp: string, branch = "main", link?: CommittedTx["link"]) => ({ ...rec(rev, txId, author, fp, link), tx: { txId, author, branch, ops: [{ op: "asset.update", id: "a", fingerprint: fp }] } }) as unknown as CommittedTx;
-      const add = { rev: 1, tx: { txId: "t-add", author: "owner", branch: "main", ops: [{ op: "asset.add", id: "a", fingerprint: "A" }] }, bindings: {}, diff: { changes: [] } } as unknown as CommittedTx;
+      const add = { rev: 1, tx: { txId: "t-add", author: "owner", branch: "main", ops: [{ op: "asset.add", id: "$a", fingerprint: "A" }] }, bindings: { $a: "a" }, diff: { changes: [] } } as unknown as CommittedTx;
       const back = how === "fin_undo" ? upd(4, "u1", "owner", "Y", "main", { kind: "undo", undoes: ["c1"] }) : upd(4, "refresh-undo-x.a.c1", "owner", "Y");
       const log = [add, upd(2, "t-person", "owner", "Y"), upd(3, "c1", "owner", "Z", "main", { kind: "cherryPick", origin: "r1", from: "feature" }), back];
       const records: Record<string, CommittedTx> = { r1: upd(3, "r1", REFRESH_AUTHOR, "Z", "feature") };
@@ -496,6 +496,48 @@ describe("merges, drops and long logs", () => {
       await c.close();
     }
   }, 120_000);
+
+  // Review 6, item 1: a copy of what puts an asset back (an undo of its removal) names its id
+  // itself and is no `asset.add`: the read goes on to the asset's own, so a refresh below it
+  // stays in effect, pinned, and `--undo` finds it.
+  test("a_merged_undo_of_a_removal_is_no_add_and_the_refresh_below_it_stays_in_effect", async () => {
+    const s = await setup();
+    const a0 = (await s.read()).fingerprint;
+    const c = await entries(s, [a0]);
+    try {
+      const r = await refreshed(s, 5);
+      const feature = await branch(s, "feature");
+      // The asset's items go first (an asset in use cannot be removed), then the asset.
+      const snap = (await s.snapshot(feature)) as unknown as { rev: number; project: { timelines: Array<{ tracks: Array<{ items: Array<{ id: string }> }> }> } };
+      const items = snap.project.timelines.flatMap((t) => t.tracks.flatMap((tr) => tr.items.map((i) => i.id)));
+      const ops = [...items.map((id) => ({ op: "item.delete", item: id, mode: "lift" })), { op: "asset.remove", id: s.asset }];
+      const rm = { ...(JSON.parse(tx("t-rm", snap.rev, ops)) as object), branch: feature };
+      await s.told(JSON.parse(await s.engine.commit(JSON.stringify(rm))) as CommittedTx);
+      await s.history("undo", { txId: "u-rm", author: "test", branch: feature });
+      const merged = JSON.parse(await s.engine.merge(JSON.stringify({ txId: "m-rm", author: "owner", from: feature, into: "main" }))) as { committed: CommittedTx[] };
+      expect(merged.committed.map((x) => x.link?.kind)).toEqual(["merge", "merge"]);
+      for (const x of merged.committed) await s.told(x);
+      expect((await s.read()).fingerprint).toBe(r.to);
+      expect(s.after.holds(s.pid, r.txId, "main")).toBe(true);
+      // (And on the feature branch, where the undo put the asset back over the refresh it inherits.)
+      expect((await c.pinsOf(a0)).sort()).toEqual([holder(s, r.txId), holder(s, r.txId, feature)].sort());
+      expect(await revert(s)).toBe(r.txId);
+      expect((await s.read()).fingerprint).toBe(r.was);
+    } finally {
+      await c.close();
+    }
+  }, 120_000);
+
+  test("an_add_with_a_literal_id_in_a_copy_is_no_add", async () => {
+    // The asset's own add (a placeholder bound), its refresh, then copies that put it back: a
+    // merge's of an undo of a removal, a pick's of a redo, a merge's of a `history.revert`.
+    const add = { rev: 1, tx: { txId: "t-add", author: "owner", branch: "main", ops: [{ op: "asset.add", id: "$a", fingerprint: "A" }] }, bindings: { $a: "a" }, diff: { changes: [] } } as unknown as CommittedTx;
+    const back = (rev: number, txId: string, link: CommittedTx["link"]) => ({ rev, tx: { txId, author: "owner", branch: "main", ops: [{ op: "asset.add", id: "a", fingerprint: "B" }] }, bindings: {}, diff: { changes: [] }, link }) as unknown as CommittedTx;
+    const log = [add, rec(2, "f1", REFRESH_AUTHOR, "B"), back(3, "m1-1", { kind: "merge", mergeId: "m1", from: "x", origin: "u-x" }), back(4, "p1", { kind: "cherryPick", from: "x", origin: "r-x" }), back(5, "m2-1", { kind: "merge", mergeId: "m2", from: "x", origin: "rv-x" })];
+    const registry = { assetLog: () => Effect.succeed({ head: 5, records: log }), txGet: () => Effect.succeed(null) } as never;
+    const read = await Effect.runPromise(readChains(registry, "p", "main", undefined, ["a"]));
+    expect(read.complete && read.chains.get("a")?.map((x) => [x.txId, x.inEffect])).toEqual([["f1", true]]);
+  });
 
   // Review 4, must-fix 2: a copy's txId holds its merge id (`--idem-key` lets it be any string).
   test("a_copy_whose_merge_id_holds_a_dot_is_pinned", async () => {
