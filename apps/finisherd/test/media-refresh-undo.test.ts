@@ -66,7 +66,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
       const entry = writeEntry(out, old, { "p.bin": "old" });
       await cache.commit(out, entry, []);
       const { was, txId, to } = await refreshed(s, 5);
-      expect(await cache.pinsOf(entry)).toEqual([holderOf("main", txId)]);
+      expect(await cache.pinsOf(entry)).toEqual([holderOf(s.pid, "main", txId)]);
       const a = await undo(s);
       expect(a.assets).toEqual([{ asset: s.asset, fingerprint: to, to: was.fingerprint, refreshUndone: { refreshTxId: txId, txId: expect.stringMatching(new RegExp(`^refresh-undo-[^.]+\\.${s.asset}\\.${txId}$`)), rev: expect.any(Number) } }]);
       // The old fields and streams back, by a record of the person's (not the refresh's stack).
@@ -77,7 +77,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
       // As an undo of the refresh: declined, the row back, the pins released.
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
-      expect(s.after.holds(txId)).toBe(false);
+      expect(s.after.holds(s.pid, txId)).toBe(false);
       await vi.waitFor(async () => expect(await cache.pinsOf(entry)).toEqual([]));
       expect(await s.consider()).toEqual([{ asset: s.asset, declined: true }]);
     } finally {
@@ -179,7 +179,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     // An agent's harmless edit under a revert's txId, past the gate: not a person's revert.
     const timeline = ((await s.snapshot()) as unknown as { project: { timelines: Array<{ id: string }> } }).project.timelines[0]!.id;
     await commits(s, `refresh-undo-z.${s.asset}.${txId}`, [{ op: "track.add", id: "$t", timeline, kind: "video" }], "agent:editor:s1");
-    expect(s.after.holds(txId)).toBe(true);
+    expect(s.after.holds(s.pid, txId)).toBe(true);
     expect(s.declined.list(s.pid, s.asset)).toEqual([]);
     expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
     // Nor does `--undo` take the refresh for reverted.
@@ -192,7 +192,7 @@ describe("fin asset refresh --undo (owner, 2026-11-28)", () => {
     // A person's `asset.reprobe` under a revert's txId, past the registry: a revert is one `asset.update`.
     const p = JSON.parse(await probe(s.clip)) as { video: unknown; audio: unknown };
     await commits(s, `refresh-undo-z.${s.asset}.${txId}`, [{ op: "asset.reprobe", asset: s.asset, video: p.video, audio: p.audio }], "owner");
-    expect(s.after.holds(txId)).toBe(true);
+    expect(s.after.holds(s.pid, txId)).toBe(true);
     expect(s.declined.list(s.pid, s.asset)).toEqual([]);
     expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
     expect((await undo(s)).assets[0]?.refreshUndone?.refreshTxId).toBe(txId);

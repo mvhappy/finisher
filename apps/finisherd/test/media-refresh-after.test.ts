@@ -133,7 +133,7 @@ async function restarted(s: S, more: ReadonlyArray<string> = [], was?: { close: 
 }
 
 /** A refresh's pin holder on `branch` (`holderOf`). */
-const holder = (txId: string, branch = "main") => holderOf(branch, txId);
+const holder = (s: Pick<S, "pid">, txId: string, branch = "main") => holderOf(s.pid, branch, txId);
 
 describe("after an automatic refresh", () => {
   test("auto_refresh_notice_and_status", async () => {
@@ -221,8 +221,8 @@ describe("after an automatic refresh", () => {
       expect((await s.read()).fingerprint).toBe(to);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
-      expect(s.after.holds(txId)).toBe(true);
-      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([holder(txId)]));
+      expect(s.after.holds(s.pid, txId)).toBe(true);
+      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([holder(s, txId)]));
     } finally {
       await r.c.close();
     }
@@ -241,14 +241,14 @@ describe("after an automatic refresh", () => {
       expect((await s.read()).fingerprint).toBe(to);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
-      expect(s.after.holds(txId)).toBe(true);
-      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] }));
+      expect(s.after.holds(s.pid, txId)).toBe(true);
+      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [holder(s, txId)], analysis: [holder(s, txId)] }));
       // And their redo of that undo: reverted again.
       await r.history("redo", "w1");
       expect((await s.read()).fingerprint).toBe(was.fingerprint);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
-      expect(s.after.holds(txId)).toBe(false);
+      expect(s.after.holds(s.pid, txId)).toBe(false);
       await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [], analysis: [] }));
     } finally {
       await r.c.close();
@@ -275,16 +275,16 @@ describe("after an automatic refresh", () => {
       expect((await s.read()).fingerprint).toBe(second.to);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(second.to);
       expect([...s.declined.list(s.pid, s.asset)].sort()).toEqual(declined);
-      expect([s.after.holds(first.txId), s.after.holds(second.txId)]).toEqual([true, true]);
+      expect([s.after.holds(s.pid, first.txId), s.after.holds(s.pid, second.txId)]).toEqual([true, true]);
       // Each refresh's own old content held for it: A for the first, B for the second.
-      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [holder(first.txId)], analysis: [holder(first.txId)] }));
-      await vi.waitFor(async () => expect(await r.c.pinsOf(first.to)).toEqual([holder(second.txId)]));
+      await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [holder(s, first.txId)], analysis: [holder(s, first.txId)] }));
+      await vi.waitFor(async () => expect(await r.c.pinsOf(first.to)).toEqual([holder(s, second.txId)]));
       // Its redo: both reverted again, the row back on A, the pins gone.
       await r.history("redo", "w1");
       expect((await s.read()).fingerprint).toBe(first.was.fingerprint);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(first.was.fingerprint);
       expect([...s.declined.list(s.pid, s.asset)].sort()).toEqual(declined);
-      expect([s.after.holds(first.txId), s.after.holds(second.txId)]).toEqual([false, false]);
+      expect([s.after.holds(s.pid, first.txId), s.after.holds(s.pid, second.txId)]).toEqual([false, false]);
       await vi.waitFor(async () => expect(await r.c.pins()).toEqual({ media: [], analysis: [] }));
       await vi.waitFor(async () => expect(await r.c.pinsOf(first.to)).toEqual([]));
     } finally {
@@ -314,8 +314,8 @@ describe("after an automatic refresh", () => {
       expect((await b.read()).fingerprint).toBe(rb.was.fingerprint);
       // The refresh is the first asset's alone: its row forward, its old content pinned for it.
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
-      expect(s.after.holds(txId)).toBe(true);
-      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([holder(txId)]));
+      expect(s.after.holds(s.pid, txId)).toBe(true);
+      await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([holder(s, txId)]));
       // B's row and caches are not the revert's: the row stays on the refreshed file (B's refresh is the feature branch's), nothing pinned on main.
       expect(s.vetted.get(s.pid, b.asset)?.fingerprint).toBe(rb.to);
       expect(await r.c.pinsOf(rb.to)).toEqual([]);
@@ -324,7 +324,7 @@ describe("after an automatic refresh", () => {
       await r.history("redo", "w1");
       expect((await s.read()).fingerprint).toBe(was.fingerprint);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
-      expect(s.after.holds(txId)).toBe(false);
+      expect(s.after.holds(s.pid, txId)).toBe(false);
       await vi.waitFor(async () => expect(await r.c.pinsOf(was.fingerprint)).toEqual([]));
       expect(s.vetted.get(s.pid, b.asset)?.fingerprint).toBe(rb.to);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
@@ -345,18 +345,18 @@ describe("after an automatic refresh", () => {
       await checkpoint(s, "c0");
       await personReverts(s, ra.txId, deps(s));
       await personReverts(s, rb.txId, deps(s), b.asset);
-      expect([s.after.holds(ra.txId), s.after.holds(rb.txId)]).toEqual([false, false]);
+      expect([s.after.holds(s.pid, ra.txId), s.after.holds(s.pid, rb.txId)]).toEqual([false, false]);
       const u = await s.history("undo", { txId: "u1", author: "owner", to: "c0" });
       expect(u.committed.map((x) => (x.link as { undoes?: unknown[] } | undefined)?.undoes?.length)).toEqual([2]);
       expect([(await s.read()).fingerprint, (await b.read()).fingerprint]).toEqual([ra.to, rb.to]);
       expect([s.vetted.get(s.pid, s.asset)?.fingerprint, s.vetted.get(s.pid, b.asset)?.fingerprint]).toEqual([ra.to, rb.to]);
-      expect([s.after.holds(ra.txId), s.after.holds(rb.txId)]).toEqual([true, true]);
-      await vi.waitFor(async () => expect([(await c.pins()).media, await c.pinsOf(rb.was.fingerprint)]).toEqual([[holder(ra.txId)], [holder(rb.txId)]]));
+      expect([s.after.holds(s.pid, ra.txId), s.after.holds(s.pid, rb.txId)]).toEqual([true, true]);
+      await vi.waitFor(async () => expect([(await c.pins()).media, await c.pinsOf(rb.was.fingerprint)]).toEqual([[holder(s, ra.txId)], [holder(s, rb.txId)]]));
       // The redo of that undo takes both back again.
       await s.history("redo", { txId: "w1", author: "owner" });
       expect([(await s.read()).fingerprint, (await b.read()).fingerprint]).toEqual([ra.was.fingerprint, rb.was.fingerprint]);
       expect([s.vetted.get(s.pid, s.asset)?.fingerprint, s.vetted.get(s.pid, b.asset)?.fingerprint]).toEqual([ra.was.fingerprint, rb.was.fingerprint]);
-      expect([s.after.holds(ra.txId), s.after.holds(rb.txId)]).toEqual([false, false]);
+      expect([s.after.holds(s.pid, ra.txId), s.after.holds(s.pid, rb.txId)]).toEqual([false, false]);
       await vi.waitFor(async () => expect([await c.pins(), await c.pinsOf(rb.was.fingerprint)]).toEqual([{ media: [], analysis: [] }, []]));
       expect([s.declined.list(s.pid, s.asset), s.declined.list(s.pid, b.asset)]).toEqual([[ra.to], [rb.to]]);
     } finally {
@@ -376,12 +376,12 @@ describe("after an automatic refresh", () => {
         { asset: s.asset, refreshedAt: expect.any(Number), txId: second.txId, branch: "main" },
       ]);
       // A's caches held for the first refresh; the second's old content (B) has none yet.
-      expect(await c.pins()).toEqual({ media: [holder(first.txId)], analysis: [holder(first.txId)] });
-      expect(s.after.holds(first.txId) && s.after.holds(second.txId)).toBe(true);
+      expect(await c.pins()).toEqual({ media: [holder(s, first.txId)], analysis: [holder(s, first.txId)] });
+      expect(s.after.holds(s.pid, first.txId) && s.after.holds(s.pid, second.txId)).toBe(true);
       // Undone newest first: C declined and the second's pin gone, the first still held.
       await onRefreshStack(s, "undo", "u1");
       expect(s.declined.list(s.pid, s.asset)).toEqual([second.to]);
-      expect([s.after.holds(first.txId), s.after.holds(second.txId)]).toEqual([true, false]);
+      expect([s.after.holds(s.pid, first.txId), s.after.holds(s.pid, second.txId)]).toEqual([true, false]);
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(first.to);
       await onRefreshStack(s, "undo", "u2");
       expect([...s.declined.list(s.pid, s.asset)].sort()).toEqual([first.to, second.to].sort());
@@ -397,7 +397,7 @@ describe("after an automatic refresh", () => {
     const c = await oldCaches(s, (await s.read()).fingerprint);
     try {
       const { was, txId, to } = await refreshed(s);
-      const held = { media: [holder(txId)], analysis: [holder(txId)] };
+      const held = { media: [holder(s, txId)], analysis: [holder(s, txId)] };
       expect(await c.pins()).toEqual(held);
       await onRefreshStack(s, "undo", "u1");
       await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
@@ -405,13 +405,13 @@ describe("after an automatic refresh", () => {
       // The redo puts the refresh back: its old content pinned again, the row on the new file.
       await onRefreshStack(s, "redo", "r1");
       expect((await s.read()).fingerprint).toBe(to);
-      expect(s.after.holds(txId)).toBe(true);
+      expect(s.after.holds(s.pid, txId)).toBe(true);
       await vi.waitFor(async () => expect(await c.pins()).toEqual(held));
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
       // Undone again: back on the old file, the pin released, the row back too.
       await onRefreshStack(s, "undo", "u2");
       expect(await s.read()).toEqual(was);
-      expect(s.after.holds(txId)).toBe(false);
+      expect(s.after.holds(s.pid, txId)).toBe(false);
       await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(was.fingerprint);
       expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
@@ -425,12 +425,12 @@ describe("after an automatic refresh", () => {
     const c = await oldCaches(s, (await s.read()).fingerprint);
     try {
       const { was, txId, to } = await refreshed(s);
-      const held = { media: [holder(txId)], analysis: [holder(txId)] };
+      const held = { media: [holder(s, txId)], analysis: [holder(s, txId)] };
       const none = { media: [], analysis: [] };
       /** Where the asset, the pins, the vetted row and the declined list stand after the revert. */
       const at = async (fingerprint: string, pins: typeof held | typeof none) => {
         expect((await s.read()).fingerprint).toBe(fingerprint);
-        expect(s.after.holds(txId)).toBe(pins === held);
+        expect(s.after.holds(s.pid, txId)).toBe(pins === held);
         await vi.waitFor(async () => expect(await c.pins()).toEqual(pins));
         expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(fingerprint);
         // Declined from the revert on, whichever way the refresh went since.
@@ -467,8 +467,8 @@ describe("after an automatic refresh", () => {
       expect(r.committed).toHaveLength(1);
       expect((await s.read()).fingerprint).toBe(to);
       expect(s.declined.list(s.pid, s.asset)).toEqual([]);
-      expect(s.after.holds(txId)).toBe(true);
-      expect(await c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] });
+      expect(s.after.holds(s.pid, txId)).toBe(true);
+      expect(await c.pins()).toEqual({ media: [holder(s, txId)], analysis: [holder(s, txId)] });
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(to);
     } finally {
       await c.close();
@@ -491,7 +491,7 @@ describe("after an automatic refresh", () => {
     await onRefreshStack(s, "undo", "u1", branch);
     expect(await s.read(branch)).toEqual(was);
     expect(s.declined.list(s.pid, s.asset)).toEqual([to]);
-    expect(s.after.holds(txId)).toBe(false);
+    expect(s.after.holds(s.pid, txId)).toBe(false);
   }, 60_000);
 
   test("old_caches_pinned_until_undo_closes", async () => {
@@ -500,8 +500,8 @@ describe("after an automatic refresh", () => {
     try {
       const { txId } = await refreshed(s);
       // Every entry of the old content, media and analysis, held for the refresh.
-      expect(await c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] });
-      expect(s.after.holds(txId)).toBe(true);
+      expect(await c.pins()).toEqual({ media: [holder(s, txId)], analysis: [holder(s, txId)] });
+      expect(s.after.holds(s.pid, txId)).toBe(true);
       // Held against eviction while the refresh can be undone.
       await c.cache.gc(0);
       await c.analysis.gc(0);
@@ -510,7 +510,7 @@ describe("after an automatic refresh", () => {
       // Undone: the pins go.
       await onRefreshStack(s, "undo", "u1");
       await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [], analysis: [] }));
-      expect(s.after.holds(txId)).toBe(false);
+      expect(s.after.holds(s.pid, txId)).toBe(false);
     } finally {
       await c.close();
     }
@@ -521,7 +521,7 @@ describe("after an automatic refresh", () => {
     const c = await oldCaches(s, (await s.read()).fingerprint);
     try {
       const { txId } = await refreshed(s);
-      expect(await c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] });
+      expect(await c.pins()).toEqual({ media: [holder(s, txId)], analysis: [holder(s, txId)] });
       // The asset's items go first (an asset in use cannot be removed), then the asset.
       const snap = (await s.snapshot()) as unknown as { project: { timelines: Array<{ tracks: Array<{ items: Array<{ id: string }> }> }> } };
       const items = snap.project.timelines.flatMap((t) => t.tracks.flatMap((tr) => tr.items.map((i) => i.id)));
@@ -544,8 +544,8 @@ describe("after an automatic refresh", () => {
       // The person's undo of the removal: the asset, and its refresh with it, back; its old content pinned again.
       await s.history("undo", { txId: "u1", author: "test" });
       expect((await s.read()).fingerprint).toBeDefined();
-      await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [holder(txId)], analysis: [holder(txId)] }));
-      expect(s.after.holds(txId)).toBe(true);
+      await vi.waitFor(async () => expect(await c.pins()).toEqual({ media: [holder(s, txId)], analysis: [holder(s, txId)] }));
+      expect(s.after.holds(s.pid, txId)).toBe(true);
     } finally {
       await c.close();
     }

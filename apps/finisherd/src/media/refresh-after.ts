@@ -13,8 +13,10 @@
 //   - the **old content** of each refresh in effect (the asset's fingerprint at the rev before it,
 //     `snapshotAt`) is pinned in the media cache (proxies, thumbnails, waveforms, PCM feeds) and
 //     the analysis cache for `refresh:<branch>:<key>` (`holderOf`: `<key>` the first 32 hex digits
-//     of the txId's SHA-256, as a holder's parts are ids and a copy's txId may hold any character
-//     its merge id or pick key does), so an undo finds its caches; a pin is this run's only once
+//     of the SHA-256 of the project id and the txId, as a holder's parts are ids, a copy's txId may
+//     hold any character its merge id or pick key does, and the caches are the server's: two
+//     projects' copies share a txId when their merges share an idem key), so an undo finds its
+//     caches; a pin is this run's only once
 //     both caches took it (one refused is released and tried again by the next reconcile); this run's
 //     other `refresh:` pins of the asset on that branch go (an undone or reverted refresh, a
 //     removed asset). No cache pin outlives a run, and fin-store keeps no undo horizon, so a pin
@@ -92,8 +94,9 @@ export interface RefreshAfterDeps {
   readonly clock?: () => number;
 }
 
-/** One of this run's pins: the old content of refresh `txId` of `asset` on `branch`. */
+/** One of this run's pins: the old content of refresh `txId` of `asset` on `branch`, for `holder`. */
 interface Pin {
+  readonly holder: string;
   readonly projectId: string;
   readonly branch: string;
   readonly asset: string;
@@ -101,9 +104,9 @@ interface Pin {
   readonly fingerprint: string;
 }
 
-/** The pin holder of refresh `txId` on `branch` (module docs): `refresh:<branch>:<first 32 hex of SHA-256(txId)>`. */
-export const holderOf = (branch: string, txId: string): string => `refresh:${branch}:${createHash("sha256").update(txId).digest("hex").slice(0, 32)}`;
 const keyOf = (projectId: string, rest: string): string => `${projectId}\0${rest}`;
+/** The pin holder of refresh `txId` of project `projectId` on `branch` (module docs): `refresh:<branch>:<first 32 hex of SHA-256(projectId \0 txId)>`. */
+export const holderOf = (projectId: string, branch: string, txId: string): string => `refresh:${branch}:${createHash("sha256").update(keyOf(projectId, txId)).digest("hex").slice(0, 32)}`;
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export class RefreshAftermath {
@@ -111,9 +114,9 @@ export class RefreshAftermath {
   readonly #clock: () => number;
   /** Per project: the `system:refresh` records since it opened here. */
   readonly #listed = new Map<string, Refreshed[]>();
-  /** Holder → this run's pin. */
+  /** Project and holder → this run's pin. */
   readonly #pins = new Map<string, Pin>();
-  /** Holders kept while no cache was up: pinned once one is. */
+  /** Pins (project and holder) kept while no cache was up: pinned once one is. */
   readonly #bare = new Set<string>();
   /** Project and refresh txId → the asset's fingerprint before it (`null`: no longer readable). */
   readonly #from = new Map<string, string | null>();
@@ -140,9 +143,9 @@ export class RefreshAftermath {
     return [...(this.#listed.get(projectId) ?? [])];
   }
 
-  /** Whether this run pins the old content of refresh `txId` (on `branch`, or any). */
-  holds(txId: string, branch?: string): boolean {
-    for (const p of this.#pins.values()) if (p.txId === txId && (branch === undefined || p.branch === branch)) return true;
+  /** Whether this run pins the old content of refresh `txId` of `projectId` (on `branch`, or any). */
+  holds(projectId: string, txId: string, branch?: string): boolean {
+    for (const p of this.#pins.values()) if (p.projectId === projectId && p.txId === txId && (branch === undefined || p.branch === branch)) return true;
     return false;
   }
 
@@ -286,7 +289,8 @@ export class RefreshAftermath {
     const want = new Map<string, Pin>();
     for (const x of chain) {
       const f = from.get(x.txId);
-      if (x.inEffect && f !== undefined && !dropped?.has(x.txId)) want.set(holderOf(branch, x.txId), { projectId, branch, asset, txId: x.txId, fingerprint: f });
+      const holder = holderOf(projectId, branch, x.txId);
+      if (x.inEffect && f !== undefined && !dropped?.has(x.txId)) want.set(keyOf(projectId, holder), { holder, projectId, branch, asset, txId: x.txId, fingerprint: f });
     }
     await this.#keep(projectId, branch, asset, want);
     for (const x of chain) if (!x.inEffect) this.#decline(projectId, asset, x.to);
@@ -296,31 +300,31 @@ export class RefreshAftermath {
     if (row !== undefined && row.how === "refresh" && row.by === "system" && row.fingerprint !== current && known.has(row.fingerprint) && known.has(current)) vetted!.followed(projectId, asset, row.fingerprint, current);
   }
 
-  /** This run's pins of `asset` on `branch` become `want`: the others released, the missing pinned. */
+  /** This run's pins of `asset` on `branch` become `want` (by project and holder): the others released, the missing pinned. */
   async #keep(projectId: string, branch: string, asset: string, want: ReadonlyMap<string, Pin>): Promise<void> {
     const work: Array<Promise<unknown>> = [];
-    for (const [h, p] of this.#pins) if (p.projectId === projectId && p.branch === branch && p.asset === asset && !want.has(h)) work.push(this.#release(h));
-    for (const [h, p] of want) if (!this.#pins.has(h) || this.#bare.has(h)) work.push(this.#pin(h, p));
+    for (const [k, p] of this.#pins) if (p.projectId === projectId && p.branch === branch && p.asset === asset && !want.has(k)) work.push(this.#release(k, p.holder));
+    for (const [k, p] of want) if (!this.#pins.has(k) || this.#bare.has(k)) work.push(this.#pin(k, p));
     await Promise.all(work);
   }
 
   /**
-   * The old content `p` pinned in both caches for `holder`, this run's once both took it; one
-   * refused is logged and released, and the next reconcile tries again. Kept without a cache, and
-   * pinned by a later reconcile once one is up.
+   * The old content `p` pinned in both caches for `p.holder`, this run's (under `k`, its project
+   * and holder) once both took it; one refused is logged and released, and the next reconcile
+   * tries again. Kept without a cache, and pinned by a later reconcile once one is up.
    */
-  async #pin(holder: string, p: Pin): Promise<void> {
+  async #pin(k: string, p: Pin): Promise<void> {
     const caches = [[this.#deps.cache(), "caches"], [this.#deps.analysis?.(), "analysis artifacts"]] as const;
     if (caches.every(([c]) => c === undefined)) {
-      this.#pins.set(holder, p);
-      this.#bare.add(holder);
+      this.#pins.set(k, p);
+      this.#bare.add(k);
       return;
     }
     const took = await Promise.all(
       caches.map(([c, what]) =>
         c === undefined
           ? true
-          : c.pinFingerprint(p.fingerprint, holder).then(
+          : c.pinFingerprint(p.fingerprint, p.holder).then(
               () => true,
               (e: unknown) => {
                 this.#deps.log(`media: the old ${what} of asset ${p.asset} were not kept for an undo: ${message(e)}`);
@@ -330,14 +334,14 @@ export class RefreshAftermath {
       ),
     );
     if (took.every(Boolean)) {
-      this.#pins.set(holder, p);
-      this.#bare.delete(holder);
-    } else await this.#release(holder);
+      this.#pins.set(k, p);
+      this.#bare.delete(k);
+    } else await this.#release(k, p.holder);
   }
 
-  async #release(holder: string): Promise<void> {
-    this.#pins.delete(holder);
-    this.#bare.delete(holder);
+  async #release(k: string, holder: string): Promise<void> {
+    this.#pins.delete(k);
+    this.#bare.delete(k);
     await Promise.all([this.#deps.cache(), this.#deps.analysis?.()].map((c) => c?.release(holder).catch(() => undefined)));
   }
 

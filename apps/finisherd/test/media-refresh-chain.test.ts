@@ -11,6 +11,7 @@ import type { CommittedTx } from "@finisher/core-types";
 import { MediaCache, probe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
+import { toFinError } from "../src/errors.ts";
 import { REFRESH_AUTHOR } from "../src/media/refresh.ts";
 import { type AftermathRegistry, holderOf, RefreshAftermath } from "../src/media/refresh-after.ts";
 import { type OriginOf, originEffect, refreshesOf } from "../src/media/refresh-chain.ts";
@@ -134,7 +135,7 @@ describe("originEffect", () => {
 
 const PERSON = { kind: "local", id: "owner", scopes: ["project.write"], projects: "*", branches: "*", human: true } as never;
 const deps = (s: S) => ({ ...s.deps, vetted: s.vetted, declined: s.declined, auto: s.auto });
-const holder = (txId: string, branch = "main") => holderOf(branch, txId);
+const holder = (s: Pick<S, "pid">, txId: string, branch = "main") => holderOf(s.pid, branch, txId);
 
 /** `fin asset refresh <asset> --undo` on `branch`: the dry run, then the real call binding what it showed; the refresh it undid. */
 async function revert(s: S, asset = s.asset, branch = "main"): Promise<string> {
@@ -195,7 +196,7 @@ async function world() {
     expect(name((await s.read()).fingerprint)).toBe(at);
     expect(name(s.vetted.get(s.pid, s.asset)!.fingerprint)).toBe(at);
     expect(s.declined.list(s.pid, s.asset).map(name).sort()).toEqual([...declined].sort());
-    for (const f of ["A", "B", "C"] as const) if (fp[f] !== undefined) expect([f, await cache.pinsOf(keys.get(fp[f]!)!)]).toEqual([f, (pins[f] ?? []).map((r) => holder(txs[r]!))]);
+    for (const f of ["A", "B", "C"] as const) if (fp[f] !== undefined) expect([f, await cache.pinsOf(keys.get(fp[f]!)!)]).toEqual([f, (pins[f] ?? []).map((r) => holder(s, txs[r]!))]);
   };
   return { s, step, check, txs, close: () => cache.close() };
 }
@@ -265,7 +266,7 @@ describe("the aftermath follows the log", () => {
       expect(w.s.vetted.get(w.s.pid, w.s.asset)).toMatchObject({ how: "refresh", by: "system" });
       expect(w.s.vetted.get(w.s.pid, w.s.asset)?.fingerprint).not.toBe(p.fingerprint);
       expect(w.s.declined.list(w.s.pid, w.s.asset)).toEqual([]);
-      expect(w.s.after.holds(w.txs.F1!, "main")).toBe(true);
+      expect(w.s.after.holds(w.s.pid, w.txs.F1!, "main")).toBe(true);
     } finally {
       await w.close();
     }
@@ -322,7 +323,7 @@ describe("merges, drops and long logs", () => {
       for (const x of merged.committed) await s.told(x);
       const copy = merged.committed.find((x) => x.tx.ops.some((o) => (o as { id?: string }).id === b.asset))!.tx.txId;
       expect((await b.read()).fingerprint).toBe(rb.to);
-      expect((await c.pinsOf(b0)).sort()).toEqual([holder(rb.txId, feature), holder(copy)].sort());
+      expect((await c.pinsOf(b0)).sort()).toEqual([holder(s, rb.txId, feature), holder(s, copy)].sort());
       // `--undo` of b on main finds the copy (the refresh on main), not dry-run here only.
       const dry = await Effect.runPromise(mediaRefresh(deps(s), PERSON, undefined, { projectId: s.pid, branch: "main", asset: b.asset, action: "undo", dryRun: true }));
       expect(dry.assets[0]?.refreshUndone?.refreshTxId).toBe(copy);
@@ -337,7 +338,7 @@ describe("merges, drops and long logs", () => {
       expect([(await s.read()).fingerprint, (await b.read()).fingerprint]).toEqual([ra.to, b0]);
       // a: its refresh in effect again, the row on it, its old content pinned; still declined from the revert.
       expect(s.vetted.get(s.pid, s.asset)?.fingerprint).toBe(ra.to);
-      expect(await cache.pinsOf(a0)).toEqual([holder(ra.txId)]);
+      expect(await cache.pinsOf(a0)).toEqual([holder(s, ra.txId)]);
       expect(s.declined.list(s.pid, s.asset)).toEqual([ra.to]);
       // b: the merge's copy of the refresh taken back on main: its refreshed file declined, the row back.
       expect(s.declined.list(s.pid, b.asset)).toEqual([rb.to]);
@@ -347,7 +348,7 @@ describe("merges, drops and long logs", () => {
       await s.history("redo", { txId: "w1", author: "owner" });
       expect([(await s.read()).fingerprint, (await b.read()).fingerprint]).toEqual([a0, rb.to]);
       expect([s.vetted.get(s.pid, s.asset)?.fingerprint, s.vetted.get(s.pid, b.asset)?.fingerprint]).toEqual([a0, rb.to]);
-      expect(await cache.pinsOf(b0)).toEqual([holder(copy)]);
+      expect(await cache.pinsOf(b0)).toEqual([holder(s, copy)]);
       expect(await cache.pinsOf(a0)).toEqual([]);
       expect([s.declined.list(s.pid, s.asset), s.declined.list(s.pid, b.asset)]).toEqual([[ra.to], [rb.to]]);
     } finally {
@@ -363,17 +364,17 @@ describe("merges, drops and long logs", () => {
     const c = await entries(s, [a0]);
     try {
       const r = await refreshed(s, 5, feature);
-      expect(await c.pinsOf(a0)).toEqual([holder(r.txId, feature)]);
+      expect(await c.pinsOf(a0)).toEqual([holder(s, r.txId, feature)]);
       const drop = async (txId: string, req: Record<string, unknown>) => s.told(JSON.parse(await s.engine.drop(JSON.stringify({ txId, author: "owner", from: feature, into: "main", ...req }))) as CommittedTx);
       await drop("d1", { drops: [r.txId] });
       expect(await c.pinsOf(a0)).toEqual([]);
-      expect(s.after.holds(r.txId)).toBe(false);
+      expect(s.after.holds(s.pid, r.txId)).toBe(false);
       // Not undone: nothing declined, the refresh still on its branch.
       expect(s.declined.list(s.pid, s.asset)).toEqual([]);
       expect((await s.read(feature)).fingerprint).toBe(r.to);
       await drop("d2", { undrops: [r.txId] });
       await s.after.settle();
-      expect(await c.pinsOf(a0)).toEqual([holder(r.txId, feature)]);
+      expect(await c.pinsOf(a0)).toEqual([holder(s, r.txId, feature)]);
     } finally {
       await c.close();
     }
@@ -444,14 +445,14 @@ describe("merges, drops and long logs", () => {
       };
       const p = await pick("pk1", copy);
       expect((await s.read(side)).fingerprint).toBe(r.to);
-      expect(s.after.holds(p, side)).toBe(true);
-      expect((await c.pinsOf(a0)).sort()).toEqual([holder(r.txId, feature), holder(copy), holder(p, side)].sort());
+      expect(s.after.holds(s.pid, p, side)).toBe(true);
+      expect((await c.pinsOf(a0)).sort()).toEqual([holder(s, r.txId, feature), holder(s, copy), holder(s, p, side)].sort());
       // A person's `--undo` of C on main, picked onto side: P taken back there too.
       expect(await revert(s)).toBe(copy);
       await pick("pk2", await lastTxId(s, "main"));
       expect((await s.read(side)).fingerprint).toBe(a0);
-      expect(s.after.holds(p, side)).toBe(false);
-      expect(await c.pinsOf(a0)).toEqual([holder(r.txId, feature)]);
+      expect(s.after.holds(s.pid, p, side)).toBe(false);
+      expect(await c.pinsOf(a0)).toEqual([holder(s, r.txId, feature)]);
       // After a restart, the same from the log alone; the person's undo of that pick on side puts P back.
       await c.close();
       s.restart();
@@ -459,8 +460,8 @@ describe("merges, drops and long logs", () => {
       try {
         await s.history("undo", { txId: "u-side", author: "owner", branch: side });
         expect((await s.read(side)).fingerprint).toBe(r.to);
-        expect(s.after.holds(p, side)).toBe(true);
-        expect(await c2.pinsOf(a0)).toEqual([holder(p, side)]);
+        expect(s.after.holds(s.pid, p, side)).toBe(true);
+        expect(await c2.pinsOf(a0)).toEqual([holder(s, p, side)]);
       } finally {
         await c2.close();
       }
@@ -482,13 +483,13 @@ describe("merges, drops and long logs", () => {
         return done.committed[0]!.tx.txId;
       };
       const p = await pick("pk1", r.txId);
-      expect(s.after.holds(p, "main")).toBe(true);
+      expect(s.after.holds(s.pid, p, "main")).toBe(true);
       // R undone on its own stack on feature, and that undo picked onto main.
       await s.history("undo", { txId: "u-feat", author: "test", stack: REFRESH_AUTHOR, branch: feature });
-      expect(s.after.holds(r.txId, feature)).toBe(false);
+      expect(s.after.holds(s.pid, r.txId, feature)).toBe(false);
       await pick("pk2", "u-feat");
       expect((await s.read()).fingerprint).toBe(a0);
-      expect(s.after.holds(p, "main")).toBe(false);
+      expect(s.after.holds(s.pid, p, "main")).toBe(false);
       expect(await c.pinsOf(a0)).toEqual([]);
       expect(s.declined.list(s.pid, s.asset)).toEqual([r.to]);
     } finally {
@@ -508,9 +509,56 @@ describe("merges, drops and long logs", () => {
       for (const x of merged.committed) await s.told(x);
       const copy = merged.committed.find((x) => x.tx.ops.some((o) => (o as { id?: string }).id === s.asset))!.tx.txId;
       expect(copy).toContain(".");
-      expect((await c.pinsOf(a0)).sort()).toEqual([holder(r.txId, feature), holder(copy)].sort());
-      expect(s.after.holds(copy, "main")).toBe(true);
+      expect((await c.pinsOf(a0)).sort()).toEqual([holder(s, r.txId, feature), holder(s, copy)].sort());
+      expect(s.after.holds(s.pid, copy, "main")).toBe(true);
       expect(s.logs.filter((l) => l.includes("not kept"))).toEqual([]);
+    } finally {
+      await c.close();
+    }
+  }, 120_000);
+
+  // Review 5, must-fix 1: the cache and the aftermath are one per server, and a copy's txId is the
+  // caller's request txId and a number, so two projects merging with the same idem key make copies
+  // of one txId; each keeps its own pin, and an undo in one leaves the other's.
+  test("two_projects_whose_copies_share_a_txid_keep_their_own_pins", async () => {
+    const [s1, s2] = [await setup(), await setup()];
+    const a0 = (await s1.read()).fingerprint;
+    expect((await s2.read()).fingerprint).toBe(a0);
+    const byPid = new Map([s1, s2].map((s) => [s.pid, s.engine] as const));
+    const on = <A>(p: string, f: (e: S["engine"]) => Promise<string | null>) => Effect.tryPromise({ try: async () => JSON.parse((await f(byPid.get(p)!)) ?? "null") as A, catch: toFinError });
+    const registry = {
+      snapshot: (p: string, b: string) => on(p, (e) => e.snapshot(b)),
+      snapshotAt: (p: string, b: string, rev: number) => on(p, (e) => e.snapshotAt(b, rev)),
+      assetLog: (p: string, b: string, a: string, before: number | undefined, limit: number) => on(p, (e) => e.logOfAsset(b, a, before, limit)),
+      txGet: (p: string, txId: string) => on(p, (e) => e.txGet(txId)),
+    } as unknown as AftermathRegistry;
+    const c = await entries(s1, [a0]);
+    // Only the server's one aftermath pins in it (not the harness's own of each project).
+    s1.useCache(undefined as never);
+    const after = new RefreshAftermath({ cache: () => c.cache, registry: () => registry, log: () => undefined });
+    try {
+      const copies: string[] = [];
+      for (const s of [s1, s2]) {
+        const feature = await branch(s, "feature");
+        await refreshed(s, 5, feature);
+        const merged = JSON.parse(await s.engine.merge(JSON.stringify({ txId: "merge-feature", author: "owner", from: feature, into: "main" }))) as { committed: CommittedTx[] };
+        for (const x of merged.committed) after.committed(s.pid, x);
+        await after.settle(s.pid);
+        copies.push(merged.committed.find((x) => x.tx.ops.some((o) => (o as { id?: string }).id === s.asset))!.tx.txId);
+      }
+      const [copy] = copies;
+      expect(copies[1]).toBe(copy);
+      const [h1, h2] = [holderOf(s1.pid, "main", copy!), holderOf(s2.pid, "main", copy!)];
+      expect(h1).not.toBe(h2);
+      expect((await c.pinsOf(a0)).sort()).toEqual([h1, h2].sort());
+      expect([after.holds(s1.pid, copy!, "main"), after.holds(s2.pid, copy!, "main")]).toEqual([true, true]);
+      // The merge undone in the second project: its pin goes, the first's stays.
+      const u = JSON.parse(await s2.engine.undo(JSON.stringify({ txId: "u-merge", author: "owner", branch: "main" }))) as { committed: CommittedTx[] };
+      for (const x of u.committed) after.committed(s2.pid, x);
+      await after.settle();
+      expect((await s2.read()).fingerprint).toBe(a0);
+      expect(await c.pinsOf(a0)).toEqual([h1]);
+      expect([after.holds(s1.pid, copy!, "main"), after.holds(s2.pid, copy!, "main")]).toEqual([true, false]);
     } finally {
       await c.close();
     }
@@ -522,8 +570,8 @@ describe("merges, drops and long logs", () => {
     const refusing = { pinFingerprint: () => Promise.reject(new Error("no such holder")), release: async (h: string) => void released.push(h) };
     s.useCache(refusing as never);
     const r = await refreshed(s, 5);
-    expect(s.after.holds(r.txId)).toBe(false);
-    expect([...new Set(released)]).toEqual([holder(r.txId)]);
+    expect(s.after.holds(s.pid, r.txId)).toBe(false);
+    expect([...new Set(released)]).toEqual([holder(s, r.txId)]);
     expect(s.logs).toContainEqual(expect.stringContaining("were not kept for an undo"));
   }, 60_000);
 
@@ -557,7 +605,7 @@ describe("merges, drops and long logs", () => {
     r0.assetLog = count(r0.assetLog);
     r0.historyLog = count(r0.historyLog);
     const r = await refreshed(s, 5);
-    expect(s.after.holds(r.txId, "main")).toBe(true);
+    expect(s.after.holds(s.pid, r.txId, "main")).toBe(true);
     expect(await revert(s)).toBe(r.txId);
     expect((await s.read()).fingerprint).toBe(r.was);
     expect(s.declined.list(s.pid, s.asset)).toEqual([r.to]);
