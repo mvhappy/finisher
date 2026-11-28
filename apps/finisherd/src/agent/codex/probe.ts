@@ -96,6 +96,7 @@ const CachedResult = Schema.Struct({
   version: Str,
   mode: Schema.Literals(["auto", "manual"]),
   finServer: Schema.Literals(["socket", "pipe", "tcp"]),
+  sandbox: Schema.Literals(["launcher", "direct"]),
   codexSandbox: Schema.Literals(["ok", "unavailable", "blocksFin", "notProbed"]),
   models: Schema.Array(Schema.Struct({ id: Str, displayName: Str, isDefault: Schema.Boolean, alias: Schema.optionalKey(Str) })),
   initPending: Schema.optionalKey(Schema.Literal(true)),
@@ -162,7 +163,7 @@ export function flagsHashOf(l: Pick<CodexLaunch, "argv" | "env" | "startParams">
   return createHash("sha256").update(JSON.stringify({ argv, env, thread })).digest("hex").slice(0, 16);
 }
 
-const SEED: Omit<CodexProbe, "mode"> = { version: "", finServer: "socket", codexSandbox: "ok", models: [] };
+const SEED: Omit<CodexProbe, "mode"> = { version: "", finServer: "socket", sandbox: "direct", codexSandbox: "ok", models: [] };
 
 /**
  * The probe instance's launch in `box` (a host sandbox) for `mode`: the probe role's
@@ -300,7 +301,7 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   };
   try {
     const out = await within(child, deps.timeoutMs ?? 30_000, probeInstance(rpc, launch, codexHome, steps));
-    const base = { version: codexPinFacts().version, mode: deps.mode, finServer: key.finServer, ...out.proof };
+    const base = { version: codexPinFacts().version, mode: deps.mode, finServer: key.finServer, sandbox: key.sandbox, ...out.proof };
     return out.kind === "deferred" ? { ...base, models: [], initPending: true } : { ...base, models: out.models };
   } finally {
     rpc.end();

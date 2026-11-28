@@ -70,7 +70,7 @@ function seedProbe(version: string, models: CliModel[], over: { os?: NodeJS.Plat
   const file = codexProbeCachePath(dir);
   mkdirSync(dirname(file), { recursive: true });
   const os = over.os ?? process.platform;
-  const result = { version, mode: over.mode ?? "auto", finServer: os === "win32" ? "pipe" : "socket", codexSandbox: "ok", models };
+  const result = { version, mode: over.mode ?? "auto", finServer: os === "win32" ? "pipe" : "socket", sandbox: "direct", codexSandbox: "ok", models };
   writeFileSync(file, JSON.stringify({ entries: [{ version, flagsHash: over.flagsHash ?? codexProbeFlagsHash(os, over.mode ?? "auto"), os, finServer: os === "win32" ? "pipe" : "socket", sandbox: "direct", result }] }));
 }
 

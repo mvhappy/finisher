@@ -172,3 +172,39 @@ fn the_macos_home_list_names_caches_never_the_whole_cache_or_library() {
     }
     assert!(!roots.iter().any(|r| r.starts_with("/home/")), "{roots:?}");
 }
+
+/// The official Go installer's `/usr/local/go` is granted whole from its `bin` (`go` finds
+/// GOROOT there, review S2), Homebrew's code (`/opt/homebrew/Library`) with its prefix's tools
+/// (O1); `/usr/local/mysql`, which holds `data/`, gives its `bin` alone.
+#[test]
+fn usr_local_go_and_homebrews_library_are_granted_mysql_is_not() {
+    let fs = fs(&[
+        ("/usr/local", "/usr/local"),
+        ("/usr/local/go", "/usr/local/go"),
+        ("/usr/local/go/bin", "/usr/local/go/bin"),
+        ("/usr/local/mysql", "/usr/local/mysql"),
+        ("/usr/local/mysql/bin", "/usr/local/mysql/bin"),
+        ("/usr/local/mysql/data", "/usr/local/mysql/data"),
+        ("/opt/homebrew", "/opt/homebrew"),
+        ("/opt/homebrew/bin", "/opt/homebrew/bin"),
+        ("/opt/homebrew/Library", "/opt/homebrew/Library"),
+    ]);
+    let path: Vec<String> = [
+        "/usr/local/go/bin",
+        "/usr/local/mysql/bin",
+        "/opt/homebrew/bin",
+    ]
+    .map(String::from)
+    .to_vec();
+    let got = user_toolchains_with(Os::Macos, &input(Harness::Codex), &path, &fs);
+    assert_eq!(
+        strs(&got),
+        [
+            "/opt/homebrew/Library",
+            "/opt/homebrew/bin",
+            "/usr/local/go",
+            "/usr/local/mysql/bin",
+        ],
+        "{got:?}"
+    );
+}
