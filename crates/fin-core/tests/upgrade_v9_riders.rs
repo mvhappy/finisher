@@ -76,7 +76,7 @@ fn a_schema_9_record_keeps_its_bytes_with_or_without_seen_rev() {
         // upcast adds no floor (a writer's stamp, not a reader's).
         let want = String::from_utf8(bytes)
             .unwrap()
-            .replace(r#""schemaVersion":9,"#, r#""schemaVersion":13,"#);
+            .replace(r#""schemaVersion":9,"#, r#""schemaVersion":14,"#);
         assert_eq!(
             String::from_utf8(encode_record(&r)).unwrap(),
             want,

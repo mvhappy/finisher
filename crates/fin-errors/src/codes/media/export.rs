@@ -14,6 +14,19 @@
 //! verification raise it with keys of their own that disagree in type (`cause` a code string in
 //! `proxy_audio.rs`, an error's details object in `render.rs` and `render_verify.rs`; `video` and
 //! `audio` booleans for `tracks`, strings or null for `editList`; `got`/`want` any JSON).
+//! Its `reason: level` (6E Task 33, the judge's ruling of 2026-11-28: an export never signals a
+//! level its stream violates) is raised by VideoToolbox's session for a level it cannot signal
+//! (`level`: the level, or null) and by the export's mux for any H.264 export whose measured
+//! stream breaks the level its record signals (`fin_codecs::fit::Measure`, at the access unit
+//! that breaks it: the export stops there): `level` the level signalled, `fits` the smallest
+//! level that admits the stream up to there (null past 6.2), `limit` `hrd` (its reference
+//! decoder) or `minCr` (an access unit past its compression ratio), `accessUnit` where,
+//! `worstSecondBits` its worst second up to there, `measuredAccessUnits` how many access units
+//! were measured (the message says "measured up to access unit N"); the fix offers `av1-web`. A record the check cannot hold
+//! the stream to fails before a sample with no `fits`: `limit` `fields` (its SPS may code
+//! fields) or `record` (too short, no SPS it can read, or a level Table A-1 lacks; `level` null
+//! when the record names none). Failing is the interim until the owner decides whether such a
+//! stream is re-signalled at `fits` instead.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

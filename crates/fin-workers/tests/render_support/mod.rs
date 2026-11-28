@@ -414,6 +414,19 @@ pub fn av1_clip(
     size: Size,
     rate: Rational,
     frames: u32,
+    picture: impl FnMut(u32) -> Yuv420,
+) {
+    av1_clip_crf(path, size, rate, frames, ClipSpec::default().crf, picture);
+}
+
+/// [`av1_clip`] at SVT-AV1's `crf` (0…63, lower keeps more detail: heavy grain survives a low
+/// one), with a hang deadline for the slow calls that takes.
+pub fn av1_clip_crf(
+    path: &Path,
+    size: Size,
+    rate: Rational,
+    frames: u32,
+    crf: u8,
     mut picture: impl FnMut(u32) -> Yuv420,
 ) {
     let spec = ClipSpec {
@@ -421,14 +434,17 @@ pub fn av1_clip(
         size,
         rate,
         keyint: 30,
+        crf,
         ..ClipSpec::default()
     };
     let cfg = fin_codecs::EncoderConfig {
         purpose: EncodePurpose::TestFixture,
         ..fixture_config(&spec, VideoCodec::Av1)
     };
-    let mut enc =
-        fin_codecs::open_encoder(&cfg, &fin_codecs::ProbeResult::software_only()).unwrap();
+    // A low CRF on heavy content takes SVT-AV1 longer per call than a fixture's 4 s deadline.
+    let mut enc = fin_codecs::open_encoder(&cfg, &fin_codecs::ProbeResult::software_only())
+        .unwrap()
+        .with_hang_deadline(std::time::Duration::from_secs(120));
     let packets = encode_all(&mut enc, frames, |i| {
         let p = picture(i);
         RawFrame::i420(size, p.y, p.u, p.v)

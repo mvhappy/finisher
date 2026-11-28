@@ -169,19 +169,124 @@ fn bitrate_unvalidated_min_above_max_does_not_panic() {
     assert_eq!(fit::bitrate(&bad, size(1920, 1080), r(30, 1)), 3_000_000);
 }
 
+/// Review finding 1 (H.264 (06/2026) Table A-1, A.3): MaxMBPS and MinCR per level, fR's frame
+/// rate (300 at level 6 and above, else 172), and the profiles MinCR bounds (not High 10 or
+/// High 4:2:2).
+#[test]
+fn h264_level_min_cr_of_the_table() {
+    let l = |idc| fit::H264Level { idc };
+    let cr: Vec<_> = fit::h264_levels()
+        .map(|l| (l.idc, l.min_cr().unwrap()))
+        .collect();
+    assert_eq!(
+        cr,
+        [
+            (10, 2),
+            (11, 2),
+            (12, 2),
+            (13, 2),
+            (20, 2),
+            (21, 2),
+            (22, 2),
+            (30, 2),
+            (31, 4),
+            (32, 4),
+            (40, 4),
+            (41, 2),
+            (42, 2),
+            (50, 2),
+            (51, 2),
+            (52, 2),
+            (60, 2),
+            (61, 2),
+            (62, 2)
+        ]
+    );
+    assert_eq!(l(40).max_mbps(), Some(245_760));
+    assert_eq!(l(52).max_mbps(), Some(2_073_600));
+    assert_eq!(l(39).min_cr(), None);
+    assert_eq!(
+        (l(52).fr_frames_per_second(), l(60).fr_frames_per_second()),
+        (172, 300)
+    );
+    for p in [Profile::High, Profile::Main, Profile::Baseline] {
+        assert!(fit::min_cr_applies(p), "{p:?}");
+    }
+    for p in [Profile::High10, Profile::High422] {
+        assert!(!fit::min_cr_applies(p), "{p:?}");
+    }
+}
+
+/// Review B2 (Table A-2): MaxBR and MaxCPB count in the profile's `cpbBrVclFactor` units, 1250
+/// for High and 1000 for Main and Baseline, so the same level admits less under Main: 4.0 is 25
+/// Mb/s through 31.25 Mbit for High and 20 Mb/s through 25 Mbit for Main; 1080p30 at 22 Mb/s
+/// is High 4.0 but Main 4.1, and an export's peak is capped by its own profile's MaxBR.
+#[test]
+fn h264_level_limits_by_profile() {
+    let l = |idc| fit::H264Level { idc };
+    for (p, br, cpb) in [
+        (Profile::High, 25_000_000, 31_250_000),
+        (Profile::Main, 20_000_000, 25_000_000),
+        (Profile::Baseline, 20_000_000, 25_000_000),
+    ] {
+        assert_eq!(
+            (l(40).max_bitrate(p), l(40).max_cpb(p)),
+            (Some(br), Some(cpb)),
+            "{p:?}"
+        );
+    }
+    assert_eq!(fit::cpb_br_vcl_factor(Profile::High), 1250);
+    assert_eq!(fit::cpb_br_vcl_factor(Profile::Main), 1000);
+    let at = |p| {
+        fit::h264_level(size(1920, 1080), r(30, 1), 22_000_000, p)
+            .unwrap()
+            .idc
+    };
+    assert_eq!((at(Profile::High), at(Profile::Main)), (40, 41));
+    assert_eq!(fit::h264_peak(l(40), 20_000_000, Profile::High), 25_000_000);
+    assert_eq!(fit::h264_peak(l(40), 20_000_000, Profile::Main), 20_000_000);
+}
+
+/// 6E Task 33: each level's hypothetical reference decoder for High profile, MaxBR and MaxCPB of
+/// Table A-1 × 1250 (bit/s and bits), and every level in order.
+#[test]
+fn h264_level_hrd_of_the_table() {
+    let l = |idc| fit::H264Level { idc };
+    assert_eq!(l(40).max_cpb(Profile::High), Some(31_250_000));
+    assert_eq!(l(41).max_cpb(Profile::High), Some(78_125_000));
+    assert_eq!(l(51).max_cpb(Profile::High), Some(300_000_000));
+    assert_eq!(l(62).max_cpb(Profile::High), Some(1_000_000_000));
+    assert_eq!(l(10).max_cpb(Profile::High), Some(218_750));
+    assert_eq!(l(39).max_cpb(Profile::High), None);
+    let all: Vec<u8> = fit::h264_levels().map(|l| l.idc).collect();
+    assert_eq!(
+        all,
+        [
+            10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61, 62
+        ]
+    );
+    // At every level the buffer holds at least a second at MaxBR.
+    for l in fit::h264_levels() {
+        assert!(
+            l.max_cpb(Profile::High) >= l.max_bitrate(Profile::High),
+            "{l}"
+        );
+    }
+}
+
 /// The export's H.264 peak (6E Task 20, VideoToolbox's data-rate limit): 1.5 × the average,
 /// never past the level's MaxBR (Table A-1, High: × 1250 bit/s).
 #[test]
 fn h264_peak_within_level() {
     let l = |idc| fit::H264Level { idc };
-    assert_eq!(l(40).max_bitrate(), Some(25_000_000));
-    assert_eq!(l(51).max_bitrate(), Some(300_000_000));
-    assert_eq!(l(62).max_bitrate(), Some(1_000_000_000));
-    assert_eq!(l(39).max_bitrate(), None);
+    assert_eq!(l(40).max_bitrate(Profile::High), Some(25_000_000));
+    assert_eq!(l(51).max_bitrate(Profile::High), Some(300_000_000));
+    assert_eq!(l(62).max_bitrate(Profile::High), Some(1_000_000_000));
+    assert_eq!(l(39).max_bitrate(Profile::High), None);
     // social-9x16-1080p, master-16x9-1080p (capped by 4.0's 25 Mb/s), master-16x9-2160p.
-    assert_eq!(fit::h264_peak(l(40), 12_000_000), 18_000_000);
-    assert_eq!(fit::h264_peak(l(40), 20_000_000), 25_000_000);
-    assert_eq!(fit::h264_peak(l(51), 45_000_000), 67_500_000);
+    assert_eq!(fit::h264_peak(l(40), 12_000_000, Profile::High), 18_000_000);
+    assert_eq!(fit::h264_peak(l(40), 20_000_000, Profile::High), 25_000_000);
+    assert_eq!(fit::h264_peak(l(51), 45_000_000, Profile::High), 67_500_000);
 }
 
 /// VideoToolbox names H.264 High 3.0 to 5.2 only (6E Task 20): a level past 5.2 is a level
@@ -210,7 +315,7 @@ fn h264_level_beyond_videotoolbox_refused() {
 
 #[test]
 fn h264_level_table() {
-    let level = |w, h, rate, bps| fit::h264_level(size(w, h), rate, bps);
+    let level = |w, h, rate, bps| fit::h264_level(size(w, h), rate, bps, Profile::High);
     let ok = |w, h, rate, bps| level(w, h, rate, bps).unwrap().to_string();
     assert_eq!(ok(1080, 1920, r(30, 1), 12_000_000), "4.0");
     assert_eq!(ok(1080, 1920, r(60, 1), 12_000_000), "4.2");
@@ -1089,4 +1194,32 @@ fn aspect_fit_warning_shape() {
     // No bars, no warning.
     let same = fit::fit_inside(timeline, Size::new(1280, 720));
     assert!(fit::aspect_fit_warning(timeline, &same, "x").is_none());
+}
+
+/// 6E Task 33, until the owner rules on re-signalling the level (spec 6 §6.1): an export (and
+/// the QA render that follows it) never takes Microsoft's AVC DX12 encoder, qualified or not;
+/// a vendor MFT that passed its check still comes first.
+#[test]
+fn an_export_never_takes_the_held_back_dx12_encoder() {
+    let social = t("social-9x16-1080p");
+    let rows = || {
+        v2(
+            vec![h264_row(vec![
+                encoder("mf-dx12", VendorClass::Gpu),
+                encoder("mf-hw", VendorClass::Gpu),
+                be("mf-ms", VendorClass::Os, Direction::Encode, false),
+            ])],
+            vec![vo_aacenc()],
+        )
+    };
+    let dx12 = checked(rows(), "mf-dx12", true);
+    for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
+        let e = choose::encoders_for(social, &CapsView::V2(&dx12), Os::Windows, purpose).unwrap();
+        assert_eq!(backends(&e).0, vec!["mf-ms"], "{purpose:?}");
+        assert!(e.video.qualified().is_empty(), "{purpose:?}");
+    }
+    let both = checked(checked(rows(), "mf-dx12", true), "mf-hw", true);
+    let e = choose::encoders(social, &CapsView::V2(&both), Os::Windows).unwrap();
+    assert_eq!(backends(&e).0, vec!["mf-hw", "mf-ms"]);
+    assert_eq!(choose::EXPORT_HELD_BACK, ["mf-dx12"]);
 }

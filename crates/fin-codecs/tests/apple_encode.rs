@@ -583,7 +583,13 @@ fn vt_software_hold_is_software() {
     let CodecConfig::Avc { avcc } = s.config().unwrap() else {
         panic!("not avcC")
     };
-    let level = fin_media::export::fit::h264_level(size, Rational::from_int(30), bps).unwrap();
+    let level = fin_media::export::fit::h264_level(
+        size,
+        Rational::from_int(30),
+        bps,
+        fin_media::jobs::Profile::High,
+    )
+    .unwrap();
     assert_eq!(avcc[1], 100, "H.264 High");
     assert_eq!(
         avcc[3],

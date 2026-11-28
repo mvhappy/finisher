@@ -347,7 +347,15 @@ fn render(
         _ => fit::bitrate(&p.template, frames.viewport.frame, frames.range.rate),
     };
     let level = (p.template.video.codec == VideoCodec::H264)
-        .then(|| fit::h264_level(frames.viewport.frame, frames.range.rate, bps).ok())
+        .then(|| {
+            fit::h264_level(
+                frames.viewport.frame,
+                frames.range.rate,
+                bps,
+                p.template.video.profile,
+            )
+            .ok()
+        })
         .flatten();
     let mut warnings = frames.warnings();
     warnings.extend(audio_warnings);
