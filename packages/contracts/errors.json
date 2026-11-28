@@ -7236,7 +7236,7 @@
     },
     "HookBlocked": {
       "additionalProperties": false,
-      "description": "`HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`\n(`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed\nnames its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or\nthe plugin's `pluginState` when the plugin cannot run.",
+      "description": "`HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`\n(`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed\nnames its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or\nthe plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one\nproject's crash loop.",
       "properties": {
         "event": {
           "type": "string"
@@ -7266,6 +7266,13 @@
           ]
         },
         "pluginState": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "description": "The project whose crash loop blocks the plugin's handler (8J Task 1); absent for a\nserver-wide one.",
           "type": [
             "string",
             "null"
@@ -14356,10 +14363,22 @@
     },
     "PluginCrashLoop": {
       "additionalProperties": false,
-      "description": "`PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5): `plugin` crashed three times in ten minutes and is\nstopped until its owner enables it.",
+      "description": "`PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5; 8J Task 1): `plugin` crashed three times in ten\nminutes and is stopped until a person enables it: on the whole server, or, when the error\nnames one, in the project `projectId` or for the library `libraryId` alone.",
       "properties": {
+        "libraryId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "plugin": {
           "type": "string"
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

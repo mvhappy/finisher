@@ -159,7 +159,7 @@ export function clearDevPlugins(tables: PluginTables): string[] {
     .installed()
     .filter((r) => r.source === "dev")
     .map((r) => r.id);
-  if (ids.length > 0) tables.store.tx(() => ids.forEach((id) => tables.deletePlugin(id)));
+  if (ids.length > 0) tables.store.tx(() => ids.forEach((id) => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id))));
   for (const id of ids) commandNamesOf(tables.store).dropDev(id);
   return ids;
 }

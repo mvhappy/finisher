@@ -3,17 +3,20 @@
 // `secrets`, set at install from the plan's tick, by the human-only `plugin.agents.set`, preset by
 // a bundled install, asked for a developer plugin, and reset to ask by an update (or a bundled
 // replacement) that widens what agents could reach unasked. Audited `plugin.agents`.
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type FinError, requiredScopes, SCOPES } from "@finisher/contracts";
 import type { InstallPlan, Manifest } from "@finisher/core-types";
 import { Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { checkScopes } from "../src/chain/authorize.ts";
 import { withChain } from "../src/chain/chain.ts";
 import { Connections } from "../src/connections.ts";
 import type { Audit, AuditInput } from "../src/control/audit.ts";
+import { openControlStore } from "../src/control/db.ts";
+import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { installDevPlugin } from "../src/plugins/host/dev.ts";
 import { CONSOLE as CONSOLE_P, LOCAL as LOCAL_P } from "../src/principal.ts";
 import { AGENT, as, CONSOLE, code, codeOf, failure, hooks, MCP, NET, plugins, run, type Setup } from "./support/plugins-fixture.ts";
@@ -280,5 +283,42 @@ describe("bundled and developer plugins", () => {
     const record = (id: string) => ({ column: column(id), row: s.tables.installedOne(id)?.agentsUnasked, grants: s.tables.grants(id) });
     expect(record("@acme/probe-net")).toEqual(record(PROBE));
     expect(record(PROBE).column).toBe(1);
+  });
+});
+
+describe("plugins 0010", () => {
+  const chains = (upTo: number, minReaderVersion: number): ChainRegistry => {
+    const r = new ChainRegistry();
+    const core = CONTROL_CHAINS.get("core")!;
+    r.register("core", core.migrations, core);
+    const all = CONTROL_CHAINS.get("plugins")!;
+    r.register("plugins", all.migrations.slice(0, upTo), upTo === all.migrations.length ? all : { minReaderVersion });
+    return r;
+  };
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  test("migration_0010_on_a_version_9_database: the column is added, rows hold null, and readers before 10 refused", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "finisherd-agents-unasked-"));
+    dirs.push(dir);
+    const old = openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: chains(9, 9) });
+    old.db.prepare("INSERT INTO plugins (id, version, source, kind, enabled, state, autoUpdate, installedBy, installedAt, updatedAt, treeHash, dir) VALUES (?, '1.0.0', 'registry', 'code', 1, 'active', 0, 'console:console', 1, 1, 't', 'd')").run(ID);
+    await old.close();
+    const now = openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: CONTROL_CHAINS });
+    // NULL is never `1`: a plugin holding `net` or `secrets` is asked about until its next install.
+    expect({ ...(now.db.prepare("SELECT id, agentsUnasked FROM plugins").get() as object) }).toEqual({ id: ID, agentsUnasked: null });
+    expect(() => now.db.prepare("UPDATE plugins SET agentsUnasked = 2").run()).toThrow(/CHECK/);
+    expect(now.db.prepare("SELECT value FROM meta WHERE key = 'minReaderVersion.plugins'").get()).toMatchObject({ value: "10" });
+    await now.close();
+    // A server before 0010 would keep the tick through an update that widens `net` or `secrets`.
+    let err: unknown;
+    try {
+      openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: chains(9, 9) });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toMatchObject({ code: "CONTROL_DB_TOO_NEW", details: { chains: [{ chain: "plugins", minReaderVersion: 10, readerVersion: 9 }] } });
   });
 });

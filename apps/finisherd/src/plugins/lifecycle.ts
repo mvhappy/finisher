@@ -85,6 +85,31 @@ export const BUNDLED_BY: Asker = { kind: "system", id: "bundled", human: false, 
 
 const notInstalled = (id: string) => finError("PLUGIN_NOT_INSTALLED", `${id} is not installed`, { id }, "Check the plugin's id in the list of installed plugins.");
 
+/** `plugin.enable {id, projectId}`: the project, and whether this server knows it. */
+export interface ProjectEnable {
+  readonly projectId: string;
+  readonly known: boolean;
+}
+
+/**
+ * Why `plugin.enable {id, projectId}` cannot end a crash loop in that project (8J Task 1), or
+ * `undefined`: it ends one project's loop of an active, enabled plugin, nothing else. A revoked,
+ * disabled or server-wide crash-looped plugin is refused with what is true of it; a project
+ * with no loop of the plugin is refused `INVALID_REQUEST` (`unknownProject` when this server
+ * does not know it either). A loop of a project since deleted still ends.
+ */
+export function projectEnableRefusal(row: InstalledRow, project: ProjectEnable, looped: boolean): FinError | undefined {
+  const { id } = row;
+  const p = project.projectId;
+  if (row.state === "revoked") return finError("PLUGIN_REVOKED", `${id} ${row.version} was revoked by a signed advisory, in every project`, { id, version: row.version }, "Install a version the advisory does not name.");
+  if (row.state === "crashLoop") return finError("PLUGIN_CRASH_LOOP", `${id} is in a crash loop on the whole server, not in one project`, { plugin: id }, `fix the plugin's crash and enable it again (finisherd plugin enable ${id}); this ends its crash loop everywhere`);
+  if (!row.enabled || row.state !== "active") return finError("PLUGIN_DISABLED", `${id} is disabled on the whole server, not in one project`, { id }, `enable it (finisherd plugin enable ${id})`);
+  if (looped) return undefined;
+  return project.known
+    ? finError("INVALID_REQUEST", `${id} is not in a crash loop in project ${p}: it already runs there`, { field: "projectId", reason: "noCrashLoop", projectId: p }, "Nothing to enable; `finisherd plugin ls` lists the projects a plugin is looped in.")
+    : finError("INVALID_REQUEST", `there is no project ${p} on this server`, { field: "projectId", reason: "unknownProject", projectId: p }, "Check the project's id (`fin project list`).");
+}
+
 export function makeLifecycle(deps: LifecycleDeps) {
   const { native, tables, clock } = deps;
   const names = commandNamesOf(tables.store);
@@ -288,10 +313,18 @@ export function makeLifecycle(deps: LifecycleDeps) {
       return out;
     });
 
-  const changeState = (id: string, enable: boolean): Effect.Effect<InstalledRow, FinError> =>
+  const changeState = (id: string, enable: boolean, project?: ProjectEnable): Effect.Effect<InstalledRow, FinError> =>
     Effect.gen(function* () {
       const row = tables.installedOne(id);
       if (row === undefined) return yield* Effect.fail(notInstalled(id));
+      if (enable && project !== undefined) {
+        const refused = projectEnableRefusal(row, project, tables.crashLoops.looped(id, project.projectId));
+        if (refused !== undefined) return yield* Effect.fail(refused);
+        // One project's crash loop ends, and its count (8J Task 1, Decision 3); nothing else changes.
+        tables.crashLoops.clear(id, project.projectId);
+        deps.host?.enabled(id, project.projectId);
+        return tables.installedOne(id)!;
+      }
       if (enable) {
         if (row.state === "revoked") {
           return yield* Effect.fail(finError("PLUGIN_REVOKED", `${id} ${row.version} was revoked by a signed advisory`, { id, version: row.version }, "Install a version the advisory does not name."));
@@ -305,10 +338,12 @@ export function makeLifecycle(deps: LifecycleDeps) {
           );
         }
         yield* deps.manifestCheck(tables.installedFull(id)!);
-        // The owner's enable also clears a crash loop and its count.
+        // The owner's enable also clears a crash loop and its count: the server's, and every
+        // project's and library's (8J Task 1).
         tables.store.tx(() => {
           tables.setState(id, true, "active", clock());
           tables.setProblem(id, null);
+          tables.crashLoops.clear(id);
         });
         deps.host?.enabled(id);
       } else {
@@ -339,7 +374,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
       // A row whose store directory is already gone (a removal interrupted after it) is removed too.
       yield* attempt(() => native.removePlugin(id, row.version, purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
       // Its command names stay, none live (#550, owner question (e)): a reinstall cannot shed a deny.
-      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), names.uninstalled(id))), catch: toFinError });
+      // Its per-project crash loops go with it (8J Task 1); an update keeps them.
+      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id))), catch: toFinError });
       return row;
     });
 
@@ -452,7 +488,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
     restoreBundled,
     install: (req: PluginInstallRequest, by: Asker) => locked(commit(req, by)),
     remove: (id: string, purgeData: boolean) => locked(remove(id, purgeData)),
-    enable: (id: string) => locked(changeState(id, true)),
+    /** `project`: ends that project's crash loop alone (8J Task 1; `projectEnableRefusal`). */
+    enable: (id: string, project?: ProjectEnable) => locked(changeState(id, true, project)),
     disable: (id: string) => locked(changeState(id, false)),
     setAgents: (id: string, unasked: boolean) => locked(setAgents(id, unasked)),
     /** After a successful refresh of `id`: revocations for anyone, automatic updates for a person. */

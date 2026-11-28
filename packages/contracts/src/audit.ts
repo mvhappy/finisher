@@ -216,6 +216,8 @@ const PLUGIN_FIELDS = {
   /** `plugin.agents`: the record now (`true` unasked, `false` ask), and `reset` when an update's widening set it to ask. */
   unasked: Schema.optional(Schema.Boolean),
   reset: Schema.optional(Schema.Literal(true)),
+  /** A library's crash loop (`plugin.crashLoop`, 8J Task 1); a project's is `projectId`. */
+  libraryId: Schema.optional(Id),
 };
 const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer) };
 /**
