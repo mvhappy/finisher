@@ -408,11 +408,15 @@ function wasm(): Promise<Glue> {
   })());
 }
 
-/** A video asset's Opus track: its `540` proxy (`media.proxy`, `wait: false`), demuxed by `fin-wasm`. */
+/**
+ * A video asset's Opus track: its `540` proxy (`media.proxy`, `wait: false`), demuxed by `fin-wasm`.
+ * No codec is named: the Opus track is the same in either proxy, so the server's own choice (the
+ * one `fin media proxy` makes: H.264 where a hardware encoder exists, 6F Task 24) is ready soonest.
+ */
 async function proxyAudio(rpc: PreviewRpc, caps: CapUrls, t: AudioTarget, asset: string, signal: AbortSignal) {
   for (;;) {
     signal.throwIfAborted();
-    const p = await rpc.mediaProxy({ projectId: t.projectId, asset, branch: t.branch, tier: "540", codec: "av1", wait: false });
+    const p = await rpc.mediaProxy({ projectId: t.projectId, asset, branch: t.branch, tier: "540", wait: false });
     if (p.state === "ready") {
       const target = { key: p.key, file: "proxy.mp4" };
       const { total } = await caps.readRangeSized(target, 0, 1);

@@ -550,7 +550,7 @@ export class CompositorProvider implements FrameProvider {
   }
 
   report(): ProviderReport {
-    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }) };
+    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), codec: this.#o.codec ?? "av1", ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }) };
   }
 
   close(): void {
