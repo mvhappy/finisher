@@ -13,10 +13,14 @@
 // cargo's run-time variables and library path, one after another (or N at a time, each one's
 // output printed when it ends); every binary runs, and it fails at the end if any failed. Doc
 // tests are not binaries: `cargo test --release --doc` runs them (land-plan.mjs's "doc tests").
+// With cargo-nextest installed, `run` and `rerun` go through it instead (scripts/land-nextest.mjs:
+// the same binaries, each test in its own process, many at once: 2-3x faster on crate suites);
+// LAND_RUST_RUNNER=cargo keeps the binary runner above. A missing nextest falls back to it.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasNextest, nextestRerun, nextestRun, recordFailed, runnerChoice } from "./land-nextest.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The binaries the last `run` saw fail (what `rerun` runs), in the target dir. */
@@ -152,11 +156,22 @@ async function run(crates, jobs) {
   const picked = tests.filter((t) => want.has(t.crate));
   const missing = crates.filter((c) => !tests.some((t) => t.crate === c));
   if (missing.length) console.log(`land-rust-tests: no test binaries for ${missing.join(", ")} (none built in the default members)`);
+  const choice = runnerChoice(process.env, () => hasNextest());
+  if (choice.note) console.log(choice.note);
+  if (choice.runner === "nextest") {
+    const has = crates.filter((c) => !missing.includes(c));
+    if (has.length === 0) {
+      writeFileSync(failedFile, `${JSON.stringify({ runner: "nextest", tests: [] })}\n`);
+      return 0;
+    }
+    return nextestRun(has, { targetDir: dir, failedFile, root: ROOT });
+  }
   const results = await runAll(picked, context(dir, linked), jobs);
   const failed = results.filter((r) => !r.ok);
   // What `rerun` runs again: the failed binaries, with the library dirs to run them.
   writeFileSync(failedFile, `${JSON.stringify({ tests: failed.map((f) => f.t), linked }, null, 1)}\n`);
   for (const f of failed) console.log(`land-rust-tests: FAILED ${label(f.t)} (${f.why})`);
+  recordFailed(failed.map((f) => label(f.t)));
   console.log(`land-rust-tests: ${picked.length} binaries of ${crates.length} crates, ${failed.length} failed`);
   return failed.length ? 1 : 0;
 }
@@ -175,15 +190,17 @@ async function rerun() {
     console.log(`land-rust-tests: no ${FAILED_FILE} (the run ended before its binaries did): nothing to rerun`);
     return 1;
   }
-  const { tests, linked } = JSON.parse(readFileSync(failedFile, "utf8"));
+  const { runner, tests, linked } = JSON.parse(readFileSync(failedFile, "utf8"));
   if (tests.length === 0) {
-    console.log("land-rust-tests: the run failed but no binary did: nothing to rerun");
+    console.log("land-rust-tests: the run failed but no binary or test did: nothing to rerun");
     return 1;
   }
+  if (runner === "nextest") return nextestRerun(tests, { targetDir: dir, root: ROOT });
   console.log(`land-rust-tests: rerunning ${tests.length} failed binar${tests.length === 1 ? "y" : "ies"}, one at a time`);
   const { flaky, again } = rerunVerdict(await runAll(tests, context(dir, linked), 1));
   for (const f of flaky) console.log(`\nFLAKY: ${f}\n  failed beside the other tests, passed when rerun alone`);
   for (const f of again) console.log(`land-rust-tests: FAILED again ${f}`);
+  recordFailed(again);
   if (process.env.LAND_FLAKY_FILE) appendFileSync(process.env.LAND_FLAKY_FILE, flaky.map((f) => `${f}\n`).join(""));
   console.log(`land-rust-tests: rerun: ${flaky.length} passed (flaky), ${again.length} failed again`);
   return again.length ? 1 : 0;

@@ -24,6 +24,10 @@
 # writes is read by the other mid-run (vitest's setup builds are no-ops by then), at the price of
 # more load on timing-bound tests (#859), LAND_CHECK_NO_RERUN=1 (see below), LAND_CHECK_FAIL_FAST=1 (stop at the first failing step; by default every step runs and the
 # check fails at the end).
+# Rust tests run through cargo-nextest when it is installed (scripts/land-nextest.mjs), for speed:
+# the binaries are CI's, but each test runs in its own process, which can differ from CI's
+# `cargo test` for tests that share in-process state. LAND_RUST_RUNNER=cargo runs the binaries
+# themselves, CI's exact runner.
 # Reruns: when `rust tests` or `vitest` fails, what failed (those test binaries, those test files)
 # runs again once, serially, after the group, with nothing else running; the step passes if all
 # of it passes then and the rerun exits 0. A vitest run that reported an error outside any test
@@ -135,12 +139,32 @@ finish() {
   for f in "$results"/*.line; do [ -f "$f" ] && echo "  $(cat "$f")"; done
   if [ "$rc" = 0 ]; then echo "land-check: passed in $(fmt $(( $(date +%s) - t0 )))"
   else echo "land-check: FAILED (exit $rc) after $(fmt $(( $(date +%s) - t0 )))"; fi
-  if [ -s "$results/flaky" ]; then
-    # At most 10, so the summary above stays in the tail land-runner mails (its last 60 lines).
-    local total; total=$(grep -c . "$results/flaky" || true)
+  # The closing blocks: the tests that failed (of the steps that failed), then the flaky ones. With
+  # the summary above they fit the tail land-runner mails (its last 60 lines): at most 20 failed and
+  # 10 flaky, fewer when the summary is long, each list pointing at the log for the rest.
+  local id failed_list="$results/failed-tests" flaky_n=0 budget nfail cap fcap
+  : > "$failed_list"
+  for f in "$results"/*.failed; do
+    [ -f "$f" ] || continue
+    id=$(basename "$f" .failed)
+    [ "$(cat "$results/$id.rc" 2>/dev/null || echo 1)" = 0 ] || cat "$f" >> "$failed_list"
+  done
+  [ ! -s "$results/flaky" ] || flaky_n=$(grep -c . "$results/flaky" || true)
+  budget=$(( 60 - $(cat "$results"/*.line 2>/dev/null | wc -l) - 3 ))
+  fcap=$(( flaky_n > 10 ? 10 : flaky_n ))
+  nfail=$(grep -c . "$failed_list" || true)
+  cap=$(( budget - (flaky_n > 0 ? fcap + 2 : 0) - 2 ))
+  [ "$cap" -le 20 ] || cap=20
+  [ "$cap" -ge 1 ] || cap=1
+  if [ "$nfail" -gt 0 ]; then
+    echo "land-check: failed tests:"
+    head -n "$cap" "$failed_list" | sed 's/^/  FAILED: /'
+    if [ "$nfail" -gt "$cap" ]; then echo "  … and $((nfail - cap)) more: see the log"; fi
+  fi
+  if [ "$flaky_n" -gt 0 ]; then
     echo "land-check: flaky: these failed beside the other tests and passed when rerun alone:"
-    head -n 10 "$results/flaky" | sed 's/^/  FLAKY: /'
-    if [ "$total" -gt 10 ]; then echo "  … and $((total - 10)) more: see the FLAKY blocks in the log"; fi
+    head -n "$fcap" "$results/flaky" | sed 's/^/  FLAKY: /'
+    if [ "$flaky_n" -gt "$fcap" ]; then echo "  … and $((flaky_n - fcap)) more: see the FLAKY blocks in the log"; fi
   fi
   rm -rf "$results"
 }
@@ -154,7 +178,8 @@ step() { # name command
   echo
   echo "=== land-check: $name: $run"
   start=$(date +%s)
-  ( eval "$run" ) </dev/null || rc=$?
+  # shellcheck disable=SC2030 # each step's own file, for its subshell only
+  ( export LAND_FAILED_FILE="$results/$id.failed"; eval "$run" ) </dev/null || rc=$?
   took=$(fmt $(( $(date +%s) - start )))
   echo "$rc" > "$results/$id.rc"
   if [ "$rc" != 0 ]; then
@@ -226,7 +251,8 @@ rerun_step() { # id name rerun-command
   echo "=== land-check: $name: rerun of what failed, alone: $run"
   start=$(date +%s)
   : > "$results/$id.flaky"
-  ( export LAND_FLAKY_FILE="$results/$id.flaky"; eval "$run" ) </dev/null || rc=$?
+  # shellcheck disable=SC2031 # each step's own file, for its subshell only
+  ( export LAND_FLAKY_FILE="$results/$id.flaky" LAND_FAILED_FILE="$results/$id.failed"; eval "$run" ) </dev/null || rc=$?
   took=$(fmt $(( $(date +%s) - start )))
   if [ "$rc" = 0 ]; then
     count=$(grep -c . "$results/$id.flaky" || true)

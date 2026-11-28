@@ -52,6 +52,9 @@ export function failedFiles(report, cwd = process.cwd()) {
     }));
 }
 
+/** `file > test` names of failed files (the file alone when no test is named). */
+export const testNames = (files) => files.flatMap((f) => (f.tests.length ? f.tests.map((t) => `${f.file} > ${t}`) : [f.file]));
+
 /** The rerun's verdict: files that passed now (flaky) and those that did not. A rerun that exited
  * non-zero, or whose report is missing or does not list a file, passes none of them. */
 export function rerunVerdict(first, second, exit = 0) {
@@ -87,6 +90,8 @@ function vitest(report, args) {
       const status = code ?? (signal ? 128 : 1);
       log.end(() => {
         writeFileSync(`${report}.exit`, `${status}\n`);
+        const r = readJson(report);
+        if (r && process.env.LAND_FAILED_FILE) writeFileSync(process.env.LAND_FAILED_FILE, testNames(failedFiles(r)).map((n) => `${n}\n`).join(""));
         done(status);
       });
     });
@@ -118,13 +123,16 @@ async function rerun(report) {
   console.log(`land-vitest: rerunning ${failed.length} failed file(s), alone: ${failed.map((f) => f.file).join(" ")}`);
   const exit = await vitest(again, ["--passWithNoTests", ...failed.map((f) => f.file)]);
   const v = rerunVerdict(failed, readJson(again), exit);
-  const names = v.flaky.flatMap((f) => (f.tests.length ? f.tests.map((t) => `${f.file} > ${t}`) : [f.file]));
+  const names = testNames(v.flaky);
   for (const f of v.flaky) {
     console.log(`\nFLAKY: ${f.file}\n  failed beside the other tests, passed when rerun alone${f.tests.map((t) => `\n  - ${t}`).join("")}`);
   }
   for (const f of v.failed) console.log(`land-vitest: FAILED again ${f.file}${f.tests.length ? ` (${f.tests.join("; ")})` : ""}`);
   if (v.exitFailed) console.log(`land-vitest: the rerun exited ${exit}${unpinned(readFileSync(`${again}.log`, "utf8")) ? " with an error outside any test file" : ""}: it does not pass`);
   if (process.env.LAND_FLAKY_FILE) appendFileSync(process.env.LAND_FLAKY_FILE, names.map((n) => `${n}\n`).join(""));
+  // The tests that failed for good (land-check.sh's closing block): the vitest rerun's own run wrote
+  // its failures over the first run's; keep just the ones the step fails on.
+  if (process.env.LAND_FAILED_FILE) writeFileSync(process.env.LAND_FAILED_FILE, testNames(v.failed).map((n) => `${n}\n`).join(""));
   const ok = v.failed.length === 0 && !v.exitFailed;
   console.log(`land-vitest: rerun: ${v.flaky.length} file(s) passed (flaky), ${v.failed.length} failed again${v.exitFailed ? `, exit ${exit}` : ""}`);
   return ok ? 0 : 1;

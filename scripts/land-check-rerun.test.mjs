@@ -16,6 +16,7 @@ function setup() {
     "scripts/land-check.sh": here("land-check.sh"),
     "scripts/land-rust-tests.mjs": here("land-rust-tests.mjs"),
     "scripts/land-vitest.mjs": here("land-vitest.mjs"),
+    "scripts/land-nextest.mjs": here("land-nextest.mjs"),
     "crates/fin-a/Cargo.toml": "[package]\nname = \"fin-a\"\n",
     "crates/fin-a/tests/t.rs": "",
   });
@@ -44,7 +45,7 @@ function check({ root, target }, steps, env = {}) {
   const file = join(fixtureRoot({ "steps.tsv": `${steps.map((s) => s.join("\t")).join("\n")}\n` }), "steps.tsv");
   return spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
-    env: { ...process.env, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: target, CARGO_TARGET_DIR: target, ...env },
+    env: { ...process.env, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: target, CARGO_TARGET_DIR: target, LAND_RUST_RUNNER: "cargo", ...env },
   });
 }
 
@@ -174,7 +175,7 @@ test("some files pass on the rerun, one fails again: the check fails and the end
   const r = check(s, [step], env);
   assert.equal(r.status, 1);
   assert.match(r.stdout, new RegExp(`land-vitest: FAILED again ${B} \\(slow\\)`));
-  assert.match(r.stdout, new RegExp(`land-check: FAILED \\(exit 1\\).*\\nland-check: flaky: .*\\n {2}FLAKY: ${A} > ${BIND}\\n$`));
+  assert.match(r.stdout, new RegExp(`land-check: FAILED \\(exit 1\\).*\\nland-check: failed tests:\\n {2}FAILED: ${B} > slow\\nland-check: flaky: .*\\n {2}FLAKY: ${A} > ${BIND}\\n$`));
 });
 
 test("no vitest report means no rerun", { skip: SKIP }, () => {
@@ -228,4 +229,36 @@ test("the plan gives the two test steps their reruns, and only them", async () =
   assert.match(withRerun[0][1], /node scripts\/land-rust-tests\.mjs rerun$/);
   assert.match(withRerun[1][1], /node scripts\/land-vitest\.mjs rerun "\$LAND_VITEST_JSON"$/);
   assert.match(p.steps.find((x) => x.name === "vitest").run, /node scripts\/land-vitest\.mjs run "\$LAND_VITEST_JSON" --passWithNoTests/);
+});
+
+test("the end of a rejection names every failed test: Rust (binary + name) and vitest (file > name)", { skip: SKIP }, () => {
+  const s = setup();
+  testsList(s.root, s.target, [["t", binary(s.target, "broken", 5, s.log)], ["u", binary(s.target, "fine", 0, s.log)]]);
+  const [step, env] = fakeVitest(s, [failedA, failedA]);
+  const r = check(s, [RUST, step], env);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, new RegExp(`land-check: FAILED \\(exit 1\\) after .*\\nland-check: failed tests:\\n {2}FAILED: fin-a crates/fin-a/tests/t\\.rs \\(exit 1\\)\\n {2}FAILED: ${A} > ${BIND}\\n$`));
+  // Without a rerun the first run's failures are named.
+  const t = setup();
+  testsList(t.root, t.target, [["t", binary(t.target, "broken", 5, t.log)]]);
+  const q = check(t, [RUST], { LAND_CHECK_NO_RERUN: "1" });
+  assert.match(q.stdout, /land-check: failed tests:\n {2}FAILED: fin-a crates\/fin-a\/tests\/t\.rs\n$/);
+});
+
+test("the closing blocks are capped (20 failed, 10 flaky) so the summary and both fit the mailed 60 lines", { skip: SKIP }, () => {
+  const s = setup();
+  testsList(s.root, s.target, [
+    ...Array.from({ length: 25 }, (_, i) => [`b${i}`, binary(s.target, `bad${i}`, 5, s.log)]),
+    ...Array.from({ length: 12 }, (_, i) => [`f${i}`, binary(s.target, `flaky${i}`, 1, s.log)]),
+  ]);
+  const r = check(s, [RUST]);
+  assert.equal(r.status, 1);
+  const tail = r.stdout.trimEnd().split("\n");
+  const from = tail.findIndex((l) => l.startsWith("land-check summary"));
+  assert.ok(tail.length - from <= 60, `${tail.length - from} lines from the summary on`);
+  const end = tail.slice(from).join("\n");
+  assert.equal((end.match(/ {2}FAILED: /g) ?? []).length, 20);
+  assert.match(end, / {2}… and 5 more: see the log\n/);
+  assert.equal((end.match(/ {2}FLAKY: /g) ?? []).length, 10);
+  assert.match(end, / {2}… and 2 more: see the FLAKY blocks in the log$/);
 });
