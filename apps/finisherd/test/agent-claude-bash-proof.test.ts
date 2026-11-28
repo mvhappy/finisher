@@ -30,7 +30,9 @@ afterAll(() => {
 
 let tmp: string;
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), "agent-claude-bash-proof-")));
+  // A short root on macOS (#845): the host's socket must fit 103 bytes, and the default
+  // `/var/folders/…/T/` leaves too little for `<root>/hosts/fin-host-<hash>/p-<hex>.sock`.
+  tmp = realpathSync(mkdtempSync(process.platform === "darwin" ? "/tmp/fbp-" : join(tmpdir(), "agent-claude-bash-proof-")));
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 
