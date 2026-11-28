@@ -80,8 +80,9 @@ closed. A task that measures captions names catalog entries in `fonts`. Each ent
 pinned by the font catalog (SHA-256, size, upstream URLs at pinned commits, a licence from the
 catalog's own allow-list), fetched into the fixture cache at `<cache>/fonts/<sha256>` with `pnpm
 eval fixtures font <entry>` (hash-checked), and copied by the runner into the eval server's font
-cache before the server starts (`packages/eval/src/fonts.ts`). A font file missing from the cache
-skips the task (`skipped: font <entry>`), as a missing fixture does. `check` refuses an entry the
+cache before the server starts (`packages/eval/src/fonts.ts`). A font file missing from the cache,
+or one whose SHA-256 is not the pinned one, skips the task (`skipped: font <entry>`), as a missing
+fixture does. The fonts are copied once per server boot. `check` refuses an entry the
 catalog does not have.
 
 **Checks.** `pred` is one of a closed set (`type` in camelCase): `itemCount`, `itemAt`,
