@@ -32,6 +32,8 @@
 //! `video.encoder: "software"` takes no hardware encoder at all: with none left the codec is
 //! missing with reason `softwareOnly` (`details.reason: softwareOnly`, the `av1-web` offer).
 //!
+//! A backend in [`EXPORT_HELD_BACK`] is never a candidate (6E Task 33).
+//!
 //! The H.264 level depends on the output size and rate, so [`ExportEncoders`]' `level` is
 //! left to the caller, which knows them (`fit::h264_level`).
 
@@ -49,6 +51,15 @@ use crate::jobs::{
     QualifiedAdapter, QualifiedEncoder,
 };
 use crate::{AudioCodec, VideoCodec};
+
+/// **The switch (6E Task 33, the judge's ruling of 2026-11-28; spec 6 §6.1):** the hardware
+/// encoders an export, and the QA render that follows it, never takes, qualified or not, as if
+/// the answer did not list them. Proxies don't go through this choice and still take them.
+/// Microsoft's AVC DX12 encoder (`mf-dx12`) is held back until the owner rules on
+/// re-signalling the H.264 level: its first IDR on light grain breaks High 4.0's MinCR, so
+/// today's interim (an export that breaks its level fails, `ENCODE_FAILED {reason: level}`)
+/// would fail Windows exports that `mf-ms` makes. The owner's answer is this one line.
+pub const EXPORT_HELD_BACK: &[&str] = &["mf-dx12"];
 
 /// The capability answer the choice reads.
 #[derive(Debug, Clone, Copy)]
@@ -321,6 +332,7 @@ fn video(
     let mut refused = None;
     let allowed: Vec<(String, VendorClass, bool)> = listed
         .into_iter()
+        .filter(|(name, _, _)| !EXPORT_HELD_BACK.contains(&name.as_str()))
         .filter(
             |(_, class, _)| match encoder_allowed(*class, codec, purpose) {
                 Ok(()) => true,

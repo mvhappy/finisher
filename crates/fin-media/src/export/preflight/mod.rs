@@ -252,7 +252,7 @@ fn template(f: &PreflightFacts, r: &mut PreflightReport) -> Option<Shape> {
         Ok(size) => {
             let video = fit::bitrate(t, size, rate);
             if t.video.codec == VideoCodec::H264 {
-                match fit::h264_level(size, rate, video) {
+                match fit::h264_level(size, rate, video, t.video.profile) {
                     Err(e) => errs.push(level_refusal(t, e, fit::H264_MAX_LEVEL)),
                     Ok(level) => {
                         let backends: Vec<&str> = (chosen.iter())
