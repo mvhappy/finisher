@@ -79,8 +79,8 @@ export const CLIPPY_HOOK_LINES = {
   "fin-jobhost": "cargo clippy -p fin-jobhost --all-targets --features test-hooks -- -D warnings",
   "fin-workers": "cargo clippy -p fin-workers --all-targets --features test-hooks -- -D warnings",
 };
-/** vitest's reporters in the land check: the default one, and the JSON report land-vitest.mjs reads. */
-export const VITEST_REPORT = '--reporter=default --reporter=json --outputFile.json="$LAND_VITEST_JSON"';
+/** The land check's vitest run (land-vitest.mjs): vitest with a JSON report and its output kept for the rerun. */
+export const VITEST_RUN = 'node scripts/land-vitest.mjs run "$LAND_VITEST_JSON" --passWithNoTests';
 /** Members CI builds but never tests (`cargo build --release -p fin-store-xhost`). */
 export const UNTESTED = new Set(["fin-store-xhost"]);
 /** What the real-font and server tests read (ci.yml "Rust tests"); the cache path is the runner's. */
@@ -327,8 +327,8 @@ export function steps(sel, { crates, packages }) {
   if (tsTests) {
     const dirs = sel.allPackages ? "" : ` ${packages.filter((p) => sel.packages.includes(p.name)).map((p) => p.dir).join(" ")}`;
     const env = `${sel.wasm ? "FIN_REQUIRE_WASM=1 " : ""}FIN_REQUIRE_SERVER=1 `;
-    // The JSON report beside the default one names the failed files for the rerun.
-    add("vitest", `${env}pnpm exec vitest run --passWithNoTests ${VITEST_REPORT}${dirs}`, "tests", `${env}node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"`);
+    // The JSON report beside the default output names the failed files for the rerun.
+    add("vitest", `${env}${VITEST_RUN}${dirs}`, "tests", `${env}node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"`);
   }
   // Every default member's doc tests: a `-p` subset would resolve other features (and rebuild).
   if (defaultPicked.length > 0) add("doc tests", `${RUST_ENV} cargo test --release --doc`);

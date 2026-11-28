@@ -26,7 +26,8 @@
 # check fails at the end).
 # Reruns: when `rust tests` or `vitest` fails, what failed (those test binaries, those test files)
 # runs again once, serially, after the group, with nothing else running; the step passes if all
-# of it passes then. A deterministic failure fails twice and still rejects; only a test that fails
+# of it passes then and the rerun exits 0. A vitest run that reported an error outside any test
+# file (unhandled errors, a crashed worker) is not rerun: the rerun could not see it again. A deterministic failure fails twice and still rejects; only a test that fails
 # under the group's load and passes alone is absorbed, and never silently: its summary line reads
 # `ok (N failed then passed on rerun: …)`, the log has a `FLAKY: …` block for each, and the last
 # lines of the output (what land-runner mails on a rejection) list them. Gates, clippy, builds
@@ -135,8 +136,11 @@ finish() {
   if [ "$rc" = 0 ]; then echo "land-check: passed in $(fmt $(( $(date +%s) - t0 )))"
   else echo "land-check: FAILED (exit $rc) after $(fmt $(( $(date +%s) - t0 )))"; fi
   if [ -s "$results/flaky" ]; then
+    # At most 10, so the summary above stays in the tail land-runner mails (its last 60 lines).
+    local total; total=$(grep -c . "$results/flaky" || true)
     echo "land-check: flaky: these failed beside the other tests and passed when rerun alone:"
-    sed 's/^/  FLAKY: /' "$results/flaky"
+    head -n 10 "$results/flaky" | sed 's/^/  FLAKY: /'
+    if [ "$total" -gt 10 ]; then echo "  … and $((total - 10)) more: see the FLAKY blocks in the log"; fi
   fi
   rm -rf "$results"
 }
@@ -207,6 +211,9 @@ if [ "${LAND_CHECK_SKIP_SETUP:-0}" != 1 ]; then
   step "submodules" "git submodule update --init --recommend-shallow --jobs 4"
   step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
 fi
+# A list of failed binaries an earlier landing left (or a `run` that died before writing its own)
+# is never rerun.
+rm -f "$CARGO_TARGET_DIR/land-tests-failed.json"
 # Every planned step runs even after one failed (unless LAND_CHECK_FAIL_FAST=1), so a rejection
 # names every failure at once; the check fails at the end.
 failed=0
@@ -230,6 +237,8 @@ rerun_step() { # id name rerun-command
     echo "--- land-check: $name passed on its rerun in $took; flaky: $names"
     return 0
   fi
+  # What passed on the rerun is still named, though the step fails on the rest.
+  cat "$results/$id.flaky" >> "$results/flaky"
   printf '%-22s FAILED (exit %s), and again on its rerun' "$name" "$first" > "$results/$id.line"
   echo "--- land-check: $name FAILED again on its rerun after $took"
   return 1

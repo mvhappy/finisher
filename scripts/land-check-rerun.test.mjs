@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { failedFiles, rerunVerdict } from "./land-vitest.mjs";
+import { failedFiles, rerunVerdict, unpinned } from "./land-vitest.mjs";
 
 const SKIP = process.platform === "win32" && "bash runner";
 const here = (f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
@@ -97,52 +97,126 @@ test("only test steps rerun: a failed gate fails at once", { skip: SKIP }, () =>
 const report = (root, files) => JSON.stringify({
   testResults: files.map(([f, tests]) => ({ name: join(root, f), status: tests.some(([, st]) => st === "failed") ? "failed" : "passed", assertionResults: tests.map(([t, st]) => ({ fullName: t, status: st })) })),
 });
+const A = "apps/finisherd/test/projects.test.ts";
+const B = "apps/finisherd/test/other.test.ts";
+const BIND = "a bind during a client's long call";
 
-/** The check's vitest step (writes the report, fails) and a fake `vitest` for its rerun. */
-function vitest(s, rerunFails) {
-  const first = report(s.root, [["apps/finisherd/test/projects.test.ts", [["a bind during a client's long call", "failed"], ["other", "passed"]]], ["apps/finisherd/test/ok.test.ts", [["fine", "passed"]]]]);
-  writeFileSync(join(s.target, "first.json"), first);
-  const again = report(s.root, [["apps/finisherd/test/projects.test.ts", [["a bind during a client's long call", rerunFails ? "failed" : "passed"], ["other", "passed"]]]]);
-  writeFileSync(join(s.target, "again.json"), again);
-  const fake = join(s.target, "vitest");
-  writeFileSync(fake, `#!/bin/sh\necho "vitest $*" >> ${s.log}\nfor a; do case "$a" in --outputFile.json=*) cp ${join(s.target, "again.json")} "\${a#--outputFile.json=}";; esac; done\nexit ${rerunFails ? 1 : 0}\n`);
+/**
+ * A fake `vitest`: its n-th call writes `calls[n].report` as the JSON report, prints
+ * `calls[n].output` and exits `calls[n].exit`. Returns the check's vitest step and its env.
+ */
+function fakeVitest(s, calls) {
+  const dir = fixtureRoot({});
+  calls.forEach((c, i) => {
+    writeFileSync(join(dir, `report-${i + 1}.json`), report(s.root, c.report));
+    writeFileSync(join(dir, `out-${i + 1}.txt`), c.output ?? " Test Files  1 failed\n");
+  });
+  const fake = join(dir, "vitest");
+  const exits = calls.map((c, i) => `${i + 1}) exit ${c.exit} ;;`).join(" ");
+  writeFileSync(fake, `#!/bin/sh
+n=$(cat ${dir}/count 2>/dev/null || echo 0); n=$((n + 1)); echo $n > ${dir}/count
+echo "vitest $*" >> ${s.log}
+for a; do case "$a" in --outputFile.json=*) cp ${dir}/report-$n.json "\${a#--outputFile.json=}";; esac; done
+cat ${dir}/out-$n.txt
+case $n in ${exits} esac
+`);
   chmodSync(fake, 0o755);
-  return [["vitest", "tests", `cp ${join(s.target, "first.json")} "$LAND_VITEST_JSON"; exit 1`, 'node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"'], { LAND_VITEST_CMD: fake }];
+  const step = ["vitest", "tests", 'node scripts/land-vitest.mjs run "$LAND_VITEST_JSON" --passWithNoTests', 'node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"'];
+  return [step, { LAND_VITEST_CMD: fake }];
 }
+const calls = (s) => readFileSync(s.log, "utf8").trim().split("\n");
+const failedA = { report: [[A, [[BIND, "failed"], ["other", "passed"]]], [B, [["fine", "passed"]]]], exit: 1 };
 
 test("a vitest file that fails beside the group and passes alone: the check passes and names the test", { skip: SKIP }, () => {
   const s = setup();
-  const [step, env] = vitest(s, false);
+  const [step, env] = fakeVitest(s, [failedA, { report: [[A, [[BIND, "passed"], ["other", "passed"]]]], exit: 0 }]);
   const r = check(s, [step], env);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  // Only the failed file ran again.
-  assert.match(readFileSync(s.log, "utf8"), /^vitest run --passWithNoTests --reporter=default --reporter=json --outputFile\.json=\S+ apps\/finisherd\/test\/projects\.test\.ts\n$/);
-  assert.match(summary(r), /vitest +ok \(1 failed then passed on rerun: apps\/finisherd\/test\/projects\.test\.ts > a bind during a client's long call\)/);
-  assert.match(r.stdout, /\nFLAKY: apps\/finisherd\/test\/projects\.test\.ts\n.*\n {2}- a bind during a client's long call/);
-  assert.match(r.stdout, /FLAKY: apps\/finisherd\/test\/projects\.test\.ts > a bind during a client's long call\n$/);
+  assert.match(calls(s)[1], new RegExp(`^vitest run --reporter=default --reporter=json --outputFile\\.json=\\S+ --passWithNoTests ${A}$`), "only the failed file ran again");
+  assert.match(summary(r), new RegExp(`vitest +ok \\(1 failed then passed on rerun: ${A} > ${BIND}\\)`));
+  assert.match(r.stdout, new RegExp(`\\nFLAKY: ${A}\\n.*\\n {2}- ${BIND}`));
+  assert.match(r.stdout, new RegExp(`FLAKY: ${A} > ${BIND}\\n$`));
 });
 
-test("a vitest file that fails twice fails the check, naming it; no report means no rerun", { skip: SKIP }, () => {
+test("a vitest file that fails twice fails the check, naming it", { skip: SKIP }, () => {
   const s = setup();
-  const [step, env] = vitest(s, true);
+  const [step, env] = fakeVitest(s, [failedA, failedA]);
   const r = check(s, [step], env);
   assert.equal(r.status, 1);
-  assert.match(r.stdout, /land-vitest: FAILED again apps\/finisherd\/test\/projects\.test\.ts \(a bind during a client's long call\)/);
+  assert.match(r.stdout, new RegExp(`land-vitest: FAILED again ${A} \\(${BIND}\\)`));
   assert.match(summary(r), /vitest +FAILED \(exit 1\), and again on its rerun/);
+});
+
+test("a rerun whose files all pass but which exits non-zero (an unhandled error) does not pass", { skip: SKIP }, () => {
+  const s = setup();
+  const [step, env] = fakeVitest(s, [failedA, { report: [[A, [[BIND, "passed"]]]], exit: 1, output: "⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯\n      Errors  1 error\n" }]);
+  const r = check(s, [step], env);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /land-vitest: the rerun exited 1 with an error outside any test file: it does not pass/);
+  assert.match(summary(r), /vitest +FAILED \(exit 1\), and again on its rerun/);
+});
+
+test("a first run with an error outside any test file is not rerun, even when a file also failed", { skip: SKIP }, () => {
+  for (const marker of ["⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯", "      Errors  1 error", "Caused by: Error: Worker exited unexpectedly with signal SIGKILL", "⎯⎯⎯⎯⎯ Uncaught Exception ⎯⎯⎯⎯⎯"]) {
+    const s = setup();
+    const [step, env] = fakeVitest(s, [{ ...failedA, output: ` FAIL  ${A}\n${marker}\n` }, { report: [[A, [[BIND, "passed"]]]], exit: 0 }]);
+    const r = check(s, [step], env);
+    assert.equal(r.status, 1, marker);
+    assert.equal(calls(s).length, 1, `${marker}: no rerun`);
+    assert.match(r.stdout, /reported an error outside any test file .*: a rerun of the failed files would not see it, so no rerun/, marker);
+  }
+});
+
+test("some files pass on the rerun, one fails again: the check fails and the end still names the flaky ones", { skip: SKIP }, () => {
+  const s = setup();
+  const both = { report: [[A, [[BIND, "failed"]]], [B, [["slow", "failed"]]]], exit: 1 };
+  const [step, env] = fakeVitest(s, [both, { report: [[A, [[BIND, "passed"]]], [B, [["slow", "failed"]]]], exit: 1 }]);
+  const r = check(s, [step], env);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, new RegExp(`land-vitest: FAILED again ${B} \\(slow\\)`));
+  assert.match(r.stdout, new RegExp(`land-check: FAILED \\(exit 1\\).*\\nland-check: flaky: .*\\n {2}FLAKY: ${A} > ${BIND}\\n$`));
+});
+
+test("no vitest report means no rerun", { skip: SKIP }, () => {
   const t = setup();
   const n = check(t, [["vitest", "tests", "exit 1", 'node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"']]);
   assert.equal(n.status, 1);
   assert.match(n.stdout, /no report at .*: nothing to rerun/);
 });
 
-test("land-vitest's pure parts: failed files with their tests; a file the rerun did not run is no pass", () => {
+test("an earlier landing's list of failed binaries is never rerun (a run that dies early writes none)", { skip: SKIP }, () => {
+  const s = setup();
+  const exe = binary(s.target, "old", 0, s.log);
+  writeFileSync(join(s.target, "land-tests-failed.json"), JSON.stringify({ tests: [{ crate: "fin-a", manifest: join(s.root, "crates/fin-a/Cargo.toml"), target: "t", src: join(s.root, "crates/fin-a/tests/t.rs"), exe }], linked: [] }));
+  const r = check(s, [["rust tests", "tests", "exit 1", "node scripts/land-rust-tests.mjs rerun"]]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /no land-tests-failed\.json .*: nothing to rerun/);
+  assert.throws(() => readFileSync(s.log, "utf8"), /ENOENT/, "the old binary never ran");
+});
+
+test("the final lines name at most 10 flakes, then point at the log", { skip: SKIP }, () => {
+  const s = setup();
+  testsList(s.root, s.target, Array.from({ length: 12 }, (_, i) => [`t${i}`, binary(s.target, `f${i}`, 1, s.log)]));
+  const r = check(s, [RUST]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const tail = r.stdout.slice(r.stdout.indexOf("land-check: flaky:"));
+  assert.equal((tail.match(/ {2}FLAKY: /g) ?? []).length, 10);
+  assert.match(tail, / {2}… and 2 more: see the FLAKY blocks in the log\n$/);
+  assert.match(summary(r), /rust tests +ok \(12 failed then passed on rerun: /);
+});
+
+test("land-vitest's pure parts: failed files, unpinned-error markers, the rerun's verdict", () => {
   const r = JSON.parse(report("/r", [["a.test.ts", [["x", "failed"]]], ["b.test.ts", [["y", "passed"]]]]));
   assert.deepEqual(failedFiles(r, "/r"), [{ file: "a.test.ts", tests: ["x"] }]);
+  assert.equal(unpinned("\u001b[31m⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯\u001b[39m\n"), "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯");
+  assert.equal(unpinned(" Test Files  1 failed | 3 passed\n      Tests  1 failed\n"), null);
   const first = [{ file: "a.test.ts", tests: ["x"] }];
   const cwd = process.cwd();
-  assert.deepEqual(rerunVerdict(first, { testResults: [{ name: join(cwd, "a.test.ts"), status: "passed" }] }), { flaky: first, failed: [] });
-  assert.deepEqual(rerunVerdict(first, { testResults: [] }), { flaky: [], failed: first });
-  assert.deepEqual(rerunVerdict(first, null), { flaky: [], failed: first });
+  const passed = { testResults: [{ name: join(cwd, "a.test.ts"), status: "passed" }] };
+  assert.deepEqual(rerunVerdict(first, passed, 0), { flaky: first, failed: [], exitFailed: false });
+  assert.deepEqual(rerunVerdict(first, passed, 1), { flaky: first, failed: [], exitFailed: true });
+  assert.deepEqual(rerunVerdict(first, { testResults: [] }, 0), { flaky: [], failed: first, exitFailed: false });
+  assert.deepEqual(rerunVerdict(first, null, 1), { flaky: [], failed: first, exitFailed: true });
 });
 
 test("the plan gives the two test steps their reruns, and only them", async () => {
@@ -153,5 +227,5 @@ test("the plan gives the two test steps their reruns, and only them", async () =
   assert.deepEqual(withRerun.map(([n]) => n), ["rust tests", "vitest"]);
   assert.match(withRerun[0][1], /node scripts\/land-rust-tests\.mjs rerun$/);
   assert.match(withRerun[1][1], /node scripts\/land-vitest\.mjs rerun "\$LAND_VITEST_JSON"$/);
-  assert.match(p.steps.find((x) => x.name === "vitest").run, /--reporter=default --reporter=json --outputFile\.json="\$LAND_VITEST_JSON"/);
+  assert.match(p.steps.find((x) => x.name === "vitest").run, /node scripts\/land-vitest\.mjs run "\$LAND_VITEST_JSON" --passWithNoTests/);
 });
