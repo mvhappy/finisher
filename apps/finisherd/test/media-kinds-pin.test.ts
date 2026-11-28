@@ -123,7 +123,8 @@ describe("media kinds", () => {
       svgChecks: every.svgChecks,
       templateChecks: every.templateChecks,
       templateJobs: every.templateJobs,
-      projects: { onBranch, dirOf },
+      // The registry's open on demand: a rerun after a restart commits a project no client reopened (#863).
+      projects: { onBranch, dirOf, ensure: matteReads.ensure },
     });
     expect(renderKindDeps({ serverData: "/sd", projects: { prepareMediaJob: unused, dirOf, onBranch } })).toStrictEqual({ serverData: "/sd", projects: { onBranch, dirOf } });
     expect(renderKindDeps({ ...every, projects: { prepareMediaJob: unused, dirOf } })).toBeUndefined();
