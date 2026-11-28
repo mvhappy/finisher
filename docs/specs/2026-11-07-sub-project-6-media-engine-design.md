@@ -1626,3 +1626,86 @@ The plan's "Needs macOS or Windows" rows are tracked on the backlog issues, one 
 - Validation: hardware Vulkan rows (#269); `layers` T0 for other machine classes (#272) and from CI with `E2E_LAYERS_REQUIRE_T0=1` (#273); macOS (#235) and Windows (#234).
 - Tooling: a `fin` command for adjustment layers (#270); `fin-workers`' `main.rs` usage (#271); `corpus_layers` expected skips (#274).
 - The jobs chain's per-kind reader fence (#8).
+
+## 30. Sub-batch 6F: macOS arm64 host (plan Task 24, 2026-11-28)
+
+Plan Task 24 (#810) of `docs/superpowers/plans/2026-11-15-sub-project-6f-preview.md`. §29 is plan Task 27's record of 6F as built; this section is the macOS host's rows, which §29's "recorded for other hosts" list points to for macOS. Every row below ran through `pnpm --filter @finisher/preview harness` (Playwright) with `FIN_REQUIRE_BROWSER_GPU=1` unless it says otherwise.
+
+**Host.** An Apple M4 Mac laptop (10-core CPU, 10-core GPU, 24 GB, the M-series reference machine class of §14), macOS 27.0.1 (26A434), Apple clang 21.0.0. The machine is shared with other agents; the load average is given with each timing row. The session was locked and the built-in display asleep throughout, so nothing here is a glass measurement, and Chromium's frame clock is not the panel's vsync.
+
+**Shells.** Playwright's `chromium-headless-shell` r1254 (158.0.8127.18) and Electron 45.2.3 (Chrome 156.0.8078.80), default and with the release's open-codecs `libffmpeg.dylib` swapped in (SHA-256 `61c9c2ac…cdd45f8`, the darwin-arm64 record of `third_party/preview-tools.json`, checked by `electron_open_codecs_swapped`). WebGPU is Metal in all three: adapter `apple` / `metal-3`, not a fallback adapter, canvas format `bgra8unorm`.
+
+### 30.1 Defects found on this host and fixed
+
+| Found by | Defect | Fix |
+|---|---|---|
+| `webgpu_adapter_reported` | The headless shell keeps its GPU off on macOS, so WebGPU fell back to SwiftShader and every Chromium row ran on the CPU (the row only checked that a vendor was named). | `--enable-gpu` on macOS in `fixtures.ts` `gpuArgs` and the e2e `browserArgs`; the row refuses a fallback adapter on macOS (`c8abe121a`). |
+| The open-codecs shell | It skipped off Linux: the loaded library was read from `/proc/self/maps` only. | Read from Node's report (`sharedObjects`) on macOS; Electron's bundle is ad-hoc signed without library validation, so the swapped dylib loads (`c8abe121a`). |
+| `dist_loads_without_node_modules` (unit test over a built `dist/`) | Task 21's harness rows name the test-only parity build (`parity-wasm/`), which is never in `dist/`, and the check called them missing files; step 1 of `pnpm e2e -- preview` runs the same check over a copy of the same `dist/`. | References under `parity-wasm/` are skipped (`2b7879274`). |
+| `sampling_rule_frame_ids` | Every clip was `PROXY_UNAVAILABLE`. Decision 8's probe had no caller, so the compositor's decoder pool always asked for AV1, while the server here makes H.264 proxies (VideoToolbox) and no AV1 proxy existed. | The render worker probes once (`probe.ts` `proxyCodecHere`) and opens the provider with `preferredCodec(probe, shell)`; the row logs the codec: **H.264** in every shell here (`756404dca`). |
+| `plays_reel_60s_no_errors` | One 128-frame audio underrun at 1.853 s (`PREVIEW_STALLED {what: audio}`) in every shell: the audio feeder asked for the AV1 `540` proxy and polled while one was encoded for its audio alone. | The feeder names no codec and takes the server's own proxy (the Opus track is the same in either); the player's report names the pool's codec (`ProviderReport.codec`) (`bccfad10b`). |
+| `plays_reel_60s_no_errors` in a full run | fin-node reads its binary folder once per process; any spec's RPC (the credential proof) loads the production build first, so the reel's test-hooks import found no `testHooks` (not macOS-specific). | The reel writes its fixtures in a child process (`e968323aa`). |
+
+New row: `specs/h264.spec.ts` (`36d1fc323`), §30.4.
+
+### 30.2 The whole harness
+
+Every spec in Chromium, Electron and Electron open-codecs, after the fixes and with the skew rows' builds made (`scripts/build-skew-client.mjs`, `scripts/build-skew-next.mjs --class additive|breaking`): **136 passed, 5 skipped, 0 failed** (11.2 min, 2026-11-28 03:09–03:20 CET, load 16.8 falling to 5.7; timing not strict). The skips are by design: `electron_open_codecs_swapped` in Chromium, and `t2` in the two Electron shells (T2 runs in Chromium only). The first full run, before the reel fix and the skew builds, failed 33: the 30 skew rows on their missing builds and the reel row 3 times.
+
+### 30.3 Parity on Metal
+
+The same numbers in all three shells (2026-11-28, about 02:24 CET).
+
+| Row | Result |
+|---|---|
+| `external_copy_t1` (which ingest macOS takes) | **`planes`** in every shell. Unlike Linux, the copy itself succeeds in both Electron builds too, but it is outside T1: filling the frame 36.67–36.72 dB, placed 32.57–32.71 dB, max \|Δ\| 98–108, over 2/255 1.5–6.7 %; an `ImageBitmap` copy is the same. That matches the SwiftShader numbers of §29: the browser's YUV conversion, not the GPU. |
+| Planes ingest against the native CPU reference of dav1d's planes (4 frames × 2 plans) | 61.12–61.60 dB filling, 61.92–62.14 dB placed, max \|Δ\| 1, over 2/255 0. |
+| T1, 6A corpus (40) | min **58.23 dB** (`dissolve-0.5`), max \|Δ\| 1, over 2/255 0; 1 byte-equal. |
+| T1, picture cases (16) | min **61.51 dB** (`colour-adjust-gradient`), max \|Δ\| 1; 2 byte-equal. |
+| T1, 6D layer frames (178) | min **57.84 dB** (`24-frame-blend@1/30`), max \|Δ\| 1; 11 byte-equal. |
+| T0 in the page | 298 cases equal the native reference; 85 equal the committed goldens (16 native-only, as §29). |
+| Transition ends | 64 of 64 equal their side on the GPU and in the reference. |
+| Lottie upload (`lottie_frame_upload_t1`) | 56.09 dB filling, 66.70 dB placed, max \|Δ\| 1. |
+| T3 (`t3_av1_decode_bit_exact`) | The browser's AV1 I420 planes equal dav1d's, 24 + 12 frames. |
+| Frame ids through the pool (`frame_ids_through_proxy_midpoints`) | 70 probe times forward and backward, 23 dragged, all as `frame_at`. |
+| Sampling (`sampling_rule_frame_ids`) | Reel 36 probes, VFR rotated 18: native time, preview time and frame id agree in every shell, through the H.264 proxies VideoToolbox made. |
+
+**T2 with Apple clang.** `t2_native` built with Apple clang 21.0.0 (thorvg v1.1.3 `589bc412`) against dotlottie-web 0.82.1 in Chromium: **504 frames, all 504 byte-identical** (pixel-identical, minimum PSNR infinite), corpus v1 (2026-11-28 02:27 CET). dotlottie-web's renderer is CPU wasm, so its output is the Linux run's (§29.3, also 504 of 504); the native side built with Apple clang equals it as the Linux build does.
+
+### 30.4 H.264 decode through VideoToolbox (spec §12 *(verify)*)
+
+`specs/h264.spec.ts`: two frame-id clips encoded at run time by VideoToolbox (`make_fixture --codec h264`, 1920 × 1080, 60 frames at 30 fps, one with B-frames), demuxed by fin-wasm, decoded by `VideoDecoder`; the decoder named by Chromium's media log over CDP. Run with `FIN_REQUIRE_HW_DECODE=1` (2026-11-28 02:22 CET, load 3.6–4.3).
+
+| Shell | No preference / `prefer-hardware` | `prefer-software` (recorded only) |
+|---|---|---|
+| Chromium | `VideoToolboxVideoDecoder`, platform decoder; NV12; 60 of 60 frames, in presentation order, each its own id; both clips | `FFmpegVideoDecoder`, both clips correct |
+| Electron | the same | `FFmpegVideoDecoder`, both clips correct |
+| Electron open-codecs | **the same: hardware H.264 decode works** | refused (`OperationError: Unsupported configuration`): no software H.264 |
+
+**Answer to §12's *(verify)* for Electron 45.2.3 on macOS arm64: yes**, WebCodecs hardware H.264 decode works with the open-codecs ffmpeg build. There is no software fallback in that build, yet its `isConfigSupported` answered `true` for `avc1` with `prefer-software`: the hints are not proof, as Decision 8 says, and the pool's decode check is what catches it. Decode wall time for the 60 frames: 31–91 ms (informational).
+
+### 30.5 §14 preview rows with `FIN_STRICT_TIMING=1`
+
+`budgets av-sync` in the three shells, twice, each started at a 1-minute load under 2 with no other heavy build running: run 1 at 03:22 CET (load 1.80 at the start, 4.69 at the end, the run's own), run 2 at 03:26 CET (load 1.91, 1.88). The rows play the generated flash/beep project with the `serverFrames` provider (§29.4). Values are run 1 / run 2.
+
+| Row (§14 bound) | Chromium | Electron | Electron open-codecs |
+|---|---|---|---|
+| rAF drop fraction (≤ 0.005) | 0.005 / **0.0066** (3 / 4 rAFs missed) | 0 / 0 | 0 / 0 |
+| Scrub p95 of 40 (≤ 120 ms; reference 50 ms) | 46.1 / 57.7 ms | 45.6 / 45.8 ms | 45.7 / 46.7 ms |
+| Scrub cold first / p50 | 6.3 / 1.7 ms; 83.6 / 50.2 ms | 5.9 / 2.0 ms; 6.4 / 2.2 ms | 5.0 / 1.9 ms; 7.3 / 2.0 ms |
+| Quantum p99, 8 items, 8 stretched (≤ 1,500 µs; reference 500 µs) | **2,405 / 2,585 µs** | **2,590 / 2,595 µs** | **2,595 / 2,440 µs** |
+| Quantum p99, 8 items, none stretched | 105 / 110 µs | 105 / 110 µs | 115 / 110 µs |
+| A/V in page, p95 \|offset\| of on-time frames (CI ±1 frame: 33.3 ms) | 22.6 / 11.4 ms | 21.9 / 10.0 ms | 5.2 / 15.2 ms |
+| A/V late fraction | 0.21 / 0.22 | 0.21 / 0.26 | 0.21 / 0.21 |
+| A/V glass p95 (≤ 16 ms) | not measured (§30.6) | not measured | not measured |
+| Composite GPU p95 (≤ 12 ms) | not measured: the `serverFrames` provider | not measured | not measured |
+
+- **Fails §14:** the quantum p99 with 8 stretched items is about 1.7× the 1,500 µs bound in every shell, so the player takes `audioPath: mixAhead` there (Decision 14; `quantum_budget_and_mix_ahead_switch` switches at 4 stretched items: 1,275–1,320 µs p99). Unstretched, 8 items cost 105–115 µs, inside the 500 µs reference. Chromium's headless rAF missed 3–4 of about 600 frames (0.005–0.0066), on the bound in one run and over it in the other two (the full run too); Electron missed none. With the display asleep these are the compositor's own frame clock, not vsync.
+- **Passes §14:** scrub p95 in every shell (45.6–57.7 ms, about the 50 ms reference), and the in-page A/V budget.
+- Chromium's second scrub run (cold 83.6 ms, p50 50.2 ms) is out of line with the other five; both of its runs are recorded.
+
+### 30.6 Owed
+
+- **A/V latency on the glass with ScreenCaptureKit** (compensated \|offset\| p95 ≤ 16 ms) and **the macOS display constant re-measured** (`src/clock/display-constants.ts` keeps arch §27.2's +1.75 ms): owed, the session was locked and the display asleep, so there was no panel to capture. The procedure is `packages/preview/harness/av-capture/README.md`; no capture tool for it is in the tree yet. This process already has Screen Recording permission (`CGPreflightScreenCaptureAccess` answered true).
+- **The 8 GB M1 (D31 minimum): owed: no host.** None of the §14 rows ran on one.
+- **§14's playback row** (1080p proxy, 5 layers, captions and a Lottie at 60 fps, ≤ 0.1 % drops) and **the composite GPU time** need the compositor provider measured on that scene. The budget rows measure the flash/beep project on `serverFrames` (§29.4), so neither is a number here.
