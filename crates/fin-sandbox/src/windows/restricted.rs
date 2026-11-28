@@ -64,29 +64,40 @@ fn tree_sddl(user: &str) -> String {
     format!("D:P(A;;GA;;;{user})(A;;GA;;;SY)")
 }
 
+/// `r` with the Win32 call that failed named (the launcher reports it as `need`).
+fn at<T>(what: &str, r: io::Result<T>) -> io::Result<T> {
+    r.map_err(|e| io::Error::new(e.kind(), format!("{what}: {e}")))
+}
+
 /// A restricted primary copy of this process's token: the logon SID deny-only, the default
 /// DACL the user's and `SYSTEM`'s (module docs).
 pub fn token() -> io::Result<OwnedHandle> {
     let mut tok: HANDLE = null_mut();
     // SAFETY: the pseudo-handle of this process and a valid out-pointer.
-    check(unsafe {
-        OpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_DUPLICATE
-                | TOKEN_QUERY
-                | TOKEN_ASSIGN_PRIMARY
-                | TOKEN_ADJUST_DEFAULT
-                | READ_CONTROL
-                | WRITE_DAC,
-            &mut tok,
-        )
-    })?;
+    at(
+        "OpenProcessToken",
+        check(unsafe {
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_DUPLICATE
+                    | TOKEN_QUERY
+                    | TOKEN_ASSIGN_PRIMARY
+                    | TOKEN_ADJUST_DEFAULT
+                    | READ_CONTROL
+                    | WRITE_DAC,
+                &mut tok,
+            )
+        }),
+    )?;
     let tok = owned(tok)?;
     let tree = Descriptor::parse(&tree_sddl(&current_user()?.string()))?;
     // This launcher's own default DACL first: the restricted token object and the program's
     // process take it, and a hardened `finisherd`'s (the logon SID only) would leave the tree
     // unable to query its own token (#189 review).
-    set_token_default_dacl(&tok, &tree)?;
+    at(
+        "the launcher's default DACL",
+        set_token_default_dacl(&tok, &tree),
+    )?;
     let logon = logon_sid()?;
     let disable = [SID_AND_ATTRIBUTES {
         Sid: logon.as_psid(),
@@ -114,26 +125,35 @@ pub fn token() -> io::Result<OwnedHandle> {
     // SAFETY: our token, one SID to disable and the restricting SIDs, which outlive the call,
     // every privilege but `SeChangeNotifyPrivilege` deleted (an elevated `finisherd` would
     // otherwise hand the tree SeDebug, SeBackup and the rest), a valid out-pointer.
-    check(unsafe {
-        CreateRestrictedToken(
-            raw(&tok),
-            DISABLE_MAX_PRIVILEGE,
-            1,
-            disable.as_ptr(),
-            0,
-            null(),
-            restricting_list.len() as u32,
-            restricting_list.as_ptr(),
-            &mut restricted,
-        )
-    })?;
+    at(
+        "CreateRestrictedToken",
+        check(unsafe {
+            CreateRestrictedToken(
+                raw(&tok),
+                DISABLE_MAX_PRIVILEGE,
+                1,
+                disable.as_ptr(),
+                0,
+                null(),
+                restricting_list.len() as u32,
+                restricting_list.as_ptr(),
+                &mut restricted,
+            )
+        }),
+    )?;
     let restricted = owned(restricted)?;
-    set_token_default_dacl(&restricted, &tree)?;
+    at(
+        "the tree's default DACL",
+        set_token_default_dacl(&restricted, &tree),
+    )?;
     // The token object itself: the tree may query and duplicate its own token.
     // SAFETY: our token handle (WRITE_DAC, as the source's) and a parsed descriptor.
-    check(unsafe {
-        SetKernelObjectSecurity(raw(&restricted), DACL_SECURITY_INFORMATION, tree.as_ptr())
-    })?;
+    at(
+        "SetKernelObjectSecurity",
+        check(unsafe {
+            SetKernelObjectSecurity(raw(&restricted), DACL_SECURITY_INFORMATION, tree.as_ptr())
+        }),
+    )?;
     Ok(restricted)
 }
 
