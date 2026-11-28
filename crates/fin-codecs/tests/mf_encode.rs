@@ -826,13 +826,21 @@ fn social_shape() -> fit::Shape {
     }
 }
 
-/// The access units of `packets` (one a frame at 30 fps, 4-byte NAL lengths) as
+/// The NAL length size of a session's stream: its `avcC` record's `lengthSizeMinusOne` + 1.
+fn length_size(s: &mut EncoderSession) -> usize {
+    let CodecConfig::Avc { avcc } = s.config().unwrap() else {
+        panic!("not avcC")
+    };
+    usize::from(avcc[4] & 3) + 1
+}
+
+/// The access units of `packets` (one a frame at 30 fps, NAL lengths of `length` bytes) as
 /// `fin_codecs::fit` takes them: NumBytesInNALunit summed over each one's NAL units.
-fn access_units(packets: &[EncodedPacket]) -> Vec<fit::AccessUnit> {
+fn access_units(packets: &[EncodedPacket], length: usize) -> Vec<fit::AccessUnit> {
     (packets.iter().enumerate())
         .map(|(i, p)| fit::AccessUnit {
             dts: i as i64,
-            bits: 8 * fit::nal_bytes(&p.data, 4),
+            bits: 8 * fit::nal_bytes(&p.data, length),
         })
         .collect()
 }
@@ -901,14 +909,15 @@ fn export_on_light_grain_fits_its_level() {
     );
     let mut results = Vec::new();
     for (name, mut s) in each_export_encoder(&c) {
+        let length = length_size(&mut s);
         let packets = encode_all(&mut s, 150, |i| grain_frame(social, i, 8));
         let f = packets
             .as_ref()
             .ok()
-            .map(|p| fit::level_fit(&access_units(p), social_shape(), level));
+            .map(|p| fit::level_fit(&access_units(p, length), social_shape(), level));
         let idr = (packets.as_ref().ok())
             .and_then(|p| p.first())
-            .map(|p| 8 * fit::nal_bytes(&p.data, 4));
+            .map(|p| 8 * fit::nal_bytes(&p.data, length));
         eprintln!(
             "{name}: ±8 grain at 12 Mb/s: first IDR {:?} bits, worst second {:?} Mbit, within \
              4.0's decoder {:?}, past its MinCR {:?}, fits {:?}",
