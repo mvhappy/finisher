@@ -6,9 +6,12 @@ Fix #861's Windows-only failures: fin-store's lease/branch targets and fin-wasm
 p3b lands second with `--task 861`.
 
 ## Status
-- Done; submitted to the land queue without `--task` (the issue stays open for p3b's half).
+- Rust half done and queued without `--task`.
+- Added: projects.test.ts 'removed while it opens' expected no release on Windows; stale since
+  on-demand leases (failed open takes none). Now expects the close's record unchanged.
 
 ## Next step
+- Verify that case on Linux and Windows (PC: needs a ~75 min slot to build fin-node), resubmit.
 - Land; then tick the fin-store/fin-wasm half in #861's body.
 
 ## Blockers/questions
