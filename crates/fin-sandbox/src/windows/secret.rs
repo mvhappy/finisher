@@ -1,7 +1,7 @@
 //! Server data the agent CLI tree may not open on Windows (owner decisions 2026-11-28, #189
 //! options B and (d)). The tree runs as the same user, so an allow-only DACL cannot keep it
-//! out. Instead its token ([`super::restricted::token`]) carries a fixed marker SID,
-//! [`MARKER`], among its *restricting* SIDs, and every object of the secret set gets a deny
+//! out. Instead its token ([`super::restricted::token`]) carries a fixed marker SID
+//! ([`marker_sid`]) among its *restricting* SIDs, and every object of the secret set gets a deny
 //! ACE for that marker: Windows' second access check, made with the restricting SIDs alone,
 //! refuses the tree, while the server's and the user's own tokens, which lack the marker, are
 //! untouched in every logon session (an SSH session's `fin` included). An `OWNER RIGHTS` ACE
@@ -35,13 +35,18 @@ use super::acl;
 use super::capability::capability_sid;
 use super::sid::{Sid, logon_sid};
 
-/// The name the marker SID is derived from (`DeriveCapabilitySidsFromName`'s capability SID of
-/// it): fixed, so a DACL written by one start holds for every later one.
+/// The name the marker SID is derived from: fixed, so a DACL written by one start holds for
+/// every later one.
 pub const MARKER: &str = "finisher-agent-tree";
 
-/// The marker SID (pure, every OS).
+/// The marker SID (pure, every OS): a domain-style SID (`S-1-5-21-a-b-c-4097`) whose three
+/// sub-authorities are those `DeriveCapabilitySidsFromName` gives [`MARKER`]. Not the capability
+/// SID itself: `CreateRestrictedToken` refuses a capability SID as a restricting SID
+/// (`ERROR_INVALID_PARAMETER`, measured on Windows 11, #189). No account or group has it.
 pub fn marker_sid() -> String {
-    capability_sid(MARKER)
+    let cap = capability_sid(MARKER);
+    let sub: Vec<&str> = cap.split('-').skip(4).take(3).collect();
+    format!("S-1-5-21-{}-{}-{}-4097", sub[0], sub[1], sub[2])
 }
 
 /// `FILE_ALL_ACCESS`.
@@ -115,4 +120,15 @@ pub fn protect_server_data(server_data: &Path) -> io::Result<()> {
     ensure(server_data, &marker, FOLDER, true, 0)?;
     ensure(server_data, &owner, READ_CONTROL, false, 0)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_marker_is_a_fixed_domain_style_sid() {
+        let m = super::marker_sid();
+        assert!(m.starts_with("S-1-5-21-") && m.ends_with("-4097"), "{m}");
+        assert_eq!(m.split('-').count(), 8, "{m}");
+        assert_eq!(m, super::marker_sid());
+    }
 }

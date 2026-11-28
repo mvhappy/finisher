@@ -47,7 +47,10 @@ use windows_sys::Win32::System::Threading::{
 
 use super::apply::{AttrList, command_line, std_handles};
 use super::secret;
-use super::sid::{SE_GROUP_ENABLED, SE_GROUP_LOGON_ID, Sid, current_user, logon_sid, token_groups};
+use super::sid::{
+    SE_GROUP_ENABLED, SE_GROUP_LOGON_ID, SE_GROUP_USE_FOR_DENY_ONLY, Sid, current_user, logon_sid,
+    token_groups,
+};
 use super::{acl, check, owned, raw};
 use fin_jobhost::process_dacl::Descriptor;
 
@@ -109,7 +112,10 @@ pub fn token() -> io::Result<OwnedHandle> {
     let user = current_user()?;
     let mut restricting: Vec<Sid> = vec![user];
     for (sid, attrs) in token_groups()? {
-        if attrs & SE_GROUP_ENABLED != 0 && attrs & SE_GROUP_LOGON_ID != SE_GROUP_LOGON_ID {
+        if attrs & SE_GROUP_ENABLED != 0
+            && attrs & SE_GROUP_USE_FOR_DENY_ONLY == 0
+            && attrs & SE_GROUP_LOGON_ID != SE_GROUP_LOGON_ID
+        {
             restricting.push(sid);
         }
     }
