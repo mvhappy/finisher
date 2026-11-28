@@ -298,6 +298,9 @@ function refsOf(text) {
 
 const posix = (p) => p.split(sep).join("/");
 
+/** Where the harness rows load the test-only parity build from, relative to the page. */
+const PARITY_DIR = "parity-wasm";
+
 /** Every `.js` and `.mjs` file under `dir`, as paths relative to it. */
 function scripts(dir, base = dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -330,6 +333,9 @@ function checkFile(dist, rel) {
     const target = resolve(dist, dirname(rel), spec);
     const inside = relative(dist, target);
     if (inside.startsWith("..") || resolve(inside) === inside) problems.push(`${rel}: "${spec}" leaves dist/`);
+    // The harness rows' parity build (6F Task 21) is test-only and never in dist/ (`build-wasm.mjs`
+    // refuses it there): the specs serve it beside the page by route.
+    else if (posix(inside).startsWith(`${PARITY_DIR}/`)) continue;
     else if (!existsSync(target) || !statSync(target).isFile()) problems.push(`${rel}: "${spec}" does not exist in dist/`);
     else targets.push({ path: posix(inside), eager: kind === "import" });
   }

@@ -190,6 +190,17 @@ test("dist_loads_without_node_modules: the module graph of a worker is its relat
   }
 });
 
+test("dist_loads_without_node_modules: the harness rows' parity build is never in dist/ and is not a problem", () => {
+  // The parity build (6F Task 21) is test-only: `build-wasm.mjs` refuses to put it under dist/, and
+  // the specs serve it beside the page by route. The harness rows that name it are not missing files.
+  const dir = dist({ ...GOOD, "parity-rows.js": `const G = "./parity-wasm/fin_wasm_parity.js";\nconst w = new URL("parity-wasm/fin_wasm_parity_bg.wasm", import.meta.url);\n` });
+  try {
+    assert.deepEqual(distProblems(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("dist_loads_without_node_modules: a bare specifier, an escape, a node_modules path or a missing file is a problem", () => {
   const dir = dist({
     ...GOOD,
