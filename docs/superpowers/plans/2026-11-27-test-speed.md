@@ -112,6 +112,14 @@ The Linux runner (`scripts/tmpfs-test-runner.sh`) puts test temp dirs on tmpfs; 
 `cargo test -p fin-store` took 10.9 h on the Mac in a day. Add an opt-in macOS path (a RAM disk the
 runner script finds, never created without asking) and measure on the Mac (through lane a or e).
 
+**Outcome (2026-11-28): not adopted.** Built and measured on an M4 Mac: the runner pointed test
+binaries' `TMPDIR` at an hdiutil `ram://` volume mounted by hand, and changed nothing without one.
+`cargo test -p fin-store` took 570 s and 517 s on the internal disk, 352 s and 350 s on a 4 GiB RAM
+disk (about 35 % faster); the suite peaked at 89 MiB on the disk and free memory stayed at 50 % or
+more. Linux behaviour was unchanged. The owner chose not to add the macOS runner line to
+`.cargo/config.toml`: the gain needs a RAM disk kept mounted on the Mac, so the runner stays
+Linux-only.
+
 ### Task 7: incremental builds for the edit-test loop
 
 The dotfiles turn incremental off everywhere (disk), and sccache refuses incremental builds
