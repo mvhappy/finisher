@@ -4,16 +4,17 @@ Goal: the merge queue (scripts/land-check.sh) runs the client gates as preview.y
 Stacked on home/l4-land-blame + home/l4-unred-849-skew (queued ahead; avoids land-check.sh conflicts).
 
 ## Status
-- land-plan.mjs: `clientGates` selector (CLIENT_GATE_CRATES/PACKAGES/FILES), steps "client-gates build", "client gates" (group tests, no rerun).
+- land-plan.mjs: `clientGates` selector; steps "client-gates build", "client gates" (alone, no rerun).
 - land-check.sh: setup step "client-gates tools" when the plan has "client gates" (exit 2 = machine lacks a tool).
-- scripts/land-client-gates.mjs (tools/build/run) + land-client-gates.test.mjs; land-plan tests updated.
+- scripts/land-client-gates.mjs (tools/build/run) + tests. Opus review findings fixed (933a5b9fa).
+- Real run so far: the tools setup only (cold 29s, warm 1s). CI proxy timings: run 3m06s, skew-client 2m47s, skew-next 23m34s (4 cores, cold).
 
 ## Next step
-- Real run of the steps on a machine above the 25 GB disk floor; measure time, decide the group.
-- Fresh Opus review of the diff; fix; land submit --lane l4 --remote home (no --task).
+- One real run of build + run (needs ~30 GB of builds above the 25 GB floor: no Linux worker has it now).
+- Then land submit --lane l4 --remote home (no --task), land wait.
 
 ## Blockers/questions
-- none
+- Disk: both Linux workers below/near the floor with other lanes' target dirs; the queue host is low on RAM.
 
 ## Last verification
-- node --test scripts/land-*.test.mjs: 105 pass (+9 in land-client-gates.test.mjs).
+- node --test scripts/land-*.test.mjs: 111 pass; pnpm gates: 59/59 at 933a5b9fa.
