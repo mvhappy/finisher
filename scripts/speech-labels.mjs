@@ -278,12 +278,10 @@ export function drawErrors(lang, entry) {
   return errs;
 }
 
-/** Every rule over every label. `labels`: Map lang → Map clip id → label (as read from disk).
- * Returns `{errors, languages: {<lang>: report}}`. */
 /** Where the recorded copies first differ from the rule's, or null. */
 function firstDifference(got, want) {
   for (let i = 0; i < Math.max(got.length, want.length); i++) {
-    if (!got[i] || !want[i]) return `entry ${i}: ${got[i] ? "not in" : "missing from"} the rule's list`;
+    if (!got[i] || !want[i]) return `entry ${i}: ${got[i] ? "not in the rule's list" : "missing from the recorded list"}`;
     for (const f of new Set([...Object.keys(want[i]), ...Object.keys(got[i])]))
       if (JSON.stringify(got[i][f]) !== JSON.stringify(want[i][f])) return `entry ${i} (${want[i].clip}): ${f} is ${JSON.stringify(got[i][f])}, the rule gives ${JSON.stringify(want[i][f])}`;
   }

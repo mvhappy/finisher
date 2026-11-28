@@ -73,8 +73,8 @@ Decision 24 pre-registers these rules.
 
 ## 6. Freeze and append-only
 
-- The gate runs only on a revision of this directory (`PROTOCOL.md`, `clips.json`, `labels/`) that reached the integration branch **at least 7 days earlier**. The date counted is the date of the first first-parent integration commit that contains it (Task 1).
-- Once a gate run has scored a revision, its labels are **append-only**. A correction needs a new revision with a fresh `gate` draw of new clips.
+- The gate runs only on a state of this directory's content (`PROTOCOL.md`, `clips.json`, `labels/`) that reached the integration branch **at least 7 days earlier**. The date counted is the date of the first first-parent integration commit that contains it (Task 1).
+- Once a gate run has scored a state, its labels are **append-only**. A correction needs a new revision with a fresh `gate` draw of new clips.
 
 ## 7. Candidates, selection and metrics
 

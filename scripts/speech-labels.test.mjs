@@ -363,7 +363,7 @@ test("check_refuses_stale_music_copies", () => {
   const music = [{ path: "music/x/a.wav", samples: 400_000 }, { path: "music/x/b.wav", samples: 400_000 }];
   const doc = { languages: { en: e }, musicCopies: [] };
   const errs = (d, m = music) => check(d, new Map(), m).errors.filter((x) => /musicCopies/.test(x));
-  assert.deepEqual(errs(doc), ["musicCopies: entry 0: missing from the rule's list (run `node scripts/speech-labels.mjs music`)"]);
+  assert.deepEqual(errs(doc), ["musicCopies: entry 0: missing from the recorded list (run `node scripts/speech-labels.mjs music`)"]);
   doc.musicCopies = musicCopies(doc, new Map(), music);
   assert.deepEqual(errs(doc), []);
   // Same length, one field changed: the first differing entry and field are named.
