@@ -29,7 +29,8 @@ import { AudioFeeder, type AudioPlanLike } from "./audio/feeder.ts";
 import { MixAhead } from "./audio/mix-ahead.ts";
 import { instantiate, type SourceRing } from "./audio/worklet.ts";
 import { proxyOpusTrack, type ProxyDemuxLike, sourcesFor } from "./audio/sources.ts";
-import { type CompositorGlue, CompositorProvider } from "./compositor-provider.ts";
+import { type CompositorGlue, type CompositorOptions, CompositorProvider } from "./compositor-provider.ts";
+import { proxyCodecHere } from "./probe.ts";
 import { ServerFrames } from "./fallback/server-frames.ts";
 import { compileMain } from "./raster-host.ts";
 import type { DrawRequest, Drawn, FrameProvider, ProviderContext, ProviderFactory, ProviderName, ProviderReport, Surface } from "./provider.ts";
@@ -55,16 +56,22 @@ async function compositor(ctx: ProviderContext): Promise<FrameProvider> {
   const gpu = (globalThis as { navigator?: { gpu?: { getPreferredCanvasFormat(): string } } }).navigator?.gpu;
   if (ctx.canvas === undefined || gpu === undefined) throw { code: "PREVIEW_UNSUPPORTED", message: "the compositor needs WebGPU and the transferred canvas", details: { missing: ["webgpu"] } };
   const g = (await wasm()) as unknown as CompositorGlue;
+  return CompositorProvider.open(ctx, await compositorOptions(ctx, ctx.canvas, gpu.getPreferredCanvasFormat(), g));
+}
+
+/** The compositor provider's options: the canvas, the project's assets and fonts, the Lottie worker, and the probed proxy codec (Decision 8). */
+export async function compositorOptions(ctx: Pick<ProviderContext, "assets" | "fontPins">, canvas: OffscreenCanvas, canvasFormat: string, glue: CompositorGlue): Promise<CompositorOptions> {
   const main = new URL("./wasm/fin_wasm_bg.wasm", import.meta.url);
-  return CompositorProvider.open(ctx, {
-    glue: g,
-    canvas: ctx.canvas,
-    canvasFormat: gpu.getPreferredCanvasFormat(),
+  return {
+    glue,
+    canvas,
+    canvasFormat,
     ...(ctx.assets === undefined ? {} : { assets: ctx.assets }),
     ...(ctx.fontPins === undefined ? {} : { fontPins: ctx.fontPins }),
     lottieModule: () => compileMain(main),
     lottieWorker: () => new Worker(new URL("./lottie/worker.js", import.meta.url), { type: "module" }),
-  });
+    codec: await proxyCodecHere(),
+  };
 }
 
 /** The providers this build's worker has. */
@@ -406,11 +413,15 @@ function wasm(): Promise<Glue> {
   })());
 }
 
-/** A video asset's Opus track: its `540` proxy (`media.proxy`, `wait: false`), demuxed by `fin-wasm`. */
-async function proxyAudio(rpc: PreviewRpc, caps: CapUrls, t: AudioTarget, asset: string, signal: AbortSignal) {
+/**
+ * A video asset's Opus track: its `540` proxy (`media.proxy`, `wait: false`), demuxed by `fin-wasm`.
+ * No codec is named: the Opus track is the same in either proxy, so the server's own choice (the
+ * one `fin media proxy` makes: H.264 where a hardware encoder exists, 6F Task 24) is ready soonest.
+ */
+export async function proxyAudio(rpc: Pick<PreviewRpc, "mediaProxy">, caps: Pick<CapUrls, "readRangeSized" | "readRange">, t: AudioTarget, asset: string, signal: AbortSignal) {
   for (;;) {
     signal.throwIfAborted();
-    const p = await rpc.mediaProxy({ projectId: t.projectId, asset, branch: t.branch, tier: "540", codec: "av1", wait: false });
+    const p = await rpc.mediaProxy({ projectId: t.projectId, asset, branch: t.branch, tier: "540", wait: false });
     if (p.state === "ready") {
       const target = { key: p.key, file: "proxy.mp4" };
       const { total } = await caps.readRangeSized(target, 0, 1);

@@ -74,6 +74,8 @@ interface SetupOptions {
   now?: () => number;
   /** What a verdict asked after `verdicts` answers (default a pass of side 512). */
   verdictOf?: () => unknown;
+  /** The proxy codec the provider is opened with (`CompositorOptions.codec`). */
+  codec?: "av1" | "h264";
 }
 
 function setup(o: SetupOptions = {}) {
@@ -126,6 +128,7 @@ function setup(o: SetupOptions = {}) {
     fontPins: JSON.stringify({ pins: Object.fromEntries(Object.keys(fonts).map((sha, i) => [`k${i}`, { family: i === 0 ? "Inter" : "Other", sha256: sha }])) }),
     fetchBytes: o.fetchBytes ?? (async (url: string) => fonts[url.split("/").pop()!]!),
     ...(o.now === undefined ? {} : { now: o.now }),
+    ...(o.codec === undefined ? {} : { codec: o.codec }),
     ...(o.seek === undefined ? {} : { pool: { seek: o.seek as never, close: () => undefined } }),
     ...(o.lottieModule === undefined ? {} : { lottieModule: o.lottieModule, lottieWorker: () => ({}) as Worker }),
     ...(o.lottie === undefined ? { lottie: o.lottieModule !== undefined } : { lottie: true, lottieHost: { draw: o.lottie, close: () => undefined } }),
@@ -139,6 +142,13 @@ const frameOf = (fill: number) => ({ format: "I420", codedWidth: 4, codedHeight:
 const req = (seq: number, plan: unknown = PLAN): DrawRequest => ({ seq, tick: seq, time: "2", frame: 60, planJson: JSON.stringify(plan), dragging: false, playing: false });
 
 describe("compositor provider", () => {
+  it("reports_the_proxy_codec_it_asks_for", async () => {
+    // Decision 8 (6F Task 24): the pool asks `media.proxy` for the probed codec; the report says which.
+    const p = await setup({ codec: "h264" }).open();
+    expect(p.report().codec).toBe("h264");
+    p.close();
+  });
+
   it("draws_image_layers_as_their_items_pictures_and_reports_look_skips", async () => {
     resetMeasuredIngest("planes");
     // The compositor's own skip of the caption (no picture) is the look's code instead.
@@ -153,7 +163,7 @@ describe("compositor provider", () => {
       ["cap1", "CAPTIONS_UNMEASURED", "fontMissing"],
       ["g1", "LAYER_UNAVAILABLE", "lottieUnmeasured"],
     ]);
-    expect(p.report()).toEqual({ ingest: "planes", adapter: { vendor: 4318, device: 7, description: "fake" }, lottie: "server" });
+    expect(p.report()).toEqual({ ingest: "planes", adapter: { vendor: 4318, device: 7, description: "fake" }, lottie: "server", codec: "av1" });
     // Held per asset, and set once: drawn again without reading the file or setting it again
     // (optional 5).
     await p.draw(req(2));

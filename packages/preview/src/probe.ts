@@ -7,7 +7,8 @@
  * The answers are **hints, not proof**: the WebCodecs specification lets a browser ignore the
  * hardware preference. They only pick a first choice; correctness comes from an actual decode
  * (`DecoderPool`: the first GOP of an H.264 proxy must configure and decode, else the asset is
- * asked for again as AV1 and `codecFallback` is reported). Whether a decode ran in hardware is a
+ * asked for again as AV1 and `codecFallback` is reported; so is a server with no H.264 encoder,
+ * whose `media.proxy` answers `CODEC_UNAVAILABLE`). Whether a decode ran in hardware is a
  * host fact (Chromium's media log, 6F Tasks 24–26), never asserted here.
  */
 
@@ -73,4 +74,24 @@ export function preferredCodec(probe: CodecProbe, shell: Shell): ProxyCodec {
     case "electron-open-codecs":
       return probe.h264.preferHardware ? "h264" : "av1";
   }
+}
+
+/**
+ * The shell of a user agent: Electron names itself (`Electron/<version>`); its open-codecs build
+ * cannot be told apart from JavaScript, and the rule above is the same for both.
+ */
+export function shellOf(userAgent: string | undefined): Shell {
+  return userAgent !== undefined && /\bElectron\//.test(userAgent) ? "electron" : "browser";
+}
+
+/**
+ * The codec this realm asks `media.proxy` for (the render worker's, once per provider): the
+ * probe's answers through `preferredCodec`. A server that makes H.264 proxies (a hardware encoder,
+ * e.g. VideoToolbox on macOS) has them ready for a client that decodes H.264 in hardware.
+ */
+export async function proxyCodecHere(
+  isConfigSupported: IsConfigSupported | undefined = defaultIsConfigSupported(),
+  userAgent: string | undefined = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent,
+): Promise<ProxyCodec> {
+  return preferredCodec(await probeCodecs(isConfigSupported), shellOf(userAgent));
 }

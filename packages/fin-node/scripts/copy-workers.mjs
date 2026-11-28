@@ -20,10 +20,20 @@ function run(cmd, args) {
   return r.stdout;
 }
 
-const features = test ? ["--features", "test-hooks"] : [];
-run("cargo", ["build", "--release", "-p", "fin-workers", ...features]);
 // The 7C launcher (plan 7C Task 5) ships beside the workers. Test builds honour the status stub.
-run("cargo", ["build", "--release", "-p", "fin-sandbox", "--bin", "fin-sandbox-exec", ...features]);
+if (test) {
+  // One call for both (#852): built apart, the two graphs resolve a few third-party crates with
+  // different features, so fin-core and every crate between it and the launcher compiled twice
+  // after a fin-core edit (the launcher's call alone took 27-34 s). Unified, fin-workers' features
+  // do not change; the launcher gains fin-jobs' `test-hooks` (test-only APIs it never calls),
+  // `serde_json/raw_value` and `memchr/default`. A plain `test-hooks` names both packages' own
+  // feature: `fin-workers/test-hooks` would name their self dev-dependencies and enable nothing.
+  run("cargo", ["build", "--release", "-p", "fin-workers", "-p", "fin-sandbox", "--bin", "fin-workers", "--bin", "fin-sandbox-exec", "--features", "test-hooks"]);
+} else {
+  // Shipped builds stay one `-p` each: ci.yml's release-binary check reads each as built alone.
+  run("cargo", ["build", "--release", "-p", "fin-workers"]);
+  run("cargo", ["build", "--release", "-p", "fin-sandbox", "--bin", "fin-sandbox-exec"]);
+}
 const target = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--no-deps"])).target_directory;
 const out = test ? join(pkg, "test", "native") : pkg;
 mkdirSync(out, { recursive: true });
