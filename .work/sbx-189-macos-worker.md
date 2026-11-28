@@ -8,8 +8,8 @@
 - READY row NOT committed (row edit reverted; re-add: status.rs row + doc, tests/status.rs, sandbox-status.test.ts mirror, e2e sandbox.mjs "linux||darwin -> {}").
 
 ## Next step
-- Stall: not reproduced at low load with the row forced (e2e preview PASS 147.7 s; media-look-proxy 7/7 alone). Re-run both under the 90-file load to see if it is a slot starvation under load; then decide test vs code.
-- Metal: can it use a Finisher-owned cache without private interfaces (env vars, MTLBinaryArchive)? `log show` returned nothing here; try `log stream --predicate 'subsystem == "com.apple.sandbox"'`. Find the ~1.3 s first-GPU cost under the profile (needs Metal cache rw at $DARWIN_USER_CACHE_DIR/com.apple.metal + read of its parent AND an unidentified mach service; named candidates don't complete it, some hang the worker).
+- Stall: not reproduced (preview PASS forced; media-look-proxy passes alone and in the forced 90-file set at load ~10). If it recurs, add a dispatcher snapshot (jobs.workers) on the wait's timeout.
+- Metal: found: mach com.apple.bsd.dirhelper (confstr DARWIN_USER_CACHE_DIR) + rw $DARWIN_USER_CACHE_DIR/com.apple.metal + read its parent: 106 ms cold confined. No public env relocates the cache; MTLBinaryArchive needs wgpu. Owner picks: share user cache / wgpu archive work / row off.
 - Re-run #810 budgets at load < 2 once fixed (scrub p95 1.3-1.9 s with the row vs 46 ms).
 
 ## Blockers/questions
