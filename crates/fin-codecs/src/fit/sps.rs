@@ -164,7 +164,7 @@ pub(super) mod tests {
         /// The RBSP with its stop bit, emulation prevention added.
         pub(crate) fn rbsp(&mut self) -> Vec<u8> {
             self.bits.push(true);
-            while self.bits.len() % 8 != 0 {
+            while !self.bits.len().is_multiple_of(8) {
                 self.bits.push(false);
             }
             let mut out = Vec::new();
