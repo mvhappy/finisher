@@ -60,6 +60,13 @@ pub(crate) enum Call {
         before: Option<f64>,
         limit: f64,
     },
+    /// `logOfAsset`: only the records naming `asset` (`Store::log_of_asset`, 6E Task 29).
+    LogOfAsset {
+        branch: String,
+        asset: String,
+        before: Option<f64>,
+        limit: f64,
+    },
     // These three change the store outside `Store::write`: each holds its credential's
     // check (`fin_store::live_credential`) through the change, as a write does.
     AcknowledgeRewind {
@@ -431,6 +438,21 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                 )?))
             })
         }
+        Call::LogOfAsset {
+            branch,
+            asset,
+            before,
+            limit,
+        } => {
+            let before = before.map(|b| parse_count("before", b)).transpose()?;
+            let limit = parse_count("limit", limit)?;
+            with_store(store, |s| {
+                Ok(Reply::Json(encode(
+                    &s.log_of_asset(&branch, &asset, before, limit)
+                        .map_err(reject)?,
+                )?))
+            })
+        }
         Call::AcknowledgeRewind {
             branch,
             generation,
@@ -504,7 +526,7 @@ impl Call {
             Call::PatchesPageAt { .. } => "patches.subscribe",
             Call::Status { .. } => "project.status",
             Call::TxGet { .. } => "tx.get",
-            Call::Log { .. } => "history.log",
+            Call::Log { .. } | Call::LogOfAsset { .. } => "history.log",
             Call::BranchSeen { .. } => "branch.seen",
             Call::AcknowledgeRewind { .. } => "project.acknowledgeRewind",
             Call::AcknowledgeSalvage { .. } => "project.acknowledgeSalvage",

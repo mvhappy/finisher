@@ -137,6 +137,12 @@ export declare class Engine {
    */
   log(branch: string, before: number | undefined | null, limit: number): Promise<string>;
   /**
+   * As `log`, with only the records whose stored record or diff names `asset` (its id as a JSON
+   * string): an asset's refreshes and what undoes or reverts them, without the rest of the log
+   * (6E Task 29). Each lineage branch is checked contiguous (`DB_ERROR` for a gap).
+   */
+  logOfAsset(branch: string, asset: string, before: number | undefined | null, limit: number): Promise<string>;
+  /**
    * Stops status reporting the rewind of `branch` that started `generation`; `false` if none.
    * `metaJson`'s guard names the caller's credential, refused once ended (`CREDENTIAL_REVOKED`).
    */

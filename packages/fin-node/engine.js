@@ -82,6 +82,10 @@ export class Engine {
     return call(this.#native.log(branch, before ?? null, limit));
   }
 
+  logOfAsset(branch, asset, before, limit) {
+    return call(this.#native.logOfAsset(branch, asset, before, limit));
+  }
+
   acknowledgeRewind(branch, generation, metaJson) {
     return call(this.#native.acknowledgeRewind(branch, generation, metaJson));
   }

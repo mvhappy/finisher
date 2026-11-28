@@ -85,6 +85,20 @@ describe("Engine", () => {
     expect(JSON.parse(await engine.snapshot("main"))).toEqual(snap);
   });
 
+  test("logOfAsset reads only the records naming the asset, a page below before", async () => {
+    engine = await Engine.create(serverData, projectDir, "Demo", "30");
+    const a = JSON.parse(await engine.commit(tx("tx-a", 0, [addAsset]))).bindings.$a;
+    const b = JSON.parse(await engine.commit(tx("tx-b", 1, [{ ...addAsset, location: { root: { kind: "project" }, path: "media/b.mov" } }]))).bindings.$a;
+    await engine.commit(tx("tx-3", 2, [insert(b, 0)]));
+    await engine.commit(tx("tx-4", 3, [insert(a, 2)]));
+    await engine.commit(tx("tx-5", 4, [insert(b, 4)]));
+    const ids = (log: string) => (JSON.parse(log) as { records: Array<{ rev: number; tx: { txId: string } }> }).records.map((r) => [r.tx.txId, r.rev]);
+    expect(ids(await engine.logOfAsset("main", a, undefined, 256))).toEqual([["tx-a", 1], ["tx-4", 4]]);
+    expect(ids(await engine.logOfAsset("main", b, undefined, 2))).toEqual([["tx-3", 3], ["tx-5", 5]]);
+    expect(ids(await engine.logOfAsset("main", b, 3, 2))).toEqual([["tx-b", 2]]);
+    expect(JSON.parse(await engine.logOfAsset("main", a, undefined, 1)).head).toBe(5);
+  });
+
   test("snapshotAt reads the project after an earlier rev, and refuses one past the head", async () => {
     engine = await Engine.create(serverData, projectDir, "Demo", "30");
     const asset = JSON.parse(await engine.commit(tx("tx-1", 0, [addAsset]))).bindings.$a;

@@ -430,6 +430,24 @@ impl Engine {
         })
     }
 
+    /// As [`Engine::log`], with only the records naming `asset` (`Store::log_of_asset`: its
+    /// refreshes, their undos and reverts, read without the rest of the log; 6E Task 29).
+    #[napi(catch_unwind)]
+    pub fn log_of_asset(
+        &self,
+        branch: String,
+        asset: String,
+        before: Option<f64>,
+        limit: f64,
+    ) -> AsyncTask<StoreTask> {
+        self.task(Call::LogOfAsset {
+            branch,
+            asset,
+            before,
+            limit,
+        })
+    }
+
     /// Stops status reporting the rewind of `branch` that started generation `n`; resolves to
     /// `false` when no such rewind is recorded. `meta_json`'s guard names the credential, if
     /// any, refused once ended (`CREDENTIAL_REVOKED`), as a write's is.
