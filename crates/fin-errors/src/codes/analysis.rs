@@ -205,9 +205,11 @@ impl Details for AnalysisLanguageUnsupported {
 /// `assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its
 /// `reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the
 /// transcript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its
-/// bytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`
-/// (`analysis.runLibrary`, 8C Task 17-run): the library's `pcm16m` stage failed or skipped the
-/// file, its row's code as `reason`.
+/// bytes are not its recorded hash (`rule: contentBlake3`). Analyze again. `stage: feed`: the
+/// library's `pcm16m` stage failed or skipped the file (`analysis.runLibrary`, 8C Task 17-run),
+/// that row's code as `reason`. `reason: feedMissing` is never a job's end: it is why a library
+/// stage's job was not submitted (logged; 8C Task 18), the file's `pcm16m` row done but the media
+/// cache holding no current entry of it, and its feed is made again.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AnalysisFailed {

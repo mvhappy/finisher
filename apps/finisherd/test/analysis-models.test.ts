@@ -17,6 +17,7 @@ import { Effect, Exit, Fiber, Stream } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { ModelManager } from "../src/analysis/models.ts";
 import { modelHandlers } from "../src/analysis/models-rpc.ts";
+import { lazyModels } from "../src/analysis/wiring.ts";
 import { openControlStore, type ControlStore } from "../src/control/db.ts";
 import "../src/plugins/tables.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -161,6 +162,25 @@ describe("models", () => {
     manager.unregister("@acme/other");
     manager.unregister("@finisher/speech");
     expect(manager.list()).toEqual([]);
+  });
+
+  test("a closed manager starts no fetch; the server's lazy one is gone after its release (8C Task 18 review)", async () => {
+    const vad = model("vad", 10_000);
+    manager.register("@finisher/speech", "bundled", [vad]);
+    manager.close();
+    expect((await failure(manager.fetch(["vad"]))).code).toBe("SERVER_UNAVAILABLE");
+    expect((await failure(manager.need("@finisher/speech", ["vad"]))).code).toBe("SERVER_UNAVAILABLE");
+    await new Promise((r) => setTimeout(r, 200));
+    expect([...hits.values()].reduce((a, b) => a + b, 0)).toBe(0);
+    expect(stateOf("vad")).toBeUndefined();
+    // `main.ts`'s one manager: made on first use, closed with the server's scope.
+    const lazy = lazyModels({ serverData: join(tmp, "sd"), db: control.db });
+    const made = lazy()!;
+    expect(lazy()).toBe(made);
+    lazy.close();
+    expect(lazy()).toBeUndefined();
+    made.register("@finisher/speech", "bundled", [vad]);
+    expect((await failure(made.need("@finisher/speech", ["vad"]))).code).toBe("SERVER_UNAVAILABLE");
   });
 
   test("fetch_needs_jobs_submit", async () => {

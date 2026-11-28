@@ -399,18 +399,20 @@ describe("the guard on a run", () => {
 
   it("plan prints the preflight: tasks x CLIs, skipped tasks, sign-ins, removed names, sessions left today", async () => {
     const SKIP: EvalTask = { ...FORMAT, id: "tiny-fixture", fixtures: [{ ref: "absent", as: "media/absent.wav" }] };
-    const NEEDS: EvalTask = { ...FORMAT, id: "tiny-needs", needs: ["8C"] };
-    const { root, cache, tasksDir } = rootOf([FORMAT, SKIP, NEEDS]);
+    // `8C` is met (Task 12), so a task that needs it is planned; one the server cannot meet is skipped.
+    const NEEDS: EvalTask = { ...FORMAT, id: "tiny-needs", needs: ["9Z"] };
+    const MET: EvalTask = { ...FORMAT, id: "tiny-met", catches: "a task whose need is met", needs: ["8C"] };
+    const { root, cache, tasksDir } = rootOf([FORMAT, SKIP, NEEDS, MET]);
     const { lines, errs, o } = out();
     const code = await withEnv({ FIN_MEDIA_FIXTURES: cache, OPENAI_API_KEY: "planted-value" }, () => main(["plan", "--cli", "fake", "--cli", "fake:null", "--root", root, "--tasks", tasksDir], o));
     expect(code, errs.join("\n")).toBe(0);
     const text = lines.join("\n");
     process.stdout.write(`\n--- preflight of a fake run ---\n${text}\n---\n`);
-    expect(text).toContain("eval plan: 1 tasks x 2 CLIs (fake=fake:oracle, fake-null=fake:null)");
-    expect(text).toContain("skipped: tiny-fixture (fixture absent), tiny-needs (needs 8C)");
+    expect(text).toContain("eval plan: 2 tasks x 2 CLIs (fake=fake:oracle, fake-null=fake:null)");
+    expect(text).toContain("skipped: tiny-fixture (fixture absent), tiny-needs (needs 9Z)");
     expect(text).toContain("sign-in fake: none needed (fake, free)");
     expect(text).toContain("removed from the environment: OPENAI_API_KEY");
-    expect(text).toMatch(/sessions fake: 1 planned \(up to 2 with infra retries\); this run may use 2 \(cap 20 per run; 0 of 40 used on \d{4}-\d{2}-\d{2}, Europe\/Berlin\)/);
+    expect(text).toMatch(/sessions fake: 2 planned \(up to 4 with infra retries\); this run may use 4 \(cap 20 per run; 0 of 40 used on \d{4}-\d{2}-\d{2}, Europe\/Berlin\)/);
     expect(text).not.toContain("planted-value");
     expect(text).toMatch(/server data: archive\/evals\/\d{4}-\d{2}-\d{2}\/[^/]+\/server|server data: .*\/archive\/evals\//);
     expect(existsSync(join(root, "archive", "evals", "ledger.lock"))).toBe(false);

@@ -324,9 +324,18 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 
 **Files:** Create `packages/eval/src/harness/codex.ts` (+ test).
 
-- [ ] Model from `model/list` (default unless named); runs only on a ChatGPT sign-in; token budget as the per-session limit.
-- [ ] **Failing tests** (`fake-codex`): `codex_variant_runs`, `api_key_sign_in_refused`, `account_change_is_infra` (`PROVIDER_ACCOUNT_CHANGED` stops the CLI; the runner never confirms an account), `plan_limit_stops_cli`.
-- [ ] Implement; gates, e2e → PASS. **Commit** `feat(eval): Codex runner`.
+- [x] Model from `model/list` (default unless named); runs only on a ChatGPT sign-in; token budget as the per-session limit.
+- [x] **Failing tests** (`fake-codex`): `codex_variant_runs`, `api_key_sign_in_refused`, `account_change_is_infra` (`PROVIDER_ACCOUNT_CHANGED` stops the CLI; the runner never confirms an account), `plan_limit_stops_cli`.
+- [x] Implement; gates, e2e → PASS. **Commit** `feat(eval): Codex runner`.
+
+*As-built notes (2026-11-27, branch `sp7h-t10-codex`):*
+- **The model is named** (judge ruling): `--cli codex:<model>` or `--cli codex --model <model>`; a bare `--cli codex` and `codex:default` are usage errors (server gap: #834). Deviation from "default unless named": every run is the first on fresh server data, where the planner knows no `model/list` until a session's probe or instance ran, so an unnamed model is refused `MODEL_UNKNOWN {reason: noDefault}` (`planner.ts` `codexModel`).
+- **Tests run `fake-codex`** through `--codex-bin` (only a fake install, its `fake-codex.json` beside it), passed to the server as `FIN_CODEX_BIN` on the test-hooks build; `checkCliSwitches` treats it as a fake, anything else needs the run's permit.
+- **An account change** is the server's refused start (`PROVIDER_ACCOUNT_CHANGED`, infra); the guard stops the CLI `accountChanged`, no retry, and nothing confirms the account.
+- **The token budget** bounds a Codex session (the gate runs once per Codex turn); a budget stop is scored as it stands.
+- **Cost basis** from 7E Task 13: a ChatGPT session records `subscription`, so the guard's cost check lets it through; an API-key one (`priced`) stops the run.
+- **`FIN_CODEX_BIN` only for a fake:** the eval server never inherits it from the runner's shell, and `checkCliSwitches` counts it a fake only with fin-node's test-hooks build named (`runsFakeCodex`); any other build ignores it and runs the bundled Codex.
+- **Resume** carries neither a plan limit nor an account change over: resuming is the owner's call; an unconfirmed change refuses the retry again and stops the CLI.
 
 ---
 
@@ -345,9 +354,26 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 
 **Depends on:** Task 11; **8C** merged.
 
-- [ ] **Read each licence again** at its pin (LibriSpeech, MLS, AMI, Elephants Dream) and add the items to `evals/fixtures.json`: one LibriSpeech chapter, three MLS Spanish utterances, two AMI segments (headset mix, manual words), one Elephants Dream excerpt.
-- [ ] Write `libri-keep-passage`, `mls-es-two-takes`, `ami-fillers`, `ami-one-speaker`, `caption-too-long`: derived fixtures (Decision 6), mechanical references (Decision 4), word tables (Decision 5), briefs quoting corpus text with attribution in each README.
-- [ ] `pnpm eval check` → all pass; gates → PASS. **Commit** `feat(eval): speech tasks`.
+- [x] **Read each licence again** at its pin (LibriSpeech, MLS, AMI, Elephants Dream) and add the items to `evals/fixtures.json`: one LibriSpeech chapter, three MLS Spanish utterances, two AMI segments (headset mix, manual words), ~~one Elephants Dream excerpt~~ (not pinned: see below).
+- [ ] Write `libri-keep-passage`, `mls-es-two-takes`, `ami-fillers`, `ami-one-speaker`, `caption-too-long`: derived fixtures (Decision 6), mechanical references (Decision 4), word tables (Decision 5), briefs quoting corpus text with attribution in each README. **Four of five written; `caption-too-long` is open (owner question below).**
+- [x] `pnpm eval check` → all pass; gates → PASS. **Commit** `feat(eval): speech tasks`.
+
+*As built (2026-11-28, branch `sp7h-t12-speech`):*
+- **Licences, read again at the pins on 2026-11-28 (CET):** LibriSpeech CC BY 4.0 (OpenSLR 12 page, and `LibriSpeech/LICENSE.TXT` in test-clean); MLS CC BY 4.0 (OpenSLR 94 page); AMI CC BY 4.0, signals and annotations (the corpus licence page, and `LICENCE.txt` in the manual annotations 1.6.2); Elephants Dream CC BY 2.5 (orange.blender.org: "available for download under the Creative Commons Attribution 2.5 license"; the archive.org mirror's metadata says CC BY 3.0 US, not the licensor's page, so not used).
+- **Fixtures** (all fetched by hash into `FIN_MEDIA_FIXTURES`, none committed): LibriSpeech test-clean chapter 6930-75918, utterances 0000–0009 (10 FLAC members, 1.85 MB, and the chapter transcript) joined into `ls-6930-75918-chapter` (WAV, 2.9 MB, 91.5 s); MLS Spanish dev `11670_10604_000048`, `000137`, `000148` (Ogg Opus, 233 KB) and the dev transcripts (520 KB); AMI ES2002a headset mix (40.7 MB, url item) and the four speakers' manual words (265 KB, members of the 22.9 MB annotations zip), cut into `ami-es2002a-50-170` (3.8 MB) and `ami-es2002a-180-352` (5.5 MB) with their word tables. Download for a cold cache: about 4 MB of the LibriSpeech archive, 155 MB of the 14.7 GB MLS archive (its dev transcripts sit 155 MB in), 40.7 MB of AMI audio and the 22.9 MB AMI zip: 226 MB in all, measured on a cold cache (14 s here), which then holds 56 MB.
+- **New fixture forms** (gate, cache and README): `member: {path, within}` for one file of a `.tar.gz` (streamed, the read stops after the last wanted member, one pass per archive) or a `.zip` (downloaded whole into a stage), never more than `within` bytes; recipes `concat` over FLAC (`scripts/flac.mjs`, a decoder that checks CRC-8, CRC-16 and the STREAMINFO MD5), `utterances` (one row per corpus utterance) and `amiWords` over a `segment` (shifted, a word across an edge refused); a word table's `asset` may be `a1_<tag>`, and the runner gives the word table and the reference the key's tag (kept in `project.json`); the gate also checks `words.fixture` refs.
+- **Deviation (Decision 5):** LibriSpeech and MLS word tables are corpus utterances (`utterances`), not words from the project's 8C transcript: a transcript table needs ASR in `pnpm eval check` (about 6.4 GB of models on every host, `FIN_MODELS_DIR`) and would score against the ASR's own output, not a mechanical reference. LibriSpeech has no word times, so the rows are utterances; `libri-keep-passage`'s passage starts and ends on utterance edges; its `duration` check (± 1 s) bounds only the window's length, so a passage shifted by up to about 2.4 s, or an edge about 1 s off, passes (an utterance counts as kept from half its span; its README's known gaps). `words.source: transcript` stays unbuilt (the runner refuses it as a task error).
+- **Deviation (fixtures):** MLS ships Ogg Opus, which a recipe cannot decode, so `mls-es-two-takes` uses the three utterances as three assets. Its takes are real: the same reader reads the same Unamuno stanza twice, and MLS transcribes both alike.
+- **`ami-one-speaker`:** the project manager's turns are their words merged across pauses ≤ 1 s; the segment ends at 352 s (no word crosses it). 8C v1 has no diarization (`speaker` is reserved, always absent), so in a real run an agent cannot tell speakers apart from fin's transcript; the task keeps `needs: ["8C"]` as planned (owner question below).
+- **`caption-too-long` not built (owner question):** (1) the eval server never fetches fonts (`FIN_FONTS_OFFLINE`), and an unmeasured caption is never refused (`overflow.rs`), so `CAPTION_OVERFLOW` cannot happen there and `noOverflow` fails closed: the task needs the runner to seed the eval server's font cache with pinned catalog fonts, a 7H runner change; (2) blender.org ships Elephants Dream only as H.264 `.mov` and DivX `.avi`, which fin does not decode on Linux; (3) there is no mechanical source of timed captions for it (no subtitles at the pin; an 8C transcript needs the models). So no Elephants Dream item is pinned.
+- **Review fixes (2026-11-28, review of `143ccfde2`):**
+  - `ami-fillers`'s per-speaker `minKept` comes from the word counts: each speaker may lose what the reference loses plus max(1, round(3 % of their words)), rounded down to three decimals: PM 0.971 (212 words, ≤ 6 lost), ID 0.974 (39, ≤ 1), ME 0.909 (22, ≤ 2, the reference loses 1), UI 0.857 (7, ≤ 1). The flat 0.9 let PM lose 21 words in a row; `speech-tasks.test.ts` proves an oracle that also cuts one 13-word PM sentence now fails `kept-pm`. (The review suggested ID ≤ 3; the one rule for all four gives 1.)
+  - `libri-keep-passage`: a passage shifted by up to about 2.4 s (late; 1.66 s early), or an edge about 1 s off, passes (the rule above corrected; its README's known gaps).
+  - The AMI speaker roles are read from `corpusResources/meetings.xml`, pinned as a third member of the annotations zip (`ami-corpus-meetings`, 119 KB): `amiWords.meetings` replaces the hand-entered `speakers` (kept for other tables); B is the PM (FEE005, `role="PM"` in ES2002a), and the tables' hashes did not change.
+  - `archive.mjs` never unpacks a member past its pinned `bytes`: a `.tar.gz` member stops and fails there, a zip member is inflated with `maxOutputLength`.
+  - `fetchMembers` holds each member to its own `within`: in a `.tar.gz` when the member is written (the read may run up to 256 KiB ahead of the unpacking), in a `.zip` against the whole download. The MLS Opus members now carry `within` 70 MB (they end by 63.1 MB), the transcripts 160 MB.
+  - Cold rebuild after the fixes: 226 MB downloaded, the cache 56 MB, every derived file identical.
+- **Check results:** `pnpm eval check` (9 tasks): all ok; each speech oracle passes every required check with word keep F1 1, and each null solution fails (`libri-keep-passage` five checks, `mls-es-two-takes` `first-take-dropped`, `ami-fillers` `no-fillers` 20 of 20, `ami-one-speaker` `project-manager-only`). `MET_NEEDS` now holds `8C`.
 
 ---
 

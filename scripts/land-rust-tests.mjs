@@ -1,0 +1,159 @@
+// The land check's Rust tests (scripts/land-plan.mjs): the default members built once as CI builds
+// them, then only the selected crates' test binaries run.
+//
+//   node scripts/land-rust-tests.mjs build                 # cargo test --release --no-run (default members)
+//   node scripts/land-rust-tests.mjs run <crate>… [--jobs N]
+//
+// `build` is CI's `cargo test --release` without running anything: one feature resolution over the
+// default members, so testing a few crates never rebuilds their dependencies with other features
+// (a `-p` subset would) and the binaries are the ones CI tests. It records the test executables
+// in `$CARGO_TARGET_DIR/land-tests.json`. `run` runs those of the named crates the way `cargo test`
+// does: from the package's directory, through the target's runner from .cargo/config.toml, with
+// cargo's run-time variables and library path, one after another (or N at a time, each one's
+// output printed when it ends); every binary runs, and it fails at the end if any failed. Doc
+// tests are not binaries: `cargo test --release --doc` runs them (land-plan.mjs's "doc tests").
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Test executables and native library dirs from `cargo --message-format=json` lines. */
+export function parseArtifacts(lines, packages) {
+  const tests = [];
+  const linked = new Set();
+  for (const line of lines) {
+    if (!line.startsWith("{")) continue;
+    let m;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (m.reason === "build-script-executed") for (const p of m.linked_paths ?? []) linked.add(p.replace(/^[a-z-]+=/, ""));
+    if (m.reason !== "compiler-artifact" || !m.executable || !m.profile?.test) continue;
+    const pkg = packages.get(m.manifest_path);
+    tests.push({ crate: pkg?.name, version: pkg?.version, manifest: m.manifest_path, target: m.target.name, kind: m.target.kind, src: m.target.src_path, exe: m.executable });
+  }
+  return { tests, linked: [...linked] };
+}
+
+/** The runner .cargo/config.toml gives this OS (`[target.'cfg(target_os = "…")'] runner = "…"`), or null. */
+export function runnerOf(configText, platform = process.platform) {
+  const os = { linux: "linux", darwin: "macos", win32: "windows" }[platform];
+  let inSection = false;
+  for (const line of configText.split("\n")) {
+    const h = /^\s*\[(.+)\]\s*$/.exec(line);
+    if (h) inSection = h[1].replace(/\s+/g, "") === `target.'cfg(target_os="${os}")'`;
+    const r = inSection && /^\s*runner\s*=\s*"([^"]+)"/.exec(line);
+    if (r) return r[1];
+  }
+  return null;
+}
+
+/** The environment `cargo test` gives a test binary. Not reproduced, as no test reads them at run
+ * time: a triple-specific runner (`target.<triple>.runner`), CARGO_PKG_AUTHORS and the other
+ * metadata fields, and paths through a symlinked target dir. */
+export function testEnv(t, { env = process.env, targetDir, linked = [], sysrootLib, platform = process.platform }) {
+  const libVar = platform === "win32" ? "PATH" : platform === "darwin" ? "DYLD_FALLBACK_LIBRARY_PATH" : "LD_LIBRARY_PATH";
+  const dirs = [...linked.filter((d) => d.startsWith(targetDir)), join(targetDir, "release", "deps"), join(targetDir, "release"), ...(sysrootLib ? [sysrootLib] : [])];
+  const prev = env[libVar];
+  return {
+    ...env,
+    CARGO: env.CARGO ?? "cargo",
+    CARGO_MANIFEST_DIR: dirname(t.manifest),
+    CARGO_MANIFEST_PATH: t.manifest,
+    CARGO_PKG_NAME: t.crate ?? "",
+    CARGO_PKG_VERSION: t.version ?? "",
+    CARGO_CRATE_NAME: t.target.replaceAll("-", "_"),
+    CARGO_PRIMARY_PACKAGE: "1",
+    [libVar]: [...dirs, ...(prev ? [prev] : [])].join(platform === "win32" ? ";" : ":"),
+  };
+}
+
+const targetDir = () => {
+  if (process.env.CARGO_TARGET_DIR) return process.env.CARGO_TARGET_DIR;
+  const m = spawnSync("cargo", ["metadata", "-q", "--format-version", "1", "--no-deps"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 30 });
+  return JSON.parse(m.stdout).target_directory;
+};
+
+function build() {
+  const meta = JSON.parse(spawnSync("cargo", ["metadata", "-q", "--format-version", "1", "--no-deps"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 30 }).stdout);
+  const packages = new Map(meta.packages.map((p) => [p.manifest_path, p]));
+  // A failed build must not leave the previous landing's list for `run` to execute.
+  rmSync(join(meta.target_directory, "land-tests.json"), { force: true });
+  const r = spawnSync("cargo", ["test", "--release", "--no-run", "--message-format=json-render-diagnostics"], {
+    cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "inherit"],
+  });
+  if (r.status !== 0) {
+    console.error(`land-rust-tests: cargo test --release --no-run failed (exit ${r.status})`);
+    return 1;
+  }
+  const out = parseArtifacts(r.stdout.split("\n"), packages);
+  writeFileSync(join(meta.target_directory, "land-tests.json"), `${JSON.stringify(out, null, 1)}\n`);
+  console.log(`land-rust-tests: ${out.tests.length} test binaries of ${new Set(out.tests.map((t) => t.crate)).size} crates built`);
+  return 0;
+}
+
+function runOne(t, ctx, capture) {
+  return new Promise((done) => {
+    const runner = ctx.runner ? [join(ROOT, ctx.runner)] : [];
+    const [cmd, ...args] = [...runner, t.exe];
+    const header = `     Running ${relative(ROOT, t.src)} (${relative(ctx.targetDir, t.exe)})\n`;
+    if (!capture) process.stdout.write(header);
+    const child = spawn(cmd, args, { cwd: dirname(t.manifest), env: testEnv(t, ctx), stdio: ["ignore", capture ? "pipe" : "inherit", capture ? "pipe" : "inherit"] });
+    let text = header;
+    if (capture) {
+      child.stdout.on("data", (d) => (text += d));
+      child.stderr.on("data", (d) => (text += d));
+    }
+    child.on("close", (code, signal) => {
+      if (capture) process.stdout.write(text);
+      done({ t, ok: code === 0, why: signal ? `signal ${signal}` : `exit ${code}` });
+    });
+    child.on("error", (e) => done({ t, ok: false, why: e.message }));
+  });
+}
+
+async function run(crates, jobs) {
+  const dir = targetDir();
+  const file = join(dir, "land-tests.json");
+  if (!existsSync(file)) {
+    console.error(`land-rust-tests: ${file} is missing: run \`node scripts/land-rust-tests.mjs build\` first`);
+    return 1;
+  }
+  const { tests, linked } = JSON.parse(readFileSync(file, "utf8"));
+  const want = new Set(crates);
+  const picked = tests.filter((t) => want.has(t.crate));
+  const missing = crates.filter((c) => !tests.some((t) => t.crate === c));
+  if (missing.length) console.log(`land-rust-tests: no test binaries for ${missing.join(", ")} (none built in the default members)`);
+  const config = join(ROOT, ".cargo", "config.toml");
+  const sysroot = spawnSync("rustc", ["--print", "target-libdir"], { cwd: ROOT, encoding: "utf8" }).stdout?.trim();
+  const ctx = { targetDir: dir, linked, sysrootLib: sysroot || undefined, runner: existsSync(config) ? runnerOf(readFileSync(config, "utf8")) : null };
+  const results = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < picked.length) results.push(await runOne(picked[next++], ctx, jobs > 1));
+  };
+  await Promise.all(Array.from({ length: Math.max(1, jobs) }, worker));
+  const failed = results.filter((r) => !r.ok);
+  for (const f of failed) console.log(`land-rust-tests: FAILED ${f.t.crate} ${relative(ROOT, f.t.src)} (${f.why})`);
+  console.log(`land-rust-tests: ${picked.length} binaries of ${crates.length} crates, ${failed.length} failed`);
+  return failed.length ? 1 : 0;
+}
+
+async function main(argv = process.argv.slice(2)) {
+  const [cmd, ...rest] = argv;
+  if (cmd === "build") return build();
+  if (cmd === "run") {
+    const j = rest.indexOf("--jobs");
+    const jobs = Number(j === -1 ? process.env.LAND_RUST_JOBS ?? 1 : rest[j + 1]);
+    const crates = rest.filter((a, i) => a !== "--jobs" && rest[i - 1] !== "--jobs");
+    return run(crates, Number.isInteger(jobs) && jobs > 0 ? jobs : 1);
+  }
+  console.error("usage: land-rust-tests.mjs build | run <crate>… [--jobs N]");
+  return 2;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main().then((c) => (process.exitCode = c));

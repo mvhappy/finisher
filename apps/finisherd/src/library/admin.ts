@@ -10,6 +10,8 @@ import { libraryDir } from "./catalog/open.ts";
 import { submitProbe } from "./pump.ts";
 import type { Actor, LibraryPatch, NewLibrary } from "./registry.ts";
 import { type LibraryService, RECHECK_PROBE_MS, exec } from "./service.ts";
+import type { StagesMissingDependencies } from "./stages.ts";
+import { finError } from "../errors.ts";
 
 const ACTIVE = ["queued", "running", "paused"] as const;
 /** Files of `libraries/<id>/` that belong to sub-project 8E, never deleted here (Decision 42). */
@@ -59,6 +61,24 @@ export async function removeLibrary(svc: LibraryService, serverData: string, id:
 }
 
 /**
+ * A `stages` list runs only the stages it names (8C Task 18), so one that names a stage without
+ * its dependencies would never run it: `INVALID_REQUEST {field: "stages", missing: [{stage,
+ * needs}]}`, the fix the list with them added.
+ */
+function refuseMissingDependencies(svc: LibraryService, stages: ReadonlyArray<string>): void {
+  const missing = svc.stages.missingDependencies(stages);
+  if (missing.length === 0) return;
+  const needs = [...new Set(missing.flatMap((m) => m.needs))];
+  const details: StagesMissingDependencies = { field: "stages", missing };
+  throw finError(
+    "INVALID_REQUEST",
+    `stages: ${missing.map((m) => `${m.stage} needs ${m.needs.join(", ")}`).join("; ")}`,
+    details,
+    `name its dependencies too: stages ${[...stages, ...needs].join(", ")}`,
+  );
+}
+
+/**
  * `library.set` (without `acceptVolume`): the registry's fields, then what follows from them.
  * Pausing cancels the library's scans (they cost no attempt, Decision 40); resuming plans it
  * again; new include or exclude rules start a full scan, so known rows they now exclude go.
@@ -66,6 +86,7 @@ export async function removeLibrary(svc: LibraryService, serverData: string, id:
 export async function setLibrary(svc: LibraryService, id: string, patch: LibraryPatch, actor: Actor): Promise<LibraryView> {
   const before = svc.registry.get(id);
   if (before === undefined) throw notFound(id);
+  if (patch.stages !== undefined) refuseMissingDependencies(svc, patch.stages);
   const row = await exec(svc.registry.set(id, patch, actor));
   if (row.state === "paused" && before.state !== "paused") {
     for (const job of svc.deps.engine.list({ kind: "library.scan", library: id, state: [...ACTIVE], limit: 500 }).jobs) {

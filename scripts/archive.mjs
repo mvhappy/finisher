@@ -116,7 +116,9 @@ export async function fetchByMd5(url, destOf, md5, { fetchFn = fetch, label = ur
   return digests.sha256;
 }
 
-/** `want` as a checked map: member name → `{dest, sha256?}`. */
+/** `want` as a checked map: member name → `{dest, sha256?, bytes?, onEnd?}` (`bytes`: the pinned
+ * size, never unpacked past; `onEnd`: called, in a `.tar.gz`, once the member is written, and may
+ * throw to stop the extraction). */
 function wantMap(want) {
   const out = new Map();
   const dests = new Set();
@@ -196,6 +198,7 @@ export async function extractTarGz(stream, want) {
     if (cur) {
       const got = cur.sink.close();
       checkHash(cur.name, cur.spec, got);
+      cur.spec.onEnd?.();
       written.push({ member: cur.name, dest: cur.spec.dest, sha256: got, bytes: cur.bytes });
       done.add(cur.name);
       cur = undefined;
@@ -249,6 +252,7 @@ export async function extractTarGz(stream, want) {
           buf = buf.subarray(take.length);
           remaining -= take.length;
           if (cur) {
+            if (cur.spec.bytes !== undefined && cur.bytes + take.length > cur.spec.bytes) throw new Error(`${cur.name}: more than the pinned ${cur.spec.bytes} bytes`);
             cur.sink.write(take);
             cur.bytes += take.length;
           } else if (special) special.chunks.push(Buffer.from(take));
@@ -319,7 +323,19 @@ export function extractZip(file, want) {
       const start = local + 30 + z.readUInt16LE(local + 26) + z.readUInt16LE(local + 28);
       const data = z.subarray(start, start + csize);
       if (data.length !== csize) throw new Error("the archive is cut short");
-      const body = method === 0 ? data : method === 8 ? inflateRawSync(data) : null;
+      // Never inflated past the pinned size (or, unpinned, the size the entry declares).
+      const cap = spec.bytes ?? usize;
+      if (spec.bytes !== undefined && usize > spec.bytes) throw new Error(`${name}: more than the pinned ${spec.bytes} bytes`);
+      let body = null;
+      if (method === 0) body = data;
+      else if (method === 8) {
+        try {
+          body = inflateRawSync(data, { maxOutputLength: Math.max(1, cap) });
+        } catch (e) {
+          if (e.code === "ERR_BUFFER_TOO_LARGE" || e instanceof RangeError) throw new Error(`${name}: more than ${spec.bytes !== undefined ? "the pinned" : "its declared"} ${cap} bytes`);
+          throw e;
+        }
+      }
       if (!body) throw new Error(`${name}: unsupported compression method ${method}`);
       if (body.length !== usize) throw new Error(`${name}: size mismatch`);
       const got = sha256Hex(body);
