@@ -14,4 +14,5 @@
 - none
 
 ## Last verification
-- see the PR/report: preview vitest, preview + harness tsc, gates.
+- 2026-11-28: `pnpm --filter @finisher/preview test` 363 passed, 6 skipped; preview and harness tsc clean; `node scripts/gates.mjs` exit 0.
+- Harness `specs/player.spec.ts` (Chromium, Electron, Electron open-codecs; SwiftShader-class Linux host): 12 passed.
