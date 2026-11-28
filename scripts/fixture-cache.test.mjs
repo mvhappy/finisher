@@ -242,7 +242,8 @@ test("member_fails_closed: a wrong hash, a missing member and a read past `withi
   files.set("/d.tar.gz", tgz);
   const root = fixtureRoot({});
   const cases = [
-    [memberItem("ma", "d.tar.gz", "c/a.txt", Buffer.from("other"), tgz.length), /SHA-256 mismatch/],
+    [memberItem("ma", "d.tar.gz", "c/a.txt", Buffer.from("ALPHA\n"), tgz.length), /SHA-256 mismatch/],
+    [memberItem("ma", "d.tar.gz", "c/a.txt", Buffer.from("alp"), tgz.length), /more than the pinned 3 bytes/],
     [memberItem("ma", "d.tar.gz", "c/none.txt", a, tgz.length), /missing/],
     [memberItem("ma", "d.tar.gz", "c/a.txt", a, 20_000), /more than .*20000/],
   ];
@@ -264,4 +265,25 @@ test("member_from_zip: a zip is downloaded whole (bounded by `within`) and only 
   assert.deepEqual(readFileSync(await fetchItem(manifest(it), "mx", { cacheDir: cache, root })), x);
   assert.deepEqual(readdirSync(join(cache, it.sha256.slice(0, 16))), ["x.xml"]);
   await assert.rejects(fetchItem(manifest({ ...it, member: { path: "w/x.xml", within: z.length - 1 } }), "mx", { cacheDir: outside(), root }), /more than/);
+});
+
+test("member_own_within: in a shared read each member is held to its own within, not the group's largest", async () => {
+  const a = Buffer.from("early\n");
+  const b = Buffer.from("late\n");
+  const tgz = tarGz([{ name: "g/a.txt", data: a }, { name: "g/pad.bin", data: randomBytes(1_000_000) }, { name: "g/b.txt", data: b }]);
+  files.set("/g.tar.gz", tgz);
+  const root = fixtureRoot({});
+  // b sits after 1 MB: a within of 20 kB for it fails (the read may run 256 KiB ahead of a
+  // member's end), though a's within covers the archive.
+  const m = manifest(memberItem("ga", "g.tar.gz", "g/a.txt", a, tgz.length), memberItem("gb", "g.tar.gz", "g/b.txt", b, 20_000));
+  await assert.rejects(fetchMembers(m, ["ga", "gb"], { cacheDir: outside(), root }), /gb: .*within \(20000 bytes\)/);
+  // a early with a small within, b late with a large one: fine.
+  const ok = manifest(memberItem("ga", "g.tar.gz", "g/a.txt", a, 20_000), memberItem("gb", "g.tar.gz", "g/b.txt", b, tgz.length));
+  const paths = await fetchMembers(ok, ["ga", "gb"], { cacheDir: outside(), root });
+  assert.deepEqual(paths.map((p) => readFileSync(p)), [a, b]);
+  // A zip is read whole, so every member's within must cover the whole download.
+  const z = zip([{ name: "w/x.xml", data: "x" }, { name: "w/y.xml", data: "y" }]);
+  files.set("/h.zip", z);
+  const zm = manifest(memberItem("zx", "h.zip", "w/x.xml", Buffer.from("x"), z.length), memberItem("zy", "h.zip", "w/y.xml", Buffer.from("y"), z.length - 1));
+  await assert.rejects(fetchMembers(zm, ["zx", "zy"], { cacheDir: outside(), root }), /zy: .*within/);
 });

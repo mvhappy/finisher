@@ -32,9 +32,10 @@ three utterances' spans.
 `pnpm eval check`: passes every check, word keep F1 1. **Null solution** fails every
 `wordsDropped` check and the length.
 
-**Known gaps:** an edit that keeps the passage and also a stray piece shorter than 1 s of a
-neighbouring utterance passes (the length tolerance, and a neighbour counts as kept only from
-half its span). The agent works from its own 8C transcript, whose word times are not this
+**Known gaps:** about 1 s of speech at either edge of the passage is not checked: the rows are
+whole utterances, so `passage-kept` holds while at least half of utterances 0005 and 0007 plays,
+and only `passage-length` (± 1 s) bounds the rest: a cut that starts or ends a word or two off
+passes, as does a stray piece shorter than 1 s of a neighbouring utterance. The agent works from its own 8C transcript, whose word times are not this
 table's; the table only scores.
 
 **Attribution:** the audio and the quoted text are from LibriSpeech (c) 2014 by Vassil Panayotov,

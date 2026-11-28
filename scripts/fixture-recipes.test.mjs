@@ -94,3 +94,20 @@ test("amiWords over a segment: words inside it, shifted to its start; a word acr
   const across = { ...words, segment: { startUs: 10_000_000, endUs: 12_200_000 } };
   await assert.rejects(deriveItem(manifest(a, b, across), "words", opts()), /M\.B\.w1 crosses the segment/);
 });
+
+test("amiWords reads each speaker's role from corpusResources/meetings.xml, refusing a words file it does not name", async () => {
+  const xml = (rows) => Buffer.from(`<?xml version="1.0" encoding="ISO-8859-1"?>\n<nite:root xmlns:nite="http://nite.sourceforge.net/">\n${rows}\n</nite:root>\n`);
+  const meetings = served("mt", "meetings.xml", xml(`<meeting nite:id="m1" observation="ES2002b"><speaker nxt_agent="A" role="UI"/></meeting>\n<meeting nite:id="m2" observation="ES2002a">\n<speaker nite:id="ES2002a_2" nxt_agent="B" global_name="FEE005" role="PM"/>\n<speaker nite:id="ES2002a_1" nxt_agent="A" role="ID"/>\n</meeting>`));
+  const a = served("wa", "ES2002a.A.words.xml", xml(`<w nite:id="ES2002a.A.w0" starttime="1" endtime="1.5">yes</w>`));
+  const b = served("wb", "ES2002a.B.words.xml", xml(`<w nite:id="ES2002a.B.w0" starttime="0.5" endtime="0.75">okay</w>`));
+  const c = served("wc", "ES2002a.C.words.xml", xml(`<w nite:id="ES2002a.C.w0" starttime="2" endtime="2.5">no</w>`));
+  const table = [
+    { asset: "a1_<tag>", id: "ES2002a.B.w0", startUs: 500_000, endUs: 750_000, text: "okay", speaker: "PM" },
+    { asset: "a1_<tag>", id: "ES2002a.A.w0", startUs: 1_000_000, endUs: 1_500_000, text: "yes", speaker: "ID" },
+  ];
+  const recipe = { kind: "amiWords", asset: "a1_<tag>", meetings: "mt", fillers: ["um"] };
+  const words = derived("words", "words.json", ["mt", "wa", "wb"], recipe, json(table));
+  assert.deepEqual(JSON.parse(readFileSync(await deriveItem(manifest(meetings, a, b, words), "words", opts()), "utf8")), table);
+  const unnamed = derived("words", "words.json", ["mt", "wa", "wc"], recipe, json(table));
+  await assert.rejects(deriveItem(manifest(meetings, a, c, unnamed), "words", opts()), /ES2002a\.C\.words\.xml.*no speaker C in meeting ES2002a/);
+});

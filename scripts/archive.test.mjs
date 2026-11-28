@@ -4,8 +4,10 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { extractTarGz, fetchPinned, scanTarGz } from "./archive.mjs";
-import { sha, tarGz } from "./archive-fixture.mjs";
+import { randomBytes } from "node:crypto";
+import { Readable } from "node:stream";
+import { extractTarGz, extractZip, fetchPinned, scanTarGz } from "./archive.mjs";
+import { sha, tarGz, zip } from "./archive-fixture.mjs";
 import { fixtureRoot, NO_LINKS } from "./gate-helpers.mjs";
 
 const body = Buffer.from("x".repeat(1000));
@@ -91,4 +93,30 @@ test("scanTarGz stops where want returns a negative number, and refuses an archi
   const raw = gunzipSync(readFileSync(file));
   writeFileSync(file, gzipSync(raw.subarray(0, 512 + 100)));
   await assert.rejects(scanTarGz(createReadStream(file), () => Infinity, () => {}), /cut short/);
+});
+
+test("an oversized member is refused while it unpacks: tar.gz stops reading past its pinned bytes, zip inflates no more", async () => {
+  const big = Buffer.alloc(8 * 1024 * 1024); // compresses to a few kB: a bomb in miniature
+  const dir = fixtureRoot({});
+  // Incompressible, so how far the read went shows in the compressed bytes fed.
+  const tgz = tarGz([{ name: "m/big.bin", data: randomBytes(2 * 1024 * 1024) }, { name: "m/after.bin", data: "x" }]);
+  let fed = 0;
+  async function* chunks() {
+    for (let at = 0; at < tgz.length; at += 1024) {
+      fed += 1024;
+      yield tgz.subarray(at, at + 1024);
+    }
+  }
+  const want = { "m/big.bin": { dest: join(dir, "big.bin"), bytes: 4096 } };
+  await assert.rejects(extractTarGz(Readable.from(chunks(), { highWaterMark: 1 }), want), /m\/big\.bin: more than the pinned 4096 bytes/);
+  assert.equal(existsSync(join(dir, "big.bin")), false);
+  assert.ok(fed < tgz.length / 10, `stopped reading (${fed} of ${tgz.length} bytes)`);
+  // At its pinned size it unpacks.
+  await extractTarGz(Readable.from([tarGz([{ name: "m/ok.bin", data: "12345" }])]), { "m/ok.bin": { dest: join(dir, "ok.bin"), bytes: 5 } });
+  assert.equal(readFileSync(join(dir, "ok.bin"), "utf8"), "12345");
+
+  const zfile = join(dir, "a.zip");
+  writeFileSync(zfile, zip([{ name: "w/big.bin", data: big }]));
+  assert.throws(() => extractZip(zfile, { "w/big.bin": { dest: join(dir, "zbig.bin"), bytes: 4096 } }), /w\/big\.bin: more than the pinned 4096 bytes/);
+  assert.equal(existsSync(join(dir, "zbig.bin")), false);
 });

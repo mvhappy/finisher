@@ -136,7 +136,12 @@ export async function fetchItem(m, id, { cacheDir, root, fetchFn = fetch }) {
   }
 }
 
-/** The body of `res`, ended once more than `within` bytes would pass (`state.cut` says so). */
+/** How the body is cut up on its way to the unpacker, and how far a read may run ahead of a
+ * member's end before that member's own `within` counts as passed. */
+const PIECE = 16 * 1024;
+const SLACK = 256 * 1024;
+
+/** The body of `res`, ended once more than `within` bytes would pass (`state.cut` says so); `state.read` counts what passed. */
 async function* boundedBody(res, within, state) {
   let n = 0;
   const reader = res.body.getReader();
@@ -144,13 +149,19 @@ async function* boundedBody(res, within, state) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return;
-      if (n + value.length > within) {
-        state.cut = true;
-        yield Buffer.from(value.subarray(0, within - n));
-        return;
+      // In pieces of at most PIECE bytes, so the unpacking never runs far behind `state.read`.
+      for (let at = 0; at < value.length; at += PIECE) {
+        const piece = value.subarray(at, at + PIECE);
+        if (n + piece.length > within) {
+          state.cut = true;
+          state.read = within;
+          yield Buffer.from(piece.subarray(0, within - n));
+          return;
+        }
+        n += piece.length;
+        state.read = n;
+        yield Buffer.from(piece);
       }
-      n += value.length;
-      yield Buffer.from(value);
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -161,8 +172,8 @@ async function* boundedBody(res, within, state) {
  * Fetches the `member` items `ids` (each one file inside the archive at its `url`) that are not
  * in the cache, reading each archive once for all of them: a `.tar.gz` is streamed and the read
  * stops after the last listed member, a `.zip` is downloaded whole into a stage first. Either
- * read stops at the items' `within` bytes, so a member that is not where its pin says never
- * pulls a whole corpus. Each member must have its pinned SHA-256 and size; a cached file with
+ * read stops at the largest `within` of the group, and each member is held to its own (see
+ * `own` below), so a member that is not where its pin says never pulls a whole corpus. Each member must have its pinned SHA-256 and size; a cached file with
  * another hash is deleted. Returns the cached paths, in the order of `ids`.
  */
 export async function fetchMembers(m, ids, { cacheDir, root, fetchFn = fetch }) {
@@ -190,21 +201,28 @@ export async function fetchMembers(m, ids, { cacheDir, root, fetchFn = fetch }) 
     mkdirSync(cacheDir, { recursive: true });
     const stage = mkdtempSync(join(cacheDir, ".stage-"));
     try {
-      const want = new Map(group.map((it, i) => [it.member.path, { dest: join(stage, `${i}-${it.file}`), sha256: it.sha256 }]));
+      const state = { cut: false, read: 0 };
+      // Each member is held to its own `within`: in a `.tar.gz`, by the bytes read when it is
+      // written (the read runs up to SLACK ahead of the unpacking, which is allowed); a `.zip`
+      // is read whole, so its size must be within every member's.
+      const own = (it, read, slack = SLACK) => {
+        if (read > it.member.within + slack) throw new Error(`${it.id}: read ${read} bytes of ${url} before it was complete, more than its within (${it.member.within} bytes)`);
+      };
+      const want = new Map(group.map((it, i) => [it.member.path, { dest: join(stage, `${i}-${it.file}`), sha256: it.sha256, bytes: it.bytes, onEnd: () => own(it, state.read) }]));
       const res = await fetchFn(url, { redirect: "follow" });
       if (!res.ok || !res.body) throw new Error(`${label}: HTTP ${res.status}`);
-      const state = { cut: false };
       try {
         if (/\.zip$/i.test(new URL(url).pathname)) {
           const chunks = [];
           for await (const c of boundedBody(res, within, state)) chunks.push(c);
           if (state.cut) throw new Error("cut");
+          for (const it of group) own(it, state.read, 0);
           writeFileSync(join(stage, "archive.zip"), Buffer.concat(chunks), { flag: "wx" });
           extractZip(join(stage, "archive.zip"), want);
         } else await extractTarGz(Readable.from(boundedBody(res, within, state), { highWaterMark: 1 }), want);
       } catch (e) {
         if (state.cut) throw new Error(`${label}: read more than the pinned within (${within} bytes) of ${url} without the listed members`);
-        throw new Error(`${label}: ${e.message}`);
+        throw new Error(e.message.includes(url) ? e.message : `${label}: ${e.message}`);
       }
       group.forEach((it, i) => {
         const staged = join(stage, `${i}-${it.file}`);

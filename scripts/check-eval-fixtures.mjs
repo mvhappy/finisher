@@ -53,7 +53,7 @@ export const RECIPES = {
   // The sources joined in order (WAV of one format).
   concat: { keys: ["kind"] },
   // AMI words XML (one source per speaker) into a word table for `asset`.
-  amiWords: { keys: ["kind", "asset", "speakers", "fillers"] },
+  amiWords: { keys: ["kind", "asset", "speakers", "meetings", "fillers"] },
   // A corpus transcript and its utterances' audio into one row per utterance.
   utterances: { keys: ["kind", "transcript", "asset", "assets"] },
 };
@@ -132,9 +132,14 @@ function checkRecipe(it, at, byId, errs) {
   }
   if (recipe.kind === "amiWords") {
     if (!ASSET.test(recipe.asset ?? "")) errs.push(`${at}: amiWords needs the asset id the words belong to`);
-    const sp = recipe.speakers ?? {};
-    if (typeof sp !== "object" || Object.keys(sp).sort().join() !== [...ids].sort().join() || !Object.values(sp).every(str)) {
-      errs.push(`${at}: amiWords.speakers must name a speaker for each source`);
+    if ((recipe.speakers === undefined) === (recipe.meetings === undefined)) errs.push(`${at}: amiWords needs exactly one of speakers or meetings`);
+    else if (recipe.meetings !== undefined) {
+      if (!ids.includes(recipe.meetings)) errs.push(`${at}: amiWords.meetings must be one of its sources (AMI's corpusResources/meetings.xml)`);
+    } else {
+      const sp = recipe.speakers;
+      if (typeof sp !== "object" || Object.keys(sp).sort().join() !== [...ids].sort().join() || !Object.values(sp).every(str)) {
+        errs.push(`${at}: amiWords.speakers must name a speaker for each source`);
+      }
     }
     if (recipe.fillers !== undefined && !(Array.isArray(recipe.fillers) && recipe.fillers.every(str))) errs.push(`${at}: amiWords.fillers must be a list of words`);
   }

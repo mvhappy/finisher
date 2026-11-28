@@ -273,7 +273,7 @@
       "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish_opus.tar.gz",
       "member": {
         "path": "mls_spanish_opus/dev/audio/11670/10604/11670_10604_000048.opus",
-        "within": 160000000
+        "within": 70000000
       },
       "file": "11670_10604_000048.opus",
       "sha256": "6549bdaac3018fc4038c78c96d341acd98ac62ff65e44dab9dc7905d65bff3fd",
@@ -290,7 +290,7 @@
       "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish_opus.tar.gz",
       "member": {
         "path": "mls_spanish_opus/dev/audio/11670/10604/11670_10604_000137.opus",
-        "within": 160000000
+        "within": 70000000
       },
       "file": "11670_10604_000137.opus",
       "sha256": "4dcf2b9c89b3694170decdf9e5401d46eb8619684db5f6827e3cb0075d480260",
@@ -307,7 +307,7 @@
       "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish_opus.tar.gz",
       "member": {
         "path": "mls_spanish_opus/dev/audio/11670/10604/11670_10604_000148.opus",
-        "within": 160000000
+        "within": 70000000
       },
       "file": "11670_10604_000148.opus",
       "sha256": "f2473ee1660c76fb3f82485cb7e4b6d9af3bcd904125506823c656c53a45bec5",
@@ -428,6 +428,23 @@
       "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a"
     },
     {
+      "id": "ami-corpus-meetings",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+      "member": {
+        "path": "corpusResources/meetings.xml",
+        "within": 22887865
+      },
+      "file": "meetings.xml",
+      "sha256": "8ab6cdcf03ed863e839418f31c7380392397a2eed892d73b9bc1b438c7ec520a",
+      "bytes": 119064,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a"
+    },
+    {
       "id": "ami-es2002a-50-170",
       "source": "AMI Meeting Corpus",
       "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
@@ -467,6 +484,7 @@
       },
       "derived": {
         "from": [
+          "ami-corpus-meetings",
           "ami-es2002a-words-a",
           "ami-es2002a-words-b",
           "ami-es2002a-words-c",
@@ -475,12 +493,7 @@
         "recipe": {
           "kind": "amiWords",
           "asset": "a1_<tag>",
-          "speakers": {
-            "ami-es2002a-words-a": "ID",
-            "ami-es2002a-words-b": "PM",
-            "ami-es2002a-words-c": "UI",
-            "ami-es2002a-words-d": "ME"
-          },
+          "meetings": "ami-corpus-meetings",
           "fillers": [
             "um",
             "uh"
@@ -528,6 +541,7 @@
       },
       "derived": {
         "from": [
+          "ami-corpus-meetings",
           "ami-es2002a-words-a",
           "ami-es2002a-words-b",
           "ami-es2002a-words-c",
@@ -536,12 +550,7 @@
         "recipe": {
           "kind": "amiWords",
           "asset": "a1_<tag>",
-          "speakers": {
-            "ami-es2002a-words-a": "ID",
-            "ami-es2002a-words-b": "PM",
-            "ami-es2002a-words-c": "UI",
-            "ami-es2002a-words-d": "ME"
-          },
+          "meetings": "ami-corpus-meetings",
           "fillers": [
             "um",
             "uh"

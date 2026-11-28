@@ -8,6 +8,8 @@ word tables, oracle and null solution proven by `pnpm eval check`.
 - Done: libri-keep-passage, mls-es-two-takes, ami-fillers, ami-one-speaker; fixtures pinned
   (LibriSpeech, MLS, AMI); `member` fixtures, FLAC decoder, `utterances` recipe, amiWords
   segments; 8C met in the runner; words/reference take the key's tag.
+- Review of 143ccfde2 fixed: ami-fillers bounds from word counts, libri edge gap documented,
+  AMI roles from pinned meetings.xml, unpack caps, per-member within.
 - Open: caption-too-long (owner question below). Not merged; the coordinator lands it.
 
 ## Next step
@@ -22,4 +24,4 @@ Owner answers the questions below; then build caption-too-long (or drop it from 
   needs ["8C"] (as planned) or add a need that skips it until diarization exists?
 
 ## Last verification
-2026-11-28: `pnpm eval check` 9/9 ok; `node scripts/gates.mjs` 59/59; script tests 41/41; eval package tests touched pass (record.test needs a test-hooks default fin-node).
+2026-11-28 (after the review fixes): `pnpm eval check` 9/9 ok; cold rebuild 226 MB, hashes match; `node scripts/gates.mjs` 59/59; script tests 76/76; eval tests touched 42/42; eval package tests touched pass (record.test needs a test-hooks default fin-node).

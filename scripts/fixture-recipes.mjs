@@ -5,8 +5,10 @@
 // - `segment`: the item's `segment` [startUs, endUs) of one WAV, cut on whole frames.
 // - `concat`: WAV or FLAC utterances of one format joined in order into one WAV (FLAC is
 //   decoded by `flac.mjs`, which checks its CRCs and MD5).
-// - `amiWords`: AMI words XML (one source per speaker) into a word table for `asset`; with a
-//   `segment`, only the words inside it, shifted to its start (a word across an edge is refused).
+// - `amiWords`: AMI words XML (one source per speaker) into a word table for `asset`; each
+//   speaker named by `speakers`, or read from AMI's `meetings.xml` (the `meetings` source: the
+//   role of that meeting's agent); with a `segment`, only the words inside it, shifted to its
+//   start (a word across an edge is refused).
 // - `utterances`: a corpus transcript (LibriSpeech `<id> <TEXT>` or MLS `<id>\t<text>` lines)
 //   and its utterances' audio (WAV, FLAC or Ogg Opus, each named `<id>.<ext>`) into a word table
 //   of one row per utterance: on one `asset` laid end to end as `concat` lays them, or each on
@@ -87,13 +89,14 @@ export const RUN = {
     return wav.encode(fmt, Buffer.concat(parts.map((p) => p.data)));
   },
   amiWords(it, inputs) {
-    const { asset, speakers, fillers = [] } = it.derived.recipe;
+    const { asset, speakers: given, meetings, fillers = [] } = it.derived.recipe;
     const [from, to] = it.segment ? [it.segment.startUs, it.segment.endUs] : [0, Infinity];
     const filler = new Set(fillers.map((f) => f.toLowerCase()));
+    const speakers = meetings === undefined ? given : rolesOf(it, inputs.find((x) => x.id === meetings), inputs.filter((x) => x.id !== meetings));
     const rows = [];
     for (const x of inputs) {
-      const head = x.bytes.toString("latin1", 0, 200);
-      const text = x.bytes.toString(/encoding="(ISO-8859-1|latin-?1)"/i.test(head) ? "latin1" : "utf8");
+      if (x.id === meetings) continue;
+      const text = xmlText(x.bytes);
       for (const w of text.matchAll(/<w\b([^>]*?)>([^<]*)<\/w>/g)) {
         const a = attrs(w[1]);
         if (a.punc === "true") continue;
@@ -143,6 +146,32 @@ export const RUN = {
     return Buffer.from(`${JSON.stringify(rows)}\n`);
   },
 };
+
+/** An XML file's text, in the encoding its declaration names (AMI's are ISO-8859-1). */
+function xmlText(bytes) {
+  const head = bytes.toString("latin1", 0, 200);
+  return bytes.toString(/encoding="(ISO-8859-1|latin-?1)"/i.test(head) ? "latin1" : "utf8");
+}
+
+/**
+ * Each words source's speaker, read from AMI's `corpusResources/meetings.xml` (`m`): a source
+ * is `<meeting>.<agent>.words.xml`, and its speaker is the `role` of the `<speaker nxt_agent>`
+ * of that `<meeting observation>`. A source the file does not name is refused.
+ */
+function rolesOf(it, m, sources) {
+  const text = xmlText(m.bytes);
+  const out = {};
+  for (const x of sources) {
+    const name = /^([A-Za-z0-9]+)\.([A-Z])\.words\.xml$/.exec(x.file);
+    if (!name) throw new Error(`${it.id}: ${x.file} is not named <meeting>.<agent>.words.xml`);
+    const [, meeting, agent] = name;
+    const block = [...text.matchAll(/<meeting\b([^>]*)>([\s\S]*?)<\/meeting>/g)].find((b) => attrs(b[1]).observation === meeting);
+    const sp = block && [...block[2].matchAll(/<speaker\b([^>]*?)\/?>/g)].map((s) => attrs(s[1])).find((a) => a.nxt_agent === agent);
+    if (!sp?.role) throw new Error(`${it.id}: ${x.file}: ${m.id} has no speaker ${agent} in meeting ${meeting}`);
+    out[x.id] = sp.role;
+  }
+  return out;
+}
 
 /** A source's PCM as `wav.decode` gives it: a WAV as it is, a FLAC decoded. */
 function pcm(x) {

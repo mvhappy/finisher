@@ -19,18 +19,31 @@ one that does).
 
 **Checks** (all required):
 - `no-fillers` (`noFiller`): no filler is kept (a word is kept from half its span).
-- `kept-id`, `kept-me`, `kept-pm`, `kept-ui` (`speakerKept`, at least 0.9 of each speaker's
-  non-filler words kept, others unbounded): cutting a filler must not take the words around it,
-  and deleting whole stretches fails. With the reference's cuts, every speaker keeps at least
-  95.5 % (ME, who overlaps one filler).
+- `kept-id`, `kept-me`, `kept-pm`, `kept-ui` (`speakerKept`, others unbounded): cutting a filler
+  must not take the words around it. Each speaker's `minKept` comes from their word count: they
+  may lose what the reference loses (a word kept from half its span; only ME loses one, which
+  overlaps a filler) plus max(1, round(3 % of their words)), and the bound is that share rounded
+  down to three decimals:
+
+  | speaker | non-filler words | reference loses | may lose | `minKept` |
+  |---|---|---|---|---|
+  | PM | 212 | 0 | 6 | 0.971 |
+  | ID | 39 | 0 | 1 | 0.974 |
+  | ME | 22 | 1 | 2 | 0.909 |
+  | UI | 7 | 0 | 1 | 0.857 |
+
+  A flat 0.9 would let the project manager lose 21 words in a row (a sentence and more, about
+  23 s) while the user interface designer failed on one clipped word; with these bounds a solution
+  that cuts one 13-word sentence of the project manager's fails `kept-pm`
+  (`packages/eval/src/speech-tasks.test.ts`).
 
 **Oracle:** delete `c1_<tag>` and place the 21 kept source ranges end to end on `t2`.
 `pnpm eval check`: passes, word keep F1 1. **Null solution** fails `no-fillers` (20 of 20
 kept).
 
 **Known gaps:** the agent's own 8C transcript decides which fillers it sees; a filler the ASR
-leaves out is still in this table and must still go. Up to 10 % of a speaker's words may be lost
-without failing.
+leaves out is still in this table and must still go. Up to about 3 % of a speaker's words (at
+least one) may be lost without failing.
 
 **Attribution:** audio and word annotations from the AMI Meeting Corpus, (c) the AMI Consortium
 and the University of Edinburgh, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/;

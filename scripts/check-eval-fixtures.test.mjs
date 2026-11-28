@@ -153,6 +153,7 @@ test("utterances and amiWords recipes: a transcript among the sources, an asset 
     words({ kind: "utterances", transcript: "corpus-trans", asset: "a1_<tag>" }),
     words({ kind: "utterances", transcript: "corpus-trans", assets: ["a2_<tag>"] }),
     words({ kind: "amiWords", asset: "a1_<tag>", speakers: { "corpus-trans": "PM", "corpus-utt": "ID" } }, { segment: { startUs: 0, endUs: 120_000_000 } }),
+    words({ kind: "amiWords", asset: "a1_<tag>", meetings: "corpus-trans" }),
   ];
   for (const w of ok) assert.deepEqual(errorsOf(manifest(member(), trans(), w)), [], JSON.stringify(w.derived.recipe));
   const cases = [
@@ -163,6 +164,9 @@ test("utterances and amiWords recipes: a transcript among the sources, an asset 
     [words({ kind: "utterances", transcript: "corpus-trans", asset: "a1 <x>" }), /asset/],
     [words({ kind: "amiWords", asset: "a1_<tag>x", speakers: { "corpus-trans": "PM", "corpus-utt": "ID" } }), /asset/],
     [words({ kind: "concat" }, { segment: { startUs: 0, endUs: 1 } }), /segment is only for/],
+    [words({ kind: "amiWords", asset: "a1_<tag>", meetings: "nope" }), /amiWords.meetings must be one of its sources/],
+    [words({ kind: "amiWords", asset: "a1_<tag>", meetings: "corpus-trans", speakers: { "corpus-trans": "PM", "corpus-utt": "ID" } }), /exactly one of speakers or meetings/],
+    [words({ kind: "amiWords", asset: "a1_<tag>" }), /exactly one of speakers or meetings/],
   ];
   for (const [w, re] of cases) {
     const errs = errorsOf(manifest(member(), trans(), w));

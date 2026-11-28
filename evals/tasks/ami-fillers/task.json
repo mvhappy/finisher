@@ -55,7 +55,7 @@
       "pred": {
         "type": "speakerKept",
         "speaker": "ID",
-        "minKept": 0.9,
+        "minKept": 0.974,
         "maxOthers": 1.0
       }
     },
@@ -65,7 +65,7 @@
       "pred": {
         "type": "speakerKept",
         "speaker": "ME",
-        "minKept": 0.9,
+        "minKept": 0.909,
         "maxOthers": 1.0
       }
     },
@@ -75,7 +75,7 @@
       "pred": {
         "type": "speakerKept",
         "speaker": "PM",
-        "minKept": 0.9,
+        "minKept": 0.971,
         "maxOthers": 1.0
       }
     },
@@ -85,7 +85,7 @@
       "pred": {
         "type": "speakerKept",
         "speaker": "UI",
-        "minKept": 0.9,
+        "minKept": 0.857,
         "maxOthers": 1.0
       }
     }

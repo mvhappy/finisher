@@ -146,8 +146,12 @@ bytes, licence, licenceUrl, licenceReadAt, attribution, url? | derived?, segment
 - `url` items are fetched. With `member: {path, within}`, the item is one file inside the
   `.tar.gz` or `.zip` at `url`: a `.tar.gz` is streamed and the read stops after the last member
   wanted (members of one archive are read in one pass), a `.zip` is downloaded whole into a stage
-  and only the member kept; either read stops at `within` bytes, so a corpus of many gigabytes is
-  never pulled for a few files. Pick `within` from where the member sits in the archive.
+  and only the member kept. A read stops at the largest `within` of the members it serves, and
+  each member is held to its own: in a `.tar.gz` it must be complete before `within` bytes are
+  read (checked when it is written, with 256 KiB of read-ahead allowed), in a `.zip` the whole
+  download must fit its `within`. So a corpus of many gigabytes is never pulled for a few files.
+  Pick `within` from where the member ends in the archive, with a margin. A member is never
+  unpacked past its pinned `bytes`.
 - `derived` items are rebuilt from other items by a recorded recipe (`scripts/fixture-recipes.mjs`)
   and checked by hash:
   - `segment`: `[startUs, endUs)` of one WAV, the item's `segment`.
