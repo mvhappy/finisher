@@ -4,11 +4,11 @@
 8C Task 22 (#801): the e2e `speech` scenario with the fork check, and `.github/workflows/speech-models.yml` (plan 8C, Task 22).
 
 ## Status
-- Built; plan box ticked, As-built note with the judge's rulings written.
+- Ready: built, plan box ticked, As-built note with the judge's rulings; step 6 built against Task 18 as pushed (home/sp8c-d18-stages 3e4af0a29).
 - Review (one Opus reviewer) done; every finding fixed (none rejected).
 
 ## Next step
-- Land once Task 18 (#817, `sp8c-d18-stages`) is on integration, then rerun `node scripts/e2e.mjs speech`.
+- When the coordinator sends #817's merge SHA: merge integration, rerun `node scripts/e2e.mjs speech` (FIN_MODELS_DIR, TMPDIR on the store's disk), land, `tasks done 801`, clean up.
 
 ## Blockers/questions
 - Task 18 (#817) must land on integration before this lands (judge ruling Q7).
