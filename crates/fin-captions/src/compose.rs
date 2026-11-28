@@ -25,7 +25,9 @@ use crate::emoji;
 use crate::limits::{self, Plan};
 use crate::paint::{Accum, Plane, fade, length, premultiply, unit, word_colour};
 use crate::raster::{Faces, FontFile, Mask, Pen, WordOutlines, font_bytes, unmeasured, validate};
-use crate::{CaptionRaster, FontBytes, Scaled, ShapedText, Size, WordQuad, boxes, stroke};
+use crate::{
+    CaptionRaster, FontBytes, MAX_RASTER_PIXELS, Scaled, ShapedText, Size, WordQuad, boxes, stroke,
+};
 
 /// Everything a raster draws, planned and checked (phase 1); nothing drawn yet.
 pub(crate) struct Prepared<'a> {
@@ -241,7 +243,7 @@ fn compose(
     // Inside the planned union, which `limits` bounded; checked again on what was drawn
     // (a backstop: zeno and the plan agree on every mask's box, tested in `raster`).
     let (width, height) = ((right - left) as usize, (bottom - top) as usize);
-    limits::check("raster", width as f64, height as f64)?;
+    limits::check("raster", width as f64, height as f64, MAX_RASTER_PIXELS)?;
     let mut acc = Accum::new(left, top, width, height);
     if let Some(b) = &caption.paint.background {
         let masks = backs.iter().map(|(l, m)| (p.lines[*l].opacity, m));
