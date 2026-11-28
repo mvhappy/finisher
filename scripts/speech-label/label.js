@@ -23,7 +23,10 @@
     drop(k) { try { localStorage.removeItem(k); } catch {} },
   };
 
-  let ctx; // AudioContext, made on the first gesture-free load (resumed on play)
+  const { wav, spaceSpan, soundText } = globalThis.SpeechLabelPlay;
+  const player = $("player"); // every span is played through this one <audio> element (play.js)
+  let url; // the blob URL of the span it holds
+  let sound = { loaded: false }; // what the sound line shows
   let list = { clips: [], next: [] };
   let clip; // { id, words: [text], marks: [{startMs, endMs} | {skip, reason} | {}], buffer, peaks, spec }
   let cur = 0;
@@ -33,6 +36,9 @@
   let drag;
 
   const msg = (text, err = false) => { $("msg").textContent = text; $("msg").className = err ? "err" : ""; };
+  const setSound = (s) => { sound = s; $("sound").textContent = soundText(s); $("sound").className = s.error ? "err" : ""; };
+  const soundOf = () => ({ loaded: true, playing: !!playing, durMs: durMs(), rate: clip.buffer.sampleRate });
+  const why = (e) => `${e?.name || "Error"}${e?.message ? `: ${e.message}` : ""}`;
   const durMs = () => (clip ? Math.floor((clip.buffer.length / clip.buffer.sampleRate) * 1000) : 0);
   // A draft is kept per language and clip, never by token or port, so it outlives a restart.
   const draftKey = (id) => `speech-label:${lang}:${id}`;
@@ -67,7 +73,7 @@
       b.textContent = `${c.id} (${c.words})`;
       b.className = `${c.state}${list.next.includes(c.id) ? " next" : ""}${clip && clip.id === c.id ? " on" : ""}`;
       b.title = list.next.includes(c.id) ? "label this clip next" : c.state;
-      if (c.state !== "excluded") b.onclick = () => open(c.id);
+      if (c.state !== "excluded") b.onclick = () => open(c.id).catch((e) => msg(String(e), true));
       box.appendChild(b);
     }
     if (pick) {
@@ -77,13 +83,22 @@
   }
 
   async function open(id) {
+    stop();
     msg("loading …");
     const at = lang;
     const [c, a] = await Promise.all([api(`/api/clip/${id}`), api(`/api/audio/${id}`)]);
     if (lang !== at) return; // the language was switched meanwhile
     if (!c.ok || !a.ok) return msg(`could not load ${id}`, true);
-    ctx = ctx || new AudioContext();
-    const buffer = await ctx.decodeAudioData(a.body);
+    // Decoding needs no gesture and no running context: an offline one only decodes.
+    let buffer;
+    try {
+      buffer = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(a.body);
+    } catch (e) {
+      if (lang !== at) return;
+      blank();
+      setSound({ error: `could not decode the audio of ${id} (${why(e)})` });
+      return msg(`could not decode the audio of ${id}: ${why(e)}`, true);
+    }
     if (lang !== at) return;
     const draft = store.get(draftKey(id));
     const fromSaved = (c.body.saved || []).map((w) => (w.skip ? { skip: true, reason: w.reason } : { startMs: w.startMs, endMs: w.endMs }));
@@ -96,7 +111,17 @@
     $("clipname").textContent = id;
     loadList(false);
     focusWord();
+    setSound(soundOf());
     msg(draft ? "an unsaved draft was restored" : "");
+  }
+
+  /** No clip shown (a language switch, or a clip whose audio does not decode). */
+  function blank() {
+    stop();
+    clip = undefined;
+    $("clipname").textContent = "";
+    $("words").textContent = "";
+    for (const c of [$("wave"), $("spec")]) c.getContext("2d").clearRect(0, 0, c.width, c.height);
   }
 
   // Waveform peaks (one min/max pair per ms) and a log-magnitude spectrogram (25 ms Hann
@@ -236,30 +261,52 @@
     return { a, b: a + w };
   }
 
+  // Called from inside the click or key handler, so the browser counts play() as the user's.
   function play(a, b) {
     stop();
-    if (!(b > a)) return;
-    ctx.resume();
-    const src = ctx.createBufferSource();
-    src.buffer = clip.buffer;
+    if (!clip || !(b > a)) return;
     const rate = $("slow").checked ? 0.5 : 1;
-    src.playbackRate.value = rate;
-    src.connect(ctx.destination);
-    const t0 = ctx.currentTime;
-    src.start(0, a / 1000, (b - a) / 1000);
-    playing = { src, a };
-    const tick = () => {
-      if (!playing || playing.src !== src) return;
-      playing.at = a + (ctx.currentTime - t0) * 1000 * rate;
+    const old = url;
+    url = URL.createObjectURL(new Blob([wav(clip.buffer.getChannelData(0), clip.buffer.sampleRate, a, b)], { type: "audio/wav" }));
+    for (const k of ["preservesPitch", "webkitPreservesPitch", "mozPreservesPitch"]) if (k in player) player[k] = false; // 0.5× as before: slower and lower
+    player.defaultPlaybackRate = rate;
+    player.src = url;
+    player.playbackRate = rate;
+    if (old) URL.revokeObjectURL(old);
+    const me = (playing = { a, b });
+    setSound(soundOf());
+    player.play().catch((e) => {
+      if (playing !== me) return; // stopped or replaced meanwhile
+      playing = undefined;
       draw();
-      if (playing.at < b) requestAnimationFrame(tick);
+      setSound({ error: `the browser did not play the clip (${why(e)})` });
+    });
+    const tick = () => {
+      if (playing !== me) return;
+      me.at = a + player.currentTime * 1000;
+      draw();
+      requestAnimationFrame(tick);
     };
-    src.onended = () => { if (playing && playing.src === src) { playing = undefined; draw(); } };
     requestAnimationFrame(tick);
   }
-  function stop() { if (playing) { try { playing.src.stop(); } catch {} playing = undefined; draw(); } }
+  function stop() {
+    if (!playing) return;
+    playing = undefined;
+    player.pause();
+    draw();
+    if (clip) setSound(soundOf());
+  }
+  player.addEventListener("ended", () => { if (playing) { playing = undefined; draw(); setSound(soundOf()); } });
+  player.addEventListener("error", () => {
+    if (!playing) return;
+    playing = undefined;
+    draw();
+    const e = player.error;
+    setSound({ error: `the browser could not play the clip (media error ${e ? e.code : "?"}${e && e.message ? `: ${e.message}` : ""})` });
+  });
 
-  function playWord() { const m = clip.marks[cur]; if (m.startMs !== undefined) play(m.startMs, m.endMs); else msg("the word is not marked yet"); }
+  // Space: a marked word itself; an unmarked one from where it can start.
+  function playWord() { play(...spaceSpan(clip.marks[cur], room(cur))); }
   function playGap() {
     const m = clip.marks[cur], [lo, hi] = room(cur);
     if (m.startMs !== undefined) play(lo, m.startMs); else play(lo, Math.min(hi, lo + 1000));
@@ -337,7 +384,7 @@
   const on = (id, f) => { $(id).onclick = () => { if (clip) f(); }; };
   on("prev", () => { cur = Math.max(0, cur - 1); focusWord(); });
   on("next", () => { cur = Math.min(clip.words.length - 1, cur + 1); focusWord(); });
-  on("playword", playWord); on("playgap", playGap); on("playview", () => play(view.a, view.b)); on("stop", stop);
+  on("playclip", () => play(0, durMs())); on("playword", playWord); on("playgap", playGap); on("playview", () => play(view.a, view.b)); on("stop", stop);
   on("zoomin", () => zoom(0.5)); on("zoomout", () => zoom(2));
   on("fit", () => { const m = clip.marks[cur]; if (m.startMs !== undefined) { const pad = Math.max(100, (m.endMs - m.startMs) * 0.5); view = clamp(m.startMs - pad, m.endMs + pad); draw(); } });
   on("skip", () => { snapshot(); clip.marks[cur] = { skip: true, reason: $("reason").value }; changed(); cur = Math.min(clip.words.length - 1, cur + 1); focusWord(); });
@@ -345,12 +392,9 @@
   on("undo", () => { if (undo.length) { clip.marks = JSON.parse(undo.pop()); changed(); } });
   on("save", save);
   $("langsel").onchange = async (e) => {
-    stop();
     lang = e.target.value;
-    clip = undefined;
-    $("clipname").textContent = "";
-    $("words").textContent = "";
-    for (const c of [$("wave"), $("spec")]) c.getContext("2d").clearRect(0, 0, c.width, c.height);
+    blank();
+    setSound({ loaded: false });
     msg("");
     await loadList(true).catch((err) => msg(String(err), true));
   };
@@ -370,7 +414,8 @@
     const k = e.key;
     if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); $("undo").click(); }
     else if ((e.ctrlKey || e.metaKey) && k === "s") { e.preventDefault(); save(); }
-    else if (k === " ") { e.preventDefault(); playWord(); }
+    else if (k === " ") { e.preventDefault(); if (e.target.blur && e.target !== document.body) e.target.blur(); playWord(); } // a focused button or box would take the key too
+    else if (k === "p" || k === "P") $("playclip").click();
     else if (k === "ArrowLeft") $("prev").click();
     else if (k === "ArrowRight") $("next").click();
     else if (k === "[") nudge("start", -NUDGE);

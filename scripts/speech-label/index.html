@@ -32,7 +32,8 @@
   #words span.skip { border-color: var(--skip); color: var(--skip); text-decoration: line-through; }
   #words span.cur { background: var(--cur); color: #fff; border-color: var(--cur); }
   #msg { min-height: 1.4em; color: var(--muted); white-space: pre-wrap; }
-  #msg.err { color: var(--skip); }
+  #msg.err, #sound.err { color: var(--skip); }
+  #sound { color: var(--muted); font-size: 12px; }
   kbd { border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; font-size: 12px; }
   #keys { color: var(--muted); font-size: 12px; }
 </style>
@@ -49,7 +50,8 @@
     <strong id="clipname"></strong>
     <button id="prev" title="previous word (←)">◀ word</button>
     <button id="next" title="next word (→)">word ▶</button>
-    <button id="playword" title="play the word (Space)">▶ word</button>
+    <button id="playclip" title="play the whole clip (P)"><strong>▶ clip</strong></button>
+    <button id="playword" title="play the word, or from where an unmarked word can start (Space)">▶ word</button>
     <button id="playgap" title="play the gap before the word (G)">▶ gap</button>
     <button id="playview" title="play what is in view (V)">▶ view</button>
     <button id="stop" title="stop (Esc)">■</button>
@@ -72,8 +74,11 @@
   </div>
   <div id="words"></div>
   <div id="msg"></div>
-  <div id="keys">Drag on the picture to mark the current word; drag its edges to move them; click another marked word to make it current. <kbd>[</kbd> <kbd>]</kbd> move the start, <kbd>{</kbd> <kbd>}</kbd> the end, by 5 ms. Wheel: scroll; Ctrl+wheel: zoom.</div>
+  <div id="sound">sound: no clip loaded</div>
+  <audio id="player" preload="auto" playsinline hidden></audio>
+  <div id="keys"><kbd>P</kbd> or <strong>▶ clip</strong> plays the whole clip; <kbd>Space</kbd> plays the current word (an unmarked one from where it can start, for 3 s); <kbd>Esc</kbd> stops. Drag on the picture to mark the current word; drag its edges to move them; click another marked word to make it current. <kbd>[</kbd> <kbd>]</kbd> move the start, <kbd>{</kbd> <kbd>}</kbd> the end, by 5 ms. Wheel: scroll; Ctrl+wheel: zoom.</div>
 </main>
+<script src="/play.js?token=__TOKEN__"></script>
 <script src="/label.js?token=__TOKEN__"></script>
 </body>
 </html>

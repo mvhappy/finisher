@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { loadToken, options, startServer } from "./speech-label/serve.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
@@ -75,7 +76,7 @@ test("serves_loopback_only_with_token", async (t) => {
   const other = await start(t);
   assert.notEqual(other.token, s.token);
   assert.equal(s.url, `http://127.0.0.1:${s.port}/?token=${s.token}`);
-  for (const path of ["/", "/label.js", "/api/clips", "/api/clip/c1", "/api/audio/c1"]) {
+  for (const path of ["/", "/label.js", "/play.js", "/api/clips", "/api/clip/c1", "/api/audio/c1"]) {
     assert.equal((await call(s, path)).status, 403, `${path} without the token`);
     assert.equal((await call(s, `${path}?token=${"f".repeat(64)}`)).status, 403, `${path} with a wrong token`);
     assert.equal((await call(s, tok(s, path))).status, 200, `${path} with the token`);
@@ -156,7 +157,7 @@ test("page_shows_no_times_before_labelling", async (t) => {
   const clip = JSON.parse((await call(s, tok(s, "/api/clip/c1"))).body.toString());
   assert.deepEqual(clip.words, ["one", "two", "three"], "only the reference words, in order");
   assert.equal(clip.half, undefined, "the half is not shown to the labeller");
-  for (const path of ["/", "/label.js"]) {
+  for (const path of ["/", "/label.js", "/play.js"]) {
     const r = await call(s, tok(s, path));
     assert.doesNotMatch(r.body.toString(), /durationMs|9876|"startMs"\s*:\s*\d/, path);
   }
@@ -318,4 +319,70 @@ test("options_from_argv", () => {
   assert.throws(() => options(["--langs", "en,../x"], {}), /language/);
   assert.throws(() => options(["--langs", "en", "--token-file"], {}), /--token-file needs a value/, "a flag with no value is not ignored");
   assert.throws(() => options(["--langs", "en", "--token-file", "--port", "8737"], {}), /--token-file needs a value/, "nor does it eat the next flag");
+});
+
+/** play.js, run as the page runs it (a classic script that sets one global). */
+function playJs() {
+  const box = {};
+  box.globalThis = box;
+  runInNewContext(readFileSync(new URL("./speech-label/play.js", import.meta.url), "utf8"), box);
+  return box.SpeechLabelPlay;
+}
+
+test("play_span_is_an_exact_pcm_wav", () => {
+  const { wav } = playJs();
+  const rate = 16000;
+  const samples = Float32Array.from({ length: rate * 2 }, (_, i) => (i === 8000 ? 1 : i === 8001 ? -1 : i === 8002 ? 0.5 : i === 8003 ? 2 : 0));
+  const out = wav(samples, rate, 500, 1500);
+  const v = new DataView(out.buffer);
+  const tag = (at) => String.fromCharCode(...out.slice(at, at + 4));
+  assert.deepEqual([tag(0), tag(8), tag(12), tag(36)], ["RIFF", "WAVE", "fmt ", "data"]);
+  assert.equal(v.getUint32(4, true), out.length - 8);
+  assert.deepEqual([v.getUint16(20, true), v.getUint16(22, true), v.getUint32(24, true), v.getUint32(28, true), v.getUint16(32, true), v.getUint16(34, true)], [1, 1, rate, rate * 2, 2, 16], "16-bit mono PCM at the clip's rate");
+  assert.equal(v.getUint32(40, true), 2 * rate, "500–1500 ms is exactly 16000 samples");
+  assert.equal(out.length, 44 + 2 * rate);
+  // Sample 8000 (500 ms) is the span's first: full scale both ways, a half, a clipped overshoot.
+  assert.deepEqual([0, 1, 2, 3, 4].map((k) => v.getInt16(44 + 2 * k, true)), [32767, -32768, 16384, 32767, 0]);
+  assert.equal(wav(samples, rate, 1500, 9000).length, 44 + 2 * 8000, "clamped to the clip's end");
+  assert.equal(wav(samples, rate, -100, 0).length, 44, "nothing before the clip");
+  assert.equal(wav(samples, rate, 900, 800).length, 44, "a reversed span is empty, not an error");
+});
+
+test("space_plays_a_word_or_from_where_an_unmarked_one_starts", () => {
+  const play = playJs();
+  const spaceSpan = (...a) => [...play.spaceSpan(...a)]; // out of the script's realm
+  assert.deepEqual(spaceSpan({ startMs: 120, endMs: 480 }, [0, 9000]), [120, 480], "a marked word is played itself");
+  assert.deepEqual(spaceSpan({}, [480, 9000]), [480, 3480], "an unmarked word: 3 s from the end of the previous marked word");
+  assert.deepEqual(spaceSpan({}, [480, 1200]), [480, 1200], "never into the next marked word");
+  assert.deepEqual(spaceSpan({ skip: true, reason: "noise" }, [480, 1200]), [480, 1200], "a skipped word is unmarked here");
+});
+
+test("sound_line_says_what_the_player_does", () => {
+  const { soundText } = playJs();
+  assert.equal(soundText({ loaded: false }), "sound: no clip loaded");
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, rate: 48000 }), /^sound: ready \(9\.9 s, 48000 Hz\): ▶ clip, or Space/);
+  assert.equal(soundText({ loaded: true, playing: true, durMs: 9876, rate: 48000 }), "sound: playing (9.9 s, 48000 Hz)");
+  assert.equal(soundText({ error: "could not decode the audio of c1 (EncodingError: bad)" }), "sound: could not decode the audio of c1 (EncodingError: bad)");
+});
+
+test("page_plays_through_an_audio_element", async (t) => {
+  const s = await start(t);
+  const page = (await call(s, tok(s, "/"))).body.toString();
+  assert.match(page, /<button id="playclip"[^>]*>/, "a visible Play clip button");
+  assert.match(page, /<div id="sound">/, "a sound line that shows the player's state and errors");
+  assert.match(page, /<audio id="player"[^>]*playsinline/);
+  assert.ok(page.indexOf(`/play.js?token=${s.token}`) !== -1 && page.indexOf("/play.js") < page.indexOf("/label.js"), "play.js loads before label.js");
+  const js = (await call(s, tok(s, "/label.js"))).body.toString();
+  // Web Audio output is muted by an iPhone's silent switch and starts suspended outside a gesture:
+  // the page decodes offline and plays only through the <audio> element.
+  assert.doesNotMatch(js, /new AudioContext|webkitAudioContext|\.resume\(/);
+  assert.match(js, /new OfflineAudioContext\(/);
+  assert.match(js, /player\.play\(\)\.catch/, "a refused play() is shown, not swallowed");
+  assert.match(js, /could not decode the audio of/);
+  assert.match(js, /k === " "\)[^\n]*playWord\(\)/);
+  assert.match(js, /function playWord\(\) \{ play\(\.\.\.spaceSpan\(/, "Space plays an unmarked word too");
+  const r = await call(s, tok(s, "/play.js"));
+  assert.equal(r.status, 200);
+  assert.match(r.headers["content-type"], /^text\/javascript/);
+  assert.match(r.headers["content-security-policy"], /media-src 'self' blob:/, "the WAV blob may play");
 });
