@@ -320,8 +320,12 @@ fn base_build(t: &Target, root: &Path, gen_dir: &Path) -> cc::Build {
     if t.msvc {
         // MSVC's own C11 atomics (VS 2022 17.5 and newer; upstream dav1d bb20d70 builds this
         // way and drops its compat header, which MSVC 14.52 refuses: `__has_include_next` is
-        // C7780 there). Older MSVC keeps dav1d's replacement <stdatomic.h>.
-        if b.is_flag_supported("/experimental:c11atomics").unwrap_or(false) {
+        // C7780 there). Older MSVC keeps dav1d's replacement <stdatomic.h>. The flag is probed
+        // with /std:c11, as upstream does. /std:c11 also turns on MSVC's conforming
+        // preprocessor, which wants Windows SDK 10.0.20348 or newer.
+        let mut c11 = b.clone();
+        c11.flag("/std:c11");
+        if c11.is_flag_supported("/experimental:c11atomics").unwrap_or(false) {
             b.flag("/std:c11").flag("/experimental:c11atomics");
         } else {
             b.include(root.join("include/compat/msvc"));
