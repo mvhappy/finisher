@@ -68,7 +68,8 @@ const MAX_PIECES = 4;
 export function seedWords(refWords, intervals, durationMs) {
   const keys = refWords.map((w) => keyOf(w).join(""));
   const toks = intervals.filter((t) => t.text.trim() !== "");
-  const tkeys = toks.map((t) => (isMarker(t.text) ? null : keyOf(t.text).join("")));
+  // A marker, or a token with no letter or digit, matches nothing and is never a word's piece.
+  const tkeys = toks.map((t) => (isMarker(t.text) || keyOf(t.text).length === 0 ? null : keyOf(t.text).join("")));
   const n = keys.length;
   const m = toks.length;
   const span = (i, j) => {

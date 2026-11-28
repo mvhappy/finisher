@@ -4,7 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { build, parseTextGrid, seedWords, validateSeed } from "./speech-seeds.mjs";
+import { fileURLToPath } from "node:url";
+import { build, check, parseTextGrid, seedWords, validateSeed } from "./speech-seeds.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
 /** A long-format TextGrid with a words tier of [xmin, xmax, text] and a phones tier. */
@@ -66,6 +67,15 @@ test("seed_words_unknown_or_missing_words_stay_unmarked", () => {
   assert.deepEqual(unk, [{ text: "one", startMs: 0, endMs: 200 }, { text: "zork" }, { text: "three", startMs: 400, endMs: 700 }]);
   const missing = seedWords(["one", "two", "three"], [iv(0, 200, "one"), iv(400, 700, "three")], 5000);
   assert.deepEqual(missing, [{ text: "one", startMs: 0, endMs: 200 }, { text: "two" }, { text: "three", startMs: 400, endMs: 700 }]);
+});
+
+test("seed_words_a_token_without_letters_is_never_a_piece", () => {
+  const got = seedWords(["word", "b"], [iv(0, 100, "-"), iv(100, 300, "word"), iv(300, 400, "b")], 5000);
+  assert.deepEqual(got, [{ text: "word", startMs: 100, endMs: 300 }, { text: "b", startMs: 300, endMs: 400 }]);
+});
+
+test("the_committed_seeds_match_clips_json", () => {
+  assert.deepEqual(check(fileURLToPath(new URL("..", import.meta.url))), []);
 });
 
 test("seed_words_a_token_across_two_words_marks_neither", () => {

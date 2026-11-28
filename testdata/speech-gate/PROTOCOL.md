@@ -1,12 +1,12 @@
 # Speech gate reference set: protocol
 
-**Revision 1, 2026-11-27.** Sub-project 8C, Task 23 (Decision 24; owner question 1 (b), 2026-11-15). This protocol is fixed **before any label exists**, and nothing in it changes once a label has been produced. A change needs revision 2, which draws a fresh `gate` half of new clips and re-runs the selection and the gate.
+**Revision 1, 2026-11-27.** Sub-project 8C, Task 23 (Decision 24; owner question 1 (b), 2026-11-15). This protocol is fixed **before any label exists**, and nothing in it changes once a label has been produced. A change needs a new revision, which draws a fresh `gate` half of new clips and re-runs the selection and the gate (revision 2 below is the one exception, made by the owner before any scoring).
 
 **Revision 2, 2026-11-28** (owner decision, #815, #847): **labels are MFA-seeded and owner-corrected.** The labelling page opens a clip that has no saved label with the word times of a Montreal Forced Aligner run as its starting marks, shown as pre-filled. The owner moves, accepts or skips each word and saves. The seeds, their models and the command are in `seeds/` (§4). Revision 2 changes only how a label starts. It keeps the draw, the clips, the rules and the scoring of revision 1, since no gate run has scored any label. It restarts the 7-day freeze (§6). Labels saved before it started blank, and record that (`seed: null`).
 
-**What this costs (stated before any scoring).** A seeded label leans toward MFA's conventions wherever the owner accepts a mark without moving it. The end-rule candidate trained on MFA references (`boundary-end-v1`, §7, candidates 3 and 4) is therefore favoured over the raw end and its fixed offsets, and the starts' retrained correction is favoured the same way. The seeds come from MFA's own pretrained models, not from the project's own MFA models that made `boundary-end-v1`'s training references. That lessens this bias but does not remove it, since both follow MFA's conventions. The result reports the bias (§7).
+**What this costs (stated before any scoring).** A seeded label leans toward MFA's conventions wherever the owner accepts a mark without moving it. The end-rule candidate trained on MFA references (`boundary-end-v1`, §7, candidates 3 and 4) is therefore favoured over the raw end and its fixed offsets, and the starts' retrained correction is favoured the same way. The seeds come from MFA's own pretrained models, not from the project's own MFA models that made `boundary-end-v1`'s training references. That lessens this bias but does not remove it, since both follow MFA's conventions. The result reports the bias (§7). For the same reason, the owner-vs-MFA offset of §7 is measured against the Task 24 MFA references, not the seeds. It still shrinks wherever the owner kept a seeded mark, since both come from MFA, so it is no longer an independent check on the labeller.
 
-From here on, a change made after a gate run has scored a revision still needs a fresh `gate` draw (§6).
+From revision 3 on, the rule of the first paragraph holds again: any change once a label exists needs a fresh `gate` draw.
 
 The rules are carried out by `scripts/speech-labels.mjs`, and its tests pin them. If this text and that code ever disagree, this text governs, and the code is fixed.
 
@@ -107,7 +107,7 @@ These are the Task 25 rules, fixed here before any scoring.
   - p95 against MFA (tracked);
   - WER (tracked);
   - the commit and the models;
-  - the seeding (revision 2): the share of labels that started from a seed, and of their words the share whose times the owner left as seeded, within 10 ms. The result states that seeded labels favour the MFA-trained candidates (`boundary-end-v1` and the retrained start correction).
+  - the seeding (revision 2): the share of labels that started from a seed, and, over their timed words that the owner did not skip, the share whose start and end both stay within 10 ms of the seed, counting starts and ends separately and both together. Words the owner skipped are counted on their own. The result states that seeded labels favour the MFA-trained candidates (`boundary-end-v1` and the retrained start correction).
 - **Expected precision.** At a 95 % hit rate, the half-width over the whole 600 words is about ±1.74 points. Over the ≈ 300-word `gate` half, the Wilson interval is about [91.9, 97.0] %.
 
 ## 8. What is recorded
