@@ -116,7 +116,7 @@ fn kill_by_pid_skips_a_reaped_process() {
 fn bundled_program_resolves_only_known_names() {
     let h = host();
     let g = h.group();
-    for name in ["sh", "../fin-workers", "fin-analyze"] {
+    for name in ["sh", "../fin-workers"] {
         let mut req = h.req(&["test"]);
         req.program = Program::Bundled(name.into());
         let err = h.spawn(g, req).expect_err(name);
@@ -126,6 +126,22 @@ fn bundled_program_resolves_only_known_names() {
     let mut req = h.req(&["test"]);
     req.program = Program::Path("relative/fin-workers".into());
     assert!(matches!(h.spawn(g, req), Err(HostError::Program(_))));
+}
+
+/// A known name whose file is not in `binary_dir` is unavailable too. The directory is an empty
+/// one: the target dir holds `fin-analyze` once the workspace's default members are built.
+#[test]
+fn bundled_program_absent_from_binary_dir_is_unavailable() {
+    let empty = tempfile::tempdir().unwrap();
+    let h = host_with(|o| o.binary_dir = empty.path().to_path_buf());
+    let g = h.group();
+    for name in ["fin-workers", "fin-analyze", "fin-sandbox-exec"] {
+        let mut req = h.req(&["test"]);
+        req.program = Program::Bundled(name.into());
+        let err = h.spawn(g, req).expect_err(name);
+        assert!(matches!(err, HostError::Program(_)), "{name}: {err}");
+        assert_eq!(err.code(), "WORKER_UNAVAILABLE");
+    }
 }
 
 #[test]
