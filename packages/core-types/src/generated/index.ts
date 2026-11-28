@@ -12022,6 +12022,13 @@ export interface ModelRef {
    */
   files?: ModelFile[];
   id: string;
+  /**
+   * The content languages it serves (plan 8C Task 29): BCP 47 tags in fin-core's canonical
+   * form, each once, at least one, within each naming analyzer's `appliesTo.languages` when
+   * that list is non-empty. Absent: every language its analyzers cover. An analysis in a
+   * language runs on the models that serve it (`field:models[].languages`).
+   */
+  languages?: string[];
   license: string;
   provenance?: string;
   /**
@@ -12454,8 +12461,18 @@ export interface ModelEvent {
 export interface ModelInfo {
   attribution?: string;
   bytes: number;
+  /**
+   * A person chose it on this server for one of its plugins (`models.choose`, Task 29): only
+   * chosen models are fetched and analyses run on them alone.
+   */
+  chosen?: boolean;
   error?: CoreError;
   id: string;
+  /**
+   * The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:
+   * every language its analyzers cover.
+   */
+  languages?: string[];
   /**
    * When a job last used it (Unix ms).
    */

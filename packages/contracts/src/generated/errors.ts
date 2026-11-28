@@ -91,6 +91,7 @@ export interface ErrorDetails {
   ALREADY_EXISTS: AlreadyExists;
   ALREADY_LINKED: AlreadyLinked;
   ANALYSIS_FAILED: AnalysisFailed;
+  ANALYSIS_LANGUAGE_NOT_CHOSEN: AnalysisLanguageNotChosen;
   ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupported;
   ANALYZER_NOT_FOUND: AnalyzerNotFound;
   APPLY_INVALID: ApplyInvalid;
@@ -813,6 +814,21 @@ export interface AnalysisFailed {
   reason?: string | null;
   rule?: string | null;
   stage: string;
+}
+/**
+ * `ANALYSIS_LANGUAGE_NOT_CHOSEN` (8C Task 29): an analysis that detected its language heard
+ * one whose models are not chosen on this server. The host tells it from the analyzer's
+ * answer (the model it lacked, `model`): `detected` is the languages that model serves outside
+ * the `available` ones (the languages whose models are all chosen and ready), so the speech is
+ * in one of them. Choose that language's models, or analyze in an available language.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AnalysisLanguageNotChosen".
+ */
+export interface AnalysisLanguageNotChosen {
+  available: string[];
+  detected: string[];
+  model: string;
 }
 /**
  * `ANALYSIS_LANGUAGE_UNSUPPORTED` (pl §13): the analysis takes no `language`; `supported`
@@ -8559,6 +8575,12 @@ export const AnalysisFailedSchema = Schema.Struct({
   stage: Schema.String,
 });
 export const analysisFailedMatches: Same<typeof AnalysisFailedSchema.Type, AnalysisFailed> = true;
+export const AnalysisLanguageNotChosenSchema = Schema.Struct({
+  available: Schema.mutable(Schema.Array(Schema.String)),
+  detected: Schema.mutable(Schema.Array(Schema.String)),
+  model: Schema.String,
+});
+export const analysisLanguageNotChosenMatches: Same<typeof AnalysisLanguageNotChosenSchema.Type, AnalysisLanguageNotChosen> = true;
 export const AnalysisLanguageUnsupportedSchema = Schema.Struct({
   language: Schema.String,
   supported: Schema.mutable(Schema.Array(Schema.String)),
@@ -12833,6 +12855,7 @@ export const ERROR_DETAILS_SCHEMA = {
   ALREADY_EXISTS: AlreadyExistsSchema,
   ALREADY_LINKED: AlreadyLinkedSchema,
   ANALYSIS_FAILED: AnalysisFailedSchema,
+  ANALYSIS_LANGUAGE_NOT_CHOSEN: AnalysisLanguageNotChosenSchema,
   ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupportedSchema,
   ANALYZER_NOT_FOUND: AnalyzerNotFoundSchema,
   APPLY_INVALID: ApplyInvalidSchema,

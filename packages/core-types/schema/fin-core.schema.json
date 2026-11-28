@@ -16614,11 +16614,23 @@
           "minimum": 0,
           "type": "integer"
         },
+        "chosen": {
+          "default": false,
+          "description": "A person chose it on this server for one of its plugins (`models.choose`, Task 29): only\nchosen models are fetched and analyses run on them alone.",
+          "type": "boolean"
+        },
         "error": {
           "$ref": "#/$defs/CoreError"
         },
         "id": {
           "type": "string"
+        },
+        "languages": {
+          "description": "The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:\nevery language its analyzers cover.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "lastUsedAt": {
           "description": "When a job last used it (Unix ms).",
@@ -16714,6 +16726,13 @@
         },
         "id": {
           "type": "string"
+        },
+        "languages": {
+          "description": "The content languages it serves (plan 8C Task 29): BCP 47 tags in fin-core's canonical\nform, each once, at least one, within each naming analyzer's `appliesTo.languages` when\nthat list is non-empty. Absent: every language its analyzers cover. An analysis in a\nlanguage runs on the models that serve it (`field:models[].languages`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "license": {
           "type": "string"

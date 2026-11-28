@@ -10,6 +10,10 @@
 //!   `sha256` is [`set_digest`] of its files and `bytes` their total, so a recipe's model hashes
 //!   cover every file; each file is a plain, unique name (the name an ONNX graph references
 //!   for its external data) with its own URL, SHA-256 and size.
+//! - **A model's `languages`** (Task 29), when present: BCP 47 tags in fin-core's canonical
+//!   spelling (`canonical_language`), each once, at least one (`modelLanguage`); within the
+//!   `appliesTo.languages` of each analyzer that names it, when that list is non-empty
+//!   (`modelLanguageOutside {languages, analyzer}`).
 
 use std::collections::BTreeSet;
 
@@ -98,10 +102,59 @@ pub fn file_name_ok(s: &str) -> bool {
             .any(|d| d.eq_ignore_ascii_case(stem))
 }
 
-/// Each model's source (`url` xor `files`) and, for a set, its files and digest.
+/// Whether `tag` is a language tag in fin-core's canonical spelling.
+fn canonical_tag(tag: &str) -> bool {
+    fin_core::analysis::canonical_language(tag).is_ok_and(|c| c == tag)
+}
+
+/// A model's `languages` (module docs).
+fn languages(m: &Manifest, path: &str, model: &crate::manifest::ModelRef, out: &mut Vec<Invalid>) {
+    let Some(list) = &model.languages else { return };
+    let at = format!("{path}/languages");
+    if list.is_empty()
+        || !list.iter().all(|l| canonical_tag(l))
+        || list.iter().collect::<BTreeSet<_>>().len() != list.len()
+    {
+        out.push(Invalid::manifest(
+            &at,
+            "modelLanguage",
+            format!(
+                "model {}: languages are BCP 47 tags in canonical form, each once, at least one (leave the key out for every language)",
+                model.id
+            ),
+        ));
+        return;
+    }
+    for a in m.contributes.analyzers.iter().filter(|a| a.models.contains(&model.id)) {
+        let Some(allowed) = a.applies_to.languages.as_ref().filter(|l| !l.is_empty()) else {
+            continue;
+        };
+        let outside: Vec<String> = list.iter().filter(|l| !allowed.contains(l)).cloned().collect();
+        if !outside.is_empty() {
+            out.push(
+                Invalid::manifest(
+                    &at,
+                    "modelLanguageOutside",
+                    format!(
+                        "model {}: analyzer {} covers no {}",
+                        model.id,
+                        a.id,
+                        outside.join(", ")
+                    ),
+                )
+                .with("languages", outside)
+                .with("analyzer", a.id.clone()),
+            );
+            return;
+        }
+    }
+}
+
+/// Each model's source (`url` xor `files`) and, for a set, its files and digest; its languages.
 pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
     for (i, model) in m.models.iter().enumerate() {
         let path = format!("/models/{i}");
+        languages(m, &path, model, out);
         match (&model.url, &model.files) {
             (Some(url), None) => {
                 if !https_url(url) {

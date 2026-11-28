@@ -35,6 +35,10 @@ pub const CODES: &[Entry] = &[
     // transcript`'s waiting read, from `analysis.run`'s `making` answer naming them; run it
     // again once they are ready (`fin models ls` shows them).
     Entry::typed::<ModelsFetching>(F, Unavailable),
+    // A detecting analysis heard a language whose models are not chosen (8C Task 29):
+    // `details.detected` (the language it is one of), `available` and the `model` it lacked;
+    // the fix names the models picker.
+    Entry::typed::<AnalysisLanguageNotChosen>(F, Unavailable),
     Entry::typed::<ArtifactNotFound>(F, Validation),
     Entry::typed::<ArtifactStale>(F, Conflict),
     Entry::typed::<WordRangeInvalid>(F, Validation),

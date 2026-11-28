@@ -248,6 +248,33 @@
       ],
       "type": "object"
     },
+    "AnalysisLanguageNotChosen": {
+      "additionalProperties": false,
+      "description": "`ANALYSIS_LANGUAGE_NOT_CHOSEN` (8C Task 29): an analysis that detected its language heard\none whose models are not chosen on this server. The host tells it from the analyzer's\nanswer (the model it lacked, `model`): `detected` is the languages that model serves outside\nthe `available` ones (the languages whose models are all chosen and ready), so the speech is\nin one of them. Choose that language's models, or analyze in an available language.",
+      "properties": {
+        "available": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "detected": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detected",
+        "available",
+        "model"
+      ],
+      "type": "object"
+    },
     "AnalysisLanguageUnsupported": {
       "additionalProperties": false,
       "description": "`ANALYSIS_LANGUAGE_UNSUPPORTED` (pl §13): the analysis takes no `language`; `supported`\nlists the tags it takes.",
@@ -22470,6 +22497,14 @@
       "code": "ANALYSIS_FAILED",
       "details": {
         "$ref": "#/$defs/AnalysisFailed"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "unavailable",
+      "code": "ANALYSIS_LANGUAGE_NOT_CHOSEN",
+      "details": {
+        "$ref": "#/$defs/AnalysisLanguageNotChosen"
       },
       "feature": "analysis"
     },

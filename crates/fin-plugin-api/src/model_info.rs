@@ -51,6 +51,14 @@ pub struct ModelInfo {
     pub provenance: Option<String>,
     /// The enabled plugins whose manifests name it.
     pub plugins: Vec<String>,
+    /// The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:
+    /// every language its analyzers cover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub languages: Option<Vec<String>>,
+    /// A person chose it on this server for one of its plugins (`models.choose`, Task 29): only
+    /// chosen models are fetched and analyses run on them alone.
+    #[serde(default)]
+    pub chosen: bool,
     /// Absent: never fetched on this server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ModelState>,

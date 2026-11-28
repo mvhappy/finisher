@@ -108,3 +108,20 @@ pub struct ModelInUse {
 impl Details for ModelInUse {
     const CODE: &'static str = "MODEL_IN_USE";
 }
+
+/// `ANALYSIS_LANGUAGE_NOT_CHOSEN` (8C Task 29): an analysis that detected its language heard
+/// one whose models are not chosen on this server. The host tells it from the analyzer's
+/// answer (the model it lacked, `model`): `detected` is the languages that model serves outside
+/// the `available` ones (the languages whose models are all chosen and ready), so the speech is
+/// in one of them. Choose that language's models, or analyze in an available language.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AnalysisLanguageNotChosen {
+    pub detected: Vec<String>,
+    pub available: Vec<String>,
+    pub model: String,
+}
+
+impl Details for AnalysisLanguageNotChosen {
+    const CODE: &'static str = "ANALYSIS_LANGUAGE_NOT_CHOSEN";
+}
