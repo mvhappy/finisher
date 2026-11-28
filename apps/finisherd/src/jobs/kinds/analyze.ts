@@ -8,7 +8,7 @@
 //   installed manifest, by `job.via.plugin`), the artifact id is its recipe's, the recipe names
 //   the analyzer qualified by that plugin (`<plugin>:<analyzer>`, 17-run) and the run's own
 //   input, language and params, and every model is one the analyzer names, with the manifest's hash.
-// - A batch of one item (the input fingerprint; 5D's stage contract), `crashRestarts` (a crash
+// - A batch of one item (the input fingerprint; 5D's stage contract; the result after the commit in 5D's shape too: `analyzeOutcome`), `crashRestarts` (a crash
 //   restarts from the start; the transcript is deterministic), at most 2 attempts, pool `cpu`,
 //   4 h, a stall after 120 s without progress, deduped by artifact id (per owner: a deduped
 //   submit for another project shares the job, and its project is served by its caller, 17-run). Memory: the analyzer's
@@ -49,11 +49,23 @@ export const ANALYZE_STALL_S = 120;
 /** pl §3.3: an analyzer may declare up to 16 GiB. */
 export const MAX_ANALYZER_MIB = 16_384;
 
-/** What an analysis commits: the artifact and whether it was cached already. */
-export interface AnalyzeOutcome {
+/** What an analysis commits: the artifact, whether it was cached already, and its input. */
+export interface AnalyzeCommitted {
   readonly artifact: string;
   readonly existed: boolean;
+  readonly fingerprint: string;
 }
+
+/**
+ * The job's result (what `onOutput` answers, after the commit): the commit, and 5D's batch shape
+ * `{items, itemErrors}` keyed by the input fingerprint, so a library stage's pump reads it as
+ * done (8C Task 18; `stage-outcome.ts`). The plugin's own answer is checked before (`combine`
+ * keeps it as the plugin gave it).
+ */
+export type AnalyzeOutcome = AnalyzeCommitted & { readonly items: Readonly<Record<string, AnalyzeCommitted>>; readonly itemErrors: readonly [] };
+
+/** `committed` as the job's result (`AnalyzeOutcome`). */
+export const analyzeOutcome = (committed: AnalyzeCommitted): AnalyzeOutcome => ({ ...committed, items: { [committed.fingerprint]: committed }, itemErrors: [] });
 
 export interface AnalyzeKindDeps {
   readonly serverData: string;
@@ -181,7 +193,7 @@ function commitAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun }
       projects: job.project === undefined ? [] : [job.project],
       ...(pack && analyzer.artifactSchema !== undefined ? { schema: analyzer.artifactSchema } : {}),
     });
-    return { artifact: committed.entry.artifact, existed: committed.existed } satisfies AnalyzeOutcome;
+    return analyzeOutcome({ artifact: committed.entry.artifact, existed: committed.existed, fingerprint: p.input.fingerprint });
   });
 }
 

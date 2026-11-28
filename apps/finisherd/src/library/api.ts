@@ -3,6 +3,7 @@
 // `locate`, `registerStage`, `prioritize` and `stageStates`; Task 13 adds `reach` and the
 // contracts' `LibraryView` schema (this interface is its shape until then).
 import type { FinError, JobView, Priority } from "@finisher/contracts";
+import type { JobRights } from "@finisher/core-types";
 import { Context, type Effect } from "effect";
 import type { LibraryPools } from "./pools.ts";
 import type { LibraryState, LibraryStorage } from "./registry.ts";
@@ -58,13 +59,37 @@ export interface StageSpec {
   readonly jobKind: string;
   /** Fingerprints per job, ≤ 256. */
   readonly batch: number;
+  /** The job's params; a promise is awaited before the submit (8C Task 18: the analysis stage reads the media cache). */
   readonly params: (files: ReadonlyArray<StageFile>, ctx: { readonly library: string; readonly pools: LibraryPools }) => unknown;
+  /**
+   * In process only (8C Task 18, Decision 21): a plugin family's job names its plugin and carries
+   * rights whose principal is its owner (`jobs/submit.ts`), so the stage gives both for each job
+   * the pump submits as `system`. Absent: neither is sent.
+   */
+  readonly job?: (files: ReadonlyArray<StageFile>, ctx: { readonly library: string }) => StageJob;
   /** Default `background`. */
   readonly priority?: Priority;
   /** Jobs queued or running per library, default 2. */
   readonly maxInFlight?: number;
   /** A cache hit in the owner's index: the row is `done` without a job. `file` is the row's file. */
   readonly isDone?: (fp: string, file?: StageFile) => Effect.Effect<boolean>;
+  /**
+   * Whether a library whose `stages` list is empty runs it (8C Task 18); absent: `true`. A
+   * library that names stages runs those, default or not.
+   */
+  readonly default?: boolean;
+  /**
+   * Dependencies whose output for `fp` is gone though their rows say `done` (8C Task 18: a
+   * `pcm16m` entry the media cache evicted). The pump sets those rows `stale`, so the dependency
+   * makes it again (no attempt spent), and passes over the file meanwhile.
+   */
+  readonly inputsGone?: (fp: string, file: StageFile) => Effect.Effect<ReadonlyArray<string>>;
+}
+
+/** What a plugin stage's job carries besides its params (`StageSpec.job`). */
+export interface StageJob {
+  readonly via: { readonly plugin: string };
+  readonly rights: JobRights;
 }
 
 /** Where a file is (`Libraries.locate`, Decision 45). */
@@ -162,6 +187,12 @@ export interface Libraries {
   ): Effect.Effect<Located | undefined, FinError>;
   /** Registers a stage (throws on an invalid spec or a duplicate name). */
   registerStage(spec: StageSpec): void;
+  /**
+   * Unregisters a stage (8C Task 18, Decision 21): its queued and running jobs are cancelled on
+   * the free path (their rows go back to pending, no attempt spent) and its rows are left as
+   * they are, so registering it again, at any version, resumes it. Unknown: nothing happens.
+   */
+  unregisterStage(name: string): Effect.Effect<void>;
   /** Runs `stage` for `fp` now at `normal` priority, after its dependencies (Decision 41). */
   prioritize(fp: string, stage: string): Effect.Effect<void, FinError>;
   /** The stage rows of `fp` in every library holding it. */

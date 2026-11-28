@@ -38,6 +38,8 @@ import { hostOf, type SourceTables, sourceTables } from "./table-memory.ts";
 /** How long `media.pcm` waits for its job. */
 export const PCM_WAIT_MS = 10 * 60_000;
 export const PCM16M_STAGE = "pcm16m";
+/** The `pcm16m` feed's rate (Hz, mono). */
+export const PCM16M_RATE = 16_000;
 
 export type PcmRecipe = "pcm48" | "pcm16m";
 
@@ -333,6 +335,25 @@ function stageParams(f: StageFile): PcmParams {
   };
 }
 
+/**
+ * Whether `meta` is the `pcm16m` feed this build makes: its recipe, render and audio versions,
+ * 16 kHz mono, with files. The `pcm16m` stage's `isDone` and the analysis feed
+ * (`pcm16mEntryFor`) both use it (8C Task 18 re-check: two tests looped a file).
+ */
+export function currentPcm16m(meta: EntryMeta): boolean {
+  const v = mediaVersions();
+  const p = meta.params as { audioVersion?: unknown; rate?: unknown; layout?: unknown } | null;
+  return (
+    meta.recipe === PCM16M_STAGE &&
+    meta.recipeVersion === (v.recipes[PCM16M_STAGE] ?? 0) &&
+    meta.renderVersion === v.renderVersion &&
+    p?.audioVersion === v.audioVersion &&
+    p?.rate === PCM16M_RATE &&
+    p?.layout === "mono" &&
+    meta.files.length > 0
+  );
+}
+
 /** The `pcm16m` stage (Decision 20): sub-project 8's analysis feed of every library file with audio. */
 export function pcm16mStage(deps: { readonly cache: () => MediaCache | undefined }): StageSpec {
   const v = mediaVersions();
@@ -354,14 +375,13 @@ export function pcm16mStage(deps: { readonly cache: () => MediaCache | undefined
       }
     },
     params: (files) => stageParams(files[0]!),
+    // The analysis side's test of a current feed (`pcm16mEntryFor`), so the two never disagree.
     isDone: (fp) =>
       Effect.promise(async () => {
         const cache = deps.cache();
         if (cache === undefined) return false;
         try {
-          return (await cache.entriesFor({ fingerprint: fp })).some(
-            (e) => e.recipe === PCM16M_STAGE && e.recipeVersion === recipeVersion && e.renderVersion === v.renderVersion && (e.params as { audioVersion?: unknown } | null)?.audioVersion === v.audioVersion,
-          );
+          return (await cache.entriesFor({ fingerprint: fp })).some(currentPcm16m);
         } catch {
           return false;
         }
