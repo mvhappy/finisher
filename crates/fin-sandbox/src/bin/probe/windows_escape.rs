@@ -124,17 +124,13 @@ fn cred_list() -> io::Result<Value> {
 
 /// Starts `<exe> token` and waits for it: a second process in the container.
 fn spawn(exe: &str) -> io::Result<Value> {
-    // Anonymous pipes, not `Stdio::null()`: opening NUL is denied in a container on images whose
-    // NUL lacks the ALL APPLICATION PACKAGES ACE (GitHub's Server 2025, spec 7 §25.5), which would
-    // refuse the attempt before CreateProcess. With pipes the job's ActiveProcessLimit is what
-    // refuses it on every image; the probe's own handles are not handed to the child.
-    let out = std::process::Command::new(exe)
+    let st = std::process::Command::new(exe)
         .arg("token")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .output()?;
-    Ok(json!(out.status.code()))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    Ok(json!(st.code()))
 }
 
 /// Makes `link` (a new directory) a junction to `target` (an absolute path).
