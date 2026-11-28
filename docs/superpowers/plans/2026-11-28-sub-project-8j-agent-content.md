@@ -392,9 +392,11 @@
 
 ---
 
-## Owner questions
+## Decided here (2026-11-28)
 
-1. **The per-project crash-loop refusal code.** (a) `PLUGIN_CRASH_LOOP {plugin, projectId}`, one code for the server-wide and the per-project loop, as the code refuses today (**recommended**: one exit code and one fix text). (b) `PLUGIN_CRASHED {reason: crashLoop, projectId}` as fc §6.5 words it.
-2. **MCP principals and the `default` layer** (design addition 5, which the owner adopted, opens the question for 7B). (a) 8J binds `agent` principals only, and the 7B plan that takes design addition 5 adds `mcp` to every layer, `default` included (**recommended**: rules for `mcp` need their own approval path, since no session card exists, and that is 7B's design). (b) 8J also binds `mcp` to the `default` layer now, so an `ask` comes back as `APPROVAL_REQUIRED` to the MCP client.
-3. **Who may end one project's crash loop before 8I.** (a) The same human-only `plugin.admin` scope as the server-wide enable (**recommended**: fewest new permissions, and 8I's per-project enablement can widen it). (b) Any person with write access to that project.
-4. **An update that adds `net` or `secrets`.** (a) It resets the agent-access record to ask, and the plan says so (**recommended**: a person ticked a plugin that could not send data out). (b) It keeps the person's earlier answer.
+Implementation and scoping choices inside fc §6.3, §6.5 and §14.0 answers 10 and 15; none changes a decided policy:
+
+1. **Per-project crash-loop refusal:** `PLUGIN_CRASH_LOOP {plugin, projectId}`, the code the host already uses for the server-wide loop (one exit code, one fix text). Task 1 rewrites fc §6.5's `PLUGIN_CRASHED {reason: crashLoop, projectId}` to this when it lands.
+2. **MCP principals:** 8J's `default` layer binds `agent` principals only. Binding `mcp` (§14.0 design addition 5) needs its own approval path with no session card, which is the 7B plan's design; that plan adds `mcp` to every layer, `default` included.
+3. **Ending one project's crash loop before 8I:** the human-only `plugin.admin` scope, as the server-wide enable; 8I's per-project enablement may widen it.
+4. **An update that adds `net` or `secrets`** resets "agents may call this plugin unasked" to ask, and its install plan says so: the person ticked a plugin that could not send data out.
