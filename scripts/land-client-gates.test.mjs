@@ -181,7 +181,7 @@ test("land-check.sh sets the client gates' tools up before any step when the pla
 
 test("a failed client-gates run is never rerun: the check fails", { skip: SKIP }, () => {
   const count = join(fixtureRoot({}), "count");
-  const r = runShell(shellRepo(0), [["client gates", "tests", `echo x >> ${count}; exit 1`, "-"], ["other", "tests", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "1" });
+  const r = runShell(shellRepo(0), [["client gates", "-", `echo x >> ${count}; exit 1`, "-"], ["other", "tests", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "1" });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.equal(readFileSync(count, "utf8"), "x\n");
   assert.match(r.stdout, /client gates +FAILED/);

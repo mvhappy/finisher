@@ -254,7 +254,7 @@ export function runGates({ cache, env = process.env }) {
   try {
     const pwEnv = runEnv(env, cache, report);
     // CI's `pnpm --filter @finisher/preview harness client-path skew`, without the harness script's
-    // build-preview.mjs (the build step ran it; a rewrite here would race the vitest beside this step).
+    // build-preview.mjs (the build step ran it; the run reads only what the builds left).
     const args = ["--filter", "@finisher/preview", "exec", "playwright", "test", "-c", "harness/playwright.config.ts", "client-path", "skew", "--reporter=list,json"];
     console.log(`land-client-gates: pnpm ${args.join(" ")}`);
     const pw = pnpmSync(args, { cwd: ROOT, stdio: "inherit", env: pwEnv });

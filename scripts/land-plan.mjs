@@ -73,10 +73,12 @@ export const CLIENT_GATE_CRATES = ["fin", "fin-node", "fin-workers", "fin-sandbo
 /** Packages on it: the daemon, the client and the addon's package (contracts and core-types reach them as dependencies). */
 export const CLIENT_GATE_PACKAGES = ["finisherd", "@finisher/preview", "@finisher/fin-node"];
 /**
- * The client gates' group: beside the Rust tests and vitest (they share nothing: the run reads the
- * builds made before the group, its own server and browsers are its own).
+ * The client gates' group: none, so they run alone, before the tests group. The run is short (3m06s
+ * on CI's 4-core runner, GitHub run 46069647313; the skew builds before it are the long part), it
+ * gets no rerun, and on the queue machine (11 GB of memory) three browser shells, finisherd and
+ * lavapipe beside the Rust tests and vitest would turn load into rejections.
  */
-export const CLIENT_GATES_GROUP = "tests";
+export const CLIENT_GATES_GROUP = "";
 /**
  * Files the client gates read that no package or crate owns: the pins, the workflow they mirror,
  * the land check's own wiring of them, and every script the run starts with all it imports
