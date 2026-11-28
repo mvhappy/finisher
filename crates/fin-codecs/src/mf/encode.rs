@@ -284,8 +284,8 @@ struct MfEncoder {
     shift: Option<i64>,
     /// A packet that could not be taken (its typed error), reported by the call that read it.
     failed: Option<CoreError>,
-    /// The DX12 encoder's primer is being encoded (`prime.rs`): its packet sets the record.
-    priming: bool,
+    /// Primer pictures sent first (`prime.rs`): their packets are dropped, one sets the record.
+    primers: i64,
     /// The next picture is forced to a keyframe (the first after the primer).
     key_next: bool,
 }
@@ -386,7 +386,7 @@ impl MfEncoder {
             pts_of: std::collections::HashMap::new(),
             failed: None,
             shift: None,
-            priming: false,
+            primers: 0,
             key_next: false,
         };
         // The record from a primer (`prime.rs`) where the header is not the stream's (the DX12
@@ -443,7 +443,7 @@ impl MfEncoder {
                 })),
             );
         };
-        if self.priming {
+        if at - shift < self.primers {
             return self.primed(&data);
         }
         prime::logged(&sets);
@@ -478,9 +478,9 @@ impl MfEncoder {
     }
 
     /// The stall hook (`testing::stall_hardware_encoders`): a hardware MFT's session blocks here
-    /// for good, as one whose driver stopped answering would.
+    /// for good, as one whose driver stopped answering would (once open: not in its primer).
     fn stall_point(&self) {
-        while self.kind != Kind::Ms && STALL.load(Ordering::SeqCst) {
+        while self.kind != Kind::Ms && !self.sets.is_empty() && STALL.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
