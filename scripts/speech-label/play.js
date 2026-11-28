@@ -32,13 +32,26 @@
     return [lo, Math.min(hi, lo + ms)];
   }
 
-  /** The sound line under the picture: what the player is doing, or why it is not. */
+  /** The sound line under the picture: what the player is doing, or why it is not. `audio`: the
+   * output's state (a Web Audio context's, `element` for the <audio> fallback, `none` before the
+   * first click or key press). */
   function soundText(s) {
     if (s.error) return `sound: ${s.error}`;
     if (!s.loaded) return "sound: no clip loaded";
-    const head = `sound: ${s.playing ? "playing" : "ready"} (${(s.durMs / 1000).toFixed(1)} s)`;
-    return s.playing ? head : `${head}: ▶ clip, or Space for the current word`;
+    const out = { none: "audio starts on the first click or key press", suspended: "audio suspended: click the page or press a key" }[s.audio] ?? `audio ${s.audio}`;
+    const head = `sound: ${s.playing ? "playing" : "ready"} (${(s.durMs / 1000).toFixed(1)} s) · ${out}`;
+    return s.playing ? head : `${head} · ▶ clip, or Space for the current word`;
   }
 
-  globalThis.SpeechLabelPlay = { wav, spaceSpan, soundText };
+  /** A wheel event's movement along the time axis, in CSS pixels: lines (Firefox's usual mode)
+   * count 16 px and pages the picture's width; the dominant axis wins, so a trackpad's horizontal
+   * swipe is not lost to a small vertical part, and shift+wheel (deltaY in Chromium, deltaX in
+   * Firefox) scrolls along time like a plain wheel. */
+  function wheelPx(e, pageWidth) {
+    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? pageWidth : 1;
+    const x = (e.deltaX || 0) * k, y = (e.deltaY || 0) * k;
+    return Math.abs(x) > Math.abs(y) ? x : y;
+  }
+
+  globalThis.SpeechLabelPlay = { wav, spaceSpan, soundText, wheelPx };
 })();

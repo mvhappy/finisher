@@ -76,7 +76,7 @@ test("serves_loopback_only_with_token", async (t) => {
   const other = await start(t);
   assert.notEqual(other.token, s.token);
   assert.equal(s.url, `http://127.0.0.1:${s.port}/?token=${s.token}`);
-  for (const path of ["/", "/label.js", "/play.js", "/api/clips", "/api/clip/c1", "/api/audio/c1"]) {
+  for (const path of ["/", "/label.js", "/play.js", "/sound.js", "/api/clips", "/api/clip/c1", "/api/audio/c1"]) {
     assert.equal((await call(s, path)).status, 403, `${path} without the token`);
     assert.equal((await call(s, `${path}?token=${"f".repeat(64)}`)).status, 403, `${path} with a wrong token`);
     assert.equal((await call(s, tok(s, path))).status, 200, `${path} with the token`);
@@ -157,7 +157,7 @@ test("page_shows_no_times_before_labelling", async (t) => {
   const clip = JSON.parse((await call(s, tok(s, "/api/clip/c1"))).body.toString());
   assert.deepEqual(clip.words, ["one", "two", "three"], "only the reference words, in order");
   assert.equal(clip.half, undefined, "the half is not shown to the labeller");
-  for (const path of ["/", "/label.js", "/play.js"]) {
+  for (const path of ["/", "/label.js", "/play.js", "/sound.js"]) {
     const r = await call(s, tok(s, path));
     assert.doesNotMatch(r.body.toString(), /durationMs|9876|"startMs"\s*:\s*\d/, path);
   }
@@ -360,25 +360,40 @@ test("space_plays_a_word_or_from_where_an_unmarked_one_starts", () => {
 test("sound_line_says_what_the_player_does", () => {
   const { soundText } = playJs();
   assert.equal(soundText({ loaded: false }), "sound: no clip loaded");
-  assert.match(soundText({ loaded: true, playing: false, durMs: 9876 }), /^sound: ready \(9\.9 s\): ▶ clip, or Space/);
-  assert.equal(soundText({ loaded: true, playing: true, durMs: 9876 }), "sound: playing (9.9 s)");
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, audio: "running" }), /^sound: ready \(9\.9 s\) · audio running · ▶ clip, or Space/);
+  assert.equal(soundText({ loaded: true, playing: true, durMs: 9876, audio: "running" }), "sound: playing (9.9 s) · audio running");
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, audio: "none" }), /audio starts on the first click or key press/);
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, audio: "suspended" }), /audio suspended: click the page or press a key/);
   assert.equal(soundText({ error: "could not decode the audio of c1 (EncodingError: bad)" }), "sound: could not decode the audio of c1 (EncodingError: bad)");
 });
 
-test("page_plays_through_an_audio_element", async (t) => {
+test("page_has_its_player_and_view_controls", async (t) => {
   const s = await start(t);
   const page = (await call(s, tok(s, "/"))).body.toString();
   assert.match(page, /<button id="playclip"[^>]*>/, "a visible Play clip button");
-  assert.match(page, /<div id="sound">/, "a sound line that shows the player's state and errors");
-  assert.match(page, /<audio id="player"[^>]*playsinline/);
-  assert.ok(page.indexOf(`/play.js?token=${s.token}`) !== -1 && page.indexOf("/play.js") < page.indexOf("/label.js"), "play.js loads before label.js");
-  const js = (await call(s, tok(s, "/label.js"))).body.toString();
-  // Web Audio output is muted by an iPhone's silent switch and starts suspended outside a gesture:
-  // the page decodes offline and plays only through the <audio> element.
-  assert.doesNotMatch(js, /new AudioContext|webkitAudioContext|\.resume\(/);
-  assert.match(js, /new OfflineAudioContext\(/);
-  const r = await call(s, tok(s, "/play.js"));
-  assert.equal(r.status, 200);
-  assert.match(r.headers["content-type"], /^text\/javascript/);
-  assert.match(r.headers["content-security-policy"], /media-src 'self' blob:/, "the WAV blob may play");
+  assert.match(page, /<div id="sound">/, "a sound line that shows the output's state and errors");
+  assert.match(page, /<input type="checkbox" id="context" checked>/, "context around a word, on by default");
+  assert.match(page, /<div id="scroller"[^>]*><div id="scrollinner">/, "a scrollbar under the picture");
+  const at = (f) => page.indexOf(`/${f}?token=${s.token}`);
+  assert.ok(at("play.js") !== -1 && at("play.js") < at("sound.js") && at("sound.js") < at("label.js"), "play.js, sound.js, then label.js");
+  for (const f of ["play.js", "sound.js"]) {
+    const r = await call(s, tok(s, `/${f}`));
+    assert.equal(r.status, 200, f);
+    assert.match(r.headers["content-type"], /^text\/javascript/);
+    assert.equal((await call(s, `/${f}`)).status, 403, `${f} needs the token`);
+  }
+  assert.match((await call(s, tok(s, "/"))).headers["content-security-policy"], /media-src 'self' blob:/, "the <audio> fallback's WAV blob may play");
+});
+
+test("wheel_deltas_are_normalised_to_pixels_on_the_time_axis", () => {
+  const { wheelPx } = playJs();
+  const W = 960; // the picture's width in CSS pixels
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: 100 }, W), 100, "a pixel wheel step as it is");
+  assert.equal(wheelPx({ deltaMode: 1, deltaX: 0, deltaY: 3 }, W), 48, "Firefox's line mode: 3 lines are 48 px, not 3");
+  assert.equal(wheelPx({ deltaMode: 2, deltaX: 0, deltaY: 1 }, W), W, "a page is the picture's width");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 40, deltaY: 4 }, W), 40, "a mostly horizontal swipe scrolls by its horizontal part");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: -2, deltaY: 30 }, W), 30, "a mostly vertical wheel scrolls along time too");
+  assert.equal(wheelPx({ deltaMode: 1, deltaX: 3, deltaY: 0, shiftKey: true }, W), 48, "Firefox's shift+wheel arrives as deltaX lines");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: -100, shiftKey: true }, W), -100, "Chromium's shift+wheel arrives as deltaY");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: 0 }, W), 0);
 });

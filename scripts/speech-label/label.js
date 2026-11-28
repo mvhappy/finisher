@@ -23,21 +23,21 @@
     drop(k) { try { localStorage.removeItem(k); } catch {} },
   };
 
-  const { wav, spaceSpan, soundText } = globalThis.SpeechLabelPlay;
-  const player = $("player"); // every span is played through this one <audio> element (play.js)
-  let url; // the blob URL of the span it holds
-  let sound = { loaded: false }; // what the sound line shows
+  const { spaceSpan, soundText, wheelPx } = globalThis.SpeechLabelPlay;
+  const CONTEXT_MS = 150; // heard on each side of a marked word while "context" is on
+  let line = { loaded: false }; // what the sound line shows
+  let seq = 0; // the current play's number, so an old play's animation stops
+  const player = globalThis.SpeechLabelSound.create(() => { if (clip) { draw(); if (!line.error) setSound(soundOf()); } });
   let list = { clips: [], next: [] };
   let clip; // { id, words: [text], marks: [{startMs, endMs} | {skip, reason} | {}], buffer, peaks, spec }
   let cur = 0;
   let view = { a: 0, b: 1000 };
   let undo = [];
-  let playing;
   let drag;
 
   const msg = (text, err = false) => { $("msg").textContent = text; $("msg").className = err ? "err" : ""; };
-  const setSound = (s) => { sound = s; $("sound").textContent = soundText(s); $("sound").className = s.error ? "err" : ""; };
-  const soundOf = () => ({ loaded: true, playing: !!playing, durMs: durMs() });
+  const setSound = (s) => { line = s; $("sound").textContent = soundText(s); $("sound").className = s.error ? "err" : ""; };
+  const soundOf = () => ({ loaded: true, playing: player.playing(), durMs: durMs(), audio: player.audio() });
   const why = (e) => `${e?.name || "Error"}${e?.message ? `: ${e.message}` : ""}`;
   const durMs = () => (clip ? Math.floor((clip.buffer.length / clip.buffer.sampleRate) * 1000) : 0);
   // A draft is kept per language and clip, never by token or port, so it outlives a restart.
@@ -190,11 +190,27 @@
   const xOf = (ms, w) => ((ms - view.a) / (view.b - view.a)) * w;
   const msOf = (x, w) => Math.round(view.a + (x / w) * (view.b - view.a));
 
-  function draw() {
-    if (!clip) return;
-    for (const c of [$("wave"), $("spec")]) c.width = c.clientWidth * devicePixelRatio;
-    const wave = $("wave"), g = wave.getContext("2d"), W = wave.width, H = wave.height;
-    g.clearRect(0, 0, W, H);
+  /** A canvas's backing store at the screen's pixels: CSS size × devicePixelRatio, both ways. */
+  function fit(c) {
+    const w = Math.max(1, Math.round(c.clientWidth * devicePixelRatio)), h = Math.max(1, Math.round(c.clientHeight * devicePixelRatio));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  }
+
+  // The waveform and spectrogram of the view, painted once per view and size and then copied,
+  // so the playhead's animation draws only the marks and itself.
+  const layers = {};
+  function layer(c, paint) {
+    const key = `${clip.id}|${view.a}|${view.b}|${c.width}|${c.height}|${css("--wave")}`;
+    let l = layers[c.id];
+    if (!l || l.key !== key) {
+      const o = l ? l.img : document.createElement("canvas");
+      o.width = c.width; o.height = c.height;
+      paint(o.getContext("2d"), o.width, o.height);
+      layers[c.id] = l = { key, img: o };
+    }
+    return l.img;
+  }
+  function paintWave(g, W, H) {
     g.fillStyle = css("--wave");
     for (let x = 0; x < W; x++) {
       const a = Math.floor(msOf(x, W)), b = Math.max(a + 1, Math.floor(msOf(x + 1, W)));
@@ -202,7 +218,8 @@
       for (let i = Math.max(0, a); i < Math.min(b, clip.peaks.length / 2); i++) { lo = Math.min(lo, clip.peaks[2 * i]); hi = Math.max(hi, clip.peaks[2 * i + 1]); }
       g.fillRect(x, H / 2 - hi * (H / 2), 1, Math.max(1, (hi - lo) * (H / 2)));
     }
-    const spec = $("spec"), s = spec.getContext("2d"), SW = spec.width, SH = spec.height;
+  }
+  function paintSpec(s, SW, SH) {
     const img = s.createImageData(SW, SH), { data, frames, bins, hopMs, max } = clip.spec;
     for (let x = 0; x < SW; x++) {
       const f = Math.min(frames - 1, Math.max(0, Math.floor(msOf(x, SW) / hopMs)));
@@ -214,21 +231,52 @@
       }
     }
     s.putImageData(img, 0, 0);
-    for (const [c, ctx2] of [[wave, g], [spec, s]]) {
-      ctx2.font = `${12 * devicePixelRatio}px system-ui`;
+  }
+
+  function draw() {
+    if (!clip) return;
+    $("view").dataset.ms = `${Math.round(view.a)}-${Math.round(view.b)}`;
+    const wave = $("wave"), spec = $("spec");
+    const at = player.at();
+    for (const [c, paint] of [[wave, paintWave], [spec, paintSpec]]) {
+      fit(c);
+      const g = c.getContext("2d");
+      g.clearRect(0, 0, c.width, c.height);
+      g.drawImage(layer(c, paint), 0, 0);
+      g.font = `${12 * devicePixelRatio}px system-ui`;
       clip.marks.forEach((m, i) => {
         if (m.startMs === undefined) return;
         const x0 = xOf(m.startMs, c.width), x1 = xOf(m.endMs, c.width);
         if (x1 < 0 || x0 > c.width) return;
-        ctx2.fillStyle = i === cur ? "rgba(232,89,12,0.18)" : "rgba(10,102,216,0.12)";
-        ctx2.fillRect(x0, 0, x1 - x0, c.height);
-        ctx2.fillStyle = i === cur ? css("--cur") : css("--accent");
-        ctx2.fillRect(x0 - 1, 0, 2, c.height); ctx2.fillRect(x1 - 1, 0, 2, c.height);
-        if (c === wave) ctx2.fillText(clip.words[i], x0 + 3, 14 * devicePixelRatio);
+        g.fillStyle = i === cur ? "rgba(232,89,12,0.18)" : "rgba(10,102,216,0.12)";
+        g.fillRect(x0, 0, x1 - x0, c.height);
+        g.fillStyle = i === cur ? css("--cur") : css("--accent");
+        g.fillRect(x0 - 1, 0, 2, c.height); g.fillRect(x1 - 1, 0, 2, c.height);
+        if (c === wave) g.fillText(clip.words[i], x0 + 3, 14 * devicePixelRatio);
       });
-      if (playing && playing.at !== undefined) { ctx2.fillStyle = css("--skip"); ctx2.fillRect(xOf(playing.at, c.width), 0, 1, c.height); }
+      if (at !== undefined) { g.fillStyle = css("--skip"); g.fillRect(xOf(at, c.width) - devicePixelRatio / 2, 0, devicePixelRatio, c.height); }
     }
+    syncScroll();
   }
+
+  // The scrollbar under the picture: its track is the whole clip, its thumb the view.
+  let scrollWant; // the scrollLeft this page last set, so its own scroll event is not taken back
+  function syncScroll() {
+    const sc = $("scroller"), inner = $("scrollinner"), d = durMs(), w = view.b - view.a;
+    const iw = Math.max(sc.clientWidth, Math.round((sc.clientWidth * d) / w));
+    if (inner.style.width !== `${iw}px`) inner.style.width = `${iw}px`;
+    const left = Math.round((view.a / d) * iw);
+    if (Math.abs(sc.scrollLeft - left) >= 1) { scrollWant = left; sc.scrollLeft = left; }
+  }
+  $("scroller").addEventListener("scroll", () => {
+    const sc = $("scroller");
+    if (!clip) return;
+    if (scrollWant !== undefined && Math.abs(sc.scrollLeft - scrollWant) < 1.5) { scrollWant = undefined; return; }
+    scrollWant = undefined;
+    const w = view.b - view.a, a = (sc.scrollLeft / sc.scrollWidth) * durMs();
+    view = clamp(a, a + w);
+    draw();
+  });
 
   function words() {
     const box = $("words");
@@ -238,7 +286,7 @@
       sp.textContent = w;
       sp.className = `${m.skip ? "skip" : m.startMs !== undefined ? "done" : ""}${i === cur ? " cur" : ""}`;
       sp.title = m.skip ? `skipped: ${m.reason}` : m.startMs !== undefined ? `${m.startMs}–${m.endMs} ms` : "not marked";
-      sp.onclick = () => { cur = i; focusWord(); };
+      sp.onclick = () => { cur = i; focusWord(); if (m.startMs !== undefined) playWord(); }; // a marked word is heard
       box.appendChild(sp);
     });
     const done = clip.marks.filter((m) => m.skip || m.startMs !== undefined).length;
@@ -271,54 +319,35 @@
     return { a, b: a + w };
   }
 
-  // Called from inside the click or key handler, so the browser counts play() as the user's.
+  // Called from inside the click or key handler: the player makes or resumes its context there.
   function play(a, b) {
-    stop();
-    if (!clip || !(b > a)) return;
-    const rate = $("slow").checked ? 0.5 : 1;
-    const old = url;
-    url = URL.createObjectURL(new Blob([wav(clip.mono, clip.buffer.sampleRate, a, b)], { type: "audio/wav" }));
-    for (const k of ["preservesPitch", "webkitPreservesPitch", "mozPreservesPitch"]) if (k in player) player[k] = false; // 0.5× as before: slower and lower
-    player.defaultPlaybackRate = rate;
-    player.src = url;
-    player.playbackRate = rate;
-    if (old) URL.revokeObjectURL(old);
-    const me = (playing = { a, b });
+    if (!clip || !(b > a)) return stop();
+    const me = ++seq;
+    player.play(clip.buffer, clip.mono, a, b, $("slow").checked ? 0.5 : 1, (text) => { draw(); setSound({ error: text }); });
     setSound(soundOf());
-    player.play().catch((e) => {
-      if (playing !== me) return; // stopped or replaced meanwhile
-      playing = undefined;
-      draw();
-      setSound({ error: `the browser did not play the clip (${why(e)})` });
-    });
     const tick = () => {
-      if (playing !== me) return;
-      me.at = a + player.currentTime * 1000;
+      if (me !== seq) return;
       draw();
-      requestAnimationFrame(tick);
+      if (player.playing()) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   }
   function stop() {
-    if (!playing) return;
-    playing = undefined;
-    player.pause();
+    seq++;
+    if (!player.playing()) return;
+    player.stop();
     draw();
     if (clip) setSound(soundOf());
   }
-  // Ended, or paused by something else (a media key, the system's Now Playing control, a call);
-  // not a pause that a new play() has already undone.
-  for (const ev of ["ended", "pause"]) player.addEventListener(ev, () => { if (playing && player.paused) { playing = undefined; draw(); if (clip) setSound(soundOf()); } });
-  player.addEventListener("error", () => {
-    if (!playing) return;
-    playing = undefined;
-    draw();
-    const e = player.error;
-    setSound({ error: `the browser could not play the clip (media error ${e ? e.code : "?"}${e && e.message ? `: ${e.message}` : ""})` });
-  });
 
-  // Space: a marked word itself; an unmarked one from where it can start.
-  function playWord() { play(...spaceSpan(clip.marks[cur], room(cur))); }
+  // Space: a marked word, with CONTEXT_MS on each side while "context" is on; an unmarked one
+  // from where it can start.
+  function playWord() {
+    const m = clip.marks[cur];
+    let [a, b] = spaceSpan(m, room(cur));
+    if (m.startMs !== undefined && $("context").checked) { a = Math.max(0, a - CONTEXT_MS); b = Math.min(durMs(), b + CONTEXT_MS); }
+    play(a, b);
+  }
   function playGap() {
     const m = clip.marks[cur], [lo, hi] = room(cur);
     if (m.startMs !== undefined) play(lo, m.startMs); else play(lo, Math.min(hi, lo + 1000));
@@ -340,9 +369,10 @@
     draw();
   }
 
+  // Where the pointer is, in the canvas's own pixels (its drawn width over its shown width).
   function pointer(e) {
     const c = e.currentTarget, r = c.getBoundingClientRect();
-    return { x: (e.clientX - r.left) * devicePixelRatio, w: c.width };
+    return { x: ((e.clientX - r.left) / r.width) * c.width, w: c.width };
   }
   // Only the current word's edges can be dragged; a press inside another marked word makes it
   // current; anywhere else, a drag marks the current word afresh.
@@ -357,7 +387,7 @@
     }
     const at0 = msOf(x, w);
     const hit = clip.marks.findIndex((k, i) => i !== cur && k.startMs !== undefined && at0 >= k.startMs && at0 <= k.endMs);
-    if (hit !== -1) { cur = hit; focusWord(); return; }
+    if (hit !== -1) { cur = hit; focusWord(); playWord(); return; }
     const [lo, hi] = room(cur);
     const at = Math.max(lo, Math.min(hi, at0));
     snapshot();
@@ -404,7 +434,11 @@
   on("undo", () => { if (undo.length) { clip.marks = JSON.parse(undo.pop()); changed(); } });
   on("save", save);
   // A select keeps the focus after a choice and would take Space and the letter keys: give it back.
-  $("reason").addEventListener("change", (e) => e.target.blur());
+  for (const id of ["reason", "slow", "context"]) $(id).addEventListener("change", (e) => e.target.blur());
+  $("context").checked = store.get("speech-label:context") !== false;
+  $("context").addEventListener("change", (e) => store.set("speech-label:context", e.target.checked));
+  // The first click or key press anywhere starts the sound output, so it is awake before a play.
+  for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => player.wake(), true);
   $("langsel").onchange = async (e) => {
     e.target.blur();
     lang = e.target.value;
@@ -417,11 +451,19 @@
     c.addEventListener("pointerdown", (e) => { c.setPointerCapture(e.pointerId); down(e); });
     c.addEventListener("pointermove", move);
     c.addEventListener("pointerup", up);
+    // Wheel or trackpad: along time (lines and pages in pixels, the dominant axis); with Ctrl or
+    // Cmd (a pinch too), zoom at the pointer, in proportion to the movement.
     c.addEventListener("wheel", (e) => {
       e.preventDefault();
-      const { x, w } = pointer(e);
-      if (e.ctrlKey || e.metaKey) zoom(e.deltaY > 0 ? 1.25 : 0.8, msOf(x, w));
-      else { const d = ((e.deltaY || e.deltaX) / 500) * (view.b - view.a); view = clamp(view.a + d, view.b + d); draw(); }
+      if (!clip) return;
+      const r = c.getBoundingClientRect(), { x, w } = pointer(e);
+      if (e.ctrlKey || e.metaKey) {
+        const dy = (e.deltaY || 0) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.width : 1);
+        return zoom(Math.min(4, Math.max(0.25, Math.exp(dy / 300))), msOf(x, w));
+      }
+      const d = (wheelPx(e, r.width) / r.width) * (view.b - view.a);
+      view = clamp(view.a + d, view.b + d);
+      draw();
     }, { passive: false });
   }
   addEventListener("keydown", (e) => {
