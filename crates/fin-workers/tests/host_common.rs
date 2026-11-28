@@ -114,9 +114,18 @@ fn kill_by_pid_skips_a_reaped_process() {
 
 #[test]
 fn bundled_program_resolves_only_known_names() {
-    let h = host();
+    // Each refused name is a file there, so the name check is what refuses it.
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    for name in ["sh", "fin-workers2"] {
+        std::fs::write(bin.join(exe(name)), b"").unwrap();
+    }
+    std::fs::write(root.path().join(exe("fin-workers")), b"").unwrap();
+    let h = host_with(|o| o.binary_dir = bin.clone());
     let g = h.group();
-    for name in ["sh", "../fin-workers"] {
+    for name in ["sh", "fin-workers2", "../fin-workers"] {
         let mut req = h.req(&["test"]);
         req.program = Program::Bundled(name.into());
         let err = h.spawn(g, req).expect_err(name);
