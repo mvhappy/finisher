@@ -29,7 +29,7 @@ fn avc(level: u8) -> VideoTrackConfig {
 /// Sample `i`'s bytes, with `level` at byte 7 of every tenth.
 fn data(i: u32, level: u8) -> Vec<u8> {
     let mut d: Vec<u8> = (0..(20 + i % 13)).map(|k| (i * 31 + k) as u8).collect();
-    if i % 10 == 0 {
+    if i.is_multiple_of(10) {
         d[7] = level;
     }
     d
