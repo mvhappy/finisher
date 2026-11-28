@@ -236,8 +236,12 @@ export function runEnv(env, cache, report) {
   return out;
 }
 
-/** Both specs in every shell, then the report check; its exit status. */
-export function runGates({ cache, env = process.env }) {
+/** Both specs in every shell, then the report check; its exit status (`pw`, `check`: for the tests). */
+export function runGates({
+  cache, env = process.env,
+  pw = (args, opts) => pnpmSync(args, opts),
+  check = (report) => spawnSync(process.execPath, ["scripts/check-client-gates.mjs", "--report", report], { cwd: ROOT, stdio: "inherit" }),
+}) {
   const dir = mkdtempSync(join(tmpdir(), "fin-client-gates-"));
   const report = join(dir, "client-gates.json");
   try {
@@ -246,9 +250,9 @@ export function runGates({ cache, env = process.env }) {
     // build-preview.mjs (the build step ran it; the run reads only what the builds left).
     const args = ["--filter", "@finisher/preview", "exec", "playwright", "test", "-c", "harness/playwright.config.ts", "client-path", "skew", "--reporter=list,json"];
     console.log(`land-client-gates: pnpm ${args.join(" ")}`);
-    const pw = pnpmSync(args, { cwd: ROOT, stdio: "inherit", env: pwEnv });
-    const rc = pw.error ? 1 : (pw.status ?? 1);
-    const chk = existsSync(report) ? spawnSync(process.execPath, ["scripts/check-client-gates.mjs", "--report", report], { cwd: ROOT, stdio: "inherit" }) : null;
+    const r = pw(args, { cwd: ROOT, stdio: "inherit", env: pwEnv });
+    const rc = r.error ? 1 : (r.status ?? 1);
+    const chk = existsSync(report) ? check(report) : null;
     if (!chk) console.log(`land-client-gates: Playwright wrote no report at ${report}`);
     return verdict(rc, chk ? (chk.status ?? 1) : 1);
   } finally {

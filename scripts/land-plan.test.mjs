@@ -138,6 +138,22 @@ test("the client gates run for anything that reaches the server, the client or t
   }
 });
 
+test("a spec-only change (the red-run demo's: one assertion in client-path.spec.ts) runs the client gates, in the real tree", () => {
+  const root = new URL("..", import.meta.url).pathname;
+  for (const f of ["packages/preview/harness/specs/client-path.spec.ts", "packages/preview/harness/specs/skew.spec.ts", "packages/preview/harness/gate-steps.json"]) {
+    const changed = join(fixtureRoot({ "c.txt": `${f}\n.work/demo.md\n` }), "c.txt");
+    const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...baseEnv, LAND_BASE: "" } });
+    assert.equal(r.status, 0, r.stderr);
+    const p = JSON.parse(r.stdout);
+    assert.equal(p.clientGates, true, f);
+    const gates = p.steps.find((s) => s.name === "client gates");
+    assert.deepEqual([gates?.group, gates?.rerun], ["", ""], `${f}: alone and never rerun`);
+    assert.ok(p.steps.some((s) => s.name === "client-gates build"), f);
+  }
+  // And in the fixture workspace, by ownership alone.
+  assert.equal(run(["packages/preview/harness/specs/client-path.spec.ts"]).clientGates, true);
+});
+
 test("every script the client gates start, and all it imports, selects them", () => {
   const seen = new Set();
   const stack = [...CLIENT_GATE_ENTRIES];

@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
-  buildSkewNext, checkLibs, CI_SKEW_NEXT_INPUTS, freeDisk, lacksMessage, lavapipeFound, MachineLacks, missingLibs, RUN_ENV, runEnv, SKEW_NEXT_INPUTS, skewClientKey, skewNextKey, verdict,
+  buildSkewNext, checkLibs, runGates, CI_SKEW_NEXT_INPUTS, freeDisk, lacksMessage, lavapipeFound, MachineLacks, missingLibs, RUN_ENV, runEnv, SKEW_NEXT_INPUTS, skewClientKey, skewNextKey, verdict,
 } from "./land-client-gates.mjs";
 import { REQUIRE_VARS } from "./check-client-gates.mjs";
 
@@ -57,6 +57,31 @@ test("skewNextKey follows CI's cache key inputs, changes with any of them, and r
   assert.equal(skewNextKey("/r", git(" M crates/fin-core/src/lib.rs\n")), null);
   assert.equal(skewNextKey("/r", () => null), null);
   assert.ok(SKEW_NEXT_INPUTS.includes("crates") && SKEW_NEXT_INPUTS.includes("Cargo.lock"));
+});
+
+test("runGates: a failing spec fails the step whatever the report check says; no report fails; no retries are asked for", () => {
+  const cache = fixtureRoot({});
+  const calls = [];
+  const gates = (pwStatus, { writeReport = true, checkStatus = 0 } = {}) =>
+    runGates({
+      cache, env: { PATH: process.env.PATH, DISPLAY: ":0" },
+      pw: (args, opts) => {
+        calls.push({ args, env: opts.env });
+        if (writeReport) writeFileSync(opts.env.PLAYWRIGHT_JSON_OUTPUT_NAME, "{}");
+        return { status: pwStatus };
+      },
+      check: () => ({ status: checkStatus }),
+    });
+  assert.equal(gates(1), 1, "a red client-path spec: Playwright exits 1, the step fails even if the report check passed");
+  assert.equal(gates(0, { checkStatus: 1 }), 1, "a skip or a flaky test: the report check fails the step");
+  assert.equal(gates(0, { writeReport: false }), 1, "no report: fails");
+  assert.equal(gates(0), 0);
+  for (const { args, env } of calls) {
+    assert.deepEqual(args.slice(-3), ["client-path", "skew", "--reporter=list,json"]);
+    assert.ok(!args.some((a) => /retries|--pass-with-no-tests|--last-failed|--grep/.test(a)), args.join(" "));
+    assert.equal(env.FIN_REQUIRE_BROWSER, "1");
+    assert.equal(env.DISPLAY, undefined);
+  }
 });
 
 test("the step fails when Playwright fails or the report check fails", () => {
