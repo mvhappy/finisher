@@ -7,11 +7,11 @@ p3b lands second with `--task 861`.
 
 ## Status
 - Rust half done and queued without `--task`.
-- Added: projects.test.ts 'removed while it opens' expected no release on Windows; stale since
-  on-demand leases (failed open takes none). Now expects the close's record unchanged.
+- Added: projects.test.ts 'removed while it opens' (stale lease check) and 'a bind during a
+  client's long call' (release race) fixes; resubmitted without --task.
+- p3-861-win-ts conflicts in that file: keep these lines, with its move() for the renames.
 
 ## Next step
-- Verify that case on Windows (PC: needs a ~75 min slot to build fin-node), then resubmit.
 - Land; then tick the fin-store/fin-wasm half in #861's body.
 
 ## Blockers/questions
@@ -23,3 +23,5 @@ p3b lands second with `--task 861`.
   (fin-store, fin-probe, all targets).
 - Linux: touched fin-store targets 349/349, lottie_frame 8/8, fin-probe 147; clippy, fmt clean.
 - Linux: apps/finisherd projects.test.ts 33/33 (test-hooks build); finisherd tsc clean.
+- Windows: projects.test.ts merged with p3-861-win-ts 33/33 twice; alone (before the race fix), 4 EPERM moves
+  (p3b's fix) and the race failed, the rest passed.
