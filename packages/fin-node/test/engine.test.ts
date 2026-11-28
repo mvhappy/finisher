@@ -96,6 +96,8 @@ describe("Engine", () => {
     expect(JSON.parse(await engine.snapshotAt("main", 2))).toEqual(JSON.parse(await engine.snapshot("main")));
     const past = await rejection(engine.snapshotAt("main", 3));
     expect([past.code, past.details.reason]).toEqual(["REV_UNAVAILABLE", "afterHead"]);
+    // Any caller reads it (not only a render's prepare): the fix names no one command.
+    expect(past.fix).toBe("read the branch at its current head, or at a rev it still holds (a render: run `fin render` again)");
   });
 
   test("a conflicting stale commit rejects with CONFLICT and details.againstTx", async () => {
