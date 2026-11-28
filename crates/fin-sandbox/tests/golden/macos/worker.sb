@@ -25,9 +25,15 @@
     (literal (param "P15"))
     (literal (param "P16")))
 (deny file-write-create (vnode-type FIFO))
-(allow mach-lookup (global-name "com.apple.MTLCompilerService"))
+(allow mach-lookup
+    (global-name "com.apple.MTLCompilerService")
+    (global-name "com.apple.coremedia.videodecoder")
+    (global-name "com.apple.coremedia.videoencoder")
+    (global-name "com.apple.trustd.agent"))
 (allow sysctl-read)
-(allow iokit-open-user-client (iokit-user-client-class "AGXDeviceUserClient"))
+(allow iokit-open-user-client
+    (iokit-user-client-class "AGXDeviceUserClient")
+    (iokit-user-client-class "IOSurfaceRootUserClient"))
 (deny process-exec*
     (literal (param "P17"))
     (literal (param "P18"))
