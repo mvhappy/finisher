@@ -14,4 +14,4 @@
 - None. `cargo test -p fin-errors` `job_codes` fails on integration alone (reported to its owner; not this branch).
 
 ## Last verification
-- See the verification commit's message and the lane report (tsc, vitest set, fin-errors, gates after the merge).
+- 6879de1b9: tsc pass; vitest analysis-*, library/, plugins-calls*, plugins-lifecycle, plugins-bundled*, analysis-models* 484/484; `cargo test -p fin-errors --no-fail-fast` only `job_codes` fails (base); `node scripts/gates.mjs` all 59 passed; `pnpm regen` no change.
