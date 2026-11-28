@@ -345,24 +345,49 @@ test("corpora: a file may be CC BY of any version, CC0 or PD (PROTOCOL.md §1)",
   }
 });
 
-test("corpora: an unversioned CC-BY file needs Attribution text without NC, ND or SA", () => {
-  const ok = corpora();
-  Object.assign(ok.corpora[1].files[0], { licence: "CC-BY", licenceText: "Memory Bank by Airglow is licensed under a Attribution License." });
-  assert.deepEqual(checkCorpora(ok), []);
-  const missing = corpora();
-  missing.corpora[1].files[0].licence = "CC-BY";
-  assert.match(at(checkCorpora(missing)), /unversioned CC-BY needs its licenceText/);
-  for (const text of [
-    "X is licensed under a Attribution-ShareAlike License.",
-    "X is licensed under a Attribution-NonCommercial License.",
-    "X is licensed under a Attribution-Noncommercial-No Derivative Works License.",
-    "Attribution (CC BY-SA)",
-    "X is licensed under a Creative Commons License.",
-  ]) {
+test("corpora: an unversioned CC-BY file needs FMA's Attribution text, nothing restricted", () => {
+  const file = (licence, licenceText) => {
     const c = corpora();
-    Object.assign(c.corpora[1].files[0], { licence: "CC-BY", licenceText: text });
-    assert.match(at(checkCorpora(c)), /unversioned CC-BY needs its licenceText/, text);
-  }
+    Object.assign(c.corpora[1].files[0], { licence, ...(licenceText === undefined ? {} : { licenceText }) });
+    return at(checkCorpora(c));
+  };
+  for (const ok of [
+    "Memory Bank by Airglow is licensed under a Attribution License.",
+    "Give Me a Beat by Tricky Diesel is licensed under a Creative Commons Attribution License.",
+    "Crawford Street by Josh Woodward is licensed under a Attribution License. Permissions beyond the scope of this license may be available at http://www.joshwoodward.com/sharing/ or contact artist via email.",
+  ])
+    assert.equal(file("CC-BY", ok), "", ok);
+  assert.match(file("CC-BY", undefined), /unversioned CC-BY needs its licenceText in FMA's Attribution form/);
+  for (const text of [
+    "X by Y is licensed under a Creative Commons License.",
+    "X is licensed under a Attribution License.",
+    "Attribution",
+  ])
+    assert.match(file("CC-BY", text), /unversioned CC-BY needs its licenceText in FMA's Attribution form/, text);
+  // A restriction anywhere in the text refuses the file, whatever licence the row names.
+  for (const [lic, text] of [
+    ["CC-BY", "X by Y is licensed under a Attribution License. Not for commercial use."],
+    ["CC-BY", "X by Y is licensed under a Attribution License. Commercial use prohibited."],
+    ["CC-BY", "X by Y is licensed under a Attribution License. No modifications allowed."],
+    ["CC-BY", "X by Y is licensed under a Attribution License. Personal use only."],
+    ["CC-BY", "X is licensed under a Attribution-ShareAlike License."],
+    ["CC-BY", "X is licensed under a Attribution-NonCommercial License."],
+    ["CC-BY", "X is licensed under a Attribution-Noncommercial-No Derivative Works License."],
+    ["CC-BY", "Attribution (CC BY-SA)"],
+    ["CC-BY-3.0", "Attribution-NonCommercial-ShareAlike 3.0"],
+    ["CC-BY-4.0", "CC BY-ND 4.0"],
+    ["PD", "Public Domain, non-commercial use only"],
+    ["PD", "X by Y is licensed under a Public Domain Mark 1.0 License. Not for commercial use."],
+  ])
+    assert.match(file(lic, text), /its licenceText names a restriction/, `${lic}: ${text}`);
+  // Versioned and public-domain texts as MUSAN writes them pass.
+  for (const [lic, text] of [
+    ["CC-BY-3.0", "Attribution 3.0 Unported (CC BY 3.0)"],
+    ["CC-BY-3.0", "License: CC BY 3.0"],
+    ["CC-BY-4.0", "CC BY 4.0"],
+    ["PD", "X by Y is licensed under a Public Domain Mark 1.0 License."],
+  ])
+    assert.equal(file(lic, text), "", `${lic}: ${text}`);
 });
 
 test("the gate passes on the repository's own lock, ORT pin and corpus list", () => {
@@ -584,7 +609,10 @@ test("trained_row_with_upstream_refused: no upstream, licenceReadAt or conversio
     assert.match(at(checkTrained(lock(r))), new RegExp(`MODEL_PIN_TRAINED: boundary-start-v1: a trained row has no ${k}`), k);
   }
   // ...and the upstream rules never fire for a trained row that has none.
-  assert.doesNotMatch(at(checkTrained(lock({ ...trainedPendingRow(), license: "CC-BY-NC-4.0" }))), /MODEL_PIN_(LICENCE_READ|COMMIT|URL)/);
+  const nc = at(checkTrained(lock({ ...trainedPendingRow(), license: "CC-BY-NC-4.0" })));
+  assert.doesNotMatch(nc, /MODEL_PIN_(LICENCE_READ|COMMIT|URL)/);
+  // ...while its own licence is still checked.
+  assert.match(nc, /MODEL_PIN_LICENCE: boundary-start-v1: CC-BY-NC-4.0 is not on pl §18.2's list/);
 });
 
 test("trained_packaged_file_hash_mismatch_refused: the packaged file's SHA-256 and size are the row's", () => {
@@ -692,3 +720,27 @@ test("the gate script reads a trained row's packaged file and the corpus ids fro
   const t2 = { ...treeFiles(dir, lock(r)), [`${dir}/cards/boundary-start.md`]: "# Boundary\n", [`${dir}/data/boundary-start-v1.bin`]: MODEL_BYTES.toString() };
   assert.match(runGate("./check-model-pins.mjs", ["--root", fixtureRoot(t2)]).out, /MODEL_PIN_TRAINED: boundary-start-v1: training.data: mls is not a corpus/);
 });
+
+/** A package manifest whose one analyzer offers `languages` (absent: every language). */
+const offering = (languages) => ({ contributes: { analyzers: [{ id: "speech", models: [], ...(languages === undefined ? {} : { appliesTo: { languages } }) }] } });
+
+test("trained_pending_refused_while_offered: no language is offered until the file is published", () => {
+  const refused = /MODEL_PIN_UNPUBLISHED: boundary-start-v1: analyzer speech offers en, de but the package's trained data\/boundary-start-v1\.bin is not published yet/;
+  assert.match(at(checkTrained(lock(trainedPendingRow()), { manifest: offering(["en", "de"]) })), refused);
+  assert.match(at(checkTrained(lock(trainedPendingRow()), { manifest: offering(undefined) })), /offers every language/);
+  // Nothing offered, a language the row is not needed for, or a published row: accepted.
+  assert.deepEqual(checkTrained(lock(trainedPendingRow()), { manifest: offering([]) }), []);
+  assert.deepEqual(checkTrained(lock({ ...trainedPendingRow(), neededFor: ["uk"] }), { manifest: offering(["en"]) }), []);
+  assert.deepEqual(checkTrained(lock(trainedPublishedRow()), { manifest: offering(["en", "de"]) }), []);
+});
+
+test("trained_pending_refused_on_the_repository_lock: the shipped rows block an offered language", async () => {
+  const { readFileSync } = await import("node:fs");
+  const repoLock = JSON.parse(readFileSync(new URL("../resources/plugins/bundled/speech/models.lock.json", import.meta.url), "utf8"));
+  // The repository's trained rows as they stand before publication (they stay checkable after it).
+  const rows = repoLock.models.filter((r) => r.source === "trained").map((r) => ({ ...r, training: { ...r.training, state: "pendingPublication" } }));
+  assert.ok(rows.length >= 1, "the repository ships trained rows");
+  const out = at(checkLock({ models: rows }, { hasCard: () => true, packagedFile: () => null, manifest: offering(["en", "de"]) }));
+  for (const r of rows) assert.match(out, new RegExp(`MODEL_PIN_UNPUBLISHED: ${r.id}: analyzer speech offers en, de`));
+});
+

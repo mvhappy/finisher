@@ -42,7 +42,8 @@
 //      commitDate?}
 //   `packaged` is the one file (form `url`), its SHA-256 and size the row's, checked against
 //   the file in the package folder; `training.data` names corpus ids of `corpora.json`.
-//   `pendingPublication`: no `published`, no file URL, no `commitDate`. `published`: the
+//   `pendingPublication`: no `published`, no file URL, no `commitDate`, and no analyzer of the
+//   package may offer a language the row is needed for (`MODEL_PIN_UNPUBLISHED`). `published`: the
 //   owner's repository (`host` huggingface | github, `repo`, 40-hex `commit`), a `commitDate`,
 //   and the file's URL commit-pinned there; `check-model-age.mjs` fails a pending row and
 //   holds a published one to the same age and licence rules as a published conversion.
@@ -59,10 +60,15 @@ export const LICENCES = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "C
 export const CORPUS_LICENCES = ["CC-BY-4.0", "CC0-1.0", "PD"];
 /** A listed file's own licence (`testdata/speech-gate/PROTOCOL.md` §1: public domain, CC0 or CC BY
  * of any version; no NC, ND or SA). `CC-BY` is CC BY whose version the file's licence text does
- * not state (MUSAN's FMA blocks: "licensed under a Attribution License"); such a file must carry
- * that text as `licenceText`, naming Attribution and no NC, ND or SA term. */
+ * not state (MUSAN's FMA blocks); such a text must be one of FMA's own forms ([`FMA_BY`]). */
 export const FILE_LICENCES = ["CC-BY-1.0", "CC-BY-2.0", "CC-BY-2.5", "CC-BY-3.0", "CC-BY-4.0", "CC-BY", "CC0-1.0", "PD"];
-const RESTRICTED_TEXT = /share[\s-]*alike|non[\s-]*commercial|no[\s-]*deriv|\bby-(?:sa|nc|nd)\b|\b(?:nc|nd|sa)\b/i;
+/** Any restriction a permissive licence does not carry: share-alike, non-commercial, no
+ * derivatives, personal use, a prohibition. Checked on every file's `licenceText`. */
+const RESTRICTED_TEXT = /share[\s-]*alike|commercial|no[\s-]*deriv|\bby-(?:sa|nc|nd)\b|\b(?:nc|nd|sa)\b|personal\s+use|no\s+modif|modifications?\s+(?:not\s+)?(?:allowed|prohibited|forbidden)|prohibit|forbid|not\s+for\b/i;
+/** FMA's wording for CC BY without a version: "<work> by <artist> is licensed under a (Creative
+ * Commons) Attribution License.", optionally followed by its CC+ sentence ("Permissions beyond
+ * the scope of this license may be available at <url> [or contact artist via email]."). */
+const FMA_BY = /^[^\n]+ by [^\n]+ is licensed under a (?:Creative Commons )?Attribution License\.(?: Permissions beyond the scope of this license may be available at \S+(?: or contact artist via email)?\.)?$/;
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const ID = /^[a-z0-9._-]{1,128}$/;
@@ -272,6 +278,16 @@ export function checkLock(lock, { hasCard, packagedFile = () => null, manifest, 
         out.push(`MODEL_PIN_UNPUBLISHED: ${m}: analyzer ${a.id} offers ${langs === undefined ? "every language" : langs.join(", ")} but the converted model is not published yet (the owner publishes it, then the lock pins its commit)`);
     }
   }
+  // A trained file ships in the package itself, read by its analyzers, so none of them may offer
+  // a language the row is needed for until the file is published (as for a pending conversion).
+  for (const r of rows) {
+    if (r?.source !== "trained" || r.training?.state === "published" || !validNeededFor(r.neededFor)) continue;
+    for (const a of manifest?.contributes?.analyzers ?? []) {
+      const langs = a.appliesTo?.languages;
+      if (needed(r.neededFor, langs))
+        out.push(`MODEL_PIN_UNPUBLISHED: ${r.id}: analyzer ${a.id} offers ${langs === undefined ? "every language" : langs.join(", ")} but the package's trained ${r.packaged ?? "file"} is not published yet (the owner publishes it, then the lock pins its commit)`);
+    }
+  }
   for (const ref of manifest?.models ?? []) out.push(...modelRefOk(ref, rows));
   return out;
 }
@@ -360,8 +376,10 @@ export function checkCorpora(doc) {
     }
     for (const f of c.files ?? []) {
       if (!FILE_LICENCES.includes(f.licence) || NC_ND_SA.test(f.licence ?? "")) bad(`${f.path}: licence ${f.licence} is refused (no NC, ND or SA file enters any list)`);
-      else if (f.licence === "CC-BY" && !(typeof f.licenceText === "string" && /attribution/i.test(f.licenceText) && !RESTRICTED_TEXT.test(f.licenceText)))
-        bad(`${f.path}: an unversioned CC-BY needs its licenceText naming Attribution and no NC, ND or SA term`);
+      else if (f.licenceText !== undefined && (typeof f.licenceText !== "string" || RESTRICTED_TEXT.test(f.licenceText)))
+        bad(`${f.path}: its licenceText names a restriction (NC, ND, SA, personal use or a prohibition): ${f.licenceText}`);
+      else if (f.licence === "CC-BY" && !(typeof f.licenceText === "string" && FMA_BY.test(f.licenceText)))
+        bad(`${f.path}: an unversioned CC-BY needs its licenceText in FMA's Attribution form ("<work> by <artist> is licensed under a Attribution License.")`);
     }
     if (c.terms?.required && !(c.terms.accepted === true || typeof c.terms.owedBy === "string")) bad("its download terms are neither accepted nor owed by someone");
   }
