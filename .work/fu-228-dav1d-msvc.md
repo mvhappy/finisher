@@ -6,11 +6,11 @@ Status:
 - release-binaries path: fixed earlier on integration (25418d58d).
 - fin-store claim.rs dead-code warning on Windows: fixed (list_by is unix-only).
 - Windows fin-dav1d-sys (MSVC 14.52 refuses dav1d's compat stdatomic.h): MSVC C11 atomics when supported.
-- sandbox (windows-2025) escape_windows.rs:914: the probe's spawn opens NUL, which the runner's container is denied; asked p3b.
+- sandbox (windows-2025) escape_windows.rs:914: the probe spawn now uses pipes, not NUL (p3b agreed).
 
-Next step: one Windows MSVC build of fin-dav1d-sys (PC slot from p3b/l4), then land; ask orch for the GitHub run.
+Next step: on the PC slot, run escape_windows and an MSVC build of fin-dav1d-sys; then land and ask orch for the GitHub run.
 
 Blockers/questions:
-- escape_windows.rs:914 fix: waiting on p3b (owner of the sandbox rows).
+- Windows slot: waiting for p3b to mail "p3b go".
 
-Last verification: cargo clippy -p fin-store -p fin-dav1d-sys --all-targets -D warnings (Linux) clean; cargo check -p fin-store --target x86_64-pc-windows-gnu clean.
+Last verification: Linux clippy -p fin-store -p fin-dav1d-sys clean; cargo check --target x86_64-pc-windows-gnu -p fin-store and -p fin-sandbox --all-targets clean.
