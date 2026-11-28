@@ -539,11 +539,13 @@ fn set_mode(dir: &std::path::Path, mode: u32) {
 }
 
 /// The steps of `r` that waited because a delete failed.
+#[cfg(unix)]
 fn failed_deletes(r: &fin_store::TickReport) -> usize {
     failed_deletes_in(&r.compact)
 }
 
 /// The steps of a run's report `r` that waited because a delete failed.
+#[cfg(unix)]
 fn failed_deletes_in(r: &fin_store::CompactReport) -> usize {
     let w = &r.waiting;
     w.iter()
