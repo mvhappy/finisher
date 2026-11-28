@@ -11,13 +11,16 @@
 //! The test hook ([`log_sets`]) keeps every in-band parameter set the stream carried after the
 //! primer, so a test can hold the record against the stream's own sets byte for byte.
 
+#[cfg(feature = "testing")]
 use std::sync::{Mutex, PoisonError};
 
 use super::super::avc;
 use super::{MfEncoder, failed};
 use fin_core::CoreError;
 
-/// The in-band parameter sets seen while the hook is on (`None`: off).
+/// The in-band parameter sets seen while the hook is on (`None`: off). Test builds only: a
+/// production session takes no lock per packet (review finding 4).
+#[cfg(feature = "testing")]
 static LOG: Mutex<Option<Vec<Vec<u8>>>> = Mutex::new(None);
 
 /// Starts (`true`) or stops the log of in-band parameter sets; stopping returns them, in
@@ -32,12 +35,16 @@ pub(crate) fn log_sets(on: bool) -> Vec<Vec<u8>> {
     seen
 }
 
-/// Keeps `sets` in the log when it is on.
+/// Keeps `sets` in the log when it is on (test builds; nothing otherwise).
+#[cfg(feature = "testing")]
 pub(super) fn logged(sets: &[Vec<u8>]) {
     if let Some(l) = LOG.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
         l.extend(sets.iter().cloned());
     }
 }
+
+#[cfg(not(feature = "testing"))]
+pub(super) fn logged(_sets: &[Vec<u8>]) {}
 
 /// At most this many primer pictures before an MFT that has given no SPS and PPS is
 /// `noConfig` (one is enough for the MFTs measured; a lookahead may hold a few).
