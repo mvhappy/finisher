@@ -311,7 +311,8 @@ export function steps(sel, { crates, packages }) {
   if (picked.has(SERVER_CRATE)) add("fin-node build", "pnpm --filter @finisher/fin-node build");
   // The test-hooks addon: fin's font, plugin and registry tests and every vitest suite load it.
   if (picked.has(SERVER_CRATE) || tsTests) add("fin-node build:test", "pnpm --filter @finisher/fin-node build:test");
-  if (defaultPicked.length > 0) add("font cache", "land_font_cache");
+  // Warmed for the Rust tests and for vitest's real-font tests (FIN_REQUIRE_FONTS=1 below).
+  if (defaultPicked.length > 0 || tsTests) add("font cache", "land_font_cache");
   // The default members as CI builds them; also the fin, fin-eval and agent-fake binaries vitest
   // runs (CI=true: its fresh-bins setup builds nothing, as in CI).
   if (defaultPicked.length > 0 || tsTests) add("rust build", "node scripts/land-rust-tests.mjs build");
@@ -328,7 +329,7 @@ export function steps(sel, { crates, packages }) {
   }
   if (tsTests) {
     const dirs = sel.allPackages ? "" : ` ${vitestDirs(sel, packages).join(" ")}`;
-    const env = `${sel.wasm ? "FIN_REQUIRE_WASM=1 " : ""}FIN_REQUIRE_SERVER=1 `;
+    const env = `${sel.wasm ? "FIN_REQUIRE_WASM=1 " : ""}FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 `;
     // The JSON report beside the default output names the failed files for the rerun.
     add("vitest", `${env}${VITEST_RUN}${dirs}`, "tests", `${env}node scripts/land-vitest.mjs rerun "$LAND_VITEST_JSON"`);
   }

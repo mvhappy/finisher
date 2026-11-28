@@ -55,7 +55,8 @@
   ],
   "reference": "reference.json",
   "needs": [
-    "8C"
+    "8C",
+    "speakerLabels"
   ],
   "oracle": [
     [

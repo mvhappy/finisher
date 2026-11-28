@@ -14,7 +14,9 @@ import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
 import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
 import { agentSettings, fakeAgentScripts } from "./presence-agent.ts";
-import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, makeRunRoot, removeRunDirs } from "./run-env.ts";
+import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, gpuArgs, makeRunRoot, removeRunDirs, serverLaunch } from "./run-env.ts";
+
+export { gpuArgs };
 
 export type Shell = "chromium" | "electron" | "electron-open-codecs";
 export interface HarnessOptions {
@@ -41,21 +43,6 @@ export interface RunningHarness {
   fin(args: readonly string[], opts?: { cwd?: string }): unknown;
 }
 
-/**
- * The flags that give WebGPU on a box with no GPU: the SwiftShader adapter of Task 2's findings.
- * A WebGPU canvas also needs Vulkan and ANGLE on SwiftShader there (6F Task 9, measured on the
- * pinned headless shell): without both, `getCurrentTexture()` on a WebGPU `OffscreenCanvas` throws
- * "A valid external Instance reference no longer exists" (and the device is lost); without
- * `--use-vulkan=swiftshader` the page never shows it (a screenshot or `drawImage` reads nothing).
- */
-export function gpuArgs(platform = process.platform, env = process.env): string[] {
-  const args = ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"];
-  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
-  // macOS: the headless shell keeps its GPU off and WebGPU falls back to SwiftShader unless it is
-  // enabled; with `--enable-gpu` the adapter is the Mac's own (Metal). 6F Task 24.
-  else if (platform === "darwin") args.push("--enable-gpu");
-  return args;
-}
 
 /** A Linux box with no display server (CI without xvfb) runs Electron on Ozone's headless platform; it must be a command-line flag, Chromium reads it before any script runs. */
 export function displayArgs(platform = process.platform, env = process.env): string[] {
@@ -134,8 +121,8 @@ interface Launch {
 
 async function launchServer({ root, serverData, projectRoot, dist, binaryDir, env: extra }: Launch): Promise<Started> {
   if (binaryDir !== undefined && !existsSync(binaryDir)) throw new Error(`the fin-node build ${binaryDir} is missing`);
-  const env = { ...process.env, ...extra, ...(binaryDir === undefined ? {} : { FIN_NODE_BINARY_DIR: binaryDir }) };
-  const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env });
+  const launch = serverLaunch(repo, { serverData, dist, binaryDir, extra });
+  const child: ChildProcess = spawn(launch.command, launch.args, { stdio: ["ignore", "pipe", "pipe"], env: launch.env });
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
   child.stdout?.resume();
@@ -279,9 +266,7 @@ export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: 
     },
     { scope: "worker", timeout: 180_000 },
   ],
-  opened: async ({ harness, shell }, use, testInfo) => {
-    // The swapped copy of Electron is verified on Linux and macOS (6F Task 24); the Windows row is Task 25.
-    testInfo.skip(shell === "electron-open-codecs" && process.platform === "win32", "the open-codecs Electron copy is verified on Linux and macOS only (the Windows row: 6F Task 25)");
+  opened: async ({ harness, shell }, use) => {
     const { opened, close } = await openHarness(shell, harness.origin);
     try {
       await use(opened);

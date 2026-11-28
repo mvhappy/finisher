@@ -6,6 +6,10 @@ import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { nextestArgs, nextestVerdict, parseJunit, rerunFilter, rerunRefusal, runnerChoice, selection } from "./land-nextest.mjs";
 
+// The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
+// setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_")));
+
 const SKIP = process.platform === "win32" && "sh fake cargo";
 const SCRIPT = new URL("./land-rust-tests.mjs", import.meta.url).pathname;
 
@@ -81,7 +85,7 @@ fi
 exit 0
 `);
   chmodSync(join(bin, "cargo"), 0o755);
-  const go = (args, env = {}) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CARGO_TARGET_DIR: target, ...env } });
+  const go = (args, env = {}) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", env: { ...baseEnv, PATH: `${bin}:${process.env.PATH}`, CARGO_TARGET_DIR: target, ...env } });
   const calls = () => readFileSync(log, "utf8").trim().split("\n");
   return { target, go, calls };
 }
@@ -175,7 +179,7 @@ esac
 exit 0
 `);
   chmodSync(join(bin, "cargo"), 0o755);
-  const b = spawnSync(process.execPath, [SCRIPT, "build"], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CARGO_TARGET_DIR: s.target } });
+  const b = spawnSync(process.execPath, [SCRIPT, "build"], { encoding: "utf8", env: { ...baseEnv, PATH: `${bin}:${process.env.PATH}`, CARGO_TARGET_DIR: s.target } });
   assert.equal(b.status, 0, b.stderr);
   assert.equal(readFileSync(join(s.target, "land-nextest-binaries.json"), "utf8").trim(), '{"rust-build-meta":{},"rust-binaries":{}}');
   assert.equal(JSON.parse(readFileSync(join(s.target, "land-nextest-cargo.json"), "utf8")).target_directory, s.target);

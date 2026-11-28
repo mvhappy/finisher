@@ -2,5 +2,9 @@
   {
     "path": "tests/a0.rs",
     "reason": "The A0 corpus reads and (under FIN_A0_BLESS) writes its committed expected.json under the package directory; it is not a library reader."
+  },
+  {
+    "path": "tests/boundary_model.rs",
+    "reason": "Reads the committed boundary model files of the bundled speech package (resources/plugins/bundled/speech/data/) by path; it is not a library reader."
   }
 ]

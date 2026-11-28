@@ -29,7 +29,6 @@ mod content;
 mod files;
 pub(crate) mod host_api;
 mod kind;
-mod language_tag;
 mod messages;
 pub mod models;
 mod permissions;

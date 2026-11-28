@@ -9,6 +9,10 @@ import {
   changedFiles, CI_STEPS, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
 
+// The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
+// setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_")));
+
 // A small workspace: core ← media ← {workers, node, compositor}; core ← wasm; core ← fin;
 // fetch and the plugin tooling outside the defaults; codecs takes a patched registry crate.
 const crate = (name, deps = [], { dir = `crates/${name}`, isDefault = true, registryDeps = [] } = {}) => ({ name, dir, deps, registryDeps, isDefault });
@@ -89,7 +93,7 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   ]);
   // The tests run side by side, after every build they need.
   assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["rust tests", "tests"], ["vitest", "tests"]]);
-  assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 ${VITEST_RUN} packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd`);
+  assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN} packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd`);
   assert.equal(cmd(p, "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-node"], CLIPPY_HOOK_LINES["fin-workers"]].join(" && "));
   assert.ok(!p.steps.some((s) => s.run.includes("fin-store-xhost")), "the cross-host harness is never tested, as in CI");
 });
@@ -132,8 +136,9 @@ test("a TS-only change: the package and its dependents, fin for finisherd, and c
   const q = run(["packages/eval/src/index.ts"]);
   assert.deepEqual(q.crates, []);
   assert.deepEqual(q.packages, ["@finisher/eval"]);
-  // The default members are still built (vitest runs fin and the fakes from the target dir).
-  assert.deepEqual(names(q), ["golden-schema", "gates", "fin-node build:test", "rust build", "vitest"]);
+  // The default members are still built (vitest runs fin and the fakes from the target dir), and
+  // the font cache is warmed (vitest's real-font tests read it under FIN_REQUIRE_FONTS=1).
+  assert.deepEqual(names(q), ["golden-schema", "gates", "fin-node build:test", "font cache", "rust build", "vitest"]);
 });
 
 test("scripts a test reads select that test's crate or package (and the gate tests)", () => {
@@ -161,7 +166,7 @@ test("global triggers select everything", () => {
   for (const f of ["pnpm-lock.yaml", "package.json", "vitest.config.ts", "tsconfig.base.json", "pnpm-workspace.yaml"]) {
     const p = run([f]);
     assert.equal(p.packages.length, PACKAGES.length, f);
-    assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 ${VITEST_RUN}`, f);
+    assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN}`, f);
   }
 });
 
@@ -287,7 +292,7 @@ test("land-check.sh with LAND_CHECK_PLAN=1 prints the plan of this tree and exit
   const root = new URL("..", import.meta.url).pathname;
   const r = spawnSync("bash", ["scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
-    env: { ...process.env, LAND_CHECK_PLAN: "1", LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHANGED_FILES: join(changed, "changed.txt") },
+    env: { ...baseEnv, LAND_CHECK_PLAN: "1", LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHANGED_FILES: join(changed, "changed.txt") },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /land-plan: 2 changed file\(s\)/);
@@ -311,7 +316,7 @@ const runShell = (root, steps, dir, env = {}) => {
   const file = join(fixtureRoot({ "steps.tsv": `${steps.map((s) => s.join("\t")).join("\n")}\n` }), "steps.tsv");
   return spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
-    env: { ...process.env, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: dir, ...env },
+    env: { ...baseEnv, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: dir, ...env },
   });
 };
 
@@ -407,7 +412,7 @@ test("the real tree's plan: a script only imported indirectly selects the tests 
   const root = new URL("..", import.meta.url).pathname;
   const planOf = (f) => {
     const changed = join(fixtureRoot({ "c.txt": `${f}\n` }), "c.txt");
-    const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...process.env, LAND_BASE: "" } });
+    const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...baseEnv, LAND_BASE: "" } });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
