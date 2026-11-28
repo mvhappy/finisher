@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Hello, HostMsg, JobHostCaps, JobSpawnRequest } from "@finisher/core-types";
-import { afterEach, describe, expect, test } from "vitest";
+import { sandboxStatus } from "@finisher/fin-node";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { Engine } from "../../src/jobs/engine.ts";
 import { heldFiles } from "../../src/jobs/held-files.ts";
 import { makePools } from "../../src/jobs/pools.ts";
@@ -53,6 +54,24 @@ function workers(hello: (proc: number, req: JobSpawnRequest) => Hello = (proc, r
   return fake;
 }
 
+/**
+ * Where the `worker` profile is enforced without per-job grants (macOS, #189), warm kinds run
+ * cold (H3): the real-worker tests of H1 and H2 are about warm workers, so they are pinned to a
+ * host without the profile there (`FIN_TEST_SANDBOX_STATUS=disabled`); H3's twin runs the same
+ * kind under the profile and sees it run cold. Linux has per-job grants: nothing is pinned.
+ */
+const COLD_UNDER_PROFILE = process.platform !== "linux" && process.platform !== "win32" && sandboxStatus().worker.kind === "enforced";
+function pinUnconfined(): void {
+  const saved = process.env.FIN_TEST_SANDBOX_STATUS;
+  beforeAll(() => {
+    if (COLD_UNDER_PROFILE) process.env.FIN_TEST_SANDBOX_STATUS = "disabled";
+  });
+  afterAll(() => {
+    if (saved === undefined) delete process.env.FIN_TEST_SANDBOX_STATUS;
+    else process.env.FIN_TEST_SANDBOX_STATUS = saved;
+  });
+}
+
 const warmDirs = (jobsRoot: string): string[] => (existsSync(jobsRoot) ? readdirSync(jobsRoot).filter((n) => n.startsWith("warm-")) : []);
 
 describe("B1: a hello that is not a warm worker of the family", () => {
@@ -77,6 +96,7 @@ describe("B1: a hello that is not a warm worker of the family", () => {
 });
 
 describe("H1: a warm attempt that throws", () => {
+  pinUnconfined();
   test("leaves_the_worker_ready_when_no_start_was_sent", async () => {
     const t = await testEngine({
       testKinds: {
@@ -102,6 +122,7 @@ describe("H1: a warm attempt that throws", () => {
 });
 
 describe("H2: temp state never crosses jobs", () => {
+  pinUnconfined();
   test("tmp_is_emptied_after_each_job_and_names_are_per_run", async () => {
     const t = await testEngine();
     await t.runJob("test.warm", { value: 0 });
@@ -140,6 +161,19 @@ describe("H2: temp state never crosses jobs", () => {
 });
 
 describe("H3: no warm workers under a sandbox", () => {
+  // The twin of H1/H2's pinning: real workers under the enforced profile without per-job grants.
+  test.runIf(COLD_UNDER_PROFILE)("a_real_worker_under_the_profile_runs_warm_kinds_cold", async () => {
+    const t = await testEngine();
+    expect(t.engine.workers().caps).toMatchObject({ profiles: { worker: "enforced" }, perJobGrants: false });
+    const a = (await t.runJob("test.warm", { value: 0 })).result as { pid: number; served: number };
+    const b = (await t.runJob("test.warm", { value: 1 })).result as { pid: number; served: number };
+    // Each job a fresh process that served one job; no warm worker and no warm directory.
+    expect([a.served, b.served]).toEqual([1, 1]);
+    expect(a.pid).not.toBe(b.pid);
+    expect(t.engine.workers().warm).toEqual([]);
+    expect(warmDirs(join(t.serverData, "jobs"))).toEqual([]);
+  });
+
   test("caps_sandboxed_runs_warm_kinds_cold", async () => {
     const fake = workers();
     fake.capsOverride = { sandboxed: true, sandbox: "fin-sandbox", profiles: { worker: "enforced", plugin: "enforced" } };
