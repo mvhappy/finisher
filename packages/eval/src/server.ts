@@ -55,7 +55,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { seedFonts, type TaskFont } from "./fonts.ts";
 
@@ -146,6 +146,16 @@ export interface SettingsOptions {
   readonly finPath: string;
   /** Harness additions under `agents` (a CLI turned on for this server only, Decision 13). */
   readonly agents?: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * `path` with the configured `fin`'s directory first, once (#831). A CLI session's `PATH` is the
+ * user's login `PATH` followed by the server's own (`mergePath`), and a checkout's `fin` is in a
+ * target directory no login shell has: without this every session finds no `fin`.
+ */
+export function finOnPath(fin: string, path: string | undefined): string {
+  const dir = dirname(fin);
+  return [dir, ...(path ?? "").split(delimiter).filter((e) => e !== "" && e !== dir)].join(delimiter);
 }
 
 /** The eval server's `settings.json`: written before every start (the same each time). */
@@ -452,6 +462,7 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
   const env = withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV });
   // Only a fake Codex harness names the Codex binary: one the runner's shell exports never reaches the server.
   if (o.env?.FIN_CODEX_BIN === undefined) delete env.FIN_CODEX_BIN;
+  env.PATH = finOnPath(o.settings.finPath, env.PATH);
   checkCliSwitches(settings, o.realClis, env);
   const serverData = shortServerData(o.dataDir);
   mkdirSync(serverData, { recursive: true, mode: 0o700 });

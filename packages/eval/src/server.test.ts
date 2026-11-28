@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { runCheck } from "./check.ts";
@@ -14,7 +14,7 @@ import { main } from "./cli.ts";
 import { FORMAT, killedItself, makeRoot } from "./drive.fixtures.ts";
 import { readResults } from "./results.ts";
 import { evalClean } from "./run.ts";
-import { berlinDate, liveServerPid, portablePath, resolvePortable, runDirOf, shortServerData, socketFits } from "./server.ts";
+import { berlinDate, finOnPath, liveServerPid, portablePath, resolvePortable, runDirOf, shortServerData, socketFits } from "./server.ts";
 
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const roots: string[] = [];
@@ -99,6 +99,16 @@ function crashedRun(d: ReturnType<typeof deepRoot> | ReturnType<typeof shallowRo
   const named = json(join(d.runDir, "run.json")).serverData as string | undefined;
   return named === undefined ? join(d.runDir, "server") : resolvePortable(named, d.root);
 }
+
+describe("fin on the sessions' PATH (#831)", () => {
+  it("fin_dir_first: the configured fin's directory leads the server's PATH, once", () => {
+    const fin = join(sep, "t", "release", "fin");
+    const dir = dirname(fin);
+    expect(finOnPath(fin, ["/usr/bin", "/bin"].join(delimiter))).toBe([dir, "/usr/bin", "/bin"].join(delimiter));
+    expect(finOnPath(fin, [ "/usr/bin", dir].join(delimiter))).toBe([dir, "/usr/bin"].join(delimiter));
+    expect(finOnPath(fin, undefined)).toBe(dir);
+  });
+});
 
 describe("paths in the run folder", () => {
   it("portable_paths: relative to the checkout, ~/… under the home folder, else as is", () => {
