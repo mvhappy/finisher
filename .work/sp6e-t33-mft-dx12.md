@@ -6,7 +6,7 @@ after the per-machine quality check; an H.264 export never signals a level its s
 (the judge's ruling of 2026-11-28: measured at the mux with `fin_codecs::fit::Measure`).
 
 ## Status
-- Re-check of e9887ebe5: item A (EXPORT_HELD_BACK = mf-dx12) and B1 to B5 done, Windows run.
+- Re-checks of e9887ebe5 and 7a44c1154 done; approved to land with the interim fail rule.
 - mf-dx12: proxies and the quality check only until the owner rules; exports keep mf-ms.
 - mf-ms fits High 4.0 on ±8 grain (bench): first IDR 2.13 Mbit, worst second 52.8 Mbit.
 - mf-hw (AMD dGPU, driver 32.0.32029): gives no output; its open fails in 3 s (primer).
@@ -20,6 +20,7 @@ after the per-machine quality check; an H.264 export never signals a level its s
 
 ## Last verification
 - Windows at 3785757b1 (FIN_REQUIRE_PLATFORM_CODECS=1): mf_encode 16/16, media_render_t5
-  windows_h264 10/10, probe_mf 4/4, policy 10/10, platform 1/1, release checks w/o testing.
-- Linux at 3785757b1: fin-codecs/media/errors/workers tests, no-testing checks, clippy,
+  windows_h264 10/10, probe_mf 4/4, policy 10/10, platform 1/1, release checks w/o testing;
+  later commits not run there (mf_encode's length size read from the record).
+- Linux at the head: fin-codecs/media/errors/workers tests, no-testing checks, clippy,
   gates 59/59, vitest media-encoder-quality 21/21: all pass.
