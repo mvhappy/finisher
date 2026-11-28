@@ -1456,8 +1456,7 @@ export type PlanValue =
       asset: string;
     };
 /**
- * Which fade a [`Shape`] is. Named `AudioShapeKind` in the schema: a mask's outline is the
- * model's `ShapeKind` (one name per definition, or schemars numbers the second).
+ * Which fade a [`Shape`] is.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioShapeKind".
