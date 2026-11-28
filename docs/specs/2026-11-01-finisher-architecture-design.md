@@ -1000,7 +1000,7 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 
 **Spikes required before sub-project 9's design** (owner decision 2026-11-18, Gitea #197, with D10 and D35):
 - (a) Hardware H.264 decode through WebCodecs with the open-codecs ffmpeg on macOS, Windows 11 and Linux.
-- (b) S-UI1 panel confinement on the pinned Electron (first-class plugins spec §5.8).
+- (b) S-UI1 panel confinement on the pinned Electron (first-class plugins spec §5.8). **Result (2026-11-28, Gitea #244): pass on Electron 45.2.3 (Chromium 156), macOS 27, in one shape.** Each panel instance gets its own `WebContentsView` and in-memory partition. The stops are a per-partition request filter allowing only the panel's package (the primary stop), `will-frame-navigate`, which is needed for `data:` and `blob:` navigations the filter cannot see, a black-hole proxy and `disable_non_proxied_udp` for WebRTC (TURN over TCP leaked without the proxy), and denying permission handlers. The panel sits in a sandboxed iframe inside a host-owned frame document whose `frame-src` refuses self-navigation. Every opaque-origin frame gets its own renderer process. A panel costs about 34–45 MB of phys_footprint, and there is no engine memory ceiling, so the shell's watchdog enforces the budget. Residuals: DNS prefetch reaches the system resolver unless the app sets app-wide `host-resolver-rules`; a panel iframe inside the host's page re-takes page focus even when `inert` (that shape fails); keystroke routing in a key window, and Firefox and Safari for the web client, were not measured. The details and numbers are in the plugins spec, §5.8.
 - (c) The standalone signed Node bundle with the `runAsNode` fuse off.
 - (d) WebGPU coverage on a real Linux desktop (AMD, X11).
 
