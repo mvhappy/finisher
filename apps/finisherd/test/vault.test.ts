@@ -589,6 +589,7 @@ describe("auto falls back to files when a fresh keychain refuses writes (#865)",
     const secrets = openSecrets(deps);
     expect(secrets.backend).toEqual({ kind: "file", reason: "keychainError" });
     expect(meta(IDENTITY_SPKI_META)).toBe(secrets.identity!.spki);
+    expect(rotations()).toBe(0);
   });
 
   test("a refused data key leaves no store on record: the next start is a first start again", () => {

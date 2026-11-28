@@ -299,6 +299,10 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
   // data (a pin without one was left by a start that failed before, #865).
   const asked = env.FIN_SECRETS ?? "auto";
   const firstStart = recorded === undefined && backend.kind === "keychain" && (asked === "auto" || asked === "");
+  // Such a pin was never served: forgotten, a key it names is found and pinned again, and a
+  // missing one is a first key, not a rotation.
+  const forgetPin = () => deps.store.db.prepare("DELETE FROM meta WHERE key = ?").run(IDENTITY_SPKI_META);
+  if (firstStart) forgetPin();
   let opened: Opened;
   try {
     opened = openReady(vault, backend, recorded, deps);
@@ -311,10 +315,10 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
       } catch (d) {
         // The entry stays, under this environment's account only; a later FIN_SECRETS=keychain
         // would read it (IDENTITY_MISMATCH), so say which one.
-        process.stderr.write(`finisherd: warning: cannot remove the keychain entry ${deps.store.envId}:${name} (service finisher): ${String(d)}\n`);
+        process.stderr.write(`finisherd: warning: cannot remove any keychain entry ${deps.store.envId}:${name} (service finisher): ${String(d)}\n`);
       }
     }
-    deps.store.db.prepare("DELETE FROM meta WHERE key = ?").run(IDENTITY_SPKI_META);
+    forgetPin();
     const files = openVault(deps.serverData, deps.store.envId, { ...env, FIN_SECRETS: "file" });
     opened = openReady(files, { kind: files.backend().kind, reason: why }, recorded, deps);
   }
