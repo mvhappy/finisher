@@ -17,8 +17,11 @@
 //!    gets) that admit the user SID: the user's own admit the logon SID, and a token whose
 //!    logon SID is deny-only or which has restricting SIDs fails user32's start on them
 //!    (`STATUS_DLL_INIT_FAILED`, measured on Windows 11 even with an ACE for the user SID added,
-//!    #189). So the tree has a clipboard and window messages of its own, and a window it opens
-//!    is on a desktop nobody sees.
+//!    #189). The station is the logon session's unnamed one, shared with the containers and the
+//!    other trees of the user, and its desktop is the tree's own: the user's clipboard and windows
+//!    are out of the tree's reach (not the other trees'), and a window it opens is on a desktop
+//!    nobody sees. The station grants the user SID full access, so a tree could rewrite its DACL
+//!    and refuse later launches of the session (spec 7 §25.4).
 //! 3. The program starts suspended in a kill-on-close job of the launcher's (no breakaway), with
 //!    the launcher's standard handles alone and its environment, then runs; the launcher waits
 //!    and exits with its code. When the launcher ends, killed or not, the job ends the tree.
@@ -72,7 +75,9 @@ fn at<T>(what: &str, r: io::Result<T>) -> io::Result<T> {
 }
 
 /// A restricted primary copy of this process's token: the logon SID deny-only, the default
-/// DACL the user's and `SYSTEM`'s (module docs).
+/// DACL the user's and `SYSTEM`'s (module docs). It also makes that the default DACL of this
+/// process's own token (so the token object it makes takes it): meant for the launcher, whose
+/// next object is the tree; a test that calls it changes its own default DACL too.
 pub fn token() -> io::Result<OwnedHandle> {
     let mut tok: HANDLE = null_mut();
     // SAFETY: the pseudo-handle of this process and a valid out-pointer.

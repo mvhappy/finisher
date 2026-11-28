@@ -227,9 +227,11 @@ fn the_restricted_tree_still_does_its_normal_work() {
     let f = d.path().join("notes.txt");
     ok(&restricted(&["write", s(&f), "hi"]), "write a user file");
     assert_eq!(ok(&restricted(&["read", s(&f)]), "read it back"), "hi");
-    // user32 loads and the desktop it was given answers.
+    // user32 loads, on the tree's own window station and desktop, never the user's.
     let desk = restricted(&["desktop"]);
-    assert!(desk.get("error").is_none_or(Value::is_null), "{desk}");
+    assert_ne!(desk["station"].as_str(), Some("WinSta0"), "{desk}");
+    assert_ne!(desk["desktop"].as_str(), Some("Default"), "{desk}");
+    assert!(desk["desktop"].is_string(), "{desk}");
     // A child starts, and holds the restriction too.
     let g = ok(&restricted(&["child", PROBE, "groups"]), "a child");
     assert_eq!(ok(&g, "the child's groups")["logonDenyOnly"], true, "{g}");
@@ -318,16 +320,15 @@ fn the_restricted_tree_dies_with_its_launcher() {
     }
 }
 
-/// The residual of spec 7 §25.4 (#189), measured, not a guarantee: the tree keeps the user SID,
-/// so it can open an unhardened process of the user (here this test's own parent, as it could
-/// Explorer or a terminal) and impersonate its token, which holds the logon SID. Prints what it
-/// got; run with `--ignored` on the validation host.
+/// Taking another process's token does not work (spec 7 §25.4 (i), #189): the tree keeps the
+/// user SID, so it may open an unhardened process of the user (here this test's own, as it could
+/// Explorer or a terminal) and its token, but a restricted token cannot impersonate an
+/// unrestricted one (`ERROR_BAD_IMPERSONATION_LEVEL`, measured on Windows 11 build 26300).
 #[test]
-#[ignore = "a measurement of the documented residual"]
-fn residual_the_tree_reads_a_key_through_an_unhardened_process_token() {
+fn the_restricted_tree_cannot_impersonate_an_unhardened_process_token() {
     let d = tempfile::tempdir().unwrap();
     let key = key(&d);
     let me = std::process::id().to_string();
     let v = restricted(&["steal-read", &me, s(&key)]);
-    eprintln!("RESIDUAL steal-read of an unhardened process's token: {v}");
+    assert_eq!(v["error"].as_i64(), Some(1346), "ESCAPE? {v}");
 }

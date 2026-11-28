@@ -32,22 +32,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::acl;
-use super::capability::capability_sid;
 use super::sid::{Sid, logon_sid};
 
-/// The name the marker SID is derived from: fixed, so a DACL written by one start holds for
-/// every later one.
-pub const MARKER: &str = "finisher-agent-tree";
-
-/// The marker SID (pure, every OS): a domain-style SID (`S-1-5-21-a-b-c-4097`) whose three
-/// sub-authorities are those `DeriveCapabilitySidsFromName` gives [`MARKER`]. Not the capability
-/// SID itself: `CreateRestrictedToken` refuses a capability SID as a restricting SID
-/// (`ERROR_INVALID_PARAMETER`, measured on Windows 11, #189). No account or group has it.
-pub fn marker_sid() -> String {
-    let cap = capability_sid(MARKER);
-    let sub: Vec<&str> = cap.split('-').skip(4).take(3).collect();
-    format!("S-1-5-21-{}-{}-{}-4097", sub[0], sub[1], sub[2])
-}
+pub use super::capability::{MARKER, marker_sid};
 
 /// `FILE_ALL_ACCESS`.
 const ALL: u32 = 0x001F_01FF;
@@ -120,15 +107,4 @@ pub fn protect_server_data(server_data: &Path) -> io::Result<()> {
     ensure(server_data, &marker, FOLDER, true, 0)?;
     ensure(server_data, &owner, READ_CONTROL, false, 0)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_marker_is_a_fixed_domain_style_sid() {
-        let m = super::marker_sid();
-        assert!(m.starts_with("S-1-5-21-") && m.ends_with("-4097"), "{m}");
-        assert_eq!(m.split('-').count(), 8, "{m}");
-        assert_eq!(m, super::marker_sid());
-    }
 }
