@@ -71,7 +71,7 @@ function seedProbe(version: string, models: CliModel[], over: { os?: NodeJS.Plat
   mkdirSync(dirname(file), { recursive: true });
   const os = over.os ?? process.platform;
   const result = { version, mode: over.mode ?? "auto", finServer: os === "win32" ? "pipe" : "socket", codexSandbox: "ok", models };
-  writeFileSync(file, JSON.stringify({ entries: [{ version, flagsHash: over.flagsHash ?? codexProbeFlagsHash(os, over.mode ?? "auto"), os, finServer: os === "win32" ? "pipe" : "socket", result }] }));
+  writeFileSync(file, JSON.stringify({ entries: [{ version, flagsHash: over.flagsHash ?? codexProbeFlagsHash(os, over.mode ?? "auto"), os, finServer: os === "win32" ? "pipe" : "socket", sandbox: "direct", result }] }));
 }
 
 describe("models from the app-server", () => {

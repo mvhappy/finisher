@@ -101,7 +101,8 @@ fn ready_holds_the_rows_whose_suites_passed() {
     // (#189), and Windows 11 once #444 was fixed; `worker` on Linux (#424);
     // `hook` on Linux (#425: its sets pass, a hook's start p95 is within #190's 100 ms) and on
     // macOS (27, the same 2026-11-22 decision; #190's p95 met there too); `agent` on Linux once
-    // O11 let a confined session run the user's toolchains (#551).
+    // O11 let a confined session run the user's toolchains (#551), and on macOS (27) once O11's
+    // macOS lists were built (#189, owner 2026-11-28).
     assert_eq!(
         READY,
         &[
@@ -111,7 +112,8 @@ fn ready_holds_the_rows_whose_suites_passed() {
             (Profile::Worker, Os::Linux),
             (Profile::Hook, Os::Linux),
             (Profile::Hook, Os::Macos),
-            (Profile::Agent, Os::Linux)
+            (Profile::Agent, Os::Linux),
+            (Profile::Agent, Os::Macos)
         ],
         "{READY:?}"
     );

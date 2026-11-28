@@ -8,20 +8,22 @@
 //! the login `PATH`, each with its links resolved (a grant through a link is refused by
 //! Landlock), plus, for a resolved entry named `bin`, its parent (an install root:
 //! `…/node/26.13.0/bin`'s `lib/node_modules` holds `npm`), unless that parent is a top-level
-//! directory (`/usr`, `/snap`) or lies in a home (`/home`, `/var/home`, `/root`, the user's)
+//! directory (`/usr`, `/snap`) or lies in a home (`/home`, `/var/home`, `/root`, `/Users`, the user's)
 //! outside the home list's trees: `~/go/bin` grants itself, never `~/go` with its sources, and
 //! another user's `~/bin` never that home (review B2). The named install roots of toolchain
 //! managers (`data/<os>/toolchain-roots.txt`: conda, sdkman, pyenv, volta, bun, asdf, ghcup,
-//! elan, pixi, pnpm, Homebrew on Linux) are granted when a candidate lies in one, whole or, for an
-//! entry `root/{a,b}`, those subtrees alone (Homebrew's prefix holds `var/`, conda's per-user
-//! folder its `.condarc`), so their `bin` finds its `lib` or `Cellar`. A candidate is dropped, never refused,
+//! elan, pixi, pnpm, Homebrew) are granted when a candidate lies in one, whole or, for an entry
+//! `root/{a,b}`, those subtrees alone (Homebrew's prefix holds `var/`, conda's per-user folder
+//! its `.condarc`), so their `bin` finds its `lib` or `Cellar`; a candidate in such a root never
+//! grants its install root (`/opt/homebrew/bin` never `/opt/homebrew`). A candidate is dropped, never refused,
 //! when it does not exist, lies in a denied path of the profile (`agent_deny_read`: server data,
 //! the sensitive home paths), or is or holds the home, the project folder, a library root or a
 //! denied path (`deny_read` takes out only the listed paths, so `~/.local` would grant everything
 //! beside `~/.local/share/keyrings`); each of those is compared both as named and where its links
 //! lead, so a stow-style `~/.ssh` linked into `~/dotfiles` keeps `~/dotfiles` out (review B3).
 //! So the result always passes `agent_on`'s toolchain checks.
-//! Linux only: macOS's and Windows's rows are not in `READY`, and their lists come with them.
+//! Linux and macOS (the macOS `agent` row, #189); Windows's row is not in `READY`, and its lists
+//! come with it.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -42,7 +44,7 @@ pub fn user_toolchains_with(
     path: &[String],
     canonical: &dyn Fn(&Path) -> Option<PathBuf>,
 ) -> Vec<PathBuf> {
-    if os != Os::Linux {
+    if os == Os::Windows {
         return Vec::new();
     }
     // Each path as given and where its links lead: a denied `~/.ssh` that is a link into the
@@ -89,7 +91,7 @@ pub fn user_toolchains_with(
     // The named install roots of toolchain managers and what each grants (its subtrees, or the
     // whole root), where their links lead (a grant is a real path); a subtree whose link leads
     // out of its root is left out.
-    let managers: Vec<(PathBuf, Vec<PathBuf>)> = crate::data::toolchain_roots(os)
+    let managers: Vec<(PathBuf, Vec<PathBuf>, bool)> = crate::data::toolchain_roots(os)
         .into_iter()
         .filter_map(|entry| {
             let (r, subtrees) = manager_root(entry);
@@ -98,8 +100,9 @@ pub fn user_toolchains_with(
                 None => Some(PathBuf::from(r)).filter(|p| p.is_absolute())?,
             };
             let root = canonical(&root)?;
+            let whole = subtrees.is_none();
             let grants = subtree_grants(&root, subtrees, canonical);
-            Some((root, grants))
+            Some((root, grants, whole))
         })
         .collect();
     let parent_ok = |root: &Path| {
@@ -107,7 +110,7 @@ pub fn user_toolchains_with(
             || trees.iter().any(|t| root.starts_with(t))
             || managers
                 .iter()
-                .any(|(_, grants)| grants.iter().any(|g| root.starts_with(g)))
+                .any(|(_, grants, _)| grants.iter().any(|g| root.starts_with(g)))
     };
     let given = path
         .iter()
@@ -118,14 +121,18 @@ pub fn user_toolchains_with(
         let Some(real) = canonical(&p) else {
             continue;
         };
-        if let Some(root) = install_root(&real)
+        // In a manager root granted by subtrees, those subtrees stand for its install root.
+        let in_subtrees = managers
+            .iter()
+            .any(|(root, _, whole)| !whole && real.starts_with(root));
+        if let Some(root) = install_root(&real).filter(|_| !in_subtrees)
             && parent_ok(&root)
             && keep(&root)
         {
             out.push(root);
         }
         // A manager's tree (or its listed subtrees), when the entry lies in its root.
-        for (root, grants) in &managers {
+        for (root, grants, _) in &managers {
             if real.starts_with(root) {
                 out.extend(grants.iter().filter(|g| keep(g)).cloned());
             }
@@ -183,7 +190,7 @@ fn subtree_grants(
 /// The folders that hold users' homes: no `bin` below them grants its parent (review B2), since
 /// that parent is a home or a folder in one (`~/go` with its sources, `~/dotfiles`, another
 /// user's home). The user's own home, wherever it is, counts too.
-const HOMES: [&str; 3] = ["/home", "/var/home", "/root"];
+const HOMES: [&str; 4] = ["/home", "/var/home", "/root", "/Users"];
 
 /// The parent of a `bin` directory, unless it is `/` or a top-level directory.
 fn install_root(p: &Path) -> Option<PathBuf> {
@@ -581,15 +588,12 @@ mod tests {
                 .any(|r| ["~/go", "~/dotfiles", "~/code", "~"].contains(r)),
             "{roots:?}"
         );
-        assert!(crate::data::toolchain_roots(Os::Macos).is_empty());
     }
 
     #[test]
-    fn only_linux_has_the_list_yet() {
+    fn windows_has_no_list_yet() {
         let fs = fs(&[("/h/.npm", "/h/.npm"), ("/opt/go/bin", "/opt/go/bin")]);
         let path = vec!["/opt/go/bin".to_owned()];
-        for os in [Os::Macos, Os::Windows] {
-            assert!(user_toolchains_with(os, &input(Harness::Codex), &path, &fs).is_empty());
-        }
+        assert!(user_toolchains_with(Os::Windows, &input(Harness::Codex), &path, &fs).is_empty());
     }
 }

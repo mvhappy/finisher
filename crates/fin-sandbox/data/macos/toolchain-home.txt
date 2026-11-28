@@ -1,0 +1,28 @@
+# The user's own toolchain roots under the home on macOS, relative to it (owner answer O11,
+# 2026-11-18, spec 7 §8.6.5; the macOS `agent` row, #189): the Linux list's tool shims and
+# installs, and the toolchains' caches where macOS keeps them (`~/Library/Caches/<tool>`; uv and a
+# few others keep `~/.cache/<tool>` there too), read-only. Each is granted only where it exists,
+# and never when it is or holds a denied path. Of `~/Library` and `~/.cache` only the named caches,
+# never the folders (owner, 2026-11-26: they hold browsers' profiles and other programs'
+# sign-ins). The login PATH adds its own entries (`profile::user_toolchains`).
+.local/bin
+.local/share/mise
+.config/mise
+.nvm
+.rustup
+.cargo/bin
+.npm
+.cache/uv
+.cache/pnpm
+.cache/mise
+.cache/deno
+.cache/node-gyp
+Library/Caches/node-gyp
+Library/Caches/pnpm
+Library/Caches/Yarn
+Library/Caches/pip
+Library/Caches/go-build
+Library/Caches/mise
+Library/Caches/deno
+Library/Caches/ms-playwright
+Library/Caches/typescript
