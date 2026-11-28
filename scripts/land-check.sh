@@ -5,7 +5,10 @@
 # which and why). It never commits, checks out or edits tracked files.
 #
 # Inputs (exported by land-runner): LAND_BASE (the target before), LAND_HEAD (the merged commit,
-# HEAD), LAND_CHANGED_FILES (a file listing `git diff --name-only base head`). By hand, in any
+# HEAD), LAND_CHANGED_FILES (a file listing `git diff --name-only base head`), LAND_FAILURES_OUT
+# (optional: where to write the failure summary, scripts/land-blame.mjs's `failures`: JSON
+# {steps, rustCrates, vitestFiles, other} of what still failed after the reruns, empty on a pass;
+# removed at the start, so a check that dies before its end leaves none). By hand, in any
 # checkout: LAND_BASE defaults to the merge base of HEAD and the first remote's copy of LAND_TARGET
 # (default sp4c-edit-breadth), LAND_HEAD to HEAD, the changed files to that diff:
 #   LAND_CHECK_PLAN=1 bash scripts/land-check.sh               # print the plan and exit
@@ -45,6 +48,7 @@
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+[ -z "${LAND_FAILURES_OUT:-}" ] || rm -f "$LAND_FAILURES_OUT"
 die() { echo "land-check: $*" >&2; exit 1; }
 fmt() { local s=$1; if [ "$s" -lt 60 ]; then echo "${s}s"; else printf '%dm%02ds' $((s / 60)) $((s % 60)); fi; }
 
@@ -155,6 +159,11 @@ export LAND_VITEST_JSON="$results/vitest-report.json"
 t0=$(date +%s)
 finish() {
   local rc=$? f
+  # What still failed, for land-runner's blame (before the closing lines, which are its mailed tail).
+  if [ -n "${LAND_FAILURES_OUT:-}" ]; then
+    node scripts/land-blame.mjs failures "$results" --rc "$rc" --vitest-report "$LAND_VITEST_JSON" --out "$LAND_FAILURES_OUT" ||
+      echo "land-check: could not write the failure summary to $LAND_FAILURES_OUT" >&2
+  fi
   echo
   echo "land-check summary ($(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$LAND_HEAD")):"
   for f in "$results"/*.line; do [ -f "$f" ] && echo "  $(cat "$f")"; done
@@ -201,6 +210,7 @@ step() { # name command
   if [ -z "$id" ]; then n=$((n + 1)); id=$(printf '%03d' "$n"); fi
   echo
   echo "=== land-check: $name: $run"
+  printf '%s\n' "$name" > "$results/$id.name"
   start=$(date +%s)
   # shellcheck disable=SC2030 # each step's own file, for its subshell only
   ( export LAND_FAILED_FILE="$results/$id.failed"; eval "$run" ) </dev/null || rc=$?
