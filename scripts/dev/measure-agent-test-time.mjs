@@ -5,7 +5,9 @@
 // - Claude Code (`~/.claude*/projects/...`): each Bash tool_use paired with its tool_result
 //   (foreground) or with the <task-notification> naming the same tool-use id (background).
 // - Codex (`~/.codex*/sessions/...`): each shell call paired with its output by call_id, for
-//   sessions whose working directory matches `--cwd`.
+//   sessions whose working directory matches `--cwd`. A command still running when its call
+//   yields is followed through its `write_stdin` polls to the exit code and counts as background
+//   (bg_h): it outlived its call, which on Codex is most runs longer than its ~1 s yield.
 // T3 child threads run as such sessions, or as Claude projects of their own worktree.
 //
 // Usage: node scripts/dev/measure-agent-test-time.mjs [--hours 24] [--json] [--cwd <regex>] <dirs or files...>
