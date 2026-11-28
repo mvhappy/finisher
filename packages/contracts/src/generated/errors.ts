@@ -3428,17 +3428,21 @@ export interface InvalidArgs {
  * that is none (`from`, `to`), a mixer call that refused its arguments (`call`, `status`);
  * the worklet's own check sends `{}`. The compositor binding (6F Task 8) names the argument
  * it refused (`field`: `canvasFormat` or `colour` with its `value`, `rgba` with the
- * `expected` and `actual` byte counts, `planJson`).
+ * `expected` and `actual` byte counts, `planJson`). Raised in `fin-compositor` too (6F Task 9's
+ * canvas output), so a media job can end with it: `job`, `asset` and `fix` are relayed.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "InvalidArgument".
  */
 export interface InvalidArgument {
   actual?: number | null;
+  asset?: string | null;
   call?: string | null;
   expected?: number | null;
   field?: string | null;
+  fix?: string | null;
   from?: number | null;
+  job?: string | null;
   sample?: number | null;
   status?: number | null;
   to?: number | null;
@@ -10030,10 +10034,13 @@ export const InvalidArgsSchema = Schema.Struct({
 export const invalidArgsMatches: Same<typeof InvalidArgsSchema.Type, InvalidArgs> = true;
 export const InvalidArgumentSchema = Schema.Struct({
   actual: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   call: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   from: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sample: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   status: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   to: Schema.optionalKey(Schema.NullOr(Schema.Number)),
