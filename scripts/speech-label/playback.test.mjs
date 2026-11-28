@@ -12,7 +12,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer } from "./serve.mjs";
@@ -56,7 +56,7 @@ const MARKS = [{ startMs: 500, endMs: 560 }, { startMs: 1000, endMs: 1100 }, { s
 // stops and ends are counted, and an analyser on every node that feeds the output records the
 // loudest sample while each source plays.
 function instrument(marks) {
-  try { localStorage.setItem("speech-label:en:c1", JSON.stringify(marks)); } catch {}
+  if (marks) try { localStorage.setItem("speech-label:en:c1", JSON.stringify(marks)); } catch {}
   const log = (window.__sound = { starts: [], stops: 0, buffers: [] });
   // Every buffer handed to a source, as it is handed: seen even where the context cannot run.
   const bufDesc = Object.getOwnPropertyDescriptor(AudioBufferSourceNode.prototype, "buffer");
@@ -129,7 +129,7 @@ const ENGINES = [
   ["webkit", {}],
 ];
 
-async function open(t, name, launch, contextOpts = {}) {
+async function open(t, name, launch, contextOpts = {}, { marks = MARKS, seed } = {}) {
   const pw = playwright();
   if (!pw) return t.skip("@playwright/test is not installed (pnpm install)");
   let browser;
@@ -142,6 +142,10 @@ async function open(t, name, launch, contextOpts = {}) {
   const root = fixtureRoot({});
   writeFileSync(join(root, "c1.wav"), wav(CLIP_MS));
   writeFileSync(join(root, "c2.wav"), Buffer.from("not audio at all"));
+  if (seed) {
+    mkdirSync(join(root, "testdata/speech-gate/seeds/en"), { recursive: true });
+    writeFileSync(join(root, "testdata/speech-gate/seeds/en/c1.json"), JSON.stringify(seed));
+  }
   const s = await startServer({ root, lang: "en", doc: doc(), files: new Map([["c1", join(root, "c1.wav")], ["c2", join(root, "c2.wav")]]), toolVersion: "test" });
   t.after(() => s.close());
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, ...contextOpts });
@@ -149,7 +153,7 @@ async function open(t, name, launch, contextOpts = {}) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   t.after(() => assert.deepEqual(errors, [], "no script error on the page"));
-  await page.addInitScript(instrument, MARKS);
+  await page.addInitScript(instrument, marks);
   await page.goto(`http://127.0.0.1:${s.port}/?token=${s.token}`);
   await page.waitForFunction(() => document.getElementById("clipname").textContent === "c1" && /^sound: ready/.test(document.getElementById("sound").textContent));
   return page;
@@ -335,4 +339,29 @@ for (const [name, launch] of ENGINES) {
     assert.equal(await page.isChecked("#context"), false, "context is off after a reload");
     assert.equal(await page.isChecked("#slow"), false, "0.5× is off after a reload");
   });
+
+  test(`prefills_from_a_seed_${name}`, async (t) => {
+    const words = "one two three four five six".split(" ");
+    const seed = { clip: "c1", source: "mfa-3.4.4/english_mfa", words: words.map((text, k) => (k === 5 ? { text } : { text, startMs: 500 + k * 500, endMs: 800 + k * 500 })) };
+    const page = await open(t, name, launch, {}, { marks: null, seed });
+    if (!page) return;
+    assert.ok(await page.isVisible("#prefill"), "the marks are shown as pre-filled");
+    assert.match(await page.textContent("#prefill"), /pre-filled from mfa-3\.4\.4\/english_mfa/);
+    assert.equal(await page.getAttribute("#words span >> nth=1", "title"), "1000–1300 ms", "the seed's marks are the starting marks");
+    assert.equal(await page.getAttribute("#words span >> nth=5", "title"), "not marked", "a word MFA did not align starts unmarked");
+    assert.match(await page.getAttribute("#words span >> nth=5", "class"), /\bcur\b/, "and is the current word");
+    // An edit is a draft that remembers its seed; after a reload the draft wins over the seed.
+    await page.keyboard.press("]");
+    const edited = await page.getAttribute("#words span >> nth=5", "title");
+    await page.click("#words span >> nth=0");
+    await page.keyboard.press("]");
+    assert.equal(await page.getAttribute("#words span >> nth=0", "title"), "505–800 ms");
+    assert.equal(await page.evaluate(() => localStorage.getItem("speech-label:en:c1:seed")), JSON.stringify("mfa-3.4.4/english_mfa"));
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById("clipname").textContent === "c1");
+    assert.equal(await page.getAttribute("#words span >> nth=0", "title"), "505–800 ms", "the draft, not the seed");
+    assert.ok(await page.isVisible("#prefill"), "still shown as started from the seed");
+    assert.equal(edited, "not marked");
+  });
+
 }

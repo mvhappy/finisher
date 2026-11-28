@@ -1,10 +1,11 @@
 // The labelling tool's server (8C Task 23a): loopback only, a token (per run, or kept in a token
 // file across restarts), an optional public origin that a TLS proxy in front of it answers on,
 // several languages in one process, saves through the label schema, and nothing it serves
-// carries a time (no model output, no alignment).
+// carries a time but the owner's own saved ones and, for a clip not saved yet, a committed MFA
+// seed (owner decision 2026-11-28), marked as such.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -62,11 +63,11 @@ function call(s, path, { method = "GET", headers = {}, body } = {}) {
 }
 
 const tok = (s, path) => `${path}${path.includes("?") ? "&" : "?"}token=${s.token}`;
-const post = (s, id, words, headers = {}) =>
+const post = (s, id, words, headers = {}, extra = {}) =>
   call(s, tok(s, `/api/label/${id}`), {
     method: "POST",
     headers: { "content-type": "application/json", origin: `http://127.0.0.1:${s.port}`, ...headers },
-    body: JSON.stringify({ words }),
+    body: JSON.stringify({ words, ...extra }),
   });
 
 test("serves_loopback_only_with_token", async (t) => {
@@ -410,4 +411,71 @@ test("fallback_wav_leads_with_silence", () => {
   assert.equal(v.getUint32(40, true), 2 * (lead + body), "and so does the data size");
   assert.equal(v.getInt16(44 + 2 * (lead - 1), true), 0, "the lead-in is silent");
   assert.equal(v.getInt16(44 + 2 * lead, true), 16384, "the span follows it");
+});
+
+const SOURCE = "mfa-3.4.4/english_mfa";
+/** Writes Lane E's seed for `id`: `testdata/speech-gate/seeds/<lang>/<id>.json`. */
+function writeSeed(root, id, seed, lang = "en") {
+  const dir = join(root, "testdata/speech-gate/seeds", lang);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${id}.json`), JSON.stringify(seed));
+}
+const seedC1 = { clip: "c1", source: SOURCE, words: [{ text: "one", startMs: 100, endMs: 300 }, { text: "two" }, { text: "three", startMs: 400, endMs: 650 }] };
+const clipOf = async (s, id) => JSON.parse((await call(s, tok(s, `/api/clip/${id}`))).body.toString());
+
+test("a_clip_not_saved_yet_comes_with_its_seed", async (t) => {
+  const s = await start(t);
+  writeSeed(s.root, "c1", seedC1);
+  const c = await clipOf(s, "c1");
+  assert.equal(c.saved, undefined);
+  assert.deepEqual(c.seed, { source: SOURCE, words: [{ startMs: 100, endMs: 300 }, {}, { startMs: 400, endMs: 650 }] }, "the seed's marks; a word MFA did not align has none");
+  assert.equal((await clipOf(s, "c2")).seed, undefined, "no seed file, no seed");
+});
+
+test("a_saved_label_records_its_seed_and_hides_it_after", async (t) => {
+  const s = await start(t);
+  writeSeed(s.root, "c1", seedC1);
+  const words = [{ text: "one", startMs: 110, endMs: 300 }, { text: "two", startMs: 300, endMs: 390 }, { text: "three", startMs: 400, endMs: 640 }];
+  assert.equal((await post(s, "c1", words, {}, { seed: "mfa-3.4.4/other_model" })).status, 400, "a seed this clip was not given is refused");
+  assert.equal((await post(s, "c1", words, {}, { seed: SOURCE })).status, 200);
+  const out = join(s.root, "testdata/speech-gate/labels/en/c1.json");
+  assert.equal(JSON.parse(readFileSync(out, "utf8")).seed, SOURCE, "the label says which seed it started from");
+  const c = await clipOf(s, "c1");
+  assert.equal(c.seed, undefined, "a saved clip reopens with the owner's own times, never the seed's");
+  assert.equal(c.savedSeed, SOURCE);
+  assert.deepEqual(c.saved, words);
+  // Re-saved after reopening: it still started from that seed, even once the seed file is gone.
+  rmSync(join(s.root, "testdata/speech-gate/seeds"), { recursive: true });
+  assert.equal((await post(s, "c1", words, {}, { seed: SOURCE })).status, 200);
+  assert.equal(JSON.parse(readFileSync(out, "utf8")).seed, SOURCE);
+  // Without a seed the label says null.
+  assert.equal((await post(s, "c2", [{ text: "four", startMs: 0, endMs: 10 }, { text: "five", startMs: 10, endMs: 20 }])).status, 200);
+  assert.equal(JSON.parse(readFileSync(join(s.root, "testdata/speech-gate/labels/en/c2.json"), "utf8")).seed, null);
+});
+
+test("a_bad_seed_is_not_served", async (t) => {
+  const s = await start(t);
+  const bad = {
+    "another clip": { ...seedC1, clip: "c2" },
+    "no mfa source": { ...seedC1, source: "whisper/large" },
+    "a word short": { ...seedC1, words: seedC1.words.slice(0, 2) },
+    "other words": { ...seedC1, words: [{ text: "one" }, { text: "TOO" }, { text: "three" }] },
+    "overlapping": { ...seedC1, words: [{ text: "one", startMs: 100, endMs: 300 }, { text: "two", startMs: 200, endMs: 350 }, { text: "three" }] },
+    "past the clip": { ...seedC1, words: [{ text: "one" }, { text: "two" }, { text: "three", startMs: 9000, endMs: 9999 }] },
+    "fractional ms": { ...seedC1, words: [{ text: "one", startMs: 1.5, endMs: 30 }, { text: "two" }, { text: "three" }] },
+  };
+  for (const [why, seed] of Object.entries(bad)) {
+    writeSeed(s.root, "c1", seed);
+    assert.equal((await clipOf(s, "c1")).seed, undefined, why);
+  }
+  writeFileSync(join(s.root, "testdata/speech-gate/seeds/en/c1.json"), "{ not json");
+  assert.equal((await clipOf(s, "c1")).seed, undefined, "not JSON");
+});
+
+test("page_shows_a_prefill_and_sends_its_seed", async (t) => {
+  const s = await start(t);
+  const page = (await call(s, tok(s, "/"))).body.toString();
+  assert.match(page, /<div id="prefill" hidden>/, "a line that says the marks are pre-filled");
+  const js = (await call(s, tok(s, "/label.js"))).body.toString();
+  assert.match(js, /seed: clip\.seed/, "a save sends the seed the marks started from");
 });

@@ -117,14 +117,19 @@ export function drawLanguage({ candidates, seed = SEED, lang, exclude = new Set(
   return { clips, shortfall };
 }
 
-const LABEL_KEYS = new Set(["clip", "words", "labeller", "tool", "toolVersion", "date"]);
+const LABEL_KEYS = new Set(["clip", "words", "labeller", "tool", "toolVersion", "date", "seed"]);
+const SEED_KEYS = new Set(["clip", "source", "words"]);
+/** A seed's source: the MFA version and its acoustic model (owner decision 2026-11-28). */
+export const SEED_SOURCE = /^mfa-\d+\.\d+\.\d+\/[A-Za-z0-9_.-]+$/;
 const TIMED_KEYS = new Set(["text", "startMs", "endMs"]);
 const SKIP_KEYS = new Set(["text", "skip", "reason"]);
 const isMs = (v) => Number.isInteger(v) && v >= 0;
 
 /** The label schema: `{clip, words: [{text, startMs, endMs} | {text, skip: true, reason}],
- * labeller: "owner", tool, toolVersion, date}`, one entry per reference word in order, the
- * timed ones in order without overlap and inside the clip. Returns the errors (none = valid). */
+ * labeller: "owner", tool, toolVersion, date, seed?}`, one entry per reference word in order, the
+ * timed ones in order without overlap and inside the clip; `seed` is the source of the MFA seed
+ * the owner's marks started from, or null (absent in labels saved before seeds existed).
+ * Returns the errors (none = valid). */
 export function validateLabel(label, clip) {
   const errs = [];
   if (!label || typeof label !== "object" || Array.isArray(label)) return ["a label is a JSON object"];
@@ -134,6 +139,7 @@ export function validateLabel(label, clip) {
   if (typeof label.tool !== "string" || !label.tool) errs.push("tool is missing");
   if (typeof label.toolVersion !== "string" || !label.toolVersion) errs.push("toolVersion is missing");
   if (typeof label.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(label.date)) errs.push("date must be YYYY-MM-DD");
+  if (label.seed !== undefined && label.seed !== null && !(typeof label.seed === "string" && SEED_SOURCE.test(label.seed))) errs.push(`seed must be null or an MFA source like "mfa-3.4.4/<model>"`);
   const ref = wordsOf(clip.text);
   if (!Array.isArray(label.words)) return [...errs, "words must be a list"];
   if (label.words.length !== ref.length) errs.push(`the label has ${label.words.length} words; the clip has ${ref.length} reference words`);
@@ -157,6 +163,47 @@ export function validateLabel(label, clip) {
     prev = [n, w.endMs];
   });
   return errs;
+}
+
+/** A seed (Lane E, `testdata/speech-gate/seeds/<lang>/<clip>.json`): `{clip, source, words:
+ * [{text, startMs, endMs} | {text}]}`, one entry per reference word in order; a word MFA did not
+ * align has no times; the timed ones in order without overlap and inside the clip. */
+export function validateSeed(seed, clip) {
+  const errs = [];
+  if (!seed || typeof seed !== "object" || Array.isArray(seed)) return ["a seed is a JSON object"];
+  for (const k of Object.keys(seed)) if (!SEED_KEYS.has(k)) errs.push(`unknown field ${k}`);
+  if (seed.clip !== clip.id) errs.push(`the seed is for clip ${JSON.stringify(seed.clip)}, not ${clip.id}`);
+  if (typeof seed.source !== "string" || !SEED_SOURCE.test(seed.source)) errs.push(`source must be an MFA source like "mfa-3.4.4/<model>"`);
+  const ref = wordsOf(clip.text);
+  if (!Array.isArray(seed.words)) return [...errs, "words must be a list"];
+  if (seed.words.length !== ref.length) errs.push(`the seed has ${seed.words.length} words; the clip has ${ref.length} reference words`);
+  let prev;
+  seed.words.forEach((w, i) => {
+    const n = i + 1;
+    if (!w || typeof w !== "object") return errs.push(`word ${n} is not an object`);
+    if (i < ref.length && w.text !== ref[i]) errs.push(`word ${n} is ${JSON.stringify(w.text)}; reference word ${n} is ${JSON.stringify(ref[i])}`);
+    for (const k of Object.keys(w)) if (!TIMED_KEYS.has(k)) errs.push(`word ${n} has an unknown field ${k}`);
+    if (!("startMs" in w) && !("endMs" in w)) return;
+    if (!isMs(w.startMs) || !isMs(w.endMs)) return errs.push(`word ${n}: startMs and endMs must be whole milliseconds ≥ 0`);
+    if (w.endMs <= w.startMs) errs.push(`word ${n} must end after its start`);
+    if (Number.isInteger(clip.durationMs) && w.endMs > clip.durationMs) errs.push(`word ${n} ends past the clip (${clip.durationMs} ms)`);
+    if (prev && w.startMs < prev[1]) errs.push(`word ${n} overlaps word ${prev[0]} (out of order or overlapping)`);
+    prev = [n, w.endMs];
+  });
+  return errs;
+}
+
+/** The valid seed for `clip` of `lang` under `root`, or undefined (none, unreadable or invalid). */
+export function readSeed(root, lang, clip) {
+  const f = join(root, "testdata/speech-gate/seeds", lang, `${clip.id}.json`);
+  if (!existsSync(f)) return undefined;
+  let seed;
+  try {
+    seed = JSON.parse(readFileSync(f, "utf8"));
+  } catch {
+    return undefined;
+  }
+  return validateSeed(seed, clip).length ? undefined : seed;
 }
 
 const skippedOf = (label) => label.words.filter((w) => w.skip === true).length;

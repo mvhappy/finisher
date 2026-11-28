@@ -19,7 +19,7 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clipFixtures, fetchFixtures, readLists } from "../speech-fixtures.mjs";
-import { LABELLER, SEED, TOOL, keyOf, outcome, readClips, readLabels, validateLabel, wordsOf } from "../speech-labels.mjs";
+import { LABELLER, SEED, TOOL, keyOf, outcome, readClips, readLabels, readSeed, validateLabel, wordsOf } from "../speech-labels.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ID = /^[A-Za-z0-9._-]+$/;
@@ -151,7 +151,14 @@ export async function startServer({ root, lang, langs = lang ? [lang] : [], doc,
       if (!ID.test(id ?? "") || !byId.has(id) || !o.called.includes(id)) return send(404, { error: "no such clip" });
       if (b === "clip") {
         const clip = { id, words: wordsOf(byId.get(id).text) };
-        if (labels.has(id)) clip.saved = labels.get(id).words; // the owner's own times, on reopening
+        if (labels.has(id)) {
+          clip.saved = labels.get(id).words; // the owner's own times, on reopening; never a seed's
+          clip.savedSeed = labels.get(id).seed ?? null;
+        } else {
+          // Not saved yet: the clip's MFA seed, if Lane E committed a valid one, as starting marks.
+          const seed = readSeed(root, L.lang, byId.get(id));
+          if (seed) clip.seed = { source: seed.source, words: seed.words.map((w) => ("startMs" in w ? { startMs: w.startMs, endMs: w.endMs } : {})) };
+        }
         return send(200, clip);
       }
       if (b === "audio" && files.has(id)) {
@@ -191,12 +198,16 @@ export async function startServer({ root, lang, langs = lang ? [lang] : [], doc,
       } catch {
         return send(400, { errors: ["the body is not JSON"] });
       }
-      const label = { clip: id, words: body?.words, labeller: LABELLER, tool: TOOL, toolVersion, date: today() };
+      // The seed the marks started from: the one this clip is served, or the one its saved label
+      // already names; anything else is refused.
+      const labels = saved(L);
+      const seed = body?.seed ?? null;
+      if (seed !== null && seed !== readSeed(root, L.lang, byId.get(id))?.source && seed !== labels.get(id)?.seed) return send(400, { errors: [`${id} was not given the seed ${JSON.stringify(seed)}`] });
+      const label = { clip: id, words: body?.words, labeller: LABELLER, tool: TOOL, toolVersion, date: today(), seed };
       const errors = validateLabel(label, byId.get(id));
       if (errors.length) return send(400, { errors });
       // A judgement is final once its replacement is labelled: a re-save that would drop an
       // already labelled clip out of the set is refused.
-      const labels = saved(L);
       const after = outcome(entry, new Map(labels).set(id, label));
       const dropped = [...labels.keys()].filter((x) => x !== id && !after.called.includes(x));
       if (dropped.length) return send(409, { error: `this save would drop ${dropped.join(", ")}, already labelled, out of the set; a clip's judgement is final once its replacement is labelled` });

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { check, drawLanguage, keyOf, outcome, readLabels, recordOutcome, validateLabel } from "./speech-labels.mjs";
+import { check, drawLanguage, keyOf, outcome, readLabels, recordOutcome, validateLabel, validateSeed } from "./speech-labels.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
 const SEED = "test-seed";
@@ -325,4 +325,25 @@ test("readLabels skips what is not a label directory or a label file", () => {
   const got = readLabels(root);
   assert.deepEqual([...got.keys()], ["en"]);
   assert.deepEqual([...got.get("en").entries()], [["c1", { clip: "c1" }], ["c2", null]]);
+});
+
+test("a_label_may_name_the_seed_it_started_from", () => {
+  const clip = { id: "c", text: "a b c", words: 3, durationMs: 5000 };
+  const ok = labelFor(clip);
+  assert.deepEqual(validateLabel(ok, clip), [], "a label from before seeds has no seed field");
+  assert.deepEqual(validateLabel({ ...ok, seed: null }, clip), []);
+  assert.deepEqual(validateLabel({ ...ok, seed: "mfa-3.4.4/english_mfa" }, clip), []);
+  for (const bad of ["", "whisper/large", "mfa-3.4.4/", 7]) assert.match(validateLabel({ ...ok, seed: bad }, clip).join("\n"), /seed/, String(bad));
+});
+
+test("a_seed_is_mfa_marks_for_the_clip_s_words", () => {
+  const clip = { id: "c", text: "a b c", words: 3, durationMs: 5000 };
+  const ok = { clip: "c", source: "mfa-3.4.4/english_mfa", words: [{ text: "a", startMs: 0, endMs: 90 }, { text: "b" }, { text: "c", startMs: 200, endMs: 290 }] };
+  assert.deepEqual(validateSeed(ok, clip), []);
+  assert.match(validateSeed({ ...ok, clip: "d" }, clip).join("\n"), /clip/);
+  assert.match(validateSeed({ ...ok, source: "x" }, clip).join("\n"), /source/);
+  assert.match(validateSeed({ ...ok, words: ok.words.slice(1) }, clip).join("\n"), /3 reference words/);
+  assert.match(validateSeed({ ...ok, words: [{ text: "a", startMs: 0, endMs: 90 }, { text: "b", startMs: 50, endMs: 120 }, { text: "c" }] }, clip).join("\n"), /overlap/);
+  assert.match(validateSeed({ ...ok, words: [{ text: "a", startMs: 0 }, { text: "b" }, { text: "c" }] }, clip).join("\n"), /startMs and endMs/);
+  assert.match(validateSeed({ ...ok, extra: 1 }, clip).join("\n"), /unknown field/);
 });
