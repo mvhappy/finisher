@@ -11,7 +11,7 @@ import { sandboxKeys } from "../src/agent/claude/bash-sandbox.ts";
 import { checkSettings, type LaunchContext, launchPlan } from "../src/agent/claude/launch.ts";
 import type { ProbeResult } from "../src/agent/claude/probe-types.ts";
 import { probeFlagsHash, probeReadDeny } from "../src/agent/claude/probe.ts";
-import { claudeReadDeny, pathSpellings, sessionReadDenyPaths } from "../src/agent/claude/read-deny.ts";
+import { claudeReadDeny, pathSpellings, sessionReadDenyPaths, writableHoles } from "../src/agent/claude/read-deny.ts";
 import { sessionDirs } from "../src/agent/session-dirs.ts";
 
 const caught = (f: () => unknown): FinError => {
@@ -92,12 +92,17 @@ describe("the rules", () => {
     expect(caught(() => claudeReadDeny({ roots: ["relative/data"], holes: [] }, "linux")).code).toBe("PROVIDER_UNAVAILABLE");
   });
 
-  test("holes_with_glob_characters_refuse (review S3): allowRead paths are written unescaped", () => {
+  test("holes_with_glob_characters_refuse_only_when_written (review S3; re-check 5)", () => {
+    // The rules alone never need the holes: no refusal for them.
+    const d = claudeReadDeny({ roots: ["/d"], holes: ["/d/a[b]/tmp"] }, "linux");
+    expect(d.allowRead).toEqual(["/d/a[b]/tmp"]);
     for (const hole of ["/d/a[b]/tmp", "/d/a]b/tmp", "/d/a*/tmp", "/d/a?/tmp"]) {
-      expect(caught(() => claudeReadDeny({ roots: ["/d"], holes: [hole] }, "linux")).details).toMatchObject({ reason: "readDenyUnwritable" });
+      const e = caught(() => writableHoles([hole]));
+      expect(e.details).toMatchObject({ reason: "readDenyUnwritable" });
+      expect(e.fix).toMatch(/\[, \], \* or \?/);
     }
     // Parentheses are literal there.
-    expect(claudeReadDeny({ roots: ["/d"], holes: ["/d/a (b)/tmp"] }, "linux").allowRead).toEqual(["/d/a (b)/tmp"]);
+    expect(writableHoles(["/d/a (b)/tmp"])).toEqual(["/d/a (b)/tmp"]);
   });
 
   test("no_roots_no_rules", () => {
@@ -126,6 +131,12 @@ describe("in the instance's settings", () => {
   const settings = (p: ReturnType<typeof plan>) => JSON.parse(p.files.find((f) => f.path.endsWith("claude.json"))!.body) as { permissions: { deny?: string[] }; sandbox?: { filesystem?: { allowRead: string[] } } };
   const deny = claudeReadDeny({ roots: ["/Users/x/data", "/Users/x/.ssh"], holes: [TMP, `/Users/x/data/agents/${SID}/credential.json`] }, "darwin");
   const keys = sandboxKeys("darwin", "/run/fin.sock")!;
+
+  test("glob_holes_refuse_with_the_keys_only (re-check 5)", () => {
+    const odd = claudeReadDeny({ roots: ["/Users/x/data"], holes: ["/Users/x/data/a[1]/tmp"] }, "darwin");
+    expect(settings(plan({ readDeny: odd })).permissions.deny).toEqual(odd.rules);
+    expect(caught(() => plan({ readDeny: odd, sandbox: keys })).details).toMatchObject({ reason: "readDenyUnwritable" });
+  });
 
   test("rules_in_deny_holes_with_the_sandbox_keys", () => {
     const s = settings(plan({ readDeny: deny, sandbox: keys }));
@@ -169,5 +180,7 @@ describe("in the instance's settings", () => {
     expect(p.roots).toEqual(["/private/var/d/data", "/Volumes/D/data"]);
     expect(p.holes).toEqual([dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git]);
     expect(p.holes).not.toContain(dirs.dir);
+    // Re-check 4: the holes in both spellings, given and resolved, as a session's are.
+    expect(probeReadDeny(dirs, "darwin", undefined, ["/Volumes/D/data/agents/host-1/tmp"]).holes).toEqual([...p.holes, "/Volumes/D/data/agents/host-1/tmp"]);
   });
 });

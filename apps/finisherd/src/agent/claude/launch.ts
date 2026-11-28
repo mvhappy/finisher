@@ -58,7 +58,7 @@ import { claudeFrameRules, type FrameFolders, withFramesNote } from "../cli/fram
 import { assertSpawnEnv } from "../sandbox-env.ts";
 import { type SessionDirs, sessionDirs } from "../session-dirs.ts";
 import type { SandboxSettings } from "./bash-sandbox.ts";
-import type { ReadDeny } from "./read-deny.ts";
+import { type ReadDeny, writableHoles } from "./read-deny.ts";
 import { GIT_BASH_ENV } from "./git-bash.ts";
 import { CANARY_STYLE, type ProbeResult } from "./probe-types.ts";
 
@@ -379,7 +379,8 @@ export function instancePlan(a: InstanceArgs): Omit<LaunchPlan, "dropped"> {
   const mcpTools = a.probe.permissionPath === "mcp" ? [APPROVE_TOOL] : [];
   const deny = [...(a.framesDeny ?? []), ...(a.readDeny?.rules ?? [])];
   const holes = a.readDeny?.allowRead ?? [];
-  const sandbox = a.sandbox === undefined || holes.length === 0 || deny.length === 0 ? a.sandbox : { ...a.sandbox, filesystem: { allowRead: [...holes] } };
+  // Written only with the sandbox keys; then a hole the sandbox could read as a glob refuses (re-check 5).
+  const sandbox = a.sandbox === undefined || holes.length === 0 || deny.length === 0 ? a.sandbox : { ...a.sandbox, filesystem: { allowRead: [...writableHoles(holes)] } };
   const files = [
     { path: at(SETTINGS_FILE), body: `${JSON.stringify(sessionSettings(tools, a.mode, sandbox, a.canary === true, deny.length === 0 ? undefined : deny), null, 2)}\n` },
     { path: at(MCP_FILE), body: `${JSON.stringify(mcpConfig(), null, 2)}\n` },

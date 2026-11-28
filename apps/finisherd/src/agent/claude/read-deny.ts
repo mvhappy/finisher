@@ -80,13 +80,8 @@ function darwinSpellings(named: readonly string[]): string[] {
   return [...new Set([...aliased, ...aliased.filter((n) => offDataVolume(n) === undefined).map((n) => (n === "/" ? DATA_VOLUME : `${DATA_VOLUME}${n}`))])];
 }
 
-const unwritable = (why: string) =>
-  finError(
-    "PROVIDER_UNAVAILABLE",
-    `Claude Code's reads of server data and your credential files cannot be denied (${why})`,
-    { harness: "claudeCode", reason: "readDenyUnwritable" },
-    "move server data, or the home folder, to a local path with no backslash or control character",
-  );
+const unwritable = (why: string, fix = "move server data, or the home folder, to a local path with no backslash or control character (on Windows, not a network share)") =>
+  finError("PROVIDER_UNAVAILABLE", `Claude Code's reads of server data and your credential files cannot be denied (${why})`, { harness: "claudeCode", reason: "readDenyUnwritable" }, fix);
 
 /** The rules and holes of `p` (module docs). Throws `PROVIDER_UNAVAILABLE` (`readDenyUnwritable`) for a path the rules cannot spell. */
 export function claudeReadDeny(p: ReadDenyPaths, os: NodeJS.Platform): ReadDeny {
@@ -100,11 +95,19 @@ export function claudeReadDeny(p: ReadDenyPaths, os: NodeJS.Platform): ReadDeny 
       rules.add(`Read(${r.path === "//" ? "//**" : `${r.path}/**`})`);
     }
   }
-  const allowRead = [...new Set(p.holes.flatMap((h) => pathSpellings(h, os)))];
-  // Holes are written as plain paths (review S3): one the sandbox could read as a glob is refused.
-  const glob = allowRead.find((h) => /[[\]*?]/.test(h));
-  if (glob !== undefined) throw unwritable("a [, ], * or ? in a folder of the session's own");
-  return { rules: [...rules], allowRead };
+  return { rules: [...rules], allowRead: [...new Set(p.holes.flatMap((h) => pathSpellings(h, os)))] };
+}
+
+/**
+ * `holes` as `sandbox.filesystem.allowRead` takes them, written as plain paths (review S3): only
+ * when the sandbox keys are written (re-check 5). Throws `PROVIDER_UNAVAILABLE`
+ * (`readDenyUnwritable`) for one the sandbox could read as a glob.
+ */
+export function writableHoles(holes: readonly string[]): readonly string[] {
+  if (holes.some((h) => /[[\]*?]/.test(h))) {
+    throw unwritable("a [, ], * or ? in a folder of the session's own", "move server data to a path with no [, ], * or ? in it, or turn off agents.claudeCode.bashSandbox");
+  }
+  return holes;
 }
 
 /**

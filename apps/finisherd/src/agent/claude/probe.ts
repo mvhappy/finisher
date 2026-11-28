@@ -215,10 +215,10 @@ const dataOf = (dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform): stri
 /**
  * The probe's own read denies (#189): its server data `data` (default the agents root's parent,
  * where the proof's canary lies; given and resolved at a run), the shell's holes its own
- * folders, as a session's are (`read-deny.ts`).
+ * folders, given and (`resolvedHoles`, re-check 4) resolved, as a session's are (`read-deny.ts`).
  */
-export function probeReadDeny(dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, data: readonly string[] = [dataOf(dirs, os)]): ReadDenyPaths {
-  return { roots: [...new Set(data)], holes: [dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git] };
+export function probeReadDeny(dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, data: readonly string[] = [dataOf(dirs, os)], resolvedHoles: readonly string[] = []): ReadDenyPaths {
+  return { roots: [...new Set(data)], holes: [...new Set([dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git, ...resolvedHoles])] };
 }
 
 // ---- the process ----
@@ -397,7 +397,9 @@ async function runInstance(box: SessionSandbox, detected: string, path: "stdio" 
   // Its server data resolved too (a linked data folder): the canary's read is refused by either name.
   const data = dataOf(dirs, os);
   const real = await realpath(data).catch(() => data);
-  const plan = probePlan(deps.binary, dirs, os, path, uuid, deps, box.workspace, probeReadDeny(dirs, os, [data, real]));
+  const given = [dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git];
+  const resolved = await Promise.all(given.map((h) => realpath(h).catch(() => h)));
+  const plan = probePlan(deps.binary, dirs, os, path, uuid, deps, box.workspace, probeReadDeny(dirs, os, [data, real], resolved));
   await writeLaunchFiles(plan, os);
   const child = await Effect.runPromise(
     Effect.result(box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, ...(deps.extraRead === undefined ? {} : { extraRead: deps.extraRead }) })),

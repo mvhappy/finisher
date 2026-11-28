@@ -290,6 +290,16 @@ describe("the instance's notice after its own check (#296 Q3, Q6)", () => {
     expect(sb.detail).toMatch(/ignores 1 of Finisher's Read deny rules: \/srv\/d\/\*\*/);
   });
 
+  test("ignored_rules_keep_a_refusal_or_cut_off_fin (re-check 6): the reason kept, the rules listed", () => {
+    for (const proof of ["refused", "unreached"] as const) {
+      const sb = instanceSandbox({ setting: true, os: "darwin", underProfile: false, probe: { enabled: true, proof, canary: true }, finServer: "/x.sock" });
+      const got = settleSandbox(sb, { started: true, loosened: [], sites: [], ignored: ["/srv/d/**"] });
+      expect([got.state, got.reason, got.ignored]).toEqual(["unavailable", sb.reason, ["/srv/d/**"]]);
+      // A refused Bash reads nothing; a confined one with fin cut off reads what the dropped rules left open.
+      expect(unconfinedBash(got)).toBe(proof === "unreached");
+    }
+  });
+
   test("no_keys_no_check: the notice stays what the start said", () => {
     const off = instanceSandbox({ setting: false, os: "linux", underProfile: false });
     expect(settleSandbox(off, { started: true, loosened: [], sites: [] })).toBe(off);

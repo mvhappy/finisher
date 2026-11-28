@@ -143,6 +143,8 @@ export interface InstanceSandbox {
   readonly detail?: string;
   /** What the user's settings loosened (the session's own check). */
   readonly loosened?: readonly Loosened[];
+  /** Finisher's own `Read` deny rules the sandbox ignores (the session's own check, review S2). */
+  readonly ignored?: readonly string[];
   /** Extra websites the user's settings allow (the session's own check). */
   readonly sites?: readonly string[];
 }
@@ -198,9 +200,11 @@ export function settleSandbox(sb: InstanceSandbox, p: Posture | undefined): Inst
   const sites = p.sites.length === 0 ? {} : { sites: p.sites };
   // Its `Read` denies dropped (review S2): reads are open to `Bash`, whatever the probe proved.
   const ignored = p.ignored ?? [];
+  // A refused `Bash`, or one with `fin` cut off, keeps its reason (re-check 6): the rules are listed.
+  if (ignored.length > 0 && (sb.reason === "bashRefused" || sb.reason === "finUnreachable")) return { ...sb, ignored, ...sites };
   if (ignored.length > 0) {
     const detail = `the sandbox ignores ${ignored.length} of Finisher's Read deny rules: ${ignored.join(", ")}`.slice(0, 1024);
-    return { keys: sb.keys, state: "unavailable", reason: "readOpen", detail, ...(p.loosened.length === 0 ? {} : { loosened: p.loosened }), ...sites };
+    return { keys: sb.keys, state: "unavailable", reason: "readOpen", detail, ignored, ...(p.loosened.length === 0 ? {} : { loosened: p.loosened }), ...sites };
   }
   if (p.loosened.length === 0) return { ...sb, ...sites };
   const loosened = { loosened: p.loosened, ...sites };
@@ -221,6 +225,7 @@ export function sandboxNotice(s: InstanceSandbox): ProviderEvent {
       ...(s.detail === undefined ? {} : { detail: s.detail }),
       ...(s.loosened === undefined ? {} : { loosened: s.loosened }),
       ...(s.sites === undefined ? {} : { sites: s.sites }),
+      ...(s.ignored === undefined ? {} : { ignored: s.ignored }),
       unconfined,
       ...(unconfined ? { residual: UNCONFINED_BASH_RESIDUAL.id } : {}),
     },
@@ -238,6 +243,8 @@ export function unconfinedBash(s: InstanceSandbox): boolean {
   if (s.reason === "finisherProfile") return false;
   // Commands the user's settings let skip the sandbox run unconfined, whatever else holds (review O6).
   if ((s.loosened ?? []).some((l) => SKIPS_SANDBOX.has(l.setting))) return true;
+  // Dropped `Read` denies leave reads open to a `Bash` that runs (re-check 6).
+  if ((s.ignored ?? []).length > 0 && s.reason !== "bashRefused") return true;
   return !(s.state === "on" || s.reason === "bashRefused" || s.reason === "finUnreachable" || s.reason === "loosened");
 }
 
