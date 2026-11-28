@@ -1,11 +1,12 @@
 //! `Store::log_of_asset` (6E Task 29): a branch's records that name one asset, newest `limit`
 //! below `before`, oldest first, across the fork into its ancestors, as `Store::log` serves
-//! them; every other record is left unread.
+//! them, ending at the asset's newest `asset.add`; every other record, and every record below
+//! that add, is left unread.
 
 mod integration_support;
 
-use fin_core::{Op, Rational, SCHEMA_VERSION, Tx};
-use fin_store::{BranchCreate, MAIN, Store};
+use fin_core::{CoreError, Op, Rational, SCHEMA_VERSION, Tx};
+use fin_store::{BranchCreate, CherryPickReq, HistoryReq, MAIN, MergeReq, RevertReq, Store};
 use integration_support as is;
 
 fn tx(id: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
@@ -24,9 +25,31 @@ fn tx(id: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
     }
 }
 
-fn commit(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) {
+fn commit(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) -> fin_core::CommittedTx {
     let base = s.head(branch);
-    s.commit(tx(id, branch, base, ops)).unwrap();
+    s.commit(tx(id, branch, base, ops)).unwrap()
+}
+
+/// Branch `name` made from main; its id.
+fn branch(s: &mut Store, name: &str) -> String {
+    s.create_branch(BranchCreate {
+        tx_id: format!("br-{name}"),
+        author: "test".into(),
+        name: Some(name.into()),
+        from: MAIN.into(),
+        at: None,
+        dry_run: false,
+        args_hash: None,
+    })
+    .unwrap()
+    .branch
+    .id
+}
+
+/// `asset` moved into `bin` (`None`: out of every bin).
+fn mv(asset: &str, bin: Option<&str>) -> Op {
+    serde_json::from_value(serde_json::json!({ "op": "asset.move", "asset": asset, "bin": bin }))
+        .unwrap()
 }
 
 /// A clip of `asset` at `at`.
@@ -132,7 +155,8 @@ fn log_of_asset_reads_only_the_records_naming_it_across_the_fork() {
             .records
             .is_empty()
     );
-    assert!(s.log_of_asset("nope", &a, None, 256).is_err());
+    let err: CoreError = s.log_of_asset("nope", &a, None, 256).unwrap_err().into();
+    assert_eq!(err.code, "BRANCH_NOT_FOUND");
 }
 
 #[test]
@@ -151,4 +175,154 @@ fn log_of_asset_refuses_a_gap_as_damage() {
     let err: fin_core::CoreError = s.log_of_asset(MAIN, &a, None, 256).unwrap_err().into();
     assert_eq!(err.code, "DB_ERROR");
     assert_eq!(err.details["seq"], 3);
+}
+
+/// An asset's add is the oldest record served: the log below it is not read (review 5, item 3),
+/// so neither a record there naming the asset (its bytes made unreadable here: a read of them
+/// fails) nor a gap there (item 5: the contiguity check covers only the rows read) is seen. A
+/// gap above the add still is.
+#[test]
+fn log_of_asset_stops_at_the_add_and_checks_only_what_it_read() {
+    let e = is::env();
+    let mut s = e.create("a");
+    commit(&mut s, "add-b", MAIN, vec![is::asset("media/b.mov")]);
+    let b = is::tg(&s, "a1");
+    for n in 0..300 {
+        commit(&mut s, &format!("b{n}"), MAIN, vec![clip(&b, "$c", n * 2)]);
+    }
+    commit(&mut s, "add-a", MAIN, vec![is::asset("media/a.mov")]);
+    let a = is::tg(&s, "a2");
+    commit(&mut s, "a0", MAIN, vec![clip(&a, "$c", 700)]);
+    commit(&mut s, "a1", MAIN, vec![clip(&a, "$c", 702)]);
+    let want = strs(&[("add-a", 302), ("a0", 303), ("a1", 304)]);
+    assert_eq!(ids(&s.log_of_asset(MAIN, &a, None, 256).unwrap()), want);
+    let db = rusqlite::Connection::open(s.db_path()).unwrap();
+    // The row just below the add names the asset and cannot be decoded.
+    let junk = format!("not a record: {}", serde_json::to_string(&a).unwrap());
+    db.execute(
+        "UPDATE txs SET record_bytes = CAST(?1 AS BLOB) WHERE tx_id = 'b299'",
+        [&junk],
+    )
+    .unwrap();
+    assert_eq!(ids(&s.log_of_asset(MAIN, &a, None, 256).unwrap()), want);
+    // A page ending at the add, and one below it, read nothing below either.
+    assert_eq!(
+        ids(&s.log_of_asset(MAIN, &a, Some(303), 256).unwrap()),
+        strs(&[("add-a", 302)])
+    );
+    // A gap below the add.
+    db.execute("DELETE FROM txs WHERE tx_id = 'b10'", [])
+        .unwrap();
+    assert_eq!(ids(&s.log_of_asset(MAIN, &a, None, 256).unwrap()), want);
+    // One above it, in a row that does not name the asset, is damage still.
+    commit(&mut s, "b-late", MAIN, vec![clip(&b, "$c", 800)]);
+    commit(&mut s, "a2", MAIN, vec![clip(&a, "$c", 802)]);
+    db.execute("DELETE FROM txs WHERE tx_id = 'b-late'", [])
+        .unwrap();
+    let err: CoreError = s.log_of_asset(MAIN, &a, None, 256).unwrap_err().into();
+    assert_eq!(err.code, "DB_ERROR");
+    assert_eq!(err.details["seq"], 305);
+    assert!(err.details.get("reason").is_none());
+}
+
+/// Every record a refresh's aftermath reads of an asset: an undo and a redo (their inverse ops
+/// name it), a merge's copy, a `history.revert` of its group, a cherry-pick; and past an undo
+/// of its removal, back to its add.
+#[test]
+fn log_of_asset_reads_undos_redos_copies_and_reverts() {
+    let e = is::env();
+    let mut s = e.create("a");
+    let mut ids_of = vec![];
+    for (n, path) in ["media/a.mov", "media/b.mov", "media/c.mov"]
+        .iter()
+        .enumerate()
+    {
+        commit(&mut s, &format!("add{n}"), MAIN, vec![is::asset(path)]);
+        ids_of.push(is::tg(&s, &format!("a{}", n + 1)));
+    }
+    let (a, b, c) = (ids_of[0].clone(), ids_of[1].clone(), ids_of[2].clone());
+    let bin = commit(
+        &mut s,
+        "bin",
+        MAIN,
+        vec![
+            fin_core::BinAdd {
+                id: "$x".into(),
+                name: "X".into(),
+                parent: None,
+            }
+            .into(),
+        ],
+    )
+    .bindings["$x"]
+        .clone();
+    let (merged, picked) = (branch(&mut s, "merged"), branch(&mut s, "picked"));
+    // a: moved on a branch, merged into main, the merge group reverted.
+    commit(&mut s, "mva", &merged, vec![mv(&a, Some(&bin))]);
+    s.merge(MergeReq {
+        tx_id: "g1".into(),
+        author: "test".into(),
+        from: merged.clone(),
+        into: MAIN.into(),
+        skip_conflicting: false,
+        dry_run: false,
+        args_hash: None,
+        include: None,
+        source_up_to: None,
+        source_generation: None,
+    })
+    .unwrap();
+    s.revert(RevertReq {
+        tx_id: "rv1".into(),
+        author: "test".into(),
+        merge_id: "g1".into(),
+        branch: MAIN.into(),
+        dry_run: false,
+        args_hash: None,
+    })
+    .unwrap();
+    // b: moved on another, picked into main.
+    commit(&mut s, "mvb", &picked, vec![mv(&b, Some(&bin))]);
+    s.cherry_pick(CherryPickReq {
+        tx_id: "p1".into(),
+        author: "test".into(),
+        origin: "mvb".into(),
+        into: MAIN.into(),
+        dry_run: false,
+        args_hash: None,
+    })
+    .unwrap();
+    // c: moved on main, undone, redone.
+    commit(&mut s, "mvc", MAIN, vec![mv(&c, Some(&bin))]);
+    let history = |tx_id: &str| HistoryReq {
+        tx_id: tx_id.into(),
+        author: "test".into(),
+        stack: None,
+        branch: MAIN.into(),
+        dry_run: false,
+        args_hash: None,
+        to: None,
+        after_seq: None,
+    };
+    s.undo(history("u1")).unwrap();
+    s.redo(history("r1")).unwrap();
+    let txids = |s: &Store, asset: &str| -> Vec<String> {
+        ids(&s.log_of_asset(MAIN, asset, None, 256).unwrap())
+            .into_iter()
+            .map(|x| x.0)
+            .collect()
+    };
+    assert_eq!(txids(&s, &a), ["add0", "g1-1", "rv1"]);
+    assert_eq!(txids(&s, &b), ["add1", "p1"]);
+    assert_eq!(txids(&s, &c), ["add2", "mvc", "u1", "r1"]);
+    // c removed, and the removal undone: the undo's inverse of the removal is no add, so the
+    // read goes on to the asset's own.
+    commit(
+        &mut s,
+        "rm-c",
+        MAIN,
+        vec![Op::AssetRemove { id: c.clone() }],
+    );
+    s.undo(history("u2")).unwrap();
+    assert_eq!(txids(&s, &c), ["add2", "mvc", "u1", "r1", "rm-c", "u2"]);
 }

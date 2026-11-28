@@ -134,7 +134,8 @@ pub(crate) fn txs_with_inverses_in(
 
 /// The served rows of `branch` with `after < seq <= through` whose record or diff holds
 /// `needle` (a JSON string, quoted: an id as the record names it), newest first, at most
-/// `limit` (`crate::branch::asset_log`).
+/// `limit`, and none past the first that `stop` holds for (it is the last): rows are stepped
+/// one at a time, so none below it is read (`crate::branch::asset_log`).
 pub(crate) fn txs_naming_in(
     conn: &Connection,
     branch: &str,
@@ -142,7 +143,8 @@ pub(crate) fn txs_naming_in(
     through: u64,
     needle: &str,
     limit: u64,
-) -> Result<Vec<ServedTx>, StoreError> {
+    stop: impl Fn(&ServedTx) -> bool,
+) -> Result<(Vec<ServedTx>, bool), StoreError> {
     let sql = format!(
         "SELECT {TX_COLUMNS} FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3 \
          AND (instr(record_bytes, ?4) > 0 OR instr(diff, ?5) > 0) ORDER BY seq DESC LIMIT ?6"
@@ -159,7 +161,16 @@ pub(crate) fn txs_naming_in(
         ],
         committed_from_row,
     )?;
-    rows.map(|r| decode(r?, true)).collect()
+    let mut out = vec![];
+    for r in rows {
+        let tx = decode(r?, true)?;
+        let last = stop(&tx);
+        out.push(tx);
+        if last {
+            return Ok((out, true));
+        }
+    }
+    Ok((out, false))
 }
 
 /// How many rows `branch` holds with `after < seq <= through` (a contiguity check that reads

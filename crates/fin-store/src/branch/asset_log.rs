@@ -8,18 +8,48 @@
 //!
 //! As `history.log` (`Store::log`): the newest `limit` such records below rev `before`
 //! (default: through the head), oldest first, across the fork into the branch's ancestors
-//! (`lineage`), as the read surfaces serve them, pending diffs filled first; each lineage
-//! branch's rows are checked contiguous by their keys (`DB_ERROR` for a gap), without
-//! reading them.
+//! (`lineage`), as the read surfaces serve them, pending diffs filled first. The read ends at
+//! the asset's newest `asset.add` (an edit's, merge's or pick's: the inverse of a removal, in an
+//! undo or redo, is no add), the oldest record served: nothing below it is read, on its
+//! branch or an ancestor. The rows a read spans (from the oldest it served, or its segment's
+//! start, through `before`) are checked contiguous by their keys (`DB_ERROR` for a gap), without
+//! reading them; a gap below the add is not this asset's.
 
+use fin_core::{CommittedTx, Link, Op};
 use rusqlite::{Connection, params};
 
 use super::lineage::{check_contiguous, lineage};
 use crate::db::{self, to_i64};
 use crate::{ServedTx, StoreError};
 
+/// Whether `c` adds `asset` (module docs).
+fn adds(c: &CommittedTx, asset: &str) -> bool {
+    let copy_or_edit = matches!(
+        c.link.as_deref(),
+        None | Some(Link::Edit | Link::Merge { .. } | Link::CherryPick { .. })
+    );
+    copy_or_edit
+        && c.tx.ops.iter().any(|op| match op {
+            Op::AssetAdd(a) => c.bindings.get(&a.id).unwrap_or(&a.id) == asset,
+            _ => false,
+        })
+}
+
+/// The rows `after < seq <= through` of `branch`, checked contiguous by their keys.
+fn contiguous(conn: &Connection, branch: &str, after: u64, through: u64) -> Result<(), StoreError> {
+    if through <= after || db::count_in(conn, branch, after, through)? == through - after {
+        return Ok(());
+    }
+    check_contiguous(
+        branch,
+        after,
+        Some(through),
+        seqs(conn, branch, after, through)?.into_iter(),
+    )
+}
+
 /// The rows of `branch`'s lineage with `seq <= through` naming `asset` (module docs), newest
-/// first, at most `limit`.
+/// first, at most `limit`, ending at its add.
 fn naming_through(
     conn: &Connection,
     branch: &str,
@@ -34,27 +64,25 @@ fn naming_through(
         if hi <= seg.after {
             continue;
         }
-        if db::count_in(conn, &seg.branch, seg.after, hi)? != hi - seg.after {
-            check_contiguous(
-                &seg.branch,
-                seg.after,
-                Some(hi),
-                seqs(conn, &seg.branch, seg.after, hi)?.into_iter(),
-            )?;
-        }
         if crate::diffs::pending(conn, &seg.branch)?.is_some_and(|p| p > seg.after) {
+            // The fill reads the whole segment: its gap is reported as one first.
+            contiguous(conn, &seg.branch, seg.after, hi)?;
             crate::diffs::fill(conn, &seg.branch)?;
         }
         let left = limit - out.len() as u64;
-        out.extend(db::txs_naming_in(
-            conn,
-            &seg.branch,
-            seg.after,
-            hi,
-            &needle,
-            left,
-        )?);
-        if out.len() as u64 >= limit {
+        let (rows, added) =
+            db::txs_naming_in(conn, &seg.branch, seg.after, hi, &needle, left, |c| {
+                adds(c, asset)
+            })?;
+        let full = out.len() as u64 + rows.len() as u64 >= limit;
+        // The rows read: down to the oldest served when it ended the read, else the segment's.
+        let lo = match rows.last() {
+            Some(c) if added || full => c.rev - 1,
+            _ => seg.after,
+        };
+        contiguous(conn, &seg.branch, lo, hi)?;
+        out.extend(rows);
+        if added || full {
             break;
         }
     }
