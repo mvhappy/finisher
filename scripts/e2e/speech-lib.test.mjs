@@ -68,8 +68,14 @@ function packageTree(dir) {
     version: "0.1.0",
     kind: "code",
     publisher: { name: "Finisher" },
-    contributes: { analyzers: [{ id: "speech", appliesTo: { languages: [], media: ["audio", "video"] }, models: ["silero-vad"], stage: { library: true, default: true } }] },
-    models: [{ id: "silero-vad", sha256: "a".repeat(64) }],
+    contributes: { analyzers: [{ id: "speech", appliesTo: { languages: [], media: ["audio", "video"] }, models: ["silero-vad", "parakeet-tdt-0.6b-v2", "whisper-large-v3-turbo", "wav2vec2-base-960h"], stage: { library: true, default: true } }] },
+    // The four models with their languages (8C Task 29): parakeet en, whisper the others.
+    models: [
+      { id: "silero-vad", sha256: "a".repeat(64) },
+      { id: "parakeet-tdt-0.6b-v2", sha256: "b".repeat(64), languages: ["en"] },
+      { id: "whisper-large-v3-turbo", sha256: "c".repeat(64), languages: ["uk", "de", "es", "fr", "pt"] },
+      { id: "wav2vec2-base-960h", sha256: "d".repeat(64) },
+    ],
   };
   writeFileSync(join(dir, "finisher-plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   writeFileSync(join(dir, "i18n", "en.json"), '{"name": "Speech"}\n');
@@ -111,8 +117,14 @@ test("fork_rewrites_id_everywhere", () => {
     forkTree(src, withLangs, { from: "@finisher/speech", to: "@e2e/speech", languages: ["en"] });
     const ml = JSON.parse(readFileSync(join(withLangs, "finisher-plugin.json"), "utf8"));
     assert.deepEqual(ml.contributes.analyzers[0].appliesTo, { languages: ["en"], media: ["audio", "video"] });
+    // A model serving none of them is dropped (8C Task 29: a model's languages lie within its
+    // analyzer's): whisper serves uk, de, es, fr and pt, so an en-only fork names it nowhere.
+    assert.deepEqual(ml.models.map((x) => x.id), ["silero-vad", "parakeet-tdt-0.6b-v2", "wav2vec2-base-960h"]);
+    assert.deepEqual(ml.contributes.analyzers[0].models, ["silero-vad", "parakeet-tdt-0.6b-v2", "wav2vec2-base-960h"]);
     ml.contributes.analyzers[0].appliesTo.languages = [];
-    assert.deepEqual({ ...ml, id: original.id }, original, "the id and the languages only");
+    ml.contributes.analyzers[0].models = original.contributes.analyzers[0].models;
+    ml.models = original.models;
+    assert.deepEqual({ ...ml, id: original.id }, original, "the id, the languages and the models serving none of them only");
 
     assert.throws(() => forkTree(src, dest, { from: "@finisher/speech", to: "@e2e/speech" }), /not empty/);
     // A file that is not text yet names the id cannot be rewritten: the fork is refused.

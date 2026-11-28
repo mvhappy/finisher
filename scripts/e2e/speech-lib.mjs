@@ -87,6 +87,18 @@ export function forkTree(src, dest, { from, to, languages }) {
         if (m.id !== to) throw new Error(`${MANIFEST}: the id is not ${from}`);
         if (languages !== undefined) {
           for (const a of m.contributes?.analyzers ?? []) a.appliesTo = { ...a.appliesTo, languages: [...languages] };
+          // A model serving none of them goes (8C Task 29: a model's languages lie within its
+          // analyzer's); one serving some keeps those (RFC 4647 ranges, either way round).
+          const range = (r, t) => t.toLowerCase() === r.toLowerCase() || t.toLowerCase().startsWith(`${r.toLowerCase()}-`);
+          const within = (l) => languages.some((x) => range(x, l) || range(l, x));
+          const gone = new Set();
+          for (const x of m.models ?? []) {
+            if (!Array.isArray(x.languages)) continue;
+            x.languages = x.languages.filter(within);
+            if (x.languages.length === 0) gone.add(x.id);
+          }
+          m.models = (m.models ?? []).filter((x) => !gone.has(x.id));
+          for (const a of m.contributes?.analyzers ?? []) a.models = (a.models ?? []).filter((id) => !gone.has(id));
           t = `${JSON.stringify(m, null, 2)}\n`;
         }
       }

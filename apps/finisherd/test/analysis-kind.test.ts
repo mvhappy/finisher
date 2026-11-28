@@ -14,6 +14,7 @@ import { finError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { ANALYZE_KIND, analyzeKind, analyzeSubmit } from "../src/jobs/kinds/analyze.ts";
 import { registerPluginFamily } from "../src/plugins/host/family.ts";
+import { setAnalyzerSource } from "../src/analysis/choose.ts";
 import { ANALYZER, closeColdRigs, coldRig, GRANTS, ID, MODEL, PERSON, SHA_A, SYSTEM, TRANSCRIPT, VERSION, writes } from "./support/plugin-cold-rig.ts";
 import { pluginConfined } from "./support/plugin-tmp.ts";
 
@@ -249,6 +250,25 @@ describe("plugin.analyze v1", () => {
     // Any other analyzer failure stays the plugin's (`PLUGIN_COMMAND_FAILED`, sp8b).
     const other = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run({ ...writes(), fail: { ...fail, details: { stage: "asr" } } }, { models, n: 2 }), { priority: "normal" })).id);
     expect(errorOf(other)?.code).toBe("PLUGIN_COMMAND_FAILED");
+  });
+
+  test("prepare reads the analyzer's languages as the run does: none offered refuses, the analyzer source's widening runs (8C Task 29 review B1)", async () => {
+    const vad = { ...MODEL, purpose: "m" };
+    const gated = { ...ANALYZER, appliesTo: { ...ANALYZER.appliesTo, languages: [] }, models: ["vad"] };
+    const rig = await coldRig({ manifest: { models: [vad], contributes: { analyzers: [gated] } } });
+    mkdirSync(rig.modelDir(SHA_A), { recursive: true });
+    const models = [{ id: "vad", sha256: SHA_A, files: ["vad.onnx"] }];
+    const refused = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(writes(), { models, language: "en" }), { priority: "normal" })).id);
+    expect(errorOf(refused)).toMatchObject({ code: "ANALYSIS_LANGUAGE_UNSUPPORTED", details: { language: "en", supported: [] } });
+    // The analyzer source offering en (as a test-hooks build's FIN_TEST_SPEECH_LANGUAGES does): it runs.
+    const row = { id: `${ID}:transcribe`, plugin: { id: ID, version: VERSION, source: "registry", bundled: true }, grants: GRANTS, contribution: { ...gated, appliesTo: { ...gated.appliesTo, languages: ["en"] } } as never, models: [vad as never] };
+    const undo = setAnalyzerSource(() => [row]);
+    try {
+      const ran = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(writes(), { models, language: "en", n: 2 }), { priority: "normal" })).id);
+      expect(ran.state, JSON.stringify(ran.error)).toBe("succeeded");
+    } finally {
+      undo();
+    }
   });
 
   test("dedupe_by_artifact_id", async () => {

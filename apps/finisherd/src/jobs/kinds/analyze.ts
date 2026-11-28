@@ -35,7 +35,7 @@ import type { AnalyzeRun, AnalyzerContribution, ModelPath, ModelRef, Permission 
 import { analysisArtifactRef, analyzeResultCheck } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { AnalysesService } from "../../analysis/api.ts";
-import { qualifiedAnalyzer } from "../../analysis/choose.ts";
+import { analyzersFor, qualifiedAnalyzer } from "../../analysis/choose.ts";
 import { detectedLanguageError, PICKER_FIX, subsetRefusal } from "../../analysis/model-choice.ts";
 import type { OrtRuntime } from "../../analysis/ort.ts";
 import { finError, toFinError } from "../../errors.ts";
@@ -138,15 +138,23 @@ export interface InstalledAnalyzer {
 /** The analyzers the installed manifest of `via` (`<id>@<version>`) declares (`job.submit`, Task 16). */
 export function installedAnalyzers(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, via: string): ReadonlyArray<InstalledAnalyzer> {
   const m = manifestOf(d, { via: { plugin: via } });
-  return m?.contributes?.analyzers?.map((a) => ({ id: a.id, artifact: a.artifact, row: fullRow(m, a) })) ?? [];
+  return m?.contributes?.analyzers?.map((a) => ({ id: a.id, artifact: a.artifact, row: fullRow(m, a, via) })) ?? [];
 }
 
 const analyzerOf = (m: ManifestView | undefined, id: string): AnalyzerContribution | undefined => m?.contributes?.analyzers?.find((a) => a.id === id);
 
-/** The analyzer and the manifest's models it names, in its order (what `model-choice.ts` reads). */
-const fullRow = (m: ManifestView | undefined, a: AnalyzerContribution) => {
+/**
+ * The analyzer and the manifest's models it names, in its order (what `model-choice.ts` reads).
+ * Its offered languages are the analyzer source's when it lists the plugin's analyzer (`via`),
+ * as runs and stages read them (a test-hooks build widens the bundled speech analyzer's there),
+ * else the installed manifest's: the gate is judged one way everywhere (8C Task 29 review B1).
+ */
+const fullRow = (m: ManifestView | undefined, a: AnalyzerContribution, via?: string) => {
   const byId = new Map((m?.models ?? []).map((x) => [x.id, x]));
-  return { contribution: a, models: (a.models ?? []).map((id) => byId.get(id)).filter((x): x is ModelRef => x !== undefined) };
+  const { id, version } = splitVia(via ?? "");
+  const listed = via === undefined ? undefined : analyzersFor(undefined).find((r) => r.plugin.id === id && r.plugin.version === version && r.contribution.id === a.id);
+  const contribution = listed === undefined ? a : { ...a, appliesTo: listed.contribution.appliesTo };
+  return { contribution, models: (a.models ?? []).map((x) => byId.get(x)).filter((x): x is ModelRef => x !== undefined) };
 };
 
 const isFinError = (v: unknown): v is FinError => v !== null && typeof v === "object" && typeof (v as { code?: unknown }).code === "string" && typeof (v as { message?: unknown }).message === "string";
@@ -183,7 +191,7 @@ function prepareAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun 
     if (new Set(p.models.map((m) => m.id)).size !== p.models.length) return yield* Effect.fail(paramsInvalid("models", "names a model twice"));
     // The subset a run in the recipe's language uses, each chosen (8C Task 29).
     const plugin = splitVia(job.via?.plugin ?? "").id;
-    const refusal = subsetRefusal(fullRow(manifest, analyzer), p.recipe.input.language ?? undefined, p.models, (sha) => d.chosen(plugin, sha));
+    const refusal = subsetRefusal(fullRow(manifest, analyzer, job.via?.plugin), p.recipe.input.language ?? undefined, p.models, (sha) => d.chosen(plugin, sha));
     if (refusal === "unsupported") return yield* Effect.fail(finError("ANALYSIS_LANGUAGE_UNSUPPORTED", "no language passes this analyzer's quality gate yet", { language: p.recipe.input.language ?? "und", supported: [] }));
     if (refusal === "models") return yield* Effect.fail(paramsInvalid("models", "is not the models a run in its language uses"));
     if (refusal === "notChosen") {
@@ -255,7 +263,7 @@ export function analyzeKind(d: AnalyzeKindDeps): KindSpec<AnalyzeRun, AnalyzeOut
       const manifest = manifestOf(d, job);
       const analyzer = analyzerOf(manifest, job.params.analyzer);
       if (analyzer === undefined) return undefined;
-      const typed = detectedLanguageError(fullRow(manifest, analyzer), job.params.recipe.input.language ?? undefined, job.params.models, e);
+      const typed = detectedLanguageError(fullRow(manifest, analyzer, job.via?.plugin), job.params.recipe.input.language ?? undefined, job.params.models, e);
       return typed === undefined ? undefined : { code: typed.code, message: typed.message, details: typed.details, retry: "never" };
     },
     onOutput: ({ job, result, outDir }) => commitAnalyze(d, job, result, outDir),

@@ -5,7 +5,9 @@
 //      (scripts/bundle-native-plugins.mjs); the server's model store seeded from FIN_MODELS_DIR
 //      by hard links, so its first fetch of each model only verifies it (`cached`);
 //   1. a project with a speech clip c1; the owner enables `@finisher/speech` (off by default:
-//      owner decision 2026-11-27; FIN_TEST_SPEECH_LANGUAGES=en until Task 25 records a pass);
+//      owner decision 2026-11-27; FIN_TEST_SPEECH_LANGUAGES=en until Task 25 records a pass) and,
+//      through the console, chooses its models that serve those languages (8C Task 29: nothing is
+//      fetched until chosen; with en, never whisper, which is checked after step 2);
 //   2. `fin transcript show c1`: the models are made ready (MODELS_FETCHING first), the job runs,
 //      the transcript prints (its words are the clip's reference text);
 //   3. `fin caption import --from-transcript c1`; 4. `fin transcript cut c1 --quote …`;
@@ -85,11 +87,11 @@ function finLong(sd, cwd, args, timeoutMs = 240_000) {
 const codeOf = (r) => r.json?.error?.code;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Polls `fin models ls` until every model `plugin` names is `ready`; throws on `failed`. */
+/** Polls `fin models ls` until every model chosen for `plugin` (8C Task 29: only those are fetched) is `ready`; throws on `failed`. */
 async function modelsReady(sd, cwd, plugin, ms = 300_000) {
   const deadline = Date.now() + ms;
   for (;;) {
-    const models = fin(sd, cwd, ["models", "ls"]).models.filter((m) => m.plugins.includes(plugin));
+    const models = fin(sd, cwd, ["models", "ls"]).models.filter((m) => m.plugins.includes(plugin) && (m.chosenBy ?? []).includes(plugin));
     const failed = models.find((m) => m.state === "failed");
     if (failed) throw new Error(`model ${failed.id} failed: ${JSON.stringify(failed.error)}`);
     if (models.length > 0 && models.every((m) => m.state === "ready")) return models;
@@ -222,6 +224,21 @@ export async function run() {
     const console_ = (tag, payload) => socketCall(server, tag, payload, "console");
     const row = async (id) => (await console_("plugin.list", {})).plugins.find((p) => p.id === id);
     const analyzeJobs = async () => (await socketCall(server, "jobs.list", { kind: "plugin.analyze" })).jobs.length;
+    // 8C Task 29: nothing is fetched until a person chooses it. The owner chooses, through the
+    // console (human-only, with its challenge), the plugin's models that serve the run's languages.
+    const serving = (m) => m.languages === undefined || (hookLanguages ?? []).some((l) => m.languages.some((r) => l === r || l.startsWith(`${r}-`)));
+    const chooseFor = async (plugin) => {
+      let mine = [];
+      const end = Date.now() + 60_000;
+      while (mine.length === 0 && Date.now() < end) {
+        mine = (await console_("models.list", {})).models.filter((m) => m.plugins.includes(plugin));
+        if (mine.length === 0) await new Promise((r) => setTimeout(r, 200));
+      }
+      need(mine.length > 0, `${plugin}'s models are listed once it is enabled`);
+      const picked = mine.filter(serving);
+      for (const m of picked) await asPerson("models.choose", { plugin, model: m.sha256, chosen: true });
+      return picked.map((m) => m.id).sort();
+    };
 
     step(1, "a project with a speech clip; the owner enables @finisher/speech (off by default)");
     fin(sd, tmp, ["project", "create", film, "--name", "Film"]);
@@ -234,6 +251,10 @@ export async function run() {
     const off = await row(SPEECH);
     assertEqual([off?.kind, off?.enabled], ["code", false], "the bundled speech package installed switched off");
     assertEqual((await asPerson("plugin.enable", { id: SPEECH })).installed.enabled, true, "speech enabled");
+    const chosen = await chooseFor(SPEECH);
+    log(`the owner chose ${chosen.join(", ")}`);
+    const enOnly = hookLanguages !== undefined && hookLanguages.every((l) => l === "en" || l.startsWith("en-"));
+    if (enOnly) assertEqual(chosen, ["parakeet-tdt-0.6b-v2", "silero-vad", "wav2vec2-base-960h"], "an en-only choice names no whisper");
 
     step(2, "fin transcript show c1: the models made ready, the job runs, the transcript prints");
     let fetching = 0;
@@ -245,6 +266,11 @@ export async function run() {
     const recall = wordRecall(reference(CLIP), t1);
     need(recall >= 0.9, `c1's words recall ${recall} of its reference text: ${t1.words.map((w) => w.text).join(" ")}`);
     need(t1.words.every((w) => w.timing === "aligned"), "a word of c1 is not aligned");
+    if (enOnly) {
+      // en_only_never_fetches_whisper, end to end: unchosen, so never fetched (no row state).
+      const w = (await console_("models.list", {})).models.find((m) => m.id === "whisper-large-v3-turbo");
+      assertEqual([w?.chosen, w?.state], [false, undefined], "whisper neither chosen nor fetched");
+    }
 
     step(3, "fin caption import --from-transcript c1");
     const imported = f(["caption", "import", "--track", captions, "--from-transcript", c1, "--style", "preset:bold"]);
@@ -307,6 +333,8 @@ export async function run() {
     const installed = await asPerson("plugin.install", { planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } });
     assertEqual([installed.installed.kind, installed.installed.enabled], ["code", false], "the fork installed switched off");
     assertEqual((await asPerson("plugin.enable", { id: FORK })).installed.state, "active", "the fork enabled");
+    // Its own choice (per plugin): the same files, so nothing downloads again.
+    log(`the owner chose ${(await chooseFor(FORK)).join(", ")} for the fork`);
     // The analyzer profile: the fork's analyzer is not run (it declares models; the harness has
     // no model store), so this scenario is its effective conformance; the bundled tree itself is
     // refused by fin-plugin as a reserved publisher's (a §2.3 row, not a capability).
