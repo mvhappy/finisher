@@ -35,9 +35,13 @@ describe("media.refresh (6E Task 28)", () => {
     const was = await s.snapshot();
     s.rewrite({ seconds: 5, sampleRate: 44_100 });
     const a = await dry(s);
-    expect(a).toMatchObject({ asset: s.asset, fingerprint: was.project.assets[s.asset]!.fingerprint, auto: false, differs: { duration: { from: "4", to: "5" }, sampleRate: { from: 48_000, to: 44_100 } } });
-    expect(a.differs).not.toHaveProperty("frameRate");
-    expect(a.reasons).toEqual([{ reason: "audioRateChanged", details: { from: 48_000, to: 44_100 } }]);
+    expect(a).toMatchObject({ asset: s.asset, fingerprint: was.project.assets[s.asset]!.fingerprint, auto: false });
+    // What differs, each side as text (the output conventions: one type per key).
+    expect(a.differs).toEqual([
+      { what: "duration", from: "4", to: "5" },
+      { what: "sampleRate", from: "48000", to: "44100" },
+    ]);
+    expect(a.holds).toEqual([{ reason: "audioRateChanged", from: "48000", to: "44100" }]);
     expect(a.to).toMatch(/^fp2:/);
     // Nothing written.
     expect((await s.snapshot()).rev).toBe(was.rev);
@@ -46,7 +50,7 @@ describe("media.refresh (6E Task 28)", () => {
   test("a dry run of a file that would refresh on its own says so", async () => {
     const s = await setup();
     s.rewrite({ seconds: 5 });
-    expect(await dry(s)).toMatchObject({ auto: true, reasons: [] });
+    expect(await dry(s)).toMatchObject({ auto: true, holds: [] });
   }, 60_000);
 
   test("refresh_all_commits_each (a person takes what Task 27 would not)", async () => {
@@ -54,7 +58,7 @@ describe("media.refresh (6E Task 28)", () => {
     s.rewrite({ seconds: 5, sampleRate: 44_100 });
     const listed = await call(s, { asset: undefined, all: true, dryRun: true });
     expect(listed.assets.map((a) => a.asset)).toEqual([s.asset]);
-    expect(listed.assets[0]!.reasons).toEqual(expect.arrayContaining([{ reason: "noVettedRow" }]));
+    expect(listed.assets[0]!.holds).toEqual(expect.arrayContaining([{ reason: "noVettedRow" }]));
     const to = listed.assets[0]!.to!;
     const done = await call(s, { asset: undefined, all: true, expect: [{ asset: s.asset, fingerprint: to }] });
     expect(done.assets).toEqual([expect.objectContaining({ asset: s.asset, to, refreshed: expect.objectContaining({ txId: expect.any(String) }) })]);
@@ -102,16 +106,17 @@ describe("media.refresh (6E Task 28)", () => {
     const a = await dry(s);
     expect(a.auto).toBe(false);
     // `relink` joins once `item.relink` lands (OD2d).
-    expect(a.refused).toMatchObject({ code: "ASSET_UPDATE_INVALID", reason: "frameRateChanged", notice: "the frame rate changed 25 → 30", actions: ["keep"] });
+    expect(a.refusal).toEqual({ code: "ASSET_UPDATE_INVALID", reason: "frameRateChanged", notice: "the frame rate changed 25 → 30", actions: ["keep"], from: "25", to: "30" });
   }, 60_000);
 
   test("too_short_notice_names_the_clips", async () => {
     const s = await setup({ uses: "3" });
     s.rewrite({ seconds: 2 });
     const a = await dry(s);
-    const items = (a.refused!.details as { items: unknown[] }).items;
+    const items = a.refusal!.items!;
+    expect(a.refusal).toMatchObject({ reason: "tooShort", needed: "3", got: "2" });
     expect(items).toHaveLength(1);
-    expect(a.refused!.notice).toMatch(/^the new file is too short for clip \S+$/);
+    expect(a.refusal!.notice).toBe(`the new file is too short for clip ${items[0]}`);
   }, 60_000);
 
   test("nothing_changes_until_clicked", async () => {
@@ -120,7 +125,7 @@ describe("media.refresh (6E Task 28)", () => {
     const before = await s.snapshot();
     const to = (await dry(s)).to!;
     const a = await call(s, { expect: [{ asset: s.asset, fingerprint: to }] });
-    expect(a.assets[0]).toMatchObject({ refused: { reason: "frameRateChanged" } });
+    expect(a.assets[0]).toMatchObject({ refusal: { reason: "frameRateChanged" } });
     expect(await s.snapshot()).toEqual(before);
   }, 60_000);
 
@@ -221,8 +226,8 @@ describe("the console's listing at project open", () => {
     expect(
       changedLines({
         assets: [
-          { asset: "a1", differs: { duration: { from: "4", to: "5" } }, auto: true },
-          { asset: "a2", differs: { frameRate: { from: "25", to: "30" } }, auto: false, refused: { notice: "the frame rate changed 25 → 30" } },
+          { asset: "a1", differs: [{ what: "duration", from: "4", to: "5" }], auto: true },
+          { asset: "a2", differs: [{ what: "frameRate", from: "25", to: "30" }], auto: false, refusal: { notice: "the frame rate changed 25 → 30" } },
           { asset: "a3", auto: false },
         ],
       }),
