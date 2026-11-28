@@ -29,9 +29,11 @@ use fin_media::export::fit::{H264Level, h264_levels, min_cr_applies};
 use fin_media::jobs::Profile;
 
 mod measure;
+mod resignal;
 mod sps;
 
-pub use measure::{Measure, level_error, nal_bytes};
+pub use measure::{Measure, nal_bytes};
+pub use resignal::{SPS_LEVEL_AT, Unpatchable, avcc_at_level, sps_levels};
 
 /// What a stream is, for its level's limits: its profile (Table A-2's `cpbBrVclFactor`: the
 /// units of MaxBR and MaxCPB), its frame in macroblocks, and the ticks a second of its decode

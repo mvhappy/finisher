@@ -9179,7 +9179,7 @@ export interface ExportReport {
   verify: ReportVerify;
   video: ReportVideo;
   /**
-   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,
+   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`, `LEVEL_RAISED`,
    * `SOURCE_OUT_OF_RANGE`, …
    */
   warnings: CoreError[];
@@ -9397,7 +9397,9 @@ export interface ReportVideo {
   encoder: string;
   hw: boolean;
   /**
-   * H.264 only: `level_idc` (10 × the level: 42 is 4.2).
+   * H.264 only: the `level_idc` the file signals (10 × the level: 42 is 4.2), the smallest
+   * its measured stream fits and at least the template's derived one (6E Task 35;
+   * `LEVEL_RAISED` among the warnings when above it).
    */
   level?: number;
   profile: Profile;

@@ -9829,6 +9829,45 @@
       ],
       "type": "object"
     },
+    "LevelRaised": {
+      "additionalProperties": false,
+      "description": "`LEVEL_RAISED` (a warning, 6E Task 35, owner decision 2026-11-28): the export's H.264 stream\ndid not fit the level its template `derived` (`fin_media::export::fit::h264_level`), so the\nmux measured it and `written` the smallest level it fits (at most 5.1) into its `avcC` record\nand every SPS; `limit` is the derived level's limit it broke first: `hrd` (its reference\ndecoder) or `minCr` (an access unit past its compression ratio). Levels as `4.1`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "derived": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "type": "string"
+        },
+        "written": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "derived",
+        "written",
+        "limit"
+      ],
+      "type": "object"
+    },
     "LibraryBatchInvalid": {
       "additionalProperties": false,
       "description": "`LIBRARY_BATCH_INVALID`: why the scan batch file is refused (`reason`), with the entry's `row`, the file's `line` and the schema problem `at`, or its `bytes`.",
@@ -24019,6 +24058,14 @@
         "$ref": "#/$defs/LeaseTakeoverRefused"
       },
       "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "LEVEL_RAISED",
+      "details": {
+        "$ref": "#/$defs/LevelRaised"
+      },
+      "feature": "media"
     },
     {
       "class": "internal",
