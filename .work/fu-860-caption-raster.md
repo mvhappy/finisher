@@ -13,8 +13,6 @@
 - Review findings B1, B2, O1–O6, O8 applied; O7 belongs to fu-860-svg-fonts.
 
 ## Next step
-- Run on another host (owner decision: no builds on the merge-queue host): `node scripts/gates.mjs`
-  if the run below did not pass, then fix whatever it finds.
 - Provider wiring is fu-860-svg-fonts's (compositor-provider.ts, provider.ts DrawRequest):
   call order in `packages/preview/src/captions.ts`.
 
@@ -25,4 +23,5 @@
 - 2026-11-28: cargo test -p fin-wasm (182 pass), -p fin-captions (89 pass), -p fin-workers
   --features test-hooks --test media_captions --test media_look (6 + 33 pass); clippy -D warnings
   native (fin-captions, fin-wasm, fin-workers --all-targets) and wasm32 (fin-captions, fin-wasm)
-  clean; build-wasm (main 11.0 MiB) + tests/node/t0.mjs 9/9 and build-wasm.test.mjs 17/17 pass.
+  clean; build-wasm (main 11.0 MiB) + tests/node/t0.mjs 9/9 and build-wasm.test.mjs 17/17 pass;
+  node scripts/gates.mjs all 60 passed.
