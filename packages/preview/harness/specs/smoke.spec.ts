@@ -68,12 +68,13 @@ test.describe("harness smoke", () => {
     expect(report.available, report.reason).toBe(true);
     expect(report.adapter?.vendor).toBeTruthy();
     expect(report.roundTrip).toBe(true);
-    // On macOS the adapter is the Mac's GPU (Metal), never the SwiftShader fallback the headless
-    // shell takes without `--enable-gpu` (6F Task 24), unless SwiftShader is asked for.
-    if (process.platform === "darwin" && process.env.FIN_HARNESS_SWIFTSHADER !== "1") {
+    // On macOS and Windows the adapter is the machine's GPU (Metal, D3D12), never a fallback: without
+    // `--enable-gpu` the headless shell takes SwiftShader on macOS (6F Task 24) and has no adapter on
+    // Windows (Task 25), unless SwiftShader is asked for.
+    if ((process.platform === "darwin" || process.platform === "win32") && process.env.FIN_HARNESS_SWIFTSHADER !== "1") {
       expect(report.adapter?.isFallbackAdapter, JSON.stringify(report.adapter)).toBe(false);
       // Apple silicon's GPU; an Intel Mac's is Intel's or AMD's.
-      if (process.arch === "arm64") expect(report.adapter?.vendor).toBe("apple");
+      if (process.platform === "darwin" && process.arch === "arm64") expect(report.adapter?.vendor).toBe("apple");
     }
     // On Linux CI there is no GPU: the adapter is SwiftShader, a fallback adapter (Task 2's findings).
     if (process.platform === "linux" && process.env.FIN_HARNESS_EXPECT_GPU !== "1") {
@@ -106,12 +107,12 @@ test.describe("harness smoke", () => {
 
   test("electron_open_codecs_swapped", async ({ opened, shell }, info) => {
     test.skip(shell === "chromium", "an Electron row");
-    test.skip(process.platform === "win32", "the loaded library is read on Linux (the process's mappings) and macOS (Node's report); the Windows row is Task 25");
     expect(OPEN_CODECS_SHA256, `third_party/preview-tools.json records no open-codecs ffmpeg for ${process.platform}-${process.arch}`).toBeTruthy();
+    // `isConfigSupported` for avc1 is a hint (a browser may ignore the hardware preference), never an
+    // assertion. Asked first: on Windows the library loads with the media stack, outside the main process.
+    const hints = await opened.page.evaluate(() => window.__harness.codecHints());
     const loaded = await opened.app!.evaluate(() => (globalThis as unknown as { __finHarness: { loadedFfmpeg(): { path?: string; sha256?: string } } }).__finHarness.loadedFfmpeg());
     expect(loaded.sha256, "the shell's mappings name no libffmpeg").toBeTruthy();
-    // `isConfigSupported` for avc1 is a hint (a browser may ignore the hardware preference), never an assertion.
-    const hints = await opened.page.evaluate(() => window.__harness.codecHints());
     info.annotations.push({ type: "codec-hints", description: JSON.stringify({ shell, ffmpeg: loaded, hints }) });
     if (shell === "electron-open-codecs") expect(loaded.sha256).toBe(OPEN_CODECS_SHA256);
     else expect(loaded.sha256).not.toBe(OPEN_CODECS_SHA256);

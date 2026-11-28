@@ -32460,6 +32460,16 @@
           ],
           "type": "object"
         },
+        "AudioShapeKind": {
+          "description": "Which fade a [`Shape`] is.",
+          "enum": [
+            "fadeIn",
+            "fadeOut",
+            "crossIn",
+            "crossOut"
+          ],
+          "type": "string"
+        },
         "Curve": {
           "enum": [
             "linear",
@@ -32817,7 +32827,7 @@
               "$ref": "#/$defs/Curve"
             },
             "kind": {
-              "$ref": "#/$defs/ShapeKind"
+              "$ref": "#/$defs/AudioShapeKind"
             },
             "p": {
               "items": {
@@ -32835,15 +32845,6 @@
             "p"
           ],
           "type": "object"
-        },
-        "ShapeKind": {
-          "enum": [
-            "fadeIn",
-            "fadeOut",
-            "crossIn",
-            "crossOut"
-          ],
-          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",

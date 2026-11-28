@@ -307,7 +307,8 @@ export function steps(sel, { crates, packages }) {
   if (picked.has(SERVER_CRATE)) add("fin-node build", "pnpm --filter @finisher/fin-node build");
   // The test-hooks addon: fin's font, plugin and registry tests and every vitest suite load it.
   if (picked.has(SERVER_CRATE) || tsTests) add("fin-node build:test", "pnpm --filter @finisher/fin-node build:test");
-  if (defaultPicked.length > 0) add("font cache", "land_font_cache");
+  // Warmed for the Rust tests and for vitest's real-font tests (FIN_REQUIRE_FONTS=1 below).
+  if (defaultPicked.length > 0 || tsTests) add("font cache", "land_font_cache");
   // The default members as CI builds them; also the fin, fin-eval and agent-fake binaries vitest
   // runs (CI=true: its fresh-bins setup builds nothing, as in CI).
   if (defaultPicked.length > 0 || tsTests) add("rust build", "node scripts/land-rust-tests.mjs build");
@@ -322,7 +323,7 @@ export function steps(sel, { crates, packages }) {
   if (tsTests) {
     const dirs = sel.allPackages ? "" : ` ${packages.filter((p) => sel.packages.includes(p.name)).map((p) => p.dir).join(" ")}`;
     const wasmEnv = sel.wasm ? "FIN_REQUIRE_WASM=1 " : "";
-    add("vitest", `${wasmEnv}FIN_REQUIRE_SERVER=1 pnpm exec vitest run --passWithNoTests${dirs}`, "tests");
+    add("vitest", `${wasmEnv}FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 pnpm exec vitest run --passWithNoTests${dirs}`, "tests");
   }
   // Every default member's doc tests: a `-p` subset would resolve other features (and rebuild).
   if (defaultPicked.length > 0) add("doc tests", `${RUST_ENV} cargo test --release --doc`);

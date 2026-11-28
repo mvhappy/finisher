@@ -318,7 +318,11 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     }
     expect(await frame()).toMatchObject({ frameHash: start!.frameHash });
     // Nothing of presence was stored: no file of the server's data or of the project holds the probe.
-    expect(filesHolding([ctx.harness.serverData, ctx.dir!], probe)).toEqual([]);
+    // A file the server holds locked cannot be read on Windows: only lock files, which are small.
+    const locked: Array<{ path: string; size: number }> = [];
+    expect(filesHolding([ctx.harness.serverData, ctx.dir!], probe, locked)).toEqual([]);
+    if (locked.length > 0) test.info().annotations.push({ type: "presence locked files", description: JSON.stringify(locked) });
+    expect(locked.filter((f) => f.size > 4096), "a locked file too large to be a lock file").toEqual([]);
     await b.evaluate(() => window.__harness.clientPath.unmountPlayer());
   },
 

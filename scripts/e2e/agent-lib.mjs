@@ -63,7 +63,8 @@ export async function waitSession(server, sessionId, statuses, timeoutMs = 60_00
 
 /** A long-running `finisherd agent watch <id>`: its lines, and when it exits. */
 export function startWatch(serverData, sessionId) {
-  const child = spawn(process.execPath, [MAIN, "agent", "watch", sessionId, "--server-data", serverData], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+  // The server data's secrets stay in files, never in the OS keychain (6F Task 25).
+  const child = spawn(process.execPath, [MAIN, "agent", "watch", sessionId, "--server-data", serverData], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FIN_SECRETS: "file" } });
   let out = "";
   let err = "";
   child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
