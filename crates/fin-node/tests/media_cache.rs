@@ -364,6 +364,26 @@ fn pinned_not_evicted() {
     assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
+/// 6E Task 29: an automatic refresh pins every entry of the old content, `refresh:<txId>`,
+/// until it can no longer be undone.
+#[test]
+fn refresh_pins_every_entry_of_a_fingerprint() {
+    let fx = Fx::new();
+    let (mut c, _) = fx.open(None);
+    let [a, b, k3] = three(&fx, &mut c, &[&[], &[], &[]]);
+    let fp_a = c.index.get(&a).unwrap().unwrap().fingerprint.clone();
+    assert_eq!(c.pin_fingerprint(&fp_a, "refresh:01jtx").unwrap(), 1);
+    // Again pins nothing new; a fingerprint with no entry pins nothing.
+    assert_eq!(c.pin_fingerprint(&fp_a, "refresh:01jtx").unwrap(), 0);
+    assert_eq!(c.pin_fingerprint("fp2:none", "refresh:01jtx").unwrap(), 0);
+    assert!(c.pin_fingerprint(&fp_a, "refresh:").is_err());
+    assert_eq!(c.pins_of(&a).unwrap(), ["refresh:01jtx"]);
+    assert_eq!(c.gc(Some(0)).unwrap().evicted, 2);
+    assert!(present(&mut c, &a) && !present(&mut c, &b) && !present(&mut c, &k3));
+    assert_eq!(c.release("refresh:01jtx").unwrap(), 1);
+    assert_eq!(c.gc(Some(0)).unwrap().evicted, 1);
+}
+
 #[test]
 fn pins_do_not_outlive_a_run() {
     let fx = Fx::new();

@@ -8642,6 +8642,12 @@ export interface EncoderQualityResult {
  */
 export interface ProjectStatusView {
   /**
+   * `project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a
+   * changed original committed since the project opened on this server, oldest first (the
+   * `system:refresh` records, 6E Task 29).
+   */
+  autoRefreshed?: Refreshed[];
+  /**
    * This server's beat in the project: its age and the last fencing check's trouble.
    */
   beat: BeatState;
@@ -8715,6 +8721,22 @@ export interface ProjectStatusView {
    */
   waiting: string[];
   warnings: StatusWarning[];
+}
+/**
+ * One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it
+ * was committed here, its record's txId and the branch id it was written on.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Refreshed".
+ */
+export interface Refreshed {
+  asset: string;
+  branch: string;
+  /**
+   * A timestamp (the output conventions, #571): `format: unix-ms`.
+   */
+  refreshedAt: number;
+  txId: string;
 }
 /**
  * A project's font summary (fin-node, 4C Decision 34): the pinned files missing on this

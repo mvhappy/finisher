@@ -64100,6 +64100,16 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "autoRefreshed": {
+              "description": "`project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a\nchanged original committed since the project opened on this server, oldest first (the\n`system:refresh` records, 6E Task 29).",
+              "items": {
+                "$ref": "#/$defs/Refreshed"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "beat": {
               "$ref": "#/$defs/BeatState",
               "description": "This server's beat in the project: its age and the last fencing check's trouble."
@@ -64331,6 +64341,32 @@
               "type": "string"
             }
           ]
+        },
+        "Refreshed": {
+          "description": "One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it\nwas committed here, its record's txId and the branch id it was written on.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+              "format": "unix-ms",
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "refreshedAt",
+            "txId",
+            "branch"
+          ],
+          "type": "object"
         },
         "StatusWarning": {
           "description": "One status warning (`StatusWarning` in the schema). The store's carry a code and a message; the server's font warnings\n(fin-node, 4C Decision 34) also `details` and a `fix`.",
@@ -64842,6 +64878,16 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "autoRefreshed": {
+              "description": "`project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a\nchanged original committed since the project opened on this server, oldest first (the\n`system:refresh` records, 6E Task 29).",
+              "items": {
+                "$ref": "#/$defs/Refreshed"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "beat": {
               "$ref": "#/$defs/BeatState",
               "description": "This server's beat in the project: its age and the last fencing check's trouble."
@@ -65073,6 +65119,32 @@
               "type": "string"
             }
           ]
+        },
+        "Refreshed": {
+          "description": "One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it\nwas committed here, its record's txId and the branch id it was written on.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+              "format": "unix-ms",
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "refreshedAt",
+            "txId",
+            "branch"
+          ],
+          "type": "object"
         },
         "StatusWarning": {
           "description": "One status warning (`StatusWarning` in the schema). The store's carry a code and a message; the server's font warnings\n(fin-node, 4C Decision 34) also `details` and a `fix`.",
@@ -76949,6 +77021,29 @@
             }
           ]
         },
+        "RefreshedRow": {
+          "description": "An asset the server refreshed on its own (its file changed on disk): when (Unix ms) and the\nrecord's txId, by `system:refresh` (`fin undo` does not reach it: it is not the person's).",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "refreshedAt",
+            "txId"
+          ],
+          "type": "object"
+        },
         "SeenNotice": {
           "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
           "properties": {
@@ -77145,6 +77240,26 @@
           ]
         },
         "assetsTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "autoRefreshed": {
+          "default": null,
+          "description": "The branch's automatic refreshes since the project opened on the server (6E Task 29).",
+          "items": {
+            "$ref": "#/$defs/RefreshedRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "autoRefreshedTotal": {
           "default": null,
           "format": "uint",
           "minimum": 0,

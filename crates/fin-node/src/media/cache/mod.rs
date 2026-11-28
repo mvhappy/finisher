@@ -270,6 +270,20 @@ impl MediaCache {
         self.run(env, move |c| c.unpin(&key, &holder))
     }
 
+    /// Pins every entry made from the source with `fingerprint` for `holder` (`refresh:<txId>`,
+    /// 6E Task 29); how many it newly pinned.
+    #[napi(catch_unwind, ts_return_type = "Promise<number>")]
+    pub fn pin_fingerprint<'e>(
+        &self,
+        env: &'e Env,
+        fingerprint: String,
+        holder: String,
+    ) -> Result<Object<'e>> {
+        self.run(env, move |c| {
+            c.pin_fingerprint(&fingerprint, &holder).map(|n| n as f64)
+        })
+    }
+
     /// Removes every pin of `holder` (a job's end hook); how many.
     #[napi(catch_unwind, ts_return_type = "Promise<number>")]
     pub fn release<'e>(&self, env: &'e Env, holder: String) -> Result<Object<'e>> {

@@ -118,6 +118,8 @@ export interface ProxyService {
    * snapshot is read (NODE-4).
    */
   readonly used: (projectId: string, assets?: ReadonlyArray<string>, branch?: string) => Promise<void>;
+  /** A commit on `branch` moved `assets` to new content (an `asset.update`, 6E Task 29): as `used`, each asked for again by its new fingerprint. */
+  readonly changed: (projectId: string, assets: ReadonlyArray<string>, branch?: string) => Promise<void>;
 }
 
 interface AssetJson {
@@ -209,7 +211,7 @@ export const CONTENT_FAILURES: ReadonlySet<string> = new Set([
 const endedWithout = (job: JobView): boolean => !MAKING.has(job.state) && job.state !== "succeeded";
 
 /** The server's capability cache and proxy service, for the handlers (absent in handler tests built without them). */
-export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly frames?: import("./frames.ts").FramesService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings; readonly assetUrls?: import("./cap-tokens.ts").AssetUrlService; readonly fontUrls?: import("./font-url.ts").FontUrlService; readonly previewFrames?: import("./preview-frames.ts").PreviewFramesService; readonly vetted?: import("./vetted.ts").VettedOriginals; readonly folders?: import("./linked-folders.ts").LinkedFolders; readonly rootDirs?: () => import("./roots.ts").RootDirs; readonly hashFill?: import("./hash-fill.ts").HashFill; readonly legacyRelink?: import("./legacy-relink.ts").LegacyRelink; readonly refresh?: () => import("./refresh.ts").AutoRefresh | undefined; readonly bindRefresh?: (policy: import("./refresh-wiring.ts").RefreshPolicy) => void; readonly declined?: import("./declined.ts").DeclinedFiles }>()("finisherd/MediaProxy") {}
+export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly frames?: import("./frames.ts").FramesService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings; readonly assetUrls?: import("./cap-tokens.ts").AssetUrlService; readonly fontUrls?: import("./font-url.ts").FontUrlService; readonly previewFrames?: import("./preview-frames.ts").PreviewFramesService; readonly vetted?: import("./vetted.ts").VettedOriginals; readonly folders?: import("./linked-folders.ts").LinkedFolders; readonly rootDirs?: () => import("./roots.ts").RootDirs; readonly hashFill?: import("./hash-fill.ts").HashFill; readonly legacyRelink?: import("./legacy-relink.ts").LegacyRelink; readonly refresh?: () => import("./refresh.ts").AutoRefresh | undefined; readonly bindRefresh?: (policy: import("./refresh-wiring.ts").RefreshPolicy) => void; readonly declined?: import("./declined.ts").DeclinedFiles; readonly refreshed?: (projectId: string) => import("./refresh-after.ts").Refreshed[] }>()("finisherd/MediaProxy") {}
 
 /**
  * `e` with the absolute `path` of asset `asset`'s file kept out of it (Task 15's review): fin-node's
@@ -497,5 +499,10 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
       }),
     ).catch(() => undefined);
 
-  return { request, status, ensure, source, asset: assetFacts, used: usedHere };
+  const changedHere = (projectId: string, assets: ReadonlyArray<string>, branch?: string): Promise<void> => {
+    for (const id of assets) usedIds.delete(`${projectId}\0${id}`);
+    return usedHere(projectId, assets, branch);
+  };
+
+  return { request, status, ensure, source, asset: assetFacts, used: usedHere, changed: changedHere };
 }

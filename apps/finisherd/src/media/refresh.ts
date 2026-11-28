@@ -42,6 +42,7 @@ import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { type AssetRecord, type RefreshDeps, type RefreshHeld, refreshOp } from "./refresh-op.ts";
 import { assetFile } from "./roots.ts";
 import type { DeclinedFiles } from "./declined.ts";
+import type { RefreshDone } from "./refresh-after.ts";
 import { type FileId, fileIdOf, type UnconfinedSessions, type VettedOriginals, type VettedRow } from "./vetted.ts";
 
 /** The author of an automatic refresh. */
@@ -65,6 +66,8 @@ export interface AutoRefreshDeps extends RefreshDeps {
   readonly inSession: (projectId: string, branch: string) => Effect.Effect<boolean, FinError>;
   readonly log?: (message: string) => void;
   readonly clock?: () => number;
+  /** Task 29: a refresh committed (its notice, the old content pinned: `refresh-after.ts`). */
+  readonly refreshed?: (done: RefreshDone) => Promise<void> | void;
 }
 
 /** An asset a refresh did not take on its own, and why (Task 28 lists it). */
@@ -340,6 +343,7 @@ export class AutoRefresh {
     if (!("refreshed" in o)) return undefined;
     // The row moves to the new file (`how: refresh`): its path, and the identity the probe read.
     this.#deps.vetted.refreshed(projectId, asset, { path: row.path, fileId: ident, fingerprint: o.fingerprint, by: "system" });
+    await Promise.resolve(this.#deps.refreshed?.({ projectId, branch, asset, txId: o.txId, from: fingerprint, to: o.fingerprint, fromDuration: record.duration, toDuration: o.probed.duration ?? undefined, path: row.path })).catch((e: unknown) => this.#log(`media: after the refresh of asset ${asset}: ${e instanceof Error ? e.message : String(e)}`));
     return { asset, refreshed: { txId: o.txId, fingerprint: o.fingerprint, rev: o.rev } };
   }
 

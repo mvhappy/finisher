@@ -374,6 +374,20 @@ impl Index {
         Ok(n as u64)
     }
 
+    /// Pins every entry made from the source with `fingerprint` for `holder`; how many it
+    /// pinned that it did not hold already.
+    pub fn pin_fingerprint(&self, fingerprint: &str, holder: &str) -> Result<u64, CoreError> {
+        let n = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO pins (key, holder) \
+                 SELECT key, ?2 FROM entries WHERE fingerprint = ?1",
+                params![fingerprint, holder],
+            )
+            .map_err(db)?;
+        Ok(n as u64)
+    }
+
     /// Pins every entry serving `project` for `project:<project>`.
     pub fn pin_project(&self, project: &str) -> Result<u64, CoreError> {
         self.conn

@@ -7,7 +7,8 @@
 //! Pins: holders are `job:<id>` (an entry a running job reads, released by the kind's end hook)
 //! and `project:<id>` (entries serving a project open on this server: [`Cache::pin_project`]
 //! when it opens, [`Cache::unpin_project`] when it closes; an entry committed for an open
-//! project is pinned for it at once). No pin outlives a server run: the open clears them, and
+//! project is pinned for it at once), and `refresh:<txId>` (an automatic refresh's old
+//! content: [`Cache::pin_fingerprint`], 6E Task 29). No pin outlives a server run: the open clears them, and
 //! the server pins again what it opens ("rebuilt at start for open projects").
 
 // The cache's own directories under server data, never a library path.
@@ -87,9 +88,11 @@ pub fn check_projects(projects: &[String]) -> Result<Vec<String>, CoreError> {
     Ok(out)
 }
 
-/// A pin holder: `job:<id>`, `project:<id>` or `http:<id>` (an entry file being served, 6B-1 Task 17).
+/// A pin holder: `job:<id>`, `project:<id>`, `http:<id>` (an entry file being served, 6B-1
+/// Task 17) or `refresh:<txId>` (an automatic refresh's old content, kept while it can be
+/// undone: 6E Task 29).
 pub fn check_holder(holder: &str) -> Result<(), CoreError> {
-    let ok = ["job:", "project:", "http:"]
+    let ok = ["job:", "project:", "http:", "refresh:"]
         .iter()
         .find_map(|p| holder.strip_prefix(p))
         .is_some_and(valid_id);
@@ -98,7 +101,7 @@ pub fn check_holder(holder: &str) -> Result<(), CoreError> {
     } else {
         Err(bad(
             "holder",
-            "a pin holder is job:<id>, project:<id> or http:<id>",
+            "a pin holder is job:<id>, project:<id>, http:<id> or refresh:<id>",
         ))
     }
 }
@@ -242,6 +245,13 @@ impl Cache {
     pub fn unpin(&mut self, key: &str, holder: &str) -> Result<bool, CoreError> {
         check_holder(holder)?;
         Ok(self.index.unpin(Some(key), holder)? > 0)
+    }
+
+    /// Pins every entry made from the source with `fingerprint` for `holder` (6E Task 29: an
+    /// automatic refresh's old content); how many it newly pinned.
+    pub fn pin_fingerprint(&mut self, fingerprint: &str, holder: &str) -> Result<u64, CoreError> {
+        check_holder(holder)?;
+        self.index.pin_fingerprint(fingerprint, holder)
     }
 
     /// Removes every pin `holder` has (a job's end); how many.

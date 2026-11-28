@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { SCHEMA_VERSION } from "@finisher/core-types";
+import { type CommittedTx, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll } from "vitest";
@@ -13,6 +13,8 @@ import { toFinError } from "../../src/errors.ts";
 import { AutoRefresh, type AutoRefreshDeps } from "../../src/media/refresh.ts";
 import { fileIdOf, UnconfinedSessions, VettedOriginals } from "../../src/media/vetted.ts";
 import { DeclinedFiles } from "../../src/media/declined.ts";
+import { RefreshAftermath } from "../../src/media/refresh-after.ts";
+import type { MediaCache } from "@finisher/fin-node";
 
 export let work: string;
 const engines: Engine[] = [];
@@ -101,6 +103,13 @@ export async function setup(opts: Setup = {}) {
   now += 1_000;
   const roots = { project: dir, libraries: {}, folders: { [FOLDER]: folder } };
   const commits: Array<{ author: string; ops: Array<Record<string, unknown>> }> = [];
+  // 6E Task 29: what follows a refresh (the notice, the status list, the pins, an undo's decline).
+  const logs: string[] = [];
+  let mediaCache: MediaCache | undefined;
+  const after = new RefreshAftermath({ cache: () => mediaCache, declined, vetted, log: (m) => logs.push(m), clock });
+  const useCache = (c: MediaCache) => {
+    mediaCache = c;
+  };
   const writeRoots: string[] = [];
   const protectedIds: string[] = [];
   const sessionBranches: string[] = [];
@@ -130,7 +139,10 @@ export async function setup(opts: Setup = {}) {
             const m = meta === undefined ? undefined : JSON.stringify(meta);
             const done = JSON.parse(await (dryRun ? engine.planCommit(JSON.stringify(t), undefined, m) : engine.commit(JSON.stringify(t), undefined, m)));
             // Only what committed: a refused or planned commit records nothing.
-            if (!dryRun) commits.push(t);
+            if (!dryRun) {
+              commits.push(t);
+              after.committed(engine.projectId, done);
+            }
             return done;
           },
           catch: toFinError,
@@ -146,6 +158,8 @@ export async function setup(opts: Setup = {}) {
     protectedBranches: () => protectedIds,
     inSession: (_: string, b: string) => Effect.succeed(sessionBranches.includes(b)),
     clock,
+    log: (m: string) => logs.push(m),
+    refreshed: (d: Parameters<RefreshAftermath["done"]>[0]) => after.done(d),
   } as unknown as AutoRefreshDeps;
   const auto = new AutoRefresh(deps);
   const snapshot = async () => JSON.parse(await engine.snapshot("main")) as { rev: number; project: { assets: Record<string, AssetJson> } };
@@ -155,7 +169,13 @@ export async function setup(opts: Setup = {}) {
   const tick = (ms = 1_000) => {
     now += ms;
   };
-  return { deps, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick, setOnSnapshot };
+  /** A history call on the engine (`undo` or `redo` on the refresh's stack), its records told to the aftermath as the registry's `onCommitted` would. */
+  const history = async (op: "undo" | "redo", req: Record<string, unknown>) => {
+    const r = JSON.parse(await engine[op](JSON.stringify({ branch: "main", ...req }))) as { committed: CommittedTx[] };
+    for (const c of r.committed) after.committed(engine.projectId, c);
+    return r;
+  };
+  return { deps, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick, setOnSnapshot, serverData, logs, after, useCache, history };
 }
 
 
