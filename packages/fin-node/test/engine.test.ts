@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "@finisher/core-types";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Engine, type FinNodeError, probe, testHooks } from "../index.js";
+import { native } from "../native.js";
 import { minted, Tag } from "./tagged.ts";
 
 let tmp: string;
@@ -97,6 +98,14 @@ describe("Engine", () => {
     expect(ids(await engine.logOfAsset("main", b, undefined, 2))).toEqual([["tx-3", 3], ["tx-5", 5]]);
     expect(ids(await engine.logOfAsset("main", b, 3, 2))).toEqual([["tx-b", 2]]);
     expect(JSON.parse(await engine.logOfAsset("main", a, undefined, 1)).head).toBe(5);
+    // An absent `before` reaches the native call as `null`, as `log`'s does.
+    const spy = vi.spyOn(native.Engine.prototype, "logOfAsset");
+    try {
+      await engine.logOfAsset("main", a, undefined, 1);
+      expect(spy.mock.calls.at(-1)).toEqual(["main", a, null, 1]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test("snapshotAt reads the project after an earlier rev, and refuses one past the head", async () => {
