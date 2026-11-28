@@ -136,7 +136,7 @@ export function changedLines(listing: MediaRefreshListing | undefined): string[]
   const lines = [`${assets.length} original(s) changed on disk:`];
   for (const a of assets) {
     const differs = (a.differs ?? []).map((d) => `${d.what} ${d.from} → ${d.to}`);
-    const what = a.refusal !== undefined ? `${a.refusal.notice}: fin asset refresh ${a.asset} --keep` : a.auto === true ? "refreshes on its own" : `fin asset refresh ${a.asset}`;
+    const what = a.refusal !== undefined ? `${a.refusal.notice}: fin asset refresh ${a.asset} --relink or --keep` : a.auto === true ? "refreshes on its own" : `fin asset refresh ${a.asset}`;
     lines.push(safe(`  ${a.asset}: ${differs.length === 0 ? "its content" : differs.join(", ")} (${what})`));
   }
   return lines;

@@ -210,6 +210,8 @@ fn the_host_announces_the_built_rows() {
             "model:mask.move",
             "model:mask.drop",
             "model:common.masks",
+            // Model schema 14 (6E Task 28, OD2d): `item.relink`.
+            "model:item.relink",
         ])
     );
 }

@@ -166,19 +166,20 @@ fn caption(id: &str, at: i64) -> Op {
 /// version.)
 #[test]
 fn the_step_is_additive_but_the_floor_is_raised_by_the_later_breaking_steps() {
-    assert_eq!(fin_core::REAL_SCHEMA_VERSION, 13);
+    assert_eq!(fin_core::REAL_SCHEMA_VERSION, 14);
     assert_eq!(step_class(9), Some(StepClass::Additive));
     assert_eq!(step_class(10), Some(StepClass::Breaking));
     assert_eq!(step_class(12), Some(StepClass::Breaking));
+    assert_eq!(step_class(13), Some(StepClass::Breaking));
     #[cfg(not(feature = "test-skew-breaking"))]
     {
-        assert_eq!(fin_core::MIN_READER_SCHEMA, 13);
+        assert_eq!(fin_core::MIN_READER_SCHEMA, 14);
         let (_, rec) = pinned();
         let v: Value = serde_json::from_slice(&encode_record(&rec.record)).unwrap();
         assert_eq!(v["schemaVersion"], json!(S));
         // Omitted while the floor equals the version; the additive skew build (#317) writes
         // one version up and so stamps 13.
-        let want = (S > 13).then(|| json!(13));
+        let want = (S > 14).then(|| json!(14));
         assert_eq!(v.get(RECORD_FLOOR_KEY).cloned(), want);
     }
 }

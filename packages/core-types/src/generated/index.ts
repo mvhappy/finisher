@@ -616,6 +616,9 @@ export type Op =
   | (MaskDrop & {
       op: "mask.drop";
     })
+  | (ItemRelink & {
+      op: "item.relink";
+    })
   | {
       asset: string;
       at: Rational;
@@ -1456,10 +1459,12 @@ export type PlanValue =
       asset: string;
     };
 /**
+ * Which fade a [`Shape`] is.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ShapeKind2".
+ * via the `definition` "AudioShapeKind".
  */
-export type ShapeKind2 = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
+export type AudioShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "VideoCodec".
@@ -5762,6 +5767,18 @@ export interface MaskDrop {
   mask: string;
 }
 /**
+ * `item.relink`: points `item` (a clip or an image item) at `asset`, another asset of the
+ * kind it shows; its id, place, source range, effects and keyframes stay. The source range
+ * fitting the new asset is policy.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ItemRelink".
+ */
+export interface ItemRelink {
+  asset: string;
+  item: string;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CliCommand".
  */
@@ -6987,7 +7004,7 @@ export interface CurveTerm {
  */
 export interface Shape {
   curve: Curve;
-  kind: ShapeKind2;
+  kind: AudioShapeKind;
   /**
    * @minItems 2
    * @maxItems 2
@@ -15877,4 +15894,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;

@@ -35,7 +35,7 @@ const encoder = (backend: string, cls: EncoderCaps["class"], hw: boolean, adapte
 });
 
 // The hardware encoder of these fixtures is VideoToolbox's (on an AMD adapter, to exercise the
-// keys): `mf-hw` is not qualified until 6E Task 33 (`mf_hw_is_not_qualified_yet`).
+// keys); Windows' hardware MFTs have their own row (`mf_hw_and_dx12_are_checked`).
 const answer = (envId = "e1", qualityCheck: number | null = 1): MediaCapabilities =>
   ({
     codecs: [],
@@ -344,27 +344,26 @@ describe("media.encoderQuality (6E Task 30)", () => {
     expect(row(v2.annotate(answer("e1", 2)), "videotoolbox")?.exportQuality).toBeUndefined();
   });
 
-  test("mf_hw_is_not_qualified_yet", async () => {
-    // Until 6E Task 33 (#146): Media Foundation's vendor MFT has no H.264 level or peak-rate
-    // handling, so a Windows answer's `mf-hw` row gets no check and no `exportQuality`, and
-    // exports stay on `mf-ms`.
+  test("mf_hw_and_dx12_are_checked", () => {
+    // 6E Task 33 (#825): Media Foundation's H.264 exports signal the level the export derives and
+    // keep peaks within it, so a GPU vendor's MFT (`mf-hw`) and Microsoft's AVC DX12 encoder
+    // (`mf-dx12`) are checked like any hardware encoder: both are submitted, a pass is kept and
+    // served, and Microsoft's software MFT (`mf-ms`) never is.
     const windows = (): MediaCapabilities =>
-      ({ ...answer(), encoders: [encoder("mf-hw", "gpu", true), encoder("mf-ms", "os", false, false), encoder("svt-av1", "software", false, false)] }) as MediaCapabilities;
-    const submitted: string[] = [];
-    const engine = {
-      submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
-      wait: () => Effect.never,
-    } as never;
-    const q = encoderQuality({ serverData: serverData(), engine, now: () => AT });
-    expect(q.unchecked(windows())).toEqual([]);
-    q.answered(windows());
-    expect(submitted).toEqual([]);
-    expect(q.checking({ ...windows(), encoders: [encoder("mf-hw", "gpu", true)] } as MediaCapabilities, "h264")).toEqual([]);
-    expect(await Effect.runPromise(q.requalify(windows()))).toBeUndefined();
-    // A passing check (from an older server, say) is neither kept nor served.
+      ({ ...answer(), encoders: [encoder("mf-hw", "gpu", true), encoder("mf-dx12", "gpu", true), encoder("mf-ms", "os", false, false), encoder("svt-av1", "software", false, false)] }) as MediaCapabilities;
+    const q = encoderQuality({ serverData: serverData(), now: () => AT });
+    expect(q.unchecked(windows())).toEqual([
+      { backend: "mf-hw", codec: "h264" },
+      { backend: "mf-dx12", codec: "h264" },
+    ]);
     const r = result(true);
-    q.record(windows(), { ...r, checks: [{ ...r.checks[0]!, backend: "mf-hw", class: "gpu" }] });
-    expect(row(q.annotate(windows()), "mf-hw")?.exportQuality).toBeUndefined();
+    const check = (backend: string, psnr: number) => ({ ...r.checks[0]!, backend, class: "gpu" as const, worst: { psnr, ssim: 0.995 } });
+    q.record(windows(), { ...r, checks: [check("mf-hw", 50.4), check("mf-dx12", 47.1)] });
+    const a = q.annotate(windows());
+    expect(row(a, "mf-hw")?.exportQuality).toEqual({ pass: true, psnr: 50.4, ssim: 0.995, at: "2026-11-18T16:00:00.000Z" });
+    expect(row(a, "mf-dx12")?.exportQuality).toEqual({ pass: true, psnr: 47.1, ssim: 0.995, at: "2026-11-18T16:00:00.000Z" });
+    expect(row(a, "mf-ms")?.exportQuality).toBeUndefined();
+    expect(q.unchecked(windows())).toEqual([]);
   });
 
   describe("a result is kept only under the row on the adapter the check ran on (Windows dual GPU)", () => {

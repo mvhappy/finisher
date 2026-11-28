@@ -130,6 +130,7 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         Op::AssetAdd { .. }
         | Op::ItemDelete { .. }
         | Op::ItemSlip { .. }
+        | Op::ItemRelink { .. }
         | Op::ItemLink { .. }
         | Op::ItemUnlink { .. }
         | Op::TransitionSet { .. }

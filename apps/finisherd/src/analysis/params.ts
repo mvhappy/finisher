@@ -27,7 +27,7 @@ function merge(base: unknown, over: unknown): unknown {
 }
 
 const refused = (message: string, problems?: unknown): FinError =>
-  finError("INVALID_REQUEST", message, { field: "params", reason: "schema", ...(problems === undefined ? {} : { problems }) }, "send params the analyzer's schema accepts (fin analysis analyzers lists them)");
+  finError("INVALID_REQUEST", message, { field: "params", reason: "schema", ...(problems === undefined ? {} : { problems }) }, "send params the analyzer's schema accepts (its plugin's manifest declares it; the problems say what differs)");
 
 /** Checkers per analyzer and its schema (compiled once each). */
 const checkers = new WeakMap<object, PluginCommandArgs>();

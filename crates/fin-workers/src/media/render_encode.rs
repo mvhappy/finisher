@@ -49,9 +49,10 @@ use fin_codecs::{
     EncodedPacket, EncoderConfig, EncoderSession, FallbackReason, Fed, Gop, Output, ProbeResult,
     RateControl, RawFrame, open_encoder,
 };
-use fin_container::{Mp4Options, Mp4Writer, TrackRef, VideoTrackConfig};
+use fin_container::{CodecConfig, Mp4Options, Mp4Writer, TrackRef, VideoTrackConfig};
 use fin_core::{CoreError, Rational};
 use fin_media::backend::{BackendEntry, EncodePurpose};
+use fin_media::export::choose::EXPORT_HELD_BACK;
 use fin_media::export::fit;
 use fin_media::export::template::FormatTemplate;
 use fin_media::jobs::render::{FellBack, RenderPurpose};
@@ -135,7 +136,9 @@ pub fn export_config(
 /// takes as software whose own `hw()` is true is replaced by its software-held variant
 /// (`EncoderBackend::software`), and dropped without one.
 /// `PLAN_MISMATCH {reason: encoderQuality, backend, stale}` for a listed one whose check does not
-/// match (`stale`: `checkVersion`, `adapter` or `environment`, the first that differs).
+/// match (`stale`: `checkVersion`, `adapter` or `environment`, the first that differs). A
+/// hardware encoder the export choice holds back (`choose::EXPORT_HELD_BACK`, the one switch:
+/// 6E Task 33) is never kept and its row never checked, whatever the plan lists.
 pub fn qualified_only_in(
     caps: &ProbeResult,
     codec: VideoCodec,
@@ -148,7 +151,8 @@ pub fn qualified_only_in(
         e.entry().class == VendorClass::Gpu
             || software.map_or(e.hw(), |s| !s.iter().any(|n| n == e.entry().name))
     };
-    for e in caps.encoders().iter().filter(|e| hardware(e.as_ref())) {
+    let held = |e: &dyn fin_codecs::EncoderBackend| EXPORT_HELD_BACK.contains(&e.entry().name);
+    for e in (caps.encoders().iter()).filter(|e| hardware(e.as_ref()) && !held(e.as_ref())) {
         let name = e.entry().name;
         let Some(q) = qualified
             .iter()
@@ -191,7 +195,7 @@ pub fn qualified_only_in(
         if hardware(e.as_ref()) {
             let listed =
                 (qualified.iter()).any(|q| q.backend == e.entry().name && q.codec == codec);
-            return (!software_only && listed).then(|| e.clone());
+            return (!software_only && listed && !held(e.as_ref())).then(|| e.clone());
         }
         if e.hw() {
             e.software()
@@ -334,13 +338,39 @@ fn write(
     Ok(())
 }
 
+/// The level measure of an H.264 export's or QA render's stream (6E Task 33; review finding 2:
+/// every encoder's, held to the level its own record signals, at the mux's decode times);
+/// `None` for anything else, an error for a record it cannot hold to its level.
+fn measure(
+    entry: &BackendEntry,
+    cfg: &EncoderConfig,
+    config: &CodecConfig,
+    timescale: u32,
+) -> Result<Option<fin_codecs::fit::Measure>, CoreError> {
+    let export = matches!(cfg.purpose, EncodePurpose::Export | EncodePurpose::QaRender);
+    let (CodecConfig::Avc { avcc }, VideoCodec::H264, true) = (config, cfg.codec, export) else {
+        return Ok(None);
+    };
+    let mbs = u64::from(cfg.size.width.div_ceil(16)) * u64::from(cfg.size.height.div_ceil(16));
+    fin_codecs::fit::Measure::from_avcc(entry.name, avcc, mbs, u64::from(timescale)).map(Some)
+}
+
+/// What [`start`] made: the file, its video track, the audio track and the level measure.
+type Started<'a> = (
+    Mp4Writer<File>,
+    TrackRef,
+    Option<AudioMux<'a>>,
+    Option<fin_codecs::fit::Measure>,
+);
+
 /// A new output: the file made new, the video track, the audio track from its first packet.
 fn start<'a>(
     session: &mut EncoderSession,
     cfg: &EncoderConfig,
     mux: &ExportMux<'a>,
-) -> Result<(Mp4Writer<File>, TrackRef, Option<AudioMux<'a>>), CoreError> {
+) -> Result<Started<'a>, CoreError> {
     let config = session.config()?;
+    let measure = measure(session.entry(), cfg, &config, mux.track.timescale)?;
     let opts = Mp4Options {
         moov_reserve: mux.reserve,
         ..Mp4Options::default()
@@ -359,7 +389,7 @@ fn start<'a>(
         Some(a) => Some(AudioMux::new(a, &mut w)?),
         None => None,
     };
-    Ok((w, track, audio))
+    Ok((w, track, audio, measure))
 }
 
 /// One packet out: written, the audio caught up to it, the count reported.
@@ -369,6 +399,9 @@ struct Out<'s, 'a> {
     audio: Option<AudioMux<'a>>,
     t: &'s Track<'static>,
     next: u64,
+    /// The stream's level measure (`measure`): each sample checked before it is written, so
+    /// an export past its level stops at the access unit that breaks it.
+    measure: Option<fin_codecs::fit::Measure>,
     /// `test-hooks`: the frame whose packet is not written (`test_faults`).
     #[cfg(feature = "test-hooks")]
     drop: Option<u64>,
@@ -388,6 +421,14 @@ impl Out<'_, '_> {
         if dropped {
             self.next += 1;
         } else {
+            if let Some(m) = self.measure.as_mut() {
+                // The mux's decode time (`write`); no file claiming a level its stream breaks
+                // (the caller removes it on an error).
+                m.sample(
+                    (self.next as i64).saturating_mul(self.t.tick as i64),
+                    &p.data,
+                )?;
+            }
             write(&mut self.w, self.track, self.t, p, &mut self.next, entry)?;
         }
         if let Some(a) = self.audio.as_mut() {
@@ -414,13 +455,14 @@ fn pass(
     // Every pass (a restart's too) is vouched for before a frame is sent: a fallback that runs
     // on hardware the host did not qualify never encodes.
     vouch(session.entry(), modes(session), mux.qualified, cfg.codec)?;
-    let (w, track, audio) = start(session, cfg, mux)?;
+    let (w, track, audio, measure) = start(session, cfg, mux)?;
     let mut out = Out {
         w,
         track,
         audio,
         t: &mux.track,
         next: 0,
+        measure,
         #[cfg(feature = "test-hooks")]
         drop: super::test_faults::drop_last_video().then(|| frames.saturating_sub(1)),
     };

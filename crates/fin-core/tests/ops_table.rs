@@ -487,6 +487,14 @@ fn every_variant() -> Vec<Op> {
     ] {
         ops.push(serde_json::from_value(v).unwrap());
     }
+    // Plan 6E Task 28 (OD2d): a relink.
+    ops.push(
+        fin_core::ItemRelink {
+            item: "c1".into(),
+            asset: "a2".into(),
+        }
+        .into(),
+    );
     // The test-only synthetic op (#317).
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     ops.push(
@@ -562,7 +570,8 @@ fn every_variant() -> Vec<Op> {
             | Op::MaskAdd(_)
             | Op::MaskUpdate(_)
             | Op::MaskMove(_)
-            | Op::MaskDrop(_) => {}
+            | Op::MaskDrop(_)
+            | Op::ItemRelink(_) => {}
             #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
             Op::SkewProbe(_) => {}
         }
