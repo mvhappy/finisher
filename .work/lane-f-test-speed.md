@@ -10,6 +10,7 @@ Status:
 - Done: #858 measurement script (Claude + Codex), #853 gates parallel (lane b).
 
 Next step:
+- Queue entry 20261128T115807Z-lane-f-test-speed (a705841a5, closes #854): after a restart, re-run `land wait`.
 - Option A on every machine (dotfiles e70680a); orch to have each machine run chezmoi update.
 - Real-work pilot comparison: b's first cut (06:56-13:04) has 17 cargo runs, too thin; b reruns
   its driver after a busy afternoon, then the table goes into plan Task 7.
