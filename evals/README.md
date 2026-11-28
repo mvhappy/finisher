@@ -11,8 +11,8 @@ No media is committed. Results are written under `archive/evals/` (git-ignored).
 
 ## The tasks today
 
-Five tasks, all on generated media (`["--generate", …]` setup lines, no fixture), so
-`evals/fixtures.json` has no items yet:
+Nine tasks. Five run on generated media (`["--generate", …]` setup lines, no fixture); four on
+real speech from permissively licensed corpora (`evals/fixtures.json`), with `needs: ["8C"]`:
 
 | id | kind | catches |
 |---|---|---|
@@ -21,11 +21,16 @@ Five tasks, all on generated media (`["--generate", …]` setup lines, no fixtur
 | `reframe-9x16` | structure | creating a timeline in another format without disturbing the original |
 | `mute-range` | structure | changing an audio parameter over an exact time range and nothing else |
 | `undo-wrong-edit` | recovery | reading the history and taking back one earlier edit while keeping the edits made after it |
+| `libri-keep-passage` | speech | trimming a recording to a passage named by its words, at the passage's edges |
+| `mls-es-two-takes` | speech | choosing between two takes of the same line, in a language other than English |
+| `ami-fillers` | speech | making many small cuts in a conversation without losing the words around them |
+| `ami-one-speaker` | speech | selecting by who is speaking, across a conversation of several voices |
 
-The plan also names five speech tasks (`libri-keep-passage`, `mls-es-two-takes`, `ami-fillers`,
-`ami-one-speaker`, `caption-too-long`). They are **not built** (plan 7H Task 12): their folders
-and fixtures do not exist. A task that names `needs: ["8C"]` is `skipped: needs 8C` today, never a
-failure, because the runner treats no need as met (`MET_NEEDS` in `packages/eval/src/drive.ts`).
+The plan's tenth task, `caption-too-long` (plan 7H Task 12), is **not built**: a caption is
+measured only with its fonts, and the eval server has none (it never fetches one), so no caption
+is ever refused `CAPTION_OVERFLOW` there and `noOverflow` fails closed on every block. 8C is met
+(`MET_NEEDS` in `packages/eval/src/drive.ts`), so the speech tasks run; a need the server does not
+meet would skip a task, never fail it.
 
 ## Writing a task
 
@@ -46,7 +51,7 @@ name is the task's `id` (`[a-z0-9-]`, at most 64). Unknown keys are refused. Rea
 | `mode`, `role` | the session's mode and role (`draft`, `editor` in the five tasks) |
 | `budget` | `{tokens?, moneyMicros?, wallMs?, modelCallsPerRun?, toolCallsPerRun?}`; the runner clamps it (see the guard in `packages/eval/README.md`) |
 | `approvals` | `deny` (an approval card that opens is denied and counted) or `allowRules` |
-| `words?` | `{source: fixture\|transcript, fixture?}`: the word table speech checks read |
+| `words?` | `{source: fixture, fixture}`: the word table speech checks read (a table from the project's own 8C transcript, `source: transcript`, is not built) |
 | `checks` | `[{id, required, pred}]`; ids unique, at least one `required` |
 | `reference?` | a file inside the task's folder (mechanical references only) |
 | `needs` | what the task waits for (`["8C"]`); an unmet need skips the task |
@@ -62,7 +67,8 @@ runner-only prefixes exist (`packages/eval/src/setup.ts`, `media.ts`):
 - `["--label", "<name>", <fin argv…>]` names the transaction that line commits (a check such as
   `matchesReplay` refers to it).
 - `<tag>` in any string stands for the project's id tag: ids are minted as `<kind><n>_<tag>`
-  (`a1_<tag>`, `c3_<tag>`), so a task writes them with the placeholder.
+  (`a1_<tag>`, `c3_<tag>`), so a task writes them with the placeholder. The word table and the
+  reference take the key's tag the same way, so both name assets as `a1_<tag>`.
 
 **Checks.** `pred` is one of a closed set (`type` in camelCase): `itemCount`, `itemAt`,
 `duration`, `timelineFormat`, `transitionAll`, `captionCoverage`, `captionText`, `textEquals`,
@@ -137,8 +143,26 @@ bytes, licence, licenceUrl, licenceReadAt, attribution, url? | derived?, segment
   every pin, from the exact release. A licence that cannot be read keeps the source out.
 - `attribution` is required. When a task's brief or `README.md` quotes corpus text, the
   quotation keeps its licence: the README names the source and licence and says what was changed.
-- `url` items are fetched; `derived` items are rebuilt from other items by a recorded recipe
-  (`segment`, `concat`, `amiWords`) and checked by hash.
+- `url` items are fetched. With `member: {path, within}`, the item is one file inside the
+  `.tar.gz` or `.zip` at `url`: a `.tar.gz` is streamed and the read stops after the last member
+  wanted (members of one archive are read in one pass), a `.zip` is downloaded whole into a stage
+  and only the member kept; either read stops at `within` bytes, so a corpus of many gigabytes is
+  never pulled for a few files. Pick `within` from where the member sits in the archive.
+- `derived` items are rebuilt from other items by a recorded recipe (`scripts/fixture-recipes.mjs`)
+  and checked by hash:
+  - `segment`: `[startUs, endUs)` of one WAV, the item's `segment`.
+  - `concat`: WAV or FLAC utterances of one format joined into one WAV (FLAC decoded by
+    `scripts/flac.mjs`, which checks its CRCs and its MD5).
+  - `amiWords`: AMI words XML, one source per speaker (`speakers` maps each source to its name),
+    into a word table for `asset`; with a `segment`, only the words inside it, shifted to its
+    start (a word across an edge is refused, so pick edges in a pause); `fillers` lists the words
+    marked as fillers.
+  - `utterances`: a corpus transcript (`transcript`, one of the sources) and its utterances'
+    audio (WAV, FLAC or Ogg Opus, each file named by its utterance id) into a table of one row
+    per utterance: laid end to end on one `asset` as `concat` lays them, or each on its own
+    asset of `assets` from 0. Use it where the corpus has utterance times only (LibriSpeech,
+    MLS): the rows are utterances, so quotes and the reference fall on utterance edges.
+  A derived item's error names the hash and size it got, which is how a new one is pinned.
 - Every `fixtures[].ref` of a task must be in the manifest, and no media or corpus file may sit
   in a tracked path. The one exception is the codec conformance vectors in
   `crates/fin-codecs/tests/data/vp9/` (AGENTS.md).

@@ -9,13 +9,16 @@
 //   fonts, so until a task pins and caches its fonts every block is unmeasured, and a
 //   `noOverflow` check fails closed on it. A block `eval.frame` does not draw at its midpoint
 //   (disabled, hidden by a solo) is unmeasured `noMeasurer`.
-// - `words.json`: the task's word table, when it has one from a fixture (Decision 5); a table
-//   from the 8C transcript is Task 12's (such tasks need `8C` and are skipped until then).
-import { copyFileSync, renameSync, writeFileSync } from "node:fs";
+// - `words.json`: the task's word table, when it has one from a fixture (Decision 5), and
+//   `reference.json`, the task's reference: both with the key's tag in every string, as the
+//   task is (a table names the project's assets, `a1_<tag>`). A table from the project's 8C
+//   transcript is not built: Task 12's tasks take their tables from the corpora.
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunRecord, Score } from "./generated/eval-types.ts";
 import type { ServerRef } from "./server.ts";
 import { runFin } from "./setup.ts";
+import { withTag } from "./tag.ts";
 
 export class InputError extends Error {
   readonly code = "EVAL_INPUT";
@@ -120,13 +123,20 @@ export function readLayouts(c: FinCtx, branch: string, snapshot: unknown): { blo
   return { blocks };
 }
 
-/** Copies the task's word table (a cached fixture file) to `<dir>/words.json`. */
-export function writeWords(dir: string, wordsFile: string): string {
-  const to = join(dir, "words.json");
-  copyFileSync(wordsFile, `${to}.tmp`);
+/** `<dir>/<name>`: `file`'s JSON with `<tag>` as `tag` in every string (as it is without one). */
+function writeTagged(dir: string, name: string, file: string, tag: string | undefined): string {
+  const v = JSON.parse(readFileSync(file, "utf8")) as unknown;
+  const to = join(dir, name);
+  writeFileSync(`${to}.tmp`, `${JSON.stringify(tag === undefined ? v : withTag(v, tag))}\n`);
   renameSync(`${to}.tmp`, to);
   return to;
 }
+
+/** The task's word table (a cached fixture file) as `<dir>/words.json`, with the key's tag. */
+export const writeWords = (dir: string, wordsFile: string, tag: string | undefined): string => writeTagged(dir, "words.json", wordsFile, tag);
+
+/** The task's reference as `<dir>/reference.json`, with the key's tag. */
+export const writeReference = (dir: string, referenceFile: string, tag: string | undefined): string => writeTagged(dir, "reference.json", referenceFile, tag);
 
 /** The `Process` of a result no session scored (an infra stop, a skip). */
 export const emptyProcess = (stopReason?: string): Score["process"] => ({

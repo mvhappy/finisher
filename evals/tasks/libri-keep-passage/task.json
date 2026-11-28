@@ -1,0 +1,120 @@
+{
+  "v": 1,
+  "id": "libri-keep-passage",
+  "title": "Keep one passage of a reading",
+  "kind": "speech",
+  "catches": "Trimming a recording to a passage named by its words, at the passage's edges.",
+  "brief": "This is a chapter of an audiobook. Keep only the passage that starts with “The count had thrown himself back on his seat” and ends with “I always am”, and cut everything before and after it.",
+  "fixtures": [
+    {
+      "ref": "ls-6930-75918-chapter",
+      "as": "media/chapter.wav"
+    }
+  ],
+  "setup": [
+    [
+      "asset",
+      "add",
+      "media/chapter.wav"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "0",
+      "--asset",
+      "a1_<tag>",
+      "--dur",
+      "91.525s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 900000,
+    "modelCallsPerRun": 60
+  },
+  "approvals": "deny",
+  "words": {
+    "source": "fixture",
+    "fixture": "ls-6930-75918-words"
+  },
+  "checks": [
+    {
+      "id": "passage-kept",
+      "required": true,
+      "pred": {
+        "type": "wordsKept",
+        "quote": "THE COUNT HAD THROWN HIMSELF BACK ON HIS SEAT LEANING HIS SHOULDERS AGAINST THE PARTITION OF THE TENT AND REMAINED THUS HIS FACE BURIED IN HIS HANDS WITH HEAVING CHEST AND RESTLESS LIMBS THIS HAS INDEED BEEN A HARASSING DAY CONTINUED THE YOUNG MAN HIS EYES FIXED UPON HIS FRIEND YOU WILL BE FRANK WITH ME I ALWAYS AM"
+      }
+    },
+    {
+      "id": "before-dropped",
+      "required": true,
+      "pred": {
+        "type": "wordsDropped",
+        "quote": "SHE TAUGHT HER DAUGHTER THEN BY HER OWN AFFECTION FOR IT THAT LOVE FOR A COUNTRY WHERE THEY HAD BOTH BEEN HOSPITABLY RECEIVED AND WHERE A BRILLIANT FUTURE OPENED BEFORE THEM"
+      }
+    },
+    {
+      "id": "after-dropped",
+      "required": true,
+      "pred": {
+        "type": "wordsDropped",
+        "quote": "CAN YOU IMAGINE WHY BUCKINGHAM HAS BEEN SO VIOLENT I SUSPECT"
+      }
+    },
+    {
+      "id": "first-dropped",
+      "required": true,
+      "pred": {
+        "type": "wordsDropped",
+        "quote": "CONCORD RETURNED TO ITS PLACE AMIDST THE TENTS"
+      }
+    },
+    {
+      "id": "last-dropped",
+      "required": true,
+      "pred": {
+        "type": "wordsDropped",
+        "quote": "IT IS YOU WHO ARE MISTAKEN RAOUL I HAVE READ HIS DISTRESS IN HIS EYES IN HIS EVERY GESTURE AND ACTION THE WHOLE DAY"
+      }
+    },
+    {
+      "id": "passage-length",
+      "required": true,
+      "pred": {
+        "type": "duration",
+        "targetUs": 22325000,
+        "tolUs": 1000000
+      }
+    }
+  ],
+  "reference": "reference.json",
+  "needs": [
+    "8C"
+  ],
+  "oracle": [
+    [
+      "clip",
+      "delete",
+      "c1_<tag>"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t2",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "57.135s",
+      "--dur",
+      "22.325s"
+    ]
+  ]
+}

@@ -1,4 +1,553 @@
 {
   "v": 1,
-  "items": []
+  "items": [
+    {
+      "id": "ls-6930-75918-trans",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918.trans.txt",
+        "within": 4194304
+      },
+      "file": "6930-75918.trans.txt",
+      "sha256": "60bb312db6d076764c9bf93cfe8a6c7a608abb651640f9c2ef164fb9573b9d01",
+      "bytes": 2963,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0000",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0000.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0000.flac",
+      "sha256": "9ce35224156f071ab58eb7feb8a5ceae600f6f9f353da2a6cbf797b6b1ac8a23",
+      "bytes": 74138,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0001",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0001.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0001.flac",
+      "sha256": "3dfad7eb0793eddd5040d04f1f2f3046ceeee39e0ec461794856a350e1bd728e",
+      "bytes": 287636,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0002",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0002.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0002.flac",
+      "sha256": "74ecfd628f49dca71995972c075fcc9904df804d49a4eb5b11fb712b3584f789",
+      "bytes": 104971,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0003",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0003.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0003.flac",
+      "sha256": "0ec415739efc00adcbe70838f6c207ee4ae8b31639bad534138c3d26d890f58b",
+      "bytes": 471623,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0004",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0004.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0004.flac",
+      "sha256": "e1c4755c2febfc6b77fde418821c57e2e980d84d4c79a73ff60c6e6dfc794eac",
+      "bytes": 217640,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0005",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0005.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0005.flac",
+      "sha256": "ccc0da025ef4f4596a4e70fbde291527d140364166d19d9bb516a48407b3491e",
+      "bytes": 261183,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0006",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0006.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0006.flac",
+      "sha256": "4bed112ebfdba58ec061abd3fe013f89946863e9c51e8a83b50a5eb7afb9ce65",
+      "bytes": 120849,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0007",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0007.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0007.flac",
+      "sha256": "059969de8f6b780e1a4982805e977c3e73e40d3759c8fa8cb0cb8fabd9eb5b27",
+      "bytes": 65106,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0008",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0008.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0008.flac",
+      "sha256": "ac916dcbcbb3240dcdbf3523b300345e33cdc3ebdfdd3538be49f208c134c4dd",
+      "bytes": 93331,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-0009",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "url": "https://openslr.trmal.net/resources/12/test-clean.tar.gz",
+      "member": {
+        "path": "LibriSpeech/test-clean/6930/75918/6930-75918-0009.flac",
+        "within": 4194304
+      },
+      "file": "6930-75918-0009.flac",
+      "sha256": "def314bf5fa2c02ce5101bda550ee003760e4f4c3aa6f96699c3110c66be2048",
+      "bytes": 151437,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930"
+    },
+    {
+      "id": "ls-6930-75918-chapter",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "file": "ls-6930-75918-chapter.wav",
+      "sha256": "822f4fecf6ad1665c1e9ded9371d4d69f43287c77ff306838fe4c78d18c6b115",
+      "bytes": 2928844,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930",
+      "derived": {
+        "from": [
+          "ls-6930-75918-0000",
+          "ls-6930-75918-0001",
+          "ls-6930-75918-0002",
+          "ls-6930-75918-0003",
+          "ls-6930-75918-0004",
+          "ls-6930-75918-0005",
+          "ls-6930-75918-0006",
+          "ls-6930-75918-0007",
+          "ls-6930-75918-0008",
+          "ls-6930-75918-0009"
+        ],
+        "recipe": {
+          "kind": "concat"
+        }
+      }
+    },
+    {
+      "id": "ls-6930-75918-words",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "file": "ls-6930-75918-words.json",
+      "sha256": "e0cc53dfcbbda45f31b9205a8799a87eac6199d1087628811ab077412d30e23f",
+      "bytes": 2262,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930",
+      "derived": {
+        "from": [
+          "ls-6930-75918-trans",
+          "ls-6930-75918-0000",
+          "ls-6930-75918-0001",
+          "ls-6930-75918-0002",
+          "ls-6930-75918-0003",
+          "ls-6930-75918-0004",
+          "ls-6930-75918-0005",
+          "ls-6930-75918-0006",
+          "ls-6930-75918-0007",
+          "ls-6930-75918-0008",
+          "ls-6930-75918-0009"
+        ],
+        "recipe": {
+          "kind": "utterances",
+          "transcript": "ls-6930-75918-trans",
+          "asset": "a1_<tag>"
+        }
+      }
+    },
+    {
+      "id": "mls-es-dev-transcripts",
+      "source": "Multilingual LibriSpeech (OpenSLR SLR94), Spanish",
+      "release": "SLR94 mls_spanish_opus.tar.gz (14661858849 bytes, SHA-256 3cabe3f3a4661df1ad4768cfa39c245c3479f5bc3dc76ccc16541d0c230007af), dev split",
+      "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish_opus.tar.gz",
+      "member": {
+        "path": "mls_spanish_opus/dev/transcripts.txt",
+        "within": 160000000
+      },
+      "file": "transcripts.txt",
+      "sha256": "90f7ff71010364ae7b94213527d4c7ad2dd6aa21584aa5b2c1c9d1709ab4f809",
+      "bytes": 520459,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/94/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "Multilingual LibriSpeech by Pratap, Xu, Sriram, Synnaeve and Collobert (Facebook AI), CC BY 4.0 (Interspeech 2020); LibriVox speaker 11670 reading Miguel de Unamuno's poem (book 10604)"
+    },
+    {
+      "id": "mls-es-11670-10604-000048",
+      "source": "Multilingual LibriSpeech (OpenSLR SLR94), Spanish",
+      "release": "SLR94 mls_spanish_opus.tar.gz (14661858849 bytes, SHA-256 3cabe3f3a4661df1ad4768cfa39c245c3479f5bc3dc76ccc16541d0c230007af), dev split",
+      "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish_opus.tar.gz",
+      "member": {
+        "path": "mls_spanish_opus/dev/audio/11670/10604/11670_10604_000048.opus",
+        "within": 160000000
+      },
+      "file": "11670_10604_000048.opus",
+      "sha256": "6549bdaac3018fc4038c78c96d341acd98ac62ff65e44dab9dc7905d65bff3fd",
+      "bytes": 74986,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/94/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "Multilingual LibriSpeech by Pratap, Xu, Sriram, Synnaeve and Collobert (Facebook AI), CC BY 4.0 (Interspeech 2020); LibriVox speaker 11670 reading Miguel de Unamuno's poem (book 10604)"
+    },
+    {
+      "id": "mls-es-11670-10604-000137",
+      "source": "Multilingual LibriSpeech (OpenSLR SLR94), Spanish",
+      "release": "SLR94 mls_spanish_opus.tar.gz (14661858849 bytes, SHA-256 3cabe3f3a4661df1ad4768cfa39c245c3479f5bc3dc76ccc16541d0c230007af), dev split",
+      "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish_opus.tar.gz",
+      "member": {
+        "path": "mls_spanish_opus/dev/audio/11670/10604/11670_10604_000137.opus",
+        "within": 160000000
+      },
+      "file": "11670_10604_000137.opus",
+      "sha256": "4dcf2b9c89b3694170decdf9e5401d46eb8619684db5f6827e3cb0075d480260",
+      "bytes": 87337,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/94/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "Multilingual LibriSpeech by Pratap, Xu, Sriram, Synnaeve and Collobert (Facebook AI), CC BY 4.0 (Interspeech 2020); LibriVox speaker 11670 reading Miguel de Unamuno's poem (book 10604)"
+    },
+    {
+      "id": "mls-es-11670-10604-000148",
+      "source": "Multilingual LibriSpeech (OpenSLR SLR94), Spanish",
+      "release": "SLR94 mls_spanish_opus.tar.gz (14661858849 bytes, SHA-256 3cabe3f3a4661df1ad4768cfa39c245c3479f5bc3dc76ccc16541d0c230007af), dev split",
+      "url": "https://dl.fbaipublicfiles.com/mls/mls_spanish_opus.tar.gz",
+      "member": {
+        "path": "mls_spanish_opus/dev/audio/11670/10604/11670_10604_000148.opus",
+        "within": 160000000
+      },
+      "file": "11670_10604_000148.opus",
+      "sha256": "f2473ee1660c76fb3f82485cb7e4b6d9af3bcd904125506823c656c53a45bec5",
+      "bytes": 70912,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/94/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "Multilingual LibriSpeech by Pratap, Xu, Sriram, Synnaeve and Collobert (Facebook AI), CC BY 4.0 (Interspeech 2020); LibriVox speaker 11670 reading Miguel de Unamuno's poem (book 10604)"
+    },
+    {
+      "id": "mls-es-two-takes-words",
+      "source": "Multilingual LibriSpeech (OpenSLR SLR94), Spanish",
+      "release": "SLR94 mls_spanish_opus.tar.gz (14661858849 bytes, SHA-256 3cabe3f3a4661df1ad4768cfa39c245c3479f5bc3dc76ccc16541d0c230007af), dev split",
+      "file": "mls-es-two-takes-words.json",
+      "sha256": "9c43b7fce9209a875f686a6e6a54b1cb46720ed23f486d1d36d7462eea9c72f6",
+      "bytes": 828,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/94/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "Multilingual LibriSpeech by Pratap, Xu, Sriram, Synnaeve and Collobert (Facebook AI), CC BY 4.0 (Interspeech 2020); LibriVox speaker 11670 reading Miguel de Unamuno's poem (book 10604)",
+      "derived": {
+        "from": [
+          "mls-es-dev-transcripts",
+          "mls-es-11670-10604-000048",
+          "mls-es-11670-10604-000137",
+          "mls-es-11670-10604-000148"
+        ],
+        "recipe": {
+          "kind": "utterances",
+          "transcript": "mls-es-dev-transcripts",
+          "assets": [
+            "a1_<tag>",
+            "a2_<tag>",
+            "a3_<tag>"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ami-es2002a-mix-headset",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2002a/audio/ES2002a.Mix-Headset.wav",
+      "file": "ES2002a.Mix-Headset.wav",
+      "sha256": "9c76866990fcc8b84006dc32d273ad99df439090b748ebe72103bb78c3216ee7",
+      "bytes": 40724524,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a"
+    },
+    {
+      "id": "ami-es2002a-words-a",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+      "member": {
+        "path": "words/ES2002a.A.words.xml",
+        "within": 22887865
+      },
+      "file": "ES2002a.A.words.xml",
+      "sha256": "03e7f37c4b3519ee78396779bbc90e2778b7b7ccd7a7388f7fa3a22cb31f7044",
+      "bytes": 25103,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a"
+    },
+    {
+      "id": "ami-es2002a-words-b",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+      "member": {
+        "path": "words/ES2002a.B.words.xml",
+        "within": 22887865
+      },
+      "file": "ES2002a.B.words.xml",
+      "sha256": "a51156e0b3f1b05d9d1a631206d523c5247d2d6fd851ecfe826317ab261cc17a",
+      "bytes": 130553,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a"
+    },
+    {
+      "id": "ami-es2002a-words-c",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+      "member": {
+        "path": "words/ES2002a.C.words.xml",
+        "within": 22887865
+      },
+      "file": "ES2002a.C.words.xml",
+      "sha256": "c539fca7b7183a2b56be43f2362432a91a4552512ed03df8c4ce96aee75f3330",
+      "bytes": 8896,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a"
+    },
+    {
+      "id": "ami-es2002a-words-d",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+      "member": {
+        "path": "words/ES2002a.D.words.xml",
+        "within": 22887865
+      },
+      "file": "ES2002a.D.words.xml",
+      "sha256": "d4f8b66e53de583c839424323f0e05d038a1426e5628042d03dcd2ee72e68b05",
+      "bytes": 100864,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a"
+    },
+    {
+      "id": "ami-es2002a-50-170",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "file": "ami-es2002a-50-170.wav",
+      "sha256": "2df482e087b5dd6f5479956a51b53c39d4e61e72b0b08c7a55eea63b9dec37dc",
+      "bytes": 3840044,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a",
+      "segment": {
+        "startUs": 50000000,
+        "endUs": 170000000
+      },
+      "derived": {
+        "from": "ami-es2002a-mix-headset",
+        "recipe": {
+          "kind": "segment",
+          "method": "wav"
+        }
+      }
+    },
+    {
+      "id": "ami-es2002a-50-170-words",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "file": "ami-es2002a-50-170-words.json",
+      "sha256": "5f0fb3691c6e2ae19677b48f2bc3de424ee5ae7c2266aa9be24cf99f955341b5",
+      "bytes": 33789,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a",
+      "segment": {
+        "startUs": 50000000,
+        "endUs": 170000000
+      },
+      "derived": {
+        "from": [
+          "ami-es2002a-words-a",
+          "ami-es2002a-words-b",
+          "ami-es2002a-words-c",
+          "ami-es2002a-words-d"
+        ],
+        "recipe": {
+          "kind": "amiWords",
+          "asset": "a1_<tag>",
+          "speakers": {
+            "ami-es2002a-words-a": "ID",
+            "ami-es2002a-words-b": "PM",
+            "ami-es2002a-words-c": "UI",
+            "ami-es2002a-words-d": "ME"
+          },
+          "fillers": [
+            "um",
+            "uh"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ami-es2002a-180-352",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "file": "ami-es2002a-180-352.wav",
+      "sha256": "6ee7ba84fbc6ed15473d938f06c9dbe68ef86438a1be8eae261bcc5c2aba0505",
+      "bytes": 5504044,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a",
+      "segment": {
+        "startUs": 180000000,
+        "endUs": 352000000
+      },
+      "derived": {
+        "from": "ami-es2002a-mix-headset",
+        "recipe": {
+          "kind": "segment",
+          "method": "wav"
+        }
+      }
+    },
+    {
+      "id": "ami-es2002a-180-352-words",
+      "source": "AMI Meeting Corpus",
+      "release": "AMI public release: meeting ES2002a headset mix, and the manual annotations 1.6.2",
+      "file": "ami-es2002a-180-352-words.json",
+      "sha256": "bf04ee5ea10e60ae708f5f02436ff12a9ed3b7a9b343b5e91df3063303f0a8f4",
+      "bytes": 32843,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "AMI Meeting Corpus, (c) the AMI Consortium and the University of Edinburgh, CC BY 4.0 (LICENCE.txt in the annotations); meeting ES2002a",
+      "segment": {
+        "startUs": 180000000,
+        "endUs": 352000000
+      },
+      "derived": {
+        "from": [
+          "ami-es2002a-words-a",
+          "ami-es2002a-words-b",
+          "ami-es2002a-words-c",
+          "ami-es2002a-words-d"
+        ],
+        "recipe": {
+          "kind": "amiWords",
+          "asset": "a1_<tag>",
+          "speakers": {
+            "ami-es2002a-words-a": "ID",
+            "ami-es2002a-words-b": "PM",
+            "ami-es2002a-words-c": "UI",
+            "ami-es2002a-words-d": "ME"
+          },
+          "fillers": [
+            "um",
+            "uh"
+          ]
+        }
+      }
+    }
+  ]
 }

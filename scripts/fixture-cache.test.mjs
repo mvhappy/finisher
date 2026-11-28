@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkDestination, deriveItem, fetchItem, itemPath, main, wav } from "./fixture-cache.mjs";
+import { randomBytes } from "node:crypto";
+import { checkDestination, deriveItem, fetchItem, fetchMembers, itemPath, main, wav } from "./fixture-cache.mjs";
 import { sha256Hex } from "./archive.mjs";
+import { tarGz, zip } from "./archive-fixture.mjs";
 import { fixtureRoot, NO_LINKS } from "./gate-helpers.mjs";
 
 // A loopback file server: every fetch in these tests goes to 127.0.0.1, never further.
@@ -199,4 +201,67 @@ test("cache_refuses_link_destination: a link in place of the cached file is refu
   await assert.rejects(deriveItem(m, "cut", { cacheDir: cache, root }), /link/);
   assert.equal(readFileSync(join(root, "evals", "tracked", "target.wav"), "utf8"), "tracked");
   assert.deepEqual(readdirSync(join(root, "evals", "tracked")), ["target.wav"]);
+});
+
+/** An item that is one member of the archive served at `/<name>`. */
+function memberItem(id, name, path, body, within, over = {}) {
+  return { id, source: "test", release: "r1", url: `${base}/${name}`, member: { path, within }, file: path.split("/").pop(), sha256: sha256Hex(body), bytes: body.length, ...meta, ...over };
+}
+
+test("member_streams_from_archive: listed members of a .tar.gz come from one read, which stops after the last", async () => {
+  const a = Buffer.from("alpha\n");
+  const b = Buffer.from("bravo bravo\n");
+  // Incompressible padding after the members: a read that went on would fetch all of it.
+  const tgz = tarGz([{ name: "c/a.txt", data: a }, { name: "c/b.txt", data: b }, { name: "c/pad.bin", data: randomBytes(4_000_000) }]);
+  files.set("/c.tar.gz", tgz);
+  const ma = memberItem("ma", "c.tar.gz", "c/a.txt", a, tgz.length);
+  const mb = memberItem("mb", "c.tar.gz", "c/b.txt", b, tgz.length);
+  const m = manifest(ma, mb);
+  const root = fixtureRoot({});
+  const cache = outside();
+  const before = requests;
+  let read = 0;
+  const counting = async (url, init) => {
+    const res = await fetch(url, init);
+    const reader = res.body.getReader();
+    const body = new ReadableStream({ async pull(c) { const { done, value } = await reader.read(); if (done) c.close(); else { read += value.length; c.enqueue(value); } }, cancel: () => reader.cancel() });
+    return new Response(body, { status: res.status });
+  };
+  const paths = await fetchMembers(m, ["ma", "mb"], { cacheDir: cache, root, fetchFn: counting });
+  assert.equal(requests, before + 1, "one request for both members");
+  assert.ok(read < tgz.length / 2, `read ${read} of ${tgz.length} bytes`);
+  assert.deepEqual(paths.map((p) => readFileSync(p)), [a, b]);
+  assert.equal(itemPath(m, "mb", { cacheDir: cache }), join(cache, mb.sha256.slice(0, 16), "b.txt"));
+  // Cached: nothing is read again, by fetchItem either.
+  await fetchItem(m, "ma", { cacheDir: cache, root, fetchFn: () => assert.fail("cached") });
+});
+
+test("member_fails_closed: a wrong hash, a missing member and a read past `within` write nothing", async () => {
+  const a = Buffer.from("alpha\n");
+  const tgz = tarGz([{ name: "pad.bin", data: randomBytes(100_000) }, { name: "c/a.txt", data: a }]);
+  files.set("/d.tar.gz", tgz);
+  const root = fixtureRoot({});
+  const cases = [
+    [memberItem("ma", "d.tar.gz", "c/a.txt", Buffer.from("other"), tgz.length), /SHA-256 mismatch/],
+    [memberItem("ma", "d.tar.gz", "c/none.txt", a, tgz.length), /missing/],
+    [memberItem("ma", "d.tar.gz", "c/a.txt", a, 20_000), /more than .*20000/],
+  ];
+  for (const [it, err] of cases) {
+    const cache = outside();
+    await assert.rejects(fetchItem(manifest(it), "ma", { cacheDir: cache, root }), err);
+    assert.equal(existsSync(join(cache, it.sha256.slice(0, 16), it.file)), false);
+    assert.deepEqual(existsSync(cache) ? readdirSync(cache).filter((d) => d.startsWith(".stage")) : [], []);
+  }
+});
+
+test("member_from_zip: a zip is downloaded whole (bounded by `within`) and only the listed member kept", async () => {
+  const x = Buffer.from("<w>words</w>\n");
+  const z = zip([{ name: "w/x.xml", data: x }, { name: "w/y.xml", data: "other" }]);
+  files.set("/e.zip", z);
+  const root = fixtureRoot({});
+  const cache = outside();
+  const it = memberItem("mx", "e.zip", "w/x.xml", x, z.length);
+  assert.deepEqual(readFileSync(await fetchItem(manifest(it), "mx", { cacheDir: cache, root })), x);
+  assert.deepEqual(readdirSync(join(cache, it.sha256.slice(0, 16))), ["x.xml"]);
+  await assert.rejects(fetchItem(manifest({ ...it, member: { path: "w/x.xml", within: z.length - 1 } }), "mx", { cacheDir: outside(), root }), /more than/);
 });

@@ -5,15 +5,20 @@
 //
 // The manifest is `{v: 1, items: [...]}`; an item (plan Decision 6) is
 //   {id, source, release, file, sha256, bytes, licence, licenceUrl, licenceReadAt, attribution,
-//    url?, segment?, derived?: {from, recipe}}
+//    url?, member?: {path, within}, segment?, derived?: {from, recipe}}
 // - `id` 1–64 of [a-z0-9-], unique; `file` one plain file name; `sha256` 64 hex; `bytes` > 0;
 // - `licence` an SPDX id on the allow-list; **any NC, ND or SA term fails** (in the id, the
 //   licence URL or spelled out); `licenceUrl` the https page the licence was read on, and
 //   `licenceReadAt` the date it was read (YYYY-MM-DD, not in the future): every pin re-reads it;
 // - exactly one of `url` (https, a fetched item) or `derived` (rebuilt from other items);
+// - `member` (with `url` only): the item is one file inside the `.tar.gz` or `.zip` at `url`, at
+//   the plain relative `path`; at most `within` bytes of the archive are read for it;
 // - `derived.from` one id or a list of ids of other items, no cycle, each with the derived item's
-//   licence; `derived.recipe` one of RECIPES (a segment cut also names `segment {startUs, endUs}`).
-// Every `evals/tasks/*/task.json` may name only manifest items in `fixtures[].ref`, and no
+//   licence; `derived.recipe` one of RECIPES (a segment cut also names `segment {startUs, endUs}`,
+//   and so may an `amiWords` table); a word table's `asset` is the asset id in the task's
+//   project, `<tag>` standing for the project's tag (`a1_<tag>`).
+// Every `evals/tasks/*/task.json` may name only manifest items in `fixtures[].ref` and
+// `words.fixture`, and no
 // media or corpus file may sit in a tracked (or untracked, unignored) path.
 // One exception (owner decision 2026-11-19): codec conformance vectors in VECTOR_DIR, exactly that
 // folder, each listed in its MANIFEST.json `{v: 1, vectors: [{file, url, licence, licensor,
@@ -33,7 +38,11 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const KEYS = ["id", "source", "release", "url", "file", "sha256", "bytes", "licence", "licenceUrl", "licenceReadAt", "attribution", "segment", "derived"];
+const KEYS = ["id", "source", "release", "url", "member", "file", "sha256", "bytes", "licence", "licenceUrl", "licenceReadAt", "attribution", "segment", "derived"];
+/** A word table's asset: a plain name, or a minted asset id with the task's tag placeholder. */
+const ASSET = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127}|[a-z]+\d+_<tag>)$/;
+/** The recipes that read `segment`. */
+const SEGMENTED = ["segment", "amiWords"];
 /** NC, ND or SA as a licence term: `-nc`, `_SA`, `by-nc-sa`, or spelled out. */
 const RESTRICTED = /(^|[^a-z])(nc|nd|sa)([^a-z]|$)|non-?commercial|no-?deriv|share-?alike/i;
 
@@ -45,6 +54,8 @@ export const RECIPES = {
   concat: { keys: ["kind"] },
   // AMI words XML (one source per speaker) into a word table for `asset`.
   amiWords: { keys: ["kind", "asset", "speakers", "fillers"] },
+  // A corpus transcript and its utterances' audio into one row per utterance.
+  utterances: { keys: ["kind", "transcript", "asset", "assets"] },
 };
 
 /** Media and corpus files that never sit in a tracked path (TypeScript `.ts` and `.d.mts` are not media). */
@@ -110,14 +121,39 @@ function checkRecipe(it, at, byId, errs) {
     if (ids.length !== 1) errs.push(`${at}: a segment is cut from one source`);
     if (!kind.methods.includes(recipe.method)) errs.push(`${at}: segment method ${recipe.method} is not one of ${kind.methods.join(", ")}`);
   }
+  if (recipe.kind === "utterances") {
+    if (!ids.includes(recipe.transcript)) errs.push(`${at}: utterances.transcript must be one of its sources`);
+    if ((recipe.asset === undefined) === (recipe.assets === undefined)) errs.push(`${at}: utterances needs exactly one of asset or assets`);
+    else if (recipe.asset !== undefined && !ASSET.test(recipe.asset)) errs.push(`${at}: utterances.asset ${JSON.stringify(recipe.asset)} is not an asset id`);
+    else if (recipe.assets !== undefined) {
+      if (!Array.isArray(recipe.assets) || recipe.assets.length !== ids.length - 1) errs.push(`${at}: utterances.assets must name one asset per utterance source`);
+      else if (!recipe.assets.every((a) => ASSET.test(a ?? ""))) errs.push(`${at}: utterances.assets holds a name that is not an asset id`);
+    }
+  }
   if (recipe.kind === "amiWords") {
-    if (!FILE.test(recipe.asset ?? "")) errs.push(`${at}: amiWords needs the asset name the words belong to`);
+    if (!ASSET.test(recipe.asset ?? "")) errs.push(`${at}: amiWords needs the asset id the words belong to`);
     const sp = recipe.speakers ?? {};
     if (typeof sp !== "object" || Object.keys(sp).sort().join() !== [...ids].sort().join() || !Object.values(sp).every(str)) {
       errs.push(`${at}: amiWords.speakers must name a speaker for each source`);
     }
     if (recipe.fillers !== undefined && !(Array.isArray(recipe.fillers) && recipe.fillers.every(str))) errs.push(`${at}: amiWords.fillers must be a list of words`);
   }
+}
+
+function checkMember(it, at, errs) {
+  const { member } = it;
+  if (it.url === undefined) return errs.push(`${at}: member is only with a url (the archive it is read from)`);
+  if (!member || typeof member !== "object" || Array.isArray(member)) return errs.push(`${at}: member must be {path, within}`);
+  for (const k of Object.keys(member)) if (!["path", "within"].includes(k)) errs.push(`${at}: member has an unknown key ${k}`);
+  const p = member.path;
+  const plain = typeof p === "string" && p !== "" && !p.startsWith("/") && !p.includes("\\") && p.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+  if (!plain) errs.push(`${at}: member path ${JSON.stringify(p)} must be a plain relative path inside the archive`);
+  if (!(Number.isSafeInteger(member.within) && member.within >= (it.bytes ?? 0) && member.within > 0)) errs.push(`${at}: member.within must be how many archive bytes at most are read for it (at least its bytes)`);
+  let path = "";
+  try {
+    path = new URL(it.url).pathname;
+  } catch {}
+  if (!/\.(tar\.gz|tgz|zip)$/i.test(path)) errs.push(`${at}: a member is read from a .tar.gz, .tgz or .zip url`);
 }
 
 function checkCycles(items, byId, errs) {
@@ -162,12 +198,13 @@ export function checkManifest(m, { today = new Date().toISOString().slice(0, 10)
     else if (it.derived !== undefined) checkRecipe(it, at, byId, errs);
     else if (it.url === undefined) errs.push(`${at}: needs a url or derived`);
     else if (!httpsUrl(it.url) && !(allowLoopback && /^http:\/\/127\.0\.0\.1:\d+\//.test(it.url))) errs.push(`${at}: url must be https`);
+    if (it.member !== undefined) checkMember(it, at, errs);
     const seg = it.segment;
     const isSegment = it.derived?.recipe?.kind === "segment";
     if (seg !== undefined || isSegment) {
       const ok = seg && Number.isSafeInteger(seg.startUs) && Number.isSafeInteger(seg.endUs) && seg.startUs >= 0 && seg.startUs < seg.endUs && Object.keys(seg).length === 2;
       if (!ok) errs.push(`${at}: segment must be {startUs, endUs} with 0 ≤ startUs < endUs`);
-      if (!isSegment) errs.push(`${at}: segment is only for a segment recipe`);
+      if (!SEGMENTED.includes(it.derived?.recipe?.kind)) errs.push(`${at}: segment is only for a ${SEGMENTED.join(" or ")} recipe`);
     }
   });
   checkCycles(m.items, byId, errs);
@@ -278,6 +315,7 @@ export function checkEvalFixtures(root, opts = {}) {
     for (const f of Array.isArray(t?.fixtures) ? t.fixtures : []) {
       if (!ids.has(f?.ref)) errs.push(`${rel}: fixture ${f?.ref} is not in ${MANIFEST}`);
     }
+    if (t?.words?.source === "fixture" && !ids.has(t.words.fixture)) errs.push(`${rel}: word table ${t.words.fixture} is not in ${MANIFEST}`);
   }
   const vectors = [];
   const archived = trackedArchive(root);
