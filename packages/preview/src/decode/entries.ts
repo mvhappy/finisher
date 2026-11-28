@@ -8,8 +8,12 @@
  *   asked for again when it ends (`onReady`); without a job, again after [`RETRY_MS`]. After a
  *   second job that ends without succeeding the entry stays `PROXY_UNAVAILABLE` (no more asking).
  * - An entry that fails to open is reported and asked for again after [`RETRY_MS`].
- * - Codec (Decision 8): an H.264 entry whose config the browser refuses is asked for again as
- *   AV1 (`fallBack`, which the pool also calls when a first GOP fails); the asset stays on AV1.
+ * - Codec (Decision 8): a pool that accepts H.264 names no codec and takes the server's own proxy
+ *   (H.264 where the server has a hardware encoder, else AV1; asking for H.264 would only start
+ *   making one: 6F Task 25, spec §31.1); one that does not, or an asset sent to AV1, asks for AV1.
+ *   The entry's codec is the answer's. An H.264 entry whose config the browser refuses is asked
+ *   for again as AV1 (`fallBack`, which the pool also calls when a first GOP fails), and so is a
+ *   server's H.264 encode refusal; the asset stays on AV1.
  */
 import type { JobState } from "@finisher/contracts";
 import type { CapTarget } from "../session/cap-urls.ts";
@@ -102,6 +106,13 @@ export class ProxyEntries {
     return slot;
   }
 
+  /** The codecs of the entries open now (the answers' own), for the pool's report. */
+  openCodecs(): ProxyCodec[] {
+    const out = new Set<ProxyCodec>();
+    for (const slot of this.#slots.values()) if (slot.s === "ready") out.add(slot.entry.codec);
+    return [...out];
+  }
+
   /** `asset` is AV1 from now on: its H.264 entries are freed (the pool drops their readers' lanes). */
   fallBack(asset: string, tier: Tier, reason: CodecFallback["reason"]): void {
     this.#av1Only.add(asset);
@@ -142,15 +153,16 @@ export class ProxyEntries {
   async #open(id: string, asset: string, tier: Tier): Promise<void> {
     const { rpc, projectId, branch, signal } = this.#o;
     for (;;) {
-      const codec: ProxyCodec = this.#av1Only.has(asset) ? "av1" : this.#o.codec;
+      // H.264 accepted: the server's own proxy (no `codec`); else AV1, by name.
+      const serverOwn = !this.#av1Only.has(asset) && this.#o.codec === "h264";
       let r;
       try {
-        r = await rpc.mediaProxy({ projectId, asset, ...(branch === undefined ? {} : { branch }), tier, codec, wait: false });
+        r = await rpc.mediaProxy({ projectId, asset, ...(branch === undefined ? {} : { branch }), tier, ...(serverOwn ? {} : { codec: "av1" as const }), wait: false });
       } catch (e) {
         if (isFinError(e) && e.code === "PROXY_UNAVAILABLE") return this.#making(id, asset, tier, (e.details as { job?: unknown } | undefined)?.job);
         // The server cannot make an H.264 proxy (no H.264 encoder, `encodeRefusal`): the asset is
         // asked for as AV1. A source no backend decodes (`direction: decode`) is not helped by that.
-        if (codec === "h264" && isFinError(e) && e.code === "CODEC_UNAVAILABLE" && h264EncodeRefusal(e.details)) {
+        if (serverOwn && isFinError(e) && e.code === "CODEC_UNAVAILABLE" && h264EncodeRefusal(e.details)) {
           this.fallBack(asset, tier, "encode");
           continue;
         }

@@ -98,6 +98,7 @@ export interface FrameAnswer {
 }
 
 export interface PoolReport {
+  /** The codec of the entries open now (H.264 if any is); the preference while none is open. */
   readonly codec: ProxyCodec;
   readonly codecFallback: readonly CodecFallback[];
   /** Decoders open now. */
@@ -312,7 +313,10 @@ export class DecoderPool {
 
   report(): PoolReport {
     const open = [...this.#lanes].filter((l) => l.decoder !== undefined);
-    return { codec: this.#o.codec, codecFallback: [...this.#entries.fallbacks], decoders: open.length, ringFrames: open.map((l) => l.ring.size), lanes: this.#lanes.size };
+    // The open entries' codec, not the preference: H.264 if any entry is, the preference before any opens.
+    const codecs = this.#entries.openCodecs();
+    const codec: ProxyCodec = codecs.length === 0 ? this.#o.codec : codecs.includes("h264") ? "h264" : "av1";
+    return { codec, codecFallback: [...this.#entries.fallbacks], decoders: open.length, ringFrames: open.map((l) => l.ring.size), lanes: this.#lanes.size };
   }
 
   /** Closes every decoder, ring, fetched proxy and last good frame, and stops watching jobs. */
