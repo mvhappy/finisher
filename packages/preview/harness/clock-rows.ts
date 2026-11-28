@@ -4,8 +4,9 @@
 // beside the shipped `AudioClock` (the scheduler's interpolated clock) at the same instants. The
 // raw `contextTime` steps once per render callback; the row measures that step and how far each
 // reading (raw and interpolated) is from the line through the step points (least squares of
-// `contextTime` on `performanceTime` at each change), so a staircase shows as a residual of about
-// one step and a good interpolation as a residual near zero. Test tooling, never shipped.
+// `contextTime` on `performanceTime` at each change, fitted per 1 s segment so one output glitch
+// under load moves only its segment's line), so a staircase shows as a residual of about one step
+// and a good interpolation as a residual near zero. Test tooling, never shipped.
 import { AudioClock } from "./clock/scheduler.ts";
 
 export interface ClockStepReport {
@@ -33,6 +34,18 @@ export interface ClockStepReport {
   pairJitterMs: { p50: number; p99: number; max: number };
   /** The step points as read, for a look: `[query time, performanceTime, contextTime × 1000]` (ms), at most 1,000. */
   points: Array<[number, number, number]>;
+}
+
+/** The segment over which the clock row fits its reference line. */
+const SEGMENT_MS = 1000;
+
+/** The least-squares line of `contextTime` (s) on `performanceTime` (ms) through `ps`. */
+function fit(ps: ReadonlyArray<{ perf: number; ctx: number }>): { slope: number; at(atMs: number): number } {
+  const n = ps.length;
+  const mx = ps.reduce((a, p) => a + p.perf, 0) / n;
+  const my = ps.reduce((a, p) => a + p.ctx, 0) / n;
+  const slope = ps.reduce((a, p) => a + (p.perf - mx) * (p.ctx - my), 0) / ps.reduce((a, p) => a + (p.perf - mx) ** 2, 0);
+  return { slope, at: (atMs) => my + slope * (atMs - mx) };
 }
 
 const quantile = (xs: readonly number[], p: number): number => {
@@ -84,10 +97,15 @@ async function steps(seconds = 5): Promise<ClockStepReport> {
     const intervals = pts.slice(1).map((p, i) => p.now - pts[i]!.now);
     const advances = pts.slice(1).map((p, i) => (p.ctx - pts[i]!.ctx) * 1000);
     const n = pts.length;
-    const mx = pts.reduce((a, p) => a + p.perf, 0) / n;
-    const my = pts.reduce((a, p) => a + p.ctx, 0) / n;
-    const slopeMs = pts.reduce((a, p) => a + (p.perf - mx) * (p.ctx - my), 0) / pts.reduce((a, p) => a + (p.perf - mx) ** 2, 0); // ctx s per perf ms
-    const line = (atMs: number): number => my + slopeMs * (atMs - mx);
+    // The slope over the whole read; the distances against a line fitted per `SEGMENT_MS` segment,
+    // so an output glitch under load (the context really moves) shifts only its own segment's line.
+    const slopeMs = fit(pts).slope; // ctx s per perf ms
+    const first = pts[0]!.perf;
+    const seg = (atMs: number): number => Math.max(0, Math.floor((atMs - first) / SEGMENT_MS));
+    const lines = new Map<number, ReturnType<typeof fit>>();
+    for (const [k, ps] of Map.groupBy(pts, (p) => seg(p.perf))) if (ps.length >= 10) lines.set(k, fit(ps));
+    const lineOf = (atMs: number): ReturnType<typeof fit> => lines.get(seg(atMs)) ?? lines.get(seg(atMs) - 1) ?? fit(pts);
+    const line = (atMs: number): number => lineOf(atMs).at(atMs);
     let heldReads = 0;
     for (let i = 1; i < reads.length; i++) if (reads[i]!.interp === reads[i - 1]!.interp && reads[i]!.now - reads[i - 1]!.now >= 0.4) heldReads++;
     return {
