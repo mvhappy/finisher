@@ -14,4 +14,4 @@ Goal: scripts/land-check.sh for the merge queue: gates, golden-schema check, aff
 - Integration red under the check: #849 (plugin host, command registry, envelope, host_common, public_api, schema-9 test fixtures); #859 lease tests flake under load.
 
 ## Last verification
-- node --test scripts/land-*.test.mjs scripts/check-golden-schema.test.mjs: 47 pass; shellcheck clean; check-file-size ok; plan mode on output-conventions-lists.mjs, walk.mjs.
+- node --test scripts/land-*.test.mjs scripts/check-golden-schema.test.mjs: 48 pass; shellcheck clean; check-file-size ok; plan mode on output-conventions-lists.mjs, walk.mjs.

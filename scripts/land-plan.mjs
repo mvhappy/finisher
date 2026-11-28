@@ -11,7 +11,8 @@
 //
 // Selection (pure functions below, tested in land-plan.test.mjs), computed to a fixpoint:
 // - Rust: a file in a workspace member (the longest manifest-dir prefix) selects it and its
-//   transitive reverse dependencies among the members (normal, dev and build edges). The root
+//   transitive reverse dependencies among the members over normal and build edges, plus the
+//   members that dev-depend on any of them (their tests, not their dependents). The root
 //   manifest, Cargo.lock, the toolchain file, `.cargo/` and the test runner select every crate. A
 //   file the sources of a crate or package name (scripts/land-refs.mjs) selects that crate or
 //   package; compiled in (`include_str!`, a build script's input), its dependents too. A crate
@@ -155,7 +156,7 @@ function closureDown(name, deps) {
   return seen;
 }
 
-/** Workspace members from `cargo metadata --no-deps`: [{name, dir (repo-relative), deps, registryDeps, isDefault}]. */
+/** Workspace members from `cargo metadata --no-deps`: [{name, dir (repo-relative), deps, devDeps, registryDeps, isDefault}]. */
 export function cratesOf(meta) {
   const root = meta.workspace_root;
   const members = new Set(meta.workspace_members);
@@ -166,7 +167,12 @@ export function cratesOf(meta) {
     name: p.name,
     dir: relative(root, p.manifest_path.replace(/[\\/]Cargo\.toml$/, "")).split("\\").join("/"),
     // Every edge kind; a registry dependency patched from the tree is named by `patched`.
-    deps: [...new Set(p.dependencies.map((d) => d.name).filter((n) => names.has(n) && n !== p.name))],
+    // Normal and build edges carry a change on to the dependent's dependents; a dev edge reaches only
+    // the dependent's own tests (devDeps: the members it depends on through dev edges alone).
+    deps: [...new Set(p.dependencies.filter((d) => d.kind !== "dev").map((d) => d.name).filter((n) => names.has(n) && n !== p.name))],
+    devDeps: [...new Set(p.dependencies.filter((d) => d.kind === "dev").map((d) => d.name))].filter(
+      (n) => names.has(n) && n !== p.name && !p.dependencies.some((d) => d.name === n && d.kind !== "dev"),
+    ),
     registryDeps: p.dependencies.filter((d) => !d.path).map((d) => d.name),
     isDefault: defaults.has(p.id),
   }));
@@ -248,6 +254,8 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
   let tsClosed;
   for (let size = -1; ; ) {
     rustClosed = dependents(rust, crateDeps);
+    // A dev-only dependent tests against the changed crate, but its own dependents never see it.
+    for (const c of crates) if ((c.devDeps ?? []).some((d) => rustClosed.has(d))) rustClosed.add(c.name);
     for (const n of rustOnly) rustClosed.add(n);
     for (const n of rustClosed) for (const pkg of RUST_TO_TS[n] ?? []) if (pkgDeps.has(pkg)) ts.add(pkg);
     if (rustClosed.has(WASM_CRATE)) flags.wasm = true;

@@ -195,7 +195,8 @@ test("CI's separate lines, clippy's test-hooks lines and the plugin tooling run 
   }
 });
 
-const ciText = () => readFileSync(new URL(`../${WORKFLOW}`, import.meta.url), "utf8");
+// A `run:` value in YAML quotes is the same command (check-ci-tests' parser reads only bare ones).
+const ciText = () => readFileSync(new URL(`../${WORKFLOW}`, import.meta.url), "utf8").replace(/^(\s*-?\s*run:\s*)"(.*)"\s*$/gm, "$1$2");
 
 test("every cargo test and clippy line the plan emits is one of ci.yml's (the default members' build is `cargo test --release`)", () => {
   const ci = cargoTestInvocations(ciText()).map((a) => a.join(" "));
@@ -230,19 +231,31 @@ test("dependents closes over reverse edges", () => {
   assert.deepEqual([...dependents(["a"], deps)].sort(), ["a", "b", "c"]);
 });
 
-test("cratesOf reads cargo metadata --no-deps: dirs, workspace edges of every kind, defaults", () => {
+test("a dev-only dependent runs its tests against the change; its own dependents are not selected", () => {
+  const crates = [crate("fin-wasm"), crate("fin-store"), crate("fin-node", ["fin-store"]), crate("fin-build", [])];
+  crates[1].devDeps = ["fin-wasm"];
+  crates[3].deps = ["fin-wasm"]; // a normal (or build) edge carries on
+  const p = select({ changed: ["crates/fin-wasm/src/lib.rs"], crates, packages: PACKAGES });
+  assert.deepEqual(p.crates, ["fin-build", "fin-store", "fin-wasm"]);
+  const q = select({ changed: ["crates/fin-store/src/lib.rs"], crates, packages: PACKAGES });
+  assert.deepEqual(q.crates, ["fin-node", "fin-store"]);
+});
+
+test("cratesOf reads cargo metadata --no-deps: dirs, normal/build edges, dev-only edges, defaults", () => {
   const meta = {
     workspace_root: "/w",
-    workspace_members: ["a", "b"],
+    workspace_members: ["a", "b", "c"],
     workspace_default_members: ["a"],
     packages: [
       { id: "a", name: "fin-a", manifest_path: "/w/crates/fin-a/Cargo.toml", dependencies: [{ name: "serde" }] },
       { id: "b", name: "fin-b", manifest_path: "/w/crates/fin-b/Cargo.toml", dependencies: [{ name: "fin-a", path: "/w/crates/fin-a", kind: "dev" }, { name: "fin-b", path: "/w/crates/fin-b", kind: "dev" }] },
+      { id: "c", name: "fin-c", manifest_path: "/w/crates/fin-c/Cargo.toml", dependencies: [{ name: "fin-a", path: "/w/crates/fin-a", kind: "build" }, { name: "fin-b", path: "/w/crates/fin-b", kind: null }, { name: "fin-b", path: "/w/crates/fin-b", kind: "dev" }] },
     ],
   };
   assert.deepEqual(cratesOf(meta), [
-    { name: "fin-a", dir: "crates/fin-a", deps: [], registryDeps: ["serde"], isDefault: true },
-    { name: "fin-b", dir: "crates/fin-b", deps: ["fin-a"], registryDeps: [], isDefault: false },
+    { name: "fin-a", dir: "crates/fin-a", deps: [], devDeps: [], registryDeps: ["serde"], isDefault: true },
+    { name: "fin-b", dir: "crates/fin-b", deps: [], devDeps: ["fin-a"], registryDeps: [], isDefault: false },
+    { name: "fin-c", dir: "crates/fin-c", deps: ["fin-a", "fin-b"], devDeps: [], registryDeps: [], isDefault: false },
   ]);
 });
 
@@ -278,7 +291,9 @@ test("land-check.sh with LAND_CHECK_PLAN=1 prints the plan of this tree and exit
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /land-plan: 2 changed file\(s\)/);
-  assert.match(r.stdout, /crates: +fin-wasm\n/);
+  // The crates that build on fin-wasm or dev-depend on it change with the graph: fin-wasm is one.
+  assert.match(r.stdout, /crates: +(\S+ )*fin-wasm( \S+)*\n/);
+  assert.match(r.stdout, /packages: .*@finisher\/preview/);
   assert.match(r.stdout, /wasm build: land_wasm_bindgen/);
   assert.doesNotMatch(r.stdout, /=== land-check/, "nothing ran");
 });
