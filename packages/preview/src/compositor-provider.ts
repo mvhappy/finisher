@@ -11,7 +11,7 @@
  * - **image**: `fin-wasm`'s `rasterImage` of the asset's file (the look's decode), held per asset.
  *   An SVG is the look's `svgUnchecked` skip here (the checked SVG raster is Task 10's raster
  *   worker, not yet wired to this provider).
- * - **graphic** (Lottie): only when `LOTTIE_CLIENT` (`lottie/client.json`, false until T2 passes):
+ * - **graphic** (Lottie): only when `LOTTIE_CLIENT` (`lottie/client.json`, on since T2 passed, 6F Task 18):
  *   one `LottieHost` per mount on the host's compiled module. Per template the
  *   `media.templateVerdict` is asked (again while `checking`, and with `{side}` after a
  *   `sizeUnchecked` refusal). Each frame is written as it is into an `rgba8unorm` texture on the
