@@ -227,10 +227,17 @@
 **Failing tests first:** `menu_entry_names_workflow`, `unknown_workflow_entry_refused_at_install`, `ui_only_audience_cannot_reach_workflow_writes` (U7: a workflow stays agent-callable), `palette_lists_enabled_workflows`.
 - [ ] Tests → FAIL; implement; → PASS. **Commit** `feat(workflows): workflows in menus`.
 
+## Decided here (2026-11-28)
+
+Implementation choices inside fc §3.9, §3.11 and §6.4, taken as recommended:
+
+- **Media types:** a closed host table with extensions, grown by host feature ids (checks are predictable and nothing is sniffed).
+- **File command limits** (starting values, confirmed by Task 9's measurements like every §6.4 number): import input 2 GiB, export 16 files and 1 GiB together, timeout 600 s by default and 3,600 s at most, receipt 4 KiB.
+- **The automation credential's job kinds** live in the run's row, checked by `job-policy.ts` for the `local:automation` maker; the credential format does not change.
+
 ## Owner questions
 
+Sent to the owner on 2026-11-28; the plan follows the recommendation until answered.
+
 1. **Import from a remote client.** The plan imports only server-side files (Decision 4). (a, recommended) Server-side locations only in v1; a remote person first copies the file into the project folder or a library. (b) Add an upload RPC (a bounded stream into the job's `in/`), one task more, a new wire format.
-2. **Media types.** (a, recommended) A closed host table with extensions, grown by host feature ids (predictable checks, no sniffing). (b) Any RFC 6838 type, extensions declared by the plugin (open, but the host cannot check a type it does not know).
-3. **File command limits** (starting values, to be confirmed by measurement, fc §6.4 style): import input 2 GiB (the placement limit), export 16 files and 1 GiB together, timeout 600 s default and 3,600 s at most, receipt 4 KiB. (a, recommended) these; (b) other values.
-4. **Where the automation credential's job kinds live.** (a, recommended) In the run row, checked by `job-policy.ts` for the `local:automation` maker: no credential format change. (b) A `jobKinds` field on credentials (a format change visible to every client).
-5. **A triggered run's base branch.** (a, recommended) The event's branch when it has one (`BranchReady`, `PostRender` of a branch), else `main`'s head. (b) Always `main`'s head.
+2. **A triggered run's base branch.** (a, recommended) The event's branch when it has one (`BranchReady`, `PostRender` of a branch), else `main`'s head. (b) Always `main`'s head.
