@@ -23,9 +23,16 @@
  *   premultiplied in the shader). A refusal is the layer's skip. With the switch off, the layer
  *   is `lottieUnmeasured` (`skipsFor`).
  * - **caption**: a caption without a layout is `CAPTIONS_UNMEASURED` (`skipsFor`; the page's
- *   session measures with the project's pinned fonts, `session/fonts.ts`); a measured
- *   caption's raster is not drawn in the client yet (the compositor's `LAYER_UNAVAILABLE {reason:
- *   notYet}`).
+ *   session measures with the project's pinned fonts, `session/fonts.ts`). A measured caption
+ *   is drawn by the compositor itself from the draw's requests (`DrawRequest.captionsJson`) and
+ *   the pinned files of their faces (`compositor-captions.ts`, #860); a face the worker cannot
+ *   have is the compositor's `CAPTIONS_UNMEASURED {reason: fontMissing}`. A caption problem is
+ *   one skip: the compositor's own skip of a layer the look already skipped is dropped.
+ *
+ * **Composite GPU time** (spec §14, #860): with `gpuTiming` (the harness's budget rows) the
+ * compositor times each frame with timestamp queries where the adapter offers `timestamp-query`
+ * (`setGpuTiming`, `takeGpuTimes` after each draw), and the report carries their summary
+ * (`gpu-time.ts`) or why there is none; without it nothing is timed.
  *
  * A group is the compositor's own. Skips carry the codes `fin look` gives (`LookSkipped`), the
  * compositor's merged under them. `GPU_DEVICE_LOST` rejects the draw: the player remounts once,
@@ -40,11 +47,13 @@
  * stale: spec §12's last good frame), not skipped; one with no frame at all is removed.
  */
 import type { CompositorOptions, UploadTexture, WasmCompositor } from "./compositor-types.ts";
+import { CaptionFeed } from "./compositor-captions.ts";
 import { DecoderPool, type FrameLike, type PoolCaps } from "./decode/pool.ts";
 import { FontFiles, pinsOf } from "./font-files.ts";
+import { GpuTimes } from "./gpu-time.ts";
 import { type Ingest, importFrame, measureIngest } from "./ingest.ts";
 import { LottieHost, type TemplateVerdict } from "./lottie/host.ts";
-import { adapterOf, freeQuietly } from "./compositor-util.ts";
+import { adapterOf, CLOSED, finError, freeQuietly, openOn, parseQ } from "./compositor-util.ts";
 import { lottieScale } from "./lottie/scale.ts";
 import { lottieUpload, writeLottieFrame } from "./lottie/upload.ts";
 import type { FrameReply } from "./lottie/worker.ts";
@@ -74,11 +83,6 @@ export { lottieScale };
 /** The ingest this worker measured (once per render worker: the browser and OS do not change). */
 let measured: Ingest | undefined;
 
-const parseQ = (s: string): { num: number; den: number } => {
-  const [n, d = "1"] = s.split("/");
-  return { num: Number(n), den: Number(d) };
-};
-
 /** Every layer with its path in the plan (`parent/child`: unique, and stable from frame to frame). */
 function flatten(layers: readonly PlanLayerLike[], at = "", out: Array<{ l: Layer; path: string }> = []): Array<{ l: Layer; path: string }> {
   for (const l of layers) {
@@ -88,8 +92,6 @@ function flatten(layers: readonly PlanLayerLike[], at = "", out: Array<{ l: Laye
   }
   return out;
 }
-
-const finError = (e: unknown): FinErrorLike | undefined => (typeof e === "object" && e !== null && typeof (e as FinErrorLike).code === "string" ? (e as FinErrorLike) : undefined);
 
 /** How often a template whose sized check is still running (`checking`) is asked about again. */
 const CHECKING_REASK_MS = 250;
@@ -132,11 +134,18 @@ export class CompositorProvider implements FrameProvider {
   readonly #fontFiles: FontFiles;
   /** Checked SVGs: verdicts, rasters and their textures (`svg-layers.ts`). */
   readonly #svg: SvgLayers;
+  /** Measured captions' requests and fonts (`compositor-captions.ts`). */
+  readonly #captions: CaptionFeed;
+  /** The composite GPU times, while asked for. */
+  readonly #gpuTimes: GpuTimes | undefined;
   /** The keys set last frame, and what each holds (an image raster set once is not set again). */
   #held = new Map<string, unknown>();
   #queue: Promise<unknown> = Promise.resolve();
   #last: { seq: number; time: string | null; frame: number | null } = { seq: -1, time: null, frame: null };
   #closed = false;
+  /** The newest draw asked for, and the signal that ends the caption waits of the draws before it. */
+  #newest = -1;
+  #cancel = new AbortController();
 
   private constructor(ctx: ProviderContext, o: CompositorOptions, c: WasmCompositor, lottie: Pick<LottieHost, "draw" | "close"> | undefined) {
     this.#ctx = ctx;
@@ -156,6 +165,9 @@ export class CompositorProvider implements FrameProvider {
       },
       now: () => this.#now(),
     });
+    this.#captions = new CaptionFeed({ files: this.#fontFiles, fonts: () => new o.glue.FetchedFonts(), onNotice: ctx.onNotice, ...(ctx.onChanged === undefined ? {} : { onLanded: ctx.onChanged }), ...(o.fontWaitMs === undefined ? {} : { waitMs: o.fontWaitMs }), ...(o.fontPausedWaitMs === undefined ? {} : { pausedWaitMs: o.fontPausedWaitMs }) });
+    this.#gpuTimes = o.gpuTiming === true ? new GpuTimes() : undefined;
+    this.#time(c);
     this.#pool =
       o.pool ??
       new DecoderPool({
@@ -195,13 +207,20 @@ export class CompositorProvider implements FrameProvider {
   }
 
   draw(r: DrawRequest): Promise<Drawn> {
-    const run = this.#queue.then(() => this.#draw(r));
+    // A newer draw ends the caption waits of the older ones (they are drawn no more).
+    if (r.seq > this.#newest) {
+      this.#newest = r.seq;
+      this.#cancel.abort();
+      this.#cancel = new AbortController();
+    }
+    const signal = this.#cancel.signal;
+    const run = this.#queue.then(() => this.#draw(r, signal));
     this.#queue = run.catch(() => undefined);
     return run;
   }
 
-  async #draw(r: DrawRequest): Promise<Drawn> {
-    if (this.#closed) throw { code: "INTERNAL", message: "draw on a closed provider", details: { where: "compositorProvider" } };
+  async #draw(r: DrawRequest, signal: AbortSignal): Promise<Drawn> {
+    if (this.#closed) throw CLOSED;
     this.#gpu();
     // Never an older request after a newer one.
     if (r.seq < this.#last.seq) return { seq: r.seq, time: this.#last.time, frame: this.#last.frame, stale: true, skipped: [] };
@@ -222,10 +241,18 @@ export class CompositorProvider implements FrameProvider {
     for (const k of this.#held.keys()) if (!set.has(k)) this.#gpu().removePicture(k);
     for (const k of set.keys()) if (k.startsWith("!")) this.#gpu().removePicture(k.slice(1));
     this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
+    const { refused, cut } = await this.#captions.before(this.#gpu(), r.captionsJson, r.playing, signal);
+    if (this.#closed) throw CLOSED;
+    // A newer draw (or the close) cut this one's wait on a font: this one is not drawn. A draw
+    // that waited on nothing is drawn, superseded or not (a scrub's frames all show).
+    if (cut) return { seq: r.seq, time: this.#last.time, frame: this.#last.frame, stale: true, skipped: [] };
     const drawn = await this.#gpu().renderToCanvas(r.planJson);
+    if (this.#gpuTimes !== undefined) this.#gpuTimes.add(this.#gpu().takeGpuTimes?.() ?? []);
     // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.
     for (const s of drawn.skipped) {
       if (s.drawn !== true && skips.some((x) => x.item === s.item && x.drawn !== true)) continue;
+      // Requests the compositor refused were the notice: their captions' `notYet` is not another.
+      if (refused && s.kind === "caption" && s.code === "LAYER_UNAVAILABLE" && s.details.reason === "notYet") continue;
       skips.push({ at: plan.t, item: s.item, kind: s.kind, code: s.code, details: s.details, ...(s.drawn === true ? { drawn: true } : {}) });
     }
     this.#last = { seq: r.seq, time: r.time, frame: r.frame };
@@ -277,6 +304,14 @@ export class CompositorProvider implements FrameProvider {
     return this.#o.assets?.[asset]?.kind;
   }
 
+  /** Composite timing on compositor `c`, when asked for; why not when it cannot be. */
+  #time(c: WasmCompositor): void {
+    if (this.#gpuTimes === undefined) return;
+    const reason = c.setGpuTiming === undefined ? "noTimingApi" : c.setGpuTiming(true);
+    if (typeof reason === "string") this.#gpuTimes.unavailable(reason);
+    else this.#gpuTimes.available();
+  }
+
   /** The compositor, or `GPU_DEVICE_LOST` when a reopen after a lost device failed. */
   #gpu(): WasmCompositor {
     if (this.#c === undefined) throw { code: "GPU_DEVICE_LOST", message: "the compositor's device was lost and none could be opened again", details: { reason: "reopenFailed" } };
@@ -313,6 +348,7 @@ export class CompositorProvider implements FrameProvider {
         throw { code: "GPU_DEVICE_LOST", message: `the device was lost and none could be opened again (${String((e as { message?: unknown })?.message ?? e)})`, details: { reason: "reopenFailed" } };
       }
       this.#adapter = adapterOf(this.#c);
+      this.#time(this.#c);
       this.#held.clear();
       for (const u of this.#uploads.values()) u.texture.destroy();
       this.#uploads.clear();
@@ -506,12 +542,14 @@ export class CompositorProvider implements FrameProvider {
   }
 
   report(): ProviderReport {
-    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), codec: this.#pool.report?.().codec ?? this.#o.codec ?? "av1", ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }) };
+    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), codec: this.#pool.report?.().codec ?? this.#o.codec ?? "av1", ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }), ...(this.#gpuTimes === undefined ? {} : { gpuTime: this.#gpuTimes.summary() }) };
   }
 
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#cancel.abort();
+    this.#captions.close();
     this.#pool.close();
     this.#lottie?.close();
     for (const u of this.#uploads.values()) u.texture.destroy();
@@ -521,20 +559,6 @@ export class CompositorProvider implements FrameProvider {
       if (this.#c !== undefined) freeQuietly(this.#c);
       this.#c = undefined;
     });
-  }
-}
-
-/** A compositor on `o.canvas`, warmed; `taken` is told once the canvas is its (review B1). A compositor that fails is freed. */
-async function openOn(o: CompositorOptions, taken: (() => void) | undefined): Promise<WasmCompositor> {
-  const c = await o.glue.Compositor.open(o.canvasFormat);
-  try {
-    c.attachCanvas(o.canvas);
-    taken?.();
-    await c.warm();
-    return c;
-  } catch (e) {
-    freeQuietly(c);
-    throw e;
   }
 }
 

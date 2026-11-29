@@ -221,7 +221,8 @@ impl Details for MediaCorrupt {
 
 /// `MEDIA_LIMIT` (spec §17): past one of Finisher's limits, named by `limit` (`fin-container`'s
 /// `maxSamples` and the others, with `value` and `max`; `imagePixels`, `svgBytes`, `lottieBytes`,
-/// `captionRaster`, `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,
+/// `captionRaster`, `captionInput` (the render worker's caption input caps: `what`, `value`, `max`,
+/// one caption's `item`), `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,
 /// `memory` …), with that limit's own numbers (a caption raster's are fractions). A probe under
 /// the in-process sample limit is marked for a worker probe (`inProcessLimit`, the file's
 /// `fingerprint` and `size`); a worker probe or export check that ran out of memory names its

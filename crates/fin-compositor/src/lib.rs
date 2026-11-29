@@ -77,6 +77,8 @@ mod stage_inputs;
 pub mod stages;
 #[cfg(not(target_os = "wasi"))]
 mod surface;
+#[cfg(not(target_os = "wasi"))]
+mod timing;
 pub mod transition;
 #[cfg(not(target_os = "wasi"))]
 mod warm;
@@ -100,6 +102,8 @@ pub use pin::{AdapterPin, GpuRequest, backend_name};
 pub use pool::PoolStats;
 #[cfg(not(target_os = "wasi"))]
 pub use surface::RenderReport;
+#[cfg(not(target_os = "wasi"))]
+pub use timing::{GPU_TIMING_SLOTS, NO_TIMESTAMP_QUERY};
 /// The wgpu the compositor's API speaks (`Gpu::open_web`'s canvas format, Task 9's textures).
 #[cfg(not(target_os = "wasi"))]
 pub use wgpu;
