@@ -563,6 +563,64 @@ describe("a draw the provider's close ends", () => {
     expect(made.map((m) => m.asked)).toEqual([1]);
   });
 
+  it("a_seek_while_the_remount_is_pending_is_the_frame_shown_last", async () => {
+    // Paused: seek("1") finds the device lost; seek("3/2") comes while the new provider is made.
+    const made: FakeProvider[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const make: ProviderMake = async () => {
+      if (made.length > 0) await gate;
+      made.push(new FakeProvider("compositor"));
+      return made.at(-1)!;
+    };
+    const { p } = await core({ engine: [make], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const shown: string[] = [];
+    p.on("frame", (e) => shown.push((e as { time: string }).time));
+    made[0]!.lose = true;
+    const first = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    const second = p.seek("3/2");
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    await Promise.all([first, second]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(made).toHaveLength(2);
+    expect(made[1]!.draws.map((d) => d.time)).toEqual(["3/2"]);
+    expect(shown.at(-1)).toBe("3/2");
+    await p.close();
+  });
+
+  it("of_two_draws_both_lost_only_the_newer_is_sent_again", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    class LosesHeld extends FakeProvider {
+      override async draw(r: DrawRequest): Promise<Drawn> {
+        if (this.lose) {
+          await gate;
+          throw finErr("GPU_DEVICE_LOST", { reason: "test" });
+        }
+        return super.draw(r);
+      }
+    }
+    const made: LosesHeld[] = [];
+    const { p } = await core({ engine: [async () => (made.push(new LosesHeld("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const shown: string[] = [];
+    p.on("frame", (e) => shown.push((e as { time: string }).time));
+    made[0]!.lose = true;
+    const first = p.seek("1");
+    const second = p.seek("3/2");
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    await Promise.all([first, second]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(made).toHaveLength(2);
+    expect(made[1]!.draws.map((d) => d.time)).toEqual(["3/2"]);
+    expect(shown.at(-1)).toBe("3/2");
+    // One loss reported, though both draws met it.
+    expect(p.report().notices.filter((n) => n.code === "GPU_DEVICE_LOST")).toHaveLength(1);
+    await p.close();
+  });
+
   it("a_draw_held_across_a_device_loss_never_covers_a_newer_frame", async () => {
     const made: ClosesHanging[] = [];
     const { p } = await core({ engine: [async () => (made.push(new ClosesHanging("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: fakeAudio() });

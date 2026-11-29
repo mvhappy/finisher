@@ -367,11 +367,19 @@ class Core implements Player {
       return this.#notice(e);
     }
     let captionsJson: string | undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const p = this.#provider;
-      if (p === undefined || this.#closed) return;
-      let d: Drawn;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (this.#closed) return;
+      // Every draw asked takes a seq first, one asked while a loss is being handled too: an
+      // older draw waiting to be sent again then sees it and stands down.
       const seq = ++this.#seq;
+      const p = this.#provider;
+      if (p === undefined) {
+        if (this.#losing === undefined) return;
+        await this.#losing;
+        if (this.#seq !== seq) return;
+        continue;
+      }
+      let d: Drawn;
       try {
         // The plan's caption requests, for the compositor that draws captions itself (#860).
         if (p.name === "compositor") captionsJson ??= this.#captionRequests(planJson);
