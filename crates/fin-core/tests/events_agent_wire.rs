@@ -57,6 +57,27 @@ fn turn_in(model: &str, upstream: Option<&str>) -> Value {
     v
 }
 
+/// 8J Task 5 (plugins-first-class §3.2): `finisherd` sends a role's qualified id; a bundled
+/// role (`@finisher/agents:<name>`) keeps its table name, any other role is `other` whatever it
+/// is called, so a person's own `critic` is never counted as the bundled one.
+#[test]
+fn a_non_bundled_role_is_other() {
+    let role = |r: &str| {
+        let mut v = session_in("claude-opus-5-5");
+        v["role"] = json!(r);
+        let AnyPayload::AgentSession(s) = received("agent.session", v) else {
+            panic!("kind")
+        };
+        s.role
+    };
+    assert_eq!(role("@finisher/agents:critic").as_str(), "critic");
+    assert_eq!(role("@finisher/agents:clip-finder").as_str(), "clip-finder");
+    assert_eq!(role("@someone/pack:critic"), Name::OTHER);
+    assert_eq!(role("@finisher/agents:nobody"), Name::OTHER);
+    // A bare name (a session recorded before its role's id was): the table, as before.
+    assert_eq!(role("editor").as_str(), "editor");
+}
+
 #[test]
 fn a_known_model_is_named_and_any_other_is_hashed() {
     let AnyPayload::AgentSession(s) = received("agent.session", session_in("claude-opus-5-5"))

@@ -42,6 +42,7 @@ import { clientItem } from "./tool-call.ts";
 import { agentWarnings } from "./warnings.ts";
 import type { AgentRuntimeParts } from "./wiring.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
+import { BUNDLED_DEFAULT_ROLE } from "../plugins/bundled-packs.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 type Options = { readonly headers: unknown; readonly client: { readonly id: number } };
@@ -272,7 +273,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
       guard("agent.guide", Effect.suspend(() => {
         const p = by(options);
         const s = isAgentSession(p) ? store.get(p.id) : undefined;
-        return guide(BUNDLED_TOPICS, s === undefined ? undefined : (agents.roles.get(s.role) ?? agents.roles.get("editor")), topic);
+        return guide(BUNDLED_TOPICS, s === undefined ? undefined : (agents.roles.get(s.role) ?? agents.roles.get(BUNDLED_DEFAULT_ROLE)), topic);
       })),
     // The owner's settings (`admin.ts`).
     "agent.key.set": (req: { provider: string; key: string; label?: string; projectId?: string }, options: Options) =>

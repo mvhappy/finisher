@@ -246,6 +246,8 @@
 
 *Note:* the console's flow that proposes the critic and records it is sub-project 10's (fc §11, 7B row). 8J builds the stored field, its validation in `review.policy` and the gate, and sub-project 10 builds the proposal.
 
+*As built (2026-11-29, #879):* agent 0022 adds `sessions.roleId`, `roleSha256` and `roleCritic`; the gate's refusals are `criticNotCritic`, `criticNotRecorded` and `criticChanged`; `review.policy` refuses `INVALID_REQUEST {field: critics, reason: unknown | notCritic | criticChanged}` and a bare name in `roles` (`{field: roles}`, the qualified ids in its `fix`); `by: critic` carries `details.critic.roleId`; `finisherd review policy show` prints `critics: <id>@<12 hex>, …` or `critics: none`. The pack id lives in `plugins/bundled-packs.ts` (with the default role), fin-core's `BUNDLED_ROLES_PACK` (diagnostics names only) and the frozen reviews 0005; `loadRoles` refuses a pack that is not `@publisher/name`. `minReaderVersion` is raised so older readers refuse the database: reviews 5, agent 22. Gate 3's test scans all of `apps/finisherd/src` but those homes and the analysis test hooks. Spec: fc §2.4, §3.2.
+
 ### Task 6: A forgotten hook-context block never returns as the person's (M1a point 5) — tier: opus — A
 
 **Depends on:** integration.

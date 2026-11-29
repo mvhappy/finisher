@@ -12,6 +12,7 @@ import type { ProviderRequests } from "./provider-requests.ts";
 import type { Role } from "./roles.ts";
 import type { SessionSandboxes } from "./sandbox.ts";
 import type { SessionLimits } from "./settings.ts";
+import type { RoleRecord } from "./store-rows.ts";
 import { type BudgetLimits, DEFAULT_BUDGET, type Reading } from "./budget.ts";
 import type { Catalogue, Usage as TokenUsage } from "./catalogue/catalogue.ts";
 import type { JournalPhase } from "./session.ts";
@@ -32,6 +33,8 @@ export interface SessionPlan {
   readonly budget: BudgetSpec;
   /** The role's tool allow-set (what a CLI harness leaves enabled, spec §4.5). */
   readonly tools?: readonly string[];
+  /** The role's qualified id, content hash and `critic` flag (8J Task 5): the session records them. */
+  readonly roleRecord?: RoleRecord;
 }
 
 export interface SessionPlanner {
