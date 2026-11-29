@@ -18,6 +18,7 @@ import {
   cliSearch,
   invalidateCliSearch,
   type LocateInput,
+  type Located,
   locateCli,
   resolveCli,
 } from "../cli/locate.ts";
@@ -76,6 +77,6 @@ export function claudeSearch(
 }
 
 /** The CLI (module docs): the setting, else the login `PATH`, `ownPath` and the fallbacks searched. Rejects `PROVIDER_UNAVAILABLE`. */
-export function locateClaude(i: LocateInput): Promise<string> {
+export function locateClaude(i: LocateInput): Promise<Located> {
   return locateCli(CLAUDE_SPEC, i);
 }

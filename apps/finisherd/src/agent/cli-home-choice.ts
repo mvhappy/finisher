@@ -5,7 +5,7 @@
 // reads (`withCliHome`): `resolveCliHome`, `cliEnv` and the CLI-home guard (`cli-home-rule.ts`)
 // work as before, on the chosen home. A relative value is refused (`chooseCliHome`).
 import type { Harness } from "@finisher/contracts";
-import { chooseCliHome, cliHomeHarness, withCliHome } from "./cli-home-core.ts";
+import { chooseCliHome, cliHomeHarness, resolveCliHome, withCliHome } from "./cli-home-core.ts";
 import { claudeCodeSettings, codexSettings } from "./settings.ts";
 
 type LoginHomes = () => Promise<Readonly<Partial<Record<string, string>>>>;
@@ -40,4 +40,13 @@ export async function cliHomeParent(harness: Harness, serverData: string, platfo
   const decided = setting !== undefined || (parent[harness === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"] ?? "").trim() !== "";
   const homes = decided || login === undefined ? {} : await login().catch(() => ({}));
   return withCliHome(harness, parent, chooseCliHome(harness, platform, parent, { setting, login: homes }));
+}
+
+/**
+ * The resolved home `harness` runs on now, `""` when it has none: detection keys its sign-in
+ * answers and runs by it (review of e1c555581), so a home switched within `AUTH_TTL_MS` is read
+ * anew, never answered from another home's.
+ */
+export async function cliHomeKey(harness: Harness, serverData: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): Promise<string> {
+  return (await resolveCliHome(harness, platform, await cliHomeParent(harness, serverData, platform, parent)))?.dir ?? "";
 }

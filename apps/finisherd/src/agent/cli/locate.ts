@@ -17,26 +17,31 @@
 //   (`CliSpec.shimNative`), else it, a `.com` or a Node script is passed over and the search goes
 //   on, ending `npmShim` ("install the native build") only when nothing native is found anywhere.
 //   On POSIX a harness may map a Node launcher to its package's native build (`posixNative`).
-// - **Trust (review of 014e68664, POSIX).** A candidate is run only when its resolved file, every
-//   folder up to `/` from it, and every folder from the one holding it as found, are owned by the
-//   server's user or root and writable by neither group nor other (`trustProblem`). One exception:
-//   a folder with the sticky bit (`/tmp`), where no one but an entry's owner can rename or remove
-//   it, so a file of ours in it cannot be swapped; and group write when the group is the user's
-//   own private group (its gid is the user's primary one and `/etc/group` names no other member,
-//   as OpenSSH's `StrictModes` reads it: a umask of 002 with user private groups makes every
-//   folder the user creates group-writable, and no one else is in that group). A rejected candidate is skipped with its reason
-//   and the search goes on; a setting is checked too (its file can be swapped all the same), and
-//   refused. Not on Windows (ACLs, not modes).
-// - **Identity.** What is found is resolved (`realpath`) and its identity (device, inode, size,
-//   mtime) taken (`cliIdentity`): detection probes that file, and a launch runs exactly it, refused
-//   when its identity changed since (`sameIdentity`).
-import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
+// - **Trust (reviews of 014e68664 and e1c555581, POSIX).** A candidate is run only when the path
+//   it is reached by, resolved one component at a time as the kernel does (`checkedTarget`), has
+//   every folder passed through, every link followed (by its owner) and the file reached owned by
+//   the server's user or root and, but for the link, writable by neither group nor other. So every
+//   hop of a link chain is checked, not only the canonical path. One exception: a folder with the
+//   sticky bit (`/tmp`), where no one but an entry's owner can rename or remove it, so a file of
+//   ours in it cannot be swapped; and group write when the group is the user's own private group
+//   (a umask of 002 with user private groups makes every folder the user creates group-writable):
+//   its gid is the user's primary one, its member list names no one else and no other account has
+//   it as its primary group (`groups.ts`), else group write is refused. A rejected candidate is
+//   skipped with its reason and the search goes on; a setting is checked too (its file can be
+//   swapped all the same), and refused. Not on Windows (ACLs, not modes).
+// - **Identity.** The search hands out what it checked (`Located`): the file reached (`real`,
+//   canonical) and its identity (device, inode, size, mtime) as checked. Detection probes `real`,
+//   never the found path resolved afresh, and a launch runs exactly it, refused when its identity
+//   changed or was never taken (`checkProbed`), once after detection and again just before the
+//   spawn. What remains is the window between that last check and the `exec` (spec 7 §4.5).
+import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { posix, win32 } from "node:path";
 import { finError } from "../../errors.ts";
 import { INTERACTIVE_TIMEOUT_MS, mergePath } from "../../sandbox/login-path.ts";
 import { readRegistryPath } from "../../sandbox/registry-path.ts";
 import { expandHome } from "../settings.ts";
+import { type AccountDb, accountDb, exclusiveGroup } from "./groups.ts";
 
 /** How long the search waits for the login `PATH` (the resolver's own limits are shorter). */
 export const LOGIN_WAIT_MS = INTERACTIVE_TIMEOUT_MS + 5_000;
@@ -68,6 +73,8 @@ export interface CliResolveInput {
   readonly trust?: (p: string) => string | undefined;
   /** Resolves links (default `realpathSync`, or none on a fake `isFile`). */
   readonly realpath?: (p: string) => string;
+  /** A resolved file's identity under a test's `trust` or fake `isFile` (default `cliIdentity`). */
+  readonly identity?: (real: string) => CliIdentity | undefined;
   /** The files tried after `PATH`, in order (each harness's fallbacks; default none). */
   readonly fallbacks?: readonly string[];
   /** The home a leading `~/` of the setting names (default this account's). */
@@ -111,97 +118,158 @@ export function defaultIsFile(platform: NodeJS.Platform): (p: string) => boolean
   };
 }
 
+/** A path's own status, links not followed (`lstatSync`'s fields the check reads). */
+export interface TrustStat {
+  readonly uid: number;
+  readonly gid?: number;
+  readonly mode: number;
+  readonly dev?: number;
+  readonly ino?: number;
+  readonly size?: number;
+  readonly mtimeMs?: number;
+  isDirectory(): boolean;
+  isSymbolicLink(): boolean;
+}
+
 /** What `trustProblem` reads of a path (tests: a fake file system with owners). */
 export interface TrustFs {
-  readonly realpath: (p: string) => string;
-  readonly stat: (p: string) => { readonly uid: number; readonly gid?: number; readonly mode: number; isDirectory(): boolean };
+  readonly lstat: (p: string) => TrustStat;
+  readonly readlink: (p: string) => string;
   /** The server's user (`process.getuid()`). */
   readonly uid: number;
-  /** Whether `gid` is the user's own private group (module docs); absent: none is. */
+  /** Whether group write by `gid` is trusted (`trustedGroups`); absent: none is. */
   readonly privateGroup?: (gid: number) => boolean;
 }
 
 const STICKY = 0o1000;
+/** Links followed before a path is refused as a loop (Linux's `MAXSYMLINKS`). */
+const MAX_LINKS = 40;
 
-/** Why the file at `p` (or a folder on its way) is not to be trusted (module docs), else `undefined`. */
-export function trustProblem(p: string, fs: TrustFs): string | undefined {
-  const check = (x: string): string | undefined => {
-    let st: ReturnType<TrustFs["stat"]>;
-    try {
-      st = fs.stat(x);
-    } catch {
-      return `${x} cannot be read`;
-    }
+/** A candidate checked (`checkedTarget`): the file it resolves to, and that file's identity then. */
+export interface Checked {
+  readonly real: string;
+  readonly identity?: CliIdentity;
+}
+
+/**
+ * The file `p` names, resolved one component at a time as the kernel does (review of
+ * e1c555581): every folder passed through, every link followed (its owner: a link's own mode
+ * means nothing) and the file reached are checked (module docs), so no hop of the traversal is
+ * left out. The file's identity is its status as checked.
+ */
+export function checkedTarget(p: string, fs: TrustFs): Checked | { readonly problem: string } {
+  const node = (x: string, st: TrustStat): string | undefined => {
     if (st.uid !== fs.uid && st.uid !== 0) return `${x} is owned by another user (uid ${st.uid})`;
+    if (st.isSymbolicLink()) return undefined;
     const sticky = st.isDirectory() && (st.mode & STICKY) !== 0;
     if ((st.mode & 0o002) !== 0 && !sticky) return `${x} is writable by other users`;
     const ownGroup = st.gid !== undefined && fs.privateGroup?.(st.gid) === true;
     if ((st.mode & 0o020) !== 0 && !sticky && !ownGroup) return `${x} is writable by its group`;
     return undefined;
   };
-  const chain = (from: string): string[] => {
-    const out: string[] = [];
-    for (let d = from; ; d = posix.dirname(d)) {
-      out.push(d);
-      if (posix.dirname(d) === d) return out;
+  const stat = (x: string): TrustStat | { problem: string } => {
+    try {
+      return fs.lstat(x);
+    } catch {
+      return { problem: `${x} cannot be read` };
     }
   };
-  let real: string;
-  let folder: string;
-  try {
-    real = fs.realpath(p);
-    folder = fs.realpath(posix.dirname(p));
-  } catch {
-    return `${p} cannot be resolved`;
+  if (!posix.isAbsolute(p)) return { problem: `${p} cannot be resolved` };
+  const root = stat("/");
+  if ("problem" in root) return root;
+  const top = node("/", root);
+  if (top !== undefined) return { problem: top };
+  let cur = "/";
+  let last: TrustStat = root;
+  let links = 0;
+  const todo = p.split("/");
+  while (todo.length > 0) {
+    const name = todo.shift()!;
+    if (name === "" || name === ".") continue;
+    if (name === "..") {
+      // The parent of a folder passed through (checked on the way down, or `/`).
+      if (!last.isDirectory()) return { problem: `${p} cannot be resolved` };
+      cur = posix.dirname(cur);
+      continue;
+    }
+    // Only a folder holds a next component.
+    if (!last.isDirectory()) return { problem: `${p} cannot be resolved` };
+    const next = posix.join(cur, name);
+    const st = stat(next);
+    if ("problem" in st) return st;
+    const why = node(next, st);
+    if (why !== undefined) return { problem: why };
+    if (st.isSymbolicLink()) {
+      if (++links > MAX_LINKS) return { problem: `${p} cannot be resolved (too many links)` };
+      let target: string;
+      try {
+        target = fs.readlink(next);
+      } catch {
+        return { problem: `${next} cannot be read` };
+      }
+      todo.unshift(...target.split("/"));
+      // `cur` stays: a relative target is read from the link's folder, an absolute one from `/`.
+      if (target.startsWith("/")) [cur, last] = ["/", root];
+      continue;
+    }
+    cur = next;
+    last = st;
   }
-  for (const x of [real, ...new Set([...chain(posix.dirname(real)), ...chain(folder)])]) {
-    const why = check(x);
-    if (why !== undefined) return why;
-  }
-  return undefined;
+  if (last.isDirectory()) return { problem: `${p} cannot be resolved` };
+  const id = last.dev !== undefined && last.ino !== undefined && last.size !== undefined && last.mtimeMs !== undefined ? { dev: last.dev, ino: last.ino, size: last.size, mtimeMs: last.mtimeMs } : undefined;
+  return { real: cur, ...(id === undefined ? {} : { identity: id }) };
 }
 
-/** The real check on this machine (POSIX; none on Windows). */
-export function defaultTrust(platform: NodeJS.Platform): (p: string) => string | undefined {
-  if (platform === "win32" || typeof process.getuid !== "function") return () => undefined;
+/** Why the file at `p` (or a path on its way) is not to be trusted (module docs), else `undefined`. */
+export function trustProblem(p: string, fs: TrustFs): string | undefined {
+  const c = checkedTarget(p, fs);
+  return "problem" in c ? c.problem : undefined;
+}
+
+/**
+ * The groups whose write does not make a path untrusted (module docs): the user's own private
+ * group (`exclusiveGroup`). The owner's open question on macOS's `admin` group would be one more
+ * entry here; none is added until it is decided.
+ */
+export function trustedGroups(gid: number | undefined, user: string | undefined, db: AccountDb): (g: number) => boolean {
+  return (g) => g === gid && user !== undefined && exclusiveGroup(g, user, db);
+}
+
+type Check = (p: string) => Checked | { readonly problem: string };
+
+/** Resolved (`realpath`) and its identity taken, with no trust check (Windows, a test's fake). */
+const unchecked =
+  (realpath: (p: string) => string, identity: (real: string) => CliIdentity | undefined = cliIdentity): Check =>
+  (p) => {
+    let real: string;
+    try {
+      real = realpath(p);
+    } catch {
+      return { problem: `${p} cannot be resolved` };
+    }
+    const id = identity(real);
+    return { real, ...(id === undefined ? {} : { identity: id }) };
+  };
+
+/** The real check on this machine (`checkedTarget` on POSIX; on Windows only resolved). */
+export function defaultCheck(platform: NodeJS.Platform, db: AccountDb = accountDb(platform)): Check {
+  if (platform === "win32" || typeof process.getuid !== "function") return unchecked(realpathSync);
   const uid = process.getuid();
-  const gid = process.getgid?.();
   let user: string | undefined;
   try {
     user = userInfo().username;
   } catch {
     user = undefined;
   }
-  let members: Map<number, string[]> | undefined;
+  const answers = new Map<number, boolean>();
+  const trusted = trustedGroups(process.getgid?.(), user, db);
   const privateGroup = (g: number): boolean => {
-    if (g !== gid || user === undefined) return false;
-    members ??= readGroups();
-    const m = members.get(g);
-    // A primary group missing from `/etc/group` (a directory service): not known to be private.
-    return m !== undefined && m.every((u) => u === user);
+    let a = answers.get(g);
+    if (a === undefined) answers.set(g, (a = trusted(g)));
+    return a;
   };
-  const fs: TrustFs = { realpath: realpathSync, stat: statSync, uid, privateGroup };
-  return (p) => trustProblem(p, fs);
-}
-
-/** `/etc/group`'s members by gid (empty when it cannot be read). */
-export function readGroups(text?: string): Map<number, string[]> {
-  const out = new Map<number, string[]>();
-  let t = text;
-  if (t === undefined) {
-    try {
-      t = readFileSync("/etc/group", "utf8");
-    } catch {
-      return out;
-    }
-  }
-  for (const line of t.split("\n")) {
-    const [, , id, list] = line.split(":");
-    const n = Number(id);
-    if (id === undefined || id === "" || !Number.isInteger(n)) continue;
-    out.set(n, (list ?? "").split(",").map((u) => u.trim()).filter((u) => u !== ""));
-  }
-  return out;
+  const fs: TrustFs = { lstat: lstatSync, readlink: readlinkSync, uid, privateGroup };
+  return (p) => checkedTarget(p, fs);
 }
 
 /** A file's identity: what a launch compares with what detection probed. */
@@ -225,11 +293,15 @@ export function cliIdentity(real: string, stat: (p: string) => CliIdentity = sta
 export const sameIdentity = (a: CliIdentity, b: CliIdentity | undefined): boolean => b !== undefined && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
 
 /**
- * Before a launch (review of 014e68664): the file detection probed, refused `PROVIDER_UNAVAILABLE
- * {reason: binaryChanged}` when it is gone or is no longer the same file (a swap, an update).
+ * Before a launch (reviews of 014e68664 and e1c555581), and again just before the spawn: the file
+ * detection checked and probed (`real`, canonical), refused `PROVIDER_UNAVAILABLE {reason:
+ * binaryChanged}` when it is gone, is no longer the same file (a swap, an update), or detection
+ * could not take its identity (never a pass).
  */
-export function checkProbed(spec: Pick<CliSpec, "harness" | "product">, real: string, identity: CliIdentity | undefined, stat?: (p: string) => CliIdentity): string {
-  if (identity === undefined) return real;
+export function checkProbed(spec: Pick<CliSpec, "harness" | "product">, real: string | undefined, identity: CliIdentity | undefined, stat?: (p: string) => CliIdentity): string {
+  if (real === undefined || identity === undefined) {
+    throw finError("PROVIDER_UNAVAILABLE", `Finisher could not check which ${spec.product} file it probed`, { harness: spec.harness, reason: "binaryChanged" }, "try again: Finisher checks the binary first");
+  }
   if (!sameIdentity(identity, cliIdentity(real, stat))) {
     throw finError("PROVIDER_UNAVAILABLE", `${spec.product} changed since Finisher checked it (${real})`, { harness: spec.harness, reason: "binaryChanged" }, "try again: Finisher checks the new binary first");
   }
@@ -251,12 +323,29 @@ interface Ctx {
   readonly spec: CliSpec;
   readonly platform: NodeJS.Platform;
   readonly isFile: (p: string) => boolean;
-  readonly trust: (p: string) => string | undefined;
+  readonly check: Check;
   readonly realpath: (p: string) => string;
   readonly skipped: Skipped[];
 }
 
-type Hit = { readonly path: string } | "notNative" | undefined;
+/** What the search found: as found (`path`), the file checked (`real`) and its identity then. */
+export interface Located {
+  readonly path: string;
+  readonly real: string;
+  readonly identity?: CliIdentity;
+}
+
+type Hit = Located | "notNative" | undefined;
+
+/** `native` checked (`Ctx.check`), else skipped with the reason. */
+function checked(c: Ctx, native: string): Hit {
+  const r = c.check(native);
+  if ("problem" in r) {
+    c.skipped.push({ path: native, reason: r.problem });
+    return undefined;
+  }
+  return { path: native, ...r };
+}
 
 /** POSIX: the native build `found` is, trusted, else what passed it over. */
 function posixHit(c: Ctx, found: string): Hit {
@@ -272,12 +361,7 @@ function posixHit(c: Ctx, found: string): Hit {
     if (n === undefined) return "notNative";
     native = n === real ? found : n;
   }
-  const why = c.trust(native);
-  if (why !== undefined) {
-    c.skipped.push({ path: native, reason: why });
-    return undefined;
-  }
-  return { path: native };
+  return checked(c, native);
 }
 
 /** The CLI in folder `dir` (module docs). */
@@ -289,13 +373,13 @@ function inFolder(c: Ctx, dir: string): Hit {
   }
   // `.exe` first, whatever `PATHEXT` puts before it: a `.com` or a shim never ends the folder.
   const exe = p.join(dir, `${c.spec.name}.exe`);
-  if (c.isFile(exe)) return { path: exe };
+  if (c.isFile(exe)) return checked(c, exe);
   let notNative = false;
   for (const ext of NOT_NATIVE) {
     const f = p.join(dir, `${c.spec.name}${ext}`);
     if (!c.isFile(f)) continue;
     const mapped = SHIMS.has(ext) ? c.spec.shimNative?.(f, c.isFile) : undefined;
-    if (mapped !== undefined) return { path: mapped };
+    if (mapped !== undefined) return checked(c, mapped);
     notNative = true;
   }
   return notNative ? "notNative" : undefined;
@@ -305,16 +389,21 @@ function inFolder(c: Ctx, dir: string): Hit {
  * The CLI to run (module docs): `setting`, else the first native one in the absolute entries of
  * `pathEnv`, else in the fallbacks' folders. Throws `PROVIDER_UNAVAILABLE`.
  */
-export function resolveCli(spec: CliSpec, i: CliResolveInput): { path: string; skipped: Skipped[] } {
+export function resolveCli(spec: CliSpec, i: CliResolveInput): Located & { skipped: Skipped[] } {
   const fake = i.isFile !== undefined;
-  const c: Ctx = {
-    spec,
-    platform: i.platform,
-    isFile: i.isFile ?? defaultIsFile(i.platform),
-    trust: i.trust ?? (fake ? () => undefined : defaultTrust(i.platform)),
-    realpath: i.realpath ?? (fake ? (p: string) => p : realpathSync),
-    skipped: [],
-  };
+  const realpath = i.realpath ?? (fake ? (p: string) => p : realpathSync);
+  const trust = i.trust;
+  // A test's `trust` or fake file system: its answer, then resolved; else the real check.
+  const check: Check =
+    trust !== undefined
+      ? (p) => {
+          const why = trust(p);
+          return why === undefined ? unchecked(realpath, i.identity)(p) : { problem: why };
+        }
+      : fake
+        ? unchecked(realpath, i.identity)
+        : defaultCheck(i.platform);
+  const c: Ctx = { spec, platform: i.platform, isFile: i.isFile ?? defaultIsFile(i.platform), check, realpath, skipped: [] };
   const p = pathOf(i.platform);
   const key = `agents.${spec.harness}.path`;
   if (i.setting !== undefined) {
@@ -324,17 +413,14 @@ export function resolveCli(spec: CliSpec, i: CliResolveInput): { path: string; s
     }
     // Missing first: a missing file is not installed, whatever its name (never a detected shim).
     if (!c.isFile(setting)) throw cliNotInstalled(spec, "pathMissing");
-    if (i.platform === "win32") {
-      if (p.extname(setting).toLowerCase() !== ".exe") throw cliShim(spec);
-      return { path: setting, skipped: [] };
-    }
-    const hit = posixHit(c, setting);
+    if (i.platform === "win32" && p.extname(setting).toLowerCase() !== ".exe") throw cliShim(spec);
+    const hit = i.platform === "win32" ? checked(c, setting) : posixHit(c, setting);
     if (hit === "notNative") throw cliShim(spec);
     if (hit === undefined) {
       const why = c.skipped[0]?.reason ?? "it cannot be resolved";
       throw finError("PROVIDER_UNAVAILABLE", `Finisher does not run the ${spec.product} that ${key} names: ${why}`, { harness: spec.harness, reason: "untrusted" }, "make the CLI and its folders writable only by you (or root), or set another path");
     }
-    return { path: hit.path, skipped: [] };
+    return { ...hit, skipped: [] };
   }
   let shim = false;
   const dirs = [
@@ -346,7 +432,7 @@ export function resolveCli(spec: CliSpec, i: CliResolveInput): { path: string; s
     if (dir === "" || !absolute(dir, i.platform)) continue;
     const hit = inFolder(c, dir);
     if (hit === "notNative") shim = true;
-    else if (hit !== undefined) return { path: hit.path, skipped: c.skipped };
+    else if (hit !== undefined) return { ...hit, skipped: c.skipped };
   }
   if (c.skipped.length > 0) {
     const first = c.skipped[0]!;
@@ -428,11 +514,16 @@ export interface LocateInput {
   readonly isFile?: (p: string) => boolean;
   readonly trust?: (p: string) => string | undefined;
   readonly realpath?: (p: string) => string;
+  readonly identity?: (real: string) => CliIdentity | undefined;
   readonly search?: CliSearch;
 }
 
-/** The CLI (module docs): the setting, else the login `PATH`, `ownPath` and the fallbacks searched. Rejects `PROVIDER_UNAVAILABLE`. */
-export async function locateCli(spec: CliSpec, i: LocateInput): Promise<string> {
+/**
+ * The CLI (module docs): the setting, else the login `PATH`, `ownPath` and the fallbacks searched,
+ * with the file checked and its identity (`Located`: detection runs `real`, never `path` resolved
+ * afresh). Rejects `PROVIDER_UNAVAILABLE`.
+ */
+export async function locateCli(spec: CliSpec, i: LocateInput): Promise<Located> {
   const search = i.search ?? {};
   const base = {
     setting: i.setting,
@@ -440,10 +531,15 @@ export async function locateCli(spec: CliSpec, i: LocateInput): Promise<string> 
     ...(i.isFile === undefined ? {} : { isFile: i.isFile }),
     ...(i.trust === undefined ? {} : { trust: i.trust }),
     ...(i.realpath === undefined ? {} : { realpath: i.realpath }),
+    ...(i.identity === undefined ? {} : { identity: i.identity }),
     ...(search.home === undefined ? {} : { home: search.home }),
   };
-  if (i.setting !== undefined) return resolveCli(spec, base).path;
-  const login = await loginPathOf(search);
-  const pathEnv = mergePath(login, i.ownPath, pathOf(i.platform).delimiter);
-  return resolveCli(spec, { ...base, pathEnv, ...(search.fallbacks === undefined ? {} : { fallbacks: search.fallbacks }) }).path;
+  const found = async () => {
+    if (i.setting !== undefined) return resolveCli(spec, base);
+    const login = await loginPathOf(search);
+    const pathEnv = mergePath(login, i.ownPath, pathOf(i.platform).delimiter);
+    return resolveCli(spec, { ...base, pathEnv, ...(search.fallbacks === undefined ? {} : { fallbacks: search.fallbacks }) });
+  };
+  const { skipped: _, ...located } = await found();
+  return located;
 }

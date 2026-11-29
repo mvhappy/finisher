@@ -34,22 +34,26 @@ import { realpathSync } from "node:fs";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
-import { finError } from "../../errors.ts";
+import { finError, toFinError } from "../../errors.ts";
+import { cliHomeKey } from "../cli-home-choice.ts";
 import type { Capabilities } from "../adapter.ts";
 import { accountChanged, accountKey, accountProblem, accountsOf, type AuthStatus } from "../cli/account.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { type CodexSettings, codexSettings } from "../settings.ts";
 import { appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
 import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
-import { type CliIdentity, type CliSearch, cliIdentity, invalidateCliSearch } from "../cli/locate.ts";
+import { type CliIdentity, type CliSearch, cliIdentity, invalidateCliSearch, type Located } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
 import { codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
 import { resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
+import { compareCodexVersions, SEMVER } from "./version.ts";
+
+export { compareCodexVersions } from "./version.ts";
 import type { ResultOf } from "./rpc.ts";
 
-/** What `codex --version` prints (Task 0: `codex-cli 0.167.0`). */
-export const VERSION_LINE = /^codex-cli (\d+\.\d+\.\d+)$/;
+/** What `codex --version` prints (Task 0: `codex-cli 0.167.0`; a semver, `version.ts`). */
+export const VERSION_LINE = new RegExp(`^codex-cli (${SEMVER})$`);
 /** How long `--version` and the account read may each take. */
 export const DETECT_TIMEOUT_MS = 10_000;
 /** How long an `account/read` answer is reused (a sign-in or out is run by a person in another process). */
@@ -118,17 +122,6 @@ export interface CodexDetectDeps {
 const sync = <A>(f: () => A): Effect.Effect<A, FinError> => Effect.try({ try: f, catch: (e) => e as FinError });
 const problemOf = (e: FinError) => ({ code: e.code, message: e.message, ...(e.fix === undefined ? {} : { fix: e.fix }) });
 const reinstall = "reinstall Codex (`npm install -g @openai/codex`)";
-
-/** `x.y.z` against `b`: negative when older. */
-export function compareCodexVersions(a: string, b: string): number {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let n = 0; n < 3; n++) {
-    const d = (pa[n] ?? 0) - (pb[n] ?? 0);
-    if (d !== 0) return d;
-  }
-  return 0;
-}
 
 /** An older Codex than the tested one (module docs). */
 export const codexTooOld = (version: string, pinned: string) =>
@@ -297,10 +290,11 @@ export function invalidateCodexDetection(): void {
   flights.clear();
 }
 
-function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pinned: string): Effect.Effect<Answer, FinError> {
+function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pinned: string, home: string): Effect.Effect<Answer, FinError> {
   const ms = deps.timeoutMs ?? DETECT_TIMEOUT_MS;
   const now = deps.now ?? Date.now;
-  const accountKeyOf = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
+  // Per home too (review of e1c555581): another home is another account.
+  const accountKeyOf = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
   // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
   // Its install is read, as for a session (`install.ts`).
   const extraRead = codexInstallRead(real, deps.platform ?? deps.sandbox.platform ?? process.platform);
@@ -342,8 +336,10 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
       // A newer Codex is trusted only as far as its handshake decodes (module docs).
       // A sign-in Finisher refuses (an unsupported account, one naming no e-mail) is an answer, not drift.
       const failed = answer!.signedIn === null && answer!.problem !== undefined ? answer!.problem : undefined;
-      if (drift > 0 && failed !== undefined) return yield* Effect.fail(codexDrifted(version, pinned, failed));
-      return { version, ...answer!, ...(drift > 0 ? { untested: true as const } : {}), ...(fresh ? { fresh } : {}) };
+      // Reported as the pin's failed read is (review of e1c555581): an answer with `signedIn: null`
+      // and the problem, which refuses every session (`detectionRefusal`); a newer one's is drift.
+      const read = drift > 0 && failed !== undefined ? { ...answer!, problem: codexDrifted(version, pinned, failed) } : answer!;
+      return { version, ...read, ...(drift > 0 ? { untested: true as const } : {}), ...(fresh ? { fresh } : {}) };
     }),
   );
 }
@@ -356,22 +352,15 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
   return Effect.gen(function* () {
     const pin = deps.pin ?? defaultPinDeps();
     const settings = (deps.settings ?? (() => codexSettings(deps.sandbox.serverData)))();
-    const path = yield* Effect.tryPromise({ try: () => findCodex(deps, settings, pin), catch: (e) => e as FinError });
-    const real = yield* sync(() => {
-      try {
-        return realpathSync(path);
-      } catch {
-        throw codexNotInstalled("pathMissing");
-      }
-    });
-    // Taken before the probe: a launch runs `real` only while it is still this file.
-    const identity = cliIdentity(real);
+    // The file the search checked, and its identity then (review of e1c555581): never resolved afresh.
+    const { path, real, identity } = yield* Effect.tryPromise({ try: () => findCodex(deps, settings, pin), catch: (e) => e as FinError });
     // Unreadable here: run it every time.
     const key = identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.mtimeMs}\0${identity.size}`;
-    const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
+    const home = yield* Effect.tryPromise({ try: () => cliHomeKey(HARNESS, deps.sandbox.serverData, deps.platform ?? deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env), catch: (e) => toFinError(e) });
+    const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);
     if (flight === undefined) {
-      const started = Effect.runPromiseExit(probe(deps, real, key, pin.version));
+      const started = Effect.runPromiseExit(probe(deps, real, key, pin.version, home));
       flight = started;
       if (flightKey !== undefined) {
         flights.set(flightKey, started);
@@ -387,10 +376,14 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
 }
 
 /** The user's Codex (module docs): `FIN_CODEX_BIN` in a test-hooks build, else the search. */
-export function findCodex(deps: Omit<CodexDetectDeps, "sandbox"> & { sandbox?: Pick<SessionSandboxDeps, "platform"> }, settings: CodexSettings, pin: PinDeps = deps.pin ?? defaultPinDeps()): Promise<string> {
+export function findCodex(deps: Omit<CodexDetectDeps, "sandbox"> & { sandbox?: Pick<SessionSandboxDeps, "platform"> }, settings: CodexSettings, pin: PinDeps = deps.pin ?? defaultPinDeps()): Promise<Located> {
   try {
     const dev = devCodexBinary(pin);
-    if (dev !== undefined) return Promise.resolve(dev);
+    if (dev !== undefined) {
+      const real = realpathSync(dev);
+      const identity = cliIdentity(real);
+      return Promise.resolve({ path: dev, real, ...(identity === undefined ? {} : { identity }) });
+    }
   } catch (e) {
     return Promise.reject(e);
   }
@@ -455,7 +448,8 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
           detected: true,
           path: d.real ?? d.path,
           version: d.version,
-          supported: true,
+          // A newer Codex whose handshake failed is detected but not supported (module docs).
+          supported: d.problem?.code !== "PROVIDER_VERSION",
           signedIn: d.signedIn,
           ...(d.authMethod === undefined ? {} : { authMethod: d.authMethod }),
           ...(d.planType === undefined ? {} : { planType: d.planType }),
@@ -535,7 +529,7 @@ export async function codexSigninLines(
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? codexSettings(serverData);
   const { settings: _, path: given, local, ...find } = o;
-  const path = given ?? (await findCodex({ ...find, ...(o.search === undefined ? { search: codexSearch(platform, { loginPath: () => resolveLoginPath({ platform }) }) } : {}), platform }, settings));
+  const path = given ?? (await findCodex({ ...find, ...(o.search === undefined ? { search: codexSearch(platform, { loginPath: () => resolveLoginPath({ platform }) }) } : {}), platform }, settings)).real;
   const lines = codexSigninCommands(verb, { path, platform, enabled: settings.enabled });
   // Where it came from (#874): the running server's answer, or this console's own lookup.
   const note = given !== undefined ? "# This is the Codex the running finisherd uses." : local === true ? "# finisherd is not running, so this is the Codex this console finds, looking as the server does." : undefined;

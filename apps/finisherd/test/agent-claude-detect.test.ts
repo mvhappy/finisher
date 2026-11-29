@@ -28,7 +28,7 @@ import {
 } from "../src/agent/claude/detect.ts";
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
 import { CLAUDE_SPEC, claudeFallbacks, claudeSearch, locateClaude } from "../src/agent/claude/locate.ts";
-import { checkProbed, readGroups, trustProblem } from "../src/agent/cli/locate.ts";
+import { checkProbed, trustProblem } from "../src/agent/cli/locate.ts";
 import { registryPathOf } from "../src/sandbox/registry-path.ts";
 import { loginPathResolver } from "../src/sandbox/login-path.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
@@ -308,6 +308,28 @@ describe("detection", () => {
     invalidateClaudeDetection();
     await Effect.runPromise(detectClaude(d));
     expect(runs()).toEqual(["--version", "auth", "auth", "--version", "auth"]);
+  });
+
+  test.skipIf(NO_FAKE)("switching_home_within_the_ttl_reads_again (review of e1c555581): the sign-in answer is the home's", async () => {
+    needFake();
+    const dir = join(tmp, "homes");
+    mkdirSync(dir);
+    const log = join(dir, "runs");
+    writeFileSync(join(dir, "claude"), `#!/bin/sh
+echo "$1" >> '${log}'
+if [ "$1" = --version ]; then echo "2.1.321 (Claude Code)"; else echo '{"loggedIn":true,"authMethod":"console"}'; fi
+`, { mode: 0o755 });
+    const runs = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+    const [a, b] = [join(dir, "home-a"), join(dir, "home-b")];
+    for (const h of [a, b]) mkdirSync(h);
+    const at = (home: string) => deps(dir, { now: () => 1_000_000, sandbox: { ...sandboxDeps(), parent: { ...process.env, CLAUDE_CONFIG_DIR: home } } });
+    invalidateClaudeDetection();
+    await Effect.runPromise(detectClaude(at(a)));
+    await Effect.runPromise(detectClaude(at(a)));
+    expect(runs()).toEqual(["--version", "auth"]);
+    // Another home within AUTH_TTL_MS: asked again (the version is the same file's, kept).
+    await Effect.runPromise(detectClaude(at(b)));
+    expect(runs()).toEqual(["--version", "auth", "auth"]);
   });
 
   test.skipIf(NO_FAKE)("providers_line_names_a_home_folder_in_a_sessions_workspace (review 7D codexo-13)", async () => {
@@ -815,23 +837,20 @@ describe("the providers line names the unconfined-Bash residual (7D Task 20, rev
 });
 
 describe("the shared locator's review fixes (#874, review of 014e68664)", () => {
-  /** A fake file system with owners and modes: `dirs` and `files` map a path to `[uid, mode]`; `links` a path to its target. */
-  const fsOf = (entries: Record<string, [number, number, "d" | "f"]>, links: Record<string, string> = {}) => {
-    const real = (p: string): string => {
-      for (const [from, to] of Object.entries(links)) if (p === from || p.startsWith(`${from}/`)) return real(to + p.slice(from.length));
-      if (entries[p] === undefined) throw new Error(`ENOENT ${p}`);
-      return p;
-    };
-    return {
-      realpath: real,
-      stat: (p: string) => {
-        const e = entries[real(p)];
-        if (e === undefined) throw new Error(`ENOENT ${p}`);
-        return { uid: e[0], mode: e[1], isDirectory: () => e[2] === "d" };
-      },
-      uid: 1000,
-    };
-  };
+  /** A fake file system with owners and modes: `entries` map a path to `[uid, mode, kind]`; `links` a path to its target. */
+  const fsOf = (entries: Record<string, [number, number, "d" | "f"]>, links: Record<string, string> = {}) => ({
+    lstat: (p: string) => {
+      if (links[p] !== undefined) return { uid: 1000, mode: 0o777, isDirectory: () => false, isSymbolicLink: () => true };
+      const e = entries[p];
+      if (e === undefined) throw new Error(`ENOENT ${p}`);
+      return { uid: e[0], mode: e[1], isDirectory: () => e[2] === "d", isSymbolicLink: () => false };
+    },
+    readlink: (p: string) => {
+      if (links[p] === undefined) throw new Error(`EINVAL ${p}`);
+      return links[p]!;
+    },
+    uid: 1000,
+  });
   const tree = (over: Record<string, [number, number, "d" | "f"]> = {}) => fsOf({ "/": [0, 0o755, "d"], "/home": [0, 0o755, "d"], "/home/u": [1000, 0o750, "d"], "/home/u/bin": [1000, 0o755, "d"], "/home/u/bin/claude": [1000, 0o755, "f"], ...over });
 
   test("trust_check_rejects_a_writable_or_foreign_candidate (locate.ts:68)", () => {
@@ -840,9 +859,8 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
     expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin/claude": [1000, 0o775, "f"] }))).toMatch(/writable by its group/);
     // Group write by the user's own private group (umask 002 with user private groups) is the user's alone.
     const priv = { ...tree({ "/home/u/bin": [1000, 0o775, "d"], "/home/u/bin/claude": [1000, 0o775, "f"] }), privateGroup: (g: number) => g === 1000 };
-    expect(trustProblem("/home/u/bin/claude", { ...priv, stat: (p: string) => ({ ...priv.stat(p), gid: 1000 }) })).toBeUndefined();
-    expect(trustProblem("/home/u/bin/claude", { ...priv, stat: (p: string) => ({ ...priv.stat(p), gid: 1001 }) })).toMatch(/writable by its group/);
-    expect(readGroups("root:x:0:\nolhapi:x:1000:\nstaff:x:50:a,b\n")).toEqual(new Map([[0, []], [1000, []], [50, ["a", "b"]]]));
+    expect(trustProblem("/home/u/bin/claude", { ...priv, lstat: (p: string) => ({ ...priv.lstat(p), gid: 1000 }) })).toBeUndefined();
+    expect(trustProblem("/home/u/bin/claude", { ...priv, lstat: (p: string) => ({ ...priv.lstat(p), gid: 1001 }) })).toMatch(/writable by its group/);
     expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin": [1000, 0o777, "d"] }))).toMatch(/\/home\/u\/bin is writable by other users/);
     expect(trustProblem("/home/u/bin/claude", tree({ "/home": [0, 0o775, "d"] }))).toMatch(/\/home is writable/);
     expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin/claude": [1001, 0o755, "f"] }))).toMatch(/owned by another user \(uid 1001\)/);
@@ -855,7 +873,7 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
       { "/usr/local/bin/claude": "/opt/c/claude" },
     );
     expect(trustProblem("/usr/local/bin/claude", linked)).toMatch(/\/opt is writable by other users/);
-    expect(trustProblem("/home/u/bin/claude", { ...tree(), stat: () => { throw new Error("EACCES"); } })).toMatch(/cannot be read/);
+    expect(trustProblem("/home/u/bin/claude", { ...tree(), lstat: () => { throw new Error("EACCES"); } })).toMatch(/cannot be read/);
   });
 
   test("an_untrusted_candidate_is_skipped_and_the_search_goes_on", () => {

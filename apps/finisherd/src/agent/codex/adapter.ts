@@ -29,7 +29,6 @@
 // The adapter is always registered; planning (live: detected and `agents.codex.enabled`) decides
 // whether a session may start on it, and each open checks the setting again. Nothing runs Codex
 // at boot.
-import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { checkProbed, type CliSearch } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
@@ -223,8 +222,8 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // The mode (AM-1), read per process start: the probe is the mode's and the session's
       // `FIN_SERVER` kind's (`codexLaunch` refuses another's, review S4).
       const mode: CodexMode = (deps.guardian ?? (() => codexGuardian(codexSettings(deps.sandbox.serverData))))() ? "auto" : "manual";
-      // The file detection probed, still the same one (review of 014e68664): never `d.path` resolved afresh.
-      const binary = yield* attempt(() => checkProbed(CODEX_SPEC, d.real ?? realpathSync(d.path), d.identity));
+      // The file detection checked and probed, still the same one (reviews of 014e68664, e1c555581).
+      const binary = yield* attempt(() => checkProbed(CODEX_SPEC, d.real, d.identity));
       const found = yield* probe(binary, mode, d.version);
       const dir = sessionDir(s.id);
       // Decision 17: never a second process beside one still alive on this thread.
@@ -266,6 +265,8 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // The bundled directory holds exactly the pin's kept files (`codex`, `rg`: Task 2's gate), and
       // Codex looks for `rg` beside itself: the directory is read, nothing else of the install.
       // The app server alone runs on the user's own home (`cliHome`, plan 7D Task 19).
+      // Again just before the spawn, after the probe's and the policy's awaits (spec 7 §4.5).
+      yield* attempt(() => checkProbed(CODEX_SPEC, binary, d.identity));
       const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true });
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;

@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { AgentAdmin } from "../src/agent/admin.ts";
 import { ALLOWED_METHODS } from "../src/agent/codex/rpc.ts";
 import { accountKey, accountsOf } from "../src/agent/cli/account.ts";
-import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, type CodexDetectDeps, codexProviderInfo, codexSigninCommands, codexSigninLines, detectCodex, invalidateCodexDetection, parseCodexVersion } from "../src/agent/codex/detect.ts";
+import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, compareCodexVersions, type CodexDetectDeps, codexProviderInfo, codexSigninCommands, codexSigninLines, detectCodex, invalidateCodexDetection, parseCodexVersion } from "../src/agent/codex/detect.ts";
 import { providerLine } from "../src/agent/console.ts";
 import { DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
@@ -20,6 +20,8 @@ import { readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
+import { detectionRefusal } from "../src/agent/codex/adapter.ts";
+import { checkInitialize } from "../src/agent/codex/probe-check.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = FAKE_CODEX;
@@ -132,6 +134,29 @@ describe("detection", () => {
     }
   });
 
+  test("version_syntax_is_semver (review of e1c555581): prerelease and build accepted, semver's order, no leading zeros", () => {
+    for (const [out, v] of [["codex-cli 0.167.0", "0.167.0"], ["codex-cli 0.168.0-alpha.1", "0.168.0-alpha.1"], ["codex-cli 1.0.0+build.7", "1.0.0+build.7"], ["codex-cli 1.0.0-rc.1+g1a2b", "1.0.0-rc.1+g1a2b"]] as const) {
+      expect(parseCodexVersion(`${out}\n`)).toBe(v);
+    }
+    for (const bad of ["codex-cli 0.167", "codex-cli 01.2.3", "codex-cli 1.02.3", "codex-cli 1.2.3-01", "codex-cli 1.2.3-", "codex-cli 1.2.3+", "codex-cli v1.2.3"]) {
+      expect(() => parseCodexVersion(bad), bad).toThrow();
+    }
+    const order = ["0.167.0-alpha", "0.167.0-alpha.1", "0.167.0-alpha.beta", "0.167.0-beta.2", "0.167.0-beta.11", "0.167.0-rc.1", "0.167.0", "0.167.1", "0.168.0-alpha.1", "0.168.0"];
+    for (let n = 1; n < order.length; n++) {
+      expect(compareCodexVersions(order[n - 1]!, order[n]!), `${order[n - 1]} < ${order[n]}`).toBeLessThan(0);
+      expect(compareCodexVersions(order[n]!, order[n - 1]!)).toBeGreaterThan(0);
+    }
+    expect(compareCodexVersions("0.167.0+a", "0.167.0+b")).toBe(0);
+    // A prerelease newer than the pin is newer (it runs with the notice); one before the pin's release older.
+    expect(compareCodexVersions("0.168.0-alpha.1", "0.167.0")).toBeGreaterThan(0);
+    expect(compareCodexVersions("0.167.0-alpha.1", "0.167.0")).toBeLessThan(0);
+    // The handshake reads the same syntax, by semver's equality.
+    const init = (ua: string) => checkInitialize({ userAgent: ua, codexHome: "/h" } as never, "0.168.0-alpha.1+x", "/h");
+    expect(init("codex_cli_rs/0.168.0-alpha.1+y (Linux)")).toBeNull();
+    expect(init("codex_cli_rs/0.168.0-alpha.2 (Linux)")).toMatchObject({ code: "PROVIDER_VERSION" });
+    expect(init("codex_cli_rs/0.168.00 (Linux)")).toMatchObject({ code: "PROVIDER_VERSION" });
+  });
+
   test.skipIf(NO_FAKE)("drift_policy: a newer Codex whose handshake fails is refused naming both versions (#874)", async () => {
     const [maj, min] = PIN.split(".").map(Number) as [number, number];
     const v = `${maj}.${min + 1}.0`;
@@ -140,12 +165,14 @@ describe("detection", () => {
       const fake = installFake(name, { version: v, script });
       const d = deps(fake.bin, ms === undefined ? {} : { timeoutMs: ms });
       signIn(d.sandbox, { type: "chatgpt", email: "a@example.invalid", planType: "plus" });
-      const e = await failure(detectCodex(d));
-      expect(e, name).toMatchObject({ code: "PROVIDER_VERSION", details: { harness: "codex", version: v, pinned: PIN, reason: "handshake" } });
-      expect(e.message).toContain(`Codex ${v} does not answer as ${PIN}`);
-      expect(await Effect.runPromise(codexProviderInfo(d))).toMatchObject({ detected: true, version: v, supported: false, problem: { code: "PROVIDER_VERSION" } });
+      // Reported as the pin's failed read is (review of e1c555581): `signedIn: null` and the problem, drift here.
+      const got = await Effect.runPromise(detectCodex(d));
+      expect(got, name).toMatchObject({ version: v, signedIn: null, untested: true, problem: { code: "PROVIDER_VERSION", details: { harness: "codex", version: v, pinned: PIN, reason: "handshake" } } });
+      expect(got.problem?.message).toContain(`Codex ${v} does not answer as ${PIN}`);
+      expect(detectionRefusal(got, d.sandbox.serverData, true)).toMatchObject({ code: "PROVIDER_VERSION" });
+      expect(await Effect.runPromise(codexProviderInfo(d))).toMatchObject({ detected: true, version: v, supported: false, signedIn: null, problem: { code: "PROVIDER_VERSION" } });
     }
-    // The pinned version's failed read stays a problem on the line, as before (not a refusal).
+    // The pinned version's failed read: the same shape, its own problem.
     invalidateCodexDetection();
     const same = installFake("same-crash", { script: { accountRead: "crash" } });
     expect(await Effect.runPromise(detectCodex(deps(same.bin)))).toMatchObject({ version: PIN, signedIn: null, problem: { code: "PROVIDER_EXITED" } });
@@ -382,6 +409,23 @@ describe("detection", () => {
     expect(fresh.problem).toBeUndefined();
     expect(fresh.accountHash).toBe(first.accountHash);
     expect(accounts.pending()).toBeUndefined();
+  });
+
+  test.skipIf(NO_FAKE)("switching_home_within_the_ttl_reads_again (review of e1c555581): the account answer is the home's", async () => {
+    const { bin, observed } = installFake("homes");
+    const d = deps(bin, { now: () => 1_000_000 });
+    signIn(d.sandbox, { type: "chatgpt", email: "a@example.invalid", planType: "plus" });
+    const other = join(tmp, "codex-home-b");
+    mkdirSync(other, { recursive: true, mode: 0o700 });
+    writeFileSync(join(other, "auth.json"), JSON.stringify({ account: { type: "apiKey" }, tokens: { access_token: "TOKEN-must-not-leak" } }));
+    const reads = () => received(observed).filter((r) => r.method === "account/read").length;
+    expect((await Effect.runPromise(detectCodex(d))).authMethod).toBe("chatgpt");
+    expect((await Effect.runPromise(detectCodex(d))).authMethod).toBe("chatgpt");
+    expect(reads()).toBe(1);
+    // Another home within AUTH_TTL_MS: read again, never the first home's answer.
+    const atB = { ...d, sandbox: { ...d.sandbox, parent: { ...d.sandbox.parent, CODEX_HOME: other } } };
+    expect((await Effect.runPromise(detectCodex(atB))).authMethod).toBe("apiKey");
+    expect(reads()).toBe(2);
   });
 
   test.skipIf(NO_FAKE)("providers_text_shows_plan_and_warnings", async () => {

@@ -16,7 +16,7 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
-import { type CliSearch, type CliSpec, absolute, cliNotInstalled, cliSearch, type LocateInput, locateCli } from "../cli/locate.ts";
+import { type CliSearch, type CliSpec, absolute, cliNotInstalled, cliSearch, type LocateInput, type Located, locateCli } from "../cli/locate.ts";
 import { codexTarget } from "./pin.ts";
 
 /** Rust's target triple of each npm platform package (`@openai/codex`'s own `bin/codex.js` table). */
@@ -119,6 +119,6 @@ export function codexSearch(
 }
 
 /** The user's Codex (module docs). Rejects `PROVIDER_UNAVAILABLE`. */
-export function locateCodex(i: LocateInput, spec: CliSpec = CODEX_SPEC): Promise<string> {
+export function locateCodex(i: LocateInput, spec: CliSpec = CODEX_SPEC): Promise<Located> {
   return locateCli(spec, i);
 }

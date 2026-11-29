@@ -5,7 +5,7 @@
 // and idle close) wrap the sandbox's `spawn` to see every signal, stdin's end and the options.
 // Codex runs on the user's own home (Task 9R) and, by default, in auto mode (owner D2b); the
 // backstop, the guardian and manual mode's requests are in `agent-codex-auto.test.ts`.
-import { existsSync, readFileSync, realpathSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,9 +19,10 @@ import { type CodexDetection, invalidateCodexDetection } from "../src/agent/code
 import { CodexModelCache } from "../src/agent/codex/models.ts";
 import type { CodexRequestPort } from "../src/agent/codex/permissions.ts";
 import type { InstanceFacts } from "../src/agent/codex/probe-check.ts";
+import { probeCodex } from "../src/agent/codex/probe.ts";
 import type { CodexRpc, ServerNotification, ServerRequest, ServerRequestPort } from "../src/agent/codex/rpc.ts";
 import { CATCH_UP_MS, CodexInstance } from "../src/agent/codex/session.ts";
-import type { SandboxedChild } from "../src/agent/sandbox.ts";
+import type { SandboxedChild, SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { finError } from "../src/errors.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import {
@@ -262,6 +263,24 @@ describe("the launch runs what detection probed (#874, review of 014e68664)", ()
     const changed = await openWatched({}, { detection: { identity: { dev: 0, ino: 0, size: 0, mtimeMs: 0 } }, mayFail: true });
     expect(changed.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
     expect(changed.spawns).toEqual([]);
+  });
+
+  withFake("an_absent_identity_is_refused (review of e1c555581): never a pass", async () => {
+    const absent = await openWatched({}, { detection: { identity: undefined } as never, mayFail: true });
+    expect(absent.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(absent.spawns).toEqual([]);
+  });
+
+  withFake("a_swap_after_the_probe_is_refused_before_the_spawn (review of e1c555581)", async () => {
+    // The probe passes, then the file changes (its mtime): the check just before the spawn refuses it.
+    const probe = (binary: string, mode: "auto" | "manual", version?: string) =>
+      Effect.sync(() => utimesSync(binary, new Date(), new Date(Date.now() + 60_000))).pipe(
+        Effect.flatMap(() => probeCodex({ sandbox: probeSandbox!, binary, os: process.platform, mode, ...(version === undefined ? {} : { version }) })),
+      );
+    let probeSandbox: SessionSandboxDeps | undefined;
+    const swapped = await openWatched({}, { mayFail: true, deps: { probe: (b, m, v) => Effect.suspend(() => probe(b, m, v)) }, onRig: (rig) => (probeSandbox = rig.sandboxDeps) });
+    expect(swapped.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(swapped.spawns).toEqual([]);
   });
 });
 
