@@ -219,7 +219,6 @@ table_fns!(one -> Name:
     media_type => MEDIA_TYPES,
     agent_provider => AGENT_PROVIDERS,
     agent_model => AGENT_MODELS,
-    agent_role => AGENT_ROLES,
     agent_tool => AGENT_TOOLS,
     bundled_plugin => BUNDLED_PLUGINS,
     plugin_action => PLUGIN_ACTIONS,
@@ -230,6 +229,22 @@ table_fns!(one -> Name:
 );
 table_fns!(many -> Vec<Name>: cli_flags => CLI_FLAGS, detail_keys => DETAIL_KEYS);
 table_fns!(counts -> Counts<Name>: op_counts => OP_KINDS);
+
+/// A session's role as `finisherd` sends it: its qualified id (8J Task 5), or a bare local name
+/// (a session recorded before agent 0022, when only the bundled roles existed). A bundled role
+/// (`@finisher/agents:<name>`) is its table name; any other qualified id is `other`, whatever its
+/// local name, so a person's own `critic` is never counted as the bundled one (plugins-first-class
+/// §3.2).
+pub fn agent_role<'de, D: Deserializer<'de>>(d: D) -> Result<Name, D::Error> {
+    let raw = String::deserialize(d)?;
+    Ok(match raw.split_once(':') {
+        Some((pack, local)) if pack == super::agent_names::BUNDLED_ROLES_PACK => {
+            AGENT_ROLES.get_or_other(local)
+        }
+        Some(_) => Name::OTHER,
+        None => AGENT_ROLES.get_or_other(&raw),
+    })
+}
 
 fn one_opt<'de, D: Deserializer<'de>>(d: D, t: &NameTable) -> Result<Option<Name>, D::Error> {
     Ok(Option::<String>::deserialize(d)?.map(|s| t.get_or_other(&s)))

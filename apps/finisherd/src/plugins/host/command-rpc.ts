@@ -10,6 +10,7 @@ import { authorOf, stampedAuthor } from "../../chain/policy.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
+import { callerOf, type CommandDataDeps, commandDataOf } from "./command-data.ts";
 import { type CommandRunEvent, type CommitAsInvoker, makeCommandRun } from "./command-run.ts";
 import { type CommandRegistry, makeCommandRegistry } from "./commands.ts";
 import type { KindSpec } from "../../jobs/kinds.ts";
@@ -45,6 +46,8 @@ export interface CommandHandlerDeps {
   /** The read cursors (arch D41): an `agent` or `mcp` invoker's is pinned when its command is invoked. */
   readonly cursorOf?: (author: string, projectId: string, branch: string) => Cursor | undefined;
   readonly guard: <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
+  /** What an agent caller's `data` is scrubbed with and spilled to (8J Task 3, `command-data.ts`). */
+  readonly data?: CommandDataDeps;
 }
 
 const unavailable = (): FinError => finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugin commands", {});
@@ -74,6 +77,7 @@ export function commandHandlers(d: CommandHandlerDeps) {
         return author === undefined ? undefined : { branch, cursor: d.cursorOf!(author, projectId, branch) };
       },
       ...(s.onRun === undefined ? {} : { onRun: s.onRun }),
+      ...(d.data === undefined ? {} : { data: d.data }),
     });
   };
   return {
@@ -93,7 +97,7 @@ export function commandHandlers(d: CommandHandlerDeps) {
           const p = principalOf(options);
           const r = runner(options);
           if (r === undefined || p === undefined) return Effect.fail(unavailable());
-          return r.run(p, req);
+          return r.run(p, req, callerOf(options));
         }),
       ),
   };
@@ -123,6 +127,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     authorOf: (p) => ctx.hooks.authorOf?.(p),
     cursorOf: (a, p, b) => ctx.agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
     guard: ctx.guard,
+    data: commandDataOf(ctx),
   });
   return {
     "plugin.commands": (payload: object, options: object) => commands["plugin.commands"](payload, options),

@@ -222,6 +222,7 @@ fn input(root: &Path, toolchains: Vec<PathBuf>) -> AgentInput {
         library_roots: vec![],
         session_dir: data.join("agents/s1"),
         cli_home: vec![],
+        secret_files: vec![],
         toolchains,
         server_data: data,
         home: root.join("home"),

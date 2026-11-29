@@ -128,6 +128,7 @@ mod sandboxed {
             library_roots: vec![],
             session_dir,
             cli_home: vec![],
+            secret_files: vec![],
             toolchains,
             server_data: sd,
             home: canonical(&host.server.root).join("home"),

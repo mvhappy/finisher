@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { SandboxStatus } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { agentWarnings } from "../src/agent/warnings.ts";
-import { LOGIN_RETRY_MAX_MS, LOGIN_RETRY_MIN_MS, loginPathResolver, loginPathWarning, loginShell, mergePath, parseLoginPath, pushLoginPathWarningSource, resolveLoginPath } from "../src/sandbox/login-path.ts";
+import { LOGIN_RETRY_MAX_MS, LOGIN_RETRY_MIN_MS, loginPathResolver, loginPathWarning, loginShell, mergePath, parseLoginEnv, parseLoginFiles, parseLoginPath, secretFilesOf, pushLoginPathWarningSource, resolveLoginEnv, resolveLoginPath } from "../src/sandbox/login-path.ts";
 
 const WIN = process.platform === "win32";
 let tmp: string;
@@ -124,7 +124,7 @@ describe.skipIf(WIN)("the login PATH", () => {
 
   test("the_probe_gets_no_display_or_password_prompt_helper", async () => {
     // A startup file that opens a window or asks for a password must not reach the person (review O2).
-    const parent = { SHELL: fakeShell("dash", [], `env > "${tmp}/env.txt"`), PATH: "/bin", DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", SSH_ASKPASS: "/usr/bin/ask", HOME: "/h" };
+    const parent = { SHELL: fakeShell("dash", [], `/usr/bin/env > "${tmp}/env.txt"`), PATH: "/bin", DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", SSH_ASKPASS: "/usr/bin/ask", HOME: "/h" };
     expect(await resolveLoginPath({ parent })).toBe("/opt/login/bin:/bin");
     const env = readFileSync(join(tmp, "env.txt"), "utf8");
     expect(env).not.toMatch(/^(DISPLAY|WAYLAND_DISPLAY|SSH_ASKPASS)=/m);
@@ -334,5 +334,65 @@ describe("the login PATH's parse and merge", () => {
     expect(mergePath("/h/.local/bin:/usr/bin", "/usr/bin:/opt/own/bin:")).toBe("/h/.local/bin:/usr/bin:/opt/own/bin");
     expect(mergePath(undefined, "/usr/bin")).toBe("/usr/bin");
     expect(mergePath(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe("the secret files the login shell names (#189)", () => {
+  test.skipIf(WIN)("sops_age_key_file_is_read_with_the_path", async () => {
+    const sh = fakeShell("zsh");
+    const env = await resolveLoginEnv({ parent: { SHELL: sh, PATH: "/usr/bin:/bin", SOPS_AGE_KEY_FILE: "/keys/age.txt" } });
+    expect(env).toEqual({ path: "/opt/interactive/bin:/usr/bin:/bin", secretFiles: ["/keys/age.txt"] });
+    const none = await resolveLoginEnv({ parent: { SHELL: sh, PATH: "/usr/bin:/bin" } });
+    expect(none?.secretFiles).toEqual([]);
+    const once = loginPathResolver({ parent: { SHELL: sh, PATH: "/usr/bin:/bin", SOPS_AGE_KEY_FILE: "/keys/age.txt" } });
+    expect(once.secretFiles()).toEqual([]);
+    await once();
+    expect(once.secretFiles()).toEqual(["/keys/age.txt"]);
+  });
+
+  test("only_an_absolute_single_line_file_is_taken", () => {
+    const m = "M";
+    expect(parseLoginFiles(`${m}/bin${m}/k.txt\n${m}`, m)).toEqual(["/k.txt"]);
+    expect(parseLoginFiles(`${m}/bin${m}rel.txt${m}`, m)).toEqual([]);
+    expect(parseLoginFiles(`${m}/bin${m}${m}`, m)).toEqual([]);
+    expect(parseLoginFiles(`${m}/bin${m}`, m)).toEqual([]);
+  });
+
+  // Re-check 3, B1: fin-sandbox refuses a path that is not normalised, which would refuse every
+  // session; the value is normalised (or dropped) here.
+  test.skipIf(WIN)("every_named_key_file_is_read", async () => {
+    const sh = fakeShell("zsh");
+    const env = await resolveLoginEnv({
+      parent: { SHELL: sh, PATH: "/usr/bin:/bin", SOPS_AGE_KEY_FILE: "/k/a.txt", SOPS_AGE_SSH_PRIVATE_KEY_FILE: "/k/id", MISE_SOPS_AGE_KEY_FILE: "/k/m.txt", XDG_CONFIG_HOME: "/x/cfg" },
+    });
+    expect(env?.secretFiles).toEqual(["/k/a.txt", "/k/id", "/k/m.txt", "/x/cfg/sops/age/keys.txt"]);
+    // `finisherd`'s own environment gives the same list (the fallback when the read fails).
+    expect(secretFilesOf({ SOPS_AGE_KEY_FILE: "/k//a.txt/", XDG_CONFIG_HOME: "rel" })).toEqual(["/k/a.txt"]);
+  });
+
+  // Re-check 4: the secret variables too are read without the external `printenv` (a login
+  // `PATH` without `/usr/bin` read them as empty: fail open); a read whose markers are not all
+  // there is a failed read (`LOGIN_PATH_UNREAD`), never an empty list.
+  test.skipIf(WIN)("secret_vars_are_read_without_printenv_and_a_short_read_fails_closed", async () => {
+    const sh = fakeShell("zsh");
+    const env = await resolveLoginEnv({ parent: { SHELL: sh, PATH: "/bin", SOPS_AGE_KEY_FILE: "/k/a.txt" } });
+    expect(env?.secretFiles).toEqual(["/k/a.txt"]);
+    // An answer that stops after `PATH` (a variable's read failed): no answer at all.
+    const m = "M";
+    expect(parseLoginEnv(`${m}/bin${m}`, m)).toBeUndefined();
+    expect(parseLoginEnv(`${m}/bin${m}/k.txt${m}${m}${m}`, m)).toBeUndefined();
+    expect(parseLoginEnv(`${m}/bin${m}/k.txt${m}${m}${m}${m}`, m)).toEqual({ path: "/bin", secretFiles: ["/k.txt"] });
+  });
+
+  test("the_named_file_is_normalised", () => {
+    const m = "M";
+    const one = (v: string) => parseLoginFiles(`${m}/bin${m}${v}${m}`, m);
+    expect(one("/h/.config//sops/age/keys.txt")).toEqual(["/h/.config/sops/age/keys.txt"]);
+    expect(one("/h/keys.txt/")).toEqual(["/h/keys.txt"]);
+    expect(one("/h/./sops/keys.txt")).toEqual(["/h/sops/keys.txt"]);
+    expect(one("/h/x/../keys.txt")).toEqual(["/h/keys.txt"]);
+    expect(one("/")).toEqual([]);
+    expect(one("//")).toEqual([]);
+    expect(one("/h/k\r.txt")).toEqual([]);
   });
 });
