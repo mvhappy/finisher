@@ -1,7 +1,8 @@
 //! "Agents may call this plugin unasked" in the install plan (8J Task 2, plugins-first-class
 //! §14.0 answer 10): offered when the new version holds `net` or `secrets`, and reset to ask by an
 //! update that widens what agents could reach unasked (`net` or `secrets` added, a `net` origin or
-//! a `secrets` name added). The answer is the person's, so it is not part of the digest.
+//! a `secrets` name added, `secrets` `brokered` → `raw`). The answer is the person's, so it is not
+//! part of the digest.
 
 mod support;
 
@@ -138,6 +139,27 @@ fn update_adding_secret_name_resets() {
         json!([secrets(&["api-key", "other-key"])]),
     );
     assert!(plan.agent_access.unwrap().reset);
+}
+
+#[test]
+fn update_secret_to_raw_resets() {
+    // The same names, `brokered` → `raw`: the plugin now holds the secret's value itself.
+    let fx = Fx::new();
+    let plan = update_plan(
+        &fx,
+        json!([secrets(&["api-key"])]),
+        Some(true),
+        json!([{ "perm": "secrets", "names": ["api-key"], "mode": "raw" }]),
+    );
+    assert!(plan.agent_access.unwrap().reset);
+    // `raw` → `brokered` narrows: the choice is kept.
+    let plan = update_plan(
+        &fx,
+        json!([{ "perm": "secrets", "names": ["api-key"], "mode": "raw" }]),
+        Some(true),
+        json!([secrets(&["api-key"])]),
+    );
+    assert!(!plan.agent_access.unwrap().reset);
 }
 
 #[test]
