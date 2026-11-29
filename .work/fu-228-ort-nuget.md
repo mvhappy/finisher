@@ -5,6 +5,7 @@
 
 ## Status
 - NuGet source, pin `nuget` block, pin gate, tests, workflow step name and plan Decision 12 note: done.
+- Security review CLEAN; its optional findings (notice caps, redirect checks, NuGet tests, notices doc) applied.
 - darwin-arm64 stays refused (`nuget.refused`): NuGet's osx-arm64 dylib is not the pinned build.
 
 ## Next step
@@ -15,6 +16,5 @@
 - none
 
 ## Last verification
-- 2026-11-29: `node --test scripts/{archive,fetch-onnxruntime,check-model-pins}.test.mjs` 69 passed.
-- 2026-11-29: live `fetch-onnxruntime.mjs --platform linux-x64` with no backup: GitHub 404, NuGet served, lib SHA-256 = pin's libSha256; `--platform darwin-arm64` refused.
-- 2026-11-29: `node scripts/gates.mjs` all 60 passed (after `git submodule update --init --depth 1`).
+- 2026-11-29 (tip merged with sp4c-edit-breadth): script tests 73 passed; `node scripts/gates.mjs` all 60 passed.
+- 2026-11-29: live `--platform linux-x64`, no backup: NuGet served from api.nuget.org, lib SHA-256 = libSha256.
