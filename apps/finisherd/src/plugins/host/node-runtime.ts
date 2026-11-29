@@ -5,10 +5,12 @@
 // or WASI. Under Electron the child runs as plain Node (`ELECTRON_RUN_AS_NODE=1`, for that
 // child only).
 //
-// Residual before 7C: Node 24.22's permission model has no network control, so a `node` plugin
-// can open TCP and unix sockets until 7C's `plugin` profile applies. Owner decision 1 accepts
-// plugins running unconfined until then; finisherd's local socket still needs the key file,
-// which the child cannot read.
+// Sockets: Node 26's permission model refuses sockets (`net.connect` and `listen` give
+// `ERR_ACCESS_DENIED`; no `--allow-net` is passed), so a `node` plugin reaches the network only
+// through `net.fetch` (the egress broker); under Node 24 it did not, and a plugin could open TCP
+// and unix sockets until 7C's `plugin` profile applied. Owner decision 1 accepts plugins running
+// unconfined until then; finisherd's local socket still needs the key file, which the child
+// cannot read.
 import { finError } from "../../errors.ts";
 
 /** Flags a plugin process never gets. */
