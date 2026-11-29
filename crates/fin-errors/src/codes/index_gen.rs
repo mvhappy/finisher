@@ -15,6 +15,8 @@ pub mod cli;
 pub mod core;
 #[path = "devices.rs"]
 pub mod devices;
+#[path = "ingest.rs"]
+pub mod ingest;
 #[path = "jobs.rs"]
 pub mod jobs;
 #[path = "library.rs"]
@@ -40,6 +42,7 @@ pub const ALL: &[&[Entry]] = &[
     cli::CODES,
     core::CODES,
     devices::CODES,
+    ingest::CODES,
     jobs::CODES,
     library::CODES,
     media::CODES,

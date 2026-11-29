@@ -193,8 +193,16 @@ fn check_surfaces(pic: &PictureDesc<'_>) -> Result<(), CoreError> {
 /// the parser reads the header from the rest of the superframe and takes the declared
 /// compressed-header size as is, and the driver would read both lengths from the frame.
 fn check_vp9_headers(h: &Vp9Header, frame: &[u8]) -> Result<(), CoreError> {
-    let headers =
-        usize::from(h.uncompressed_header_size_in_bytes) + usize::from(h.header_size_in_bytes);
+    check_header_bytes(vp9_header_bytes(h), frame)
+}
+
+/// The bytes a VP9 frame's uncompressed and compressed headers declare.
+fn vp9_header_bytes(h: &Vp9Header) -> usize {
+    usize::from(h.uncompressed_header_size_in_bytes) + usize::from(h.header_size_in_bytes)
+}
+
+/// Refuses a frame shorter than its `headers` bytes.
+fn check_header_bytes(headers: usize, frame: &[u8]) -> Result<(), CoreError> {
     if headers <= frame.len() {
         return Ok(());
     }
@@ -211,6 +219,9 @@ struct Open {
     bitstream: Vec<u8>,
     /// VP9: the frame was submitted (one per picture).
     frame: bool,
+    /// VP9: the bytes the picture's headers declare, which the submitted frame must hold too
+    /// (it is the slice the driver reads, not the one `begin` checked; #979).
+    headers: usize,
 }
 
 /// Assembles one picture at a time (not `Send`-bound; the backend's).
@@ -228,9 +239,11 @@ impl Assembler {
         }
         check_surfaces(pic)?;
         self.status = self.status.wrapping_add(1).max(1);
+        let mut headers = 0;
         let picture = match &pic.codec {
             CodecPicture::Vp9 { header, frame, .. } => {
                 check_vp9_headers(header, frame)?;
+                headers = vp9_header_bytes(header);
                 let mut b = vp9_buffers(pic, frame)
                     .ok_or_else(|| failed("the picture is not this codec's", "codec"))?;
                 b.pic.status_report_feedback_number = self.status;
@@ -250,6 +263,7 @@ impl Assembler {
             picture,
             bitstream: Vec::new(),
             frame: false,
+            headers,
         });
         Ok(())
     }
@@ -268,6 +282,7 @@ impl Assembler {
         };
         match (unit, &mut open.picture) {
             (Unit::Vp9 { frame }, DxvaPicture::Vp9(b)) if !open.frame => {
+                check_header_bytes(open.headers, frame)?;
                 fits(frame).ok_or_else(|| failed("the frame is too large", "bitstreamSize"))?;
                 b.slice = vp9::slice(frame);
                 open.bitstream.extend_from_slice(frame);

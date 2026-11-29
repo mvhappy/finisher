@@ -23,11 +23,11 @@ use windows::core::{BOOL, GUID, Interface};
 
 use fin_core::CoreError;
 
-use super::super::download::{check_slice, mapped_extent};
+use super::super::download::check_slice;
 use super::super::dxva::BufferKind;
 use super::super::{
-    AdapterInfo, ArrayPlan, DecoderConfigDesc, DeviceHost, Guid, Mapped, VideoDevice, device_lost,
-    hr_error,
+    AdapterInfo, ArrayPlan, DecoderConfigDesc, DeviceHost, Frames, Guid, Mapped, StagedLayout,
+    Staging, VideoDevice, check_config_index, check_plan, device_lost, hr_error,
 };
 use super::decoder;
 use crate::mf::sys as mfsys;
@@ -93,6 +93,7 @@ impl DeviceHost for SysHost {
             video_context,
             array: None,
             decoder: None,
+            frames: Frames::default(),
             query: None,
         }))
     }
@@ -101,9 +102,12 @@ impl DeviceHost for SysHost {
 /// The texture array, a decoder output view per slice, and the one-slice staging texture.
 struct Array {
     texture: ID3D11Texture2D,
-    /// `DecoderBeginFrame`'s target per slice.
+    /// `DecoderBeginFrame`'s target per slice: one per slice made, so its length is the
+    /// array's slice count (`ArraySize`).
     views: Vec<ID3D11VideoDecoderOutputView>,
     staging: ID3D11Texture2D,
+    /// What the staging texture holds: read only after a completed copy (#979).
+    held: Staging,
     plan: ArrayPlan,
 }
 
@@ -117,6 +121,8 @@ pub struct SysDevice {
     array: Option<Array>,
     /// The decoder made for the array.
     decoder: Option<ID3D11VideoDecoder>,
+    /// The decoder's begun frame: submissions and the end only inside one (#979).
+    frames: Frames,
     query: Option<ID3D11Query>,
 }
 
@@ -133,15 +139,29 @@ impl SysDevice {
         t.ok_or_else(|| hr_error(windows::Win32::Foundation::E_POINTER.0, call))
     }
 
-    /// The raw config `index` of a decoder described by `desc` (the decoder is made with it).
-    pub(crate) fn decoder_config(
+    /// The configs the device lists for a decoder described by `desc` (0 past its limits).
+    fn config_count(&self, desc: &D3D11_VIDEO_DECODER_DESC) -> Result<u32, CoreError> {
+        // SAFETY: a live video device and a valid description; a size past the decoder's
+        // limits fails or answers 0.
+        match unsafe { self.video.GetVideoDecoderConfigCount(desc) } {
+            Ok(n) => Ok(n),
+            Err(e) if device_lost(e.code().0) => Err(err(e, "GetVideoDecoderConfigCount")),
+            Err(_) => Ok(0),
+        }
+    }
+
+    /// The raw config `index` of a decoder described by `desc` (the decoder is made with it);
+    /// `index` is checked against the device's count first.
+    fn decoder_config(
         &self,
         desc: &D3D11_VIDEO_DECODER_DESC,
         index: u32,
+        count: u32,
     ) -> Result<D3D11_VIDEO_DECODER_CONFIG, CoreError> {
+        check_config_index(index, count)?;
         let mut cfg = D3D11_VIDEO_DECODER_CONFIG::default();
-        // SAFETY: a live video device, a valid description and out-pointer; `index` below the
-        // count the device gave for this description.
+        // SAFETY: a live video device, a valid description and out-pointer; `index` below
+        // `count`, the count the device gave for this description (checked above).
         unsafe { self.video.GetVideoDecoderConfig(desc, index, &mut cfg) }
             .map_err(|e| err(e, "GetVideoDecoderConfig"))?;
         Ok(cfg)
@@ -151,6 +171,7 @@ impl SysDevice {
     /// through a CPU-written staging texture (the bench's download rows).
     #[cfg(feature = "testing")]
     pub fn upload_pattern(&mut self, slice: u32) -> Result<(), CoreError> {
+        use super::super::download::mapped_extent;
         use crate::testing::d3d11va_fake::sample;
         use windows::Win32::Graphics::Direct3D11::{D3D11_CPU_ACCESS_WRITE, D3D11_MAP_WRITE};
         let a = self
@@ -158,7 +179,7 @@ impl SysDevice {
             .as_ref()
             .ok_or_else(|| CoreError::new("DECODE_FAILED", "no array"))?;
         let (plan, texture) = (a.plan, a.texture.clone());
-        check_slice(slice, plan.count)?;
+        check_slice(slice, a.views.len())?;
         let desc = staging_desc(&plan, D3D11_CPU_ACCESS_WRITE.0 as u32);
         let upload = self.texture(&desc, "CreateTexture2D(upload)")?;
         let (data, pitch) = map(&self.context, &upload, D3D11_MAP_WRITE, "Map(upload)")?;
@@ -282,16 +303,10 @@ impl VideoDevice for SysDevice {
             SampleHeight: size.1,
             OutputFormat: dxgi(format),
         };
-        // SAFETY: a live video device and a valid description; a size past the decoder's
-        // limits fails or answers 0.
-        let n = match unsafe { self.video.GetVideoDecoderConfigCount(&desc) } {
-            Ok(n) => n,
-            Err(e) if device_lost(e.code().0) => return Err(err(e, "GetVideoDecoderConfigCount")),
-            Err(_) => 0,
-        };
+        let n = self.config_count(&desc)?;
         let mut out = Vec::with_capacity(n as usize);
         for index in 0..n {
-            let c = self.decoder_config(&desc, index)?;
+            let c = self.decoder_config(&desc, index, n)?;
             out.push(DecoderConfigDesc {
                 index,
                 bitstream_raw: c.ConfigBitstreamRaw,
@@ -304,12 +319,16 @@ impl VideoDevice for SysDevice {
 
     fn create_array(&mut self, plan: &ArrayPlan) -> Result<(), CoreError> {
         self.decoder = None;
+        self.frames.reset();
         self.array = None;
+        // Refused before anything is made: a count that would truncate, a picture past the
+        // array (#979).
+        let slices = check_plan(plan)?;
         let desc = D3D11_TEXTURE2D_DESC {
             Width: plan.width,
             Height: plan.height,
             MipLevels: 1,
-            ArraySize: plan.count as u32,
+            ArraySize: slices,
             Format: dxgi(plan.format),
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
@@ -321,8 +340,8 @@ impl VideoDevice for SysDevice {
             MiscFlags: 0,
         };
         let texture = self.texture(&desc, "CreateTexture2D(decoder array)")?;
-        let mut views = Vec::with_capacity(plan.count);
-        for slice in 0..plan.count as u32 {
+        let mut views = Vec::with_capacity(slices as usize);
+        for slice in 0..slices {
             let vdesc = D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC {
                 DecodeProfile: GUID::from_u128(plan.profile.guid().0),
                 ViewDimension: D3D11_VDOV_DIMENSION_TEXTURE2D,
@@ -364,6 +383,7 @@ impl VideoDevice for SysDevice {
             texture,
             views,
             staging,
+            held: Staging::Empty,
             plan: *plan,
         });
         Ok(())
@@ -371,34 +391,40 @@ impl VideoDevice for SysDevice {
 
     fn drop_array(&mut self) {
         self.decoder = None;
+        self.frames.reset();
         self.array = None;
     }
 
     fn copy_out(&mut self, slice: u32) -> Result<(), CoreError> {
-        let (Some(a), Some(q)) = (self.array.as_ref(), self.query.as_ref()) else {
+        let (Some(a), Some(q)) = (self.array.as_mut(), self.query.as_ref()) else {
             return Err(CoreError::new("DECODE_FAILED", "no decoder surfaces"));
         };
-        check_slice(slice, a.plan.count)?;
+        check_slice(slice, a.views.len())?;
         // SAFETY: both textures are live, of one format and size (the staging texture was made
-        // from the array's plan); subresource `slice` (one mip level a slice) is in the array
-        // (`check_slice`).
+        // from the array's plan); subresource `slice` (one mip level a slice) is in the array:
+        // below the slices made (`check_slice` against the views, one a slice).
         unsafe {
             self.context
                 .CopySubresourceRegion(&a.staging, 0, 0, 0, 0, &a.texture, slice, None)
         };
         // SAFETY: a live event query on this device's context.
         unsafe { self.context.End(q) };
+        a.held.copying(slice);
         Ok(())
     }
 
     fn copy_done(&mut self) -> Result<bool, CoreError> {
-        let q = self
-            .query
-            .as_ref()
-            .ok_or_else(|| CoreError::new("DECODE_FAILED", "no event query"))?;
+        let (Some(a), Some(q)) = (self.array.as_mut(), self.query.as_ref()) else {
+            return Err(CoreError::new("DECODE_FAILED", "no decoder surfaces"));
+        };
+        // No copy issued: no event to ask about. A completed one stays completed.
+        if a.held.pending()? {
+            return Ok(true);
+        }
         let mut done = BOOL(0);
-        // SAFETY: a live event query; its data is one BOOL, written only once the event
-        // completed (`S_FALSE` before, which leaves `done` FALSE). Flags 0 flush the context.
+        // SAFETY: a live event query, ended after the copy (`held` is `Copying`); its data is
+        // one BOOL, written only once the event completed (`S_FALSE` before, which leaves
+        // `done` FALSE). Flags 0 flush the context.
         unsafe {
             self.context.GetData(
                 q,
@@ -408,30 +434,43 @@ impl VideoDevice for SysDevice {
             )
         }
         .map_err(|e| err(e, "GetData"))?;
+        if done.as_bool() {
+            a.held.completed();
+        }
         Ok(done.as_bool())
     }
 
-    fn read_staging(&mut self, read: &mut dyn FnMut(&Mapped<'_>)) -> Result<(), CoreError> {
+    fn read_staging(
+        &mut self,
+        slice: u32,
+        read: &mut dyn FnMut(&Mapped<'_>),
+    ) -> Result<(), CoreError> {
         let a = self
             .array
             .as_ref()
             .ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder surfaces"))?;
+        // Only the completed copy of this slice (#979): a staging texture no copy wrote holds
+        // nothing D3D11 initialised.
+        a.held.check_read(slice)?;
         let (data, pitch) = map(&self.context, &a.staging, D3D11_MAP_READ, "Map(staging)")?;
         let _unmap = Unmap(&self.context, &a.staging);
-        let height = a.plan.height;
-        let len = mapped_extent(a.plan.format, a.plan.width, height, pitch)?;
-        // SAFETY: a mapped NV12/P010 texture of `height` rows guarantees `height` luma rows of
-        // `RowPitch` bytes then `⌈height/2⌉` chroma rows of the same pitch (the layout 6B-1's
-        // MF copy reads too): `len` bytes, checked against overflow and `isize::MAX`
-        // (`mapped_extent`), from a non-null pointer (`map`). The GPU's copy completed, so
-        // nothing writes them while the slice lives; the mapping lives until `_unmap` drops,
-        // after `read`.
-        let bytes = unsafe { std::slice::from_raw_parts(data.cast_const(), len) };
-        read(&Mapped {
-            bytes,
-            pitch,
-            height,
+        let layout = StagedLayout::new(a.plan.format, a.plan.width, a.plan.height, pitch)?;
+        let mut rows = layout.rows().map(|r| {
+            // SAFETY: a mapped NV12/P010 texture of `height` rows guarantees `height` luma rows
+            // of `RowPitch` bytes then `height / 2` chroma rows of the same pitch (the layout
+            // 6B-1's MF copy reads too), from a non-null pointer (`map`); `r` lies inside them
+            // (`StagedLayout`: below its extent, checked against overflow and `isize::MAX`).
+            // `r` is one row's `width` samples, which the completed full-slice copy
+            // (`check_read`) wrote: the row padding past them, which D3D11 never writes, is
+            // in no slice. The premise: bytes the GPU's copy wrote into the mapped memory are
+            // initialised, whatever the source slice held (a slice never decoded into has
+            // unspecified values, still bytes the copy wrote, never uninitialised memory to
+            // Rust). Nothing writes the mapping while the slices live (the GPU's copy
+            // completed); it lives until `_unmap` drops, after `read`.
+            unsafe { std::slice::from_raw_parts(data.cast_const().add(r.start), r.len()) }
         });
+        let luma = rows.by_ref().take(layout.luma_rows).collect();
+        read(&Mapped::new(luma, rows.collect()));
         Ok(())
     }
 
@@ -448,13 +487,22 @@ impl VideoDevice for SysDevice {
         config: &DecoderConfigDesc,
     ) -> Result<(), CoreError> {
         self.decoder = None;
+        self.frames.reset();
+        // The decoder writes the array's views: it is made for that array's plan only.
+        if self.array.as_ref().map(|a| a.plan) != Some(*plan) {
+            return Err(CoreError::new(
+                "DECODE_FAILED",
+                "the decoder is not for the texture array",
+            ));
+        }
         let desc = D3D11_VIDEO_DECODER_DESC {
             Guid: GUID::from_u128(plan.profile.guid().0),
             SampleWidth: plan.visible.0,
             SampleHeight: plan.visible.1,
             OutputFormat: dxgi(plan.format),
         };
-        let raw = self.decoder_config(&desc, config.index)?;
+        let count = self.config_count(&desc)?;
+        let raw = self.decoder_config(&desc, config.index, count)?;
         self.decoder = Some(decoder::create(&self.video, &desc, &raw)?);
         Ok(())
     }
@@ -463,22 +511,31 @@ impl VideoDevice for SysDevice {
         let (Some(dec), Some(a)) = (self.decoder.as_ref(), self.array.as_ref()) else {
             return Err(CoreError::new("DECODE_FAILED", "no decoder"));
         };
+        self.frames.check_begin()?;
         let view = a
             .views
             .get(slice as usize)
             .ok_or_else(|| CoreError::new("DECODE_FAILED", "the surface is not in the array"))?;
-        decoder::begin(&self.video_context, dec, view)
+        let begun = decoder::begin(&self.video_context, dec, view)?;
+        if begun {
+            self.frames.begun();
+        }
+        Ok(begun)
     }
 
     fn submit_buffers(&mut self, buffers: &[(BufferKind, &[u8])]) -> Result<(), CoreError> {
         let dec =
             (self.decoder.as_ref()).ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder"))?;
+        // `GetDecoderBuffer` and the submission only inside a begun frame.
+        self.frames.check_submit()?;
         decoder::submit(&self.video_context, dec, buffers)
     }
 
     fn end_frame(&mut self) -> Result<(), CoreError> {
         let dec =
             (self.decoder.as_ref()).ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder"))?;
+        // The frame is over whatever `DecoderEndFrame` answers.
+        self.frames.end()?;
         decoder::end(&self.video_context, dec)
     }
 }
