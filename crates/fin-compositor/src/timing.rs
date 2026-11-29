@@ -15,7 +15,7 @@
 //! not timed ([`GpuTimer::untimed`]). Nothing of this runs unless timing is on
 //! (`Compositor::set_gpu_timing`): an untimed frame is submitted as before.
 //!
-//! Chromium quantises timestamps to 100 µs unless its WebGPU developer features are on; a pair
+//! Chromium may quantise timestamps (it does without its WebGPU developer features); a pair
 //! whose end is not after its beginning is dropped (counted in `untimed`).
 
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
