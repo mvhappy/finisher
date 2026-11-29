@@ -20,7 +20,8 @@
 //   the id on (`rootOf(row.registryId)`): those use its value;
 // - taint: a name bound on a line that has a finding, used anywhere else (an exported name in
 //   every file, through `import { X as Y }`; any other in its own file).
-// S4 and P2 (Rust enums) are Task 2's.
+// - content: host content read from the host's own folders (`new URL("./roles/", …)`).
+// Rust's rules are `rust.mjs`'s.
 
 export const SOURCE_LITERALS = ["bundled", "registry", "dev", "local"];
 export const RESERVED = ["finisher", "fin", "official", "system", "local"];
@@ -62,14 +63,22 @@ const ID_USED = /[(,]\s*[\w$?.]*registryId!?\s*[,)]/;
 const BINDING = [/^\s*(export\s+)?(?:declare\s+)?(?:const|let|var)\s+([\w$]+)/, /^\s*(?:(?:private|public|protected|readonly|static)\s+)+([\w$#]+)\s*(?::[^=]*)?=(?![=>])/];
 const IMPORT_LINE = /^\s*(?:import\b|export\s*\{[^}]*\}\s*from\b)/;
 
+/** Whether `line` holds a plugin-id literal (P5): a reserved publisher's, or a bundled plugin's in either spelling. */
+export function namesPluginId(line, ctx) {
+  for (const m of line.matchAll(P5)) if (!ctx.packages.has(m[2])) return true;
+  return ctx.bundledIds.some((id) => new RegExp(String.raw`["'\x60]${id.replace(/[.]/g, "\\.")}(?::[\w.-]+)?["'\x60]`).test(line));
+}
+
+/** Host content read from the host's own folders (`new URL("./roles/", …)`), which P0b moves into packs. */
+const CONTENT = /\bnew\s+URL\(\s*["'\x60]\.\/[\w-]+\/["'\x60]/;
+
 /** Which rule `line` breaks, if any (taint is decided afterwards, from the bindings). */
 export function lineRule(line, ctx) {
   if (P1.some((r) => r.test(line))) return "P1";
   if (SWITCH.test(line) && ctx.switchCases()) return "P1";
   if (P3.some((r) => r.test(line))) return "P3";
   if (P4.some((r) => r.test(line))) return "P4";
-  for (const m of line.matchAll(P5)) if (!ctx.packages.has(m[2])) return "P5";
-  for (const id of ctx.bundledIds) if (new RegExp(String.raw`["'\x60]${id.replace(/[.]/g, "\\.")}(?::[\w.-]+)?["'\x60]`).test(line)) return "P5";
+  if (namesPluginId(line, ctx)) return "P5";
   if (P6.test(line)) return "P6";
   if (ctx.pluginCode) {
     if (S1.some((r) => r.test(line))) return "S1";
@@ -77,6 +86,7 @@ export function lineRule(line, ctx) {
     if (S3.some((r) => r.test(line))) return "S3";
   }
   if (STAND_IN.some((r) => r.test(line))) return "standIn";
+  if (CONTENT.test(line)) return "content";
   const presence = [...line.matchAll(REGISTRY_ID)].length;
   if (presence > [...line.matchAll(COPY_THROUGH)].length && !ID_USED.test(line)) return "standIn";
   return undefined;
