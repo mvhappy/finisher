@@ -19,6 +19,13 @@ export const rememberable = (a: Pick<Approval, "subject">): boolean => {
   return s?.remember !== false && !(typeof s?.rpc === "string" && NEVER_REMEMBERED.has(s.rpc));
 };
 
+/** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
+export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: unknown }): FinError {
+  const rpc = (a.subject as { rpc?: unknown } | null | undefined)?.rpc;
+  const why = typeof rpc === "string" && NEVER_REMEMBERED.has(rpc) ? `its grant is the one list it shows (${rpc})` : "the session's shell is unconfined";
+  return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
+}
+
 /** Every scope a card may offer, in the order a client shows them. */
 export const REMEMBER_SCOPES: readonly RememberScope[] = ["session", "projectLocal", "project"];
 

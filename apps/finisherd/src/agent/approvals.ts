@@ -109,7 +109,7 @@ import { heldBudgetCard } from "./budget-card.ts";
 import type { Clock } from "./clock.ts";
 import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
-import { NEVER_REMEMBERED, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
+import { NEVER_REMEMBERED, notRememberable, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 import { Grants, OpenApprovals } from "./store-approvals.ts";
 import type { AnswerNow } from "./remember.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
@@ -206,14 +206,7 @@ export interface Approvals {
   answer(id: string, decision: ApprovalDecision, by: Principal, remember?: RememberScope): Effect.Effect<Answered, FinError>;
 }
 
-export { isWorkspaceCard, REMEMBER_SCOPES, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
-
-/** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
-export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: unknown }): FinError {
-  const rpc = (a.subject as { rpc?: unknown } | null | undefined)?.rpc;
-  const why = typeof rpc === "string" && NEVER_REMEMBERED.has(rpc) ? `its grant is the one list it shows (${rpc})` : "the session's shell is unconfined";
-  return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
-}
+export { isWorkspaceCard, notRememberable, REMEMBER_SCOPES, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 
 /** What a `remember` wrote, how to take it back when the answer is refused, and how to audit it once the answer is recorded. */
 export interface Remembered {
