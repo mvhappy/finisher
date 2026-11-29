@@ -387,6 +387,7 @@ export function checkOrtPin(pin, cargoToml) {
     if (!e.lib?.startsWith(`${dir}/lib/`) || !HEX64.test(e.libSha256 ?? "")) bad(`${p}: lib must be under ${dir}/lib/ with a 64-hex libSha256`);
     for (const n of ["LICENSE", "ThirdPartyNotices.txt"]) if (!HEX64.test(e.notices?.[`${dir}/${n}`] ?? "")) bad(`${p}: notices must pin ${dir}/${n}`);
   }
+  if (pin?.nuget !== undefined) out.push(...checkOrtNuget(pin));
   // The line without its comment (no `#` appears inside the line's strings).
   const line = cargoToml
     .split("\n")
@@ -399,6 +400,41 @@ export function checkOrtPin(pin, cargoToml) {
     for (const f of ORT_BINARY_FEATURES) if (line.includes(`"${f}"`)) bad(`Cargo.toml: ort enables ${f}`);
     if (!line.includes('"load-dynamic"')) bad("Cargo.toml: ort must enable load-dynamic");
   }
+  return out;
+}
+
+/** NuGet's .NET runtime ids of the pinned platforms (#228). */
+const NUGET_RID = { "darwin-arm64": "osx-arm64", "linux-arm64": "linux-arm64", "linux-x64": "linux-x64", "win32-x64": "win-x64" };
+
+/** Violations of the pin's NuGet fallback (#228): NuGet's own package of the pinned version, a
+ * download cap, both notices pinned (SHA-256 and bytes), each library the platform's main one under
+ * `runtimes/<rid>/native/` with a `libBytes` to cap it, and darwin-arm64 never served by it
+ * (NuGet's osx-arm64 dylib is another build than the pin's, #791). */
+function checkOrtNuget(pin) {
+  const out = [];
+  const bad = (why) => out.push(`ORT_PIN: nuget: ${why}`);
+  const n = pin.nuget;
+  const v = pin.version;
+  const file = `microsoft.ml.onnxruntime.${v}.nupkg`;
+  if (n?.url !== `https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${v}/${file}`) bad(`url must be nuget.org's flat-container package of Microsoft.ML.OnnxRuntime ${v}`);
+  if (n?.file !== file) bad(`file must be ${file}`);
+  if (!(Number.isInteger(n?.maxBytes) && n.maxBytes > 0)) bad("maxBytes must cap the download");
+  for (const k of ["LICENSE", "ThirdPartyNotices.txt"]) {
+    const v = n?.notices?.[k];
+    if (!HEX64.test(v?.sha256 ?? "") || !(Number.isInteger(v?.bytes) && v.bytes > 0)) bad(`notices must pin ${k} by sha256 and bytes (its inflate cap)`);
+  }
+  for (const [p, member] of Object.entries(n?.libs ?? {})) {
+    if (p === "darwin-arm64") {
+      bad("darwin-arm64 must not be served by NuGet (its osx-arm64 dylib is not the pinned build, #791)");
+      continue;
+    }
+    const rid = NUGET_RID[p];
+    const name = p.startsWith("win32-") ? "onnxruntime.dll" : "libonnxruntime.so";
+    if (!rid) bad(`${p} is not a pinned platform`);
+    else if (member !== `runtimes/${rid}/native/${name}`) bad(`${p}: the library must be runtimes/${rid}/native/${name}`);
+    if (rid && !(pin.platforms?.[p]?.libBytes > 0)) bad(`${p}: needs the platform's libBytes (the inflate cap)`);
+  }
+  if (typeof n?.refused?.["darwin-arm64"] !== "string") bad("refused must say why darwin-arm64 is not served (#791)");
   return out;
 }
 
