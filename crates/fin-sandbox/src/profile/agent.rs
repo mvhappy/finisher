@@ -113,8 +113,15 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     not_under("projectDir", [&i.project_dir], &deny)?;
     not_under("toolchains", &i.toolchains, &deny)?;
     // Nor above one, or the home: a process's `extraRead` (the CLI's install, plan 7D Task 14)
-    // is a toolchain, and `$HOME` or `/` there would grant all of it but `deny_read`.
-    let over: Vec<PathBuf> = deny.iter().chain([&i.home]).cloned().collect();
+    // is a toolchain, and `$HOME` or `/` there would grant all of it but `deny_read`. A secret
+    // file (`secretFiles`, #189) may lie in one: it is carved out (Seatbelt's deeper deny,
+    // Landlock's `enumerate`), so a key in `/etc` or `/opt/homebrew` refuses no session.
+    let over: Vec<PathBuf> = deny
+        .iter()
+        .filter(|d| !i.secret_files.contains(d))
+        .chain([&i.home])
+        .cloned()
+        .collect();
     not_over("toolchains", &i.toolchains, &over)?;
     let own = harness_reads(os, i.harness);
     not_under("harness toolchains", &own, &deny)?;
@@ -217,9 +224,10 @@ fn cli_home(i: &AgentInput, deny: Vec<PathBuf>) -> Result<Vec<PathBuf>, PolicyEr
     if i.cli_home.is_empty() {
         return Ok(deny);
     }
+    // A secret file is never lifted: inside the CLI's home it stays denied, carved out of it.
     let (lifted, kept): (Vec<PathBuf>, Vec<PathBuf>) = deny
         .into_iter()
-        .partition(|d| i.cli_home.iter().any(|r| d.starts_with(r)));
+        .partition(|d| !i.secret_files.contains(d) && i.cli_home.iter().any(|r| d.starts_with(r)));
     // Only a CLI's own home is lifted, and only as a root itself: a root above a denied path,
     // or one naming another denied path (`~/.ssh`), is refused.
     let own: Vec<PathBuf> = cli_homes(i.harness)
@@ -239,7 +247,11 @@ fn cli_home(i: &AgentInput, deny: Vec<PathBuf>) -> Result<Vec<PathBuf>, PolicyEr
     inside.push(i.project_dir.clone());
     inside.extend(i.library_roots.iter().cloned());
     not_under("cliHome", &i.cli_home, &inside)?;
-    let mut guarded = kept.clone();
+    let mut guarded: Vec<PathBuf> = kept
+        .iter()
+        .filter(|d| !i.secret_files.contains(d))
+        .cloned()
+        .collect();
     guarded.extend([i.home.clone(), i.server_data.clone(), i.project_dir.clone()]);
     guarded.extend(i.library_roots.iter().cloned());
     not_over("cliHome", &i.cli_home, &guarded)?;

@@ -98,7 +98,14 @@ pub fn user_toolchains_in(
         out
     };
     let deny = both(agent_deny_read(os, i));
-    let mut guarded = deny.clone();
+    // A secret file (`secret_files`, #189) is carved out of a root that holds it (Seatbelt's
+    // deeper deny, Landlock's `enumerate`), so it guards nothing above it: only what lies in it.
+    let secrets = both(i.secret_files.clone());
+    let mut guarded: Vec<PathBuf> = deny
+        .iter()
+        .filter(|d| !secrets.contains(d))
+        .cloned()
+        .collect();
     guarded.extend(both(
         [i.home.clone(), i.project_dir.clone()]
             .into_iter()

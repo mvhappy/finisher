@@ -210,9 +210,9 @@ describe.skipIf(process.platform === "win32")("the session's PATH names what the
   });
 });
 
-// The secret file the login shell names (`SOPS_AGE_KEY_FILE`, #189) is denied; a toolchain tree
-// that holds it is not granted at all (a root holding a denied path never is: Landlock cannot
-// carve a file out of a granted tree), and the other trees stay readable.
+// The secret file the login shell names (`SOPS_AGE_KEY_FILE`, #189) is denied, carved out of the
+// toolchain tree that holds it (Seatbelt's deeper deny, Landlock's `enumerate`): the rest of
+// that tree stays readable.
 describe.skipIf(!CONFINED_OS)("a named secret file is denied (#189)", () => {
   test("the_login_shells_sops_key_file_is_unreadable_in_the_session", async () => {
     if (!enforced("the_login_shells_sops_key_file_is_unreadable_in_the_session")) return;
@@ -223,16 +223,16 @@ describe.skipIf(!CONFINED_OS)("a named secret file is denied (#189)", () => {
     const control = join(home, ".local", "share", "mise", "readable.txt");
     mkdirSync(dirname(control), { recursive: true });
     writeFileSync(control, "ok\n");
+    writeFileSync(join(home, ".nvm", "nvm.sh"), "nvm\n");
     const { box, scope } = await open(home, "/usr/bin:/bin", [key]);
     try {
       expect(await sh(box, `cat ${control}`)).toMatchObject({ code: 0, out: "ok\n" });
-      // `~/.nvm` holds the key: not granted, so neither the key nor the tree is readable.
-      for (const f of [key, join(home, ".nvm")]) {
-        const r = await sh(box, `cat ${f}`);
-        expect(r.code, f).not.toBe(0);
-        expect(r.out, f).toBe("");
-      }
-      expect((await sh(box, `cat ${key}`)).err).toMatch(DENIED);
+      // `~/.nvm` holds the key: the tree stays readable, the key does not.
+      expect(await sh(box, `cat ${join(home, ".nvm", "nvm.sh")}`)).toMatchObject({ code: 0, out: "nvm\n" });
+      const r = await sh(box, `cat ${key}`);
+      expect(r.code).not.toBe(0);
+      expect(r.out).toBe("");
+      expect(r.err).toMatch(DENIED);
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }

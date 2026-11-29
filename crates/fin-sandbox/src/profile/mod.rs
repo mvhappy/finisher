@@ -89,6 +89,8 @@ const SENSITIVE_MACOS: &[&str] = &[
     "Library/Containers",
 ];
 const SENSITIVE_WINDOWS: &[&str] = &[
+    // sops's age key where it keeps user configuration on Windows (#189; for the Windows row).
+    "AppData/Roaming/sops/age/keys.txt",
     ".ssh",
     ".aws",
     ".azure",

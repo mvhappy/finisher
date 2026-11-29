@@ -287,3 +287,42 @@ fn a_link_whose_target_is_granted_is_granted_itself_on_macos() {
         "{linux:?}"
     );
 }
+
+/// The macOS link grant's two guards (re-check 3 of #189), each failing this test if removed: a
+/// link whose parent is itself a link (Seatbelt's link read root covers the last component only)
+/// and a link whose target lies in no granted root are not granted.
+#[test]
+fn a_link_grant_needs_a_real_parent_and_a_granted_target() {
+    let fs = fs(&[
+        ("/opt/homebrew", "/opt/homebrew"),
+        ("/opt/homebrew/bin", "/opt/homebrew/bin"),
+        (
+            "/opt/homebrew/etc/ca-certificates",
+            "/opt/homebrew/etc/ca-certificates",
+        ),
+        // `openssl@3` itself a link: its `cert.pem` link has a linked parent.
+        ("/opt/homebrew/etc/openssl@3", "/opt/homebrew/etc/ssl-real"),
+        (
+            "/opt/homebrew/etc/openssl@3/cert.pem",
+            "/opt/homebrew/etc/ca-certificates/cert.pem",
+        ),
+        ("/opt/homebrew/etc/openssl@4", "/opt/homebrew/etc/openssl@4"),
+        // A target outside every grant.
+        (
+            "/opt/homebrew/etc/openssl@4/cert.pem",
+            "/somewhere/else/cert.pem",
+        ),
+    ]);
+    let path = vec!["/opt/homebrew/bin".to_owned()];
+    let got = user_toolchains_in(Os::Macos, &input(Harness::Codex), &path, &fs, &|_| vec![]);
+    for p in [
+        "/opt/homebrew/etc/openssl@3/cert.pem",
+        "/opt/homebrew/etc/openssl@4/cert.pem",
+    ] {
+        assert!(!strs(&got).contains(&p), "{p}: {got:?}");
+    }
+    assert!(
+        strs(&got).contains(&"/opt/homebrew/etc/ca-certificates"),
+        "{got:?}"
+    );
+}
