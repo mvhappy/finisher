@@ -17,7 +17,9 @@
  *   frame held is shown at once. A frame not held whose batch is in flight (or asked now, with
  *   none in flight) is waited for, at most `WAIT_MS`; past that, or with another batch in
  *   flight, the latest held frame before it is shown (`stale`), so the audio clock is never
- *   waited for longer than that (frames are skipped instead). Until 6F Task 24 the batch was every
+ *   waited for longer than that (frames are skipped instead). A server slower than a frame has
+ *   its batches start where the playhead will be when they land (`#lead`, from the latest answer
+ *   times), so what they bring is drawn fresh and the frames before are skipped. Until 6F Task 24 the batch was every
  *   `ceil(fps / 8)`th frame and a frame between was always a stand-in: the glass run of spec 6
  *   §30.7 saw two flashes a run a refresh late from it.
  * - **Skips** are the server's (`LookSkipped`, the look's own codes) of the time drawn.
@@ -58,6 +60,8 @@ export interface ServerFramesOptions {
 export const AHEAD_TIMES = 8;
 /** The longest a playing draw waits for its frame's batch in flight before it shows a stand-in, ms (under a 60 Hz refresh). */
 export const WAIT_MS = 10;
+/** Playing batches whose answer times set the lead. */
+const ANSWERS_TIMED = 4;
 /** Decoded frames kept. */
 const KEPT_IMAGES = 12;
 /** Answered frames remembered (their keys and files). */
@@ -145,6 +149,8 @@ export class ServerFrames implements FrameProvider {
   #pumping = false;
   /** The call in flight: its times, and when it has landed (answered or failed). */
   #flying: Flying | undefined;
+  /** The latest playing batches' answer times, ms (`#lead`). */
+  readonly #answerMs: number[] = [];
   /** Settles on `close`, so no wait outlives the provider. */
   #close!: () => void;
   readonly #closing = new Promise<void>((done) => (this.#close = done));
@@ -171,7 +177,7 @@ export class ServerFrames implements FrameProvider {
     if (hit !== undefined) this.#forget(hit, true);
     if (r.playing) {
       // Its batch in flight (or asked now, none being): waited for, briefly.
-      if (!this.#pumping && this.#pending === undefined) this.#enqueue({ r, done: undefined });
+      this.#askAhead(r);
       const flying = this.#flying;
       const ours = flying?.times.has(r.time) === true;
       if (ours) {
@@ -180,7 +186,7 @@ export class ServerFrames implements FrameProvider {
       }
       const near = this.#nearest(r.frame, r);
       if (near !== undefined) {
-        if (!this.#pumping && this.#pending === undefined) this.#enqueue({ r, done: undefined });
+        this.#askAhead(r);
         return this.#show(r, near, true);
       }
       // Nothing of its state to stand in: its own batch, already in flight, is waited for (asking
@@ -238,6 +244,7 @@ export class ServerFrames implements FrameProvider {
         let landed!: () => void;
         this.#flying = { times: new Set(times), landed: new Promise<void>((done) => (landed = done)) };
         let failed: unknown;
+        const asked = Date.now();
         try {
           await this.#ask(w, times);
         } catch (e) {
@@ -245,6 +252,11 @@ export class ServerFrames implements FrameProvider {
         } finally {
           this.#flying = undefined;
           landed();
+        }
+        // A playing batch's answer time sets the lead (`#lead`): the last few, the longest counts.
+        if (w.r.playing) {
+          this.#answerMs.push(Date.now() - asked);
+          if (this.#answerMs.length > ANSWERS_TIMED) this.#answerMs.shift();
         }
         if (w.done === undefined) {
           if (failed !== undefined) this.#notice(failed);
@@ -286,11 +298,35 @@ export class ServerFrames implements FrameProvider {
    */
   #refill(r: DrawRequest): void {
     if (!r.playing || this.#pumping || this.#pending !== undefined || this.#closed) return;
-    let h = r.frame;
-    for (let e = this.#byFrame.get(h + 1); e !== undefined && e.state === r.state && h < this.#last(); e = this.#byFrame.get(h + 1)) h++;
-    if (h - r.frame >= AHEAD_TIMES || h >= this.#last()) return;
-    const k = h + 1;
+    const lead = this.#lead();
+    const last = this.#last();
+    // The first frame not held from where the playhead will be when a batch lands.
+    let k = r.frame + Math.max(1, lead);
+    for (let e = this.#byFrame.get(k); e !== undefined && e.state === r.state && k <= last; e = this.#byFrame.get(k)) k++;
+    if (k > last || k - 1 - r.frame >= lead + AHEAD_TIMES) return;
     this.#enqueue({ r: { ...r, frame: k, time: frameTime(k, this.#o.fps) }, done: undefined, ahead: true });
+  }
+
+  /** A background batch for a playing draw of a frame not held: from it, or past it by the lead. */
+  #askAhead(r: DrawRequest): void {
+    if (this.#pumping || this.#pending !== undefined) return;
+    const lead = this.#lead();
+    const k = Math.min(r.frame + lead, this.#last());
+    if (k === r.frame) return this.#enqueue({ r, done: undefined });
+    this.#enqueue({ r: { ...r, frame: k, time: frameTime(k, this.#o.fps) }, done: undefined, ahead: true });
+  }
+
+  /**
+   * Frames the playhead passes while a batch is answered: none while the server answers within a
+   * frame; else the latest answers' longest time in frames, plus one for the read and decode. A
+   * slow server's batches start there, so what they bring lands ahead of the playhead and is drawn
+   * fresh (frames before it are skipped).
+   */
+  #lead(): number {
+    const ms = Math.max(0, ...this.#answerMs);
+    const q = parseQ(this.#o.fps);
+    const frameMs = (1000 * Number(q.d)) / Number(q.n);
+    return ms < frameMs ? 0 : Math.floor(ms / frameMs) + 1;
   }
 
   async #ask(w: Waiting, times: string[]): Promise<void> {

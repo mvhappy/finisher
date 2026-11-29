@@ -25,7 +25,7 @@ interface Slip {
 }
 
 /** Plays the timeline once from 0; `rpcMs` the server's answer time, `readMs` a file read, `decodeMs` a decode. */
-async function play(o: { rpcMs: number; readMs: number; decodeMs: number; phaseMs: number }): Promise<{ slips: Slip[]; calls: number; drawMs: number[]; shown: number[] }> {
+async function play(o: { rpcMs: number; readMs: number; decodeMs: number; phaseMs: number }): Promise<{ slips: Slip[]; calls: number; drawMs: number[]; shown: number[]; fresh: number }> {
   const shows: Array<{ at: number; frame: number }> = [];
   let calls = 0;
   const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -69,6 +69,7 @@ async function play(o: { rpcMs: number; readMs: number; decodeMs: number; phaseM
   const asked: Array<{ raf: number; frame: number; stale?: boolean; got?: number | null }> = [];
   const drawMs: number[] = [];
   const shownSeq: number[] = [];
+  const freshFrames = new Set<number>();
   const last = Math.round(12 * 30) - 1;
   const start = Date.now() - t0;
   for (let n = 1; ; n++) {
@@ -87,6 +88,7 @@ async function play(o: { rpcMs: number; readMs: number; decodeMs: number; phaseM
     void p.draw(req(frame, true)).then((d) => {
       drawMs.push(Date.now() - askedAt);
       if (d.frame !== null) shownSeq.push(d.frame);
+      if (d.frame !== null && !d.stale) freshFrames.add(d.frame);
       a.stale = d.stale;
       a.got = d.frame;
       if (d.frame !== null) shown = d.frame;
@@ -103,7 +105,7 @@ async function play(o: { rpcMs: number; readMs: number; decodeMs: number; phaseM
     const first = asked.find((a) => a.frame === e.frame);
     return { event: k, slip: reached - due, firstStale: first?.stale === true };
   });
-  return { slips, calls, drawMs, shown: shownSeq };
+  return { slips, calls, drawMs, shown: shownSeq, fresh: freshFrames.size };
 }
 
 describe("server frames on the flash/beep timeline (spec 6 §30.7)", () => {
@@ -127,13 +129,21 @@ describe("server frames on the flash/beep timeline (spec 6 §30.7)", () => {
 
   it("a_server_slower_than_a_batch_skips_frames_and_never_holds_the_player", { timeout: 300_000 }, async () => {
     // The bound: a server answering in more than a batch's playback (8 frames, 267 ms at 30 fps)
-    // cannot keep a batch ahead. Then frames are skipped, not waited for. Past the first playing
-    // draw, which waits for its batch because only the seek's frame 0 is held, no draw takes
-    // longer than the provider's bounded wait plus its picture's read and decode; the picture
-    // never goes backwards, and playback reaches the end.
-    const r = await play({ rpcMs: 400, readMs: 1, decodeMs: 2, phaseMs: 4 });
-    expect(Math.max(...r.drawMs.slice(1))).toBeLessThanOrEqual(WAIT_MS + 1 + 2 + 1);
-    expect(r.shown.every((f, i) => i === 0 || f >= r.shown[i - 1]!)).toBe(true);
-    expect(r.shown.at(-1)).toBe(12 * 30 - 1);
+    // cannot keep every frame. Then frames are skipped, not waited for, and the batches are aimed
+    // past where the playhead will be when they land, so the frames they bring are drawn fresh.
+    // With one call of 8 frames in flight, at most 8 fresh frames per answer time: this asks for
+    // at least half of that over the run (the lavapipe host's renders take about a second).
+    for (const rpcMs of [400, 1000]) {
+      const r = await play({ rpcMs, readMs: 1, decodeMs: 2, phaseMs: 4 });
+      const at = `rpc ${rpcMs} ms`;
+      // Past the first playing draw (only the seek's frame 0 is held, so it waits for its batch),
+      // no draw takes longer than the bounded wait plus its picture's read and decode.
+      expect(Math.max(...r.drawMs.slice(1)), at).toBeLessThanOrEqual(WAIT_MS + 1 + 2 + 1);
+      expect(r.shown.every((f, i) => i === 0 || f >= r.shown[i - 1]!), at).toBe(true);
+      expect(r.shown.at(-1), at).toBe(12 * 30 - 1);
+      expect(r.fresh, at).toBeGreaterThanOrEqual(Math.floor((0.5 * 8 * (12_000 - rpcMs)) / rpcMs));
+      // No more calls than one in flight back to back allows.
+      expect(r.calls, at).toBeLessThanOrEqual(Math.ceil(12_000 / rpcMs) + 3);
+    }
   });
 });
