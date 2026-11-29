@@ -173,7 +173,8 @@ finish() {
   done
   if [ -n "$unfinished" ] && [ "$rc" = 0 ]; then rc=1; fi
   # A group cut short (the check was killed while it ran) never printed its steps' logs: print them.
-  for f in "${group_logs[@]}"; do echo; echo "=== land-check: cut short, the log so far:"; cat "$f" 2>/dev/null; done
+  # ${a[@]+"${a[@]}"}: an empty array is unbound under set -u before bash 4.4 (macOS's /bin/bash 3.2).
+  for f in ${group_logs[@]+"${group_logs[@]}"}; do echo; echo "=== land-check: cut short, the log so far:"; cat "$f" 2>/dev/null; done
   # What still failed, for land-runner's blame (before the closing lines, which are its mailed tail).
   if [ -n "${LAND_FAILURES_OUT:-}" ]; then
     node scripts/land-blame.mjs failures "$results" --rc "$rc" --vitest-report "$LAND_VITEST_JSON" --out "$LAND_FAILURES_OUT" ||
@@ -272,7 +273,7 @@ group() { # name<TAB>command lines
     } > "$results/group-$i.log" 2>&1 &
     pids+=($!)
   done <<< "$1"
-  group_logs=("${logs[@]}")
+  group_logs=(${logs[@]+"${logs[@]}"})
   for i in "${!pids[@]}"; do wait "${pids[$i]}" || rc=1; done
   for i in "${!logs[@]}"; do cat "${logs[$i]}"; done
   group_logs=()
