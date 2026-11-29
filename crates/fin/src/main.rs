@@ -21,6 +21,7 @@ mod endpoint;
 mod error_bounds;
 mod flag_guard;
 mod follow;
+mod harden;
 mod images;
 mod interrupt;
 mod limits;
@@ -566,7 +567,9 @@ fn main() {
     // `FIN_TEST_PANIC` (test builds only) before anything else; the overall deadline
     // (5A Decision 36) bounds the command, not D6's recording, which has its own budget.
     diag::test_panic();
-    let result = deadline::start().and_then(|()| run(std::env::args_os().collect()));
+    let result = harden::harden()
+        .and_then(|()| deadline::start())
+        .and_then(|()| run(std::env::args_os().collect()));
     let code = match &result {
         // Ctrl-C while following a job (`fin render`, 6E Decision 21): 130 whatever the answer,
         // also when the job had already finished and its report is printed.
