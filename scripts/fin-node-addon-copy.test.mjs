@@ -2,10 +2,10 @@
 // addon copy uses in place of `napi build`'s hashing copy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { addonNames, cargoBuild, hostTriple, needsCopy, stampOf, sweepTemps, tempPath } from "../packages/fin-node/scripts/addon-copy.mjs";
+import { addonNames, cargoBuild, hostTriple, needsCopy, publish, sameFile, stampOf, sweepTemps, tempPath, writeStamp } from "../packages/fin-node/scripts/addon-copy.mjs";
 
 test("hostTriple reads rustc -vV's host line", () => {
   const out = "rustc 1.90.0 (abc 2025-01-01)\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\nrelease: 1.90.0\n";
@@ -50,8 +50,8 @@ test("cargoBuild matches napi 3.10.9's cargo args and env", () => {
 
 test("needsCopy skips only when the stamp matches the source and the output", () => {
   const src = "/t/x86_64-unknown-linux-gnu/release/libfin_node.so";
-  const s = { size: 100, mtimeMs: 1000.5 };
-  const d = { size: 100, mtimeMs: 2000.25 };
+  const s = { size: 100, mtimeMs: 1000.5, dev: 7, ino: 11, ctimeMs: 1000.75 };
+  const d = { size: 100, mtimeMs: 2000.25, ino: 22 };
   const stamp = stampOf(src, s, d);
   assert.equal(needsCopy(stamp, src, s, d), false);
   assert.equal(needsCopy(JSON.parse(JSON.stringify(stamp)), src, s, d), false, "survives the JSON round trip");
@@ -65,6 +65,26 @@ test("needsCopy skips only when the stamp matches the source and the output", ()
   assert.equal(needsCopy(stamp, src, s, { ...d, size: 5 }), true, "output size");
 });
 
+test("needsCopy copies a rebuilt source with the same size and mtime (restored times, cargo clean)", () => {
+  const src = "/t/x86_64-unknown-linux-gnu/release/libfin_node.so";
+  const s = { size: 100, mtimeMs: 1000.5, dev: 7, ino: 11, ctimeMs: 1000.75 };
+  const d = { size: 100, mtimeMs: 2000.25, ino: 22 };
+  const stamp = stampOf(src, s, d);
+  assert.equal(needsCopy(stamp, src, { ...s, ino: 12 }, d), true, "relinked: a new inode");
+  assert.equal(needsCopy(stamp, src, { ...s, dev: 8 }, d), true, "another device");
+  assert.equal(needsCopy(stamp, src, { ...s, ctimeMs: 5000 }, d), true, "times restored: ctime moved");
+  // An old stamp (size and mtime only) never matches.
+  const { dev, ino, ctimeMs, destIno, ...old } = stamp;
+  assert.equal(needsCopy(old, src, s, d), true, "pre-inode stamp");
+});
+
+test("needsCopy recopies when the output is not the file the stamp's copy left (another run replaced it)", () => {
+  const src = "/t/x86_64-unknown-linux-gnu/release/libfin_node.so";
+  const s = { size: 100, mtimeMs: 1000.5, dev: 7, ino: 11, ctimeMs: 1000.75 };
+  const d = { size: 100, mtimeMs: 2000.25, ino: 22 };
+  assert.equal(needsCopy(stampOf(src, s, d), src, s, { ...d, ino: 23 }), true);
+});
+
 test("tempPath is beside the output, ignored by .gitignore's pattern, and unique per process and call", () => {
   const dest = join("pkg", "test", "native", "fin-node.linux-x64-gnu.node");
   const a = tempPath(dest, 42, "abc");
@@ -75,19 +95,149 @@ test("tempPath is beside the output, ignored by .gitignore's pattern, and unique
   assert.notEqual(tempPath(dest, 1, "r"), tempPath(dest, 2, "r"));
 });
 
-test("sweepTemps removes only stale temp files of the named outputs", () => {
+test("sweepTemps removes only stale temp files tempPath names for the given outputs", () => {
   const dir = mkdtempSync(join(tmpdir(), "addon-copy-"));
   try {
     const old = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
-    const files = [".fin-node.linux-x64-gnu.node.1-a.tmp", ".fin-workers.2-b.tmp", ".fin-node.stamp.3-c.tmp", ".fin-workers.fresh.tmp", ".other.1-a.tmp", "fin-node.linux-x64-gnu.node", ".fin-node.stamp"];
-    for (const f of files) writeFileSync(join(dir, f), "");
-    for (const f of files.filter((f) => f !== ".fin-workers.fresh.tmp")) utimesSync(join(dir, f), old, old);
+    const hex = "0123456789ab";
+    const stale = [`.fin-node.linux-x64-gnu.node.1-${hex}.tmp`, `..fin-node.stamp.3-${hex}.tmp`, `.fin-workers.2-${hex}.tmp`];
+    const kept = [
+      `.fin-workers.4-${"c".repeat(12)}.fresh`,
+      `.fin-node.linux-x64-gnu.node.1-a.tmp`, // not 12 hex
+      `.fin-node.linux-x64-gnu.node.x-${hex}.tmp`, // no pid
+      `.fin-node.linux-x64-gnu.node.1-${"G".repeat(12)}.tmp`,
+      `.fin-node.other.1-${hex}.tmp`, // another output
+      `.fin-workers.user.2-${hex}.tmp`,
+      `.fin-workersX2-${hex}.tmp`,
+      `.other.1-${hex}.tmp`,
+      "fin-node.linux-x64-gnu.node",
+      ".fin-node.stamp",
+    ];
+    const fresh = `.fin-workers.9-${hex}.tmp`;
+    for (const f of [...stale, ...kept, fresh]) writeFileSync(join(dir, f), "");
+    for (const f of [...stale, ...kept]) utimesSync(join(dir, f), old, old);
     mkdirSync(join(dir, "sub"));
-    const removed = sweepTemps(dir, ["fin-node", "fin-workers"]).map((p) => basename(p)).sort();
-    assert.deepEqual(removed, [".fin-node.linux-x64-gnu.node.1-a.tmp", ".fin-node.stamp.3-c.tmp", ".fin-workers.2-b.tmp"]);
-    assert.deepEqual(readdirSync(dir).sort(), [".fin-node.stamp", ".fin-workers.fresh.tmp", ".other.1-a.tmp", "fin-node.linux-x64-gnu.node", "sub"]);
+    const removed = sweepTemps(dir, ["fin-node.linux-x64-gnu.node", ".fin-node.stamp", "fin-workers"]).map((p) => basename(p)).sort();
+    assert.deepEqual(removed, [...stale].sort());
+    assert.deepEqual(readdirSync(dir).sort(), [...kept, fresh, "sub"].sort());
     assert.deepEqual(sweepTemps(join(dir, "missing"), ["fin-node"]), []);
+    // Every name tempPath makes is one sweepTemps matches.
+    const made = basename(tempPath(join(dir, "fin-workers")));
+    writeFileSync(join(dir, made), "");
+    utimesSync(join(dir, made), old, old);
+    assert.deepEqual(sweepTemps(dir, ["fin-workers"]).map((p) => basename(p)), [made]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function scratch() {
+  const dir = mkdtempSync(join(tmpdir(), "addon-copy-"));
+  return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+function tempsIn(dir) {
+  return readdirSync(dir).filter((f) => f.endsWith(".tmp"));
+}
+
+test("sameFile compares size, then bytes", () => {
+  const { dir, done } = scratch();
+  try {
+    const big = Buffer.alloc(3 * 1024 * 1024 + 17, 7);
+    const flipped = Buffer.from(big);
+    flipped[flipped.length - 1] = 8;
+    writeFileSync(join(dir, "a"), big);
+    writeFileSync(join(dir, "b"), big);
+    writeFileSync(join(dir, "c"), flipped);
+    writeFileSync(join(dir, "d"), big.subarray(1));
+    assert.equal(sameFile(join(dir, "a"), join(dir, "b")), true);
+    assert.equal(sameFile(join(dir, "a"), join(dir, "c")), false, "last byte differs");
+    assert.equal(sameFile(join(dir, "a"), join(dir, "d")), false, "size differs");
+  } finally {
+    done();
+  }
+});
+
+test("publish renames its own copy into place and returns the output's stat to stamp", () => {
+  const { dir, done } = scratch();
+  try {
+    writeFileSync(join(dir, "src"), "new");
+    writeFileSync(join(dir, "out"), "old");
+    const st = publish(join(dir, "src"), join(dir, "out"));
+    assert.equal(readFileSync(join(dir, "out"), "utf8"), "new");
+    assert.equal(st.ino, statSync(join(dir, "out")).ino);
+    assert.deepEqual(tempsIn(dir), []);
+  } finally {
+    done();
+  }
+});
+
+test("publish returns null (no stamp) when another run's rename replaced its copy", () => {
+  const { dir, done } = scratch();
+  try {
+    writeFileSync(join(dir, "src"), "mine");
+    writeFileSync(join(dir, "other"), "theirs");
+    const rename = (from, to) => {
+      renameSync(from, to);
+      renameSync(join(dir, "other"), to); // run B lands right after
+    };
+    assert.equal(publish(join(dir, "src"), join(dir, "out"), { rename }), null);
+    assert.equal(readFileSync(join(dir, "out"), "utf8"), "theirs");
+    assert.deepEqual(tempsIn(dir), []);
+  } finally {
+    done();
+  }
+});
+
+test("publish on Windows: a loaded, identical addon is kept and stamped; a different one fails clearly", () => {
+  const { dir, done } = scratch();
+  try {
+    writeFileSync(join(dir, "src"), "same");
+    writeFileSync(join(dir, "out"), "same");
+    for (const code of ["EPERM", "EBUSY", "EACCES"]) {
+      let compared = 0;
+      const rename = () => {
+        throw Object.assign(new Error(code), { code });
+      };
+      const same = (a, b) => (compared++, sameFile(a, b));
+      const st = publish(join(dir, "src"), join(dir, "out"), { rename, same, platform: "win32" });
+      assert.equal(st.ino, statSync(join(dir, "out")).ino, code);
+      assert.equal(compared, 1, code);
+      assert.deepEqual(tempsIn(dir), [], code);
+    }
+    writeFileSync(join(dir, "src"), "newer");
+    const rename = () => {
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    };
+    assert.throws(() => publish(join(dir, "src"), join(dir, "out"), { rename, platform: "win32" }), /in use by a running test.*stop it and re-run/);
+    assert.equal(readFileSync(join(dir, "out"), "utf8"), "same");
+    assert.deepEqual(tempsIn(dir), []);
+    // Other errors, and the same codes elsewhere, are not a loaded addon.
+    const enoent = () => {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    };
+    assert.throws(() => publish(join(dir, "src"), join(dir, "out"), { rename: enoent, platform: "win32" }), /ENOENT/);
+    assert.throws(() => publish(join(dir, "src"), join(dir, "out"), { rename, platform: "linux" }), /^Error: EBUSY$/);
+    assert.deepEqual(tempsIn(dir), []);
+  } finally {
+    done();
+  }
+});
+
+test("writeStamp writes through a temp file it always removes", () => {
+  const { dir, done } = scratch();
+  try {
+    const path = join(dir, ".fin-node.stamp");
+    writeStamp(path, { a: 1 });
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { a: 1 });
+    const rename = () => {
+      throw new Error("rename failed");
+    };
+    assert.throws(() => writeStamp(path, { a: 2 }, { rename }), /rename failed/);
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { a: 1 });
+    assert.deepEqual(tempsIn(dir), []);
+    assert.equal(existsSync(path), true);
+  } finally {
+    done();
   }
 });

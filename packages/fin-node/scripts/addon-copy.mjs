@@ -4,7 +4,7 @@
 // even when nothing changed. The names below are @napi-rs/cli 3.10.9's (`getArtifactNames`,
 // `createArtifactDestinationName`, `parseTriple`); a host missing from HOSTS keeps `napi build`.
 import { randomBytes } from "node:crypto";
-import { lstatSync, readdirSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, lstatSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 // Host triple -> napi's `--platform` suffix and the cdylib's file name for crate `fin-node`
@@ -38,15 +38,30 @@ export function cargoBuild(triple, manifestPath, features, env) {
   return { command: env.CARGO ?? "cargo", args, envs: rustflags.length ? { RUSTFLAGS: rustflags } : {} };
 }
 
-/** What the stamp records: the source library's and the copied file's size and mtime. */
+/**
+ * What the stamp records: the source library's size, mtime, inode (dev+ino) and ctime, and the
+ * copied file's size, mtime and inode. A rebuild with restored times, or a `cargo clean` and a
+ * rebuild that lands on the same size and mtime, still changes the ctime (no tool can set it) or
+ * the inode (a relink makes a new file).
+ */
 export function stampOf(src, srcStat, destStat) {
-  return { src, size: srcStat.size, mtimeMs: srcStat.mtimeMs, destSize: destStat.size, destMtimeMs: destStat.mtimeMs };
+  return {
+    src,
+    size: srcStat.size,
+    mtimeMs: srcStat.mtimeMs,
+    dev: srcStat.dev,
+    ino: srcStat.ino,
+    ctimeMs: srcStat.ctimeMs,
+    destSize: destStat.size,
+    destMtimeMs: destStat.mtimeMs,
+    destIno: destStat.ino,
+  };
 }
 
 /**
  * Whether the library must be copied: always, unless the stamp names this source with its current
- * size and mtime, and the output still has the size and mtime the copy left. No content hash: that
- * is the cost this skips.
+ * stat, and the output is still the file the stamped copy left (size, mtime, inode). No content
+ * hash: that is the cost this skips.
  */
 export function needsCopy(stamp, src, srcStat, destStat) {
   if (!stamp || typeof stamp !== "object" || !destStat) return true;
@@ -54,7 +69,7 @@ export function needsCopy(stamp, src, srcStat, destStat) {
   return Object.keys(want).some((k) => stamp[k] !== want[k]);
 }
 
-/** A temp name beside `dest`, unique per process and call, matched by the `.<name>*.tmp` ignores. */
+/** A temp name beside `dest`, `.<name>.<pid>-<12 hex>.tmp`: unique per process and call, matched by the `.<name>*.tmp` ignores and by sweepTemps. */
 export function tempPath(dest, pid = process.pid, rand = randomBytes(6).toString("hex")) {
   return join(dirname(dest), `.${basename(dest)}.${pid}-${rand}.tmp`);
 }
@@ -62,8 +77,11 @@ export function tempPath(dest, pid = process.pid, rand = randomBytes(6).toString
 // Older than any copy in progress.
 const STALE_MS = 60 * 60 * 1000;
 
-/** Removes temp files an interrupted copy left in `dir` (from tempPath), older than an hour. */
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Removes temp files an interrupted copy left in `dir`, named by tempPath for one of `names` (output basenames), older than an hour. */
 export function sweepTemps(dir, names, now = Date.now()) {
+  const temp = new RegExp(`^\\.(?:${names.map(escape).join("|")})\\.\\d+-[0-9a-f]{12}\\.tmp$`);
   const removed = [];
   let entries;
   try {
@@ -72,7 +90,7 @@ export function sweepTemps(dir, names, now = Date.now()) {
     return removed;
   }
   for (const entry of entries) {
-    if (!names.some((n) => entry.startsWith(`.${n}.`) && entry.endsWith(".tmp"))) continue;
+    if (!temp.test(entry)) continue;
     const path = join(dir, entry);
     try {
       if (now - lstatSync(path).mtimeMs < STALE_MS) continue;
@@ -83,4 +101,72 @@ export function sweepTemps(dir, names, now = Date.now()) {
     }
   }
   return removed;
+}
+
+/** Whether two files hold the same bytes: the sizes, then the contents, read in chunks. */
+export function sameFile(a, b) {
+  if (statSync(a).size !== statSync(b).size) return false;
+  const fa = openSync(a, "r");
+  try {
+    const fb = openSync(b, "r");
+    try {
+      const ba = Buffer.alloc(1 << 20);
+      const bb = Buffer.alloc(1 << 20);
+      for (;;) {
+        const na = readSync(fa, ba, 0, ba.length, null);
+        const nb = readSync(fb, bb, 0, bb.length, null);
+        if (na !== nb || !ba.subarray(0, na).equals(bb.subarray(0, nb))) return false;
+        if (na === 0) return true;
+      }
+    } finally {
+      closeSync(fb);
+    }
+  } finally {
+    closeSync(fa);
+  }
+}
+
+// What renaming over a `.node` a process has loaded fails with on Windows.
+const LOCKED = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+/**
+ * Copies `src` to `dest` through a temp file and a rename: a running test never sees a half-written
+ * addon, and two builds at once never write the same temp file. Returns the output's stat to stamp,
+ * or null when another run's rename replaced this copy (its inode is not the temp's), so no stamp is
+ * written and the next run copies again. On Windows, a rename over an addon a test has loaded fails;
+ * the first run after an upgrade has no stamp, so the bytes are compared once: identical, the output
+ * is kept and stamped; different, it fails. `io` is for tests.
+ */
+export function publish(src, dest, io = {}) {
+  const { rename = renameSync, same = sameFile, platform = process.platform } = io;
+  const tmp = tempPath(dest);
+  try {
+    copyFileSync(src, tmp);
+    const ino = statSync(tmp).ino;
+    try {
+      rename(tmp, dest);
+    } catch (err) {
+      if (platform !== "win32" || !LOCKED.has(err?.code)) throw err;
+      if (!same(src, dest)) {
+        throw new Error(`build-test: ${dest} is in use by a running test (${err.code}) and differs from the new build: stop it and re-run`);
+      }
+      return statSync(dest);
+    }
+    const destStat = statSync(dest);
+    return destStat.ino === ino ? destStat : null;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+/** Writes the stamp through a temp file and a rename, removing the temp whatever happens. `io` is for tests. */
+export function writeStamp(path, stamp, io = {}) {
+  const { rename = renameSync } = io;
+  const tmp = tempPath(path);
+  try {
+    writeFileSync(tmp, `${JSON.stringify(stamp)}\n`);
+    rename(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }
