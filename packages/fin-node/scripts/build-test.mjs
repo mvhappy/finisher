@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addonNames, cargoBuild, hostTriple, needsCopy, publish, stampOf, sweepTemps, writeStamp } from "./addon-copy.mjs";
+import { addonNames, cargoBuild, hostTriple, needsCopy, publish, stampIfCurrent, stampOf, sweepTemps } from "./addon-copy.mjs";
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const env = process.env.CI ? process.env : { ...process.env, CARGO_BUILD_INCREMENTAL: "true" };
@@ -79,8 +79,8 @@ function addon() {
     console.error(err.message);
     process.exit(1);
   }
-  // null: another run replaced this copy; no stamp, so the next run copies again.
-  if (destStat) writeStamp(stampPath, stampOf(src, srcStat, destStat));
+  // null, or replaced since: another run replaced this copy; no stamp, so the next run copies again.
+  if (destStat) stampIfCurrent(stampPath, stampOf(src, srcStat, destStat), dest, destStat);
 }
 
 addon();

@@ -4,7 +4,7 @@
 // even when nothing changed. The names below are @napi-rs/cli 3.10.9's (`getArtifactNames`,
 // `createArtifactDestinationName`, `parseTriple`); a host missing from HOSTS keeps `napi build`.
 import { randomBytes } from "node:crypto";
-import { closeSync, copyFileSync, lstatSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, fstatSync, lstatSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 // Host triple -> napi's `--platform` suffix and the cdylib's file name for crate `fin-node`
@@ -40,9 +40,9 @@ export function cargoBuild(triple, manifestPath, features, env) {
 
 /**
  * What the stamp records: the source library's size, mtime, inode (dev+ino) and ctime, and the
- * copied file's size, mtime and inode. A rebuild with restored times, or a `cargo clean` and a
- * rebuild that lands on the same size and mtime, still changes the ctime (no tool can set it) or
- * the inode (a relink makes a new file).
+ * copied file's size, mtime, inode and ctime. A rebuild with restored times, or a `cargo clean` and
+ * a rebuild that lands on the same size and mtime, still changes the ctime (no tool can set it) or
+ * the inode (a relink makes a new file); so does an output rewritten in place.
  */
 export function stampOf(src, srcStat, destStat) {
   return {
@@ -55,12 +55,13 @@ export function stampOf(src, srcStat, destStat) {
     destSize: destStat.size,
     destMtimeMs: destStat.mtimeMs,
     destIno: destStat.ino,
+    destCtimeMs: destStat.ctimeMs,
   };
 }
 
 /**
  * Whether the library must be copied: always, unless the stamp names this source with its current
- * stat, and the output is still the file the stamped copy left (size, mtime, inode). No content
+ * stat, and the output is still the file the stamped copy left (size, mtime, inode, ctime). No content
  * hash: that is the cost this skips.
  */
 export function needsCopy(stamp, src, srcStat, destStat) {
@@ -103,27 +104,33 @@ export function sweepTemps(dir, names, now = Date.now()) {
   return removed;
 }
 
-/** Whether two files hold the same bytes: the sizes, then the contents, read in chunks. */
-export function sameFile(a, b) {
-  if (statSync(a).size !== statSync(b).size) return false;
-  const fa = openSync(a, "r");
+// A path is opened (and closed) here; a handle (a number) is the caller's, read from its start.
+function withHandle(f, use) {
+  if (typeof f === "number") return use(f);
+  const fd = openSync(f, "r");
   try {
-    const fb = openSync(b, "r");
-    try {
+    return use(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether two files, each a path or an open handle, hold the same bytes: the sizes, then the contents, read in chunks. */
+export function sameFile(a, b) {
+  return withHandle(a, (fa) =>
+    withHandle(b, (fb) => {
+      if (fstatSync(fa).size !== fstatSync(fb).size) return false;
       const ba = Buffer.alloc(1 << 20);
       const bb = Buffer.alloc(1 << 20);
-      for (;;) {
-        const na = readSync(fa, ba, 0, ba.length, null);
-        const nb = readSync(fb, bb, 0, bb.length, null);
+      for (let pos = 0; ; ) {
+        const na = readSync(fa, ba, 0, ba.length, pos);
+        const nb = readSync(fb, bb, 0, bb.length, pos);
         if (na !== nb || !ba.subarray(0, na).equals(bb.subarray(0, nb))) return false;
         if (na === 0) return true;
+        pos += na;
       }
-    } finally {
-      closeSync(fb);
-    }
-  } finally {
-    closeSync(fa);
-  }
+    }),
+  );
 }
 
 // What renaming over a `.node` a process has loaded fails with on Windows.
@@ -132,10 +139,12 @@ const LOCKED = new Set(["EPERM", "EBUSY", "EACCES"]);
 /**
  * Copies `src` to `dest` through a temp file and a rename: a running test never sees a half-written
  * addon, and two builds at once never write the same temp file. Returns the output's stat to stamp,
- * or null when another run's rename replaced this copy (its inode is not the temp's), so no stamp is
- * written and the next run copies again. On Windows, a rename over an addon a test has loaded fails;
- * the first run after an upgrade has no stamp, so the bytes are compared once: identical, the output
- * is kept and stamped; different, it fails. `io` is for tests.
+ * taken from one open handle on it (fstat), or null when another run's rename replaced this copy
+ * (its inode is not the temp's), so no stamp is written and the next run copies again. On Windows, a
+ * rename over an addon a test has loaded fails; the first run after an upgrade has no stamp, so the
+ * temp copy's bytes are compared once with that handle's: identical, the file compared is kept and
+ * stamped; different, it fails. Another run may replace the output after this returns, so the stamp
+ * goes through stampIfCurrent. `io` is for tests.
  */
 export function publish(src, dest, io = {}) {
   const { rename = renameSync, same = sameFile, platform = process.platform } = io;
@@ -147,16 +156,39 @@ export function publish(src, dest, io = {}) {
       rename(tmp, dest);
     } catch (err) {
       if (platform !== "win32" || !LOCKED.has(err?.code)) throw err;
-      if (!same(src, dest)) {
-        throw new Error(`build-test: ${dest} is in use by a running test (${err.code}) and differs from the new build: stop it and re-run`);
-      }
-      return statSync(dest);
+      return withHandle(dest, (fd) => {
+        if (!same(tmp, fd)) {
+          throw new Error(`build-test: ${dest} is in use by a running test (${err.code}) and differs from the new build: stop it and re-run`);
+        }
+        return fstatSync(fd);
+      });
     }
-    const destStat = statSync(dest);
+    const destStat = withHandle(dest, fstatSync);
     return destStat.ino === ino ? destStat : null;
   } finally {
     rmSync(tmp, { force: true });
   }
+}
+
+// What names one file: a replacement (a new inode) or a rewrite in place (ctime) changes it.
+const IDENTITY = ["ino", "size", "mtimeMs", "ctimeMs"];
+
+/**
+ * Writes the stamp only while `dest`'s path still names the file publish returned (`destStat`,
+ * from its handle): another run that replaced it since leaves no stamp, so the next run copies
+ * again. Returns whether it wrote. `io` is for tests.
+ */
+export function stampIfCurrent(path, stamp, dest, destStat, io = {}) {
+  const { stat = statSync } = io;
+  let now;
+  try {
+    now = stat(dest);
+  } catch {
+    return false;
+  }
+  if (IDENTITY.some((k) => now[k] !== destStat[k])) return false;
+  writeStamp(path, stamp, io);
+  return true;
 }
 
 /** Writes the stamp through a temp file and a rename, removing the temp whatever happens. `io` is for tests. */

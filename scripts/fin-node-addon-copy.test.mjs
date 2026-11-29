@@ -2,10 +2,10 @@
 // addon copy uses in place of `napi build`'s hashing copy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { addonNames, cargoBuild, hostTriple, needsCopy, publish, sameFile, stampOf, sweepTemps, tempPath, writeStamp } from "../packages/fin-node/scripts/addon-copy.mjs";
+import { addonNames, cargoBuild, hostTriple, needsCopy, publish, sameFile, stampIfCurrent, stampOf, sweepTemps, tempPath, writeStamp } from "../packages/fin-node/scripts/addon-copy.mjs";
 
 test("hostTriple reads rustc -vV's host line", () => {
   const out = "rustc 1.90.0 (abc 2025-01-01)\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\nrelease: 1.90.0\n";
@@ -51,7 +51,7 @@ test("cargoBuild matches napi 3.10.9's cargo args and env", () => {
 test("needsCopy skips only when the stamp matches the source and the output", () => {
   const src = "/t/x86_64-unknown-linux-gnu/release/libfin_node.so";
   const s = { size: 100, mtimeMs: 1000.5, dev: 7, ino: 11, ctimeMs: 1000.75 };
-  const d = { size: 100, mtimeMs: 2000.25, ino: 22 };
+  const d = { size: 100, mtimeMs: 2000.25, ino: 22, ctimeMs: 2000.5 };
   const stamp = stampOf(src, s, d);
   assert.equal(needsCopy(stamp, src, s, d), false);
   assert.equal(needsCopy(JSON.parse(JSON.stringify(stamp)), src, s, d), false, "survives the JSON round trip");
@@ -68,7 +68,7 @@ test("needsCopy skips only when the stamp matches the source and the output", ()
 test("needsCopy copies a rebuilt source with the same size and mtime (restored times, cargo clean)", () => {
   const src = "/t/x86_64-unknown-linux-gnu/release/libfin_node.so";
   const s = { size: 100, mtimeMs: 1000.5, dev: 7, ino: 11, ctimeMs: 1000.75 };
-  const d = { size: 100, mtimeMs: 2000.25, ino: 22 };
+  const d = { size: 100, mtimeMs: 2000.25, ino: 22, ctimeMs: 2000.5 };
   const stamp = stampOf(src, s, d);
   assert.equal(needsCopy(stamp, src, { ...s, ino: 12 }, d), true, "relinked: a new inode");
   assert.equal(needsCopy(stamp, src, { ...s, dev: 8 }, d), true, "another device");
@@ -78,10 +78,22 @@ test("needsCopy copies a rebuilt source with the same size and mtime (restored t
   assert.equal(needsCopy(old, src, s, d), true, "pre-inode stamp");
 });
 
+test("needsCopy recopies an output rewritten in place with the same inode, size and mtime (its ctime moved)", () => {
+  const src = "/t/x86_64-unknown-linux-gnu/release/libfin_node.so";
+  const s = { size: 100, mtimeMs: 1000.5, dev: 7, ino: 11, ctimeMs: 1000.75 };
+  const d = { size: 100, mtimeMs: 2000.25, ino: 22, ctimeMs: 2000.5 };
+  const stamp = stampOf(src, s, d);
+  assert.equal(stamp.destCtimeMs, 2000.5);
+  assert.equal(needsCopy(stamp, src, s, { ...d, ctimeMs: 2600 }), true, "rewritten in place");
+  // A stamp from before destCtimeMs never matches.
+  const { destCtimeMs, ...old } = stamp;
+  assert.equal(needsCopy(old, src, s, d), true, "pre-destCtimeMs stamp");
+});
+
 test("needsCopy recopies when the output is not the file the stamp's copy left (another run replaced it)", () => {
   const src = "/t/x86_64-unknown-linux-gnu/release/libfin_node.so";
   const s = { size: 100, mtimeMs: 1000.5, dev: 7, ino: 11, ctimeMs: 1000.75 };
-  const d = { size: 100, mtimeMs: 2000.25, ino: 22 };
+  const d = { size: 100, mtimeMs: 2000.25, ino: 22, ctimeMs: 2000.5 };
   assert.equal(needsCopy(stampOf(src, s, d), src, s, { ...d, ino: 23 }), true);
 });
 
@@ -153,6 +165,16 @@ test("sameFile compares size, then bytes", () => {
     assert.equal(sameFile(join(dir, "a"), join(dir, "b")), true);
     assert.equal(sameFile(join(dir, "a"), join(dir, "c")), false, "last byte differs");
     assert.equal(sameFile(join(dir, "a"), join(dir, "d")), false, "size differs");
+    // Either side may be an open handle, read from its start whatever its position.
+    const fd = openSync(join(dir, "b"), "r");
+    try {
+      assert.equal(sameFile(join(dir, "a"), fd), true, "handle");
+      assert.equal(sameFile(join(dir, "a"), fd), true, "handle, again");
+      assert.equal(sameFile(join(dir, "c"), fd), false, "handle, bytes differ");
+      assert.equal(sameFile(fd, join(dir, "d")), false, "handle, size differs");
+    } finally {
+      closeSync(fd);
+    }
   } finally {
     done();
   }
@@ -199,9 +221,12 @@ test("publish on Windows: a loaded, identical addon is kept and stamped; a diffe
       const rename = () => {
         throw Object.assign(new Error(code), { code });
       };
-      const same = (a, b) => (compared++, sameFile(a, b));
+      // The temp copy (the bytes this run would publish), not src, against the open output.
+      const same = (a, b) => (compared++, assert.notEqual(a, join(dir, "src"), code), assert.equal(typeof b, "number", code), sameFile(a, b));
       const st = publish(join(dir, "src"), join(dir, "out"), { rename, same, platform: "win32" });
       assert.equal(st.ino, statSync(join(dir, "out")).ino, code);
+      assert.equal(stampIfCurrent(join(dir, "stamp"), { code }, join(dir, "out"), st), true, code);
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, "stamp"), "utf8")), { code });
       assert.equal(compared, 1, code);
       assert.deepEqual(tempsIn(dir), [], code);
     }
@@ -218,6 +243,57 @@ test("publish on Windows: a loaded, identical addon is kept and stamped; a diffe
     };
     assert.throws(() => publish(join(dir, "src"), join(dir, "out"), { rename: enoent, platform: "win32" }), /ENOENT/);
     assert.throws(() => publish(join(dir, "src"), join(dir, "out"), { rename, platform: "linux" }), /^Error: EBUSY$/);
+    assert.deepEqual(tempsIn(dir), []);
+  } finally {
+    done();
+  }
+});
+
+test("publish on Windows: an output another run replaces after the compare is not stamped", () => {
+  const { dir, done } = scratch();
+  try {
+    writeFileSync(join(dir, "src"), "same");
+    writeFileSync(join(dir, "out"), "same");
+    writeFileSync(join(dir, "other"), "same"); // another run's copy: the same bytes, a new file
+    const compared = statSync(join(dir, "out"));
+    const rename = () => {
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    };
+    const same = (a, b) => {
+      const r = sameFile(a, b);
+      renameSync(join(dir, "other"), join(dir, "out")); // run B lands between the compare and the stamp
+      return r;
+    };
+    const st = publish(join(dir, "src"), join(dir, "out"), { rename, same, platform: "win32" });
+    assert.equal(st.ino, compared.ino, "the identity is the file compared, from its handle");
+    assert.notEqual(statSync(join(dir, "out")).ino, compared.ino);
+    assert.equal(stampIfCurrent(join(dir, "stamp"), { a: 1 }, join(dir, "out"), st), false);
+    assert.equal(existsSync(join(dir, "stamp")), false);
+    assert.deepEqual(tempsIn(dir), []);
+  } finally {
+    done();
+  }
+});
+
+test("stampIfCurrent writes the stamp only while the output's path names the published file", () => {
+  const { dir, done } = scratch();
+  try {
+    const out = join(dir, "out");
+    const path = join(dir, "stamp");
+    writeFileSync(out, "x");
+    const st = statSync(out);
+    for (const k of ["ino", "size", "mtimeMs", "ctimeMs"]) {
+      const stat = (p) => ({ ...statSync(p), [k]: st[k] + 1 });
+      assert.equal(stampIfCurrent(path, { k }, out, st, { stat }), false, k);
+      assert.equal(existsSync(path), false, k);
+    }
+    const gone = () => {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    };
+    assert.equal(stampIfCurrent(path, { a: 1 }, out, st, { stat: gone }), false, "output removed");
+    assert.equal(existsSync(path), false);
+    assert.equal(stampIfCurrent(path, { a: 1 }, out, st), true);
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { a: 1 });
     assert.deepEqual(tempsIn(dir), []);
   } finally {
     done();
