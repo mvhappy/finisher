@@ -128,7 +128,7 @@ export function libraryHandlers({ service: svc, engine, guard }: LibraryRpcDeps)
           const actor = actorOf(options);
           return yield* run(async () => {
             const patch = defined(fields) as LibraryPatch;
-            if (Object.keys(patch).length > 0) await setLibrary(svc, lib.id, patch, actor);
+            if (Object.keys(patch).length > 0) await setLibrary(svc, lib.id, patch, actor, principalOf(options));
             if (accept === true) await acceptVolume(svc, lib.id, actor);
             if (empty === true) await acceptEmptyRoot(svc, lib.id, actor);
             const unmounted = mount === undefined ? undefined : (await acceptUnmounted(svc, lib.id, [mount], actor)).dirs.length;

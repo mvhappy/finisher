@@ -10,7 +10,8 @@
 // nothing, as for a card's node. Which calls are recorded: `command-rules.ts`.
 import { isAgentSession } from "@finisher/contracts";
 import { Effect } from "effect";
-import { type LiftPort, spellingOf } from "./approvals.ts";
+import { spellingOf } from "./approvals.ts";
+import type { LiftPort } from "./grant-port.ts";
 
 /** What the port needs of the runtime. */
 export interface LiftSink {

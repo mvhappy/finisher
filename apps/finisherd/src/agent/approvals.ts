@@ -97,8 +97,6 @@ import { Effect } from "effect";
 import { authDir, readKeyFile, writeKeyFile } from "../auth/keys.ts";
 import type { AgentAsk } from "../chain/chain.ts";
 import type { Ask, PolicyInput } from "../chain/policy.ts";
-import { ulid } from "../control/ulid.ts";
-import { actorFor } from "../diagnostics.ts";
 import { approvalPending } from "../chain/fixes.ts";
 import { resolveWrites } from "../chain/resolve.ts";
 import { ensurePrivateDir } from "../config.ts";
@@ -165,7 +163,11 @@ export interface Subject {
    * command run by a live alias); `text` says it too.
    */
   readonly spelling?: string;
-  /** The plugin egress the card shows (8J Task 4 review): what a remembered allow of it is bound to (`remember.ts`). */
+  /** Every rule the call asked under, sorted (8J Task 4 review, round 3): `rule` names the card, `default.plugin-egress` may ask beside it. */
+  readonly rules?: readonly string[];
+  /** Why it asked, every asked rule named (`Ask.reason`). */
+  readonly reason?: string;
+  /** The plugin egress the card asked for (only with `default.plugin-egress` in `rules`): what a remembered allow of it is bound to (`remember.ts`). */
   readonly egress?: EgressBinding;
 }
 
@@ -543,56 +545,24 @@ export function agentAsk(approvals: Pick<Approvals, "ask">, sessions: AskSession
     });
 }
 
-/** A request's card and its hash, as the ask writes them and a grant is looked up by. */
-function cardOf(input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">> & Pick<Ask, "authorization" | "egress">, key: Buffer): Effect.Effect<{ subject: Subject; hash: string }, FinError> {
+/** What a card is written from: the chain's ask with the rule that names it. */
+export type CardAsk = Required<Pick<Ask, "command" | "rule" | "layer">> & Partial<Pick<Ask, "reason" | "rules" | "authorization" | "egress" | "tick">>;
+
+/** A request's card and its hash, as the ask writes them and a grant is looked up by (`grant-port.ts`). */
+export function cardOf(input: PolicyInput, ask: CardAsk, key: Buffer): Effect.Effect<{ subject: Subject; hash: string }, FinError> {
   return Effect.map(
     // A branch that cannot be resolved fails the call: a card must name what it writes.
     resolveWrites(input.rule, input.payload, input.projects),
     (branches) => {
       const shown = subjectOf({ command: ask.command, tag: input.tag, payload: input.payload, rule: ask.rule, layer: ask.layer, branches });
-      const subject = ask.egress === undefined ? shown : { ...shown, egress: ask.egress };
-      // The decided plugin (id, version, grants, entry point) is hashed too: a grant never runs another (8J Task 4 review).
-      const bound = ask.authorization === undefined ? {} : { bound: canonicalJson(ask.authorization) };
+      const rules = [...new Set([ask.rule, ...(ask.rules ?? [])])].sort();
+      const subject: Subject = { ...shown, rules, ...(ask.reason === undefined ? {} : { reason: ask.reason }), ...(ask.egress === undefined ? {} : { egress: ask.egress }) };
+      // The decided plugin (id, version, grants, entry point), the asked rules and the plugin's tick
+      // epoch are hashed too: a card or grant never covers another plugin, an ask without egress
+      // once egress is asked, or another tick state (8J Task 4 review).
+      const extra = { ...(ask.authorization === undefined ? {} : { authorization: ask.authorization }), ...(rules.length > 1 ? { rules } : {}), ...(ask.tick === undefined ? {} : { tick: ask.tick }) };
+      const bound = Object.keys(extra).length === 0 ? {} : { bound: canonicalJson(extra) };
       return { subject, hash: argsHash(key, { command: ask.command, rpc: input.tag, args: requestArgs(input.tag, input.payload), branches: subject.branches, ...bound }) };
     },
   );
-}
-
-/**
- * The idempotency key a grant is consumed for (module docs, Decision 10): the payload's
- * `idemKey` (`jobs.submit`, `--idem-key`), else the write's `txId` (`--idem-key`, or `FIN_CALL`
- * under `FIN_CALL_IDEM=1`), else the call's `FIN_CALL`, else a fresh id.
- */
-export function idemOf(input: Pick<PolicyInput, "payload" | "principal" | "headers">): string {
-  const p = plain(input.payload) ? input.payload : {};
-  const tx = plain(p.tx) ? p.tx : {};
-  const key = typeof p.idemKey === "string" && p.idemKey !== "" ? p.idemKey : undefined;
-  const txId = typeof p.txId === "string" ? p.txId : typeof tx.txId === "string" ? tx.txId : undefined;
-  return key ?? txId ?? actorFor(input.principal, input.headers).actor.call ?? `grant:${ulid()}`;
-}
-
-/** What `commandRules` asks of grants: one consumed for this call, and how to give it back. */
-/** The decision record of a chain call a remembered allow let through (#747): `liftPort`. */
-export type LiftPort = (input: PolicyInput, lift: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<void>;
-
-export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">> & Pick<Ask, "authorization">) => Effect.Effect<Effect.Effect<void> | undefined, FinError>;
-
-/**
- * The one-time grants for `commandRules` (Decision 10): an agent session's `ask` consumes a
- * matching `allow` answer, if there is one, before the handler; the answer is the effect that
- * restores it (`undefined`: no grant, the call asks). `afterConsume` is a test's crash point.
- */
-export function grantPort(approvals: Pick<AgentApprovals, "takeGrant" | "restoreGrant">, sessions: Pick<AskSessions, "get">, key: Buffer, afterConsume?: (sessionId: string, idem: string) => Promise<void>): GrantPort {
-  return (input, ask) =>
-    Effect.gen(function* () {
-      if (!isAgentSession(input.principal)) return undefined;
-      const s = sessions.get(input.principal.id);
-      if (s === undefined) return undefined;
-      const { hash } = yield* cardOf(input, ask, key);
-      const idem = idemOf(input);
-      const id = yield* approvals.takeGrant(s.id, ask.command, hash, idem);
-      if (id === undefined) return undefined;
-      if (afterConsume !== undefined) yield* Effect.promise(() => afterConsume(s.id, idem));
-      return approvals.restoreGrant(s.id, idem, id);
-    });
 }

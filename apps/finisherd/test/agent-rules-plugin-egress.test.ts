@@ -32,7 +32,7 @@ const PROJECTS: ChainProjects = { isOpen: () => true, dirOf: () => undefined, re
 const EGRESS = DEFAULT_RULES.find((r) => r.id === "default.plugin-egress")!;
 
 /** A plugin's record: its granted permissions' names and the person's tick (version 1.0.0; `net`'s one origin). */
-const rec = (perms: readonly string[], unasked: boolean): PluginRecord => ({ version: "1.0.0", perms, unasked, grants: `g:${perms.join(",")}`, egress: perms.filter((p) => p === "net" || p === "secrets").map((p) => `${p}:`) });
+const rec = (perms: readonly string[], unasked: boolean): PluginRecord => ({ version: "1.0.0", perms, unasked, grants: `g:${perms.join(",")}`, egress: perms.filter((p) => p === "net" || p === "secrets").map((p) => `${p}:`), tick: "e1" });
 
 /** The plugins' records: grants and the person's tick, by id (a missing id: no row). */
 let records: Map<string, PluginRecord | "unreadable">;
@@ -199,9 +199,9 @@ describe("the rule's names and patterns", () => {
 describe("a remembered allow lifts the ask for one plugin and one project", () => {
   const remembered = (command: string, projectId: string): { rule: Rule; lifts: Lifts } => {
     const rule: Rule = { id: `r-${command}`, effect: "allow", command, layer: "local", source: "approval:x", createdAt: 1 };
-    // As a remember of the egress card writes it: bound to the plugin's egress it showed (agent 0023).
+    // As a remember of the egress card writes it: bound to the plugin's egress it asked for and its tick epoch (agent 0023, plugins 0012).
     const plugin = /^plugin:(@[^/]+\/[^/]+)\//.exec(command)?.[1];
-    const egress = plugin === undefined ? {} : { egress: { plugin, tokens: ["net:", "secrets:"] } };
+    const egress = plugin === undefined ? {} : { egress: { plugin, tokens: ["net:", "secrets:"], tick: "e1" } };
     return { rule, lifts: { remembered: new Map([[rule, { projectId, ...egress }]]), projectIds: [projectId] } };
   };
 

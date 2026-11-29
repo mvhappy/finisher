@@ -74,6 +74,7 @@ import { bindingFor, isRootCommand, type RootRegistry } from "./portable-roots.t
 import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
 import type { EgressBinding } from "./rules.ts";
+import { PLUGIN_EGRESS_RULE } from "./default-rules.ts";
 import { encodeRemembered as encode, fileFull, isObject, NEW_MODE, notRegular as notRegularFile, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, unreadable as unreadableFile, withoutEntry, withRemembered } from "./rules-file.ts";
 import { hashOf } from "./file-cache.ts";
 import type { FileGot } from "./path-files.ts";
@@ -202,11 +203,18 @@ export async function rememberAnswer(d: RememberDeps, a: Approval, decision: App
  * refused `project`, and without its workspace a card named relative to the real workspace
  * remembers nothing: neither is looked up here on the event loop.
  */
-/** The plugin egress a card of `command` showed (`Subject.egress`, server-written), for its plugin only. */
+/**
+ * The plugin egress a card of `command` asked for (`Subject.egress`, server-written), for its
+ * plugin only, and only when `default.plugin-egress` is among the rules it asked under
+ * (`Subject.rules`, or its `rule`): an allow remembered from any other card lifts no egress ask.
+ */
 function cardEgress(subject: unknown, command: string): EgressBinding | undefined {
-  const e = isObject(subject) ? subject.egress : undefined;
-  if (!isObject(e) || typeof e.plugin !== "string" || !Array.isArray(e.tokens) || !e.tokens.every((t) => typeof t === "string")) return undefined;
-  return command.startsWith(`plugin:${e.plugin}/`) ? { plugin: e.plugin, tokens: e.tokens as string[] } : undefined;
+  if (!isObject(subject)) return undefined;
+  const rules = Array.isArray(subject.rules) ? subject.rules : [subject.rule];
+  if (!rules.includes(PLUGIN_EGRESS_RULE)) return undefined;
+  const e = subject.egress;
+  if (!isObject(e) || typeof e.plugin !== "string" || typeof e.tick !== "string" || !Array.isArray(e.tokens) || !e.tokens.every((t) => typeof t === "string")) return undefined;
+  return command.startsWith(`plugin:${e.plugin}/`) ? { plugin: e.plugin, tokens: e.tokens as string[], tick: e.tick } : undefined;
 }
 
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, looked?: AnswerNow): Remembered {

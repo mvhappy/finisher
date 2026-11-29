@@ -22,7 +22,7 @@
 //   (`LibraryScanResult.identity`) and from an `online` re-probe (a silent key change the
 //   probe confirmed); a new key moves the library's pools.
 import type { LibraryScanResult, RawRel, RootState, Timing, VolumeIdentity } from "@finisher/core-types";
-import { FinError, type JobView, type Priority } from "@finisher/contracts";
+import { FinError, type JobView, type Principal, type Priority } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { JobEngine } from "../jobs/api.ts";
 import type { FileEvent, Libraries, LibraryView, LibraryWarning, LastScan, Located, StageSpec, StageState } from "./api.ts";
@@ -101,6 +101,8 @@ export class LibraryService implements Libraries {
   readonly stages: StagePump;
   /** Targeted scans: one queued per library (`dirs-queue.ts`). */
   readonly dirsQueue: DirsQueue;
+  /** The chain's stage gate (`analysis/stage-gate.ts` `stageRefusal`), run again at the write (`admin.ts`); set by `handler-ctx.ts`. */
+  stageGate: ((principal: Principal, stages: ReadonlyArray<string>) => FinError | undefined) | undefined;
   readonly #d: LibraryServiceDeps;
   readonly #clock: () => number;
   readonly #timers: ServiceTimers;

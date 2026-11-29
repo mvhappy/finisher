@@ -411,11 +411,12 @@ export class Registry {
   }
 
   /** Changes registry-owned fields. Audits `library.set` when a human-only field changed. */
-  set(id: string, patch: LibraryPatch, actor: Actor): Effect.Effect<LibraryRow, FinError> {
-    return Effect.try({ try: () => this.#set(id, patch, actor), catch: toFinError });
+  /** `check`: run in the write's transaction, before it (a throw writes nothing): `admin.ts`'s stage gate. */
+  set(id: string, patch: LibraryPatch, actor: Actor, check?: () => void): Effect.Effect<LibraryRow, FinError> {
+    return Effect.try({ try: () => this.#set(id, patch, actor, check), catch: toFinError });
   }
 
-  #set(id: string, p: LibraryPatch, actor: Actor): LibraryRow {
+  #set(id: string, p: LibraryPatch, actor: Actor, check?: () => void): LibraryRow {
     const sets: string[] = [];
     const args: Array<string | number | null> = [];
     const put = (column: string, value: string | number | null): void => {
@@ -454,6 +455,7 @@ export class Registry {
     }
     if (sets.length === 0) return row;
     const updated = this.#store.tx(() => {
+      check?.();
       this.#store.db.prepare(`UPDATE libraries SET ${sets.join(", ")} WHERE id = ?`).run(...args, id);
       return this.#require(id);
     });

@@ -3,14 +3,16 @@
 // names every call that runs plugin code `plugin:<id>/…` first: `default-rules.ts`). Three cases:
 // - **runs no plugin code**: no `plugin:` name; the condition never holds;
 // - **resolved**: the plugin's row; the condition holds when its grants include a listed
-//   permission and its "agents may call this plugin unasked" record is not set;
+//   permission. The "agents may call this plugin unasked" tick exempts the plugin from
+//   `default.plugin-egress` alone (`tickExempts`): every other rule with `pluginHolds`, a managed
+//   or a person's own, matches a ticked plugin by its holdings;
 // - **unresolvable**: `plugin:?/…` (an analyzer no enabled plugin has), a plugin with no row, a
 //   row that cannot be read (a grant entry without its `perm` included), or no records at all;
 //   the condition holds (fail closed).
 // `plugin:?/…` names are never remembered (`remember-scopes.ts` `neverRemembered`): no allow is
-// written for one, and none lifts one (`rules.ts`). A call may name several plugins (a
-// `library.set` that runs several plugins' stages): each per-plugin name is resolved on its own
-// (`pluginReachesOf`), and each name's rules read its own plugin. The plugin host's commit of a
+// written for one, and none lifts one (`rules.ts`). A call may name several plugins: each
+// per-plugin name is resolved on its own (`pluginReachesOf`), and each name's rules read its own
+// plugin. The plugin host's commit of a
 // command run it already authorized resolves its plugin as any call: only `default.plugin-egress`
 // is left out for it (`command-rules.ts`), never another rule's `pluginHolds`.
 import type { RuleWhere } from "@finisher/contracts";
@@ -24,6 +26,8 @@ export interface PluginRecord {
   /** The granted permissions' names. */
   readonly perms: readonly string[];
   readonly unasked: boolean;
+  /** The tick's epoch (plugins 0012): renewed on every change of `unasked`; what a remembered egress lift is bound to. Absent: none can be. */
+  readonly tick?: string;
   /** `grantsDigest` of its grants (`egress-authorization.ts`). */
   readonly grants: string;
   /** `egressTokens` of its grants: what a remembered lift of it is bound to. */
@@ -68,10 +72,13 @@ function reachOfName(name: string, records: PluginRecords | undefined): PluginRe
   }
 }
 
-/** Whether `where.pluginHolds` holds for `reach` (absent: not resolved, so the call runs no plugin code). */
-export function pluginHoldsHolds(listed: RuleWhere["pluginHolds"], reach: PluginReach | undefined): boolean {
+/**
+ * Whether `where.pluginHolds` holds for `reach` (absent: not resolved, so the call runs no plugin
+ * code). `tickExempts`: the rule is `default.plugin-egress`, the one rule the tick lifts.
+ */
+export function pluginHoldsHolds(listed: RuleWhere["pluginHolds"], reach: PluginReach | undefined, tickExempts: boolean): boolean {
   if (listed === undefined) return true;
   if (reach === undefined || reach.kind === "none") return false;
   if (reach.kind === "unresolvable") return true;
-  return !reach.record.unasked && listed.some((p) => reach.record.perms.includes(p));
+  return !(tickExempts && reach.record.unasked) && listed.some((p) => reach.record.perms.includes(p));
 }

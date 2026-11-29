@@ -74,18 +74,20 @@ export const agentsSettable = (row: InstalledRow, grants: ReadonlyArray<string>)
 /**
  * The records `default.plugin-egress` reads (`agent/rules-plugin-holds.ts`, 8J Task 4): an
  * installed plugin's version, granted permissions (their digest, and the egress they reach) and
- * whether agents may call it unasked (a developer plugin never: its row is always ask); none for
+ * whether agents may call it unasked (a developer plugin never: its row is always ask), with the
+ * tick's epoch (plugins 0012); none for
  * an id with no row. A read that throws, a grant entry without its `perm` included, is the
  * caller's to treat as unresolvable (it holds).
  */
-export function pluginRecordsOf(tables: Pick<PluginTables, "installedOne" | "grants">): PluginRecords {
+export function pluginRecordsOf(tables: Pick<PluginTables, "installedOne" | "grants" | "agentsEpoch">): PluginRecords {
   return {
     of: (id) => {
       const row = tables.installedOne(id);
       if (row === undefined) return undefined;
       const grants = tables.grants(id);
       const perms = grants.map((g) => parseGrant(g).perm);
-      return { version: row.version, perms, unasked: egressDefault.offered(row) && row.agentsUnasked === true, grants: grantsDigest(grants), egress: egressTokens(grants) };
+      const tick = tables.agentsEpoch(id);
+      return { version: row.version, perms, unasked: egressDefault.offered(row) && row.agentsUnasked === true, grants: grantsDigest(grants), egress: egressTokens(grants), ...(tick === undefined ? {} : { tick }) };
     },
   };
 }

@@ -57,10 +57,11 @@
 //   are ever evaluated), `minutesOver` (a render's output minutes, from its payload:
 //   `render-minutes.ts`, 7G Task 13; unknown minutes do not hold), `pluginHolds` (the plugin the
 //   call would run, from its per-plugin name: `rules-plugin-holds.ts`, 8J Task 4; a plugin that
-//   cannot be resolved holds, a call that runs no plugin code does not; a `plugin:?/…` name is
-//   never lifted by a remembered allow; each per-plugin name reads its own plugin; an ask of it
-//   is lifted only by a remembered allow bound to that plugin's egress now, `egressCovered`,
-//   agent 0023, 8J Task 4 review). The strictest outcome over a call's names names the highest
+//   cannot be resolved holds, a call that runs no plugin code does not; the plugin's "agents may
+//   call this plugin unasked" tick exempts it from `default.plugin-egress` alone; a `plugin:?/…`
+//   name is never lifted by a remembered allow; each per-plugin name reads its own plugin; an ask
+//   of it is lifted only by a remembered allow from a card that asked egress, bound to that
+//   plugin's egress and tick epoch now, `egressCovered`, agent 0023, plugins 0012, 8J Task 4 review). The strictest outcome over a call's names names the highest
 //   layer's ask (a project ask of `analysis.run` over the default ask of the plugin's name). **No source yet:** `costOver`
 //   (no per-call cost estimate, #185, `rules-unknown-where.ts`): refused on write, and a read
 //   rule's holds, failing closed as an unknown size: a `deny` or `ask` applies to every call its
@@ -83,6 +84,7 @@ import type { Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/c
 import { isPortable } from "./portable-names.ts";
 import { neverRemembered } from "./remember-scopes.ts";
 import { type PluginReach, pluginHoldsHolds } from "./rules-plugin-holds.ts";
+import { isDefaultEgress } from "./default-rules.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import { globMatch } from "./glob.ts";
 import type { RuleSource } from "./rule-layers.ts";
@@ -116,8 +118,8 @@ export interface Resolved {
 
 export const NOTHING_RESOLVED: Resolved = { branches: [], refs: new Map(), bytes: 0 };
 
-/** Whether a rule's `where` holds for one call. */
-export function holds(w: RuleWhere | undefined, session: Session | undefined, r: Resolved): boolean {
+/** Whether a rule's `where` holds for one call; `egress`: the rule is `default.plugin-egress`, which the plugin's tick exempts it from (`pluginHoldsHolds`). */
+export function holds(w: RuleWhere | undefined, session: Session | undefined, r: Resolved, egress = false): boolean {
   if (w === undefined) return true;
   if (w.mode !== undefined && session?.mode !== w.mode) return false;
   if (w.preset !== undefined && session?.provider !== w.preset) return false;
@@ -128,7 +130,7 @@ export function holds(w: RuleWhere | undefined, session: Session | undefined, r:
   const over = (limit: number | undefined, value: number | undefined) => limit === undefined || (value !== undefined && value > limit);
   // Unknown bytes and cost hold (fail closed); unknown minutes do not (module docs).
   const failClosed = (limit: number | undefined, value: number | undefined) => limit === undefined || value === undefined || value > limit;
-  return failClosed(w.bytesOver, r.bytes) && over(w.minutesOver, r.minutes) && failClosed(w.costOver, r.costMicros) && pluginHoldsHolds(w.pluginHolds, r.plugin);
+  return failClosed(w.bytesOver, r.bytes) && over(w.minutesOver, r.minutes) && failClosed(w.costOver, r.costMicros) && pluginHoldsHolds(w.pluginHolds, r.plugin, egress);
 }
 
 /** Where a remembered allow was given: its project, and its session when session-scoped. */
@@ -143,16 +145,24 @@ export interface RememberedScope {
   readonly egress?: EgressBinding;
 }
 
-/** A remembered allow's approved plugin egress (`RememberedScope.egress`). */
+/**
+ * A remembered allow's approved plugin egress (`RememberedScope.egress`): only from a card that
+ * asked `default.plugin-egress`, with the plugin's tick epoch then (`PluginRecord.tick`).
+ */
 export interface EgressBinding {
   readonly plugin: string;
   readonly tokens: readonly string[];
+  readonly tick: string;
 }
 
-/** Whether `binding` covers the plugin `reach` resolved to now (module docs; an unresolved plugin: never). */
+/**
+ * Whether `binding` covers the plugin `reach` resolved to now (module docs): the same plugin, its
+ * egress within the approved tokens and its tick unchanged since (setting or clearing it renews
+ * the epoch). An unresolved plugin, or one without an epoch: never.
+ */
 export function egressCovered(binding: EgressBinding | undefined, reach: PluginReach | undefined): boolean {
   if (binding === undefined || reach?.kind !== "plugin" || reach.id !== binding.plugin) return false; // kind-check: a PluginReach, not a principal
-  return reach.record.egress.every((t) => binding.tokens.includes(t));
+  return reach.record.tick !== undefined && reach.record.tick === binding.tick && reach.record.egress.every((t) => binding.tokens.includes(t));
 }
 
 /** What a remembered allow may lift in one call (module docs). */
@@ -258,7 +268,7 @@ export class RuleSet {
     };
     let [ask, lifted]: (Rule | undefined)[] = [];
     for (const rule of this.rules) {
-      if (!spellings.some((s) => decides(rule, s)) || !holds(rule.where, input.session, resolved)) continue;
+      if (!spellings.some((s) => decides(rule, s)) || !holds(rule.where, input.session, resolved, isDefaultEgress(rule))) continue;
       if (rule.effect === "deny") return { effect: "deny", rule, layer: rule.layer };
       const by = coveredFor(rule);
       if (ask === undefined && (by === undefined ? this.#filesLift(rule, input.files!, input.session) : this.#lifted(rule, by))) lifted ??= rule;

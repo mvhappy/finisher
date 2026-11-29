@@ -34,6 +34,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { AnalyzeRun, AnalyzerContribution, ModelPath, ModelRef, Permission } from "@finisher/core-types";
 import { analysisArtifactRef, analyzeResultCheck } from "@finisher/fin-node";
 import { Effect } from "effect";
+import { versionRefusal } from "../../agent/egress-authorization.ts";
 import type { AnalysesService } from "../../analysis/api.ts";
 import { analyzersFor, qualifiedAnalyzer } from "../../analysis/choose.ts";
 import { detectedLanguageError, gated, offeredLanguages, PICKER_FIX, subsetRefusal, unsupported } from "../../analysis/model-choice.ts";
@@ -144,6 +145,20 @@ export function installedAnalyzers(d: Pick<AnalyzeKindDeps, "serverData" | "tabl
 const analyzerOf = (m: ManifestView | undefined, id: string): AnalyzerContribution | undefined => m?.contributes?.analyzers?.find((a) => a.id === id);
 
 /**
+ * The job's manifest and analyzer, or why there is none: the plugin installed at another version
+ * is refused as at dispatch (`versionRefusal`: an agent's decided job is `CONFLICT {reason:
+ * pluginChanged}`, so its call is decided again), else `ANALYZER_NOT_FOUND`.
+ */
+function jobAnalyzer(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, job: JobView & { params: AnalyzeRun }): Effect.Effect<{ readonly manifest: ManifestView | undefined; readonly analyzer: AnalyzerContribution }, FinError> {
+  const { id, version } = splitVia(job.via?.plugin ?? "");
+  const installed = d.tables.installedFull(id)?.version;
+  if (installed !== undefined && installed !== version) return Effect.fail(versionRefusal(job, id, version, installed));
+  const manifest = manifestOf(d, job);
+  const analyzer = analyzerOf(manifest, job.params.analyzer);
+  return analyzer === undefined ? Effect.fail(finError("ANALYZER_NOT_FOUND", `${job.via?.plugin ?? "the plugin"} has no analyzer ${job.params.analyzer}`, { analyzer: job.params.analyzer })) : Effect.succeed({ manifest, analyzer });
+}
+
+/**
  * The analyzer and the manifest's models it names, in its order (what `model-choice.ts` reads).
  * Its offered languages are the analyzer source's when it lists the plugin's analyzer (`via`),
  * as runs and stages read them (a test-hooks build widens the bundled speech analyzer's there),
@@ -168,9 +183,7 @@ const outputInvalid = (rule: string, why: string): FinError =>
 function prepareAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun }) {
   return Effect.gen(function* () {
     const p = job.params;
-    const manifest = manifestOf(d, job);
-    const analyzer = analyzerOf(manifest, p.analyzer);
-    if (analyzer === undefined) return yield* Effect.fail(finError("ANALYZER_NOT_FOUND", `${job.via?.plugin ?? "the plugin"} has no analyzer ${p.analyzer}`, { analyzer: p.analyzer }));
+    const { manifest, analyzer } = yield* jobAnalyzer(d, job);
     const made = yield* Effect.try({ try: () => analysisArtifactRef(p.recipe, analyzer.artifact), catch: toFinError });
     if (made !== p.artifact) return yield* Effect.fail(paramsInvalid("artifact", "is not the id its recipe makes for the analyzer's kind"));
     // The recipe is this analyzer's run, field for field: a submitter (a plugin's own `job.submit`,
@@ -217,8 +230,7 @@ function commitAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun }
   return Effect.gen(function* () {
     const p = job.params;
     const checked = yield* Effect.try({ try: () => analyzeResultCheck(result), catch: toFinError });
-    const analyzer = analyzerOf(manifestOf(d, job), p.analyzer);
-    if (analyzer === undefined) return yield* Effect.fail(finError("ANALYZER_NOT_FOUND", `${job.via?.plugin ?? "the plugin"} has no analyzer ${p.analyzer}`, { analyzer: p.analyzer }));
+    const { analyzer } = yield* jobAnalyzer(d, job);
     const [one, ...more] = checked.artifacts;
     if (one === undefined || more.length > 0) return yield* Effect.fail(outputInvalid("artifacts", "does not list exactly one artifact"));
     if (one.kind !== analyzer.artifact) return yield* Effect.fail(outputInvalid("kind", "lists an artifact of a kind its analyzer does not declare"));

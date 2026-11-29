@@ -17,14 +17,16 @@ import { plugins0008 } from "../control/migrations/plugins/0008.ts";
 import { plugins0009 } from "../control/migrations/plugins/0009.ts";
 import { plugins0010 } from "../control/migrations/plugins/0010.ts";
 import { plugins0011 } from "../control/migrations/plugins/0011.ts";
+import { plugins0012 } from "../control/migrations/plugins/0012.ts";
 
 // `minReaderVersion: 10`: a server before 0009 (8J Task 1) would run a project's or a library's
 // crash-looped plugin again (it never reads `plugin_crash_loops`); one before 0010 (8J Task 2)
 // would update a plugin without reading or resetting `agentsUnasked`, so an update that widens
 // `net` or `secrets` would keep "agents may call this plugin unasked". Either refuses this
 // database (`CONTROL_DB_TOO_NEW`): fail closed. 0011 (8C Task 29, `model_choices`) only adds a
-// table, which an older reader that passed that bar would leave alone.
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011], { formatVersion: 11, minReaderVersion: 10 });
+// table, which an older reader that passed that bar would leave alone; 0012 (8J Task 4 review)
+// adds `agentsEpoch` with the triggers that renew it, which fire on an older reader's writes too.
+registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012], { formatVersion: 12, minReaderVersion: 10 });
 
 /** `<kind>:<id>` of a principal, as stored in `addedBy`, `installedBy` and `lastRefreshBy`. */
 export const actorOf = (p: { readonly kind: string; readonly id: string }): string => `${p.kind}:${p.id}`;
@@ -219,6 +221,7 @@ export class PluginTables {
       setState: p("UPDATE plugins SET enabled = ?, state = ?, updatedAt = ? WHERE id = ?"),
       setProblem: p("UPDATE plugins SET problem = ? WHERE id = ?"),
       setAgents: p("UPDATE plugins SET agentsUnasked = ?, updatedAt = ? WHERE id = ?"),
+      agentsEpoch: p("SELECT agentsEpoch FROM plugins WHERE id = ?"),
       deletePlugin: p("DELETE FROM plugins WHERE id = ?"),
       grants: p("SELECT permission FROM plugin_grants WHERE pluginId = ? ORDER BY rowid"),
       deleteGrants: p("DELETE FROM plugin_grants WHERE pluginId = ?"),
@@ -355,6 +358,12 @@ export class PluginTables {
     const done = Number(this.#s.setAgents!.run(sqlBool(unasked), at, id).changes) > 0;
     if (done) changed(this.store);
     return done;
+  }
+
+  /** The tick's epoch (plugins 0012): new on every install and every change of "agents may call this plugin unasked"; undefined for no row. */
+  agentsEpoch(id: string): string | undefined {
+    const row = this.#s.agentsEpoch!.get(id) as { agentsEpoch: string | null } | undefined;
+    return row?.agentsEpoch ?? undefined;
   }
 
   /** Why a code plugin does not run (sp8b Task 5), or `null` once it may again. */

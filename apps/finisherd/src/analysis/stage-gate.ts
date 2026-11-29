@@ -11,6 +11,9 @@
 // stage is checked the same way. A call that sets no `stages` runs the stages a person set, and a
 // person's change is never refused here (the handler checks the names as before). A stage a
 // person enabled runs as before: nothing of this is carried to the pump.
+// The check runs twice: in the chain, before the handler, and again at the write
+// (`library/admin.ts` `setLibrary`, `stageRefusal` inside the registry's transaction), for the
+// principal the chain carried, so a tick cleared between the two never lets the list be written.
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { PolicyRule } from "../chain/policy.ts";
@@ -61,26 +64,31 @@ function refused(reason: "stageEgress" | "stageUnknown", stages: readonly string
 export function libraryStageGate(d: StageGateDeps): PolicyRule {
   return (input) =>
     Effect.sync(() => {
-      if (input.tag !== "library.set" || !actsForAgent(input.principal)) return undefined;
-      const stages = field(input.payload, "stages");
-      if (!Array.isArray(stages)) return undefined;
-      const rows = (d.analyzers ?? (() => analyzersFor(undefined)))().filter((r) => r.contribution.stage?.library === true);
-      const byName = new Map(rows.map((r) => [stageNameOf(r.plugin.id, r.contribution.id), r] as const));
-      const activated: Array<{ readonly name: string; readonly plugin: string }> = [];
-      const unknown: string[] = [];
-      if (stages.length === 0) {
-        for (const [name, r] of byName) if (r.contribution.stage?.default === true) activated.push({ name, plugin: r.plugin.id });
-      } else {
-        for (const s of stages) {
-          const name = typeof s === "string" ? s : String(s);
-          const r = typeof s === "string" ? byName.get(s) : undefined;
-          if (r !== undefined) activated.push({ name, plugin: r.plugin.id });
-          else if (typeof s !== "string" || d.registered(s)?.plugin !== false) unknown.push(name);
-        }
-      }
-      if (unknown.length > 0) return { deny: refused("stageUnknown", unknown, [], input.principal) };
-      const egress = activated.filter((a) => !unasked(d.records, a.plugin));
-      if (egress.length === 0) return undefined;
-      return { deny: refused("stageEgress", egress.map((a) => a.name), [...new Set(egress.map((a) => a.plugin))], input.principal) };
+      if (input.tag !== "library.set") return undefined;
+      const deny = stageRefusal(d, input.principal, field(input.payload, "stages"));
+      return deny === undefined ? undefined : { deny };
     });
+}
+
+/** Why `principal` may not set `stages` (module docs), else undefined: the gate's check, also run at the write. */
+export function stageRefusal(d: StageGateDeps, principal: Principal, stages: unknown): FinError | undefined {
+  if (!actsForAgent(principal) || !Array.isArray(stages)) return undefined;
+  const rows = (d.analyzers ?? (() => analyzersFor(undefined)))().filter((r) => r.contribution.stage?.library === true);
+  const byName = new Map(rows.map((r) => [stageNameOf(r.plugin.id, r.contribution.id), r] as const));
+  const activated: Array<{ readonly name: string; readonly plugin: string }> = [];
+  const unknown: string[] = [];
+  if (stages.length === 0) {
+    for (const [name, r] of byName) if (r.contribution.stage?.default === true) activated.push({ name, plugin: r.plugin.id });
+  } else {
+    for (const s of stages) {
+      const name = typeof s === "string" ? s : String(s);
+      const r = typeof s === "string" ? byName.get(s) : undefined;
+      if (r !== undefined) activated.push({ name, plugin: r.plugin.id });
+      else if (typeof s !== "string" || d.registered(s)?.plugin !== false) unknown.push(name);
+    }
+  }
+  if (unknown.length > 0) return refused("stageUnknown", unknown, [], principal);
+  const egress = activated.filter((a) => !unasked(d.records, a.plugin));
+  if (egress.length === 0) return undefined;
+  return refused("stageEgress", egress.map((a) => a.name), [...new Set(egress.map((a) => a.plugin))], principal);
 }

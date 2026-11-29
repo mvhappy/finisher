@@ -134,6 +134,18 @@ export function drift(decided: PluginAuthorization | undefined, actual: PluginAu
   return undefined;
 }
 
+/**
+ * The refusal of a job of `<id>@<version>` while `installed` is another version (`jobRow`, and the
+ * analyze kind's `prepare` and commit, which read the manifest before the runtime is resolved): a
+ * job an agent's call was decided for says the plugin changed (its retry after an update too), so
+ * the call is decided again; any other job's plugin is not found.
+ */
+export function versionRefusal(job: object, id: string, version: string, installed: string): FinError {
+  const decided = egressOfJob(job);
+  if (decided !== undefined) return pluginChanged(decided, `version ${installed}, decided on ${decided.version}`);
+  return finError("PLUGIN_NOT_FOUND", `${id}@${version} is not the installed version`, { plugin: id, version, installed });
+}
+
 /** The decided plugin of an analyzer row (`analysis/choose.ts` `AnalyzerRow`): `analyze:<analyzer>`. */
 export const analyzerAuthorization = (row: { readonly plugin: { readonly id: string; readonly version: string }; readonly grants: ReadonlyArray<unknown>; readonly contribution: { readonly id: string } }): PluginAuthorization => ({
   plugin: row.plugin.id,

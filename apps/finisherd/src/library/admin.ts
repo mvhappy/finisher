@@ -4,7 +4,7 @@
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { RawRel } from "@finisher/core-types";
-import { FinError, type JobView, type Priority } from "@finisher/contracts";
+import { FinError, type JobView, type Principal, type Priority } from "@finisher/contracts";
 import type { LibraryView } from "./api.ts";
 import { libraryDir } from "./catalog/open.ts";
 import { submitProbe } from "./pump.ts";
@@ -83,11 +83,19 @@ function refuseMissingDependencies(svc: LibraryService, stages: ReadonlyArray<st
  * Pausing cancels the library's scans (they cost no attempt, Decision 40); resuming plans it
  * again; new include or exclude rules start a full scan, so known rows they now exclude go.
  */
-export async function setLibrary(svc: LibraryService, id: string, patch: LibraryPatch, actor: Actor): Promise<LibraryView> {
+export async function setLibrary(svc: LibraryService, id: string, patch: LibraryPatch, actor: Actor, principal?: Principal): Promise<LibraryView> {
   const before = svc.registry.get(id);
   if (before === undefined) throw notFound(id);
   if (patch.stages !== undefined) refuseMissingDependencies(svc, patch.stages);
-  const row = await exec(svc.registry.set(id, patch, actor));
+  // The chain's stage gate again, in the write's own transaction (8J Task 4 review, round 3): a
+  // tick cleared since the chain looked refuses the list, and nothing is written.
+  const stages = patch.stages;
+  const gate = svc.stageGate;
+  const check = stages === undefined || principal === undefined || gate === undefined ? undefined : () => {
+    const refused = gate(principal, stages);
+    if (refused !== undefined) throw refused;
+  };
+  const row = await exec(svc.registry.set(id, patch, actor, check));
   if (row.state === "paused" && before.state !== "paused") {
     for (const job of svc.deps.engine.list({ kind: "library.scan", library: id, state: [...ACTIVE], limit: 500 }).jobs) {
       await exec(svc.deps.engine.cancel(job.id)).catch(() => undefined);

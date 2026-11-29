@@ -27,6 +27,13 @@
 // ask still holds unless lifted or ticked: the card names both (its reason, and the plugin's
 // egress beside it), a dry run is asked as for the egress rule alone, and a remembered allow of
 // the card's command lifts only its own rule, so the egress ask is asked again on its own.
+//
+// **The egress ask is satisfied only by the plugin's tick now, or by an approval given for egress
+// under the tick state now** (round 3): the card lists every asked rule and the combined reason;
+// it carries the plugin's egress (which a remembered allow of it is bound to, with the tick's
+// epoch) only when `default.plugin-egress` asked; and its hash, which a pending card and a
+// one-time grant are matched by, covers the asked rules and the epoch, so neither survives the
+// tick being set or cleared, nor covers a call that asks egress where it did not.
 import { type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { HeadRead, Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
@@ -34,7 +41,8 @@ import { indexedProjectDir, type OpFile, opFilePath, opFiles, resolveWrites } fr
 import { finError } from "../errors.ts";
 import { projectRoots } from "../media/roots.ts";
 import { fingerprintedSize } from "./added-bytes.ts";
-import { type GrantPort, isDryRun, type LiftPort } from "./approvals.ts";
+import { isDryRun } from "./approvals.ts";
+import type { GrantPort, LiftPort } from "./grant-port.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import type { Measured } from "./render-minutes.ts";
 import { authorizationOf, authorizesCommit, type PluginAuthorization } from "./egress-authorization.ts";
@@ -210,10 +218,21 @@ function decidedPlugin(candidates: readonly CommandCandidate[], resolved: Resolv
   return authorization === undefined ? {} : { authorization };
 }
 
-/** The egress a card for `command` shows (a remembered allow is bound to it), when its plugin resolved. */
+/**
+ * The egress a card that asked `default.plugin-egress` for `command` asks for (a remembered allow
+ * is bound to it), when its plugin resolved with a tick epoch: its egress and the tick state now.
+ */
 function egressOfAsk(command: string, resolved: Resolved): { readonly egress?: EgressBinding } {
   const reach = resolved.plugins?.get(command) ?? (command.startsWith("plugin:") ? resolved.plugin : undefined);
-  return reach?.kind === "plugin" && command.startsWith(`plugin:${reach.id}/`) ? { egress: { plugin: reach.id, tokens: reach.record.egress } } : {}; // kind-check: a PluginReach, not a principal
+  if (reach?.kind !== "plugin" || !command.startsWith(`plugin:${reach.id}/`) || reach.record.tick === undefined) return {}; // kind-check: a PluginReach, not a principal
+  return { egress: { plugin: reach.id, tokens: reach.record.egress, tick: reach.record.tick } };
+}
+
+/** The decided plugin's tick epoch (`decidedPlugin`'s plugin), which a card's hash is bound to. */
+function tickOf(candidates: readonly CommandCandidate[], resolved: Resolved): { readonly tick?: string } {
+  const first = candidates.find((c) => c.spelling.startsWith("plugin:"));
+  const reach = first === undefined ? undefined : resolved.plugins?.get(first.spelling);
+  return reach?.kind === "plugin" && reach.record.tick !== undefined ? { tick: reach.record.tick } : {}; // kind-check: a PluginReach, not a principal
 }
 
 /** What the policy reads of the agent store (`AgentStore` is one). */
@@ -276,7 +295,10 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
         const stale = outcome.retiredRemembered === undefined ? "" : `; a remembered allow names ${outcome.retiredRemembered}, a retired name of ${command}, and lifts nothing`;
         // The egress approval the card carries beside its own rule (module docs: round 2).
         const also = egress === undefined ? "" : `; rule ${egress.rule.id} (${egress.layer} layer) asks too: ${egress.command ?? names[0]!} runs a plugin that can send data out`;
-        const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}${also}`, command, rule: outcome.rule.id, layer: outcome.layer, ...decidedOn, ...egressOfAsk(egress === undefined ? command : (egress.command ?? names[0]!), resolved) };
+        // Every asked rule is on the card; its egress binding only when `default.plugin-egress` asked (round 3).
+        const egressAsked = egress !== undefined || isDefaultEgress(outcome.rule);
+        const rules = egress === undefined ? [outcome.rule.id] : [outcome.rule.id, egress.rule.id];
+        const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}${also}`, command, rule: outcome.rule.id, layer: outcome.layer, rules, ...decidedOn, ...tickOf(candidates, resolved), ...(egressAsked ? egressOfAsk(egress === undefined ? command : (egress.command ?? names[0]!), resolved) : {}) };
         const undo = options.grants === undefined ? undefined : yield* options.grants(input, ask);
         if (undo !== undefined) return { allow: true, guard: { denyBranches: [] }, undo, ...(read === undefined ? {} : { read }), ...decidedOn } satisfies Outcome;
         return { ask } satisfies Outcome;

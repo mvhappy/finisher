@@ -11,7 +11,7 @@ import { type FinError, isAgentSession, type JobView } from "@finisher/contracts
 import type { Manifest } from "@finisher/core-types";
 import { finError, toFinError } from "../../errors.ts";
 import { SERVER_SCOPE, scopeDetails, scopesOfJob } from "../../jobs/job-scope.ts";
-import { egressOfJob, pluginChanged } from "../../agent/egress-authorization.ts";
+import { egressOfJob, pluginChanged, versionRefusal } from "../../agent/egress-authorization.ts";
 import type { PluginRecord } from "../../agent/rules-plugin-holds.ts";
 import type { InstalledFull } from "../tables.ts";
 import { viaPlugin } from "./keys.ts";
@@ -177,11 +177,7 @@ export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, 
     // Jobs of another version (an update switched the row) never start the new one's code. A job
     // an agent's call was decided for (its retry after the update too) says the plugin changed:
     // the call is decided again for the plugin as it is now (8J Task 4 review).
-    if (row.version !== version) {
-      const decided = egressOfJob(job);
-      if (decided !== undefined) return { error: pluginChanged(decided, `version ${row.version}, decided on ${decided.version}`) };
-      return { error: finError("PLUGIN_NOT_FOUND", `${id}@${version} is not the installed version`, { plugin: id, version, installed: row.version }) };
-    }
+    if (row.version !== version) return { error: versionRefusal(job, id, version, row.version) };
     const refused = unusable(row, scopesOfJob(job), looped) ?? (records === undefined ? undefined : egressRefusal(job, id, records));
     return refused === undefined ? { row } : { error: refused };
   } catch (e) {

@@ -19,8 +19,9 @@
 //   P5, `portable-roots.ts`): the digest of the root's mapping it was given under; one bound to
 //   another mapping lifts nothing, and a trust adopting the line again replaces it (`adopt`).
 //   A record of an allow remembered from a call into a plugin that can send data out keeps
-//   `egressBinding` (agent 0023, 8J Task 4 review): the plugin and the egress it was approved for;
-//   it lifts that plugin's egress ask only while the plugin reaches no more (`rules.ts`).
+//   `egressBinding` (agent 0023, 8J Task 4 review): the plugin, the egress it was approved for and
+//   the tick's epoch then (plugins 0012); it lifts that plugin's egress ask only while the plugin
+//   reaches no more and its tick is unchanged (`rules.ts`). A binding without an epoch lifts nothing.
 // - **Declined adoptions** (`agent_adoption_declined`, agent 0018): an adopted allow a person took
 //   back on this server only (`decline`); no trust adopts that id with that command again while
 //   the file holds the line (`keepDeclined` drops the row once it does not).
@@ -218,7 +219,7 @@ export class RuleStore {
     if (row === undefined) return undefined;
     try {
       const b = JSON.parse(row.egressBinding) as Partial<EgressBinding>;
-      return typeof b.plugin === "string" && Array.isArray(b.tokens) && b.tokens.every((t) => typeof t === "string") ? { plugin: b.plugin, tokens: b.tokens } : undefined;
+      return typeof b.plugin === "string" && typeof b.tick === "string" && Array.isArray(b.tokens) && b.tokens.every((t) => typeof t === "string") ? { plugin: b.plugin, tokens: b.tokens, tick: b.tick } : undefined;
     } catch {
       return undefined;
     }

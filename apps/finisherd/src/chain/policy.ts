@@ -23,8 +23,12 @@ export interface Ask {
   readonly layer?: RuleLayer;
   /** The plugin the call runs, as decided (8J Task 4 review): its card's hash is bound to it, so a grant never runs another. */
   readonly authorization?: PluginAuthorization;
-  /** The plugin's egress the card shows, which a remembered allow of it is bound to (`rules.ts` `EgressBinding`). */
+  /** Every rule id the call asked under (the card's `rule` and `default.plugin-egress` beside it, 8J Task 4 review). */
+  readonly rules?: readonly string[];
+  /** The plugin's egress the card asked for (only when `default.plugin-egress` asked), which a remembered allow of it is bound to (`rules.ts` `EgressBinding`). */
   readonly egress?: EgressBinding;
+  /** The decided plugin's tick epoch (`PluginRecord.tick`): the card's hash is bound to it. */
+  readonly tick?: string;
 }
 
 /**

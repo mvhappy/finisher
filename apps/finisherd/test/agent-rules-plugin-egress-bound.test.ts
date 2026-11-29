@@ -40,7 +40,7 @@ import "../src/agent/store.ts";
 import { type AnalyzerRow, setAnalyzerSource } from "../src/analysis/choose.ts";
 import { stageNameOf } from "../src/analysis/stage-name.ts";
 import { libraryStageGate } from "../src/analysis/stage-gate.ts";
-import type { GrantPort } from "../src/agent/approvals.ts";
+import type { GrantPort } from "../src/agent/grant-port.ts";
 import type { PolicyInput, PolicyRule } from "../src/chain/policy.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
