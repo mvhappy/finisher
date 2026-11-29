@@ -11,17 +11,18 @@
  * - **The last good frame stays up** (spec §12): a refused call, a file that cannot be fetched or
  *   decoded, leaves the canvas as it is; the draw answers `stale` with the time shown, and the
  *   error is a notice (once per code, through the player's log).
- * - **Playback** (`playing`): a call asks 8 consecutive frames from the frame on, never past the
- *   timeline's end, and the provider keeps a batch ahead: a draw that leaves fewer than 8 frames
- *   held ahead of it asks the next 8 in the background (one call in flight at a time, as ever). A
- *   frame held is shown at once. A frame not held whose batch is in flight (or asked now, with
- *   none in flight) is waited for, at most `WAIT_MS`; past that, or with another batch in
- *   flight, the latest held frame before it is shown (`stale`), so the audio clock is never
- *   waited for longer than that (frames are skipped instead). A server slower than a frame has
- *   its batches start where the playhead will be when they land (`#lead`, from the latest answer
- *   times), so what they bring is drawn fresh and the frames before are skipped. Until 6F Task 24 the batch was every
- *   `ceil(fps / 8)`th frame and a frame between was always a stand-in: the glass run of spec 6
- *   §30.7 saw two flashes a run a refresh late from it.
+ * - **Playback** (`playing`): a call asks 8 consecutive frames, never past the timeline's end,
+ *   and the provider keeps a batch ahead: a draw that leaves fewer than 8 frames held from where
+ *   the playhead will be when a batch lands asks the next 8 in the background (one call in flight
+ *   at a time, as ever). That point is the next frame while the server answers within a frame;
+ *   past that, the latest answers' longest time in frames plus one (`#lead`), so a slow server's
+ *   frames land fresh and the frames before them are skipped. A frame held is shown at once. A
+ *   frame not held whose batch is in flight (or asked now, with none in flight) is waited for, at
+ *   most `WAIT_MS`; past that, or with another batch in flight, the latest held frame before it is
+ *   shown (`stale`), so the audio clock is never waited for longer than that. With nothing of the
+ *   draw's state held to stand in (an edit), the draw waits for its own frame.
+ * - Until 6F Task 24 a batch was every `ceil(fps / 8)`th frame and a frame between was always a
+ *   stand-in: the glass run of spec 6 §30.7 saw two flashes a run a refresh late from it.
  * - **Skips** are the server's (`LookSkipped`, the look's own codes) of the time drawn.
  * - **A new state asks again.** A frame is held with the state its call was asked in
  *   (`DrawRequest.state`) and, for the time the call was for, its plan (`planJson`). A held frame
@@ -245,8 +246,10 @@ export class ServerFrames implements FrameProvider {
         this.#flying = { times: new Set(times), landed: new Promise<void>((done) => (landed = done)) };
         let failed: unknown;
         const asked = Date.now();
+        let answered = false;
         try {
           await this.#ask(w, times);
+          answered = true;
         } catch (e) {
           failed = e;
         } finally {
@@ -254,7 +257,8 @@ export class ServerFrames implements FrameProvider {
           landed();
         }
         // A playing batch's answer time sets the lead (`#lead`): the last few, the longest counts.
-        if (w.r.playing) {
+        // Only answered calls: a slow refusal or a timeout says nothing of how long frames take.
+        if (w.r.playing && answered) {
           this.#answerMs.push(Date.now() - asked);
           if (this.#answerMs.length > ANSWERS_TIMED) this.#answerMs.shift();
         }
@@ -293,17 +297,19 @@ export class ServerFrames implements FrameProvider {
   }
 
   /**
-   * Playing: keeps a batch ahead. With fewer than `AHEAD_TIMES` frames of `r`'s state held after
-   * `r.frame` and no call in flight or waiting, asks the next ones in the background.
+   * Playing: keeps a batch ahead. With fewer than `AHEAD_TIMES` frames of `r`'s state held from
+   * where the playhead will be when a batch lands (the next frame, or `r.frame` plus the lead) and
+   * no call in flight or waiting, asks the next ones, from the first not held, in the background.
    */
   #refill(r: DrawRequest): void {
     if (!r.playing || this.#pumping || this.#pending !== undefined || this.#closed) return;
     const lead = this.#lead();
     const last = this.#last();
     // The first frame not held from where the playhead will be when a batch lands.
-    let k = r.frame + Math.max(1, lead);
+    const from = r.frame + Math.max(1, lead);
+    let k = from;
     for (let e = this.#byFrame.get(k); e !== undefined && e.state === r.state && k <= last; e = this.#byFrame.get(k)) k++;
-    if (k > last || k - 1 - r.frame >= lead + AHEAD_TIMES) return;
+    if (k > last || k - from >= AHEAD_TIMES) return;
     this.#enqueue({ r: { ...r, frame: k, time: frameTime(k, this.#o.fps) }, done: undefined, ahead: true });
   }
 

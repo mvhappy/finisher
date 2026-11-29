@@ -354,7 +354,7 @@ describe("frame tokens and an idempotent media.url (6F Task 24, #810)", () => {
     expect((await r.call("GET", url)).status).toBe(404);
   });
 
-  test("two GETs of one frame token at once: one is served, the other is a 404", async () => {
+  test("a frame token is single-use: of two GETs of it, one is served and the other is a 404", async () => {
     const r = await rig({ files: FRAME, recipe: "preview" });
     const url = await frameUrl(r);
     const got = await Promise.all([r.call("GET", url), r.call("GET", url)]);
@@ -373,8 +373,8 @@ describe("frame tokens and an idempotent media.url (6F Task 24, #810)", () => {
   test("the frame recipe is the one fin-media names", () => {
     const rs = readFileSync(join(import.meta.dirname, "..", "..", "..", "crates", "fin-media", "src", "jobs", "preview_frames.rs"), "utf8");
     expect(rs).toMatch(new RegExp(`pub const PREVIEW: Recipe = Recipe \\{\\s*name: "${PREVIEW_RECIPE}"`));
-    // Its frames are WebP files (the one kind `media.url` gives a frame token).
-    expect(rs).toContain(".webp");
+    // Its frames' file name ends `.webp` (`preview_file_name`), the one file `media.url` gives a frame token.
+    expect(rs).toMatch(/pub fn preview_file_name\([^)]*\) -> String \{[^}]*"\{\}_\{\}-\{\}x\{\}-\{short\}\.webp"/);
   });
 });
 
