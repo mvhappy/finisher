@@ -62,6 +62,26 @@ fn a_cli_tmp_in_a_denied_path_refuses() {
 }
 
 #[test]
+fn its_shape_is_checked_its_name_the_session_its_parent_fin_cli() {
+    for os in [Os::Linux, Os::Macos] {
+        for at in [
+            // Not named for the session.
+            "/t/fin-cli-0123456789abcdef/s2",
+            // Not under a `fin-cli-*` parent.
+            "/t/other/s1",
+        ] {
+            let mut i = input();
+            i.cli_tmp = Some(p(at));
+            assert!(for_os::agent(os, &i).is_err(), "{os:?} {at}");
+        }
+        // Over the home (or a denied path): it would grant all of it.
+        let mut i = input();
+        i.home = p("/t/fin-cli-0123456789abcdef/s1/h");
+        assert!(for_os::agent(os, &i).is_err(), "{os:?} over the home");
+    }
+}
+
+#[test]
 fn absent_it_grants_nothing_more() {
     let mut i = input();
     i.cli_tmp = None;

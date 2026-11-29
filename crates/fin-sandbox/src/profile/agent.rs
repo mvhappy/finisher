@@ -127,8 +127,26 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     let own = harness_reads(os, i.harness);
     not_under("harness toolchains", &own, &deny)?;
     not_under("libraryRoots", &i.library_roots, &deny)?;
-    // The CLI temporary directory lies outside every denied path (#189): never a hole in one.
+    // The CLI temporary directory lies outside every denied path (#189): never a hole in one. Its
+    // shape is `<base>/fin-cli-<hash>/<sessionId>`, and it holds no denied path nor the home.
     not_under("cliTmp", &i.cli_tmp, &deny)?;
+    if let Some(t) = &i.cli_tmp {
+        let named = t.file_name().is_some_and(|n| n == i.session_id.as_str());
+        let parent = t
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("fin-cli-"));
+        if !named || !parent {
+            return Err(PolicyError::input(
+                "cliTmp",
+                "not `<base>/fin-cli-<hash>/<sessionId>`",
+            ));
+        }
+        let mut over = deny.clone();
+        over.push(i.home.clone());
+        not_over("cliTmp", [t], &over)?;
+    }
 
     let mut read: Vec<PathBuf> = i.toolchains.clone();
     read.extend(own);
