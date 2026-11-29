@@ -9,6 +9,8 @@
 // `mergePath` (`apps/finisherd/src/sandbox/login-path.ts`, imported as is), run with the server's
 // environment as its parent, so the check sees what the server's sessions get: the interactive
 // login shell's answer first (`.zshrc` included), absolute entries only.
+// Importing finisherd source into packages/eval is deliberate (no gate forbids it): the module
+// imports only node: built-ins, and a copy would drift from what finisherd's sessions do.
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { mergePath, resolveLoginPath } from "../../../apps/finisherd/src/sandbox/login-path.ts";

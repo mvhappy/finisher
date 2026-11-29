@@ -8,6 +8,13 @@
 // same account then has the same hash in every plan and run of this ledger, and the preflight
 // server's hash is the run server's own. The file is finisherd's format (base64url of 32 bytes
 // and a newline, owner-only); `account-key.test.ts` pins that finisherd reads it as its key.
+//
+// Limits, accepted (the key only salts an 8-hex account hash):
+// - Owner-only is POSIX's mode 0600. On Windows the file and the `auth/` folder this creates
+//   inherit `archive/evals`' and the server data's access; finisherd's own `makePrivateDir` is
+//   not applied to an `auth/` that exists before it starts (it only checks it).
+// - A run whose server folder predates this keeps its own key, so its live server's hash can
+//   differ from the ledger-keyed hash its plan recorded.
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
