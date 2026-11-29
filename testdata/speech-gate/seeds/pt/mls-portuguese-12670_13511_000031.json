@@ -1,0 +1,24 @@
+{
+  "clip": "mls-portuguese-12670_13511_000031",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"o","startMs":450,"endMs":540},
+    {"text":"luar","startMs":540,"endMs":990},
+    {"text":"tornava-a","startMs":990,"endMs":1730},
+    {"text":"mais","startMs":1790,"endMs":2350},
+    {"text":"bela","startMs":2350,"endMs":2880},
+    {"text":"como","startMs":3600,"endMs":3810},
+    {"text":"em","startMs":3810,"endMs":3920},
+    {"text":"uma","startMs":3920,"endMs":4070},
+    {"text":"transfiguração","startMs":4070,"endMs":4920},
+    {"text":"repentina","startMs":4920,"endMs":5750},
+    {"text":"será","startMs":6560,"endMs":6940},
+    {"text":"uma","startMs":6940,"endMs":7070},
+    {"text":"realidade","startMs":7070,"endMs":7910},
+    {"text":"a","startMs":8010,"endMs":8110},
+    {"text":"existência","startMs":8110,"endMs":8710},
+    {"text":"deste","startMs":8710,"endMs":9020},
+    {"text":"tipo","startMs":9020,"endMs":9270},
+    {"text":"divino","startMs":9270,"endMs":9750}
+  ]
+}

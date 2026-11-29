@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_pt_19361850",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Eu","startMs":1160,"endMs":1370},
+    {"text":"tenho","startMs":1370,"endMs":1710},
+    {"text":"procurado","startMs":1710,"endMs":2450},
+    {"text":"por","startMs":2540,"endMs":2830},
+    {"text":"toda","startMs":2830,"endMs":3210},
+    {"text":"a","startMs":3210,"endMs":3230},
+    {"text":"cidade","startMs":3230,"endMs":3920},
+    {"text":"tentando","startMs":3920,"endMs":4580},
+    {"text":"encontrar","startMs":4580,"endMs":5240},
+    {"text":"você.","startMs":5240,"endMs":5860}
+  ]
+}

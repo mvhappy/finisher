@@ -1,0 +1,30 @@
+{
+  "clip": "ls-3005-163391-0015",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"MARY","startMs":370,"endMs":630},
+    {"text":"JANE'S","startMs":630,"endMs":1100},
+    {"text":"NINETEEN","startMs":1100,"endMs":1720},
+    {"text":"SUSAN'S","startMs":1980,"endMs":2510},
+    {"text":"FIFTEEN","startMs":2510,"endMs":3160},
+    {"text":"AND","startMs":3440,"endMs":3540},
+    {"text":"JOANNA'S","startMs":3540,"endMs":4110},
+    {"text":"ABOUT","startMs":4110,"endMs":4400},
+    {"text":"FOURTEENTHAT'S","startMs":4400,"endMs":5720},
+    {"text":"THE","startMs":5720,"endMs":5790},
+    {"text":"ONE","startMs":5790,"endMs":6090},
+    {"text":"THAT","startMs":6090,"endMs":6200},
+    {"text":"GIVES","startMs":6200,"endMs":6500},
+    {"text":"HERSELF","startMs":6500,"endMs":6940},
+    {"text":"TO","startMs":6970,"endMs":7030},
+    {"text":"GOOD","startMs":7030,"endMs":7270},
+    {"text":"WORKS","startMs":7270,"endMs":7710},
+    {"text":"AND","startMs":7710,"endMs":7790},
+    {"text":"HAS","startMs":7830,"endMs":8060},
+    {"text":"A","startMs":8060,"endMs":8110},
+    {"text":"HARE","startMs":8110,"endMs":8410},
+    {"text":"LIP","startMs":8410,"endMs":8640},
+    {"text":"POOR","startMs":9700,"endMs":9960},
+    {"text":"THINGS","startMs":9960,"endMs":10540}
+  ]
+}

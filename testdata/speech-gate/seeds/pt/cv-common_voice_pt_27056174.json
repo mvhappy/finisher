@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_pt_27056174",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Não","startMs":1060,"endMs":1330},
+    {"text":"foi","startMs":1330,"endMs":1550},
+    {"text":"possível","startMs":1550,"endMs":2190},
+    {"text":"criar","startMs":2190,"endMs":2650},
+    {"text":"uma","startMs":2650,"endMs":2880},
+    {"text":"versão","startMs":2880,"endMs":3450},
+    {"text":"semelhante","startMs":3450,"endMs":4270},
+    {"text":"a","startMs":4300,"endMs":4420},
+    {"text":"um","startMs":4420,"endMs":4630},
+    {"text":"jornal","startMs":4630,"endMs":5240},
+    {"text":"on-line.","startMs":5280,"endMs":5970}
+  ]
+}

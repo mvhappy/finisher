@@ -5,9 +5,11 @@
 //!   file's size;
 //! - `entry_projects {ref, project_id}`: the projects an artifact serves (reach: an artifact
 //!   serves a project only once a commit or `serve` names it);
-//! - `pins {ref, holder}`: holders `job:<id>` (a running job's input) and `project:<id>` (an
-//!   artifact an open project's captions cite); a pinned entry is never evicted. Pins do not
-//!   outlive a server run: [`Index::clear_pins`] at open.
+//! - `pins {ref, holder}`: holders `job:<id>` (a running job's input), `project:<id>` (an
+//!   artifact an open project's captions cite) and `refresh:<branch>:<key>` (every artifact of the old
+//!   fingerprint of an automatic refresh that may still be undone, `pin_fingerprint`; spec 6
+//!   §32.2); a pinned entry is never evicted. Pins do not outlive a server run:
+//!   [`Index::clear_pins`] at open.
 //!
 //! Rows of `entry_projects` and `pins` go with their entry (`ON DELETE CASCADE`). A damaged
 //! database (`SQLITE_NOTADB`, `SQLITE_CORRUPT`) or one of another schema version is replaced by
@@ -406,6 +408,19 @@ impl Index {
             )
             .map_err(db)?;
         Ok(true)
+    }
+
+    /// Pins every entry made from `fingerprint` for `holder`; how many it did not hold already.
+    pub fn pin_fingerprint(&self, fingerprint: &str, holder: &str) -> Result<u64, CoreError> {
+        let n = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO pins (ref, holder) \
+                 SELECT ref, ?2 FROM entries WHERE fingerprint = ?1",
+                params![fingerprint, holder],
+            )
+            .map_err(db)?;
+        Ok(n as u64)
     }
 
     /// Removes `holder`'s pin of `artifact`, or with `None` every pin of `holder`; how many.

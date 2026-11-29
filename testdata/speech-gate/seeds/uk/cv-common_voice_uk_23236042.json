@@ -1,0 +1,14 @@
+{
+  "clip": "cv-common_voice_uk_23236042",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Давня","startMs":440,"endMs":910},
+    {"text":"звичка","startMs":910,"endMs":1350},
+    {"text":"Московії","startMs":1350,"endMs":1940},
+    {"text":"бити","startMs":1940,"endMs":2330},
+    {"text":"знесилених","startMs":2330,"endMs":3060},
+    {"text":"і","startMs":3060,"endMs":3110},
+    {"text":"слабких","startMs":3110,"endMs":3580},
+    {"text":"сусідів","startMs":3580,"endMs":4130}
+  ]
+}

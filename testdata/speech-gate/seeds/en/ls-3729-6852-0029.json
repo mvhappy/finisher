@@ -1,0 +1,28 @@
+{
+  "clip": "ls-3729-6852-0029",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"IT","startMs":500,"endMs":670},
+    {"text":"IS","startMs":670,"endMs":830},
+    {"text":"SOLD","startMs":830,"endMs":1150},
+    {"text":"EVERYWHERE","startMs":1150,"endMs":1790},
+    {"text":"BUT","startMs":2240,"endMs":2370},
+    {"text":"FOR","startMs":2370,"endMs":2500},
+    {"text":"THE","startMs":2500,"endMs":2590},
+    {"text":"LAST","startMs":2590,"endMs":3040},
+    {"text":"THREE","startMs":3040,"endMs":3240},
+    {"text":"WEEKS","startMs":3240,"endMs":3670},
+    {"text":"NOBODY","startMs":3670,"endMs":4070},
+    {"text":"WILL","startMs":4070,"endMs":4210},
+    {"text":"USE","startMs":4210,"endMs":4600},
+    {"text":"ANY","startMs":4600,"endMs":4890},
+    {"text":"SNUFF","startMs":4890,"endMs":5520},
+    {"text":"BUT","startMs":5720,"endMs":5940},
+    {"text":"THAT","startMs":5940,"endMs":6220},
+    {"text":"SOLD","startMs":6220,"endMs":6740},
+    {"text":"AT","startMs":6840,"endMs":7000},
+    {"text":"THE","startMs":7000,"endMs":7080},
+    {"text":"CIVET","startMs":7080,"endMs":7670},
+    {"text":"CAT","startMs":7670,"endMs":8060}
+  ]
+}

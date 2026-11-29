@@ -1,0 +1,29 @@
+{
+  "clip": "ls-6930-76324-0028",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"WELL","startMs":190,"endMs":690},
+    {"text":"I'M","startMs":730,"endMs":870},
+    {"text":"CONVINCED","startMs":870,"endMs":1490},
+    {"text":"THAT","startMs":1490,"endMs":1580},
+    {"text":"THE","startMs":1580,"endMs":1670},
+    {"text":"BOARDED","startMs":1670,"endMs":2110},
+    {"text":"UP","startMs":2110,"endMs":2300},
+    {"text":"HOUSE","startMs":2300,"endMs":2740},
+    {"text":"MYSTERY","startMs":2740,"endMs":3160},
+    {"text":"HAPPENED","startMs":3160,"endMs":3640},
+    {"text":"NOT","startMs":3640,"endMs":4030},
+    {"text":"EARLIER","startMs":4060,"endMs":4440},
+    {"text":"THAN","startMs":4440,"endMs":4690},
+    {"text":"APRIL","startMs":4860,"endMs":5220},
+    {"text":"SIXTEENTH","startMs":5220,"endMs":6050},
+    {"text":"EIGHTEEN","startMs":6380,"endMs":6910},
+    {"text":"SIXTY","startMs":6910,"endMs":7330},
+    {"text":"ONE","startMs":7330,"endMs":7710},
+    {"text":"AND","startMs":7980,"endMs":8130},
+    {"text":"PROBABLY","startMs":8130,"endMs":8650},
+    {"text":"NOT","startMs":8650,"endMs":8970},
+    {"text":"MUCH","startMs":8970,"endMs":9310},
+    {"text":"LATER","startMs":9310,"endMs":9690}
+  ]
+}

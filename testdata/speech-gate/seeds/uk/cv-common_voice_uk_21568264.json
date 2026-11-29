@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_21568264",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"І","startMs":820,"endMs":930},
+    {"text":"я","startMs":930,"endMs":1160},
+    {"text":"особисто","startMs":1160,"endMs":1740},
+    {"text":"вважала,","startMs":1740,"endMs":2280},
+    {"text":"що","startMs":2280,"endMs":2490},
+    {"text":"робота","startMs":2490,"endMs":2900},
+    {"text":"закінчена","startMs":2900,"endMs":3630},
+    {"text":"де-юре","startMs":3660,"endMs":4140},
+    {"text":"і","startMs":4140,"endMs":4260},
+    {"text":"де-факто.","startMs":4260,"endMs":4850}
+  ]
+}

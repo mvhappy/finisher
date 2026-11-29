@@ -27,7 +27,7 @@ export const FP = `fp2:${"1".repeat(64)}`;
 /** The probe's analyzer, with params that drive the probe and defaults that write the transcript. */
 export const RUN_ANALYZER = {
   ...ANALYZER,
-  params: { type: "object", additionalProperties: false, properties: { n: { type: "integer" }, probe: { type: "object", additionalProperties: false, properties: { text: { type: "string" }, blake3: { type: "string" }, sleepMs: { type: "integer" }, calls: { type: "array", items: { type: "object", additionalProperties: false, properties: { method: { type: "string" }, params: { type: "object", additionalProperties: false, properties: { fingerprint: { type: "string" }, rate: { type: "integer" }, channels: { type: "integer" } } } } } } } } } },
+  params: { type: "object", additionalProperties: false, properties: { n: { type: "integer" }, probe: { type: "object", additionalProperties: false, properties: { text: { type: "string" }, blake3: { type: "string" }, sleepMs: { type: "integer" }, release: { type: "string" }, calls: { type: "array", items: { type: "object", additionalProperties: false, properties: { method: { type: "string" }, params: { type: "object", additionalProperties: false, properties: { fingerprint: { type: "string" }, rate: { type: "integer" }, channels: { type: "integer" } } } } } } } } } },
   defaults: { n: 1, probe: writes() },
 };
 

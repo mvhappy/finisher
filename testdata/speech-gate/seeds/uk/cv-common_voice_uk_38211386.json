@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_uk_38211386",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Коло","startMs":490,"endMs":720},
+    {"text":"його","startMs":720,"endMs":950},
+    {"text":"хати","startMs":950,"endMs":1370},
+    {"text":"раз","startMs":1370,"endMs":1650},
+    {"text":"у","startMs":1650,"endMs":1740},
+    {"text":"раз","startMs":1740,"endMs":1990},
+    {"text":"народ","startMs":2020,"endMs":2330},
+    {"text":"збирався,","startMs":2330,"endMs":2990},
+    {"text":"і","startMs":3380,"endMs":3510},
+    {"text":"він","startMs":3510,"endMs":3700},
+    {"text":"їм","startMs":3700,"endMs":3890},
+    {"text":"розказував.","startMs":3890,"endMs":4660}
+  ]
+}

@@ -3,7 +3,7 @@
 // demand and the `analysis.models.autoFetch` switch, the `models.watch` stream, removal (refused
 // while a registered stage or a running job uses the model, or while it is fetched or checked)
 // and the start-up checks (each `ready` model the first time this process sees it). The model
-// choice (Task 29, `model_choices`, plugins 0009): a person chooses a plugin's models
+// choice (Task 29, `model_choices`, plugins 0011): a person chooses a plugin's models
 // (`choose`); nothing is fetched until chosen (`need` and `fetch` refuse an unchosen model with
 // the picker's fix, whatever `autoFetch` says), choosing fetches it, and unchoosing stops its
 // use (its files stay until `models.rm`). Downloads,

@@ -1,0 +1,19 @@
+{
+  "clip": "cv-common_voice_uk_23564114",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Історія","startMs":910,"endMs":1440},
+    {"text":"Російської","startMs":1440,"endMs":1920},
+    {"text":"імперії","startMs":1920,"endMs":2510},
+    {"text":"побудована","startMs":2650,"endMs":3210},
+    {"text":"на","startMs":3210,"endMs":3310},
+    {"text":"приниженні","startMs":3310,"endMs":3970},
+    {"text":"й","startMs":4050,"endMs":4140},
+    {"text":"презирстві","startMs":4140,"endMs":4750},
+    {"text":"щодо","startMs":4750,"endMs":5030},
+    {"text":"підкорених","startMs":5030,"endMs":5700},
+    {"text":"народів","startMs":5700,"endMs":6140},
+    {"text":"і","startMs":6190,"endMs":6270},
+    {"text":"племен","startMs":6270,"endMs":6700}
+  ]
+}

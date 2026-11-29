@@ -110,6 +110,11 @@ works either way); the gate passes `-p` last.
 Propose to the owner: one target dir per lane (not per task), reused by the lane's worktrees one
 at a time, never two at once (AGENTS.md's stale-binary rule). Measured: 107 s → 61 s for
 `cargo test -p fin --no-run`, more for release and wasm. Needs lanes.md / AGENTS.md wording.
+Hazard found after it landed (another lane): cargo names a path crate's build without the
+worktree's path and judges it fresh by file times, so a worktree whose files are older than the
+dir's last build silently reuses the other branch's crates (reproduced with a 2-crate workspace).
+Each hand-off now runs `scripts/dev/target-handoff.mjs`, which touches the worktree's files:
+afterwards `cargo test -p fin --no-run` rebuilt in 16 s (no-op 1 s, cold 58 s, idle 12-core Linux).
 
 ### Task 6: store tests on a RAM disk on macOS
 

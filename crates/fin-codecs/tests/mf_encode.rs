@@ -894,8 +894,8 @@ fn export_signals_its_level() {
 /// reference decoder (25 Mb/s through 31.25 Mbit, `fin_codecs::fit::hrd`) on each MF encoder
 /// and the session ends cleanly. The access units' MinCR limit and the first IDR's size are
 /// printed, not asserted: on the Windows GPU bench the DX12 encoder's first IDR on this grain
-/// is past 4.0's (measured), so such an export is refused at the mux (`limit: minCr`), and
-/// exports hold that encoder back (`fin_media::export::choose::EXPORT_HELD_BACK`).
+/// is past 4.0's (measured), so such an export is written at 4.1, the level it fits (6E Task
+/// 35, `LEVEL_RAISED`).
 #[test]
 fn export_on_light_grain_fits_its_level() {
     let _h = hooks();
@@ -936,14 +936,15 @@ fn export_on_light_grain_fits_its_level() {
     }
 }
 
-/// 6E Task 33 (the judge's ruling of 2026-11-28): an export's stream that breaks the level it
-/// signals is detected, whatever the encoder's rate settings made of it. Five seconds of ±32
-/// grain at 12 Mb/s on each MF encoder, measured as the export's mux measures it (the record's
-/// own level and profile, `fin_codecs::fit::Measure`): not within level 4.0, and the error the
-/// mux raises is `ENCODE_FAILED {reason: level}` naming 4.0, with a fix. The numbers depend on
-/// the driver: printed, not asserted.
+/// 6E Tasks 33 and 35 (owner decision 2026-11-28): an export's stream past the level its record
+/// signals is measured on, whatever the encoder's rate settings made of it, to the smallest
+/// level it fits. Five seconds of ±32 grain at 12 Mb/s on each MF encoder, measured as the
+/// export's mux measures it (the record's own level and profile, `fin_codecs::fit::Measure`):
+/// past 4.0 (raised by `hrd` or `minCr`), so either a level above 4.0 and at most 5.1, or, past
+/// 5.1, `ENCODE_FAILED {reason: level}` with `fits: null` and a fix. The numbers depend on the
+/// driver: printed, not asserted.
 #[test]
-fn export_on_heavy_grain_is_detected_past_its_level() {
+fn export_on_heavy_grain_signals_the_level_it_fits() {
     let _h = hooks();
     let social = Size::new(1080, 1920);
     let c = cfg(
@@ -960,32 +961,39 @@ fn export_on_heavy_grain_is_detected_past_its_level() {
         let packets = encode_all(&mut s, 150, |i| grain_frame(social, i, 32)).unwrap();
         let mut m = fit::Measure::from_avcc(name, &avcc, 68 * 120, 30).unwrap();
         let r = (packets.iter().enumerate()).try_for_each(|(i, p)| m.sample(i as i64, &p.data));
-        if let Err(e) = &r {
-            eprintln!("{name}: ±32 grain at 12 Mb/s: {} {}", e.code, e.details);
+        match &r {
+            Ok(()) => eprintln!(
+                "{name}: ±32 grain at 12 Mb/s fits {} (raised by {:?})",
+                m.level(),
+                m.raised_by()
+            ),
+            Err(e) => eprintln!("{name}: ±32 grain at 12 Mb/s: {} {}", e.code, e.details),
         }
-        results.push((name, r));
+        results.push((name, r, m));
     }
     assert!(!results.is_empty(), "Microsoft's MFT at least");
-    for (name, r) in results {
-        let e = r.expect_err(name);
-        assert_eq!(
-            (e.code.as_str(), &e.details["reason"], &e.details["level"]),
-            ("ENCODE_FAILED", &"level".into(), &"4.0".into()),
-            "{name}: {e:?}"
-        );
-        assert!(
-            e.details["worstSecondBits"].as_u64().is_some(),
-            "{name}: {e:?}"
-        );
-        let fits = &e.details["fits"];
-        assert!(
-            fits.is_null() || fits.as_str().is_some_and(|l| l > "4.0"),
-            "{name}: {e:?}"
-        );
-        assert!(
-            e.fix.as_deref().unwrap_or("").contains("av1-web"),
-            "{name}: {e:?}"
-        );
+    for (name, r, m) in results {
+        assert_eq!(m.signalled(), H264Level { idc: 40 }, "{name}");
+        assert!(m.raised_by().is_some(), "{name}: past 4.0");
+        match r {
+            Ok(()) => {
+                let l = m.level();
+                assert!(l.idc > 40 && l.idc <= 51, "{name}: {l}");
+            }
+            Err(e) => {
+                assert_eq!(
+                    (e.code.as_str(), &e.details["reason"], &e.details["level"]),
+                    ("ENCODE_FAILED", &"level".into(), &"4.0".into()),
+                    "{name}: {e:?}"
+                );
+                assert!(e.details["fits"].is_null(), "{name}: {e:?}");
+                assert_eq!(e.details["ceiling"], "5.1", "{name}: {e:?}");
+                assert!(
+                    e.fix.as_deref().unwrap_or("").contains("av1-web"),
+                    "{name}: {e:?}"
+                );
+            }
+        }
     }
 }
 

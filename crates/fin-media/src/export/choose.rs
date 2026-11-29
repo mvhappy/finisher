@@ -32,7 +32,7 @@
 //! `video.encoder: "software"` takes no hardware encoder at all: with none left the codec is
 //! missing with reason `softwareOnly` (`details.reason: softwareOnly`, the `av1-web` offer).
 //!
-//! A backend in [`EXPORT_HELD_BACK`] is never a candidate (6E Task 33).
+//! A backend in [`EXPORT_HELD_BACK`] is never a candidate (6E Task 33; empty since Task 35).
 //!
 //! The H.264 level depends on the output size and rate, so [`ExportEncoders`]' `level` is
 //! left to the caller, which knows them (`fit::h264_level`).
@@ -54,12 +54,12 @@ use crate::{AudioCodec, VideoCodec};
 
 /// **The switch (6E Task 33, the judge's ruling of 2026-11-28; spec 6 §6.1):** the hardware
 /// encoders an export, and the QA render that follows it, never takes, qualified or not, as if
-/// the answer did not list them. Proxies don't go through this choice and still take them.
-/// Microsoft's AVC DX12 encoder (`mf-dx12`) is held back until the owner rules on
-/// re-signalling the H.264 level: its first IDR on light grain breaks High 4.0's MinCR, so
-/// today's interim (an export that breaks its level fails, `ENCODE_FAILED {reason: level}`)
-/// would fail Windows exports that `mf-ms` makes. The owner's answer is this one line.
-pub const EXPORT_HELD_BACK: &[&str] = &["mf-dx12"];
+/// the answer did not list them. Proxies don't go through this choice. Empty since 6E Task 35
+/// (owner decision 2026-11-28): an export's mux writes the smallest H.264 level its stream
+/// fits, so Microsoft's AVC DX12 encoder (`mf-dx12`, held back while a stream past its level
+/// failed the export) is an export encoder again. The worker reads the same switch
+/// (`render_encoders.rs`).
+pub const EXPORT_HELD_BACK: &[&str] = &[];
 
 /// The capability answer the choice reads.
 #[derive(Debug, Clone, Copy)]
@@ -197,11 +197,22 @@ pub fn encoders_for(
     os: Os,
     purpose: EncodePurpose,
 ) -> Result<ExportEncoders, CoreError> {
+    encoders_for_holding(t, caps, os, purpose, EXPORT_HELD_BACK)
+}
+
+/// [`encoders_for`] holding back `held` in place of [`EXPORT_HELD_BACK`] (the switch's tests).
+pub fn encoders_for_holding(
+    t: &FormatTemplate,
+    caps: &CapsView,
+    os: Os,
+    purpose: EncodePurpose,
+    held: &[&str],
+) -> Result<ExportEncoders, CoreError> {
     debug_assert!(
         matches!(purpose, EncodePurpose::Export | EncodePurpose::QaRender),
         "the export choice is for Export or QaRender, not {purpose:?}"
     );
-    let video = video(t, caps, os, purpose);
+    let video = video(t, caps, os, purpose, held);
     let audio = audio(t.audio.codec, t.audio.bitrate, caps, os, purpose);
     match (video, audio) {
         (Ok(video), Ok(audio)) => Ok(ExportEncoders { video, audio }),
@@ -297,6 +308,7 @@ fn video(
     caps: &CapsView,
     os: Os,
     purpose: EncodePurpose,
+    held: &[&str],
 ) -> Result<VideoEncoders, Missing> {
     let codec = t.video.codec;
     // (backend, class, hw), as listed; the policy filters below.
@@ -332,7 +344,7 @@ fn video(
     let mut refused = None;
     let allowed: Vec<(String, VendorClass, bool)> = listed
         .into_iter()
-        .filter(|(name, _, _)| !EXPORT_HELD_BACK.contains(&name.as_str()))
+        .filter(|(name, _, _)| !held.contains(&name.as_str()))
         .filter(
             |(_, class, _)| match encoder_allowed(*class, codec, purpose) {
                 Ok(()) => true,

@@ -147,6 +147,7 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "models.watch",
     "ops.subscribe",
     "patches.subscribe",
+    "plugin.agents.set",
     "plugin.command.run",
     "plugin.commands",
     "plugin.content.get",

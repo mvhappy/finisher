@@ -205,9 +205,13 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
 }
 
 /** The probe, installed by hand into `serverData`, naming the cold kinds it serves; `manifest` over its own fields. */
+const PROBE_DIR = `store/@test/probe/${VERSION}-t`;
+/** The installed probe's package folder (what `installProbe` copied the fixture to). */
+export const probeDir = (serverData: string): string => join(serverData, "plugins", ...PROBE_DIR.split("/"));
+
 export function installProbe(serverData: string, tables: PluginTables, manifest: Record<string, unknown> = {}): void {
-  const dir = `store/@test/probe/${VERSION}-t`;
-  const full = join(serverData, "plugins", ...dir.split("/"));
+  const dir = PROBE_DIR;
+  const full = probeDir(serverData);
   mkdirSync(dirname(full), { recursive: true });
   cpSync(FIXTURE, full, { recursive: true });
   const own = JSON.parse(readFileSync(join(full, "finisher-plugin.json"), "utf8")) as Record<string, unknown>;

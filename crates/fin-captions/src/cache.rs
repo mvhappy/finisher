@@ -44,6 +44,8 @@ const ENTRY_OVERHEAD: usize =
 /// Caption bitmaps by input, within a byte budget (keys and bookkeeping counted).
 pub struct RasterCache {
     budget: usize,
+    /// The rasters it draws hold at most this many pixels ([`RasterCache::within`]).
+    max_pixels: u64,
     bytes: usize,
     tick: u64,
     entries: HashMap<Vec<u8>, Entry>,
@@ -125,8 +127,15 @@ fn key(
 impl RasterCache {
     /// An empty cache holding at most `budget` bytes of bitmaps, keys and bookkeeping.
     pub fn new(budget: usize) -> RasterCache {
+        RasterCache::within(budget, crate::MAX_RASTER_PIXELS)
+    }
+
+    /// [`RasterCache::new`], drawing as [`crate::raster_within`] does: rasters past
+    /// `max_pixels` are refused (`MEDIA_LIMIT`) before anything is drawn.
+    pub fn within(budget: usize, max_pixels: u64) -> RasterCache {
         RasterCache {
             budget,
+            max_pixels,
             bytes: 0,
             tick: 0,
             entries: HashMap::new(),
@@ -167,7 +176,8 @@ impl RasterCache {
             // A quad would overlap at this plan's scale: the inline raster.
             return self.get_with(plan, shaped, fonts, scale, Scaled::Inline);
         }
-        let (raster, clearance) = crate::compose::draw_checked(plan, shaped, fonts, scale, scaled)?;
+        let (raster, clearance) =
+            crate::compose::draw_checked(plan, shaped, fonts, (scale, scaled), self.max_pixels)?;
         if scaled == Scaled::Quads && clearance.is_none() {
             // Drawn inline (a quad overlapped): kept under the inline key, unless it is there.
             let k = key(plan, shaped, scale, Scaled::Inline)?;
