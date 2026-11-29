@@ -200,6 +200,74 @@ describe("support", () => {
 });
 
 describe("remount and fallback", () => {
+  it("compositor_draws_carry_the_plans_caption_requests", async () => {
+    // The session answers each plan's caption requests (#860); only a provider that draws
+    // captions itself is given them (server frames draw the server's).
+    const asked: string[] = [];
+    const s = fakeSession();
+    const session = { ...s, current: () => ({ ...s.current(), captionRequestsJson: (planJson: string) => (asked.push(planJson), `{"for":${JSON.stringify(JSON.parse(planJson).t)}}`) }) };
+    const gpu = factory("compositor");
+    const server = factory("serverFrames");
+    const { p } = await core({ engine: [gpu.make], serverFrames: server.make, audio: fakeAudio(), session });
+    await p.seek("1");
+    expect(gpu.made[0]!.draws.map((d) => d.captionsJson)).toEqual(['{"for":"1"}']);
+    expect(asked).toEqual([JSON.stringify(planAt("1"))]);
+    const other = await core({ engine: [server.make], serverFrames: server.make, audio: fakeAudio(), session });
+    await other.p.seek("1");
+    expect(server.made[0]!.draws.map((d) => d.captionsJson)).toEqual([undefined]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("caption_requests_are_asked_once_per_handle_state_and_plan", async () => {
+    const asked: string[] = [];
+    const s = fakeSession();
+    const handle = { ...s.current(), captionRequestsJson: (planJson: string) => (asked.push(JSON.parse(planJson).t), "{}") };
+    let emit!: (e: SessionEvent) => void;
+    const session = { ...s, current: () => handle, on: (f: (e: SessionEvent) => void) => ((emit = f), () => undefined) };
+    const gpu = factory("compositor");
+    const { p } = await core({ engine: [gpu.make], serverFrames: factory("serverFrames").make, audio: fakeAudio(), session });
+    await p.seek("1");
+    await p.seek("1");
+    await p.seek("3/2");
+    // A new state asks again for the same plan.
+    emit({ type: "applied", epoch: 1, rev: 4 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked).toEqual(["1", "3/2", "3/2"]);
+    expect(gpu.made[0]!.draws.every((d) => d.captionsJson === "{}")).toBe(true);
+  });
+
+  it("a_provider_change_redraws_a_paused_picture_only", async () => {
+    // `ProviderContext.onChanged` (a late font file landed) reaches the player as `invalidate`.
+    let redraw!: () => void;
+    const gpu = factory("compositor");
+    const f = frames();
+    const p = await createPlayer({ projectId: "p1", branch: "main", timeline: "tl1", session: fakeSession(), engine: [gpu.make], serverFrames: factory("serverFrames").make, audio: fakeAudio(), video: () => fakeVideo(), ...f, display: displayConstantsFor({ os: "linux", browser: "chromium" }), displayIntervalMs: 1000 / 60, invalidate: (r) => (redraw = r) });
+    await p.seek("1");
+    expect(gpu.made[0]!.draws).toHaveLength(1);
+    redraw();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gpu.made[0]!.draws.map((d) => [d.time, d.playing])).toEqual([["1", false], ["1", false]]);
+    await p.close();
+    redraw();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gpu.made[0]!.draws).toHaveLength(2);
+  });
+
+  it("a_provider_change_while_playing_asks_no_extra_draw", async () => {
+    let redraw!: () => void;
+    const gpu = factory("compositor");
+    const f = frames();
+    const p = await createPlayer({ projectId: "p1", branch: "main", timeline: "tl1", session: fakeSession(), engine: [gpu.make], serverFrames: factory("serverFrames").make, audio: fakeAudio(), video: () => fakeVideo(), ...f, display: displayConstantsFor({ os: "linux", browser: "chromium" }), displayIntervalMs: 1000 / 60, invalidate: (r) => (redraw = r) });
+    p.play();
+    await new Promise((r) => setTimeout(r, 0));
+    const before = gpu.made[0]!.draws.length;
+    // Playback draws the next frame anyway: no draw of its own.
+    redraw();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gpu.made[0]!.draws).toHaveLength(before);
+    await p.close();
+  });
+
   it("draws_carry_the_session_state", async () => {
     // Every new state the session announces bumps the number each later draw carries; errors do not.
     let emit!: (e: SessionEvent) => void;
@@ -459,6 +527,188 @@ describe("late frames", () => {
     expect(first!.at).toBeGreaterThan(first!.due!);
     expect(rest.every((e) => e.late === false && e.at <= e.due!)).toBe(true);
     expect(p.report().frames.late).toBe(1);
+    await p.close();
+  });
+});
+
+describe("a draw the provider's close ends", () => {
+  /** A provider whose draw of time "1", asked before any other, hangs until it is closed, then fails as a closed one's. */
+  class ClosesHanging extends FakeProvider {
+    #onClose: Array<() => void> = [];
+    /** Every draw asked of it, the hanging one too. */
+    asked = 0;
+    override async draw(r: DrawRequest): Promise<Drawn> {
+      this.asked++;
+      if (r.time === "1" && this.draws.length === 0 && !this.closed) {
+        await new Promise<void>((ok) => this.#onClose.push(ok));
+        throw finErr("INTERNAL", { where: "compositorProvider" });
+      }
+      return super.draw(r);
+    }
+    override close(): void {
+      super.close();
+      for (const ok of this.#onClose.splice(0)) ok();
+    }
+  }
+
+  it("a_close_is_no_notice", async () => {
+    const made: ClosesHanging[] = [];
+    const { p } = await core({ engine: [async () => (made.push(new ClosesHanging("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const seek = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    await p.close();
+    await seek;
+    expect(p.report().notices.filter((n) => n.code === "INTERNAL")).toEqual([]);
+    // Not sent again, to it or to another.
+    expect(made.map((m) => m.asked)).toEqual([1]);
+  });
+
+  it("a_seek_while_the_remount_is_pending_is_the_frame_shown_last", async () => {
+    // Paused: seek("1") finds the device lost; seek("3/2") comes while the new provider is made.
+    const made: FakeProvider[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const make: ProviderMake = async () => {
+      if (made.length > 0) await gate;
+      made.push(new FakeProvider("compositor"));
+      return made.at(-1)!;
+    };
+    const { p } = await core({ engine: [make], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const shown: string[] = [];
+    p.on("frame", (e) => shown.push((e as { time: string }).time));
+    made[0]!.lose = true;
+    const first = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    const second = p.seek("3/2");
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    await Promise.all([first, second]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(made).toHaveLength(2);
+    expect(made[1]!.draws.map((d) => d.time)).toEqual(["3/2"]);
+    expect(shown.at(-1)).toBe("3/2");
+    await p.close();
+  });
+
+  it("of_two_draws_both_lost_only_the_newer_is_sent_again", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    class LosesHeld extends FakeProvider {
+      override async draw(r: DrawRequest): Promise<Drawn> {
+        if (this.lose) {
+          await gate;
+          throw finErr("GPU_DEVICE_LOST", { reason: "test" });
+        }
+        return super.draw(r);
+      }
+    }
+    const made: LosesHeld[] = [];
+    const { p } = await core({ engine: [async () => (made.push(new LosesHeld("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const shown: string[] = [];
+    p.on("frame", (e) => shown.push((e as { time: string }).time));
+    made[0]!.lose = true;
+    const first = p.seek("1");
+    const second = p.seek("3/2");
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    await Promise.all([first, second]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(made).toHaveLength(2);
+    expect(made[1]!.draws.map((d) => d.time)).toEqual(["3/2"]);
+    expect(shown.at(-1)).toBe("3/2");
+    // One loss reported, though both draws met it.
+    expect(p.report().notices.filter((n) => n.code === "GPU_DEVICE_LOST")).toHaveLength(1);
+    await p.close();
+  });
+
+  it("a_draw_held_across_a_device_loss_never_covers_a_newer_frame", async () => {
+    const made: ClosesHanging[] = [];
+    const { p } = await core({ engine: [async () => (made.push(new ClosesHanging("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const shown: string[] = [];
+    p.on("frame", (e) => shown.push((e as { time: string }).time));
+    const held = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    // Another draw finds the device lost: the provider is closed and made again.
+    made[0]!.lose = true;
+    await p.seek("3/2");
+    await held;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(made).toHaveLength(2);
+    // The held draw is older than the seek drawn on the new provider: it is not sent again (it
+    // would cover 3/2 with 1), and its error is not logged.
+    expect(made[1]!.draws.map((d) => d.time)).toEqual(["3/2"]);
+    expect(shown.at(-1)).toBe("3/2");
+    expect(p.report().notices.filter((n) => n.code === "INTERNAL")).toEqual([]);
+    await p.close();
+  });
+});
+
+describe("draws of playback", () => {
+  /** A provider whose draws of a time are held until released, so a tick finds that frame not shown. */
+  class Held extends FakeProvider {
+    readonly gates: Array<() => void> = [];
+    hold = false;
+    override async draw(r: DrawRequest): Promise<Drawn> {
+      if (this.hold) await new Promise<void>((ok) => this.gates.push(ok));
+      return super.draw(r);
+    }
+  }
+
+  it("a_seek_while_playing_and_a_waiting_tick_draw_as_playback", async () => {
+    // After a seek during playback the scheduler waits for the audio (its clock is before the
+    // start): those draws are playback, never a paused picture's long font wait.
+    const made: Held[] = [];
+    const audio = fakeAudio();
+    const { p, f } = await core({ engine: [async () => (made.push(new Held("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio });
+    p.play();
+    await new Promise((r) => setTimeout(r, 0));
+    const g = made[0]!;
+    const from = g.draws.length;
+    g.hold = true;
+    const seek = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    f.step();
+    // Its audio clock is before the start: the scheduler waits.
+    expect(p.report().state).toBe("waiting");
+    g.hold = false;
+    for (const ok of g.gates.splice(0)) ok();
+    await seek;
+    await new Promise((r) => setTimeout(r, 0));
+    const after = g.draws.slice(from);
+    expect(after.map((d) => d.time)).toEqual(["1", "1"]);
+    expect(after.every((d) => d.playing)).toBe(true);
+    await p.close();
+  });
+
+  it("a_stalled_tick_draws_as_playback", async () => {
+    const made: Held[] = [];
+    let stall!: (n: { code: string; message: string }) => void;
+    const audio = { ...fakeAudio(), onStall: (fn: typeof stall) => ((stall = fn), () => undefined) };
+    const { p, f } = await core({ engine: [async () => (made.push(new Held("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: audio as unknown as AudioOut });
+    p.play();
+    await new Promise((r) => setTimeout(r, 0));
+    const g = made[0]!;
+    const tick = async () => {
+      audio.ts.contextTime = 1 + f.now() / 1000;
+      audio.ts.performanceTime = f.now();
+      f.step();
+      await Promise.resolve();
+    };
+    // One playing draw held; the ticks after it move the scheduler past the frame it draws.
+    g.hold = true;
+    for (let i = 0; i < 6; i++) await tick();
+    g.hold = false;
+    stall({ code: "AUDIO_STALLED", message: "stalled" });
+    for (const ok of g.gates.splice(0)) ok();
+    await new Promise((r) => setTimeout(r, 0));
+    const from = g.draws.length;
+    // The stalled tick shows the last frame it reached, not shown yet: drawn as playback.
+    await tick();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(p.report().state).toBe("stalled");
+    const after = g.draws.slice(from);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every((d) => d.playing)).toBe(true);
     await p.close();
   });
 });
