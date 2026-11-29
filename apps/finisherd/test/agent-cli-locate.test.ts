@@ -2,7 +2,7 @@
 // write only when it is the user's alone; every hop of a link is checked; detection carries the
 // checked target and its identity out, and a launch refuses an absent or changed one.
 import { describe, expect, test } from "vitest";
-import { accountDb, exclusiveGroup, readDsclList, readGroups, readPrimaries } from "../src/agent/cli/groups.ts";
+import { accountDb, exclusiveGroup, readDsclList, readGroups, readPrimaries } from "../src/sandbox/account-db.ts";
 import { checkedTarget, checkProbed, resolveCli, trustedGroups } from "../src/agent/cli/locate.ts";
 import { CLAUDE_SPEC } from "../src/agent/claude/locate.ts";
 

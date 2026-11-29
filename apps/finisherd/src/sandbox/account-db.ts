@@ -1,4 +1,4 @@
-// Whether a group is the server user's alone (review of e1c555581, `locate.ts`'s trust check): its
+// Whether a group is the server user's alone (review of e1c555581, `agent/cli/locate.ts`'s trust check): its
 // gid is the user's primary one, its member list names no one else, and no other account has it as
 // its primary group (an empty member list does not prove that: another account's primary group is
 // not listed among its members). Read from the account database: on Linux `getent group <gid>` and

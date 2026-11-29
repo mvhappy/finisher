@@ -26,7 +26,7 @@
 //   ours in it cannot be swapped; and group write when the group is the user's own private group
 //   (a umask of 002 with user private groups makes every folder the user creates group-writable):
 //   its gid is the user's primary one, its member list names no one else and no other account has
-//   it as its primary group (`groups.ts`), else group write is refused. A rejected candidate is
+//   it as its primary group (`sandbox/account-db.ts`), else group write is refused. A rejected candidate is
 //   skipped with its reason and the search goes on; a setting is checked too (its file can be
 //   swapped all the same), and refused. Not on Windows (ACLs, not modes).
 // - **Identity.** The search hands out what it checked (`Located`): the file reached (`real`,
@@ -41,7 +41,7 @@ import { finError } from "../../errors.ts";
 import { INTERACTIVE_TIMEOUT_MS, mergePath } from "../../sandbox/login-path.ts";
 import { readRegistryPath } from "../../sandbox/registry-path.ts";
 import { expandHome } from "../settings.ts";
-import { type AccountDb, accountDb, exclusiveGroup } from "./groups.ts";
+import { type AccountDb, accountDb, exclusiveGroup } from "../../sandbox/account-db.ts";
 
 /** How long the search waits for the login `PATH` (the resolver's own limits are shorter). */
 export const LOGIN_WAIT_MS = INTERACTIVE_TIMEOUT_MS + 5_000;
