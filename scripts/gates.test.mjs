@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { denyPlan, parseArgs, selectSteps, steps, summary } from "./gates.mjs";
 
 const yes = () => true;
@@ -37,7 +38,10 @@ test("the summary names every skip", () => {
 
 test("--fast selects exactly the read-only (`ro`) steps, nothing that builds or tests", () => {
   const fast = selectSteps(steps, { fast: true });
-  assert.deepEqual(fast, steps.filter(([, , o]) => o?.parallel === true));
+  // The oracle is the list as written: every `ro("…")` line of gates.mjs, in order.
+  const source = readFileSync(new URL("./gates.mjs", import.meta.url), "utf8");
+  const written = [...source.matchAll(/^\s*ro\("([^"]+)"\),$/gm)].map((m) => m[1]);
+  assert.deepEqual(fast.map(([, a]) => a[0]), written);
   assert.ok(fast.length > 0 && fast.length < steps.length);
   for (const [cmd, args] of fast) {
     assert.equal(cmd, "node", `${cmd} ${args.join(" ")} runs in --fast`);

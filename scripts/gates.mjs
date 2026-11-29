@@ -132,6 +132,7 @@ export function denyPlan({ platform = process.platform, env = process.env, insta
 
 /** `--fast` (land submit's presubmit, scripts/land-presubmit.sh): only the `ro` checks, so
  * nothing builds or runs cargo, tsc or vitest (no cargo deny either). Any other argument is refused. */
+export const FAST_SKIP = "cargo deny and every step that builds or runs cargo, tsc or vitest (--fast)";
 export function parseArgs(argv) {
   const opts = { fast: false };
   for (const a of argv) {
@@ -155,7 +156,14 @@ export function summary(failed, total, skipped) {
 async function main() {
   const skipped = [];
   let failed = 0;
-  const { fast } = parseArgs(process.argv.slice(2));
+  let fast;
+  try {
+    ({ fast } = parseArgs(process.argv.slice(2)));
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 2;
+    return;
+  }
   const jobs = jobsFrom();
   const run = [...selectSteps(steps, { fast })];
   const plan = fast ? {} : denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
@@ -175,7 +183,7 @@ async function main() {
       }
     },
   });
-  if (fast) skipped.push(`${steps.length - run.length} build and test steps (--fast)`);
+  if (fast) skipped.push(`${steps.length - run.length + 1} steps: ${FAST_SKIP}`);
   console.log(summary(failed, run.length + (plan.fail ? 1 : 0), skipped));
   process.exitCode = failed ? 1 : 0;
 }

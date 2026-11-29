@@ -4,6 +4,10 @@
 # queue the branch when it fails. Only the light read-only gates (gates.mjs --fast: no cargo, tsc
 # or vitest), so a red file-size or commit-message check stops at the submitter instead of costing
 # a queue cycle. The full check is land-check.sh's, in the runner.
+# LAND_BASE (the target's commit) and LAND_HEAD (the merged commit), set by land, give the range
+# checks (commit messages, error ledger, SDK surface) the runner's range; by hand they fall back to
+# the fetched integration branch.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [ -n "${LAND_BASE:-}" ]; then export FIN_GATE_BASE=$LAND_BASE FIN_GATE_HEAD=${LAND_HEAD:-HEAD}; fi
 exec node scripts/gates.mjs --fast
