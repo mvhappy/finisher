@@ -17,6 +17,7 @@ import type { PluginRecords } from "../agent/rules-plugin-holds.ts";
 import { finError } from "../errors.ts";
 import type { ControlStore } from "../control/db.ts";
 import { PluginTables } from "./tables.ts";
+import { egressDefault } from "./provenance.ts";
 
 /** What an install or a person's change did to the record, for the `plugin.agents` audit row. */
 export interface AgentsChange {
@@ -84,7 +85,7 @@ export function pluginRecordsOf(tables: Pick<PluginTables, "installedOne" | "gra
       if (row === undefined) return undefined;
       const grants = tables.grants(id);
       const perms = grants.map((g) => parseGrant(g).perm);
-      return { version: row.version, perms, unasked: row.source !== "dev" && row.agentsUnasked === true, grants: grantsDigest(grants), egress: egressTokens(grants) };
+      return { version: row.version, perms, unasked: egressDefault.offered(row) && row.agentsUnasked === true, grants: grantsDigest(grants), egress: egressTokens(grants) };
     },
   };
 }
