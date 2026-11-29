@@ -14,7 +14,7 @@ import type {} from "../harness.ts";
 import { flashBeepProject, record } from "../budgets.ts";
 import { isFlashFrame, rationalSeconds } from "../flash-beep.ts";
 import { clockMapping } from "../glass.ts";
-import { analyseRunDir, buildTool, check, type Check, checkClock, type PageRecord, startCapture } from "../glass-run.ts";
+import { analyseRunDir, buildTool, check, type Check, checkClock, type PageRecord, runFolder, startCapture } from "../glass-run.ts";
 import { expect, test } from "../fixtures.ts";
 
 const GLASS = process.env.FIN_GLASS === "1";
@@ -40,7 +40,7 @@ test.describe("A/V on the glass", () => {
     // The page's clock is mapped to the capture's through Node's `hrtime`: both must be `mach_absolute_time`.
     const clock = checkClock(tool);
     if (!clock.ok) throw new Error(`Node's hrtime is not the capture tool's host clock (${clock.outsideMs} ms apart)`);
-    const out = process.env.FIN_GLASS_OUT ?? join(target, "glass-runs", `${new Date().toISOString().replace(/[:.]/g, "-")}-${info.project.name}`);
+    const out = runFolder({ parent: process.env.FIN_GLASS_OUT, target, shell: info.project.name, at: new Date() });
     mkdirSync(out, { recursive: true });
     console.log(`glass run: raw data in ${out}`);
 

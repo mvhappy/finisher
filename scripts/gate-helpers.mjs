@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -13,7 +13,9 @@ after(() => {
 });
 
 export function fixtureRoot(files) {
-  const root = mkdtempSync(join(tmpdir(), "fin-gate-"));
+  // The real path: macOS's tmpdir() is /var/..., a link to /private/var, and scripts that resolve
+  // their own root would see fixture paths as outside it.
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "fin-gate-"));
   roots.push(root);
   for (const [path, content] of Object.entries(files)) {
     const full = join(root, path);
