@@ -6,14 +6,16 @@ as the schema's `x-customise`, mirrored by `scripts/registries/customise-keys.mj
 `packages/contracts/src/generated/customise-keys.ts` and `docs/reference/customise-keys.md`.
 
 ## Status
-- Tests written (Rust `tests/customise_keys.rs`, node `scripts/registries/customise-keys.test.mjs`).
-- Emitter and Rust module written; schema export and regen pending.
+- Implemented and committed (`feat(plugin-api): the kernel key table and alias kinds`); awaiting review.
 
 ## Next step
-- Re-export from lib.rs, register the types, write `x-customise` in export_schema, `pnpm regen`.
+- Controller review, then merge into integration.
 
 ## Blockers/questions
-- none
+- Plan/code deviations listed in the implementer's report (x-customise export, `preset:` refs, defaults).
 
 ## Last verification
-- node customise-keys.test.mjs: 3 pass, 1 fail (tree schema lacks x-customise, expected).
+- cargo test -p fin-plugin-api: all pass (customise_keys 8/8); clippy -D warnings, fmt: clean.
+- node customise-keys.test.mjs 4/4; pnpm regen clean fixpoint.
+- gates: 58/60; check-native-deps and the media clippy step failed on submodule sources missing
+  when they ran (filled in mid-run); native-deps passes on rerun, media clippy rerun timed out.
