@@ -8,10 +8,11 @@
 
 use std::time::{Duration, Instant};
 
+use fin_codecs::d3d11va::dxva::BufferKind;
 use fin_codecs::d3d11va::{
-    ADAPTER_ENV, COPY_PATH, D3d11va, D3d11vaCaps, DXVA_NO_ENCRYPT, DecoderConfigDesc, DxvaProfile,
-    Guid, PROBE_SIZE, begin_pending, choose, choose_config, download_deadline, hr_error,
-    parse_override,
+    ADAPTER_ENV, ArrayPlan, COPY_PATH, D3d11va, D3d11vaCaps, DXVA_NO_ENCRYPT, DecoderConfigDesc,
+    DxvaProfile, Guid, MAX_ARRAY_SIZE, Mapped, PROBE_SIZE, VideoDevice, array_size, begin_pending,
+    choose, choose_config, download_deadline, hr_error, parse_override, plan,
 };
 use fin_codecs::stateless::{MAX_SURFACES, MAX_SURFACES_LARGE, SurfaceFormat, SurfaceId};
 use fin_codecs::testing::d3d11va_fake::{FakeAdapter, FakeDevice, FakeHost, Query, sample};
@@ -550,6 +551,100 @@ fn download_is_stride_correct_and_p010_msb_aligned() {
     }
 }
 
+/// A fake device with `plan`'s array (`count` 14) and its decoder made.
+fn fake_with_array(format: SurfaceFormat) -> (FakeDevice, ArrayPlan) {
+    let mut d = FakeDevice::standalone(full(DGPU, 0x7550));
+    let profile = if format == SurfaceFormat::P010 {
+        DxvaProfile::Av1Profile0
+    } else {
+        DxvaProfile::Vp9Profile0
+    };
+    let plan = plan(profile, format, (67, 35), 14).unwrap();
+    d.create_array(&plan).unwrap();
+    d.create_decoder(&plan, &raw_config(0)).unwrap();
+    (d, plan)
+}
+
+#[test]
+fn staging_read_only_after_the_copy_of_that_slice() {
+    // #979: the staging texture is read only once a copy into it completed, only for the
+    // slice copied, and only the rows' samples are handed out (no row padding).
+    for format in [SurfaceFormat::Nv12, SurfaceFormat::P010] {
+        let (mut d, plan) = fake_with_array(format);
+        let mut reads = 0;
+        let mut read = |m: &Mapped<'_>| {
+            reads += 1;
+            let bps = if format == SurfaceFormat::P010 { 2 } else { 1 };
+            let rows = (m.luma().len(), m.chroma().len());
+            assert_eq!(rows, (plan.height as usize, plan.height as usize / 2));
+            let row = plan.width as usize * bps;
+            assert!(m.luma().iter().chain(m.chroma()).all(|r| r.len() == row));
+            assert!(m.luma().iter().all(|r| !r.contains(&0xEE)), "padding read");
+        };
+        // Before any copy: nothing to wait for or read.
+        assert!(d.copy_done().is_err());
+        let e = d.read_staging(5, &mut read).unwrap_err();
+        assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+        d.copy_out(5).unwrap();
+        // Issued, not yet complete.
+        assert!(d.read_staging(5, &mut read).is_err());
+        while !d.copy_done().unwrap() {}
+        // Another slice's read; then the slice copied.
+        assert!(d.read_staging(4, &mut read).is_err());
+        d.read_staging(5, &mut read).unwrap();
+        // A copy past the array is refused and changes nothing held.
+        assert!(d.copy_out(14).is_err());
+        d.read_staging(5, &mut read).unwrap();
+        // A new array holds nothing.
+        d.drop_array();
+        d.create_array(&plan).unwrap();
+        assert!(d.read_staging(5, &mut read).is_err());
+        assert_eq!(reads, 2, "{format:?}");
+    }
+}
+
+#[test]
+fn array_count_past_d3d11s_range_refused_before_anything_is_made() {
+    // #979: 2^32 + 1 slices would truncate to 1 as `ArraySize`; refused, as is D3D11's cap
+    // plus one, and nothing is made.
+    let host = FakeHost::new(vec![full(DGPU, 0x7550)]);
+    let c = choose(&host, Some(DGPU), None, VideoCodec::Vp9, 8)
+        .unwrap()
+        .unwrap();
+    let mut d = D3d11va::new(c, VideoCodec::Vp9);
+    let ok = plan(DxvaProfile::Vp9Profile0, SurfaceFormat::Nv12, (64, 64), 1).unwrap();
+    for count in [(1usize << 32) + 1, MAX_ARRAY_SIZE as usize + 1, 0] {
+        let e = d
+            .device_mut()
+            .create_array(&ArrayPlan { count, ..ok })
+            .unwrap_err();
+        assert_eq!(e.code, "DECODE_FAILED", "{count}");
+        assert_eq!(e.details["count"], count);
+    }
+    assert_eq!(host.live_arrays(), 0);
+    assert_eq!(array_size(MAX_ARRAY_SIZE as usize).unwrap(), MAX_ARRAY_SIZE);
+}
+
+#[test]
+fn decoder_calls_in_order_and_listed_configs_only() {
+    // #979: buffers are submitted and a frame ended only inside a begun frame; a decoder is
+    // made only with a config index the device listed.
+    let (mut d, plan) = fake_with_array(SurfaceFormat::Nv12);
+    let buffers: [(BufferKind, &[u8]); 1] = [(BufferKind::Bitstream, &[0u8; 16])];
+    assert!(d.submit_buffers(&buffers).is_err());
+    assert!(d.end_frame().is_err());
+    assert!(d.begin_frame(0).unwrap());
+    assert!(d.begin_frame(1).is_err(), "a begin inside a frame");
+    d.submit_buffers(&buffers).unwrap();
+    d.end_frame().unwrap();
+    assert!(d.end_frame().is_err(), "a second end");
+    assert!(d.submit_buffers(&buffers).is_err());
+    // A config the device did not list: refused, and no decoder is left.
+    let e = d.create_decoder(&plan, &raw_config(7)).unwrap_err();
+    assert_eq!(e.details["config"], 7, "{e:?}");
+    assert!(d.begin_frame(0).is_err());
+}
+
 #[test]
 fn begin_frame_retries_both_busy_codes() {
     // `DecoderBeginFrame` answers a busy surface with `E_PENDING` or
@@ -722,6 +817,55 @@ mod hardware {
             return;
         }
         round_trip(VideoCodec::Av1, 10, SurfaceFormat::P010, (1918, 1081));
+    }
+
+    #[test]
+    fn unsafe_layer_refuses_out_of_order_calls() {
+        if !required("unsafe_layer_refuses_out_of_order_calls") {
+            return;
+        }
+        // #979 on the real device: the staging texture is read only after its copy completed,
+        // only for that slice, row samples only; decoder calls in order; listed configs only;
+        // an array count D3D11 does not take refused before anything is made.
+        let mut d = device(VideoCodec::Vp9, 8);
+        d.alloc_surfaces(SurfaceFormat::Nv12, (1366, 767), 14).unwrap();
+        let (plan, cfg) = d.array().unwrap();
+        let dev = d.device_mut();
+        let mut never = |_: &Mapped<'_>| panic!("read without a completed copy");
+        assert!(dev.copy_done().is_err());
+        assert!(dev.read_staging(7, &mut never).is_err());
+        dev.copy_out(7).unwrap();
+        while !dev.copy_done().unwrap() {}
+        assert!(dev.read_staging(6, &mut never).is_err());
+        let mut rows = None;
+        dev.read_staging(7, &mut |m: &Mapped<'_>| {
+            let all = m.luma().iter().chain(m.chroma());
+            let widths: Vec<usize> = all.map(|r| r.len()).collect();
+            rows = Some((m.luma().len(), m.chroma().len(), widths));
+        })
+        .unwrap();
+        let (luma, chroma, widths) = rows.unwrap();
+        assert_eq!((luma, chroma), (plan.height as usize, plan.height as usize / 2));
+        assert!(widths.iter().all(|&w| w == plan.width as usize), "{widths:?}");
+        assert!(dev.copy_out(14).is_err());
+
+        let buffers: [(BufferKind, &[u8]); 1] = [(BufferKind::Bitstream, &[0u8; 128])];
+        assert!(dev.submit_buffers(&buffers).is_err());
+        assert!(dev.end_frame().is_err());
+        assert!(dev.begin_frame(0).unwrap());
+        assert!(dev.begin_frame(1).is_err());
+        dev.end_frame().unwrap();
+        assert!(dev.end_frame().is_err());
+
+        let unlisted = DecoderConfigDesc { index: 1000, ..cfg };
+        let e = dev.create_decoder(&plan, &unlisted).unwrap_err();
+        assert_eq!(e.details["config"], 1000, "{e:?}");
+        assert!(dev.begin_frame(0).is_err(), "no decoder left");
+
+        let count = (1usize << 32) + 1;
+        let e = dev.create_array(&ArrayPlan { count, ..plan }).unwrap_err();
+        assert_eq!(e.details["count"], count, "{e:?}");
+        assert!(dev.copy_out(0).is_err(), "no array left");
     }
 
     #[test]

@@ -35,6 +35,7 @@ mod caps;
 mod decode;
 mod download;
 pub mod dxva;
+mod guard;
 mod surfaces;
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -49,6 +50,9 @@ pub use caps::{
 };
 pub use decode::{D3d11vaBackend, D3d11vaDecoderBackend, open_local};
 pub use download::download_deadline;
+pub use guard::{
+    Frames, MAX_ARRAY_SIZE, StagedLayout, Staging, array_size, check_config_index,
+};
 pub use surfaces::{ArrayPlan, alignment, max_surfaces, plan};
 #[cfg(windows)]
 pub use sys::{SysDevice, SysHost, sys_lost_codes};
@@ -82,12 +86,43 @@ pub trait DeviceHost {
     fn open(&self, luid: u64) -> Result<Option<Self::Device>, CoreError>;
 }
 
-/// A staging texture mapped for reading: `height` luma rows of `pitch` bytes, then the
-/// interleaved chroma rows (NV12/P010 layout), `bytes` covering both.
+/// A staging texture mapped for reading, as its last completed copy wrote it: each luma row,
+/// then each interleaved chroma row (NV12/P010), every row its samples only. The row padding
+/// D3D11 never writes is in none of them (#979).
 pub struct Mapped<'a> {
-    pub bytes: &'a [u8],
-    pub pitch: usize,
-    pub height: u32,
+    luma: Vec<&'a [u8]>,
+    chroma: Vec<&'a [u8]>,
+}
+
+impl<'a> Mapped<'a> {
+    pub fn new(luma: Vec<&'a [u8]>, chroma: Vec<&'a [u8]>) -> Mapped<'a> {
+        Mapped { luma, chroma }
+    }
+
+    /// The rows `layout` gives out of `bytes`, a whole mapping held in memory (the fake's);
+    /// `DECODE_FAILED` when `bytes` is shorter than the layout.
+    pub fn from_bytes(bytes: &'a [u8], layout: &StagedLayout) -> Result<Mapped<'a>, CoreError> {
+        if bytes.len() < layout.extent {
+            return Err(CoreError::new(
+                "DECODE_FAILED",
+                "the staging texture is smaller than its layout",
+            )
+            .with_details(json!({
+                "backend": BACKEND, "bytes": bytes.len(), "extent": layout.extent,
+            })));
+        }
+        let mut rows = layout.rows().map(|r| &bytes[r]);
+        let luma = rows.by_ref().take(layout.luma_rows).collect();
+        Ok(Mapped::new(luma, rows.collect()))
+    }
+
+    pub fn luma(&self) -> &[&'a [u8]] {
+        &self.luma
+    }
+
+    pub fn chroma(&self) -> &[&'a [u8]] {
+        &self.chroma
+    }
 }
 
 /// One D3D11 video device: the calls the capabilities, the pool and the download make.
@@ -104,21 +139,30 @@ pub trait VideoDevice {
         size: (u32, u32),
         format: SurfaceFormat,
     ) -> Result<Vec<DecoderConfigDesc>, CoreError>;
-    /// Makes the texture array (`plan.count` slices, decoder-bound) and a decoder output view
-    /// per slice; the caller dropped the previous one.
+    /// Makes the texture array (`plan.count` slices, decoder-bound; [`array_size`] refuses a
+    /// count D3D11 does not take before anything is made) and a decoder output view per slice;
+    /// the caller dropped the previous one.
     fn create_array(&mut self, plan: &ArrayPlan) -> Result<(), CoreError>;
     /// Releases the texture array, its views and the staging texture.
     fn drop_array(&mut self);
     /// Copies slice `slice` into the staging texture and marks the copy with an event query.
     fn copy_out(&mut self, slice: u32) -> Result<(), CoreError>;
-    /// Whether the GPU finished the last copy (the event query; never blocks).
+    /// Whether the GPU finished the last copy (the event query; never blocks); `DECODE_FAILED`
+    /// with no copy issued.
     fn copy_done(&mut self) -> Result<bool, CoreError>;
-    /// Maps the staging texture for reading while `read` runs.
-    fn read_staging(&mut self, read: &mut dyn FnMut(&Mapped<'_>)) -> Result<(), CoreError>;
+    /// Maps the staging texture for reading while `read` runs: only after the copy of slice
+    /// `slice` completed ([`Self::copy_done`] answered `true`; [`Staging`]), else
+    /// `DECODE_FAILED`.
+    fn read_staging(
+        &mut self,
+        slice: u32,
+        read: &mut dyn FnMut(&Mapped<'_>),
+    ) -> Result<(), CoreError>;
     /// The device's removal, typed ([`hr_error`]), or `None` while it is fine.
     fn removed(&mut self) -> Option<CoreError>;
     /// `CreateVideoDecoder` for `plan`'s profile, format and picture size with `config`, after
-    /// [`Self::create_array`]; [`Self::drop_array`] drops it too.
+    /// [`Self::create_array`] of the same plan; `config.index` must be one the device lists
+    /// ([`check_config_index`]). [`Self::drop_array`] drops it too.
     fn create_decoder(
         &mut self,
         plan: &ArrayPlan,
@@ -126,12 +170,13 @@ pub trait VideoDevice {
     ) -> Result<(), CoreError>;
     /// `DecoderBeginFrame` into slice `slice`'s output view: `Ok(false)` while the driver
     /// answers `E_PENDING` or `D3DERR_WASSTILLDRAWING` ([`begin_pending`]: its surfaces busy;
-    /// the caller retries under its deadline).
+    /// the caller retries under its deadline). Refused inside a begun frame ([`Frames`]).
     fn begin_frame(&mut self, slice: u32) -> Result<bool, CoreError>;
     /// Each buffer through `GetDecoderBuffer` (refused when it does not fit), a copy and
-    /// `ReleaseDecoderBuffer`, then one `SubmitDecoderBuffers` of them all.
+    /// `ReleaseDecoderBuffer`, then one `SubmitDecoderBuffers` of them all; only inside a frame
+    /// [`Self::begin_frame`] began.
     fn submit_buffers(&mut self, buffers: &[(BufferKind, &[u8])]) -> Result<(), CoreError>;
-    /// `DecoderEndFrame`.
+    /// `DecoderEndFrame` of the begun frame (refused without one).
     fn end_frame(&mut self) -> Result<(), CoreError>;
 }
 
