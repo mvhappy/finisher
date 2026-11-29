@@ -19,7 +19,7 @@
 //   with no session (an MCP client, a hook's or a workflow's credential, a peer process that
 //   cannot be cleared) or whose workspace is full gets `{truncated: true, bytes}`. The 1 MiB
 //   limit of a command's answer (the envelope line) is everyone's, unchanged.
-import { actsForAgent } from "@finisher/contracts";
+import { actsForAgent, isAgentSession, type JobView } from "@finisher/contracts";
 import { Effect } from "effect";
 import { chainOf } from "../../chain/chain.ts";
 import { type Spilled, sessionWorkspace, spillPart, writeSpill } from "../../agent/workspace/spill.ts";
@@ -62,7 +62,7 @@ export const isAgentCaller = (options: object): boolean => callerOf(options).age
 export function callerOf(options: object): DataCaller {
   const c = chainOf(options);
   if (c === undefined) return { agent: false };
-  if (actsForAgent(c.principal)) return { agent: true, ...(c.principal.kind === "agent" ? { session: c.principal.id } : {}) };
+  if (actsForAgent(c.principal)) return { agent: true, ...(isAgentSession(c.principal) ? { session: c.principal.id } : {}) };
   const o = c.origin?.();
   if (o === undefined) return { agent: false };
   return { agent: true, ...("session" in o ? { session: o.session } : {}) };
@@ -110,6 +110,17 @@ export function dataCtx(d: CommandDataDeps, caller: DataCaller, projectId: strin
       ? {}
       : { spill: (json: string) => writeSpill(sessionWorkspace(projectDir, session.id), spillPart(name), json, d.workspaceMax === undefined ? {} : { workspaceMax: d.workspaceMax }) }),
   };
+}
+
+/**
+ * A plugin-family job's error as an agent caller views it, as `plugin.command.run` answers it
+ * (`command-run.ts` `asError`): the plugin's own fix (`details.fix`, the SDKs' wire form) dropped,
+ * since an agent would follow it as the host's next action, and every other text scrubbed (M2).
+ */
+export function errorForAgent(e: NonNullable<JobView["error"]>, scrub: (t: string) => string): NonNullable<JobView["error"]> {
+  const { fix: _plugins, ...details } = e.details as Record<string, unknown>;
+  const text = (t: string) => scrub(t.replace(CONTROL_CHARS, " "));
+  return { ...e, message: text(e.message), details: scrubData(details, scrub) as Record<string, unknown>, ...(e.fix === undefined ? {} : { fix: text(e.fix) }) };
 }
 
 /** `data` as the caller is answered it (module docs); a person's as it is. */

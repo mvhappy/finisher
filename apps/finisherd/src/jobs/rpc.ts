@@ -10,7 +10,8 @@
 // `jobs.pause`, `jobs.resume` alike; and each plugin-family job's `result` (a `plugin.command`,
 // a `plugin.analyze`, any job `via` a plugin) as a command's `data` is answered to it
 // (`plugins/host/command-data.ts`, 8J Task 3): scrubbed, spilled to its session's workspace when
-// large, so a job's result is never a way around the scrub.
+// large, so a job's result is never a way around the scrub; and its error as `plugin.command.run`
+// answers one (the plugin's fix dropped, the rest scrubbed).
 import {
   type FinError,
   IDEM_KEY_MAX,
@@ -37,7 +38,7 @@ import type { JobEngine } from "./api.ts";
 import { watchJobs } from "./watch.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 import { heldFramesRoots, hideHeldView } from "../media/held-frames.ts";
-import { callerOf, type CommandDataDeps, commandDataOf, dataCtx, forCaller } from "../plugins/host/command-data.ts";
+import { callerOf, type CommandDataDeps, commandDataOf, dataCtx, errorForAgent, forCaller } from "../plugins/host/command-data.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -120,8 +121,8 @@ function target(req: { readonly job?: string | undefined; readonly all?: boolean
   return Effect.succeed(all ? ({ all: true } as const) : { job: req.job as string });
 }
 
-/** A job whose result a plugin wrote: the `plugin` family, or any job `via` a plugin. */
-const pluginResult = (v: JobView): boolean => v.result !== undefined && (v.family === "plugin" || v.via?.plugin !== undefined);
+/** A job whose result or error a plugin wrote: the `plugin` family, or any job `via` a plugin. */
+const pluginJob = (v: JobView): boolean => v.family === "plugin" || v.via?.plugin !== undefined;
 
 /**
  * The views `options`' caller is answered (module docs): an agent caller's plugin-family results
@@ -133,11 +134,13 @@ function viewsFor(options: object, roots: readonly string[], data: CommandDataDe
   let caller: ReturnType<typeof callerOf> | undefined;
   const who = () => (caller ??= callerOf(options));
   return (v) => {
-    if (pluginResult(v)) {
+    if (pluginJob(v) && (v.result !== undefined || v.error !== undefined)) {
       if (!who().agent) return Effect.succeed(v);
       const command = (v.params as { readonly command?: unknown } | null)?.command;
-      const name = `${typeof command === "string" ? command : v.kind}-${v.id}-result`;
-      return Effect.map(forCaller(true, v.result, dataCtx(data, who(), v.project, name)), (shown) => ({ ...v, result: ("data" in shown ? shown.data : shown) as JobView["result"] & {} }));
+      const ctx = dataCtx(data, who(), v.project, `${typeof command === "string" ? command : v.kind}-${v.id}-result`);
+      const failed = v.error === undefined ? v : { ...v, error: errorForAgent(v.error, ctx.scrub()) };
+      if (v.result === undefined) return Effect.succeed(failed);
+      return Effect.map(forCaller(true, v.result, ctx), (shown) => ({ ...failed, result: ("data" in shown ? shown.data : shown) as JobView["result"] & {} }));
     }
     if (roots.length === 0 || v.kind !== "media.look") return Effect.succeed(v);
     const hidden = hideHeldView(v, roots);

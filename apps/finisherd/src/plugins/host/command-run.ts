@@ -180,7 +180,7 @@ export function makeCommandRun(d: CommandRunDeps) {
     );
 
   /** `caller`: who asks (`callerOf`); without it, an `agent` or `mcp` principal is an agent caller. */
-  const run = (principal: Principal, req: PluginCommandRunRequest, caller: DataCaller = { agent: actsForAgent(principal), ...(principal.kind === "agent" ? { session: principal.id } : {}) }): Effect.Effect<PluginCommandRunResult, FinError> => {
+  const run = (principal: Principal, req: PluginCommandRunRequest, caller: DataCaller = { agent: actsForAgent(principal), ...(isAgentSession(principal) ? { session: principal.id } : {}) }): Effect.Effect<PluginCommandRunResult, FinError> => {
     const started = clock();
     const dryRun = req.dryRun === true;
     let entry: CommandEntry | undefined;
