@@ -135,23 +135,34 @@ fn a_junction_to_a_sibling_of_another_case_is_refused() {
     write(&cs.join("a").join("f"), b"lower");
     junction(&cs.join("A"), &cs.join("a"));
     let through = cs.join("A").join("f");
-    // The final path matches without case; the name the file was opened by is the junction's
-    // target's. Unconfined, the walk refuses the segment itself.
+    // The final path matches only without case: refused. Unconfined, the walk refuses the
+    // segment itself.
     assert_eq!(reason(&contained(&through).unwrap_err()), "link");
     assert_eq!(reason(&checked_open(&through, CAP).unwrap_err()), "link");
     assert!(contained(&cs.join("a").join("f")).is_ok());
 }
 
 #[test]
-fn a_path_spelled_in_another_case_opens() {
+fn a_path_spelled_otherwise_than_on_disk_is_refused() {
+    // Its final path differs only in case, which a junction to a sibling in a case-sensitive
+    // folder gives too; the host hands out on-disk spellings, so neither is let through.
     let (_t, root) = tmp();
     std::fs::create_dir(root.join("Sub")).unwrap();
     write(&root.join("Sub").join("F"), b"x");
     let other = root.join("sub").join("f");
-    assert!(contained(&other).is_ok());
-    assert!(checked_open(&other, CAP).is_ok());
-    let s = root.join("Sub").join("F").to_string_lossy().into_owned();
-    // `\\?\C:\…`: the drive letter lower-cased.
+    for got in [contained(&other), checked_open(&other, CAP)] {
+        let e = got.unwrap_err();
+        assert_eq!(reason(&e), "link", "{e:?}");
+        assert!(
+            e.message.contains("spelled otherwise than on disk"),
+            "{e:?}"
+        );
+    }
+    // The on-disk spelling opens, and so does a lower-case drive letter (`\\?\c:\…`): the
+    // volume part is compared without case.
+    let exact = root.join("Sub").join("F");
+    assert!(contained(&exact).is_ok());
+    let s = exact.to_string_lossy().into_owned();
     let at = s.find(':').unwrap() - 1;
     let lower = PathBuf::from(format!(
         "{}{}{}",

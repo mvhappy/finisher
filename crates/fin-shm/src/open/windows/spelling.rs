@@ -1,13 +1,14 @@
 //! Whether a handle's final path is the requested one (#870). Windows compares names without
-//! case, so a path spelled otherwise than on disk (`Data` for `data`, a lower-case drive letter)
-//! still opens its file, and its normalised final path is spelled as on disk. In a
-//! case-sensitive folder (NTFS allows them) `A` and `a` are siblings, so a junction `A` to `a`
-//! gives the same final path but for case: matching without case cannot tell the two apart.
+//! case, so a path spelled otherwise than on disk still opens its file, and its normalised
+//! final path is spelled as on disk. In a case-sensitive folder (NTFS allows them) `A` and `a`
+//! are siblings, so a junction `A` to `a` gives the same final path but for case: matching
+//! without case cannot tell the two apart, and the name the file was opened by does not either
+//! (`FILE_NAME_OPENED` is the on-disk spelling too, measured on Windows 11).
 //!
-//! So a final path that differs from the requested one in more than the volume's case must at
-//! least match it without case, and then the name the file was **opened** by
-//! (`FILE_NAME_OPENED`, not normalised) must be the requested one: a reparse point on the way
-//! rewrites that name to its target's, while a plain open keeps the caller's spelling.
+//! So the final path must be the requested one exactly, but for the volume part: a drive letter
+//! (an object-manager name, compared without case) or a UNC server and share (both names
+//! without case), none of which is a directory entry a case-sensitive folder can hold twice.
+//! The host spells every path it hands a worker as the file system does.
 
 /// How a handle's final path stands to the requested one.
 #[derive(Debug, PartialEq, Eq)]

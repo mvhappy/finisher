@@ -35,8 +35,9 @@ use super::{create_file, final_path, info, join, split};
 use crate::checks::{Fail, Kind, Reason};
 
 /// At most this many anchors are kept (a warm worker records one per visiting job); the oldest
-/// goes first. A walk through a forgotten anchor fails closed (the volume-root walk; a read then
-/// opens by its full path, [`by_full_path`]).
+/// goes first. A path below a forgotten anchor is one with no anchor: its walk starts at the
+/// volume root, which the container is refused, so a write fails closed and a read opens by its
+/// full path ([`by_full_path`], the exact final-path check).
 const MAX_ANCHORS: usize = 64;
 
 struct Anchor {
@@ -80,21 +81,22 @@ pub(crate) fn contained() -> bool {
     })
 }
 
-/// Whether a read whose walk of `dirs` failed with `fail` opens its file by its full path
-/// instead: no anchor is on the path and the walk was refused (`ERROR_ACCESS_DENIED`) in an
-/// AppContainer (or a test pretends one). A path through an anchor never does: a refused
-/// anchor, or a folder below it, is not stepped around (the anchor's id check stands). The
+/// Whether a read whose walk failed with `fail`, and started at no anchor (the caller asks only
+/// then, from the walk's own lookup), opens its file by its full path instead: the walk was
+/// refused (`ERROR_ACCESS_DENIED`) in an AppContainer (or a test pretends one). A path through
+/// an anchor never does: a refused anchor, or a folder below it, is not stepped around (the
+/// anchor's id check stands). The
 /// token holds `SeChangeNotifyPrivilege` (every AppContainer token keeps it: no folder on the
 /// way is access-checked), so the file's own ACL decides: the container opens only what it was
 /// granted. The open is the walk's leaf open, with `FILE_FLAG_OPEN_REPARSE_POINT` (a reparse
 /// point is `Link`), and its final path must still be the whole requested one (a junction or
 /// symlink anywhere above is `Link`).
-pub(super) fn by_full_path(fail: &Fail, dirs: &[Vec<u16>]) -> bool {
+pub(super) fn by_full_path(fail: &Fail) -> bool {
     let denied = fail
         .cause
         .as_ref()
         .is_some_and(|e| e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32));
-    denied && (crate::hooks::pretends_contained() || contained()) && start(dirs).is_none()
+    denied && (crate::hooks::pretends_contained() || contained())
 }
 
 /// Opens the directory `full` names without following a reparse point: a directory, else

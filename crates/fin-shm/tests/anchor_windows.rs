@@ -217,5 +217,8 @@ fn a_refused_folder_below_the_anchor_is_not_opened_around() {
     pretend_contained(true);
     let got = checked_open(&dir.input().join("f"), CAP);
     pretend_contained(false);
-    assert!(got.is_err(), "the read went around the refused folder");
+    // The walk's own refusal of `in/` (`ERROR_ACCESS_DENIED`), not a full-path open's.
+    let e = got.expect_err("the read went around the refused folder");
+    assert_eq!(reason(&e), "io", "{e:?}");
+    assert_eq!(e.details["cause"], "5", "{e:?}");
 }

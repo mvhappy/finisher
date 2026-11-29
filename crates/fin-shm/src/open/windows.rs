@@ -19,9 +19,10 @@
 //! same leaf open and the same final-path check, so a link anywhere on the way is still `Link`.
 //! A path through an anchor never does: a refusal there (of the anchor or below it) stands.
 //!
-//! The final path is compared without case only where the name the file was opened by keeps
-//! the requested spelling (`spelling.rs`): a junction to a sibling that differs only in case,
-//! in a case-sensitive folder, is `Link`.
+//! The final path must be the requested one exactly, but for the volume part's case
+//! (`spelling.rs`): a junction to a sibling that differs only in case, in a case-sensitive
+//! folder, is `Link`, and so is a path spelled otherwise than on disk. The host hands out
+//! canonical paths (server data through the native real path, job directories resolved).
 //!
 //! The refusal tests for junctions and reparse points are `#[cfg(windows)]` and need a Windows
 //! run (`tests/refusals.rs`, `tests/anchor_windows.rs`).
@@ -41,11 +42,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
     FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_NAME_OPENED, FILE_READ_ATTRIBUTES,
-    FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK,
-    FileDispositionInfo, FileRenameInfo, GetFileInformationByHandle, GetFileType,
-    GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_EXISTING,
-    SetFileInformationByHandle,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, FileDispositionInfo, FileRenameInfo,
+    GetFileInformationByHandle, GetFileType, GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH,
+    MoveFileExW, OPEN_EXISTING, SetFileInformationByHandle,
 };
 
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
@@ -57,6 +57,9 @@ use crate::checks::{Facts, Fail, Kind, Reason, check_file};
 
 /// Nothing: a Windows move works on the checked handle itself.
 pub(crate) struct Anchor;
+
+/// A walk's held folders and the file's full verbatim path.
+type Walked = Result<(Vec<OwnedHandle>, Vec<u16>), Fail>;
 
 fn wide(s: &[u16]) -> Vec<u16> {
     let mut v = s.to_vec();
@@ -213,13 +216,22 @@ fn folders(path: &Path) -> Result<(Vec<Vec<u16>>, Vec<u16>), Fail> {
 /// and every directory segment below it without following a reparse point and without
 /// `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path. The handles
 /// have attribute access only, which is not share-checked: they do not stop a rename; the
-/// caller's final-path check (`check_final_path`) catches a redirected open.
-fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
-    let (dirs, name) = folders(path)?;
+/// caller's final-path check (`check_final_path`) catches a redirected open. Also answers whether
+/// it started at an anchor, looked up once: `open`'s full-path read is decided by it, so an
+/// anchor evicted meanwhile cannot change it.
+fn walk_anchored(path: &Path) -> (bool, Walked) {
+    let start = folders(path).map(|(dirs, name)| (anchor::start(&dirs), dirs, name));
+    match start {
+        Ok((start, dirs, name)) => (start.is_some(), walk_from(&dirs, &name, start)),
+        Err(f) => (false, Err(f)),
+    }
+}
+
+fn walk_from(dirs: &[Vec<u16>], name: &[u16], start: Option<(usize, (u64, u64))>) -> Walked {
     let mut held = Vec::with_capacity(dirs.len());
-    let cur = dirs[dirs.len() - 1].clone();
-    let mut below = &dirs[..];
-    if let Some((at, id)) = anchor::start(&dirs) {
+    let cur = &dirs[dirs.len() - 1];
+    let mut below = dirs;
+    if let Some((at, id)) = start {
         crate::hooks::walk_started(&dirs[at]);
         held.push(anchor::open(&dirs[at], id)?);
         below = &dirs[at + 1..];
@@ -256,19 +268,20 @@ fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
         }
         held.push(h);
     }
-    Ok((held, join(&cur, &name)))
+    Ok((held, join(cur, name)))
 }
 
-/// The handle's final path must be the walked one: exactly but for the volume's case, or
-/// without case while the name it was opened by is the walked one (`spelling.rs`). Nothing
-/// redirected the open.
+/// The handle's final path must be the walked one, exactly but for the volume part's case
+/// (`spelling.rs`): nothing redirected the open.
 fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
     use spelling::{Place, compare};
-    let opened = || final_path_as(h, FILE_NAME_OPENED);
     match compare(walked, &final_path(h)?) {
         Place::Same => Ok(()),
-        Place::CaseOnly if compare(walked, &opened()?) == Place::Same => Ok(()),
-        _ => Err(Fail::new(
+        Place::CaseOnly => Err(Fail::new(
+            Reason::Link,
+            "the path is spelled otherwise than on disk, or reached through a link to a sibling of that spelling",
+        )),
+        Place::Other => Err(Fail::new(
             Reason::Link,
             "the open was redirected away from the walked path",
         )),
@@ -277,20 +290,15 @@ fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
 
 /// The handle's final path (`GetFinalPathNameByHandleW`, normalised, with the DOS volume name).
 fn final_path(h: &impl AsRawHandle) -> Result<Vec<u16>, Fail> {
-    final_path_as(h, FILE_NAME_NORMALIZED)
-}
-
-/// [`final_path`] with `flags` (the DOS volume name, normalised or as opened).
-fn final_path_as(h: &impl AsRawHandle, flags: u32) -> Result<Vec<u16>, Fail> {
     let mut buf = vec![0u16; 512];
     loop {
-        // SAFETY: a valid handle and a buffer of `buf.len()` u16s; `VOLUME_NAME_DOS` is 0.
+        // SAFETY: a valid handle and a buffer of `buf.len()` u16s; flags 0 = normalised, DOS volume name.
         let n = unsafe {
             GetFinalPathNameByHandleW(
                 h.as_raw_handle() as HANDLE,
                 buf.as_mut_ptr(),
                 buf.len() as u32,
-                flags,
+                0,
             )
         };
         if n == 0 {
@@ -320,11 +328,12 @@ fn finish(h: OwnedHandle, walked: &[u16], held: Vec<OwnedHandle>) -> Result<Open
 }
 
 pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
-    let (held, full) = match walk(path) {
+    let (anchored, walked) = walk_anchored(path);
+    let (held, full) = match walked {
         Ok(w) => w,
         // A read the container's walk is refused with no anchor on the path: the file by its
         // full path, checked as below (`anchor::by_full_path`).
-        Err(f) if mode == Mode::Read && anchor::by_full_path(&f, &folders(path)?.0) => {
+        Err(f) if mode == Mode::Read && !anchored && anchor::by_full_path(&f) => {
             (Vec::new(), full_path(path)?)
         }
         Err(f) => return Err(f),
@@ -351,7 +360,7 @@ pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
 }
 
 pub(crate) fn create(path: &Path) -> Result<Opened, Fail> {
-    let (held, full) = walk(path)?;
+    let (held, full) = walk_anchored(path).1?;
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     let flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
     let h = create_file(
@@ -367,7 +376,7 @@ pub(crate) fn create(path: &Path) -> Result<Opened, Fail> {
 /// Makes the directory `path` names below the checked walk; one already there is kept when it
 /// is a real directory (a retried attempt's), refused when it is a reparse point or a file.
 pub(crate) fn create_dir(path: &Path) -> Result<(), Fail> {
-    let (held, full) = walk(path)?;
+    let (held, full) = walk_anchored(path).1?;
     let p = wide(&full);
     // SAFETY: a NUL-terminated wide string; default security attributes.
     if unsafe { CreateDirectoryW(p.as_ptr(), std::ptr::null()) } == 0 {
