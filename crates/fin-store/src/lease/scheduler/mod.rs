@@ -204,11 +204,15 @@ enum Failed {
 /// and a lease joining it would be fenced with it right after it was taken.
 pub(crate) fn join(who: &Who<'_>, lock: Option<&BeatLock>) -> Result<Arc<Handle>, Busy> {
     let key = (spelling(who.dot), who.own.to_string(), who.run.to_string());
+    // Declared before the guard, so dropped after it: a table's last `Arc` runs its `Drop`,
+    // which takes `tables()`.
+    let old: Option<Arc<Handle>>;
     let mut t = super::clock::lock(tables());
-    if let Some(h) = t.get(&key).and_then(Weak::upgrade)
+    old = t.get(&key).and_then(Weak::upgrade);
+    if let Some(h) = &old
         && h.shared.deadline().is_ok()
     {
-        return Ok(h);
+        return Ok(h.clone());
     }
     let (held, shortcut) = match lock {
         None => (None, false),

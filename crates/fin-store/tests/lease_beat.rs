@@ -620,9 +620,11 @@ fn an_acquisition_never_joins_a_table_past_its_deadline() {
     let br1 = take(&a, OTHER, "br1").expect("a fresh acquisition");
     let t2 = table(&*br1);
     assert!(!Arc::ptr_eq(&t2, &t), "a successor table");
+    assert_eq!(t.held(), 1, "br1 is not in the overdue table");
     assert!(t.lost().is_some_and(|r| r.contains("self-fenced")));
     go.send(()).unwrap();
-    assert!(main.quick_check().is_err());
+    let lost = main.quick_check().unwrap_err();
+    assert!(lost.reason.contains("self-fenced"), "{lost:?}");
     t2.wait_attempts(1);
     assert_eq!(br1.quick_check(), Ok(1));
 }
