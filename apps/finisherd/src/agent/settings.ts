@@ -82,6 +82,8 @@ export interface AgentSettings {
 /** `agents.claudeCode` (plan 7D Decision 22): where the CLI is, and whether it may be used. */
 export interface ClaudeCodeSettings {
   readonly path?: string;
+  /** The CLI's home (`CLAUDE_CONFIG_DIR`'s override, #874): absolute or `~/`; checked by `cli-home-core.ts`. */
+  readonly home?: string;
   readonly enabled: boolean;
   /**
    * Charge a plan sign-in's money against money budgets (spec §13.1 "unless the user asks";
@@ -101,8 +103,11 @@ export const CLAUDE_CODE_DEFAULT: ClaudeCodeSettings = { enabled: true };
 /** What a CLI's settings read as when they cannot be used: off (fail closed). */
 const CLI_OFF = { enabled: false } as const;
 
-/** `agents.codex` (plan 7E Task 6): the bundled Codex has no path setting (§4.6), only these. */
+/** `agents.codex` (plan 7E Task 6; #874: the user's Codex, `path` and `home` as Claude Code's). */
 export interface CodexSettings {
+  readonly path?: string;
+  /** The CLI's home (`CODEX_HOME`'s override, #874). */
+  readonly home?: string;
   readonly enabled: boolean;
   /** As `ClaudeCodeSettings.chargePlanMoney`. */
   readonly chargePlanMoney?: boolean;
@@ -157,25 +162,36 @@ function readClaudeCode(v: unknown, problems: string[]): ClaudeCodeSettings {
     problems.push("agents.claudeCode must be an object");
     return CLI_OFF;
   }
-  // A leading `~/` is this account's home (#874).
-  const path = typeof v.path === "string" && v.path !== "" ? expandHome(v.path) : undefined;
-  if (v.path !== undefined && path === undefined) problems.push("agents.claudeCode.path must be a path");
   return {
-    ...(path === undefined ? {} : { path }),
+    ...readPaths(v, "agents.claudeCode", problems),
     ...readCliKeys(v, "agents.claudeCode", problems),
     ...readFlag(v, "autoMode", "agents.claudeCode", false, problems),
     ...readFlag(v, "bashSandbox", "agents.claudeCode", true, problems),
   };
 }
 
-/** `agents.codex`, as `readClaudeCode` without a path. */
+/**
+ * `path` and `home` (#874): a leading `~/` is this account's home; any other string is kept as
+ * written (a relative one is refused where it is used, so the problem names its source).
+ */
+function readPaths(v: Record<string, unknown>, name: string, problems: string[]): { path?: string; home?: string } {
+  const out: { path?: string; home?: string } = {};
+  for (const k of ["path", "home"] as const) {
+    const x = typeof v[k] === "string" && v[k] !== "" ? expandHome(v[k] as string) : undefined;
+    if (v[k] !== undefined && x === undefined) problems.push(`${name}.${k} must be a path`);
+    if (x !== undefined) out[k] = x;
+  }
+  return out;
+}
+
+/** `agents.codex`, as `readClaudeCode`. */
 function readCodex(v: unknown, problems: string[]): CodexSettings {
   if (v === undefined) return CODEX_DEFAULT;
   if (!isObject(v)) {
     problems.push("agents.codex must be an object");
     return CLI_OFF;
   }
-  return { ...readCliKeys(v, "agents.codex", problems), ...readFlag(v, "guardian", "agents.codex", false, problems) };
+  return { ...readPaths(v, "agents.codex", problems), ...readCliKeys(v, "agents.codex", problems), ...readFlag(v, "guardian", "agents.codex", false, problems) };
 }
 
 /** How far sessions spread (7B Decisions 17, 19). */

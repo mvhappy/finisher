@@ -74,6 +74,7 @@ import { claudeSearch } from "./claude/locate.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualStartWarnings } from "./claude/residuals.ts";
 import { CodexAdapter } from "./codex/adapter.ts";
 import { codexProviderInfo, detectCodex } from "./codex/detect.ts";
+import { codexSearch } from "./codex/locate.ts";
 import { type CodexAccess, CodexModelCache, codexAccess, withCodexPricing } from "./codex/models.ts";
 import { probeCodex, sharedCodexProbe } from "./codex/probe.ts";
 import { remainingIn } from "./claude/usage.ts";
@@ -352,13 +353,15 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // Claude Code is looked up on the login `PATH` first (#874, `claude/locate.ts`): the line and a session's start alike.
     const claudeLookup = claudeSearch(sandboxDeps.platform ?? process.platform, { loginPath });
     const claudeInfo = () => claudeProviderInfo({ sandbox: sandboxDeps, residuals, search: claudeLookup });
-    const codexInfo = () => codexProviderInfo({ sandbox: sandboxDeps });
+    // Codex likewise (#874, owner decision A): the user's own, on the login `PATH` first (`codex/locate.ts`).
+    const codexLookup = codexSearch(sandboxDeps.platform ?? process.platform, { loginPath });
+    const codexInfo = () => codexProviderInfo({ sandbox: sandboxDeps, search: codexLookup });
     // One probe run per binary and mode at a time, for planning's seed (#834) and the adapter's
     // open alike; the mode is the one the adapter's process start reads (AM-1).
     const codexProbe = sharedCodexProbe((binary, mode) => probeCodex({ sandbox: sandboxDeps, binary, os: sandboxDeps.platform ?? process.platform, mode }));
     const codexSeed = Effect.gen(function* () {
-      const found = yield* detectCodex({ sandbox: sandboxDeps });
-      yield* codexProbe(found.path, codexGuardian(codexSettings(serverData)) ? "auto" : "manual");
+      const found = yield* detectCodex({ sandbox: sandboxDeps, search: codexLookup });
+      yield* codexProbe(found.real ?? found.path, codexGuardian(codexSettings(serverData)) ? "auto" : "manual");
     });
     const codex = codexWiring(() => Effect.runPromise(codexInfo()), serverData, undefined, () => Effect.runPromise(Effect.result(codexSeed)).then((r) => (r._tag === "Failure" ? Promise.reject(r.failure) : undefined)));
     const admin = new AgentAdmin({
@@ -434,7 +437,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const attribution = new ShellAttribution({ index: indexOf(() => finIndex(finPath)), finPath, shellTools: new Set([...shellToolsOf("claudeCode"), ...shellToolsOf("codex")]) });
     adapters.set("claudeCode", ClaudeCodeAdapter({ attribution, sandbox: sandboxDeps, search: claudeLookup, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, heldRoots: heldFramesRoots(serverData), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // Codex (plan 7E Task 10): the same, on `agents.codex.enabled`; its instances feed `codex.cache`.
-    adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, probe: codexProbe, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), catalogue, chargePlanMoney: () => codexSettings(serverData).chargePlanMoney === true, providerTurns: core.store.providerTurns, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
+    adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, search: codexLookup, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, probe: codexProbe, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), catalogue, chargePlanMoney: () => codexSettings(serverData).chargePlanMoney === true, providerTurns: core.store.providerTurns, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).
     checkRoleTopics(roles, BUNDLED_TOPICS);
     const environment: SessionEnvironment = sessionEnvironment({ roles, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });

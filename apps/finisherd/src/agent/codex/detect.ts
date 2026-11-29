@@ -1,10 +1,18 @@
 // Codex's detection, its line in `agent.providers` and the sign-in commands (plan 7E Task 6,
 // Decisions 1, 8, 11, 20, 21; Owner Q7(a)).
 //
-// - **The binary** is the bundled one (`pin.ts` `codexBinary()`): there is no `agents.codex.path`.
-//   Not bundled is `PROVIDER_UNAVAILABLE {reason: notBundled}`.
+// - **The binary** is the user's own `codex` (#874, owner decision A of 2026-11-29; `locate.ts`):
+//   `agents.codex.path`, else the login `PATH`, the server's own, then the usual install folders,
+//   trust-checked; a test-hooks build's `FIN_CODEX_BIN` replaces the search (`pin.ts`). Not found
+//   is `PROVIDER_UNAVAILABLE {reason: notOnPath}` with the install hint. Detection resolves it and
+//   takes its identity; a launch runs that file and refuses another (`cli/locate.ts` `checkProbed`).
 // - **The version**: `codex --version` must print `codex-cli <x.y.z>` within 10 s (anything else is
-//   `PROVIDER_PROTOCOL`) and equal the pin (`PROVIDER_VERSION {version, pinned}`).
+//   `PROVIDER_PROTOCOL`). **Drift against the pin** (`pin.ts`, the tested version): the same runs;
+//   a newer one runs with the line's `untestedVersion` warning and a session's `notice
+//   {untestedVersion}` once per version per server (`notices.ts`); an older one is
+//   `PROVIDER_VERSION {version, pinned}`, and a newer one whose handshake below (`initialize`, then
+//   `account/read`) fails or does not decode through `rpc.ts` is `PROVIDER_PROTOCOL {version,
+//   pinned, reason: "handshake"}`, both naming the two versions.
 // - **Signed in**: a short app-server (`initialize`, `initialized`, `account/read`, then stdin
 //   closed) with the launch plan's session-independent `-c` flags and the `--disable`s of a role
 //   without commands in manual mode (`launch.ts` `DETECT_CONFIG`, `DETECT_FEATURES`: Decision 6's
@@ -22,8 +30,7 @@
 // nothing in the CLI's home**: only the CLI reads it; the sign-in commands are printed for a
 // person, the CLI's own `login` with no variable or directory (Decision 21 as amended).
 import { homeOverlapProblem } from "../cli-overlap.ts";
-import { realpathSync, statSync } from "node:fs";
-import { dirname } from "node:path";
+import { realpathSync } from "node:fs";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
@@ -33,7 +40,10 @@ import { accountChanged, accountKey, accountProblem, accountsOf, type AuthStatus
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { type CodexSettings, codexSettings } from "../settings.ts";
 import { appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
-import { type PinDeps, codexBinary, defaultPinDeps } from "./pin.ts";
+import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
+import { type CliIdentity, type CliSearch, cliIdentity, invalidateCliSearch } from "../cli/locate.ts";
+import { codexInstallRead } from "./install.ts";
+import { codexNotInstalled, locateCodex } from "./locate.ts";
 import { codexRpc } from "./rpc.ts";
 import type { ResultOf } from "./rpc.ts";
 
@@ -60,10 +70,17 @@ export const CODEX_CAPABILITIES: Capabilities = {
 };
 
 export interface CodexDetection {
-  /** The bundled binary. */
+  /** The user's Codex as found (a `PATH` entry, the setting or `FIN_CODEX_BIN`), links not resolved. */
   readonly path: string;
+  /** `path` resolved: the file probed, and the one a launch runs (review of 014e68664). */
+  readonly real?: string;
+  /** `real`'s identity when probed: a launch refuses another (`checkProbed`). */
+  readonly identity?: CliIdentity;
   readonly version: string;
+  /** The tested version (the drift reference, `pin.ts`). */
   readonly pinned: string;
+  /** Newer than `pinned`: it runs, with the `untestedVersion` warning and notice. */
+  readonly untested?: true;
   /** `null` when `account/read` gave no usable answer (`problem` says why). */
   readonly signedIn: boolean | null;
   /** `chatgpt`, `apiKey`, `amazonBedrock` or `gcp`. */
@@ -83,8 +100,15 @@ export interface CodexDetectDeps {
   readonly sandbox: SessionSandboxDeps;
   /** `agents.codex` (default: read from `settings.json` at each call). */
   readonly settings?: () => CodexSettings;
-  /** Where the binary is looked for (default: the server's; tests). */
+  /** The pin and `FIN_CODEX_BIN` (default: the server's; tests). */
   readonly pin?: PinDeps;
+  /** The server's own `PATH` (default: this process's), searched after the login `PATH`. */
+  readonly pathEnv?: string;
+  /** The login `PATH` and the fallback folders (`codexSearch`; default: neither). */
+  readonly search?: CliSearch;
+  readonly platform?: NodeJS.Platform;
+  readonly isFile?: (p: string) => boolean;
+  readonly trust?: (p: string) => string | undefined;
   readonly timeoutMs?: number;
   /** The clock for the account cache (default `Date.now`; tests). */
   readonly now?: () => number;
@@ -92,7 +116,39 @@ export interface CodexDetectDeps {
 
 const sync = <A>(f: () => A): Effect.Effect<A, FinError> => Effect.try({ try: f, catch: (e) => e as FinError });
 const problemOf = (e: FinError) => ({ code: e.code, message: e.message, ...(e.fix === undefined ? {} : { fix: e.fix }) });
-const reinstall = "reinstall Finisher";
+const reinstall = "reinstall Codex (`npm install -g @openai/codex`)";
+
+/** `x.y.z` against `b`: negative when older. */
+export function compareCodexVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let n = 0; n < 3; n++) {
+    const d = (pa[n] ?? 0) - (pb[n] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/** An older Codex than the tested one (module docs). */
+export const codexTooOld = (version: string, pinned: string) =>
+  finError("PROVIDER_VERSION", `Codex ${version} is older than ${pinned}, the version this Finisher is tested with`, { harness: HARNESS, version, pinned }, `update Codex to ${pinned} or later (\`npm install -g @openai/codex\`)`);
+
+/** A newer Codex whose handshake failed or did not decode (module docs). */
+export const codexDrifted = (version: string, pinned: string, cause: FinError) =>
+  finError(
+    "PROVIDER_PROTOCOL",
+    `Codex ${version} does not answer as ${pinned}, the version this Finisher is tested with, does (${cause.message})`,
+    { harness: HARNESS, version, pinned, reason: "handshake" },
+    `install Codex ${pinned} (\`npm install -g @openai/codex@${pinned}\`), or a Finisher tested with ${version}`,
+  );
+
+/** The line's warning for a newer Codex than the tested one. */
+export const untestedWarning = (version: string, pinned: string) => ({
+  code: "untestedVersion",
+  message: `untested Codex version ${version}, tested with ${pinned}`,
+  details: { harness: HARNESS, version, pinned },
+  fix: `install Codex ${pinned} to run the tested version`,
+});
 
 /** The version in `--version`'s output; `PROVIDER_PROTOCOL` when it does not match. */
 export function parseCodexVersion(stdout: string): string {
@@ -234,6 +290,7 @@ const flights = new Map<string, Promise<Exit.Exit<Answer, FinError>>>();
  */
 export function invalidateCodexDetection(): void {
   generation++;
+  invalidateCliSearch();
   versions.clear();
   accounts.clear();
   flights.clear();
@@ -244,9 +301,9 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
   const now = deps.now ?? Date.now;
   const accountKeyOf = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
   // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
-  // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
-  // The bundled directory is read, as for a session (`adapter.ts`): it holds only the pin's kept files.
-  const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead: [dirname(real)], ...(cliHome ? { cliHome: true as const } : {}) });
+  // Its install is read, as for a session (`install.ts`).
+  const extraRead = codexInstallRead(real, deps.platform ?? deps.sandbox.platform ?? process.platform);
+  const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, ...(cliHome ? { cliHome: true as const } : {}) });
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
@@ -263,7 +320,8 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
           version = yield* sync(() => parseCodexVersion(out));
           if (key !== undefined && gen === generation) versions.set(key, version);
         }
-        if (version === pinned && answer === undefined) {
+        // An older one is refused before anything else runs.
+        if (compareCodexVersions(version, pinned) >= 0 && answer === undefined) {
           const readAt = Date.now();
           const read = yield* Effect.result(
             sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned), DETECT_FEATURES))).pipe(
@@ -278,37 +336,35 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
           fresh = true;
         }
       }
-      if (version !== pinned) {
-        return yield* Effect.fail(finError("PROVIDER_VERSION", `Codex ${version} is not the pinned ${pinned}`, { harness: HARNESS, version, pinned }, reinstall));
-      }
-      return { version, ...answer!, ...(fresh ? { fresh } : {}) };
+      const drift = compareCodexVersions(version, pinned);
+      if (drift < 0) return yield* Effect.fail(codexTooOld(version, pinned));
+      // A newer Codex is trusted only as far as its handshake decodes (module docs).
+      if (drift > 0 && answer!.problem?.code === "PROVIDER_PROTOCOL") return yield* Effect.fail(codexDrifted(version, pinned, answer!.problem));
+      return { version, ...answer!, ...(drift > 0 ? { untested: true as const } : {}), ...(fresh ? { fresh } : {}) };
     }),
   );
 }
 
 /**
- * Finds the bundled Codex, reads its version (`PROVIDER_VERSION {version, pinned}` unless it is
- * the pin) and whether it is signed in. Runs it in a host sandbox (twice at most; answers are
+ * Finds the user's Codex, reads its version (drift against the pin, module docs) and whether it is signed in. Runs it in a host sandbox (twice at most; answers are
  * reused); reads nothing under `providers/`.
  */
 export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection, FinError> {
   return Effect.gen(function* () {
     const pin = deps.pin ?? defaultPinDeps();
-    const path = yield* sync(() => codexBinary(pin));
+    const settings = (deps.settings ?? (() => codexSettings(deps.sandbox.serverData)))();
+    const path = yield* Effect.tryPromise({ try: () => findCodex(deps, settings, pin), catch: (e) => e as FinError });
     const real = yield* sync(() => {
       try {
         return realpathSync(path);
       } catch {
-        throw finError("PROVIDER_UNAVAILABLE", "Codex is not bundled with this build: its binary is gone", { harness: HARNESS, provider: HARNESS, reason: "notBundled" });
+        throw codexNotInstalled("pathMissing");
       }
     });
-    let key: string | undefined;
-    try {
-      const st = statSync(real);
-      key = `${real}\0${st.mtimeMs}\0${st.size}`;
-    } catch {
-      key = undefined; // Unreadable here: run it every time.
-    }
+    // Taken before the probe: a launch runs `real` only while it is still this file.
+    const identity = cliIdentity(real);
+    // Unreadable here: run it every time.
+    const key = identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.mtimeMs}\0${identity.size}`;
     const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);
     if (flight === undefined) {
@@ -323,7 +379,26 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
     }
     const r = yield* Effect.promise(() => flight);
     const d = yield* r;
-    return { path, pinned: pin.version, ...d } satisfies CodexDetection;
+    return { path, real, ...(identity === undefined ? {} : { identity }), pinned: pin.version, ...d } satisfies CodexDetection;
+  });
+}
+
+/** The user's Codex (module docs): `FIN_CODEX_BIN` in a test-hooks build, else the search. */
+export function findCodex(deps: Omit<CodexDetectDeps, "sandbox"> & { sandbox?: Pick<SessionSandboxDeps, "platform"> }, settings: CodexSettings, pin: PinDeps = deps.pin ?? defaultPinDeps()): Promise<string> {
+  try {
+    const dev = devCodexBinary(pin);
+    if (dev !== undefined) return Promise.resolve(dev);
+  } catch (e) {
+    return Promise.reject(e);
+  }
+  const platform = deps.platform ?? deps.sandbox?.platform ?? process.platform;
+  return locateCodex({
+    setting: settings.path,
+    ownPath: deps.pathEnv ?? process.env.PATH ?? process.env.Path,
+    platform,
+    ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }),
+    ...(deps.trust === undefined ? {} : { trust: deps.trust }),
+    ...(deps.search === undefined ? {} : { search: deps.search }),
   });
 }
 
@@ -339,18 +414,20 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
     const settings = (deps.settings ?? (() => codexSettings(deps.sandbox.serverData)))();
     const base = { harness: HARNESS, capabilities: CODEX_CAPABILITIES, enabled: settings.enabled } as const;
     if (!settings.enabled) {
-      let found = false;
-      try {
-        codexBinary(deps.pin ?? defaultPinDeps());
-        found = true;
-      } catch {
-        found = false;
-      }
-      return Effect.succeed<ProviderInfo>({
-        ...base,
-        detected: found,
-        problem: { code: "PROVIDER_UNAVAILABLE", message: "Codex is off on this server", fix: "set agents.codex.enabled to true in settings.json" },
-      });
+      return Effect.promise(() =>
+        findCodex(deps, settings).then(
+          () => true,
+          () => false,
+        ),
+      ).pipe(
+        Effect.map(
+          (found): ProviderInfo => ({
+            ...base,
+            detected: found,
+            problem: { code: "PROVIDER_UNAVAILABLE", message: "Codex is off on this server", fix: "set agents.codex.enabled to true in settings.json" },
+          }),
+        ),
+      );
     }
     return detectCodex({ ...deps, settings: () => settings }).pipe(
       Effect.map((d): ProviderInfo => {
@@ -379,7 +456,7 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
           ...(d.authMethod === undefined ? {} : { authMethod: d.authMethod }),
           ...(d.planType === undefined ? {} : { planType: d.planType }),
           ...(accountHash === undefined ? {} : { accountHash }),
-          ...(d.warnings === undefined ? {} : { warnings: d.warnings }),
+          ...(d.warnings === undefined && d.untested !== true ? {} : { warnings: [...(d.warnings ?? []), ...(d.untested === true ? [untestedWarning(d.version, d.pinned)] : [])] }),
           ...(problem === undefined ? {} : { problem: problemOf(problem) }),
         };
       }),
@@ -418,7 +495,7 @@ const CRED_VARS = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPE
 const WHERE = "# It signs in the Codex home finisherd runs on: ~/.codex, or the CODEX_HOME set in finisherd's environment (set it here the same way).";
 
 /**
- * The commands a person runs in a terminal on the server to sign the bundled Codex in (`login`,
+ * The commands a person runs in a terminal on the server to sign the user's Codex in (`login`,
  * and its `--device-auth` variant for a headless server) or out (`logout`): the CLI's own flow
  * into its own home (Decision 21 as amended, spec §8.6.1), with no variable, store override,
  * `umask` or directory; a sign-in made with the user's own `codex` works the same. Unix: the CLI
@@ -443,12 +520,16 @@ export function codexSigninCommands(verb: "login" | "logout", i: { path: string;
 }
 
 /**
- * `finisherd provider signin|signout codex`: the bundled binary and the commands for it. Runs
- * nothing and opens nothing (the CLI's home is the CLI's); throws `PROVIDER_UNAVAILABLE` when not bundled.
+ * `finisherd provider signin|signout codex`: the user's Codex as the server finds it, and the
+ * commands for it. Runs nothing and opens nothing (the CLI's home is the CLI's); rejects `PROVIDER_UNAVAILABLE`.
  */
-export function codexSigninLines(serverData: string, verb: "login" | "logout", o: { platform?: NodeJS.Platform; pin?: PinDeps; settings?: CodexSettings } = {}): string[] {
+export async function codexSigninLines(
+  serverData: string,
+  verb: "login" | "logout",
+  o: { platform?: NodeJS.Platform; pin?: PinDeps; settings?: CodexSettings; pathEnv?: string; isFile?: (p: string) => boolean; search?: CliSearch; path?: string } = {},
+): Promise<string[]> {
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? codexSettings(serverData);
-  const path = codexBinary(o.pin ?? defaultPinDeps());
+  const path = o.path ?? (await findCodex({ ...o, platform }, settings));
   return codexSigninCommands(verb, { path, platform, enabled: settings.enabled });
 }

@@ -34,6 +34,7 @@ import { sandboxMode } from "../sandbox-input.ts";
 import { currentSandboxStatus } from "../../sandbox/status.ts";
 import { sessionDirs } from "../session-dirs.ts";
 import { type CodexLaunch, codexLaunch, codexPinFacts } from "./launch.ts";
+import { codexInstallRead } from "./install.ts";
 import { finServerKind, type ProofResult, runProof } from "./probe-proof.ts";
 import { type AgentPlaces, checkAgentRoots, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, configPaths, type InstanceFacts, instancePaths, isPlaces, listPaths, type Placer, threadStartRefused, versionError } from "./probe-check.ts";
 import { placerFor } from "./agent-places.ts";
@@ -340,7 +341,7 @@ export function probeCodex(deps: CodexProbeDeps): Effect.Effect<CodexProbeResult
   });
 }
 /** A probe of `binary` in `mode` (`probeCodex` with the server's sandbox). */
-export type CodexProbeRun = (binary: string, mode: CodexMode) => Effect.Effect<CodexProbeResult, FinError>;
+export type CodexProbeRun = (binary: string, mode: CodexMode, version?: string) => Effect.Effect<CodexProbeResult, FinError>;
 
 /**
  * `probe` with one run at a time per `(binary, mode)`: callers at once (planning's seed, #834, and
@@ -352,12 +353,12 @@ export type CodexProbeRun = (binary: string, mode: CodexMode) => Effect.Effect<C
  */
 export function sharedCodexProbe(probe: CodexProbeRun): CodexProbeRun {
   const flights = new Map<string, Promise<Exit.Exit<CodexProbeResult, FinError>>>();
-  return (binary, mode) =>
+  return (binary, mode, version) =>
     Effect.gen(function* () {
-      const key = `${binary}\0${mode}`;
+      const key = `${binary}\0${mode}\0${version ?? ""}`;
       let flight = flights.get(key);
       if (flight === undefined) {
-        const started = Effect.runPromiseExit(probe(binary, mode));
+        const started = Effect.runPromiseExit(probe(binary, mode, version));
         flight = started;
         flights.set(key, started);
         void started.finally(() => {
