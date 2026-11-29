@@ -18,15 +18,13 @@ granted sources (originals, library files, cache entries).
   failed only on the clip original (fin-library root open denied): fixed by the leaf open.
 
 ## Next step
-- PC rerun, merged with l4-189: `cargo test -p fin-shm --test anchor_windows --test
+- PC rerun (l4-189 merged in via sp4c-edit-breadth): `cargo test -p fin-shm --test anchor_windows --test
   contained_read_windows --test refusals --test commit_confined_windows`, `cargo test -p
   fin-library --test open_contained_windows --test open_windows --test open_absolute`, then
-  `cargo test --release -p fin-workers --features test-hooks --test media_sandbox_windows -- --ignored`.
+  `cargo test --release -p fin-workers --features test-hooks --test media_sandbox_windows` (no longer ignored).
   New PC-only checks: case tests (`a_path_spelled_in_another_case_opens` proves the
   FILE_NAME_OPENED assumption; SKIP lines if fsutil setCaseSensitiveInfo is missing), swap
   between the leaf opens, anchor gating (icacls deny).
-- l4-189 lands first: then `container_support::Granted` passes `a.inherit`; drop `#[ignore]` on
-  media_sandbox_windows once it passes.
 - Plugins: SDK `checked_open` reads now take the full-path read; its `create_output` in `out/`
   still walks from the volume root (no anchor): check on Windows before filing.
 
@@ -34,5 +32,7 @@ granted sources (originals, library files, cache entries).
 - None.
 
 ## Last verification
+- 2026-11-29 after merge (Linux): 389 passed; clippy linux + windows-msvc clean; fmt clean;
+  fin-workers windows `cargo check --tests` blocked by C deps (thorvg, dav1d) on Linux.
 - 2026-11-29 (Linux): cargo test -p fin-shm -p fin-library -p fin-sandbox 388 passed; clippy
   -D warnings linux and x86_64-pc-windows-msvc (CARGO_FEATURE_PURE=1); fmt clean; gates 60/60.
