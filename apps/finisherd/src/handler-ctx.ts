@@ -44,6 +44,7 @@ import { mediaCapabilities } from "./media/caps.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { refreshPolicy } from "./media/refresh-wiring.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
+import { libraryStageGate } from "./analysis/stage-gate.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import type { AnalysesService } from "./analysis/api.ts";
 import { locateOrt } from "./analysis/ort.ts";
@@ -202,7 +203,9 @@ export const makeHandlerCtx = Effect.gen(function* () {
   // Then command rules (7B Task 2), for agent principals only; a person's allow is a one-time grant (Task 5).
   // Then protected branches (5E Task 6), for every principal without `branch.protected`.
   // Then the `PreCommand` and `PreMerge` hooks (7F Task 7): a rule's deny or ask comes first.
-  const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, lifts: agentRuntime.lifts, minutes: renderMinutes(registry), naming: agentRuntime.naming, plugins: agentRuntime.pluginRecords }), ...agentRuntime.hookWiring.policies];
+  // An agent's `library.set` that would turn on a stage able to send data out is refused (8J Task 4 review).
+  const stageGate = libraryStageGate({ records: agentRuntime.pluginRecords, registered: (name) => library.stages.registered(name) });
+  const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, stageGate, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, lifts: agentRuntime.lifts, minutes: renderMinutes(registry), naming: agentRuntime.naming, plugins: agentRuntime.pluginRecords }), ...agentRuntime.hookWiring.policies];
   // A running session's rule ask becomes a durable card (7B Task 4): `APPROVAL_PENDING`.
   const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);
   /** An agent session's default branch, for `auth.whoami` (Decision 14a); none for any other principal. */

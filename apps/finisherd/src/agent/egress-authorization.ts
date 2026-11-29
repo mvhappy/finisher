@@ -4,7 +4,7 @@
 //
 // - **The authorization** is the plugin id, its installed version, the digest of its granted
 //   permissions (`grantsDigest`: every grant, canonical JSON, sorted) and the entry point the
-//   call names (`fetch` of `plugin:<id>/fetch`, `analyze:<analyzer>`, `stage:<analyzer>:<library>`).
+//   call names (`fetch` of `plugin:<id>/fetch`, `analyze:<analyzer>`).
 //   `commandRules` makes one for an agent's call it lets through whose per-plugin name resolves
 //   (`rules-plugin-holds.ts`); the chain hands it to the handler (`ChainOptions.authorization`),
 //   never through a payload.

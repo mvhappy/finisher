@@ -173,8 +173,14 @@ export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, 
     const { id, version } = splitVia(viaPlugin(job));
     const row = installed(id);
     if (row === undefined) return { error: finError("PLUGIN_NOT_FOUND", `${id} is not installed`, { plugin: id }) };
-    // Jobs of another version (an update switched the row) never start the new one's code.
-    if (row.version !== version) return { error: finError("PLUGIN_NOT_FOUND", `${id}@${version} is not the installed version`, { plugin: id, version, installed: row.version }) };
+    // Jobs of another version (an update switched the row) never start the new one's code. A job
+    // an agent's call was decided for (its retry after the update too) says the plugin changed:
+    // the call is decided again for the plugin as it is now (8J Task 4 review).
+    if (row.version !== version) {
+      const decided = egressOfJob(job);
+      if (decided !== undefined) return { error: pluginChanged(decided, `version ${row.version}, decided on ${decided.version}`) };
+      return { error: finError("PLUGIN_NOT_FOUND", `${id}@${version} is not the installed version`, { plugin: id, version, installed: row.version }) };
+    }
     const refused = unusable(row, scopesOfJob(job), looped) ?? (records === undefined ? undefined : egressRefusal(job, id, records));
     return refused === undefined ? { row } : { error: refused };
   } catch (e) {

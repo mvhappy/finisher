@@ -3,13 +3,18 @@
 // (`support/plugin-command-rig.ts`), asserting that no plugin job is submitted before a person
 // was asked.
 // - Dry runs: M5 asks before a dry run's dispatch; a transaction-only ask keeps the dry run's pass.
-// - Library stages: an agent's `library.set` that activates a `net` plugin's stage asks, named
-//   per plugin and library, before the pump submits anything.
+// - Library stages: an agent's `library.set` that activates a `net` or `secrets` plugin's stage not
+//   ticked "agents may call this plugin unasked", or a stage the server cannot resolve, is refused
+//   (`HUMAN_ONLY`) before the pump submits anything; a person's change is not.
 // - Drift: the handler refuses a plugin that is not the decided one; the job carries the decision
 //   and the plugin host checks it at dispatch; an agent's undecided job is checked again; the
-//   admission refuses an agent's plugin job without the check.
-// - Double ask: one approval of a run covers its own commit (a host-only authorization), other
-//   transaction rules still apply, and a grant is spent once plugin code may have run.
+//   admission refuses an agent's plugin job without the check; a retry across a version update
+//   is `pluginChanged`.
+// - Egress stands alone: a higher layer's ask that names the card never drops the egress ask (dry
+//   runs included); the card names both.
+// - Double ask: one approval of a run covers its own commit (a host-only authorization) for
+//   `default.plugin-egress` alone; other rules, `pluginHolds` ones too, still apply, and a grant is
+//   spent once plugin code may have run.
 // - Remembered lifts are bound to the approved egress.
 // - Name order: a higher layer's rule on an old name wins over the default ask; hooks still match it.
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +39,7 @@ import type { PluginRecord, PluginRecords } from "../src/agent/rules-plugin-hold
 import "../src/agent/store.ts";
 import { type AnalyzerRow, setAnalyzerSource } from "../src/analysis/choose.ts";
 import { stageNameOf } from "../src/analysis/stage-name.ts";
+import { libraryStageGate } from "../src/analysis/stage-gate.ts";
 import type { GrantPort } from "../src/agent/approvals.ts";
 import type { PolicyInput, PolicyRule } from "../src/chain/policy.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
@@ -138,48 +144,143 @@ describe("dry runs (finding 1)", () => {
   });
 });
 
-describe("library stages (finding 2)", () => {
+describe("egress asked whichever rule names the card (round 2, item 1)", () => {
+  const local: Rule = { id: "local.runs", effect: "ask", command: "rpc:plugin.command.run", layer: "local", source: "agent.rules.add", createdAt: 1 };
+  const withLocal = () => production({ source: () => ({ layers: () => ({ rules: [...DEFAULT_RULES, local], projects: new Map() }) }) });
+
+  test("egress_required_under_higher_layer_ask_dry_run: a local ask wins the card, and the dry run of an unticked net plugin still asks, naming both", async () => {
+    const r = await rig({ policies: withLocal() });
+    const reason = asked(await run(r, "edit", { out: emptyTx }, { dryRun: true }));
+    expect(reason).toContain("local.runs");
+    expect(reason).toContain("default.plugin-egress");
+    expect(jobsOf(r)).toHaveLength(0);
+    // Not a dry run: the same one card names both.
+    const again = asked(await run(r, "look", { out: dataOut }));
+    expect(again).toContain("local.runs");
+    expect(again).toContain("default.plugin-egress");
+    expect(jobsOf(r)).toHaveLength(0);
+  });
+
+  test("egress_ticked_keeps_dry_run_pass: with the plugin ticked, the local ask alone keeps the dry run's pass", async () => {
+    const r = await rig({ agentsUnasked: true, policies: withLocal() });
+    expect(value(await run(r, "edit", { out: emptyTx }, { dryRun: true }))).toMatchObject({ outcome: "data", ops: [] });
+    expect(jobsOf(r)).toHaveLength(1);
+  });
+
+  test("egress_card_names_both: the ask carries the egress binding and the decided plugin beside the winning rule", async () => {
+    const recs: PluginRecords = { of: () => ({ version: "1.0.0", perms: ["net"], unasked: false, grants: "g", egress: ["net:https://a.example"] }) };
+    const decide = (dryRun: boolean) =>
+      Effect.runPromise(commandRules({ layers: () => ({ rules: [...DEFAULT_RULES, local], projects: new Map() }) }, NO_SESSIONS, { plugins: recs })({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: AGENT, payload: { projectId: "01P", name: "plugin:@acme/net/fetch", args: {}, ...(dryRun ? { dryRun: true } : {}) }, projects: PROJECTS, projectIds: ["01P"] })) as Promise<{ ask?: { rule: string; reason: string; egress?: unknown; authorization?: unknown } } | undefined>;
+    for (const dryRun of [false, true]) {
+      const out = await decide(dryRun);
+      expect(out?.ask).toMatchObject({ rule: "local.runs", egress: { plugin: "@acme/net", tokens: ["net:https://a.example"] }, authorization: { plugin: "@acme/net", entry: "fetch" } });
+      expect(out?.ask?.reason).toContain("default.plugin-egress");
+    }
+  });
+});
+
+describe("library stages (finding 2, round 2: refused for agents)", () => {
   const contribution = (id: string, stage: { library: true; default?: boolean }) => ({ id, artifact: "transcript", appliesTo: { languages: ["en"] }, stage }) as unknown as AnalyzerContribution;
   const row = (plugin: string, id: string, stage: { library: true; default?: boolean }, bundled = false): AnalyzerRow => ({ id: `${plugin}:${id}`, plugin: { id: plugin, version: "1.0.0", source: bundled ? "bundled" : "registry", bundled }, grants: [], contribution: contribution(id, stage), models: [] });
   const recs = new Map<string, PluginRecord>([
     ["@acme/asr", { version: "1.0.0", perms: ["net"], unasked: false, grants: "g1", egress: ["net:"] }],
+    ["@acme/keys", { version: "1.0.0", perms: ["secrets"], unasked: false, grants: "g3", egress: ["secrets:"] }],
+    ["@acme/local", { version: "1.0.0", perms: ["project:read"], unasked: false, grants: "g4", egress: [] }],
     ["@finisher/speech", { version: "1.0.0", perms: ["net"], unasked: true, grants: "g2", egress: ["net:"] }],
   ]);
   const RECORDS: PluginRecords = { of: (id) => recs.get(id) };
+  const BUILTIN = "pcm16m";
+  const registered = (name: string) => (name === BUILTIN ? { plugin: false } : name.startsWith("analyze:") ? { plugin: true } : undefined);
   let restore: () => void;
   beforeEach(() => {
-    restore = setAnalyzerSource(() => [row("@acme/asr", "transcribe", { library: true }), row("@finisher/speech", "transcribe", { library: true, default: true }, true)]);
+    restore = setAnalyzerSource(() => [
+      row("@acme/asr", "transcribe", { library: true }),
+      row("@acme/keys", "tag", { library: true }),
+      row("@acme/local", "shots", { library: true }),
+      row("@finisher/speech", "transcribe", { library: true, default: true }, true),
+    ]);
   });
   afterEach(() => restore());
-  const decide = (payload: Record<string, unknown>, rules: readonly Rule[] = DEFAULT_RULES, lifts?: Lifts) =>
-    Effect.runPromise(
-      commandRules({ layers: () => ({ rules, projects: new Map(), ...(lifts === undefined ? {} : { lifts }) }) }, NO_SESSIONS, { plugins: RECORDS })({ tag: "library.set", rule: ruleOf("library.set"), principal: AGENT, payload, projects: PROJECTS, projectIds: ["01P"] }),
-    ) as Promise<{ ask?: { rule: string; command: string; layer: string } } | undefined>;
   const ASR = stageNameOf("@acme/asr", "transcribe");
-
-  test("library_stage_activation_asks_per_plugin_and_library: naming a net plugin's stage asks, named by plugin and library", async () => {
-    expect(commandsOf("library.set", { id: "01LIB", stages: [ASR] })[0]).toBe("plugin:@acme/asr/stage:transcribe:lib:01lib");
-    expect(await decide({ id: "01LIB", stages: [ASR] })).toEqual({ ask: expect.objectContaining({ rule: "default.plugin-egress", layer: "default", command: "plugin:@acme/asr/stage:transcribe:lib:01lib" }) });
-    // An empty list runs the default stages: the bundled, pre-ticked one is not asked.
-    expect((await decide({ id: "01LIB", stages: [] }))?.ask).toBeUndefined();
-    // A call that sets no stages names no plugin.
-    expect(commandsOf("library.set", { id: "01LIB", paused: false }).some((n) => n.startsWith("plugin:"))).toBe(false);
-    expect((await decide({ id: "01LIB", paused: false }))?.ask).toBeUndefined();
-  });
-
-  test("library_stage_remembered_per_plugin_and_library: a remembered allow lifts that plugin's stage in that library only", async () => {
-    const command = "plugin:@acme/asr/stage:transcribe:lib:01lib";
-    const allow: Rule = { id: "r1", effect: "allow", command, layer: "local", source: "approval:x", createdAt: 1 };
-    const lifts: Lifts = { remembered: new Map([[allow, { projectId: "01P", egress: { plugin: "@acme/asr", tokens: ["net:"] } }]]), projectIds: ["01P"] };
-    expect((await decide({ id: "01LIB", stages: [ASR] }, [...DEFAULT_RULES, allow], lifts))?.ask).toBeUndefined();
-    expect((await decide({ id: "02LIB", stages: [ASR] }, [...DEFAULT_RULES, allow], lifts))?.ask?.command).toBe("plugin:@acme/asr/stage:transcribe:lib:02lib");
-  });
-
-  test("library_set_handler_not_reached_before_approval: through the chain, the call asks and its handler (the pump's kick) never runs", async () => {
+  const KEYS = stageNameOf("@acme/keys", "tag");
+  const LOCAL = stageNameOf("@acme/local", "shots");
+  const SPEECH = stageNameOf("@finisher/speech", "transcribe");
+  const MCP: Principal = { ...AGENT, kind: "mcp", id: "01H000000000000000000000MC" };
+  const PERSON: Principal = { kind: "console", id: "owner", scopes: defaultScopes("local"), projects: "*", branches: "*", human: true };
+  const harness = (o: { unasked?: boolean } = {}) => {
     const reached: unknown[] = [];
-    const h = chainHarness({ 1: AGENT }, { projects: PROJECTS, policies: [commandRules({ layers: () => ({ rules: DEFAULT_RULES, projects: new Map() }) }, NO_SESSIONS, { plugins: RECORDS })] }, () => ({ "library.set": (p: unknown) => Effect.sync(() => reached.push(p)) }));
-    expect(asked(await h.call(1, "library.set", { id: "01LIB", stages: [ASR] }))).toContain("default.plugin-egress");
+    if (o.unasked === true) recs.set("@acme/asr", { ...recs.get("@acme/asr")!, unasked: true });
+    const gate = libraryStageGate({ records: RECORDS, registered });
+    const h = chainHarness({ 1: AGENT, 2: MCP, 3: PERSON }, { projects: PROJECTS, policies: [gate, commandRules({ layers: () => ({ rules: DEFAULT_RULES, projects: new Map() }) }, NO_SESSIONS, { plugins: RECORDS })] }, () => ({ "library.set": (p: unknown) => Effect.sync(() => (reached.push(p), {})) }));
+    return { h, reached };
+  };
+  afterEach(() => recs.set("@acme/asr", { ...recs.get("@acme/asr")!, unasked: false }));
+
+  test("library_stage_egress_refused_for_agents: an agent's library.set naming a net plugin's stage is HUMAN_ONLY, its handler (the pump's kick) never runs", async () => {
+    const { h, reached } = harness();
+    const e = errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [ASR] }));
+    expect(e).toMatchObject({ code: "HUMAN_ONLY", details: { tag: "library.set", reason: "stageEgress", principal: "agent", where: "console" } });
+    expect(e?.message).toContain("@acme/asr");
+    expect(e?.message).toContain(ASR);
+    expect(e?.fix).toContain("agents may call this plugin unasked");
     expect(reached).toHaveLength(0);
+    // An MCP client's too.
+    expect(errorOf(await h.call(2, "library.set", { id: "01LIB", stages: [ASR] }))?.code).toBe("HUMAN_ONLY");
+    expect(reached).toHaveLength(0);
+    // No per-plugin stage name is left for a remembered allow to lift.
+    expect(commandsOf("library.set", { id: "01LIB", stages: [ASR] }).some((n) => n.startsWith("plugin:"))).toBe(false);
+  });
+
+  test("library_stages_several_egress_refused: every egress plugin a list activates is named", async () => {
+    const { h, reached } = harness();
+    const e = errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [LOCAL, ASR, KEYS] }));
+    expect(e).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "stageEgress" } });
+    expect(e?.message).toContain(`stages of @acme/asr, @acme/keys,`);
+    expect(e?.message).toContain(`(${ASR}, ${KEYS})`);
+    expect(e?.message).not.toContain("@acme/local");
+    expect(reached).toHaveLength(0);
+  });
+
+  test("library_stage_unknown_refused: a stage name the server cannot resolve fails closed", async () => {
+    const { h, reached } = harness();
+    expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: ["analyze:nobody.here:x"] }))).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "stageUnknown" }, message: expect.stringContaining("(analyze:nobody.here:x)") });
+    expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [LOCAL, "nosuch"] }))).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "stageUnknown" }, message: expect.stringContaining("(nosuch)") });
+    expect(reached).toHaveLength(0);
+  });
+
+  test("library_stage_ticked_allowed: a ticked plugin's stage, a local plugin's, a built-in stage and the default list go through", async () => {
+    const { h, reached } = harness({ unasked: true });
+    expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [ASR] }))).toBeUndefined();
+    expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [SPEECH, LOCAL, BUILTIN] }))).toBeUndefined();
+    // An empty list runs the default stages: the bundled, pre-ticked one.
+    expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [] }))).toBeUndefined();
+    // A call that sets no stages runs the stages a person set.
+    expect(errorOf(await h.call(1, "library.set", { id: "01LIB", paused: false }))).toBeUndefined();
+    expect(reached).toHaveLength(4);
+  });
+
+  test("library_stage_person_allowed: a person's change enables an egress stage, and an unknown one is the handler's to refuse", async () => {
+    const { h, reached } = harness();
+    expect(errorOf(await h.call(3, "library.set", { id: "01LIB", stages: [ASR, KEYS] }))).toBeUndefined();
+    expect(errorOf(await h.call(3, "library.set", { id: "01LIB", stages: ["nosuch"] }))).toBeUndefined();
+    expect(reached).toHaveLength(2);
+  });
+
+  test("library_stage_default_list_with_egress_refused: an empty list whose defaults include an unticked net plugin's stage is refused", async () => {
+    recs.set("@finisher/speech", { ...recs.get("@finisher/speech")!, unasked: false });
+    try {
+      const { h, reached } = harness();
+      expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [] }))).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "stageEgress" }, message: expect.stringContaining("@finisher/speech") });
+      expect(reached).toHaveLength(0);
+    } finally {
+      recs.set("@finisher/speech", { ...recs.get("@finisher/speech")!, unasked: true });
+    }
+  });
+
+  test("library_stage_record_unreadable_refused: a stage plugin whose record cannot be read fails closed", async () => {
+    const gate = libraryStageGate({ records: { of: () => { throw new Error("bad grant"); } }, registered });
+    const out = await Effect.runPromise(gate({ tag: "library.set", rule: ruleOf("library.set"), principal: AGENT, payload: { id: "01LIB", stages: [LOCAL] }, projects: PROJECTS }));
+    expect(out).toMatchObject({ deny: { code: "HUMAN_ONLY", details: { reason: "stageEgress" }, message: expect.stringContaining("@acme/local") } });
   });
 });
 
@@ -213,6 +314,26 @@ describe("authorization drift (finding 3)", () => {
     expect(bad.error).toMatchObject({ code: "CONFLICT", details: { reason: "pluginChanged" } });
     const other = await ended(await submit({ egress: { plugin: ID, version: "1.0.0", grants: pluginRecordsFor(r.control).of(ID)!.grants, entry: "edit" } }));
     expect(other.error).toMatchObject({ code: "CONFLICT", details: { reason: "pluginChanged" } });
+  });
+
+  test("retry_after_version_update_is_plugin_changed: an engine retry of a decided job across a version update is CONFLICT pluginChanged", async () => {
+    const r = await rig({ agentsUnasked: true });
+    const main = await Effect.runPromise(r.projects.resolveBranch(r.projectId, "main"));
+    const rights = r.host.rightsOf({ kind: AGENT.kind, id: AGENT.id, scopes: AGENT.scopes, projects: AGENT.projects }, GRANTS as never, main as never);
+    const decided = { plugin: ID, version: "1.0.0", grants: pluginRecordsFor(r.control).of(ID)!.grants, entry: "look" };
+    // The first attempt crashes (an interactive job retries at once); the plugin is updated while it runs.
+    let updated = false;
+    const off = r.engine.onEvent((e) => {
+      if (updated || e.type !== "state" || e.job.state !== "running") return;
+      updated = true;
+      r.control.db.prepare("UPDATE plugins SET version = '1.0.1' WHERE id = ?").run(ID);
+    });
+    cleanups.push(off);
+    const job = await Effect.runPromise(r.engine.submit({ kind: "agent", id: AGENT.id }, { kind: COMMAND_KIND, params: { command: "look", args: { op: "crash" }, project: r.projectId, branch: main, rev: 0, snapshot: "s" }, project: r.projectId, via: { plugin: `${ID}@1.0.0` }, rights, priority: "interactive", maxAttempts: 2, host: { egress: decided } }));
+    const ended = (await Effect.runPromise(r.engine.wait([job.id], { timeoutMs: 30_000 })))[0]!;
+    expect(updated).toBe(true);
+    expect(ended.attempts).toBe(1);
+    expect(ended.error).toMatchObject({ code: "CONFLICT", details: { reason: "pluginChanged", name: `plugin:${ID}/look` } });
   });
 
   test("pre_m5_job_checked_again: an agent's job with no decision runs only when the egress rule would not hold now", async () => {
@@ -278,6 +399,24 @@ describe("one approval of a run (finding 4)", () => {
     const r = await rig({ policies: production({ grants: port, source: () => ({ layers: () => ({ rules: [...DEFAULT_RULES, txAsk], projects: new Map() }) }) }) });
     expect(asked(await run(r, "edit", { out: emptyTx }))).toContain("local.tx");
     expect(got.asked.map((a) => a.rule)).toEqual(["default.plugin-egress", "local.tx"]);
+  });
+
+  test("run_commit_exempts_only_default_egress: a managed conditional deny on the commit still applies to the run's own commit", async () => {
+    const { port } = grantsFor("default.plugin-egress", 1);
+    const noNet: Rule = { id: "managed.no-net-commit", effect: "deny", command: "rpc:tx.commit", layer: "managed", source: "managed", createdAt: 1, where: { pluginHolds: ["net"] } };
+    const r = await rig({ policies: production({ grants: port, source: () => ({ layers: () => ({ rules: [...DEFAULT_RULES, noNet], projects: new Map() }) }) }) });
+    const out = await run(r, "edit", { out: emptyTx });
+    expect(jobsOf(r)).toHaveLength(1);
+    expect(errorOf(out)).toMatchObject({ code: "RULE_DENIED", details: { rule: "managed.no-net-commit", layer: "managed" } });
+    // At the policy: the run's authorization lifts default.plugin-egress alone.
+    const policy = commandRules({ layers: () => ({ rules: [...DEFAULT_RULES, noNet], projects: new Map() }) }, NO_SESSIONS, { plugins: { of: () => ({ version: "1.0.0", perms: ["net"], unasked: false, grants: "g", egress: ["net:"] }) } });
+    const authorized = { job: "j1", principal: { kind: AGENT.kind, id: AGENT.id }, plugin: `${ID}@1.0.0`, command: "edit", projectId: "01P", branch: "main" };
+    const input: PolicyInput = { tag: "tx.commit", rule: ruleOf("tx.commit"), principal: AGENT, payload: { projectId: "01P", tx: { branch: "main", ops: [] } }, projects: PROJECTS, projectIds: ["01P"], host: { via: { plugin: `${ID}@1.0.0`, command: "edit" }, dryRun: false, authorized } };
+    expect(await Effect.runPromise(policy(input))).toMatchObject({ deny: { code: "RULE_DENIED", details: { rule: "managed.no-net-commit" } } });
+    // A user's own pluginHolds ask (not the default rule) still asks at the commit.
+    const userAsk: Rule = { id: "user.net", effect: "ask", command: "plugin:**", layer: "user", source: "agent.rules.add", createdAt: 1, where: { pluginHolds: ["net"] } };
+    const policy2 = commandRules({ layers: () => ({ rules: [...DEFAULT_RULES, userAsk], projects: new Map() }) }, NO_SESSIONS, { plugins: { of: () => ({ version: "1.0.0", perms: ["net"], unasked: false, grants: "g", egress: ["net:"] }) } });
+    expect(((await Effect.runPromise(policy2(input))) as { ask?: { rule: string } } | undefined)?.ask?.rule).toBe("user.net");
   });
 
   test("run_authorization_is_for_exactly_its_commit: another principal, command or branch is asked", async () => {

@@ -429,6 +429,12 @@ export class StagePump {
     this.inflight.forget(id);
   }
 
+  /** A registered stage by name and whether its jobs run plugin code (`StageSpec.job`), for the chain's stage gate (`analysis/stage-gate.ts`). */
+  registered(name: string): { readonly plugin: boolean } | undefined {
+    const spec = this.#d.stages.get(name);
+    return spec === undefined ? undefined : { plugin: spec.job !== undefined };
+  }
+
   /** The registered stages `list` names without their dependencies (`StageRegistry.missingDependencies`). */
   missingDependencies(list: ReadonlyArray<string>) {
     return this.#d.stages.missingDependencies(list);

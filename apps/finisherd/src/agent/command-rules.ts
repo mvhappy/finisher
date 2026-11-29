@@ -18,7 +18,15 @@
 // entry point) to its handler, which refuses another; an ask carries it too, so a one-time grant
 // is bound to it, and the plugin's egress, which a remembered allow of the card is bound to. A
 // dry run that runs plugin code is asked by `default.plugin-egress` as any call (finding 1); the
-// host's commit of a run the host authorized is not held by it again (finding 4).
+// host's commit of a run the host authorized is not held by that one rule again (finding 4; round
+// 2: every other rule, `where.pluginHolds` or not, still applies to the commit).
+//
+// **The egress approval stands on its own** (8J Task 4 review, round 2): `default.plugin-egress`
+// is decided apart from the rule that names the card. When a higher layer's ask wins the card
+// (a local ask of `rpc:plugin.command.run` over the default ask of the plugin's name), the egress
+// ask still holds unless lifted or ticked: the card names both (its reason, and the plugin's
+// egress beside it), a dry run is asked as for the egress rule alone, and a remembered allow of
+// the card's command lifts only its own rule, so the egress ask is asked again on its own.
 import { type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { HeadRead, Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
@@ -30,9 +38,10 @@ import { type GrantPort, isDryRun, type LiftPort } from "./approvals.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import type { Measured } from "./render-minutes.ts";
 import { authorizationOf, authorizesCommit, type PluginAuthorization } from "./egress-authorization.ts";
-import { AUTHORIZED, type PluginReach, type PluginRecords, pluginReachesOf, pluginReachOf } from "./rules-plugin-holds.ts";
+import { isDefaultEgress } from "./default-rules.ts";
+import { type PluginRecords, pluginReachesOf, pluginReachOf } from "./rules-plugin-holds.ts";
 import { BUILTIN_GC_RULE, gcDeletes, managedLift } from "./rules-gc.ts";
-import { type Decided, decides, type EgressBinding, holds, type Layer, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "./rules.ts";
+import { type Decided, decides, type EgressBinding, holds, type Layer, type Lifts, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "./rules.ts";
 
 /** `RULE_DENIED {rule, layer}` (exit 7: do not retry); `matchedAs`: the old name the rule matched through (arch D54). */
 export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string, sibling = false): FinError {
@@ -168,19 +177,29 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
       bytes = sizes === undefined || sizes.some((s) => s === undefined) ? undefined : sizes.reduce<number>((a, s) => a + s!, 0);
     }
     const { minutes, read }: Measured = wheres.some((w) => w.minutesOver !== undefined) && o.minutes !== undefined ? yield* o.minutes(input) : {};
-    // The plugins the call would run, each per-plugin name's own (`rules-plugin-holds.ts`); the
-    // host's commit of a run it authorized holds the egress rule no second time (finding 4).
-    const reaches = wheres.some((w) => w.pluginHolds !== undefined) ? pluginsOf(names, input, o.plugins) : undefined;
+    // The plugins the call would run, each per-plugin name's own (`rules-plugin-holds.ts`).
+    const reaches = wheres.some((w) => w.pluginHolds !== undefined) ? pluginReachesOf(names, o.plugins) : undefined;
     const plugin = reaches === undefined ? undefined : (names.map((n) => reaches.get(n)).find((r) => r !== undefined) ?? pluginReachOf([], undefined));
     return { resolved: { branches, refs, ...(bytes === undefined ? {} : { bytes }), ...(minutes === undefined ? {} : { minutes }), ...(plugin === undefined ? {} : { plugin }), ...(reaches === undefined ? {} : { plugins: reaches }) }, read };
   });
 }
 
-/** Each per-plugin name's plugin; every one `AUTHORIZED` for the host's commit of the run it authorized (`authorizesCommit`). */
-function pluginsOf(names: readonly string[], input: PolicyInput, records: PluginRecords | undefined): ReadonlyMap<string, PluginReach> {
+/** Whether this is the host's commit of the command run it authorized (`authorizesCommit`): `default.plugin-egress` is the run's, already decided (finding 4). */
+function ownCommit(input: PolicyInput): boolean {
   const host = input.host;
-  const own = host !== undefined && authorizesCommit(host.authorized, { principal: input.principal, via: host.via, payload: input.payload });
-  return own ? new Map(names.filter((n) => n.startsWith("plugin:")).map((n) => [n, AUTHORIZED])) : pluginReachesOf(names, records);
+  return host !== undefined && authorizesCommit(host.authorized, { principal: input.principal, via: host.via, payload: input.payload });
+}
+
+/**
+ * `default.plugin-egress` decided on its own over the call's names (module docs: round 2), with
+ * the remembered allows that may lift it; its ask, else undefined (lifted, ticked, or no plugin
+ * that can send data out).
+ */
+function egressAskOf(rules: readonly Rule[], lifts: Lifts | undefined, naming: CommandNaming, candidates: readonly CommandCandidate[], session: Session | undefined, resolved: Resolved): Extract<Decided, { effect: "ask" }> | undefined {
+  const own = rules.filter((r) => isDefaultEgress(r) || (r.effect === "allow" && lifts?.remembered.has(r) === true));
+  if (!own.some(isDefaultEgress)) return undefined;
+  const d = new RuleSet(own, lifts, naming).decide(candidates, session, resolved);
+  return d.effect === "ask" ? d : undefined;
 }
 
 /** The decided plugin of a call (`egress-authorization.ts`): its first per-plugin name's, by its command's current name. */
@@ -231,7 +250,8 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       const builtin = gc && !managedLift(all, (w) => holds(w, session, NOTHING_RESOLVED));
       if ((all.length === 0 || !agent) && !builtin) return undefined;
       const naming = options.naming ?? NAMING;
-      const set = new RuleSet(agent ? all : [], lifts, naming);
+      // The host's commit of the run it authorized: the run's egress approval covers it, that one rule only (finding 4).
+      const set = new RuleSet(agent ? (ownCommit(input) ? all.filter((r) => !isDefaultEgress(r)) : all) : [], lifts, naming);
       // A plugin host's commit is named by its plugin command too (`via` from the host's channel only).
       const candidates = naming.candidatesOf(input.tag, input.payload, input.host === undefined ? undefined : { via: input.host.via });
       const names = candidates.map((c) => c.spelling);
@@ -244,15 +264,19 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer, outcome.matchedAs, outcome.sibling === true) } satisfies Outcome;
       // A dry run keeps nothing: an ask lets it through (no card, no quota); a deny still refuses it.
       // The plugin host's dry-run commit says so beside the payload, never in it. Not M5's ask of a
-      // call (not the host's commit) that runs plugin code: a dry run runs the plugin too (finding 1).
+      // call (not the host's commit) that runs plugin code: a dry run runs the plugin too (finding 1),
+      // also when another rule's ask names the card (round 2).
       const dryRun = isDryRun(input.tag, input.payload) || input.host?.dryRun === true;
-      const runsCode = outcome.effect === "ask" && outcome.rule.where?.pluginHolds !== undefined && input.host === undefined;
+      const egress = outcome.effect === "ask" && !isDefaultEgress(outcome.rule) ? egressAskOf(set.rules, lifts, naming, candidates, session, resolved) : undefined;
+      const runsCode = outcome.effect === "ask" && (outcome.rule.where?.pluginHolds !== undefined || egress !== undefined) && input.host === undefined;
       if (outcome.effect === "ask" && dryRun && !runsCode) return through;
       if (outcome.effect === "ask") {
         const command = outcome.command ?? names[0]!;
         const old = outcome.matchedAs === undefined ? "" : outcome.sibling === true ? ` (it names ${outcome.matchedAs}, another command its plugin's versions tied to ${command})` : ` (it names ${command} by its old name ${outcome.matchedAs})`;
         const stale = outcome.retiredRemembered === undefined ? "" : `; a remembered allow names ${outcome.retiredRemembered}, a retired name of ${command}, and lifts nothing`;
-        const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}`, command, rule: outcome.rule.id, layer: outcome.layer, ...decidedOn, ...egressOfAsk(command, resolved) };
+        // The egress approval the card carries beside its own rule (module docs: round 2).
+        const also = egress === undefined ? "" : `; rule ${egress.rule.id} (${egress.layer} layer) asks too: ${egress.command ?? names[0]!} runs a plugin that can send data out`;
+        const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}${also}`, command, rule: outcome.rule.id, layer: outcome.layer, ...decidedOn, ...egressOfAsk(egress === undefined ? command : (egress.command ?? names[0]!), resolved) };
         const undo = options.grants === undefined ? undefined : yield* options.grants(input, ask);
         if (undo !== undefined) return { allow: true, guard: { denyBranches: [] }, undo, ...(read === undefined ? {} : { read }), ...decidedOn } satisfies Outcome;
         return { ask } satisfies Outcome;

@@ -180,8 +180,9 @@ describe("the rule's names and patterns", () => {
       "plugins/host/job-submit.ts": [],
       // A hook's job: an event's, never an agent's call.
       "plugins/host/hooks.ts": [],
-      // The library stage's jobs: the server's own, owned by `system`, run by an agent's `library.set` naming its stages.
-      "analysis/stage.ts": ["library.set"],
+      // The library stage's jobs: the server's own, owned by `system`; an agent's `library.set`
+      // that would turn on one able to send data out is refused (`analysis/stage-gate.ts`).
+      "analysis/stage.ts": [],
       // The analyze kind reading its own manifest, and its submit helper for the server's stages.
       "jobs/kinds/analyze.ts": [],
     };

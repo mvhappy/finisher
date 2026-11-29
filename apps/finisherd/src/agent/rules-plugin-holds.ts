@@ -11,8 +11,8 @@
 // written for one, and none lifts one (`rules.ts`). A call may name several plugins (a
 // `library.set` that runs several plugins' stages): each per-plugin name is resolved on its own
 // (`pluginReachesOf`), and each name's rules read its own plugin. The plugin host's commit of a
-// command run it already authorized (`egress-authorization.ts` `RunAuthorization`) is `authorized`:
-// the condition does not hold for it again.
+// command run it already authorized resolves its plugin as any call: only `default.plugin-egress`
+// is left out for it (`command-rules.ts`), never another rule's `pluginHolds`.
 import type { RuleWhere } from "@finisher/contracts";
 
 /** The spelling prefix of a call whose plugin cannot be resolved. */
@@ -35,11 +35,10 @@ export interface PluginRecords {
   of(pluginId: string): PluginRecord | undefined;
 }
 
-export type PluginReach = { readonly kind: "none" } | { readonly kind: "unresolvable" } | { readonly kind: "authorized" } | { readonly kind: "plugin"; readonly id: string; readonly record: PluginRecord };
+export type PluginReach = { readonly kind: "none" } | { readonly kind: "unresolvable" } | { readonly kind: "plugin"; readonly id: string; readonly record: PluginRecord };
 
 const NONE: PluginReach = { kind: "none" };
 const UNRESOLVABLE: PluginReach = { kind: "unresolvable" };
-export const AUTHORIZED: PluginReach = { kind: "authorized" };
 
 /** `@scope/name` of `plugin:@scope/name/<rest>`; undefined for any other shape. */
 const PLUGIN_ID = /^plugin:(@[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*)\/./;
@@ -74,6 +73,5 @@ export function pluginHoldsHolds(listed: RuleWhere["pluginHolds"], reach: Plugin
   if (listed === undefined) return true;
   if (reach === undefined || reach.kind === "none") return false;
   if (reach.kind === "unresolvable") return true;
-  if (reach.kind === "authorized") return false;
   return !reach.record.unasked && listed.some((p) => reach.record.perms.includes(p));
 }
