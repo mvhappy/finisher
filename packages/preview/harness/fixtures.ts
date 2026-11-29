@@ -225,10 +225,12 @@ async function open(shell: Shell, url: string, visible = false): Promise<{ opene
       app = await _electron.launch({
         executablePath,
         args: ["--no-sandbox", ...displayArgs(), join(here, "electron-main.mjs")],
-        env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url, FIN_HARNESS_USER_DATA: userData, ...(visible ? { FIN_HARNESS_SHOW: "1" } : {}) },
+        env: { ...(process.env as Record<string, string>), FIN_HARNESS_USER_DATA: userData, ...(visible ? { FIN_HARNESS_SHOW: "1" } : {}) },
         timeout: 30_000 + attempt * 30_000,
       });
       const page = await app.firstWindow({ timeout: 30_000 });
+      // The window waits on about:blank (electron-main.mjs): the page is loaded once Playwright is attached.
+      await page.goto(url);
       const launched = app;
       return {
         opened: { page, app: launched },

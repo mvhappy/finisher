@@ -1,13 +1,15 @@
 // The Electron shell of the harness (6F Decision 29: harness-only, never shipped). One hidden
-// window loads the harness page from `FIN_HARNESS_URL`; nothing else runs here. The runner
-// (fixtures.ts) reads `globalThis.__finHarness` through `ElectronApplication.evaluate`.
+// window, left on `about:blank`: the runner (fixtures.ts) navigates it to the harness page once
+// Playwright is attached, and reads `globalThis.__finHarness` through `ElectronApplication.evaluate`.
+//
+// Not loaded here (6F Task 24, #810): Playwright's `_electron.launch` with an `executablePath`
+// injects no loader to hold `ready`, so a window that navigated before Playwright attached over
+// CDP left it waiting for an initial navigation it had missed; the launch hung until its timeout
+// (every visible open-codecs launch of the glass run, now and then a plain one).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { app, BrowserWindow } from "electron";
 import { loadedFfmpegPath, windowsModulePaths } from "../../../scripts/fetch-electron-ffmpeg.mjs";
-
-const url = process.env.FIN_HARNESS_URL;
-if (!url) throw new Error("FIN_HARNESS_URL is not set");
 
 // The same flags as the Chromium rows: WebGPU over SwiftShader where there is no GPU.
 // A profile of this launch only: nothing (GPU cache, code cache) carries over from an earlier run.
@@ -63,5 +65,5 @@ void app.whenReady().then(async () => {
     if (process.platform === "darwin") app.focus({ steal: true });
     win.focus();
   }
-  await win.loadURL(url);
+  await win.loadURL("about:blank");
 });
