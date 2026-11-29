@@ -720,11 +720,22 @@ fn ids_exact(fx: &Fx, params: &RenderParams, out: &Path) {
     assert_eq!(n as u64, range(&fx.p, params.from, params.to).frames);
 }
 
-/// Windows 11 (6E Task 21): H.264 exports through Microsoft's H.264 encoder MFT (`mf-ms`,
-/// class `os`, software), never a hardware MFT, decoded back by Media Foundation for T5.
+/// Windows 11 (6E Tasks 21 and 33): H.264 exports through Microsoft's H.264 encoder MFT
+/// (`mf-ms`, class `os`, software) unless a hardware MFT passed this machine's quality check (OD4):
+/// the GPU vendor's (`mf-hw`, class `gpu`). Microsoft's AVC DX12 encoder (`mf-dx12`, class
+/// `gpu`) is checked too but held back from exports (`choose::EXPORT_HELD_BACK`).
+/// Each is decoded back by Media Foundation for T5, and signals the level the export derives.
 #[cfg(windows)]
 mod windows_h264 {
+    use fin_container::{CodecConfig, Demuxer};
+    use fin_media::VideoCodec;
+    use fin_media::backend::VendorClass;
+    use fin_media::export::choose::{self, CapsView, Os};
+    use fin_media::export::template::EncoderChoice;
+    use fin_media::jobs::MediaCapabilities;
+
     use super::*;
+    use crate::render_support::{answer, checked_answer};
 
     fn h264_or_skip(name: &str) -> bool {
         if !media_support::platform_gpu_or_skip(name) {
@@ -741,15 +752,91 @@ mod windows_h264 {
         false
     }
 
-    fn assert_ms_mft(row: &str, report: &ExportReport) {
+    /// Whether this machine's answer lists `backend`'s H.264 encoder (a notice when not; a
+    /// failure under `FIN_REQUIRE_HW_ENCODER=1`, a reference host).
+    fn listed_or_skip(caps: &MediaCapabilities, backend: &str) -> bool {
+        let here =
+            (caps.encoders.iter()).any(|e| e.backend == backend && e.codec == VideoCodec::H264);
+        if !here {
+            assert!(
+                std::env::var("FIN_REQUIRE_HW_ENCODER").as_deref() != Ok("1"),
+                "FIN_REQUIRE_HW_ENCODER=1 but no {backend} H.264 encoder here"
+            );
+            eprintln!("notice: no {backend} H.264 encoder here; skipped");
+        }
+        here
+    }
+
+    fn assert_encoder(row: &str, report: &ExportReport, backend: &str) {
         let v = &report.video;
-        assert_eq!(v.codec, fin_media::VideoCodec::H264, "{row}");
+        assert_eq!(v.codec, VideoCodec::H264, "{row}");
+        let want = match backend {
+            "mf-ms" => (VendorClass::Os, false),
+            _ => (VendorClass::Gpu, true),
+        };
         assert_eq!(
             (v.encoder.as_str(), v.class, v.hw),
-            ("mf-ms", fin_media::backend::VendorClass::Os, false),
-            "{row}: Microsoft's H.264 MFT"
+            (backend, want.0, want.1),
+            "{row}"
+        );
+        assert_eq!(
+            v.qualified.is_some(),
+            want.1,
+            "{row}: a hardware encoder names its check"
         );
         assert!(report.fell_back.is_empty(), "{row}: {:?}", report.fell_back);
+        assert_eq!(report.audio.encoder, "mediafoundation", "{row}");
+    }
+
+    fn assert_ms_mft(row: &str, report: &ExportReport) {
+        assert_encoder(row, report, "mf-ms");
+    }
+
+    /// The export's `avcC` level and its SPS's (`level_idc`), and the level the report names.
+    fn assert_level(row: &str, out: &Path, report: &ExportReport, idc: u8) {
+        let d = Demuxer::open(File::open(out).unwrap(), &Limits::default()).unwrap();
+        let CodecConfig::Avc { avcc } = &d.video().unwrap().config else {
+            panic!("{row}: not an avcC record");
+        };
+        assert_eq!(
+            avcc[8] & 0x1f,
+            7,
+            "{row}: the first parameter set is an SPS"
+        );
+        assert_eq!(
+            (avcc[1], avcc[3], avcc[11]),
+            (100, idc, idc),
+            "{row}: High at level {idc}"
+        );
+        assert_eq!(report.video.level.map(|l| l.idc), Some(idc), "{row}");
+    }
+
+    /// `p`'s encoder plan as `prepare` makes it from `caps` (the chooser's qualified and software
+    /// candidates).
+    fn planned(mut p: RenderParams, caps: &MediaCapabilities) -> RenderParams {
+        let purpose = p.purpose.encode_purpose();
+        let e = choose::encoders_for(&p.template, &CapsView::V2(caps), Os::Windows, purpose)
+            .unwrap_or_else(|e| panic!("{}: {e:?}", p.template.name));
+        p.qualified = e.video.qualified();
+        p.software = Some(e.video.software());
+        p
+    }
+
+    /// The machine's answer after its real check ran on its hardware H.264 encoders, with only
+    /// `keep`'s quality left (the others unchecked); `None` when `keep` is not here or did not
+    /// pass (a notice).
+    fn checked_keeping(keep: &str) -> Option<MediaCapabilities> {
+        let (mut caps, checks) = checked_answer(VideoCodec::H264);
+        if !listed_or_skip(&caps, keep) {
+            return None;
+        }
+        let ok = (caps.encoders.iter())
+            .any(|e| e.backend == keep && e.export_quality.as_ref().is_some_and(|q| q.pass));
+        assert!(ok, "{keep} did not pass this machine's check: {checks:?}");
+        for e in caps.encoders.iter_mut().filter(|e| e.backend != keep) {
+            e.export_quality = None;
+        }
+        Some(caps)
     }
 
     #[test]
@@ -761,15 +848,10 @@ mod windows_h264 {
         let params = params(&fx.p, "social-9x16-1080p", q("0"), q("4"));
         let (job, report) = render(&fx.p, &params);
         assert_ms_mft("social", &report);
-        assert_eq!(report.audio.encoder, "mediafoundation");
-        t5(
-            "h264_ms_mft_social",
-            &fx,
-            &params,
-            &job.out().join("export.mp4"),
-            &report,
-        );
-        ids_exact(&fx, &params, &job.out().join("export.mp4"));
+        let out = job.out().join("export.mp4");
+        t5("h264_ms_mft_social", &fx, &params, &out, &report);
+        ids_exact(&fx, &params, &out);
+        assert_level("ms_mft_social", &out, &report, 40);
     }
 
     /// `master-16x9-2160p` (H.264 at 45 Mb/s, AAC at 320 kb/s, which Microsoft's AAC encoder
@@ -783,27 +865,253 @@ mod windows_h264 {
         let params = params(&fx.p, "master-16x9-2160p", q("3/2"), q("5/2"));
         let (job, report) = render(&fx.p, &params);
         assert_ms_mft("master", &report);
-        assert_eq!(report.audio.encoder, "mediafoundation");
-        t5(
-            "h264_ms_mft_master_2160p",
-            &fx,
-            &params,
-            &job.out().join("export.mp4"),
-            &report,
-        );
-        ids_exact(&fx, &params, &job.out().join("export.mp4"));
+        let out = job.out().join("export.mp4");
+        t5("h264_ms_mft_master_2160p", &fx, &params, &out, &report);
+        ids_exact(&fx, &params, &out);
+        assert_level("ms_mft_master", &out, &report, 51);
     }
 
-    /// This machine has a hardware H.264 encoder MFT (its proxies use it), yet the export's
-    /// encoder is Microsoft's MFT: the policy never opens a `gpu` encoder for an export.
+    /// 6E Task 33: this machine's real `media.encoderQuality` check runs on the GPU vendor's MFT
+    /// and on Microsoft's AVC DX12 encoder (finisherd checks both since this task), and each
+    /// passes T5's export floor with a verdict the answer carries; Microsoft's software MFT is
+    /// not checked.
     #[test]
-    fn hardware_mft_never_chosen_for_export() {
-        if !h264_or_skip("hardware_mft_never_chosen_for_export") {
+    fn qualification_recorded_for_mf_hw_and_dx12() {
+        if !h264_or_skip("qualification_recorded_for_mf_hw_and_dx12") {
+            return;
+        }
+        let (caps, checks) = checked_answer(VideoCodec::H264);
+        let mut seen = 0;
+        for backend in ["mf-hw", "mf-dx12"] {
+            if !listed_or_skip(&caps, backend) {
+                continue;
+            }
+            let c = (checks.iter())
+                .find(|c| c.backend == backend)
+                .unwrap_or_else(|| panic!("{backend} checked: {checks:?}"));
+            let w = c
+                .worst
+                .unwrap_or_else(|| panic!("{backend}: a verdict: {c:?}"));
+            eprintln!(
+                "{backend}: pass {}, worst PSNR {:.2} dB, SSIM {:.4}, {:.0} fps",
+                c.pass, w.psnr, w.ssim, c.fps
+            );
+            assert!(c.pass && w.psnr >= 38.0 && w.ssim >= 0.97, "{c:?}");
+            let row = (caps.encoders.iter())
+                .find(|e| e.backend == backend)
+                .unwrap();
+            assert_eq!(row.class, VendorClass::Gpu);
+            let q = row
+                .export_quality
+                .as_ref()
+                .expect("the answer carries the verdict");
+            assert_eq!((q.pass, q.psnr, q.ssim), (true, w.psnr, w.ssim));
+            seen += 1;
+        }
+        assert!(!checks.iter().any(|c| c.backend == "mf-ms"), "{checks:?}");
+        if seen == 0 {
+            assert!(
+                std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+                "FIN_REQUIRE_PLATFORM_CODECS=1 but no hardware H.264 encoder MFT here"
+            );
+        }
+    }
+
+    fn t5_hardware(row: &str, backend: &str, template: &str, from: &str, to: &str, idc: u8) {
+        if !h264_or_skip(row) {
+            return;
+        }
+        let Some(caps) = checked_keeping(backend) else {
+            return;
+        };
+        let fx = two_cuts();
+        let params = planned(params(&fx.p, template, q(from), q(to)), &caps);
+        let (job, report) = render(&fx.p, &params);
+        assert_encoder(row, &report, backend);
+        let check = (params.qualified.iter())
+            .find(|q| q.backend == backend)
+            .unwrap();
+        let got = report.video.qualified.unwrap();
+        assert_eq!(
+            (got.psnr, got.ssim),
+            (check.psnr, check.ssim),
+            "{row}: the report names the check"
+        );
+        let out = job.out().join("export.mp4");
+        t5(row, &fx, &params, &out, &report);
+        ids_exact(&fx, &params, &out);
+        assert_level(row, &out, &report, idc);
+    }
+
+    /// 6E Task 33: the social template through the GPU vendor's MFT once it passed the check.
+    #[test]
+    fn t5_h264_mf_hw_social() {
+        t5_hardware(
+            "h264_mf_hw_social",
+            "mf-hw",
+            "social-9x16-1080p",
+            "0",
+            "4",
+            40,
+        );
+    }
+
+    /// 6E Task 33: `master-16x9-2160p` (45 Mb/s, High 5.1) through the GPU vendor's MFT.
+    #[test]
+    fn t5_h264_mf_hw_master_2160p() {
+        t5_hardware(
+            "h264_mf_hw_master_2160p",
+            "mf-hw",
+            "master-16x9-2160p",
+            "3/2",
+            "5/2",
+            51,
+        );
+    }
+
+    /// 6E Task 33: Microsoft's AVC DX12 encoder, qualified here (the vendor's MFT left
+    /// unchecked), is held back from exports until the owner rules on the level
+    /// (`choose::EXPORT_HELD_BACK`): the social export takes Microsoft's software MFT, which
+    /// passes T5 and signals the level it derives.
+    #[test]
+    fn t5_h264_dx12_held_back_social() {
+        let row = "h264_dx12_held_back_social";
+        if !h264_or_skip(row) {
+            return;
+        }
+        let Some(caps) = checked_keeping("mf-dx12") else {
+            return;
+        };
+        let fx = two_cuts();
+        let params = planned(params(&fx.p, "social-9x16-1080p", q("0"), q("4")), &caps);
+        assert!(params.qualified.is_empty(), "{:?}", params.qualified);
+        let (job, report) = render(&fx.p, &params);
+        assert_ms_mft(row, &report);
+        let out = job.out().join("export.mp4");
+        t5(row, &fx, &params, &out, &report);
+        ids_exact(&fx, &params, &out);
+        assert_level(row, &out, &report, 40);
+    }
+
+    /// 6E Task 33: with no hardware MFT qualified (unchecked, or a failed check) the export takes
+    /// Microsoft's software MFT, although this machine has hardware ones.
+    #[test]
+    fn export_falls_back_to_mf_ms_when_unqualified() {
+        if !h264_or_skip("export_falls_back_to_mf_ms_when_unqualified") {
+            return;
+        }
+        let fx = two_cuts();
+        let unchecked = answer(VideoCodec::H264, false);
+        let mut failed = answer(VideoCodec::H264, true);
+        for e in failed.encoders.iter_mut() {
+            if let Some(q) = e.export_quality.as_mut() {
+                q.pass = false;
+            }
+        }
+        for (name, caps) in [("unchecked", unchecked), ("failed", failed)] {
+            let params = planned(params(&fx.p, "social-9x16-1080p", q("0"), q("1")), &caps);
+            assert!(
+                params.qualified.is_empty(),
+                "{name}: {:?}",
+                params.qualified
+            );
+            assert_eq!(
+                params.software.as_deref(),
+                Some(&["mf-ms".to_string()][..]),
+                "{name}"
+            );
+            let (_job, report) = render(&fx.p, &params);
+            assert_ms_mft(name, &report);
+        }
+    }
+
+    /// 6E Task 33 (Task 32): a `video.encoder: "software"` template exports through Microsoft's
+    /// MFT although the hardware MFTs passed.
+    #[test]
+    fn software_template_uses_mf_ms() {
+        if !h264_or_skip("software_template_uses_mf_ms") {
+            return;
+        }
+        let fx = two_cuts();
+        let mut social = fin_media::export::template::find("social-9x16-1080p")
+            .unwrap()
+            .clone();
+        social.video.encoder = EncoderChoice::Software;
+        let mut p = params(&fx.p, "social-9x16-1080p", q("0"), q("1"));
+        p.template = social;
+        let params = planned(p, &answer(VideoCodec::H264, true));
+        assert!(params.qualified.is_empty(), "{:?}", params.qualified);
+        let (_job, report) = render(&fx.p, &params);
+        assert_ms_mft("software", &report);
+    }
+
+    /// ±`amp` grain around mid grey, every plane, from the frame index alone (an LCG).
+    fn grain(size: Size, i: u32, amp: u32) -> fin_media::testing::Yuv420 {
+        let mut x = 0x2545_f491_u32 ^ i.wrapping_mul(0x9e37_79b9);
+        let mut byte = move || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (128 + (x >> 16) % (2 * amp + 1) - amp) as u8
+        };
+        let (w, h) = (size.width as usize, size.height as usize);
+        let chroma = w.div_ceil(2) * h.div_ceil(2);
+        fin_media::testing::Yuv420 {
+            width: size.width,
+            height: size.height,
+            y: (0..w * h).map(|_| byte()).collect(),
+            u: (0..chroma).map(|_| byte()).collect(),
+            v: (0..chroma).map(|_| byte()).collect(),
+        }
+    }
+
+    /// 6E Task 33 (the judge's ruling of 2026-11-28): a social export (High 4.0) of a second of
+    /// heavy grain (±48, kept by a CRF 8 source) through Microsoft's MFT is a stream that breaks
+    /// 4.0's reference decoder, so it never reports level 4.0: with the interim rule it fails
+    /// `ENCODE_FAILED {reason: level}` naming 4.0, and no export file is left.
+    #[test]
+    fn heavy_grain_social_export_never_claims_its_level() {
+        if !h264_or_skip("heavy_grain_social_export_never_claims_its_level") {
+            return;
+        }
+        let (_dir, root) = dir();
+        let size = Size::new(1080, 1920);
+        let path = root.join("grain.mp4");
+        crate::render_support::av1_clip_crf(&path, size, q("30"), 30, 8, |i| grain(size, i, 48));
+        let p = project(
+            q("30"),
+            size,
+            vec![
+                video("$g", &path, q("1")),
+                clip("$c", "t1", q("0"), q("1"), "$g", q("0")),
+            ],
+        );
+        let params = params(&p, "social-9x16-1080p", q("0"), q("1"));
+        let job = crate::render_support::job(&p);
+        let e = crate::render_support::run(&job, &params).error().clone();
+        eprintln!("heavy grain social export: {} {}", e.code, e.details);
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"], &e.details["level"]),
+            ("ENCODE_FAILED", &"level".into(), &"4.0".into()),
+            "{e:?}"
+        );
+        let fix = e.details["fix"].as_str().unwrap_or("");
+        assert!(fix.contains("av1-web"), "{e:?}");
+        assert!(
+            !job.out().join("export.mp4").exists(),
+            "no file claiming 4.0"
+        );
+    }
+
+    /// 6E Task 33 (replaces Task 21's `hardware_mft_never_chosen_for_export`): this machine has
+    /// hardware H.264 encoder MFTs (its proxies use them), yet an export whose plan qualifies none
+    /// is encoded by Microsoft's MFT: the worker opens no hardware encoder the plan does not list.
+    #[test]
+    fn unqualified_hardware_mft_never_chosen_for_export() {
+        if !h264_or_skip("unqualified_hardware_mft_never_chosen_for_export") {
             return;
         }
         let report = fin_codecs::probe::capabilities();
         let hw = (report.encoders.iter())
-            .any(|e| e.backend == "mf-hw" && e.codec == fin_media::VideoCodec::H264);
+            .any(|e| e.codec == VideoCodec::H264 && e.class == VendorClass::Gpu);
         if !hw {
             assert!(
                 std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
@@ -815,7 +1123,7 @@ mod windows_h264 {
         let fx = two_cuts();
         let params = params(&fx.p, "social-9x16-1080p", q("0"), q("1"));
         let (_job, report) = render(&fx.p, &params);
-        assert_ms_mft("never_hardware", &report);
+        assert_ms_mft("never_unqualified", &report);
     }
 }
 

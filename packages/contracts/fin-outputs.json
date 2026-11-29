@@ -8953,6 +8953,17 @@
               ],
               "description": "`asset.update` refuses the file (OD2b): nothing is committed."
             },
+            "relinkedTo": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshRelink"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`--relink`: the new asset, the commit and the items repointed (their ids kept)."
+            },
             "to": {
               "description": "The file's fingerprint now (what a confirmed call names in `expect`).",
               "type": [
@@ -8991,11 +9002,16 @@
               "const": "nothing",
               "description": "No listed file can be refreshed (unchanged, or refused): nothing asked or sent.",
               "type": "string"
+            },
+            {
+              "const": "relinked",
+              "description": "`--relink`: each file is a new asset, and the items that showed the old one show it.",
+              "type": "string"
             }
           ]
         },
         "AssetRefreshRefusal": {
-          "description": "`asset.update`'s refusal: its `code` and `reason`, the notice (`message`), the refusal's\n`details`, and what a person may do (`keep`; `relink` once it is built).",
+          "description": "`asset.update`'s refusal: its `code` and `reason`, the notice (`message`), the refusal's\n`details`, and what a person may do (`relink`, `keep`).",
           "properties": {
             "actions": {
               "items": {
@@ -9056,6 +9072,35 @@
             "message",
             "reason",
             "actions"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshRelink": {
+          "properties": {
+            "asset": {
+              "description": "The new asset's id.",
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "txId",
+            "rev",
+            "items"
           ],
           "type": "object"
         }
@@ -26432,6 +26477,22 @@
           ],
           "type": "object"
         },
+        "ItemRelink": {
+          "description": "`item.relink`: points `item` (a clip or an image item) at `asset`, another asset of the\nkind it shows; its id, place, source range, effects and keyframes stay. The source range\nfitting the new asset is policy.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "asset"
+          ],
+          "type": "object"
+        },
         "ItemRemove": {
           "description": "`item.remove` (internal): takes item `id` off its track.",
           "properties": {
@@ -28460,6 +28521,20 @@
               "properties": {
                 "op": {
                   "const": "mask.drop",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemRelink",
+              "description": "Points a clip or image item at another asset of the same kind, keeping everything else.",
+              "properties": {
+                "op": {
+                  "const": "item.relink",
                   "type": "string"
                 }
               },
@@ -32385,6 +32460,16 @@
           ],
           "type": "object"
         },
+        "AudioShapeKind": {
+          "description": "Which fade a [`Shape`] is.",
+          "enum": [
+            "fadeIn",
+            "fadeOut",
+            "crossIn",
+            "crossOut"
+          ],
+          "type": "string"
+        },
         "Curve": {
           "enum": [
             "linear",
@@ -32742,7 +32827,7 @@
               "$ref": "#/$defs/Curve"
             },
             "kind": {
-              "$ref": "#/$defs/ShapeKind"
+              "$ref": "#/$defs/AudioShapeKind"
             },
             "p": {
               "items": {
@@ -32760,15 +32845,6 @@
             "p"
           ],
           "type": "object"
-        },
-        "ShapeKind": {
-          "enum": [
-            "fadeIn",
-            "fadeOut",
-            "crossIn",
-            "crossOut"
-          ],
-          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -48905,6 +48981,22 @@
           ],
           "type": "object"
         },
+        "ItemRelink": {
+          "description": "`item.relink`: points `item` (a clip or an image item) at `asset`, another asset of the\nkind it shows; its id, place, source range, effects and keyframes stay. The source range\nfitting the new asset is policy.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "asset"
+          ],
+          "type": "object"
+        },
         "ItemRemove": {
           "description": "`item.remove` (internal): takes item `id` off its track.",
           "properties": {
@@ -51050,6 +51142,20 @@
               "properties": {
                 "op": {
                   "const": "mask.drop",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemRelink",
+              "description": "Points a clip or image item at another asset of the same kind, keeping everything else.",
+              "properties": {
+                "op": {
+                  "const": "item.relink",
                   "type": "string"
                 }
               },
@@ -71024,6 +71130,22 @@
           ],
           "type": "object"
         },
+        "ItemRelink": {
+          "description": "`item.relink`: points `item` (a clip or an image item) at `asset`, another asset of the\nkind it shows; its id, place, source range, effects and keyframes stay. The source range\nfitting the new asset is policy.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "asset"
+          ],
+          "type": "object"
+        },
         "ItemRemove": {
           "description": "`item.remove` (internal): takes item `id` off its track.",
           "properties": {
@@ -73074,6 +73196,20 @@
               "properties": {
                 "op": {
                   "const": "mask.drop",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/ItemRelink",
+              "description": "Points a clip or image item at another asset of the same kind, keeping everything else.",
+              "properties": {
+                "op": {
+                  "const": "item.relink",
                   "type": "string"
                 }
               },
@@ -76994,7 +77130,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the leases and the beat,\nread-only state, last export, unmerged branches and warnings too; offline\n(`FIN_OFFLINE_SNAPSHOT`, a dry run): `server: false` and only the snapshot's parts. A list\ncut to [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest,\n`<key>Next`. `beat`, `readOnly` and the font entries are the server's `project.status` parts\nas it sends them (`ProjectStatusView` in `@finisher/contracts`); `leases` is its `leases` as\na table ([`LeaseRow`]); `readOnly` is the project's, else the branch's own\n`branches[].readOnly` (`{reason, scope}`: a fork or conflict copy in its subtree, another\ndevice's branch, or its lease's reason).",
+      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the leases and the beat,\nread-only state, last export, unmerged branches and warnings too; offline\n(`FIN_OFFLINE_SNAPSHOT`, a dry run): `server: false` and only the snapshot's parts. A list\ncut to [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest,\n`<key>Next`. `beat`, `readOnly` and the font entries are the server's `project.status` parts\nas it sends them (`ProjectStatusView` in `@finisher/contracts`); `leases` is its `leases` as\na table ([`LeaseRow`]); `readOnly` is the project's, else the branch's own\n`branches[].readOnly` (`{reason, scope}`: a fork or conflict copy in its subtree, another\ndevice's branch, or its lease's reason). `warnings` leads with the server's sandbox warnings.",
       "properties": {
         "assets": {
           "items": {

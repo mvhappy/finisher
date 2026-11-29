@@ -41,11 +41,11 @@ pub use layout::{FaceRef, Measured, TextLayout, TextMeasurer, TextRequest, TextS
 pub use model::*;
 pub use ops::{
     AssetAdd, AssetHash, AssetMove, AssetReprobe, AssetUpdate, BinAdd, BinMove, BinRemove,
-    DeleteMode, Edge, InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove,
-    ItemRestore, ItemSlide, ItemSlip, ItemSplit, ItemTrim, ItemUnlink, MarkerAdd, MarkerRemove,
-    MarkerSet, Op, ParamSet, SlideSides, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet,
-    TrackAdd, TrackMove, TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet,
-    TrimMode, normalize,
+    DeleteMode, Edge, InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRelink,
+    ItemRemove, ItemRestore, ItemSlide, ItemSlip, ItemSplit, ItemTrim, ItemUnlink, MarkerAdd,
+    MarkerRemove, MarkerSet, Op, ParamSet, SlideSides, TimelineAdd, TimelineRemove,
+    TimelineRestore, TimelineSet, TrackAdd, TrackMove, TrackRemove, TrackRestore, TrackSet,
+    TransitionRemove, TransitionSet, TrimMode, normalize,
 };
 pub use ops::{
     CaptionMerge, CaptionSetStyle, CaptionSetText, CaptionSetWords, CaptionSplit, FontPinOp,

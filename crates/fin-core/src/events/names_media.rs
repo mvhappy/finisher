@@ -75,6 +75,8 @@ pub static MEDIA_BACKENDS: NameTable = NameTable::new(
         // `gpu`
         // A GPU vendor's hardware MFT (6B-1 plan Decision 3; no vendor id reported is `gpu` too).
         "mf-hw",
+        // Microsoft's AVC DX12 encoder MFT (`VEN_1414`) on the GPU (6B-1 OD2, 6E Task 33).
+        "mf-dx12",
         "vaapi",
         "d3d11va",
         "nvdec",
@@ -113,7 +115,7 @@ pub fn backend_class(name: &str) -> BackendClass {
             BackendClass::Software
         }
         "videotoolbox" | "audiotoolbox" | "mediafoundation" | "mf-ms" => BackendClass::Os,
-        "mf-hw" | "vaapi" | "d3d11va" | "nvdec" | "nvenc" => BackendClass::Gpu,
+        "mf-hw" | "mf-dx12" | "vaapi" | "d3d11va" | "nvdec" | "nvenc" => BackendClass::Gpu,
         "ffmpeg" => BackendClass::Plugin,
         _ => BackendClass::Other,
     }

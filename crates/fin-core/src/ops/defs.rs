@@ -48,8 +48,8 @@ use crate::ops::{style_add::StyleAdd, style_remove::StyleRemove, style_set::Styl
 use crate::time::Rational;
 
 pub use crate::ops::defs_items::{
-    DeleteMode, Edge, InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove,
-    ItemRestore, ItemSlide, ItemSlip, ItemSplit, ItemTrim, ItemUnlink, SlideSides,
+    DeleteMode, Edge, InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRelink,
+    ItemRemove, ItemRestore, ItemSlide, ItemSlip, ItemSplit, ItemTrim, ItemUnlink, SlideSides,
     TransitionRemove, TransitionSet, TrimMode,
 };
 
@@ -249,6 +249,9 @@ pub enum Op {
     /// Takes an entry (and the keyframes of its params) off an item's mask list.
     #[serde(rename = "mask.drop")]
     MaskDrop(MaskDrop),
+    /// Points a clip or image item at another asset of the same kind, keeping everything else.
+    #[serde(rename = "item.relink")]
+    ItemRelink(ItemRelink),
     /// Client alias of `item.insert` of a clip in ripple mode.
     #[serde(rename = "clip.insert")]
     ClipInsert {

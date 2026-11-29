@@ -14,7 +14,7 @@
 // whatever the count, so renaming a file changes it), `bytes` their sum either way. Each manifest
 // ModelRef must equal its row (url or files, sha256, bytes, license); one for an unpublished
 // conversion is refused, and a pending conversion names no form yet.
-// - `id` unique, 1–128 of [a-z0-9-_.] (8B's ModelRef id); `source` upstream | converted;
+// - `id` unique, 1–128 of [a-z0-9-_.] (8B's ModelRef id); `source` upstream | converted | trained;
 // - `upstream {host: github | huggingface, repo, commit}` with a 40-hex commit;
 // - `licenceReadAt {commit, date, licence}`: read at the **upstream** commit (a converted row
 //   included), naming the row's `license`, so moving a pin without re-reading fails here;
@@ -31,6 +31,23 @@
 //   the row must ship nothing: no analyzer of the package's manifest that lists it may offer a
 //   language the row is needed for (`appliesTo.languages` absent = every language; empty =
 //   none). `check-model-age.mjs` (online) fails on every pending row until it is published.
+// - `trained` rows (8C Task 24, plan Decision 25) are models we train ourselves. They ship inside
+//   the package folder, so the host never fetches one: no manifest ModelRef and no analyzer
+//   `models` list may name one. No `upstream`, `licenceReadAt` or `conversion`. Shape:
+//     {id, purpose, source: "trained", license, attribution, card, neededFor,
+//      packaged: "data/<name>", form: "url", sha256, bytes,
+//      files: [{name: <name>, sha256, bytes, url?}],
+//      training: {state: "pendingPublication" | "published", data: [<corpus id>...],
+//                 tools: {<tool>: <version>...}, published?: {host, repo, commit}},
+//      commitDate?}
+//   `packaged` is the one file (form `url`), its SHA-256 and size the row's, checked against
+//   the file in the package folder; `training.data` names corpus ids of `corpora.json`.
+//   `pendingPublication`: no `published`, no file URL, no `commitDate`, and no analyzer of the
+//   package may offer a language the row is needed for (`MODEL_PIN_UNPUBLISHED`). `published`: the
+//   owner's repository (`host` huggingface | github, `repo`, 40-hex `commit`), a `commitDate`,
+//   and the file's URL commit-pinned there; `check-model-age.mjs` fails a pending row and
+//   holds a published one to the same date and licence rules as a published conversion (no
+//   minimum age for our own publications: owner decision 2026-11-28).
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -40,8 +57,19 @@ import { report, rootArg } from "./walk.mjs";
 
 /** pl §18.2: the licences a model may carry. */
 export const LICENCES = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "CC-BY-4.0"];
-/** Corpus and per-file licences (owner decision 6: no NC, ND or SA anywhere). */
+/** Corpus licences (owner decision 6: no NC, ND or SA anywhere). */
 export const CORPUS_LICENCES = ["CC-BY-4.0", "CC0-1.0", "PD"];
+/** A listed file's own licence (`testdata/speech-gate/PROTOCOL.md` §1: public domain, CC0 or CC BY
+ * of any version; no NC, ND or SA). `CC-BY` is CC BY whose version the file's licence text does
+ * not state (MUSAN's FMA blocks); such a text must be one of FMA's own forms ([`FMA_BY`]). */
+export const FILE_LICENCES = ["CC-BY-1.0", "CC-BY-2.0", "CC-BY-2.5", "CC-BY-3.0", "CC-BY-4.0", "CC-BY", "CC0-1.0", "PD"];
+/** Any restriction a permissive licence does not carry: share-alike, non-commercial, no
+ * derivatives, personal use, a prohibition. Checked on every file's `licenceText`. */
+const RESTRICTED_TEXT = /share[\s-]*alike|commercial|no[\s-]*deriv|\bby-(?:sa|nc|nd)\b|\b(?:nc|nd|sa)\b|personal\s+use|no\s+modif|modifications?\s+(?:not\s+)?(?:allowed|prohibited|forbidden)|prohibit|forbid|not\s+for\b/i;
+/** FMA's wording for CC BY without a version: "<work> by <artist> is licensed under a (Creative
+ * Commons) Attribution License.", optionally followed by its CC+ sentence ("Permissions beyond
+ * the scope of this license may be available at <url> [or contact artist via email]."). */
+const FMA_BY = /^[^\n]+ by [^\n]+ is licensed under a (?:Creative Commons )?Attribution License\.(?: Permissions beyond the scope of this license may be available at \S+(?: or contact artist via email)?\.)?$/;
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const ID = /^[a-z0-9._-]{1,128}$/;
@@ -95,12 +123,17 @@ function validNeededFor(n) {
   return Boolean(n && typeof n === "object" && Array.isArray(n.except) && Object.keys(n).length === 1);
 }
 
+/** A file's sha256, bytes and name, whatever its URL. */
+function fileFieldsOk(id, f, out, what = "file") {
+  if (!HEX64.test(f.sha256 ?? "")) out.push(`MODEL_PIN_SHA: ${id}: ${what} ${f.name}: sha256 must be 64 lower-case hex digits`);
+  if (!(Number.isInteger(f.bytes) && f.bytes > 0)) out.push(`MODEL_PIN_BYTES: ${id}: ${what} ${f.name}: bytes must be a positive integer`);
+  if (!FILE_NAME.test(f.name ?? "")) out.push(`MODEL_PIN_URL: ${id}: ${what} name ${f.name} is not a plain name`);
+}
+
 function filesOk(id, files, host, repo, commit, out, what = "file") {
   for (const f of files) {
     if (!pinnedUrl(f.url, host, repo, commit)) out.push(`MODEL_PIN_URL: ${id}: ${what} ${f.name}: ${f.url} is not pinned at ${repo}@${commit} on ${host}`);
-    if (!HEX64.test(f.sha256 ?? "")) out.push(`MODEL_PIN_SHA: ${id}: ${what} ${f.name}: sha256 must be 64 lower-case hex digits`);
-    if (!(Number.isInteger(f.bytes) && f.bytes > 0)) out.push(`MODEL_PIN_BYTES: ${id}: ${what} ${f.name}: bytes must be a positive integer`);
-    if (!FILE_NAME.test(f.name ?? "")) out.push(`MODEL_PIN_URL: ${id}: ${what} name ${f.name} is not a plain name`);
+    fileFieldsOk(id, f, out, what);
   }
 }
 
@@ -148,6 +181,45 @@ function conversionOk(r, out) {
   if (outs !== files) bad("the published files are not the conversion's outputs (conversion.json)");
 }
 
+/** A model we train ourselves (Decision 25): one file shipped in the package's `data/`, then
+ * published by the owner at that hash. */
+function trainedOk(r, { packagedFile, corpusIds }, out) {
+  const bad = (why) => out.push(`MODEL_PIN_TRAINED: ${r.id}: ${why}`);
+  for (const k of ["upstream", "licenceReadAt", "conversion"]) if (k in r) bad(`a trained row has no ${k} (it is ours, trained, not fetched or converted)`);
+  const files = r.files ?? [];
+  const name = /^data\/([^/]+)$/.exec(r.packaged ?? "")?.[1];
+  if (!name || !FILE_NAME.test(name)) bad("packaged must be data/<name>, the file inside the package folder");
+  else {
+    if (r.form !== "url" || files.length !== 1 || files[0].name !== name) bad(`a trained row is the url form with one file, ${name}`);
+    const buf = packagedFile(r.packaged);
+    if (!buf) bad(`${r.packaged} does not exist in the package folder`);
+    else {
+      const sha = createHash("sha256").update(buf).digest("hex");
+      if (sha !== r.sha256) out.push(`MODEL_PIN_SHA: ${r.id}: ${r.packaged} has SHA-256 ${sha}, the row says ${r.sha256}`);
+      if (buf.length !== r.bytes) out.push(`MODEL_PIN_BYTES: ${r.id}: ${r.packaged} is ${buf.length} bytes, the row says ${r.bytes}`);
+    }
+  }
+  digestOk(r, out);
+  const t = r.training;
+  if (!t || typeof t !== "object") return bad("a trained row needs its training record");
+  if (!Array.isArray(t.data) || t.data.length === 0 || !t.data.every((d) => typeof d === "string" && d)) bad("training.data must list the corpus ids it was trained on");
+  else if (corpusIds) for (const d of t.data) if (!corpusIds.includes(d)) bad(`training.data: ${d} is not a corpus of testdata/speech-gate/corpora.json`);
+  if (!t.tools || typeof t.tools !== "object" || Array.isArray(t.tools) || Object.keys(t.tools).length === 0) bad("training.tools must name the tool versions");
+  if (t.state === "pendingPublication") {
+    if (t.published != null) bad("a pending trained model has no published repository yet");
+    if (files.some((f) => f.url != null)) bad("a pending trained model's file has no url yet (it is recorded with the published commit)");
+    if (r.commitDate != null) bad("a pending trained model has no commitDate yet");
+    for (const f of files) fileFieldsOk(r.id, f, out);
+    return;
+  }
+  if (t.state !== "published") return bad(`training.state must be pendingPublication or published, not ${t.state}`);
+  const p = t.published;
+  if (!p || !["huggingface", "github"].includes(p.host) || typeof p.repo !== "string") return bad("training.published must name the owner's repository");
+  if (!HEX40.test(p.commit ?? "")) return out.push(`MODEL_PIN_COMMIT: ${r.id}: training.published.commit must be 40 hex digits`);
+  if (typeof r.commitDate !== "string") bad("a published trained model records its commitDate");
+  filesOk(r.id, files, p.host, p.repo, p.commit, out);
+}
+
 /** The package folders that hold a `models.lock.json`, bundled first, then staged. */
 export function lockDirs(root) {
   const out = [];
@@ -158,9 +230,11 @@ export function lockDirs(root) {
   return out;
 }
 
-/** Violations of one lock. `hasCard(path)` answers whether a card file exists (relative to the
- * lock's folder); `manifest` is the package's parsed manifest, or null. */
-export function checkLock(lock, { hasCard, manifest }) {
+/** Violations of one lock. `hasCard(path)` answers whether a card file exists and
+ * `packagedFile(path)` gives a packaged file's bytes or null (both relative to the lock's
+ * folder); `manifest` is the package's parsed manifest, or null; `corpusIds` the corpus ids of
+ * `corpora.json` a trained row's `training.data` must name (absent: not checked). */
+export function checkLock(lock, { hasCard, packagedFile = () => null, manifest, corpusIds }) {
   const out = [];
   const rows = lock?.models;
   if (!Array.isArray(rows)) return ["MODEL_PIN_ID: the lock has no models list"];
@@ -171,14 +245,16 @@ export function checkLock(lock, { hasCard, manifest }) {
     if (ids.has(id)) out.push(`MODEL_PIN_ID: ${id}: listed twice`);
     ids.add(id);
     const u = r.upstream ?? {};
-    if (!["github", "huggingface"].includes(u.host) || typeof u.repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(u.repo)) out.push(`MODEL_PIN_URL: ${id}: upstream must name a github or huggingface repository`);
-    if (!HEX40.test(u.commit ?? "")) out.push(`MODEL_PIN_COMMIT: ${id}: upstream.commit must be 40 hex digits`);
+    if (r.source !== "trained") {
+      if (!["github", "huggingface"].includes(u.host) || typeof u.repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(u.repo)) out.push(`MODEL_PIN_URL: ${id}: upstream must name a github or huggingface repository`);
+      if (!HEX40.test(u.commit ?? "")) out.push(`MODEL_PIN_COMMIT: ${id}: upstream.commit must be 40 hex digits`);
+      const l = r.licenceReadAt ?? {};
+      if (l.commit !== u.commit) out.push(`MODEL_PIN_LICENCE_READ: ${id}: the licence was read at ${l.commit ?? "no commit"}, not the upstream commit ${u.commit}; re-read it at the pinned commit`);
+      if (l.licence !== r.license) out.push(`MODEL_PIN_LICENCE_READ: ${id}: licenceReadAt.licence ${l.licence} is not the row's licence ${r.license}`);
+      if (!/^\d{4}-\d{2}-\d{2}/.test(l.date ?? "")) out.push(`MODEL_PIN_LICENCE_READ: ${id}: licenceReadAt.date is missing`);
+    }
     if (!LICENCES.includes(r.license)) out.push(`MODEL_PIN_LICENCE: ${id}: ${r.license || "no licence"} is not on pl §18.2's list (${LICENCES.join(", ")})`);
     if (r.license === "CC-BY-4.0" && !(typeof r.attribution === "string" && r.attribution.trim())) out.push(`MODEL_PIN_ATTRIBUTION: ${id}: CC-BY-4.0 needs an attribution`);
-    const l = r.licenceReadAt ?? {};
-    if (l.commit !== u.commit) out.push(`MODEL_PIN_LICENCE_READ: ${id}: the licence was read at ${l.commit ?? "no commit"}, not the upstream commit ${u.commit}; re-read it at the pinned commit`);
-    if (l.licence !== r.license) out.push(`MODEL_PIN_LICENCE_READ: ${id}: licenceReadAt.licence ${l.licence} is not the row's licence ${r.license}`);
-    if (!/^\d{4}-\d{2}-\d{2}/.test(l.date ?? "")) out.push(`MODEL_PIN_LICENCE_READ: ${id}: licenceReadAt.date is missing`);
     // The card is named with `/` on every OS: node:path's own normalize would turn it into `\` on Windows.
     const card = posix.normalize(r.card ?? "");
     if (!/^cards\/[a-z0-9._-]+\.md$/.test(card) || card !== r.card) out.push(`MODEL_PIN_CARD: ${id}: card must be cards/<name>.md`);
@@ -190,15 +266,27 @@ export function checkLock(lock, { hasCard, manifest }) {
       digestOk(r, out);
       if (typeof r.commitDate !== "string") out.push(`MODEL_PIN_COMMIT: ${id}: commitDate is missing`);
     } else if (r.source === "converted") conversionOk(r, out);
-    else out.push(`MODEL_PIN_SOURCE: ${id}: source must be upstream or converted`);
+    else if (r.source === "trained") trainedOk(r, { packagedFile, corpusIds }, out);
+    else out.push(`MODEL_PIN_SOURCE: ${id}: source must be upstream, converted or trained`);
   }
   for (const a of manifest?.contributes?.analyzers ?? []) {
     const langs = a.appliesTo?.languages;
     for (const m of a.models ?? []) {
       const r = rows.find((x) => x.id === m);
       if (!r) out.push(`MODEL_PIN_UNKNOWN: ${m}: analyzer ${a.id} lists a model the lock does not pin`);
+      else if (r.source === "trained") out.push(`MODEL_PIN_MANIFEST: ${m}: analyzer ${a.id} lists a trained model; it ships in the package's ${r.packaged ?? "data/"}, the host never fetches it`);
       else if (r.conversion?.state === "pendingPublication" && validNeededFor(r.neededFor) && needed(r.neededFor, langs))
         out.push(`MODEL_PIN_UNPUBLISHED: ${m}: analyzer ${a.id} offers ${langs === undefined ? "every language" : langs.join(", ")} but the converted model is not published yet (the owner publishes it, then the lock pins its commit)`);
+    }
+  }
+  // A trained file ships in the package itself, read by its analyzers, so none of them may offer
+  // a language the row is needed for until the file is published (as for a pending conversion).
+  for (const r of rows) {
+    if (r?.source !== "trained" || r.training?.state === "published" || !validNeededFor(r.neededFor)) continue;
+    for (const a of manifest?.contributes?.analyzers ?? []) {
+      const langs = a.appliesTo?.languages;
+      if (needed(r.neededFor, langs))
+        out.push(`MODEL_PIN_UNPUBLISHED: ${r.id}: analyzer ${a.id} offers ${langs === undefined ? "every language" : langs.join(", ")} but the package's trained ${r.packaged ?? "file"} is not published yet (the owner publishes it, then the lock pins its commit)`);
     }
   }
   for (const ref of manifest?.models ?? []) out.push(...modelRefOk(ref, rows));
@@ -215,6 +303,7 @@ function modelRefOk(ref, rows) {
   const r = rows.find((x) => x.id === ref?.id);
   if (!r) return [`MODEL_PIN_UNKNOWN: ${ref?.id}: the manifest's models list a model the lock does not pin`];
   const bad = (field, why) => out.push(`MODEL_PIN_MANIFEST: ${r.id}: ${field}: ${why}`);
+  if (r.source === "trained") return [`MODEL_PIN_MANIFEST: ${r.id}: a trained model ships in the package's ${r.packaged ?? "data/"}, never as a manifest ModelRef the host fetches`];
   if (r.source === "converted" && r.conversion?.state !== "published")
     return [`MODEL_PIN_UNPUBLISHED: ${r.id}: the manifest fetches a converted model that is not published yet (the owner publishes it, then the lock pins its commit)`];
   const files = r.files ?? [];
@@ -286,7 +375,13 @@ export function checkCorpora(doc) {
       if (!/^https:\/\//.test(a.url ?? "") && a.url !== null) bad(`${a.name}: url must be https (or null when only an account can download it)`);
       if (a.sha256 == null ? !(typeof a.sha256Owed === "string" && a.sha256Owed) : !HEX64.test(a.sha256)) bad(`${a.name}: sha256 must be 64 hex digits, or null with sha256Owed saying who records it`);
     }
-    for (const f of c.files ?? []) if (!CORPUS_LICENCES.includes(f.licence) || NC_ND_SA.test(f.licence ?? "")) bad(`${f.path}: licence ${f.licence} is refused (no NC, ND or SA file enters any list)`);
+    for (const f of c.files ?? []) {
+      if (!FILE_LICENCES.includes(f.licence) || NC_ND_SA.test(f.licence ?? "")) bad(`${f.path}: licence ${f.licence} is refused (no NC, ND or SA file enters any list)`);
+      else if (f.licenceText !== undefined && (typeof f.licenceText !== "string" || RESTRICTED_TEXT.test(f.licenceText)))
+        bad(`${f.path}: its licenceText names a restriction (NC, ND, SA, personal use or a prohibition): ${f.licenceText}`);
+      else if (f.licence === "CC-BY" && !(typeof f.licenceText === "string" && FMA_BY.test(f.licenceText)))
+        bad(`${f.path}: an unversioned CC-BY needs its licenceText in FMA's Attribution form ("<work> by <artist> is licensed under a Attribution License.")`);
+    }
     if (c.terms?.required && !(c.terms.accepted === true || typeof c.terms.owedBy === "string")) bad("its download terms are neither accepted nor owed by someone");
   }
   return out;
@@ -300,6 +395,9 @@ export function checkLocks(root) {
   const out = [];
   const read = (p) => JSON.parse(readFileSync(join(root, p), "utf8"));
   const dirs = lockDirs(root);
+  const CORPORA = "testdata/speech-gate/corpora.json";
+  const corpora = existsSync(join(root, CORPORA)) ? read(CORPORA).corpora : undefined;
+  const corpusIds = Array.isArray(corpora) ? corpora.map((c) => c?.id) : undefined;
   const pkgs = new Map();
   for (const dir of dirs) {
     const pkg = dir.split("/").pop();
@@ -310,7 +408,8 @@ export function checkLocks(root) {
     const pkg = dir.split("/").pop();
     const mpath = `resources/plugins/bundled/${pkg}/finisher-plugin.json`;
     const manifest = existsSync(join(root, mpath)) ? read(mpath) : null;
-    const v = checkLock(read(`${dir}/models.lock.json`), { hasCard: (p) => existsSync(join(root, dir, p)), manifest });
+    const packagedFile = (p) => (existsSync(join(root, dir, p)) ? readFileSync(join(root, dir, p)) : null);
+    const v = checkLock(read(`${dir}/models.lock.json`), { hasCard: (p) => existsSync(join(root, dir, p)), packagedFile, manifest, corpusIds });
     out.push(...v.map((x) => `${x} (${dir}/models.lock.json)`));
   }
   const bundled = join(root, "resources/plugins/bundled");

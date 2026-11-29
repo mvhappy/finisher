@@ -61,11 +61,15 @@ export async function run() {
   live.tmp = tmp;
   const sd = join(tmp, "s");
   const root = join(tmp, "Footage");
-  const opens = join(tmp, "opens.ndjson");
+  // The open log's own directory: on Linux the probe worker is confined (fin-sandbox's worker
+  // profile) and writes it only through the test hook `FIN_TEST_SANDBOX_WORKER_WRITE` (#850).
+  const logDir = join(tmp, "overlay-log");
+  const opens = join(logDir, "opens.ndjson");
   let server;
   try {
     step(1, "a tree: media, folders to change, twins, a dataless folder, a Nextcloud stub, a nested mount");
     mkdirSync(root);
+    mkdirSync(logDir);
     await writeFixture(join(root, "a.mov"), 2);
     for (const rel of ["clips/b.mov", "clips/interview_take3.final.mov", "move/m.mov", "move/stays.mov", "rewrite/r.mov", "del/d.mov", "del/stays.mov", "cloud/c1.mov", "cloud/deep/c2.mov", "disk/x.mov", "disk/sub/y.mov"]) put(root, rel);
     put(root, "stub.mov.nextcloud", "");
@@ -75,7 +79,7 @@ export async function run() {
     if (!twins) log("the filesystem unifies NFC and NFD names: the twin checks are skipped");
     writeOverlay(root, opens);
 
-    server = await startServer(sd, { FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR });
+    server = await startServer(sd, { FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_TEST_SANDBOX_WORKER_WRITE: logDir });
     const cwd = tmp;
 
     step(2, "the console adds the library; fin waits for its first scan");
