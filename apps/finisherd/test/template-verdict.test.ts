@@ -4,12 +4,15 @@
 // background check starts and the answer is `checking`. finisherd never reads the bytes here.
 import type { TemplateChecked } from "@finisher/core-types";
 import { MediaTemplateVerdictPayload } from "@finisher/contracts";
+import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
 import { makeTemplateVerdicts, type TemplateVerdictDeps } from "../src/media/template-verdict.ts";
 
 const P = "01aaaaaaaaaaaaaaaaaaaaaaaa";
+/** The template's file as finisherd joins it (`\proj\t.lottie` on Windows). */
+const FILE = join("/proj", "t.lottie");
 const lt = { kind: "lottieTemplate", fingerprint: "fp1:a", location: { root: { kind: "project" }, path: "t.lottie" } };
 
 function fixture(o: { pass?: TemplateChecked; refused?: boolean; checks?: false; assets?: Record<string, unknown> } = {}) {
@@ -50,13 +53,13 @@ describe("media.templateVerdict", () => {
     expect(f.ensured).toEqual([]);
     // A class neither covers: the look's sized check of it starts, the pass is still the answer.
     expect((await Effect.runPromise(f.verdicts.answer({ projectId: P, asset: "lt1", side: 2048 }))).state).toBe("pass");
-    expect(f.ensured).toEqual([["fp1:a", "/proj/t.lottie", 2048]]);
+    expect(f.ensured).toEqual([["fp1:a", FILE, 2048]]);
   });
 
   test("template_verdict_miss_starts_the_looks_check", async () => {
     const f = fixture();
     expect(await Effect.runPromise(f.verdicts.answer({ projectId: P, asset: "lt1" }))).toEqual({ state: "checking" });
-    expect(f.ensured).toEqual([["fp1:a", "/proj/t.lottie", undefined]]);
+    expect(f.ensured).toEqual([["fp1:a", FILE, undefined]]);
     const r = fixture({ refused: true });
     expect(await Effect.runPromise(r.verdicts.answer({ projectId: P, asset: "lt1" }))).toEqual({ state: "fail", code: "TEMPLATE_INVALID" });
     expect(r.ensured).toEqual([]);

@@ -33,10 +33,10 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join } from "node:path";
 import { FIN, FIN_PLUGIN, ROOT, TARGET_DIR, WIN, assertEqual, consoleCall, consoleLibraryAdd, fin, finRaw, live, log, outputs, removeTmp, scenarioTmp, socketCall, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
-import { makeRegistry } from "./plugins-lib.mjs";
+import { installFork } from "./fork-lib.mjs";
 import { TEST_NATIVE_DIR, testHooksFinNode } from "./fixture.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
-import { compareTranscripts, forkTree, lockStore, needlesOf, seedModels, speechReadiness, testLanguages, wordRecall } from "./speech-lib.mjs";
+import { compareTranscripts, lockStore, needlesOf, seedModels, speechReadiness, testLanguages, widenLanguages, wordRecall } from "./speech-lib.mjs";
 import { LOCK } from "./speech-models.mjs";
 import { assemble, platformOf } from "../bundle-native-plugins.mjs";
 import { fetchFixtures, readLists } from "../speech-fixtures.mjs";
@@ -320,19 +320,11 @@ export async function run() {
     assertEqual([again.artifact, again.cached, await analyzeJobs()], [shown.artifact, true, jobsAt], "enabled again with no restart: c1's transcript is a cache hit");
 
     step(9, `gate 1: the fork ${FORK} from a throwaway registry, the same transcripts within A1`);
-    const fork = join(work, "fork");
-    const forked = forkTree(join(bundled, "speech"), fork, { from: SPEECH, to: FORK, languages: hookLanguages });
-    log(`fork rewrote ${forked.changed.join(", ")}`);
-    const regDir = join(work, "registry");
-    const reg = makeRegistry(work, "speech", regDir, ["e2e"]);
-    reg.publishDir(fork, FORK);
-    await asPerson("registry.add", { cfg: { id: "speech", path: regDir }, root: { kind: "sha256", sha256: reg.rootSha256 } });
-    assertEqual((await console_("registry.refresh", { id: "speech" })).results.map((r) => r.kind), ["refreshed"], "the refresh");
-    const plan = await console_("plugin.plan", { id: FORK });
+    const { fork, changed, plan, installed, enabled } = await installFork({ server, work, src: join(bundled, "speech"), from: SPEECH, to: FORK, editManifest: widenLanguages(hookLanguages) });
+    log(`fork rewrote ${changed.join(", ")}`);
     need(plan.warnings.some((w) => w.code === "thirdPartyCode"), `the fork's plan warns thirdPartyCode: ${JSON.stringify(plan.warnings)}`);
-    const installed = await asPerson("plugin.install", { planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } });
     assertEqual([installed.installed.kind, installed.installed.enabled], ["code", false], "the fork installed switched off");
-    assertEqual((await asPerson("plugin.enable", { id: FORK })).installed.state, "active", "the fork enabled");
+    assertEqual(enabled.installed.state, "active", "the fork enabled");
     // Its own choice (per plugin): the same files, so nothing downloads again.
     log(`the owner chose ${(await chooseFor(FORK)).join(", ")} for the fork`);
     // The analyzer profile: the fork's analyzer is not run (it declares models; the harness has

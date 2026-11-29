@@ -1,7 +1,7 @@
 // Helpers of the "speech" e2e scenario (8C Task 22): when it can run, the model store seeded
-// into the server's, the A1 comparison of two transcripts, the fork of the bundled package under
-// another id (fc §2.4 gate 1) and the journal grep's needles.
-import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+// into the server's, the A1 comparison of two transcripts, the fork's manifest edit (the fork
+// itself is fork-lib.mjs's) and the journal grep's needles.
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 /** The plan's A1 tolerance for word times across runs and machines (identical text). */
@@ -47,70 +47,29 @@ export function compareTranscripts(a, b) {
   return out;
 }
 
-const PLUGIN_ID = /^@[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
-const MANIFEST = "finisher-plugin.json";
-
-function filesOf(dir, at = "") {
-  return readdirSync(join(dir, at), { withFileTypes: true })
-    .flatMap((e) => (e.isDirectory() ? filesOf(dir, at === "" ? e.name : `${at}/${e.name}`) : [at === "" ? e.name : `${at}/${e.name}`]))
-    .sort();
-}
-
 /**
- * Copies the package tree `src` to `dest` (new or empty) as plugin `to`: every text file has
- * `from` (and its unscoped spelling, `finisher/speech` for `@finisher/speech`) replaced by `to`'s,
- * the manifest's `id` included; any other file is copied byte for byte and must not name `from`.
- * With `languages`, every analyzer's `appliesTo.languages` becomes that list: the test hook
- * (`FIN_TEST_SPEECH_LANGUAGES`) widens only the bundled analyzer, so a fork states the same
- * languages itself (the one change besides the id). Returns `{changed}`: the files rewritten.
+ * The `editManifest` hook of a speech fork (see `fork-lib.mjs`): every analyzer's
+ * `appliesTo.languages` becomes `languages`. The test hook (`FIN_TEST_SPEECH_LANGUAGES`) widens
+ * only the bundled analyzer, so a fork states the same languages itself, and drops a model that
+ * serves none of them. Without languages (no hook) there is nothing to edit: `undefined`.
  */
-export function forkTree(src, dest, { from, to, languages }) {
-  for (const id of [from, to]) if (!PLUGIN_ID.test(id ?? "")) throw new Error(`${JSON.stringify(id)} is not a plugin id (@scope/name)`);
-  if (existsSync(dest) && readdirSync(dest).length > 0) throw new Error(`${dest} is not empty: fork into a new folder`);
-  const spellings = [
-    [from, to],
-    [from.slice(1), to.slice(1)],
-  ];
-  const changed = [];
-  for (const rel of filesOf(src)) {
-    const bytes = readFileSync(join(src, rel));
-    const at = join(dest, ...rel.split("/"));
-    mkdirSync(join(at, ".."), { recursive: true });
-    const text = bytes.includes(0) ? undefined : bytes.toString("utf8");
-    const isText = text !== undefined && Buffer.from(text, "utf8").equals(bytes) && !rel.startsWith("bin/");
-    let out = bytes;
-    if (isText) {
-      let t = text;
-      for (const [x, y] of spellings) t = t.split(x).join(y);
-      if (rel === MANIFEST) {
-        const m = JSON.parse(t);
-        if (m.id !== to) throw new Error(`${MANIFEST}: the id is not ${from}`);
-        if (languages !== undefined) {
-          for (const a of m.contributes?.analyzers ?? []) a.appliesTo = { ...a.appliesTo, languages: [...languages] };
-          // A model serving none of them goes (8C Task 29: a model's languages lie within its
-          // analyzer's); one serving some keeps those (RFC 4647 ranges, either way round).
-          const range = (r, t) => t.toLowerCase() === r.toLowerCase() || t.toLowerCase().startsWith(`${r.toLowerCase()}-`);
-          const within = (l) => languages.some((x) => range(x, l) || range(l, x));
-          const gone = new Set();
-          for (const x of m.models ?? []) {
-            if (!Array.isArray(x.languages)) continue;
-            x.languages = x.languages.filter(within);
-            if (x.languages.length === 0) gone.add(x.id);
-          }
-          m.models = (m.models ?? []).filter((x) => !gone.has(x.id));
-          for (const a of m.contributes?.analyzers ?? []) a.models = (a.models ?? []).filter((id) => !gone.has(id));
-          t = `${JSON.stringify(m, null, 2)}\n`;
-        }
-      }
-      out = Buffer.from(t, "utf8");
-    } else if (spellings.some(([x]) => bytes.includes(Buffer.from(x, "utf8")))) {
-      throw new Error(`${rel} names ${from} and is not text: a fork cannot rewrite it`);
+export function widenLanguages(languages) {
+  if (languages === undefined) return undefined;
+  return (m) => {
+    for (const a of m.contributes?.analyzers ?? []) a.appliesTo = { ...a.appliesTo, languages: [...languages] };
+    // A model serving none of them goes (8C Task 29: a model's languages lie within its
+    // analyzer's); one serving some keeps those (RFC 4647 ranges, either way round).
+    const range = (r, t) => t.toLowerCase() === r.toLowerCase() || t.toLowerCase().startsWith(`${r.toLowerCase()}-`);
+    const within = (l) => languages.some((x) => range(x, l) || range(l, x));
+    const gone = new Set();
+    for (const x of m.models ?? []) {
+      if (!Array.isArray(x.languages)) continue;
+      x.languages = x.languages.filter(within);
+      if (x.languages.length === 0) gone.add(x.id);
     }
-    writeFileSync(at, out);
-    chmodSync(at, statSync(join(src, rel)).mode & 0o777);
-    if (!out.equals(bytes)) changed.push(rel);
-  }
-  return { changed };
+    if (m.models !== undefined) m.models = m.models.filter((x) => !gone.has(x.id));
+    for (const a of m.contributes?.analyzers ?? []) if (a.models !== undefined) a.models = a.models.filter((id) => !gone.has(id));
+  };
 }
 
 /**

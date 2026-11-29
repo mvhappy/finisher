@@ -1,3 +1,4 @@
+// Electron's main process loads it, and fin-node's napi on Windows (arch §24 (c)): Node 24.22 APIs.
 // The console's end of finisherd's named pipe on Windows (CTRL-2). Node's `net.connect` opens a
 // pipe at the default `SecurityImpersonation` level, so a process squatting the pipe's name
 // could act as the owner before the handshake refuses it. On win32 the console opens it

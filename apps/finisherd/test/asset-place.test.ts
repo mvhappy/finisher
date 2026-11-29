@@ -174,9 +174,12 @@ describe("placing a workspace file", () => {
     // The file a link, and a folder on its path a link.
     symlinkOrSkip(join(outside, "secret.png"), ws("s1", "x.png"), false);
     symlinkSync(outside, ws("s1", "d"), DIR_LINK);
-    for (const p of [ws("s1", "x.png"), ws("s1", "d", "secret.png")]) {
+    // Windows opens through a junction above the file and refuses where it led (`fin-probe`
+    // `open_beneath`: the final path is outside the root), so the folder link is `outsideRoot` there.
+    const viaFolder = process.platform === "win32" ? "outsideRoot" : "symlink";
+    for (const [p, reason] of [[ws("s1", "x.png"), "symlink"], [ws("s1", "d", "secret.png"), viaFolder]] as const) {
       const e = await fail(p);
-      expect([e.code, (e.details as { reason?: string }).reason], p).toEqual(["PATH_NOT_ALLOWED", "symlink"]);
+      expect([e.code, (e.details as { reason?: string }).reason], p).toEqual(["PATH_NOT_ALLOWED", reason]);
     }
     expect(assets()).toEqual([]);
     expect(staging()).toEqual([]);

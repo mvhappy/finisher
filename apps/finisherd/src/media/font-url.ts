@@ -26,8 +26,7 @@
 // cap, stream caps and revocation as every capability URL; `media/http.ts` serves it by name from
 // the cache or the stage (`from`), through a no-follow handle.
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { type FileHandle, open } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -36,6 +35,7 @@ import type { Principal } from "../principal.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type CapTokens, reaches } from "./cap-tokens.ts";
 import { type AssetReason, CHUNK, identOf, makeFontStage, MAX_FONT_FILE_BYTES } from "./font-stage.ts";
+import { openNoFollow } from "./no-follow.ts";
 import { assetPath, type Roots, rootsOfProject } from "./roots.ts";
 import type { OriginalFs } from "./original-fs.ts";
 
@@ -43,8 +43,6 @@ export { MAX_FONT_FILE_BYTES } from "./font-stage.ts";
 
 /** A font file's name in the cache: its SHA-256 in lowercase hex. */
 const SHA256 = /^[0-9a-f]{64}$/;
-/** A cache file is opened without following a link, and never blocks (a FIFO). */
-export const OPEN_FONT = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 export interface FontUrlRequest {
   readonly projectId: string;
@@ -145,7 +143,8 @@ export function makeFontUrls(deps: FontUrlsDeps): FontUrls {
    * every font's bytes against its SHA-256 (`FetchedFonts`).
    */
   const hashOf = async (path: string): Promise<string | undefined> => {
-    const fh = await open(path, OPEN_FONT).catch(() => undefined);
+    // Without following a link, Windows too, and never blocking (a FIFO).
+    const fh = await openNoFollow(path);
     if (fh === undefined) return undefined;
     let owned = false;
     try {

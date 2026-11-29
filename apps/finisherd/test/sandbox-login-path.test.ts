@@ -6,7 +6,6 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { SandboxStatus } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { agentWarnings } from "../src/agent/warnings.ts";
@@ -152,11 +151,14 @@ describe("a failed read", () => {
     const answers: Array<string | undefined> = [undefined, undefined, "/opt/x/bin:/bin"];
     let reads = 0;
     const logged: string[] = [];
-    const get = loginPathResolver({ parent: { SHELL: "/bin/zsh" }, now: () => now, log: (m) => logged.push(m), read: async () => answers[reads++] });
+    // A shell on disk, as `loginShell` names only one that exists (there is no `/bin/zsh` on Windows).
+    const zsh = join(tmp, "zsh");
+    writeFileSync(zsh, "#!/bin/sh\n");
+    const get = loginPathResolver({ parent: { SHELL: zsh }, now: () => now, log: (m) => logged.push(m), read: async () => answers[reads++] });
     // The first read: the caller waits for it.
     expect(await get()).toBeUndefined();
     expect(reads).toBe(1);
-    expect(get.warning()).toMatchObject({ code: "LOGIN_PATH_UNREAD", details: { shell: "/bin/zsh", attempts: 1, retryInMs: LOGIN_RETRY_MIN_MS } });
+    expect(get.warning()).toMatchObject({ code: "LOGIN_PATH_UNREAD", details: { shell: zsh, attempts: 1, retryInMs: LOGIN_RETRY_MIN_MS } });
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatch(/LOGIN_PATH_UNREAD/);
     // Within the backoff no shell is started, and the warning counts down.
@@ -238,9 +240,10 @@ describe("a failed read", () => {
     expect(await fix(zsh)).toContain(`${zsh} -l -c 'printenv PATH'`);
     expect(await fix(zsh)).toMatch(/10 seconds/);
     expect(await fix(tcsh)).toContain(`${tcsh} -c 'printenv PATH'`);
-    expect(await fix(tcsh)).not.toMatch(/-l/);
+    // The flag as an argument (the temp folder's random name may hold `-l` or `-i` itself).
+    expect(await fix(tcsh)).not.toMatch(/ -l /);
     expect(await fix(dash)).toContain(`${dash} -l -c 'printenv PATH'`);
-    expect(await fix(dash)).not.toMatch(/-i/);
+    expect(await fix(dash)).not.toMatch(/ -i /);
   });
 
   test("the_servers_failed_read_is_one_of_the_agent_runtimes_warnings", async () => {
@@ -279,7 +282,8 @@ describe("a failed read", () => {
     expect(get.warning()?.details).toMatchObject({ attempts: 2 });
   });
 
-  test("close_ends_a_read_in_flight_and_kills_its_shells", async () => {
+  // Windows has no login shell to start (`resolveLoginPath` answers nothing there), so no read is in flight to end.
+  test.skipIf(WIN)("close_ends_a_read_in_flight_and_kills_its_shells", async () => {
     // Re-review O5: a stopping server does not wait on a hanging startup file, nor leave it running.
     const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
     const get = loginPathResolver({ parent });
@@ -301,7 +305,8 @@ describe("a failed read", () => {
   test("a_read_in_flight_keeps_no_process_alive_and_its_shells_go_with_it", () => {
     // Re-review O5: the shells' timers and pipes are unref'd, and an exiting process kills them.
     const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
-    const mod = fileURLToPath(new URL("../src/sandbox/login-path.ts", import.meta.url));
+    // A file URL, not a path: an ESM loader on Windows reads `c:\…` as a URL scheme.
+    const mod = new URL("../src/sandbox/login-path.ts", import.meta.url).href;
     const script = `import(${JSON.stringify(mod)}).then((m) => { void m.resolveLoginPath({ parent: ${JSON.stringify(parent)} }); });`;
     const t0 = Date.now();
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 15_000 });
