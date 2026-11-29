@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { analyseGlass, type AudioBuf, clockMapping, lightOnsets, parseCapture, soundOnsets, type VideoSample } from "../harness/glass.ts";
 import { judge } from "../harness/budgets.ts";
-import { analyseRunDir, clockAgreement, glassRows, newestSourceMs, type PageRecord, staleBuild } from "../harness/glass-run.ts";
+import { analyseRunDir, buildKey, clockAgreement, glassRows, type PageRecord, staleBuild } from "../harness/glass-run.ts";
 import { beepPlane, flashBeep } from "../harness/flash-beep.ts";
 
 const MS = 1e6; // ns per ms
@@ -297,31 +297,24 @@ describe("the tool's clock against Node's", () => {
 });
 
 describe("the glass run's builds", () => {
-  it("a_build_is_stale_when_missing_or_older_than_any_source", () => {
-    expect(staleBuild(undefined, [1])).toBe(true);
-    expect(staleBuild(100, [50, 99])).toBe(false);
-    expect(staleBuild(100, [50, 101])).toBe(true);
-    expect(staleBuild(100, [])).toBe(false);
+  const tree = { head: "abc", diff: "", untracked: [] as Array<[string, string]> };
+
+  it("the_build_key_follows_the_commit_the_uncommitted_changes_and_the_untracked_files", () => {
+    const k = buildKey(tree);
+    expect(buildKey({ ...tree })).toBe(k);
+    expect(buildKey({ ...tree, head: "abd" })).not.toBe(k);
+    expect(buildKey({ ...tree, diff: "diff --git a/crates/x/src/a.wgsl" })).not.toBe(k);
+    const one = buildKey({ ...tree, untracked: [["crates/x/shader.wgsl", "h1"]] });
+    expect(one).not.toBe(k);
+    expect(buildKey({ ...tree, untracked: [["crates/x/shader.wgsl", "h2"]] })).not.toBe(one);
+    // The listing's order does not matter.
+    expect(buildKey({ ...tree, untracked: [["b", "2"], ["a", "1"]] })).toBe(buildKey({ ...tree, untracked: [["a", "1"], ["b", "2"]] }));
   });
 
-  it("the_newest_source_is_found_under_the_listed_folders_and_files", () => {
-    const dir = mkdtempSync(join(tmpdir(), "fin-glass-src-"));
-    try {
-      mkdirSync(join(dir, "crates", "a", "src"), { recursive: true });
-      mkdirSync(join(dir, "crates", "a", "target"), { recursive: true });
-      writeFileSync(join(dir, "crates", "a", "src", "lib.rs"), "");
-      writeFileSync(join(dir, "crates", "a", "README.md"), "");
-      writeFileSync(join(dir, "crates", "a", "target", "x.rs"), "");
-      writeFileSync(join(dir, "Cargo.lock"), "");
-      utimesSync(join(dir, "crates", "a", "src", "lib.rs"), 1000, 1000);
-      utimesSync(join(dir, "Cargo.lock"), 2000, 2000);
-      utimesSync(join(dir, "crates", "a", "README.md"), 9000, 9000); // not a source
-      utimesSync(join(dir, "crates", "a", "target", "x.rs"), 9000, 9000); // a build dir
-      expect(newestSourceMs([join(dir, "crates"), join(dir, "Cargo.lock")])).toBe(2_000_000);
-      utimesSync(join(dir, "crates", "a", "src", "lib.rs"), 3000, 3000);
-      expect(newestSourceMs([join(dir, "crates"), join(dir, "Cargo.lock")])).toBe(3_000_000);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  it("a_build_is_stale_when_a_file_is_missing_or_its_stamp_is_not_the_trees_key", () => {
+    expect(staleBuild({ present: false, stamp: "k", key: "k" })).toBe(true);
+    expect(staleBuild({ present: true, stamp: undefined, key: "k" })).toBe(true);
+    expect(staleBuild({ present: true, stamp: "old", key: "k" })).toBe(true);
+    expect(staleBuild({ present: true, stamp: "k", key: "k" })).toBe(false);
   });
 });

@@ -149,8 +149,9 @@ test.describe("A/V on the glass", () => {
           lateFrames: s?.lateFrames ?? 0,
           inPageBeeps: r.beeps.length,
           frames: r.report.frames,
-          // Which flash frames were drawn stale or late: a slip on the glass is set against these.
-          flashDraws: r.frames.filter((f) => isFlashFrame(p.tl, f.frame)).map((f) => ({ frame: f.frame, shown: f.shown ?? null, stale: f.stale === true, late: f.late === true, atMs: f.at, dueMs: f.due ?? null })),
+          // The draws around each flash (the frame before, its frames, the frame after) and every
+          // stale one (whose `frame` is the stand-in kept up): a slip on the glass is set against these.
+          flashDraws: r.frames.filter((f) => f.stale === true || isFlashFrame(p.tl, f.frame) || isFlashFrame(p.tl, f.frame - 1) || isFlashFrame(p.tl, f.frame + 1)).map((f) => ({ frame: f.frame, shown: f.shown ?? null, stale: f.stale === true, late: f.late === true, atMs: f.at, dueMs: f.due ?? null })),
         });
         await page.waitForTimeout(1000);
       }

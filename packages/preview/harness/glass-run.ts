@@ -4,7 +4,8 @@
 // kept folder is analysed again with `node packages/preview/harness/glass-run.ts <folder>`.
 // macOS only. Test tooling, never shipped.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PANEL_RESPONSE_MS, SCAN_OUT_FRACTION } from "../src/clock/display-constants.ts";
@@ -43,38 +44,34 @@ export function check(tool: string, title?: string): Check {
   return JSON.parse(line) as Check;
 }
 
-/** A build is stale when it is missing or older than any of its sources (mtimes, ms). */
-export function staleBuild(builtMs: number | undefined, sourcesMs: Iterable<number>): boolean {
-  if (builtMs === undefined) return true;
-  for (const t of sourcesMs) if (t > builtMs) return true;
-  return false;
+/**
+ * The key of a build's inputs: the commit, the uncommitted changes (`git diff HEAD --binary`) and
+ * the untracked files with their contents' hashes, of the whole tree. Not a list of inputs: the
+ * Rust builds read files outside `crates/` (JSON limits, a TypeScript list, `include_str!` text and
+ * shaders, submodules, the toolchain file), so any change rebuilds, which cargo makes a no-op when
+ * it touches none of them.
+ */
+export function buildKey(t: { head: string; diff: string; untracked: ReadonlyArray<readonly [string, string]> }): string {
+  const h = createHash("sha256").update(`${t.head}\n`).update(t.diff).update("\n");
+  for (const [path, hash] of [...t.untracked].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) h.update(`${path}\0${hash}\n`);
+  return h.digest("hex");
 }
 
-const SOURCE = /\.rs$|^Cargo\.(toml|lock)$|^build\.rs$/;
-const NOT_SOURCES = new Set(["target", "node_modules", ".git"]);
+/** A build is stale when one of its files is missing or its stamp is not the tree's key. */
+export function staleBuild(b: { present: boolean; stamp: string | undefined; key: string }): boolean {
+  return !b.present || b.stamp !== b.key;
+}
 
-/** The newest mtime (ms) of the Rust sources under `paths` (folders walked, files taken as they are); 0 when none. */
-export function newestSourceMs(paths: readonly string[]): number {
-  let newest = 0;
-  const walk = (p: string): void => {
-    let st;
-    try {
-      st = statSync(p);
-    } catch {
-      return;
-    }
-    if (st.isFile()) {
-      newest = Math.max(newest, st.mtimeMs);
-      return;
-    }
-    for (const e of readdirSync(p, { withFileTypes: true })) {
-      if (e.isDirectory()) {
-        if (!NOT_SOURCES.has(e.name)) walk(join(p, e.name));
-      } else if (e.isFile() && SOURCE.test(e.name)) newest = Math.max(newest, statSync(join(p, e.name)).mtimeMs);
-    }
+/** `buildKey` of the checkout at `repo`, from git. */
+export function treeKey(repo: string): string {
+  const git = (args: string[], input?: string): string => {
+    const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 30, ...(input === undefined ? {} : { input }) });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout;
   };
-  for (const p of paths) walk(p);
-  return newest;
+  const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter((p) => p !== "");
+  const hashes = untracked.length === 0 ? [] : git(["hash-object", "--stdin-paths"], untracked.join("\n") + "\n").trim().split("\n");
+  return buildKey({ head: git(["rev-parse", "HEAD"]).trim(), diff: git(["diff", "HEAD", "--binary", "--submodule=diff"]), untracked: untracked.map((p, i) => [p, hashes[i] ?? ""] as const) });
 }
 
 /**
@@ -170,7 +167,7 @@ export interface PageRecord {
     inPageBeeps: number;
     /** The player's own counts (`report.frames`): stale and late draws. */
     frames?: { drawn: number; stale: number; late: number };
-    /** Every frame event of a flash frame: which were stale (an older picture kept up) or late. */
+    /** The frame events around each flash and every stale one (an older picture kept up; its `frame` is that picture's), and which were late. */
     flashDraws?: Array<{ frame: number; shown: string | null; stale: boolean; late: boolean; atMs: number; dueMs: number | null }>;
   }>;
   /** The Element Timing markers' entries. */
