@@ -67,6 +67,7 @@ import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import { type LoginPathResolver, loginPathResolver, pushLoginPathWarningSource } from "../sandbox/login-path.ts";
+import { HERMETIC_SEARCH, hermeticClis } from "./cli/hermetic.ts";
 import { pushLoginHomesSource } from "./cli-home-choice.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { toolRuleCount } from "./claude/auto.ts";
@@ -355,10 +356,12 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     };
     const residuals = d.options?.claudeResiduals ?? CLAUDE_CODE_RESIDUALS;
     // Claude Code is looked up on the login `PATH` first (#874, `claude/locate.ts`): the line and a session's start alike.
-    const claudeLookup = claudeSearch(sandboxDeps.platform ?? process.platform, { loginPath });
+    // A test server's are hermetic (`cli/hermetic.ts`): only `agents.<cli>.path` is found.
+    const hermetic = hermeticClis();
+    const claudeLookup = hermetic ? HERMETIC_SEARCH : claudeSearch(sandboxDeps.platform ?? process.platform, { loginPath });
     const claudeInfo = () => claudeProviderInfo({ sandbox: sandboxDeps, residuals, search: claudeLookup });
     // Codex likewise (#874, owner decision A): the user's own, on the login `PATH` first (`codex/locate.ts`).
-    const codexLookup = codexSearch(sandboxDeps.platform ?? process.platform, { loginPath });
+    const codexLookup = hermetic ? HERMETIC_SEARCH : codexSearch(sandboxDeps.platform ?? process.platform, { loginPath });
     const codexInfo = () => codexProviderInfo({ sandbox: sandboxDeps, search: codexLookup });
     // One probe run per binary and mode at a time, for planning's seed (#834) and the adapter's
     // open alike; the mode is the one the adapter's process start reads (AM-1).

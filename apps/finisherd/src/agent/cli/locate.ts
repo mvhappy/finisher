@@ -97,6 +97,8 @@ export interface CliSearch {
   readonly fallbacks?: readonly string[];
   /** The home of a `~/` setting. */
   readonly home?: string;
+  /** Replaces the caller's own `PATH` (a test server's empty one, `hermetic.ts`). */
+  readonly ownPath?: string;
 }
 
 const pathOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
@@ -537,7 +539,7 @@ export async function locateCli(spec: CliSpec, i: LocateInput): Promise<Located>
   const found = async () => {
     if (i.setting !== undefined) return resolveCli(spec, base);
     const login = await loginPathOf(search);
-    const pathEnv = mergePath(login, i.ownPath, pathOf(i.platform).delimiter);
+    const pathEnv = mergePath(login, search.ownPath ?? i.ownPath, pathOf(i.platform).delimiter);
     return resolveCli(spec, { ...base, pathEnv, ...(search.fallbacks === undefined ? {} : { fallbacks: search.fallbacks }) });
   };
   const { skipped: _, ...located } = await found();
