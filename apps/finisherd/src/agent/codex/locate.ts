@@ -13,6 +13,7 @@
 //   as npm and pnpm lay it out, or nested under its own `node_modules`), else it is passed over.
 // - **`FIN_CODEX_BIN`** (a `test-hooks` build of fin-node only: `fake-codex` or a fetched real
 //   binary) replaces the search, as before (`pin.ts` `devCodexBinary`).
+import { closeSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { type CliSearch, type CliSpec, absolute, cliNotInstalled, cliSearch, type LocateInput, locateCli } from "../cli/locate.ts";
@@ -42,8 +43,35 @@ export function codexPackageNative(pkg: string, platform: NodeJS.Platform, arch:
   return [p.join(p.dirname(pkg), `codex-${target}`, ...tail), p.join(pkg, "node_modules", "@openai", `codex-${target}`, ...tail), p.join(pkg, ...tail)].find((f) => isFile(f));
 }
 
-/** Codex's search for this machine's `arch` (`cli/locate.ts`). */
-export function codexSpec(arch: string = process.arch): CliSpec {
+/** The first bytes of `p` as text, or `""` (a fake path in a test). */
+function headOf(p: string): string {
+  let fd: number | undefined;
+  try {
+    fd = openSync(p, "r");
+    const buf = Buffer.alloc(4096);
+    return buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString("utf8");
+  } catch {
+    return "";
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * The `@openai/codex` package a shell shim at `real` starts (`#!` first, then a path ending in
+ * `@openai/codex/bin/codex.js`, taken against the shim's folder), else `undefined`.
+ */
+export function shimPackage(real: string, read: (p: string) => string = headOf): string | undefined {
+  const head = read(real);
+  if (!head.startsWith("#!")) return undefined;
+  const m = /([^\s"'`=]*@openai\/codex)\/bin\/codex\.js/.exec(head);
+  if (m === null) return undefined;
+  const rel = m[1]!.replace(/^\$\{?basedir\}?\//, "");
+  return posix.isAbsolute(rel) ? posix.normalize(rel) : posix.join(posix.dirname(real), rel);
+}
+
+/** Codex's search for this machine's `arch` (`cli/locate.ts`); `readHead` reads a shim (tests). */
+export function codexSpec(arch: string = process.arch, readHead: (p: string) => string = headOf): CliSpec {
   return {
     harness: "codex",
     name: "codex",
@@ -51,11 +79,16 @@ export function codexSpec(arch: string = process.arch): CliSpec {
     installFix: "install Codex (`npm install -g @openai/codex`, or its native build), or set agents.codex.path in settings.json to its absolute path",
     // `%APPDATA%\npm\codex.cmd` beside `node_modules\@openai\codex`.
     shimNative: (shim, isFile) => codexPackageNative(win32.join(win32.dirname(shim), "node_modules", "@openai", "codex"), "win32", arch, isFile),
-    // `…/@openai/codex/bin/codex.js`, resolved from `bin/codex` (a link); any other file is native.
+    // `…/@openai/codex/bin/codex.js`, resolved from `bin/codex` (a link), or a shell shim that
+    // starts it (pnpm's and mise's `node_modules/.bin/codex`); any other file is native.
     posixNative: (real, isFile) => {
-      if (posix.extname(real) !== ".js") return real;
-      if (posix.basename(posix.dirname(real)) !== "bin") return undefined;
-      return codexPackageNative(posix.dirname(posix.dirname(real)), process.platform === "win32" ? "linux" : process.platform, arch, isFile);
+      const os = process.platform === "win32" ? "linux" : process.platform;
+      if (posix.extname(real) === ".js") {
+        if (posix.basename(posix.dirname(real)) !== "bin") return undefined;
+        return codexPackageNative(posix.dirname(posix.dirname(real)), os, arch, isFile);
+      }
+      const pkg = shimPackage(real, readHead);
+      return pkg === undefined ? real : (codexPackageNative(pkg, os, arch, isFile) ?? real);
     },
   };
 }

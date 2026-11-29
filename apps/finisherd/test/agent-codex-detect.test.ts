@@ -14,7 +14,7 @@ import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, type CodexDetectDeps, c
 import { providerLine } from "../src/agent/console.ts";
 import { DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
-import { codexFallbacks, codexPackageNative, codexSearch, codexSpec, locateCodex } from "../src/agent/codex/locate.ts";
+import { codexFallbacks, codexPackageNative, codexSearch, codexSpec, locateCodex, shimPackage } from "../src/agent/codex/locate.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
@@ -540,6 +540,19 @@ describe("where the user's Codex is (#874)", () => {
     // A launcher whose package holds no native build is passed over for a later native one.
     expect(await locateCodex({ ownPath: "/g/bin:/n", platform: "linux", isFile: set("/g/bin/codex", "/n/codex"), realpath }, spec)).toBe("/n/codex");
     await expect(locateCodex({ ownPath: "/g/bin", platform: "linux", isFile: set("/g/bin/codex"), realpath }, spec)).rejects.toMatchObject({ details: { reason: "npmShim" } });
+  });
+
+  test("a_pnpm_or_mise_shell_shim_maps_to_the_native_binary_of_the_package_it_starts", async () => {
+    const shim = "/m/node_modules/.bin/codex";
+    const text = '#!/bin/sh\n# aube-bin-shim v2 target=../.mise/@openai+codex@1.0.0/node_modules/@openai/codex/bin/codex.js\nexec node "$basedir/../.mise/@openai+codex@1.0.0/node_modules/@openai/codex/bin/codex.js" "$@"\n';
+    expect(shimPackage(shim, () => text)).toBe("/m/node_modules/.mise/@openai+codex@1.0.0/node_modules/@openai/codex");
+    const native = "/m/node_modules/.mise/@openai+codex@1.0.0/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex";
+    const spec = codexSpec("x64", (p) => (p === shim ? text : ""));
+    expect(await locateCodex({ ownPath: "/m/node_modules/.bin", platform: "linux", isFile: set(shim, native) }, spec)).toBe(native);
+    // A script that starts no Codex package, or a binary: itself.
+    expect(shimPackage(shim, () => "#!/bin/sh\nexec /opt/codex \"$@\"\n")).toBeUndefined();
+    expect(shimPackage(shim, () => "\u007fELF")).toBeUndefined();
+    expect(await locateCodex({ ownPath: "/m/node_modules/.bin", platform: "linux", isFile: set(shim) }, spec)).toBe(shim);
   });
 
   test("windows_npm_shim_maps_to_codex.exe_and_.exe_comes_first", async () => {
