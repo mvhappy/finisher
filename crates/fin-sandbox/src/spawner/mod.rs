@@ -218,13 +218,14 @@ impl Spawner for SandboxSpawner {
     }
 
     /// Where the `worker` profile confines a warm worker to the job visiting it (Decision 19):
-    /// on Linux by a restriction made once at start that names paths (Landlock: its own
-    /// `jobs/`); on Windows by the ACL broker, which `finisherd` asks to grant each visiting
-    /// job's directory to the worker's capability for the attempt ([`crate::windows::
-    /// job_grants::visit`]: a moved directory keeps its own access). macOS follows once Task 8's
-    /// Seatbelt worker profile exists; it stays false there, so warm kinds run cold.
+    /// on Linux and macOS by a restriction made once at start that names paths (Landlock,
+    /// Seatbelt: its own `jobs/`, where each job's directory is moved for its attempt; both judge
+    /// the path at each access, so no grant changes while it runs, #189); on Windows by the ACL
+    /// broker, which `finisherd` asks to grant each visiting job's directory to the worker's
+    /// capability for the attempt ([`crate::windows::job_grants::visit`]: a moved directory
+    /// keeps its own access).
     fn per_job_grants(&self) -> bool {
-        self.worker == Decision::Apply && cfg!(any(target_os = "linux", windows))
+        self.worker == Decision::Apply
     }
 
     fn prepare(&self, req: &SpawnRequest, cmd: &mut PlatformCommand) -> Result<(), SpawnError> {
