@@ -542,7 +542,7 @@ describe("the model choice (8C Task 29)", () => {
     const h = rpc({ 3: CONSOLE });
     const sha = manager.list()[0]!.sha256;
     expect(errorOf(await h.call(3, "models.choose", { plugin: P, model: "vad", chosen: true, challenge: h.challenge(3) }))).toBeUndefined();
-    expect(events).toContainEqual({ sha256: sha, id: "vad", plugin: P, chosen: true });
+    expect(events).toContainEqual({ event: "choice", sha256: sha, id: "vad", plugin: P, chosen: true });
     expect(picker.rows()[0]).toMatchObject({ plugin: P, chosen: true });
     expect(errorOf(await h.call(3, "models.choose", { plugin: P, model: "vad", chosen: false, challenge: h.challenge(3) }))).toBeUndefined();
     expect(picker.rows()[0]).toMatchObject({ plugin: P, chosen: false });

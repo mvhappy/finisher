@@ -31,16 +31,16 @@ describe("the models picker", () => {
 
   test("watch events move a row's state and progress; an unknown model is ignored", () => {
     let s = pickerInit(LIST);
-    s = pickerApply(s, { sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", state: "fetching", received: 1_256_541_441, bytes: 2_513_082_883 });
+    s = pickerApply(s, { event: "state", sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", state: "fetching", received: 1_256_541_441, bytes: 2_513_082_883 });
     const row = pickerRows(s).find((r) => r.id.startsWith("parakeet"))!;
     expect(row.state).toBe("downloading");
     expect(row.progress).toBeCloseTo(0.5, 3);
-    s = pickerApply(s, { sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", state: "verifying", received: 2_513_082_883, bytes: 2_513_082_883 });
+    s = pickerApply(s, { event: "state", sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", state: "verifying", received: 2_513_082_883, bytes: 2_513_082_883 });
     expect(pickerRows(s).find((r) => r.id.startsWith("parakeet"))!.state).toBe("checking");
     // A failed model fetched again clears its error.
-    s = pickerApply(s, { sha256: "c".repeat(64), id: "whisper-large-v3-turbo", state: "fetching", received: 0, bytes: 3_503_275_970 });
+    s = pickerApply(s, { event: "state", sha256: "c".repeat(64), id: "whisper-large-v3-turbo", state: "fetching", received: 0, bytes: 3_503_275_970 });
     expect(pickerRows(s).find((r) => r.id.startsWith("whisper"))!.error).toBeUndefined();
-    expect(pickerApply(s, { sha256: "f".repeat(64), id: "x", state: "ready", received: 1, bytes: 1 })).toBe(s);
+    expect(pickerApply(s, { event: "state", sha256: "f".repeat(64), id: "x", state: "ready", received: 1, bytes: 1 })).toBe(s);
   });
 
   test("the choose action: one request for the row's plugin, its row from the reply", async () => {
@@ -73,7 +73,7 @@ describe("the models picker", () => {
     await expect(refusing.choose("@finisher/speech", "b".repeat(64), true)).rejects.toMatchObject({ code: "HUMAN_ONLY" });
     expect(refusing.rows().find((r) => r.sha256 === "b".repeat(64))).toMatchObject({ chosen: false, pending: false });
     // Watch events flow through the controller too.
-    picker.event({ sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", state: "ready", received: 2_513_082_883, bytes: 2_513_082_883 });
+    picker.event({ event: "state", sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", state: "ready", received: 2_513_082_883, bytes: 2_513_082_883 });
     expect(picker.rows().find((r) => r.sha256 === "b".repeat(64))!.state).toBe("ready");
   });
 
@@ -110,17 +110,20 @@ describe("the models picker", () => {
 
   test("a choice event from models.watch moves its row, and the stream's schema takes it (review optional 5)", () => {
     let s = pickerInit(LIST);
-    s = pickerApply(s, { sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", plugin: "@finisher/speech", chosen: true });
+    s = pickerApply(s, { event: "choice", sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", plugin: "@finisher/speech", chosen: true });
     expect(pickerRows(s).find((r) => r.sha256 === "b".repeat(64))!.chosen).toBe(true);
-    s = pickerApply(s, { sha256: "a".repeat(64), id: "silero-vad", plugin: "@finisher/speech", chosen: false });
+    s = pickerApply(s, { event: "choice", sha256: "a".repeat(64), id: "silero-vad", plugin: "@finisher/speech", chosen: false });
     expect(pickerRows(s).find((r) => r.sha256 === "a".repeat(64))!.chosen).toBe(false);
     const was = process.env.FIN_STRICT_ERRORS;
     process.env.FIN_STRICT_ERRORS = "1";
     try {
       const decode = Schema.decodeUnknownSync(ModelEventSchema as Schema.Codec<unknown>);
-      expect(() => decode({ sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", plugin: "@finisher/speech", chosen: true })).not.toThrow();
-      expect(() => decode({ sha256: "b".repeat(64), id: "x", state: "ready", received: 1, bytes: 1 })).not.toThrow();
-      expect(() => decode({ sha256: "b".repeat(64), id: "x", plugin: "@p/q" })).toThrow();
+      expect(() => decode({ event: "choice", sha256: "b".repeat(64), id: "parakeet-tdt-0.6b-v2", plugin: "@finisher/speech", chosen: true })).not.toThrow();
+      expect(() => decode({ event: "state", sha256: "b".repeat(64), id: "x", state: "ready", received: 1, bytes: 1 })).not.toThrow();
+      expect(() => decode({ event: "choice", sha256: "b".repeat(64), id: "x", plugin: "@p/q" })).toThrow();
+      // The tag names the branch (#848): untagged, or tagged as the other, is refused.
+      expect(() => decode({ sha256: "b".repeat(64), id: "x", plugin: "@p/q", chosen: true })).toThrow();
+      expect(() => decode({ event: "state", sha256: "b".repeat(64), id: "x", plugin: "@p/q", chosen: true })).toThrow();
     } finally {
       process.env.FIN_STRICT_ERRORS = was;
     }
@@ -143,7 +146,7 @@ describe("the models picker", () => {
     const a = picker.choose("@finisher/speech", "b".repeat(64), true);
     const b = picker.choose("@finisher/speech", "c".repeat(64), false);
     // While both wait: silero, a third row, is being checked again (a watch event).
-    picker.event({ sha256: "a".repeat(64), id: "silero-vad", state: "verifying", received: 2_327_524, bytes: 2_327_524 });
+    picker.event({ event: "state", sha256: "a".repeat(64), id: "silero-vad", state: "verifying", received: 2_327_524, bytes: 2_327_524 });
     releases[0]!();
     await a;
     releases[1]!();

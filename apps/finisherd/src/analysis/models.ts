@@ -143,7 +143,7 @@ export class ModelManager {
     const moved = row?.state !== e.state || e.received - row.received >= ROW_EVERY || e.received === e.bytes;
     if (moved) this.#write(e, e.state === "ready" ? (e.verified ?? null) : null);
     const { verified: _verified, ...wire } = e;
-    for (const w of this.#watchers) w(wire);
+    for (const w of this.#watchers) w({ event: "state", ...wire });
     // A download a person's unchoice stopped (8C Task 29): not a failure (re-check O3); chosen
     // again meanwhile, it starts again (re-check N1).
     if (e.state === "failed" && cancelledError(e.error)) {
@@ -309,7 +309,7 @@ export class ModelManager {
       else if (!this.#chosenByAny(k!) && this.#inFlight(sha) === "fetching") this.#deps.store.cancel(sha);
       if (was !== chosen) {
         // Every watcher sees it, whichever client chose (review optional 5).
-        for (const w of this.#watchers) w({ sha256: sha, id: k!.spec.id, plugin, chosen });
+        for (const w of this.#watchers) w({ event: "choice", sha256: sha, id: k!.spec.id, plugin, chosen });
         for (const f of this.#choices) f(plugin, sha, chosen);
       }
       return this.list().find((r) => r.sha256 === sha)!;

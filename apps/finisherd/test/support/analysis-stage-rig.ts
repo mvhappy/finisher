@@ -148,7 +148,7 @@ export class FakeModels implements StageModels {
     this.ready.add(sha);
     mkdirSync(this.#dir(sha), { recursive: true });
     const r = this.#refs.get(sha);
-    for (const w of this.#watchers) w({ sha256: sha, id: r?.id ?? sha, bytes: r?.bytes ?? 0, received: r?.bytes ?? 0, state: "ready" });
+    for (const w of this.#watchers) w({ event: "state", sha256: sha, id: r?.id ?? sha, bytes: r?.bytes ?? 0, received: r?.bytes ?? 0, state: "ready" });
   }
   fail(sha: string): void {
     this.ready.delete(sha);

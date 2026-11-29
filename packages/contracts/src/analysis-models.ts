@@ -31,11 +31,15 @@ export const MODEL_WATCHES_MAX = 16;
 /** `models.watch {}`: every model's state change and progress, and every choice made or taken back, as they happen (`MODEL_WATCHES_MAX` open per principal). */
 export const ModelsWatchPayload = Schema.Struct({});
 export { ModelEventWire as ModelEventSchema } from "./rpc-results.ts";
-/** A model's state and progress, or a choice made or taken back (8C Task 29, `models.choose` from any client). */
-export type ModelWatchEvent = Omit<ModelEvent, "verified"> | ModelChoiceEvent;
+/** A model's state and progress (`event: "state"`). */
+export type ModelStateWatchEvent = { readonly event: "state" } & Omit<ModelEvent, "verified">;
+/** A choice made or taken back (`event: "choice"`; 8C Task 29, `models.choose` from any client). */
+export type ModelChoiceWatchEvent = { readonly event: "choice" } & ModelChoiceEvent;
+/** A `models.watch` element, tagged by `event` (#848). */
+export type ModelWatchEvent = ModelStateWatchEvent | ModelChoiceWatchEvent;
 
 /** Whether `e` is a choice (`models.choose`), not a state change. */
-export const isChoiceEvent = (e: ModelWatchEvent): e is ModelChoiceEvent => "plugin" in e && "chosen" in e;
+export const isChoiceEvent = (e: ModelWatchEvent): e is ModelChoiceWatchEvent => e.event === "choice";
 
 /**
  * `models.rm {models}` (human-only, `plugin.admin`, with the console's challenge): deletes the
