@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use semver::{Op, VersionReq};
 
 use super::{Invalid, SourceClass, ValidateCtx};
-use crate::manifest::{Manifest, PluginKind, Runtime};
+use crate::manifest::{LOCAL_SERVER_PACK, LOCAL_USER_PACK, Manifest, PluginKind, Runtime};
 
 pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     identity(m, ctx, out);
@@ -19,16 +19,7 @@ pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
 }
 
 fn identity(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
-    if m.id.is_reserved() && ctx.source != SourceClass::Bundled {
-        out.push(Invalid::manifest(
-            "/id",
-            "reservedPublisher",
-            format!(
-                "publisher @{} is reserved for bundled plugins",
-                m.id.publisher()
-            ),
-        ));
-    }
+    reserved_scope(m, ctx.source, out);
     if m.id.is_dev() && ctx.source != SourceClass::Dev {
         out.push(Invalid::manifest(
             "/id",
@@ -58,6 +49,49 @@ fn identity(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
             "/publisher/url",
             "https",
             format!("{url:?} is not an https URL"),
+        ));
+    }
+}
+
+/// Reserved publishers (pl §4.1, fc §2.3): bundled sources may use them except `@local`
+/// (`localReserved`); the `local` source admits exactly the two person packs, content only.
+fn reserved_scope(m: &Manifest, source: SourceClass, out: &mut Vec<Invalid>) {
+    let id = m.id.to_string();
+    let local_pack = id == LOCAL_USER_PACK || id == LOCAL_SERVER_PACK;
+    match source {
+        SourceClass::Bundled if m.id.is_local() => out.push(Invalid::manifest(
+            "/id",
+            "localReserved",
+            "publisher @local is reserved for a person's own packs; no bundled plugin may use it",
+        )),
+        SourceClass::Bundled => {}
+        SourceClass::Local if local_pack => {}
+        _ if m.id.is_reserved() => out.push(Invalid::manifest(
+            "/id",
+            "reservedPublisher",
+            format!(
+                "publisher @{} is reserved for bundled plugins",
+                m.id.publisher()
+            ),
+        )),
+        _ => {}
+    }
+    if source != SourceClass::Local {
+        return;
+    }
+    // Another `@local/*` id is `reservedPublisher` above; any other scope is not a local pack.
+    if !m.id.is_local() {
+        out.push(Invalid::manifest(
+            "/id",
+            "localPackId",
+            format!("a local pack is {LOCAL_USER_PACK} or {LOCAL_SERVER_PACK}, not {id}"),
+        ));
+    }
+    if m.kind != PluginKind::Content {
+        out.push(Invalid::manifest(
+            "/kind",
+            "localContentOnly",
+            "a local pack is content only; code needs developer mode (--plugin-dir)",
         ));
     }
 }
