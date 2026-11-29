@@ -468,7 +468,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Plugin(PluginCmd::Commands(a))) => {
             commands::plugin_cmd::list(backend()?.as_ref(), a.id.as_deref())
         }
-        Some(Cmd::Plugin(c)) => commands::plugin::plugin(backend()?.as_ref(), &c),
+        Some(Cmd::Plugin(c)) => commands::plugin::plugin(backend()?.as_ref(), g, &c),
         Some(Cmd::Registry(c)) => commands::plugin::registry(backend()?.as_ref(), &c),
         Some(Cmd::Branch(cmd)) => commands::branch::run(backend()?.as_ref(), g, &cmd),
         Some(Cmd::Log(a)) => commands::log::run(backend()?.as_ref(), g, &a),

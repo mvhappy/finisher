@@ -210,6 +210,8 @@ const PLUGIN_FIELDS = {
   planId: Schema.optional(Schema.String.check(Schema.isMaxLength(64), Schema.isPattern(/^[0-9A-Za-z]+$/))),
   risk: Schema.optional(Schema.Literals(["low", "medium", "high"])),
   thirdPartyCode: Schema.optional(Schema.Struct({ accepted: Schema.Boolean, confined: Schema.Boolean })),
+  /** A library's crash loop (`plugin.crashLoop`, 8J Task 1); a project's is `projectId`. */
+  libraryId: Schema.optional(Id),
 };
 const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer) };
 /**

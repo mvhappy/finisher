@@ -42,6 +42,8 @@ export interface PluginRpcDeps {
   readonly audit: Audit;
   /** `handlers.ts`' `guard`: defects become `INTERNAL`, the call is timed into `rpc.stats`. */
   readonly guard: Guard;
+  /** Whether this server knows a project (`plugin.enable {projectId}`, 8J Task 1); none known without it. */
+  readonly projectKnown?: (projectId: string) => boolean;
 }
 
 /**
@@ -79,7 +81,7 @@ function withoutPath<T extends { readonly path?: string }>(e: T): Omit<T, "path"
 /** `entry` as `by` may see it. */
 export const entryFor = (by: Asker, e: RegistryEntry): RegistryEntry => (seesPaths(by) ? e : withoutPath(e));
 
-export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
+export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRpcDeps) {
   const { lifecycle } = plugins;
   const record = (by: Asker, kind: AuditInput["kind"], outcome: AuditInput["outcome"], details: Record<string, unknown>, code?: string): void =>
     audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome, ...(code === undefined ? {} : { code }), details: code === undefined ? details : { ...details, code } });
@@ -232,8 +234,8 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
         ),
       );
     },
-    "plugin.enable": ({ id }: { readonly id: string }, options: Options) =>
-      guard("plugin.enable", Effect.map(audited(askerOf(options), "plugin.enable", { pluginId: id }, lifecycle.enable(id)), (plugin) => ({ plugin }))),
+    "plugin.enable": ({ id, projectId }: { readonly id: string; readonly projectId?: string | undefined }, options: Options) =>
+      guard("plugin.enable", Effect.map(audited(askerOf(options), "plugin.enable", { pluginId: id, ...(projectId === undefined ? {} : { projectId }) }, lifecycle.enable(id, projectId === undefined ? undefined : { projectId, known: projectKnown?.(projectId) === true })), (plugin) => ({ plugin }))),
     "plugin.disable": ({ id }: { readonly id: string }, options: Options) =>
       guard("plugin.disable", Effect.map(audited(askerOf(options), "plugin.disable", { pluginId: id }, lifecycle.disable(id)), (plugin) => ({ plugin }))),
     "plugin.suggest": (req: { readonly id: string; readonly reason: string; readonly projectId: string }, options: Options) =>
@@ -250,4 +252,5 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
 }
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
-export const rpcHandlers = (ctx: HandlerCtx) => pluginHandlers({ plugins: ctx.plugins, audit: ctx.audit, guard: ctx.guard });
+export const rpcHandlers = (ctx: HandlerCtx) =>
+  pluginHandlers({ plugins: ctx.plugins, audit: ctx.audit, guard: ctx.guard, projectKnown: (p) => ctx.registry.isOpen(p) || ctx.registry.indexedDirOf(p) !== undefined });

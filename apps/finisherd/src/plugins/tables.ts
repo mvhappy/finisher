@@ -1,10 +1,11 @@
 // The `plugins` chain's tables (8A Task 9a, spec §5.1): the only module that touches
-// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s, `plugin_command_names` `command-names.ts`'s). Importing it registers the chain
+// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s, `plugin_command_names` `command-names.ts`'s, `plugin_crash_loops` `crash-loops.ts`'s). Importing it registers the chain
 // (`main.ts` imports it before it opens the control store). Statements are prepared once.
 import type { StatementSync } from "node:sqlite";
 import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
 import type { ControlStore } from "../control/db.ts";
 import { registerChain } from "../control/migrations.ts";
+import { CrashLoops } from "./crash-loops.ts";
 import { plugins0001 } from "../control/migrations/plugins/0001.ts";
 import { plugins0002 } from "../control/migrations/plugins/0002.ts";
 import { plugins0003 } from "../control/migrations/plugins/0003.ts";
@@ -13,8 +14,12 @@ import { plugins0005 } from "../control/migrations/plugins/0005.ts";
 import { plugins0006 } from "../control/migrations/plugins/0006.ts";
 import { plugins0007 } from "../control/migrations/plugins/0007.ts";
 import { plugins0008 } from "../control/migrations/plugins/0008.ts";
+import { plugins0009 } from "../control/migrations/plugins/0009.ts";
 
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008], { formatVersion: 8, minReaderVersion: 1 });
+// `minReaderVersion: 9` (8J Task 1): a server before 0009 would run a project's or a library's
+// crash-looped plugin again (it never reads `plugin_crash_loops`), so it refuses this database
+// (`CONTROL_DB_TOO_NEW`): fail closed.
+registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009], { formatVersion: 9, minReaderVersion: 9 });
 
 /** `<kind>:<id>` of a principal, as stored in `addedBy`, `installedBy` and `lastRefreshBy`. */
 export const actorOf = (p: { readonly kind: string; readonly id: string }): string => `${p.kind}:${p.id}`;
@@ -170,10 +175,13 @@ function changed(store: ControlStore): void {
 
 export class PluginTables {
   readonly store: ControlStore;
+  /** The per-project and per-library crash loops (8J Task 1). */
+  readonly crashLoops: CrashLoops;
   readonly #s: Record<string, StatementSync>;
 
   constructor(store: ControlStore) {
     this.store = store;
+    this.crashLoops = new CrashLoops(store);
     const p = (sql: string): StatementSync => store.db.prepare(sql);
     const REG = "id, kind, rootSha256, freshness, addedBy, addedAt, lastRefreshAt, lastRefreshBy, lastRefreshByHuman, lastRefreshOk, lastRefreshCode";
     const PLG = "id, version, source, registryId, kind, enabled, state, autoUpdate, installedBy, installedAt, problem";

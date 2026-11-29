@@ -13,7 +13,7 @@ import { ask, confirmed, proceed, requireTty, typeName, withChallenge } from "./
 import type { CommandContext } from "./commands/context.ts";
 import { withConnection } from "./commands/context.ts";
 import { has, one, onlyFlags, usage } from "./format.ts";
-import { infoLines, installedLine, listingLines, renderPlan, widens } from "./plugin-render.ts";
+import { infoLines, installedLine, listingLines, loopLines, renderPlan, widens } from "./plugin-render.ts";
 import { safe } from "./safe.ts";
 import type { ConsoleConnection } from "./client.ts";
 
@@ -96,7 +96,7 @@ async function ls(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<num
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(list));
   else {
     if (list.plugins.length === 0) ctx.output.out("No plugins installed.");
-    for (const p of list.plugins) ctx.output.out(installedLine(p));
+    for (const p of list.plugins) for (const line of [installedLine(p), ...loopLines(p)]) ctx.output.out(line);
     for (const b of list.bundled?.plugins ?? []) if (!b.ok) ctx.output.out(`!! ${safe(b.id)} ${safe(b.version)}: ${safe(b.code ?? "its files do not match this build")}`);
     for (const p of list.problems ?? []) ctx.output.out(`!! ${safe(p.id)} ${safe(p.version)}: ${safe(p.reason)}; it was switched off`);
   }
@@ -196,13 +196,16 @@ async function rm(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<num
   return 0;
 }
 
+/** `plugin enable [--project <projectId>]` (8J Task 1: ends that project's crash loop alone), `plugin disable`. */
 async function setEnabled(ctx: CommandContext, sub: "enable" | "disable", rest: ReadonlyArray<string>): Promise<number> {
-  onlyFlags(ctx.args, `plugin ${sub}`, []);
+  onlyFlags(ctx.args, `plugin ${sub}`, sub === "enable" ? ["project"] : []);
   const { id } = idAndVersion(`plugin ${sub}`, rest, false);
+  const projectId = sub === "enable" ? one(ctx.args, "project") : undefined;
   requireTty(ctx.prompt, `plugin ${sub}`);
+  const what = projectId === undefined ? `This ${sub}s ${id} on this server.` : `This ends ${id}'s crash loop in project ${safe(projectId)}.`;
   const { installed: row } = await withConnection(ctx, (c) =>
-    confirmed<{ installed: InstalledRow }>(c, ctx.prompt, `This ${sub}s ${id} on this server.`, proceed, `plugin.${sub}`, { id }),
+    confirmed<{ installed: InstalledRow }>(c, ctx.prompt, what, proceed, `plugin.${sub}`, { id, ...(projectId === undefined ? {} : { projectId }) }),
   );
-  ctx.output.out(`${safe(row.id)} is now ${row.enabled ? "enabled" : "disabled"}.`);
+  ctx.output.out(projectId === undefined ? `${safe(row.id)} is now ${row.enabled ? "enabled" : "disabled"}.` : `${safe(row.id)}'s crash loop in project ${safe(projectId)} has ended: it runs there again.`);
   return 0;
 }

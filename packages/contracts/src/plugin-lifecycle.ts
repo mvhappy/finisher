@@ -3,6 +3,7 @@
 // `InstallPlan` (a generated type of `@finisher/core-types`); the rows are `control.db`'s.
 import type { InstallPlan } from "@finisher/core-types";
 import { Schema } from "effect";
+import { AUDIT_ID_PATTERN } from "./audit.ts";
 import { ChallengeField } from "./auth.ts";
 import { InstalledRowSchema, RegistryIdSchema } from "./plugins.ts";
 
@@ -75,6 +76,13 @@ export const PluginRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
 
 /** `plugin.enable` / `plugin.disable` (`plugin.admin`, owner), per server: the id and the console's challenge code. */
 export const PluginStatePayload = Schema.Struct({ id: PluginIdSchema, challenge: ChallengeField });
+/**
+ * `plugin.enable` (`plugin.admin`, owner): with `projectId` (a project's id, 26 characters: what
+ * an audit row may name), it ends that project's crash loop alone (8J Task 1, Decision 3);
+ * without it, the server's and every project's and library's. A library's loop has no field of
+ * its own: only the plain enable ends it.
+ */
+export const PluginEnablePayload = Schema.Struct({ id: PluginIdSchema, projectId: Schema.optional(Schema.String.check(Schema.isPattern(AUDIT_ID_PATTERN))), challenge: ChallengeField });
 export const PluginStateSuccess = Schema.Struct({ plugin: InstalledRowSchema }).pipe(Schema.encodeKeys({ plugin: "installed" }));
 
 /**

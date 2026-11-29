@@ -114,6 +114,20 @@ export function installedLine(p: InstalledRow): string {
 }
 
 /**
+ * An installed plugin's crash loops in one project or one library (8J Task 1), a line each,
+ * with what ends it: a project's its own enable; a library's only the server-wide one, which
+ * ends every other loop of the plugin too.
+ */
+export function loopLines(p: InstalledRow): string[] {
+  return (p.problems ?? []).map((l) => {
+    const since = new Date(l.startedAt).toISOString();
+    return l.projectId !== undefined
+      ? `  !! crash loop in project ${safe(l.projectId)} since ${since}: finisherd plugin enable ${safe(p.id)} --project ${safe(l.projectId)}`
+      : `  !! crash loop for library ${safe(l.libraryId ?? "?")} since ${since}: finisherd plugin enable ${safe(p.id)} (ends every crash loop of it)`;
+  });
+}
+
+/**
  * A search hit as lines: the hit, then why this host would refuse it, indented: its host API
  * (`incompatible`, the `PLUGIN_HOST_API` details, #428), then its platform (`platformExcluded`,
  * the `PLUGIN_PLATFORM` details, #481), then its Node range (`nodeExcluded`, the
@@ -161,6 +175,7 @@ export function registryLines(e: RegistryEntry): string[] {
 export function infoLines(id: string, installed: InstalledRow | undefined, registries: ReadonlyArray<PluginInfo>): string[] {
   const out = [safe(id)];
   out.push(installed === undefined ? "  not installed" : `  installed: ${installedLine(installed)}`);
+  if (installed !== undefined) out.push(...loopLines(installed).map((l) => `  ${l}`));
   for (const r of registries) {
     out.push(`  registry ${safe(r.registryId)}:`);
     for (const v of r.versions) out.push(`    ${safe(v.version)}  ${safe(v.kind)}  ${safe(v.license)}  ${bytesText(v.bytesUnpacked)}${v.yanked ? "  YANKED" : ""}${v.needsNewerHost == null ? "" : `  ${newerHostText(v.needsNewerHost.keys)}`}`);
