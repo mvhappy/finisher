@@ -177,16 +177,40 @@ describe("session fonts", () => {
 
   it("a_fetch_that_lands_after_close_sets_nothing_on_the_closed_handle", async () => {
     const files = await fixtureFiles();
-    let land: () => void = () => undefined;
+    let land: (() => void) | undefined;
     const f = await fixture({ fetchBytes: (url) => new Promise((ok) => (land = () => ok(files[url.split("/").pop()!]!))) });
     const h = new FakeHandle();
     const done = f.fonts.attach(h, [f.interSha]);
-    await vi.waitFor(() => expect(f.asked).toHaveLength(1));
+    await vi.waitFor(() => expect(land).toBeDefined());
     f.fonts.close();
-    land();
+    land!();
     await done;
     expect(h.set).toHaveLength(1); // attach's own
     expect(f.changed()).toBe(0);
+  });
+
+  it("a_fetch_past_the_limit_is_aborted_and_not_asked_again_for_a_while", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    let asked = 0;
+    const ff = new FontFiles({ rpc: { fontsUrl: async (p: { sha256: string }) => (asked++, { url: `/fonts/${p.sha256}` }) }, projectId: "p1", branch: "main", fetchMs: 1_000, fetchBytes: (_url, s) => ((signal = s), new Promise<Uint8Array>(() => undefined)) });
+    const got = ff.get("a".repeat(64));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await got).toBeUndefined();
+    expect(signal?.aborted).toBe(true);
+    // Within the retry window: not asked again.
+    expect(await ff.get("a".repeat(64))).toBeUndefined();
+    expect(asked).toBe(1);
+  });
+
+  it("a_mint_past_the_limit_is_given_up_on", async () => {
+    vi.useFakeTimers();
+    const ff = new FontFiles({ rpc: { fontsUrl: () => new Promise<{ url: string }>(() => undefined) }, projectId: "p1", branch: "main", fetchMs: 1_000 });
+    const got = ff.get("a".repeat(64));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await got).toBeUndefined();
   });
 
   it("an_attach_after_close_sets_nothing_and_fetches_nothing", async () => {

@@ -378,6 +378,9 @@ export function captionRastersEqualUnderWasm(wasm, golden = captionsGolden()) {
           if (hash !== e.blake3) throw new Error(`caption_rasters_equal_under_wasm: ${at}: ${hash}, the committed T0 hash is ${e.blake3}`);
           const quads = r.quads.map((q) => wasm.blake3Hex(q.rgba));
           if (JSON.stringify(quads) !== JSON.stringify(e.quadHashes ?? [])) throw new Error(`${at}: word quads ${quads}, the golden has ${e.quadHashes}`);
+          // Keys in the golden's (sorted) order.
+          const meta = r.quads.map((q) => ({ centre: [...q.centre], height: q.height, rect: [...q.rect], width: q.width, word: q.word }));
+          if (JSON.stringify(meta) !== JSON.stringify(e.quadMeta ?? [])) throw new Error(`${at}: word quad placement ${JSON.stringify(meta)}, the golden has ${JSON.stringify(e.quadMeta)}`);
           n += 1;
         }
         if (n === 0) throw new Error(`${c.case}: no caption rasters`);
