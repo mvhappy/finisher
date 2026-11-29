@@ -282,7 +282,7 @@ export class SvgLayers {
       if (had?.v !== undefined && had.v.blake3 !== v.blake3) this.#held.delete(`src|${asset}`);
       this.#verdicts.set(asset, { v, until: now + (v.state === "checking" ? SVG_CHECKING_REASK_MS : SVG_VERDICT_RETRY_MS) });
     } catch (e) {
-      const after = isObj(e) && isObj(e.details) && typeof e.details.retryAfterMs === "number" ? e.details.retryAfterMs : SVG_VERDICT_RETRY_MS;
+      const after = isObj(e) && isObj(e.details) && typeof e.details.retryAfterMs === "number" ? Math.max(e.details.retryAfterMs, SVG_CHECKING_REASK_MS) : SVG_VERDICT_RETRY_MS;
       this.#verdicts.set(asset, { v: had?.v, until: now + after });
     }
   }

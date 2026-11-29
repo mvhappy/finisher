@@ -80,6 +80,8 @@ export class SessionFonts {
 
   /** `handle` is the session's current one from now on: given the files held, then those of `shas` as they arrive. */
   attach(handle: FontsTarget, shas: readonly string[]): Promise<void> {
+    // A snapshot reload that lands after close attaches nothing (its handle may already be freed).
+    if (this.#closed) return Promise.resolve();
     this.#current = handle;
     // The new handle's pins are all the files wanted now: earlier misses are asked again only through them.
     this.#missed.clear();

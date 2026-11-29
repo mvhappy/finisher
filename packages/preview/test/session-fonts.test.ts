@@ -188,4 +188,13 @@ describe("session fonts", () => {
     expect(h.set).toHaveLength(1); // attach's own
     expect(f.changed()).toBe(0);
   });
+
+  it("an_attach_after_close_sets_nothing_and_fetches_nothing", async () => {
+    const f = await fixture({});
+    f.fonts.close();
+    const h = new FakeHandle();
+    await f.fonts.attach(h, [f.interSha]);
+    expect(h.set).toHaveLength(0);
+    expect(f.asked).toHaveLength(0);
+  });
 });
