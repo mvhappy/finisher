@@ -57,7 +57,8 @@ mod imp {
 
     /// From now on, on this thread, `JobDir::resolve` acts as in an AppContainer that may not
     /// open the job directory's parent (Windows, #870): it opens the job directory itself and
-    /// anchors later walks below it there.
+    /// anchors later walks below it there; and a walk on this thread with no anchor on its path
+    /// is refused as the container's is (a read then opens the file by its full path).
     pub fn pretend_contained(on: bool) {
         STATE.with(|s| s.borrow_mut().contained = on);
     }

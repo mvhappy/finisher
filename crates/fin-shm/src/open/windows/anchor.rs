@@ -23,7 +23,7 @@ use std::os::windows::io::OwnedHandle;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE};
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
@@ -77,6 +77,21 @@ pub(crate) fn contained() -> bool {
         unsafe { CloseHandle(token) };
         ok != 0 && is != 0
     })
+}
+
+/// Whether a read whose walk failed with `fail` opens its file by its full path instead: the
+/// walk was refused (`ERROR_ACCESS_DENIED`) in an AppContainer (or a test pretends one). The
+/// token holds `SeChangeNotifyPrivilege` (every AppContainer token keeps it: no folder on the
+/// way is access-checked), so the file's own ACL decides: the container opens only what it was
+/// granted. The open is the walk's leaf open, with `FILE_FLAG_OPEN_REPARSE_POINT` (a reparse
+/// point is `Link`), and its final path must still be the whole requested one (a junction or
+/// symlink anywhere above is `Link`).
+pub(super) fn by_full_path(fail: &Fail) -> bool {
+    let denied = fail
+        .cause
+        .as_ref()
+        .is_some_and(|e| e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32));
+    denied && (crate::hooks::pretends_contained() || contained())
 }
 
 /// Opens the directory `full` names without following a reparse point: a directory, else

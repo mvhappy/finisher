@@ -14,6 +14,10 @@
 //! (`anchor.rs`, #870): the container may open none of server data's ancestors. Below the anchor
 //! every segment is checked as here, and the file's final path is still the whole walked one.
 //!
+//! A **read** whose path has no anchor (a cache entry, a plugin call's `in/`) and whose walk the
+//! container is refused opens the file by its full path instead (`anchor::by_full_path`): the
+//! same leaf open and the same final-path check, so a link anywhere on the way is still `Link`.
+//!
 //! The refusal tests for junctions and reparse points are `#[cfg(windows)]` and need a Windows
 //! run (`tests/refusals.rs`, `tests/anchor_windows.rs`).
 
@@ -175,6 +179,15 @@ fn join(base: &[u16], seg: &[u16]) -> Vec<u16> {
     v
 }
 
+/// `path` as one verbatim path (`\\?\C:\…`), checked as [`split`] checks it.
+fn full_path(path: &Path) -> Result<Vec<u16>, Fail> {
+    let (root, segments) = split(path)?;
+    if segments.is_empty() {
+        return Err(Fail::new(Reason::NotRegular, "the path is a root"));
+    }
+    Ok(segments.iter().fold(root, |acc, s| join(&acc, s)))
+}
+
 /// Opens the volume root (or the deepest recorded job-directory anchor on the path, `anchor.rs`)
 /// and every directory segment below it without following a reparse point and without
 /// `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path. The handles
@@ -197,6 +210,9 @@ fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
         crate::hooks::walk_started(&dirs[at]);
         held.push(anchor::open(&dirs[at], id)?);
         below = &dirs[at + 1..];
+    } else if crate::hooks::pretends_contained() {
+        // The container's view: no folder above server data opens (`anchor::by_full_path`).
+        return Err(Fail::io(io::Error::from_raw_os_error(5)));
     } else {
         crate::hooks::walk_started(&dirs[0]);
     }
@@ -284,7 +300,13 @@ fn finish(h: OwnedHandle, walked: &[u16], held: Vec<OwnedHandle>) -> Result<Open
 }
 
 pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
-    let (held, full) = walk(path)?;
+    let (held, full) = match walk(path) {
+        Ok(w) => w,
+        // A read the container's walk is refused (no anchor on the path): the file by its full
+        // path, checked as below (`anchor::by_full_path`).
+        Err(f) if mode == Mode::Read && anchor::by_full_path(&f) => (Vec::new(), full_path(path)?),
+        Err(f) => return Err(f),
+    };
     let (access, share) = match mode {
         Mode::Read => (
             GENERIC_READ,
