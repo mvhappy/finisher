@@ -6,8 +6,9 @@
  *   (`Session.frame` in `fin-wasm`) → the provider draws it (`provider.ts`; the render worker's
  *   compositor, or server frames before Batch C) → `report().notices` gets the layers it left
  *   out, with the codes `fin look` gives them. One draw is in flight from the loop at a time; a
- *   frame drawn after its rAF's `displayAtMs` counts as late (the probe's DOM paint and the
- *   worker's canvas share a compositor frame only when the worker drew in time).
+ *   frame drawn after its rAF's `displayAtMs` counts as late. The worker's canvas reaches the
+ *   glass a refresh after the probe's DOM paint on macOS even when drawn in time (spec 6 §30.7);
+ *   the scheduler's delay adds that measured lag (`DisplayConstant.canvasLagRefreshes`).
  * - **`GPU_DEVICE_LOST`** remounts the provider once (a new device), then the fallback.
  * - **The fallback** (Decision 23): scrub through server frames; playback of the `540` proxy in a
  *   `<video>` element with no compositing (`fallback/video-element.ts`); every layer it cannot

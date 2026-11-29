@@ -9,7 +9,7 @@ import { PROBE_EVERY_RAFS, PROBE_WINDOW, PresentationProbe, attachElementTimingP
 import { AudioClock, Scheduler, nearestFrame, type AudioClockSource } from "../src/clock/scheduler.ts";
 
 /** A display constant with no correction and no panel term, so a test sees only the rule it checks. */
-const BARE: DisplayConstant = { os: "linux", browser: "chromium", offsetMs: 0, measured: true, scanOutFraction: 0, panelResponseMs: 0, panelVerified: true };
+const BARE: DisplayConstant = { os: "linux", browser: "chromium", offsetMs: 0, measured: true, scanOutFraction: 0, panelResponseMs: 0, panelVerified: true, canvasLagRefreshes: 0 };
 
 /**
  * A fake audio context: context time `startCtx` is rendered at perf time `startMs`, rate 1, and is
@@ -211,6 +211,12 @@ describe("display constants", () => {
       expect(displayConstantsFor(pf)).toMatchObject({ offsetMs: 0, measured: false, panelResponseMs: 5 });
     }
     expect(DISPLAY_CONSTANTS.every((c) => c.measured)).toBe(true);
+    // The canvas path's extra refresh is measured on macOS only (spec 6 §30.7): 0 everywhere else.
+    expect(mac.canvasLagRefreshes).toBe(1);
+    expect(displayConstantsFor({ os: "macos", browser: "electron" }).canvasLagRefreshes).toBe(1);
+    for (const pf of [{ os: "windows", browser: "chromium" }, { os: "windows", browser: "electron" }, { os: "linux", browser: "chromium" }, { os: "macos", browser: "other" }, { os: "other", browser: "other" }] as const) {
+      expect(displayConstantsFor(pf).canvasLagRefreshes).toBe(0);
+    }
     expect(detectDisplayPlatform({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36" })).toEqual({ os: "macos", browser: "chromium" });
     expect(detectDisplayPlatform({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) finisher/1.0 Chrome/140.0.0.0 Electron/45.2.3 Safari/537.36" })).toEqual({ os: "windows", browser: "electron" });
     expect(detectDisplayPlatform({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36" })).toEqual({ os: "linux", browser: "chromium" });
@@ -267,6 +273,27 @@ describe("Scheduler", () => {
     expect(t.displayAtMs).toBeCloseTo(1058.25, 9);
     expect(t.seconds).toBeCloseTo(0.05825, 9);
     expect(s.report().displayDelayMs).toBeCloseTo(48.25, 9);
+  });
+
+  it("display time adds the canvas path's lag in whole refreshes (spec 6 §30.7)", () => {
+    // The worker's OffscreenCanvas reaches the composite a refresh after the DOM probe on macOS:
+    // the probe cannot see it (Element Timing has no canvas entry), so the platform row adds it.
+    const run = (canvasLagRefreshes: number) => {
+      const { clock, src } = fakeAudio({ startMs: 1000 });
+      const s = new Scheduler({ fps: "30", audio: src, display: { ...BARE, canvasLagRefreshes }, displayIntervalMs: 1000 / 60 });
+      s.play(0, 1000);
+      clock.now = 1000;
+      s.presented(s.tick(1000).probe!, 1000 + 20);
+      clock.now = 1010;
+      return { tick: s.tick(1010), delay: s.report().displayDelayMs };
+    };
+    const without = run(0);
+    const with1 = run(1);
+    expect(without.delay).toBeCloseTo(20, 9);
+    // + 1 × the nominal refresh (16.667 ms at 60 Hz), not the measured rAF cadence.
+    expect(with1.delay).toBeCloseTo(20 + 1000 / 60, 9);
+    expect(with1.tick.displayAtMs - without.tick.displayAtMs).toBeCloseTo(1000 / 60, 9);
+    expect(with1.tick.seconds - without.tick.seconds).toBeCloseTo(1 / 60, 9);
   });
 
   it("nearest_frame_half_display_interval", () => {

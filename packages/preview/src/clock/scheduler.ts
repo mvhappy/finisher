@@ -25,9 +25,10 @@
  *
  * It runs on the **main thread**: `AudioContext.getOutputTimestamp()` and Element Timing exist
  * only there. The probe measures the DOM paint path (a text element painted by the document's
- * compositor frame), not the render worker's `OffscreenCanvas` path; relating the two (the canvas
- * is committed in the same compositor frame or not) is the player's concern (Task 16), which
- * passes the worker the `Tick` it computed here.
+ * compositor frame), not the render worker's `OffscreenCanvas` path, which Element Timing cannot
+ * see. On the glass the canvas reaches the composite a refresh after the probe's frame on macOS,
+ * even when the worker drew in time (spec 6 §30.7), so the platform row's `canvasLagRefreshes`
+ * adds it to the delay. The player passes the worker the `Tick` it computed here (Task 16).
  */
 import type { Rational } from "@finisher/core-types";
 import { displayNotice, type DisplayConstant, type DisplayUnmeasuredNotice } from "./display-constants.ts";
@@ -394,12 +395,13 @@ export class Scheduler {
 
   /**
    * rAF → glass (§27.2 S3b): the median of the last 9 `presentationTime − rAF`, corrected by the
-   * platform's measured `presentationTime − display` offset, plus scan-out and panel response.
-   * No `outputLatency` term: `getOutputTimestamp` already includes it.
+   * platform's measured `presentationTime − display` offset, plus the canvas path's measured lag
+   * behind the probe in whole refreshes (spec 6 §30.7), scan-out and panel response. No
+   * `outputLatency` term: `getOutputTimestamp` already includes it.
    */
   #delayMs(): number {
     const d = this.#display;
-    return (this.#probe.medianMs() ?? 0) - d.offsetMs + d.scanOutFraction * this.#nominalMs + d.panelResponseMs;
+    return (this.#probe.medianMs() ?? 0) - d.offsetMs + d.canvasLagRefreshes * this.#nominalMs + d.scanOutFraction * this.#nominalMs + d.panelResponseMs;
   }
 
   #atPosition(): Pick<Tick, "frame" | "time" | "seconds"> {

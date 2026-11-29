@@ -248,3 +248,50 @@ export function clockMapping(samples: ReadonlyArray<{ beforeMs: number; perfMs: 
   const best = samples.reduce((a, b) => (b.afterMs - b.beforeMs < a.afterMs - a.beforeMs ? b : a));
   return { offsetMs: (best.beforeMs + best.afterMs) / 2 - best.perfMs, uncertaintyMs: (best.afterMs - best.beforeMs) / 2 };
 }
+
+/** A flash's first draw: the scheduler's `displayAtMs` for it (`due`), mapped to host ms. */
+export interface FlashDue {
+  run: number;
+  /** The event's place in its run (`GlassEvent.index`). */
+  index: number;
+  dueMs: number;
+}
+
+/** A beep as the page heard it (`getOutputTimestamp`, the tap's `perfMs`), mapped to host ms. */
+export interface HeardBeep {
+  run: number;
+  heardMs: number;
+}
+
+export interface GlassTerms {
+  /** light − due per event: the glass against the scheduler's aim at the panel (spec 6 §30.7). */
+  lightVsDue: Stats;
+  /** light − (due − scan-out − panel response): the glass against the scheduler's composite time. */
+  lightVsAim: Stats;
+  /** sound − heard per event: the captured audio against the page's own heard time. */
+  soundVsHeard: Stats;
+}
+
+/**
+ * The terms that make up the uncompensated offset (spec 6 §30.7), per kept event: where its light
+ * is against the time the scheduler aimed its first draw at (`due`, and that less the scan-out and
+ * panel response it adds, `aimLessMs`), and where its sound is against the page's heard time of
+ * the same beep (the nearest within `windowMs`, default 100). An event with no draw or no beep is
+ * left out of that term.
+ */
+export function glassTerms(events: readonly GlassEvent[], dues: readonly FlashDue[], beeps: readonly HeardBeep[], o: { aimLessMs: number; windowMs?: number }): GlassTerms {
+  const window = o.windowMs ?? 100;
+  const ld: number[] = [];
+  const sh: number[] = [];
+  for (const e of events) {
+    const d = dues.find((x) => x.run === e.run && x.index === e.index);
+    if (d !== undefined) ld.push(e.lightMs - d.dueMs);
+    let best: number | undefined;
+    for (const b of beeps) {
+      if (b.run !== e.run || Math.abs(e.soundMs - b.heardMs) > window) continue;
+      if (best === undefined || Math.abs(e.soundMs - b.heardMs) < Math.abs(e.soundMs - best)) best = b.heardMs;
+    }
+    if (best !== undefined) sh.push(e.soundMs - best);
+  }
+  return { lightVsDue: stats(ld), lightVsAim: stats(ld.map((x) => x + o.aimLessMs)), soundVsHeard: stats(sh) };
+}

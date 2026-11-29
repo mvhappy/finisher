@@ -10,6 +10,9 @@
  *   refresh to the middle of the panel being drawn. §27.2 names the term without a number; this
  *   module takes half a refresh (a mid-screen picture) and records it here so Batch H can replace it.
  * - `panelResponseMs` is 5 ms "until physically verified" (§27.2), hence `panelVerified: false`.
+ * - `canvasLagRefreshes` is how many refreshes after the DOM probe the render worker's
+ *   `OffscreenCanvas` reaches the composite. The probe cannot see it (Element Timing has no entry
+ *   for a canvas), so it is measured on the glass per platform (spec 6 §30.7); 0 where it is not.
  */
 
 export type DisplayOs = "macos" | "windows" | "linux" | "other";
@@ -30,6 +33,8 @@ export interface DisplayConstant extends DisplayPlatform {
   /** Panel response, ms (5 ms until verified, arch §27.2). */
   panelResponseMs: number;
   panelVerified: boolean;
+  /** Refreshes the canvas path reaches the composite after the DOM probe (spec 6 §30.7); 0 where not measured. */
+  canvasLagRefreshes: number;
 }
 
 /** Panel response until a physical check (arch §27.2: "5 ms until physically verified"). */
@@ -37,7 +42,7 @@ export const PANEL_RESPONSE_MS = 5;
 /** Scan-out to mid-panel: half a refresh. */
 export const SCAN_OUT_FRACTION = 0.5;
 
-const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number): DisplayConstant => ({
+const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number, canvasLagRefreshes = 0): DisplayConstant => ({
   os,
   browser,
   offsetMs,
@@ -45,6 +50,7 @@ const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number): Dis
   scanOutFraction: SCAN_OUT_FRACTION,
   panelResponseMs: PANEL_RESPONSE_MS,
   panelVerified: false,
+  canvasLagRefreshes,
 });
 
 /**
@@ -57,10 +63,23 @@ const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number): Dis
  *   onsets, 506 of them on the same refresh. Six runs agree (−0.528 to −0.554 ms, three shells);
  *   arch §27.2's spike had +1.75 ms.
  * - Windows −4.8 ms: arch §27.2 S3b, not re-measured yet.
+ *
+ * The canvas lag:
+ *
+ * - macOS 1 refresh: the same glass runs, 2026-11-29 (spec 6 §30.7), Chromium and Electron. A
+ *   flash's first draw lit the glass 3.33 ms after the scheduler's `displayAtMs` in every run, where
+ *   the model put it 13.33 ms before (scan-out to mid-panel and panel response, which the capture's
+ *   scan-out vsync does not include): one 60 Hz refresh after the DOM probe's composite, even for
+ *   draws finished 2–4 ms after rAF. 83–94 % of the events were a refresh late, the rest on the
+ *   probe's refresh; 1 is the steady case.
+ * - Windows 0: not measured. Arch §27.2's "frames reach the glass a steady 2 refreshes after rAF"
+ *   is rAF to glass, which the probe already measures (`presentationTime − rAF`); whether the
+ *   canvas adds a refresh to it there is owed with the Windows glass row (spec 6 §31.8).
+ * - Linux and every unlisted platform 0: not measured.
  */
 export const DISPLAY_CONSTANTS: readonly DisplayConstant[] = [
-  measured("macos", "chromium", -0.54),
-  measured("macos", "electron", -0.54),
+  measured("macos", "chromium", -0.54, 1),
+  measured("macos", "electron", -0.54, 1),
   measured("windows", "chromium", -4.8),
   measured("windows", "electron", -4.8),
 ];

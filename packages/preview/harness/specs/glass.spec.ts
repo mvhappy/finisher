@@ -139,7 +139,7 @@ test.describe("A/V on the glass", () => {
         if (ended !== undefined) throw new Error(`the capture tool ended before run ${k + 1} of ${RUNS} (${ended}); raw data so far in ${out}`);
         const r = await page.evaluate((s) => window.__harness.budgets.play(s), seconds);
         const s = r.report.scheduler;
-        if (s !== undefined) display = { os: s.display.os, browser: s.display.browser, offsetMs: s.display.offsetMs, measured: s.display.measured };
+        if (s !== undefined) display = { os: s.display.os, browser: s.display.browser, offsetMs: s.display.offsetMs, measured: s.display.measured, canvasLagRefreshes: s.display.canvasLagRefreshes };
         runs.push({
           fromPerfMs: r.startedAt,
           toPerfMs: r.stoppedAt,
@@ -148,6 +148,8 @@ test.describe("A/V on the glass", () => {
           probes: s?.probes ?? 0,
           lateFrames: s?.lateFrames ?? 0,
           inPageBeeps: r.beeps.length,
+          // Each beep's heard time, so the capture's sound is set against the page's (`glassSoundVsHeardMs`).
+          beeps: r.beeps.map((b) => ({ frame: b.frame, perfMs: b.perfMs })),
           frames: r.report.frames,
           // The draws around each flash (the frame before, its frames, the frame after) and every
           // stale one (whose `frame` is the stand-in kept up): a slip on the glass is set against these.
@@ -172,7 +174,7 @@ test.describe("A/V on the glass", () => {
         marks: marks ?? [],
         canvasRegion: "canvas",
         markerRegion: "marker",
-        timeline: { firstMs: ev[0]!.seconds * 1000, periodMs: (ev[1]!.seconds - ev[0]!.seconds) * 1000 },
+        timeline: { firstMs: ev[0]!.seconds * 1000, periodMs: (ev[1]!.seconds - ev[0]!.seconds) * 1000, eventFrames: ev.map((e) => e.frame) },
       };
       writeFileSync(join(out, "page.json"), JSON.stringify(rec, null, 2));
     }
