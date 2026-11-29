@@ -8,8 +8,7 @@ Status:
 - FIN_GLASS_OUT is a parent folder; each run gets <time>-<shell> under it.
 
 Next step:
-- Owner: the open-codecs glass run
-  (pnpm --filter @finisher/preview glass -- --shell electron-open-codecs).
+- None: open-codecs (11.09 ms) and Electron again (11.87 ms) pass; recorded in spec 6 §30.
 
 Blockers/questions:
 - None in the branch.
