@@ -1,0 +1,75 @@
+// The remote-ingest staging bindings (plan 2026-11-28-remote-ingest Task 2): a chunk streamed in
+// pieces, the refusals that cut it back, one call at a time, a resume and a discard, through the
+// wrapper `finisherd` calls. The semantics are tested natively (crates/fin-node/tests/ingest_staging.rs).
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vitest";
+
+import { blake3Hex, ingestDiscard, ingestOpen, ingestResume, ingestWrite } from "../index.js";
+
+let dir: string;
+let n = 0;
+let id: string;
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "fin-ingest-")));
+  // Sessions are one table per process: each test takes its own ids.
+  id = `t${process.pid}-${n++}-${createHash("sha256").update(dir).digest("hex").slice(0, 8)}`;
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** An MP4 head and `size - 24` random bytes. */
+function media(size: number): Buffer {
+  const head = Buffer.from("000000186674797069736f6d0000020069736f6d69736f32", "hex");
+  return Buffer.concat([head, randomBytes(size - head.length)]);
+}
+
+const hashOf = (b: Buffer) => `blake3:${blake3Hex(b)}`;
+const data = () => join(dir, id, "data");
+
+test("a chunk streams in pieces, a resume rebuilds and a discard removes", async () => {
+  const bytes = media(300_000);
+  await ingestOpen(dir, id, bytes.length);
+  const w = await ingestWrite(id, 0, 200_000, hashOf(bytes.subarray(0, 200_000)));
+  for (let at = 0; at < 200_000; at += 65_536) await w.push(bytes.subarray(at, Math.min(at + 65_536, 200_000)));
+  expect(await w.end()).toBe(200_000);
+  await expect(w.push(bytes.subarray(0, 1))).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  await expect(ingestWrite(id, 0, 10, hashOf(bytes.subarray(0, 10)))).rejects.toMatchObject({
+    code: "INGEST_OFFSET",
+    details: { expected: 200_000 },
+  });
+  // The process restarted: a resume at a shorter committed offset cuts the tail.
+  expect(await ingestResume(dir, id, bytes.length, 150_000)).toBe(150_000);
+  expect(statSync(data()).size).toBe(150_000);
+  const rest = await ingestWrite(id, 150_000, 150_000, hashOf(bytes.subarray(150_000)));
+  await rest.push(bytes.subarray(150_000));
+  expect(await rest.end()).toBe(300_000);
+  expect(readFileSync(data()).equals(bytes)).toBe(true);
+  await ingestDiscard(dir, id);
+  expect(existsSync(join(dir, id))).toBe(false);
+  await expect(ingestWrite(id, 0, 1, hashOf(bytes.subarray(0, 1)))).rejects.toMatchObject({ code: "INGEST_NOT_FOUND" });
+});
+
+test("refusals cut the chunk back and one call runs at a time", async () => {
+  const bytes = media(4096);
+  await ingestOpen(dir, id, bytes.length);
+  const bad = await ingestWrite(id, 0, 4096, hashOf(Buffer.from("other")));
+  await bad.push(bytes);
+  await expect(bad.end()).rejects.toMatchObject({ code: "INGEST_CHUNK_HASH", details: { offset: 0 } });
+  expect(statSync(data()).size).toBe(0);
+  const w = await ingestWrite(id, 0, 4096, hashOf(bytes));
+  await expect(ingestWrite(id, 0, 4096, hashOf(bytes))).rejects.toMatchObject({ code: "INGEST_BUSY" });
+  await expect(ingestDiscard(dir, id)).rejects.toMatchObject({ code: "INGEST_BUSY" });
+  await w.push(bytes.subarray(0, 1000));
+  await w.abort();
+  expect(statSync(data()).size).toBe(0);
+  const elf = Buffer.alloc(4096, 0x41);
+  elf.write("7f454c46", "hex");
+  const e = await ingestWrite(id, 0, 4096, hashOf(elf));
+  await expect(e.push(elf)).rejects.toMatchObject({ code: "ASSET_TYPE_UNSUPPORTED" });
+  expect(statSync(data()).size).toBe(0);
+  await expect(ingestOpen(dir, "a/b", 1)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  await expect(ingestOpen(dir, `${id}x`, 1.5)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  await ingestDiscard(dir, id);
+});
