@@ -51,7 +51,10 @@ while read -r _ path; do
       [ "$(git -C "$src/$path" rev-parse --is-shallow-repository 2>/dev/null)" = false ]; then
     ref=(--reference "$gd")
   fi
-  git submodule update -q --init --recommend-shallow ${ref[@]+"${ref[@]}"} -- "$path"
+  # protocol.file.allow: a host may point the submodules at local mirrors (file:// URLs in its git
+  # config), which git refuses for submodules by default. The URLs are the submitter's own config and
+  # this tree, so local transport is allowed here (land-check's own submodule step then finds them done).
+  git -c protocol.file.allow=always submodule update -q --init --recommend-shallow ${ref[@]+"${ref[@]}"} -- "$path"
 done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' || true)
 # The linked node_modules go (only the links): land-check's install makes this tree's own.
 while IFS= read -r f; do
