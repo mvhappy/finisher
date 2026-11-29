@@ -16,4 +16,5 @@ render worker's canvas reaches the composite a refresh after the DOM probe on ma
 - Confirmation capture needs the owner at the Mac.
 
 ## Last verification
-- See the branch head's commit message.
+- 226388d37: vitest packages/preview 460 passed/6 skipped; tsc both configs clean; gates 61/61;
+  land-check (5caeb6a35..226388d37) passed in 18m42s.
