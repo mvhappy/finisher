@@ -288,11 +288,12 @@ export interface StartOptions {
  * `EVAL_SERVER_ENV`, no API key, and the configured `fin`'s directory leading `PATH` (#831).
  */
 export function serverEnv(finPath: string, extra: Readonly<Record<string, string>> | undefined, base: Readonly<Record<string, string | undefined>> = process.env): NodeJS.ProcessEnv {
-  const env = withoutApiKeys({ ...base, ...extra, ...EVAL_SERVER_ENV });
+  // Not named `env`: the secrets gate resolves a returned name to its last binding in the file.
+  const out = withoutApiKeys({ ...base, ...extra, ...EVAL_SERVER_ENV });
   // Only a fake Codex harness names the Codex binary: one the runner's shell exports never reaches the server.
-  if (extra?.FIN_CODEX_BIN === undefined) delete env.FIN_CODEX_BIN;
-  putFinOnPath(env, finPath);
-  return env;
+  if (extra?.FIN_CODEX_BIN === undefined) delete out.FIN_CODEX_BIN;
+  putFinOnPath(out, finPath);
+  return out;
 }
 
 const alive = (pid: number): boolean => {
