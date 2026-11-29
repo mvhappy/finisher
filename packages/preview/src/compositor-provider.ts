@@ -23,9 +23,16 @@
  *   premultiplied in the shader). A refusal is the layer's skip. With the switch off, the layer
  *   is `lottieUnmeasured` (`skipsFor`).
  * - **caption**: a caption without a layout is `CAPTIONS_UNMEASURED` (`skipsFor`; the page's
- *   session measures with the project's pinned fonts, `session/fonts.ts`); a measured
- *   caption's raster is not drawn in the client yet (the compositor's `LAYER_UNAVAILABLE {reason:
- *   notYet}`).
+ *   session measures with the project's pinned fonts, `session/fonts.ts`). A measured caption
+ *   is drawn by the compositor itself from the draw's requests (`DrawRequest.captionsJson`) and
+ *   the pinned files of their faces (`compositor-captions.ts`, #860); a face the worker cannot
+ *   have is the compositor's `CAPTIONS_UNMEASURED {reason: fontMissing}`. A caption problem is
+ *   one skip: the compositor's own skip of a layer the look already skipped is dropped.
+ *
+ * **Composite GPU time** (spec §14, #860): with `gpuTiming` (the harness's budget rows) the
+ * compositor times each frame with timestamp queries where the adapter offers `timestamp-query`
+ * (`setGpuTiming`, `takeGpuTimes` after each draw), and the report carries their summary
+ * (`gpu-time.ts`) or why there is none; without it nothing is timed.
  *
  * A group is the compositor's own. Skips carry the codes `fin look` gives (`LookSkipped`), the
  * compositor's merged under them. `GPU_DEVICE_LOST` rejects the draw: the player remounts once,
@@ -40,8 +47,10 @@
  * stale: spec §12's last good frame), not skipped; one with no frame at all is removed.
  */
 import type { CompositorOptions, UploadTexture, WasmCompositor } from "./compositor-types.ts";
+import { CaptionFeed } from "./compositor-captions.ts";
 import { DecoderPool, type FrameLike, type PoolCaps } from "./decode/pool.ts";
 import { FontFiles, pinsOf } from "./font-files.ts";
+import { GpuTimes } from "./gpu-time.ts";
 import { type Ingest, importFrame, measureIngest } from "./ingest.ts";
 import { LottieHost, type TemplateVerdict } from "./lottie/host.ts";
 import { adapterOf, freeQuietly } from "./compositor-util.ts";
@@ -132,6 +141,10 @@ export class CompositorProvider implements FrameProvider {
   readonly #fontFiles: FontFiles;
   /** Checked SVGs: verdicts, rasters and their textures (`svg-layers.ts`). */
   readonly #svg: SvgLayers;
+  /** Measured captions' requests and fonts (`compositor-captions.ts`). */
+  readonly #captions: CaptionFeed;
+  /** The composite GPU times, while asked for. */
+  readonly #gpuTimes: GpuTimes | undefined;
   /** The keys set last frame, and what each holds (an image raster set once is not set again). */
   #held = new Map<string, unknown>();
   #queue: Promise<unknown> = Promise.resolve();
@@ -156,6 +169,9 @@ export class CompositorProvider implements FrameProvider {
       },
       now: () => this.#now(),
     });
+    this.#captions = new CaptionFeed({ files: this.#fontFiles, fonts: () => new o.glue.FetchedFonts(), onNotice: ctx.onNotice });
+    this.#gpuTimes = o.gpuTiming === true ? new GpuTimes() : undefined;
+    this.#time(c);
     this.#pool =
       o.pool ??
       new DecoderPool({
@@ -222,7 +238,9 @@ export class CompositorProvider implements FrameProvider {
     for (const k of this.#held.keys()) if (!set.has(k)) this.#gpu().removePicture(k);
     for (const k of set.keys()) if (k.startsWith("!")) this.#gpu().removePicture(k.slice(1));
     this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
+    await this.#captions.before(this.#gpu(), r.captionsJson);
     const drawn = await this.#gpu().renderToCanvas(r.planJson);
+    if (this.#gpuTimes !== undefined) this.#gpuTimes.add(this.#gpu().takeGpuTimes?.() ?? []);
     // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.
     for (const s of drawn.skipped) {
       if (s.drawn !== true && skips.some((x) => x.item === s.item && x.drawn !== true)) continue;
@@ -277,6 +295,13 @@ export class CompositorProvider implements FrameProvider {
     return this.#o.assets?.[asset]?.kind;
   }
 
+  /** Composite timing on compositor `c`, when asked for; why not when it cannot be. */
+  #time(c: WasmCompositor): void {
+    if (this.#gpuTimes === undefined) return;
+    const reason = c.setGpuTiming === undefined ? "noTimingApi" : c.setGpuTiming(true);
+    if (typeof reason === "string") this.#gpuTimes.unavailable(reason);
+  }
+
   /** The compositor, or `GPU_DEVICE_LOST` when a reopen after a lost device failed. */
   #gpu(): WasmCompositor {
     if (this.#c === undefined) throw { code: "GPU_DEVICE_LOST", message: "the compositor's device was lost and none could be opened again", details: { reason: "reopenFailed" } };
@@ -313,6 +338,7 @@ export class CompositorProvider implements FrameProvider {
         throw { code: "GPU_DEVICE_LOST", message: `the device was lost and none could be opened again (${String((e as { message?: unknown })?.message ?? e)})`, details: { reason: "reopenFailed" } };
       }
       this.#adapter = adapterOf(this.#c);
+      this.#time(this.#c);
       this.#held.clear();
       for (const u of this.#uploads.values()) u.texture.destroy();
       this.#uploads.clear();
@@ -506,7 +532,7 @@ export class CompositorProvider implements FrameProvider {
   }
 
   report(): ProviderReport {
-    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), codec: this.#pool.report?.().codec ?? this.#o.codec ?? "av1", ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }) };
+    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), codec: this.#pool.report?.().codec ?? this.#o.codec ?? "av1", ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }), ...(this.#gpuTimes === undefined ? {} : { gpuTime: this.#gpuTimes.summary() }) };
   }
 
   close(): void {

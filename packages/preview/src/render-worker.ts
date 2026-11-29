@@ -49,6 +49,8 @@ export interface OpenContext {
   readonly assets?: ProviderContext["assets"];
   /** `project.fonts` as JSON (the Lottie text slots' pins). */
   readonly fontPins?: string;
+  /** Time each composite on the GPU (`ProviderContext.gpuTiming`). */
+  readonly gpuTiming?: boolean;
 }
 
 /** The compositor provider on the transferred canvas (`compositor-provider.ts`). */
@@ -63,7 +65,7 @@ async function compositor(ctx: ProviderContext): Promise<FrameProvider> {
  * The compositor provider's options: the canvas, the project's assets and fonts, the Lottie and
  * raster workers (one compile of the main build for both), and the probed proxy codec (Decision 8).
  */
-export async function compositorOptions(ctx: Pick<ProviderContext, "assets" | "fontPins">, canvas: OffscreenCanvas, canvasFormat: string, glue: CompositorGlue): Promise<CompositorOptions> {
+export async function compositorOptions(ctx: Pick<ProviderContext, "assets" | "fontPins" | "gpuTiming">, canvas: OffscreenCanvas, canvasFormat: string, glue: CompositorGlue): Promise<CompositorOptions> {
   const main = new URL("./wasm/fin_wasm_bg.wasm", import.meta.url);
   let compiled: Promise<WebAssembly.Module> | undefined;
   const module = (): Promise<WebAssembly.Module> => (compiled ??= compileMain(main).catch((e: unknown) => ((compiled = undefined), Promise.reject(e))));
@@ -73,6 +75,7 @@ export async function compositorOptions(ctx: Pick<ProviderContext, "assets" | "f
     canvasFormat,
     ...(ctx.assets === undefined ? {} : { assets: ctx.assets }),
     ...(ctx.fontPins === undefined ? {} : { fontPins: ctx.fontPins }),
+    ...(ctx.gpuTiming === true ? { gpuTiming: true } : {}),
     lottieModule: module,
     lottieWorker: () => new Worker(new URL("./lottie/worker.js", import.meta.url), { type: "module" }),
     rasterModule: module,

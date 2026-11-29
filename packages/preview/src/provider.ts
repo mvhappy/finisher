@@ -21,6 +21,7 @@
 import lottieClient from "./lottie/client.json" with { type: "json" };
 import type { CapTarget } from "./session/cap-urls.ts";
 import type { FinErrorLike, PreviewRpc } from "./session/rpc.ts";
+import type { GpuTimeReport } from "./gpu-time.ts";
 import type { FramePlanLike, PlanLayerLike } from "./notices.ts";
 
 export type ProviderName = "compositor" | "serverFrames";
@@ -47,6 +48,12 @@ export interface DrawRequest {
    * or an applied record). A provider that holds pictures keys them by it; absent: one state.
    */
   readonly state?: number;
+  /**
+   * `Session.captionRequestsJson(planJson)`: the request each measured caption of the plan was
+   * measured with, by item (#860). Given only to a provider that draws captions itself (the
+   * compositor's); absent: none.
+   */
+  readonly captionsJson?: string;
 }
 
 /** One layer the picture left out, as `fin look` reports it (`LookSkipped`). */
@@ -87,6 +94,8 @@ export interface ProviderReport {
   readonly lottieDraws?: { readonly drawn: number; readonly pastSizeGate: number; readonly sizeRefusedAfterPass: number };
   /** The codec of the proxies the provider's decoder pool has open (its `report().codec`: H.264 if any is; the preference while none is), where it has a pool (Decision 8). */
   readonly codec?: "av1" | "h264";
+  /** The composite GPU time per frame (spec §14), while asked for (`ProviderContext.gpuTiming`, the compositor's): `gpu-time.ts`. */
+  readonly gpuTime?: GpuTimeReport;
 }
 
 export interface FrameProvider {
@@ -129,16 +138,18 @@ export interface ProviderContext {
   readonly fontPins?: string;
   /** Said once a compositor holds the canvas's WebGPU context (a later provider's surface then goes through a compositor). */
   readonly onCanvasTaken?: () => void;
+  /** Time each composite on the GPU (the harness's budget rows; `ProviderReport.gpuTime`). */
+  readonly gpuTiming?: boolean;
 }
 
 export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;
 
 /**
  * Whether the player tries the compositor provider without being asked (`PlayerOptions.providers`):
- * false until it draws every kind of layer the server's frames do. Today it leaves out measured
- * captions (no caption raster in the client yet), which server frames draw (6F Task 9). Checked
- * SVGs it draws through the raster worker (#860), Lottie layers through the Lottie worker while
- * `LOTTIE_CLIENT` is on (Task 18's passing pair).
+ * false until the owner turns it on. Since #860 it draws every kind of layer the server's frames
+ * do: measured captions in `fin-wasm` (`compositor-captions.ts`), checked SVGs through the raster
+ * worker, Lottie layers through the Lottie worker while `LOTTIE_CLIENT` is on (Task 18's
+ * passing pair).
  */
 export const COMPOSITOR_BY_DEFAULT = false;
 

@@ -136,7 +136,7 @@ async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => Audio
     await client.canvas(o.canvas.transferControlToOffscreen());
     const names = await client.providers();
     const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
-    const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, ...pictureContext(project()) };
+    const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, ...pictureContext(project()), ...(o.gpuTiming === true ? { gpuTiming: true } : {}) };
     const engine = engineOrder(names, o.providers).map((n) => () => client.provider(n, ctx));
     audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets: assets() }) });
     const el = (video = videoBeside(o.canvas));

@@ -22,6 +22,7 @@ import { type AudioClockSource, Scheduler, type SchedulerReport } from "./clock/
 import type { DisplayConstant } from "./clock/display-constants.ts";
 import { frameTime } from "./fallback/server-frames.ts";
 import { absentLayers, type FramePlanLike, type Notice, NoticeLog } from "./notices.ts";
+import type { GpuTimeReport } from "./gpu-time.ts";
 import type { ProxyCodec } from "./probe.ts";
 import { type Adapter, type Drawn, type FrameProvider, NO_ADAPTER, type ProviderName } from "./provider.ts";
 import { type FinErrorLike, isFinError, type PreviewRpc } from "./session/rpc.ts";
@@ -33,8 +34,10 @@ export interface PlayerOptions {
   projectId: string;
   branch: string;
   timeline: string;
-  /** The providers to try, in order (default `provider.ts` `engineOrder`: server frames until the compositor draws every kind of layer). */
+  /** The providers to try, in order (default `provider.ts` `engineOrder`: server frames until the compositor is the default). */
   providers?: readonly ProviderName[];
+  /** Time each composite on the GPU (the harness's budget rows, #860): `PlayerReport.gpuTime`. */
+  gpuTiming?: boolean;
 }
 
 export type PlayerEvent = "notice" | "stall" | "frame";
@@ -58,6 +61,8 @@ export interface PlayerReport {
   lottie: "client" | "server";
   /** The provider's Lottie draws (the compositor's, client Lottie on): `ProviderReport.lottieDraws`. */
   lottieDraws?: { drawn: number; pastSizeGate: number; sizeRefusedAfterPass: number };
+  /** The composite GPU time per frame, while `PlayerOptions.gpuTiming` (`ProviderReport.gpuTime`). */
+  gpuTime?: GpuTimeReport;
   notices: Notice[];
   mode: "engine" | "fallback";
   provider: ProviderName;
@@ -95,7 +100,7 @@ export interface VideoPlaybackLike {
 /** What the player reads of the session's current handle (`fin-wasm`'s `Session`). */
 export interface SessionLike {
   readonly ready: Promise<void>;
-  current(): { frameJson(tl: string, t: string): string; audioJson(tl: string, from: string, to: string): string; timelineJson(tl: string): string };
+  current(): { frameJson(tl: string, t: string): string; audioJson(tl: string, from: string, to: string): string; timelineJson(tl: string): string; captionRequestsJson?(planJson: string): string };
   on(f: (e: SessionEvent) => void): () => void;
   close(): Promise<void>;
 }
@@ -355,12 +360,15 @@ class Core implements Player {
     } catch (e) {
       return this.#notice(e);
     }
+    let captionsJson: string | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       const p = this.#provider;
       if (p === undefined || this.#closed) return;
       let d: Drawn;
       try {
-        d = await p.draw({ seq: ++this.#seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN });
+        // The plan's caption requests, for the compositor that draws captions itself (#860).
+        if (p.name === "compositor") captionsJson ??= this.#o.session.current().captionRequestsJson?.(planJson);
+        d = await p.draw({ seq: ++this.#seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN, ...(captionsJson === undefined ? {} : { captionsJson }) });
       } catch (e) {
         if (isFinError(e) && e.code === "GPU_DEVICE_LOST") {
           await this.#lost(p, e);

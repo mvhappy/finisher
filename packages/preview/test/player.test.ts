@@ -200,6 +200,24 @@ describe("support", () => {
 });
 
 describe("remount and fallback", () => {
+  it("compositor_draws_carry_the_plans_caption_requests", async () => {
+    // The session answers each plan's caption requests (#860); only a provider that draws
+    // captions itself is given them (server frames draw the server's).
+    const asked: string[] = [];
+    const s = fakeSession();
+    const session = { ...s, current: () => ({ ...s.current(), captionRequestsJson: (planJson: string) => (asked.push(planJson), `{"for":${JSON.stringify(JSON.parse(planJson).t)}}`) }) };
+    const gpu = factory("compositor");
+    const server = factory("serverFrames");
+    const { p } = await core({ engine: [gpu.make], serverFrames: server.make, audio: fakeAudio(), session });
+    await p.seek("1");
+    expect(gpu.made[0]!.draws.map((d) => d.captionsJson)).toEqual(['{"for":"1"}']);
+    expect(asked).toEqual([JSON.stringify(planAt("1"))]);
+    const other = await core({ engine: [server.make], serverFrames: server.make, audio: fakeAudio(), session });
+    await other.p.seek("1");
+    expect(server.made[0]!.draws.map((d) => d.captionsJson)).toEqual([undefined]);
+    expect(asked).toHaveLength(1);
+  });
+
   it("draws_carry_the_session_state", async () => {
     // Every new state the session announces bumps the number each later draw carries; errors do not.
     let emit!: (e: SessionEvent) => void;

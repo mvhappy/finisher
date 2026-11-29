@@ -1,5 +1,6 @@
 // The compositor provider's types (`compositor-provider.ts`): what it uses of `fin-wasm`'s main
 // build and compositor, and the options it is opened with.
+import type { CaptionCompositorLike, CaptionFontsLike } from "./captions.ts";
 import type { DemuxLike } from "./decode/gop-fetcher.ts";
 import type { DecoderPool, SourceFramesLike } from "./decode/pool.ts";
 import type { IngestCompositor } from "./ingest.ts";
@@ -9,7 +10,7 @@ import type { ProxyCodec } from "./probe.ts";
 import type { RasterWorkerLike } from "./raster-host.ts";
 
 /** What the provider uses of `fin-wasm`'s `Compositor`. */
-export interface WasmCompositor extends IngestCompositor {
+export interface WasmCompositor extends IngestCompositor, CaptionCompositorLike {
   attachCanvas(canvas: OffscreenCanvas): void;
   renderToCanvas(planJson: string): Promise<{ readonly skipped: readonly RustSkipped[] }>;
   setPicture(key: string, width: number, height: number, colour: string, rgba: Uint8Array): void;
@@ -19,6 +20,10 @@ export interface WasmCompositor extends IngestCompositor {
   adapterJson(): string;
   warm(): Promise<number>;
   free(): void;
+  /** Composite GPU timing (#860): `undefined` once on, else why not (`noTimestampQuery`). */
+  setGpuTiming?(on: boolean): string | undefined;
+  /** The composite GPU times (ms) landed since the last call. */
+  takeGpuTimes?(): Float64Array;
 }
 export interface RustSkipped {
   readonly item: string;
@@ -43,6 +48,8 @@ export interface CompositorGlue {
   ProxyDemux: new (len: number) => DemuxLike;
   SourceFrames: new (tableBin: Uint8Array) => SourceFramesLike;
   rasterImage(bytes: Uint8Array): { width: number; height: number; colour: string; rgba: Uint8Array };
+  /** The main build's `FetchedFonts`: the caption fonts the compositor draws with (#860). */
+  FetchedFonts: new () => CaptionFontsLike;
 }
 
 /** An asset as the provider knows it from the project at open. */
@@ -86,4 +93,6 @@ export interface CompositorOptions {
   readonly fetchBytes?: (url: string) => Promise<Uint8Array>;
   /** The clock the back-offs are measured on (ms; default `Date.now`). */
   readonly now?: () => number;
+  /** Time each composite on the GPU (the harness's budget rows, #860); default off. */
+  readonly gpuTiming?: boolean;
 }
