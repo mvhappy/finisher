@@ -7,7 +7,7 @@
 // user-level process can change an installed package unnoticed: the recorded residual).
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import type { FinError, JobView } from "@finisher/contracts";
+import { type FinError, isAgentSession, type JobView } from "@finisher/contracts";
 import type { Manifest } from "@finisher/core-types";
 import { finError, toFinError } from "../../errors.ts";
 import { SERVER_SCOPE, scopeDetails, scopesOfJob } from "../../jobs/job-scope.ts";
@@ -144,7 +144,7 @@ function entryOfJob(job: JobView): string | undefined {
  * its plugin now (`net` or `secrets`, not unasked, or its record unreadable). Undefined: it runs.
  */
 export function egressRefusal(job: JobView, id: string, records: EgressRecordsOf): FinError | undefined {
-  if (job.owner.kind !== "agent" || !AGENT_CALL_KINDS.has(job.kind)) return undefined;
+  if (!isAgentSession(job.owner) || !AGENT_CALL_KINDS.has(job.kind)) return undefined;
   let record: PluginRecord | undefined;
   try {
     record = records(id);

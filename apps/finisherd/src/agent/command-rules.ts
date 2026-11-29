@@ -194,7 +194,7 @@ function decidedPlugin(candidates: readonly CommandCandidate[], resolved: Resolv
 /** The egress a card for `command` shows (a remembered allow is bound to it), when its plugin resolved. */
 function egressOfAsk(command: string, resolved: Resolved): { readonly egress?: EgressBinding } {
   const reach = resolved.plugins?.get(command) ?? (command.startsWith("plugin:") ? resolved.plugin : undefined);
-  return reach?.kind === "plugin" && command.startsWith(`plugin:${reach.id}/`) ? { egress: { plugin: reach.id, tokens: reach.record.egress } } : {};
+  return reach?.kind === "plugin" && command.startsWith(`plugin:${reach.id}/`) ? { egress: { plugin: reach.id, tokens: reach.record.egress } } : {}; // kind-check: a PluginReach, not a principal
 }
 
 /** What the policy reads of the agent store (`AgentStore` is one). */

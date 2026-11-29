@@ -151,7 +151,7 @@ export interface EgressBinding {
 
 /** Whether `binding` covers the plugin `reach` resolved to now (module docs; an unresolved plugin: never). */
 export function egressCovered(binding: EgressBinding | undefined, reach: PluginReach | undefined): boolean {
-  if (binding === undefined || reach?.kind !== "plugin" || reach.id !== binding.plugin) return false;
+  if (binding === undefined || reach?.kind !== "plugin" || reach.id !== binding.plugin) return false; // kind-check: a PluginReach, not a principal
   return reach.record.egress.every((t) => binding.tokens.includes(t));
 }
 

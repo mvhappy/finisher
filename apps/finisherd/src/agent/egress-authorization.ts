@@ -26,7 +26,7 @@
 //   to the run's job, principal, plugin version, command, project and branch; `commandRules`
 //   does not hold the egress rule again for exactly that commit. Every other rule still applies.
 import { createHash } from "node:crypto";
-import type { FinError, JobOwner, Principal } from "@finisher/contracts";
+import { type FinError, isAgentSession, type JobOwner, type Principal, samePrincipal } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { PluginReach } from "./rules-plugin-holds.ts";
 
@@ -109,7 +109,7 @@ export function entryOf(name: string, pluginId: string): string | undefined {
 
 /** The authorization of a call named `name` whose plugin resolved to `reach` (module docs). */
 export function authorizationOf(name: string, reach: PluginReach | undefined): PluginAuthorization | undefined {
-  if (reach?.kind !== "plugin") return undefined;
+  if (reach?.kind !== "plugin") return undefined; // kind-check: a PluginReach, not a principal
   const entry = entryOf(name, reach.id);
   return entry === undefined ? undefined : { plugin: reach.id, version: reach.record.version, grants: reach.record.grants, entry };
 }
@@ -165,14 +165,14 @@ export function egressOfHost(host: unknown): PluginAuthorization | undefined {
 export const egressOfJob = (job: object): PluginAuthorization | undefined => egressOfHost((job as { host?: unknown }).host);
 
 /** Whether `owner` is an agent principal whose plugin jobs need an authorization. */
-export const agentOwned = (owner: Pick<JobOwner | Principal, "kind">): boolean => owner.kind === "agent";
+export const agentOwned = (owner: Pick<JobOwner | Principal, "kind">): boolean => isAgentSession(owner);
 
 /** Whether a run authorization is exactly for this commit (module docs). */
 export function authorizesCommit(a: RunAuthorization | undefined, c: { readonly principal: Principal; readonly via: { readonly plugin: string; readonly command: string }; readonly payload: unknown }): boolean {
   if (a === undefined) return false;
   const p = plain(c.payload) ? c.payload : {};
   const tx = plain(p.tx) ? p.tx : {};
-  return a.principal.kind === c.principal.kind && a.principal.id === c.principal.id && a.plugin === c.via.plugin && a.command === c.via.command && p.projectId === a.projectId && tx.branch === a.branch;
+  return samePrincipal(a.principal, c.principal) && a.plugin === c.via.plugin && a.command === c.via.command && p.projectId === a.projectId && tx.branch === a.branch;
 }
 
 /** The kinds an agent's call runs plugin code by: a hook's job is an event's (module docs). */
