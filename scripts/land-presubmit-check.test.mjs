@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
@@ -127,4 +127,39 @@ test("--skip-check skips before the docs and platform tests", { skip: SKIP }, ()
   const r = run(s, { LAND_PRESUBMIT_SKIP_CHECK: "1", FAKE_CLASS: "docs" });
   assert.equal(r.status, 0, r.stderr);
   assert.match(result(s), /^Check: skipped by l4 at /);
+});
+
+// A submodule: from the submitting checkout's clone (--reference) when it is a full one; a shallow
+// clone cannot be a reference (git refuses it), so the submodule is fetched without one.
+function withSubmodule(shallow) {
+  const s = setup();
+  const allow = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always" };
+  const g = (cwd, ...a) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8", env: { ...baseEnv, ...allow } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const up = fixtureRoot({ "a.txt": "1" });
+  g(up, "init", "-q"); g(up, "add", "-A"); g(up, "commit", "-q", "-m", "one");
+  writeFileSync(join(up, "a.txt"), "2"); g(up, "commit", "-q", "-am", "two");
+  g(s.root, "submodule", "add", "-q", `file://${up}`, "sub"); g(s.root, "commit", "-q", "-m", "sub");
+  g(s.root, "submodule", "deinit", "-q", "-f", "sub");
+  const modules = join(g(s.root, "rev-parse", "--absolute-git-dir"), "modules");
+  rmSync(modules, { recursive: true, force: true });   // a fresh tree, as land's temp worktree
+  const src = fixtureRoot({});
+  g(src, "init", "-q");
+  g(src, "clone", "-q", ...(shallow ? ["--depth", "1"] : []), `file://${up}`, "sub");
+  const head = g(s.root, "rev-parse", "HEAD");
+  const r = run(s, { ...allow, LAND_SOURCE_TREE: src, LAND_BASE: head, LAND_HEAD: head });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(s.root, "sub", "a.txt"), "utf8"), "2");
+  return existsSync(join(modules, "sub", "objects", "info", "alternates"));
+}
+
+test("a submodule borrows the submitting checkout's full clone", { skip: SKIP }, () => {
+  assert.equal(withSubmodule(false), true);
+});
+
+test("a shallow clone of the submodule is not used as a reference", { skip: SKIP }, () => {
+  assert.equal(withSubmodule(true), false);
 });

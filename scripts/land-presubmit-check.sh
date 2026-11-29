@@ -18,7 +18,7 @@
 # one target dir per worktree). The node_modules land linked from the submitting checkout resolve
 # workspace packages to that checkout's copies: they are replaced by a real install (land-check's
 # own pnpm install, hard links from the store). The submodules come from the submitting checkout's
-# clones when it has them (--reference). Linux only, as CI's Linux job whose GPU settings it uses.
+# clones when it has them in full (--reference). Linux only, as CI's Linux job whose GPU settings it uses.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${LAND_BASE:?set LAND_BASE to the target commit (land submit sets it)}"
@@ -46,7 +46,9 @@ src=${LAND_SOURCE_TREE:-}
 src_git=$( [ -n "$src" ] && git -C "$src" rev-parse --absolute-git-dir 2>/dev/null || true)
 while read -r _ path; do
   ref=()
-  if [ -n "$src_git" ] && gd=$(git -C "$src/$path" rev-parse --absolute-git-dir 2>/dev/null) && [ "$gd" != "$src_git" ]; then
+  # git refuses a shallow reference repository (a --depth clone): that one is fetched instead.
+  if [ -n "$src_git" ] && gd=$(git -C "$src/$path" rev-parse --absolute-git-dir 2>/dev/null) && [ "$gd" != "$src_git" ] &&
+      [ "$(git -C "$src/$path" rev-parse --is-shallow-repository 2>/dev/null)" = false ]; then
     ref=(--reference "$gd")
   fi
   git submodule update -q --init --recommend-shallow ${ref[@]+"${ref[@]}"} -- "$path"
