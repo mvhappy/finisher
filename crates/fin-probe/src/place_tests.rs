@@ -21,11 +21,18 @@ fn kinds_follow_the_probe_sniff() {
 
 #[test]
 fn limits_come_from_the_shared_table() {
-    assert_eq!(max_bytes("media"), 2 << 30);
-    assert_eq!(max_bytes("image"), 2 << 30);
-    assert_eq!(max_bytes("svg"), 16 << 20);
-    assert_eq!(max_bytes("lottieTemplate"), 16 << 20);
-    assert_eq!(max_bytes("font"), READ_LIMIT);
+    // A placed copy (#869): 2 GiB a media file or image.
+    assert_eq!(max_bytes(Use::Placed, "media"), Some(2 << 30));
+    assert_eq!(max_bytes(Use::Placed, "image"), Some(2 << 30));
+    assert_eq!(max_bytes(Use::Placed, "svg"), Some(16 << 20));
+    assert_eq!(max_bytes(Use::Placed, "lottieTemplate"), Some(16 << 20));
+    assert_eq!(max_bytes(Use::Placed, "font"), Some(READ_LIMIT));
+    // A linked file: no limit for a media file or image; an SVG or template is read whole.
+    assert_eq!(max_bytes(Use::Linked, "media"), None);
+    assert_eq!(max_bytes(Use::Linked, "image"), None);
+    assert_eq!(max_bytes(Use::Linked, "svg"), Some(16 << 20));
+    assert_eq!(max_bytes(Use::Linked, "lottieTemplate"), Some(16 << 20));
+    assert_eq!(max_bytes(Use::Linked, "lut"), Some(READ_LIMIT));
 }
 
 /// A sparse file of `size` bytes starting with `head`.
@@ -52,13 +59,14 @@ fn check_refuses_past_the_limit_from_the_size_alone() {
     assert_eq!(e.details["max"], 16u64 << 20);
     sparse(&svg, b"<svg xmlns='http://www.w3.org/2000/svg'>", 16 << 20);
     assert_eq!(check(Some(&root), &svg).unwrap().kind, "svg");
-    let mp4 = root.join("big.mp4");
-    sparse(&mp4, b"\0\0\0\x18ftypisom", (2 << 30) + 1);
-    let e = check(Some(&root), &mp4).unwrap_err();
-    assert_eq!(
-        (e.code.as_str(), &e.details["kind"]),
-        ("ASSET_TOO_LARGE", &json!("media"))
-    );
+    // A linked media file or image has no limit (#869): past 2 GiB, 2^32 and 4 GiB.
+    for (name, head) in [("big.mp4", &b"\0\0\0\x18ftypisom"[..]), ("big.png", PNG)] {
+        let p = root.join(name);
+        for size in [(2 << 30) + 1, (1 << 32) + 1, 5 << 30] {
+            sparse(&p, head, size);
+            assert_eq!(check(Some(&root), &p).unwrap().size, size, "{name}");
+        }
+    }
     let elf = root.join("tool");
     std::fs::write(&elf, b"\x7fELF\x02\x01\x01\0").unwrap();
     let e = check(None, &elf).unwrap_err();
@@ -101,6 +109,20 @@ fn stage_refusals_leave_no_staging_file() {
         "ASSET_TOO_LARGE"
     );
     assert!(!dest.exists());
+    // A placed media file or image keeps 2 GiB (#869), refused from the size before a byte is copied.
+    for (name, head, kind) in [
+        ("big.mp4", &b"\0\0\0\x18ftypisom"[..], "media"),
+        ("big.png", PNG, "image"),
+    ] {
+        let p = root.join(name);
+        sparse(&p, head, (2 << 30) + 1);
+        let e = stage(&root, &p, &dest).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), &e.details["kind"], &e.details["max"]),
+            ("ASSET_TOO_LARGE", &json!(kind), &json!(2u64 << 30))
+        );
+        assert!(!dest.exists());
+    }
     let elf = root.join("tool");
     std::fs::write(&elf, b"\x7fELF\x02\x01\x01\0").unwrap();
     assert_eq!(

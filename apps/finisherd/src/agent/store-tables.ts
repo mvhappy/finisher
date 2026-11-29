@@ -432,3 +432,22 @@ export class SessionTree {
     return (this.#s.lastAssistant!.get(sessionId) as { seq: number } | undefined)?.seq;
   }
 }
+
+/**
+ * What each session recorded of its role (agent 0022, 8J Task 5): the qualified id, content hash
+ * and critic flag it started with. A row from before the migration has none (undefined): it is
+ * never a critic and no `autoMerge.roles` entry admits it.
+ */
+export class SessionRoleRecords {
+  readonly #of: StatementSync;
+
+  constructor(store: ControlStore) {
+    this.#of = store.db.prepare("SELECT roleId, roleSha256, roleCritic FROM sessions WHERE id = ?");
+  }
+
+  of(sessionId: string): { readonly id: string; readonly sha256: string; readonly critic: boolean } | undefined {
+    const r = this.#of.get(sessionId) as { roleId: string | null; roleSha256: string | null; roleCritic: number | null } | undefined;
+    if (r === undefined || r.roleId === null || r.roleSha256 === null) return undefined;
+    return { id: r.roleId, sha256: r.roleSha256, critic: r.roleCritic === 1 };
+  }
+}

@@ -57,7 +57,7 @@ fn a_missing_test_hooks_binary_alone_is_named() {
 /// missing build too, both are named and the command is given; with neither, nothing fails.
 #[test]
 fn a_node_problem_alone_names_no_build_command() {
-    let node = "finisherd needs Node 24+, found v22".to_string();
+    let node = "finisherd needs Node 26+, found v24".to_string();
     let alone = server_failure(Some(node.clone()), &[]).unwrap();
     assert!(alone.contains(&node), "{alone}");
     assert!(!alone.contains("pnpm install"), "{alone}");

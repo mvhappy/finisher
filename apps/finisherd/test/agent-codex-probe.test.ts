@@ -32,6 +32,7 @@ import {
   probeCodex,
   probeInstance,
   probeLaunch,
+  probeSandbox,
   readCodexProbeCache,
 } from "../src/agent/codex/probe.ts";
 import { resolveCliHome } from "../src/agent/cli-home.ts";
@@ -137,8 +138,8 @@ async function failure(e: Effect.Effect<unknown, FinError> | Promise<unknown>): 
 const verdictOf = (e: FinError | null) => (e === null ? null : { code: e.code, ...(e.details as Record<string, unknown>) });
 
 const probeDeps = (binary: string, over: { os?: NodeJS.Platform; timeoutMs?: number; mode?: CodexMode; finServer?: FinServerKind } = {}) => ({ sandbox: sandboxDeps(), binary, timeoutMs: 15_000, mode: "auto" as CodexMode, ...over });
-/** The cache key of a probe of this build in `mode` (the test host runs `direct`: a socket). */
-const keyOf = (mode: CodexMode = "auto", finServer: FinServerKind = WIN ? "pipe" : "socket"): ProbeKey => ({ version: PIN, flagsHash: codexProbeFlagsHash(OS, mode), os: OS, finServer });
+/** The cache key of a probe of this build in `mode` (a socket off Windows; the host's own sandbox mode). */
+const keyOf = (mode: CodexMode = "auto", finServer: FinServerKind = WIN ? "pipe" : "socket"): ProbeKey => ({ version: PIN, flagsHash: codexProbeFlagsHash(OS, mode), os: OS, finServer, sandbox: probeSandbox(sandboxDeps()).key });
 
 // ---- a minimal instance harness (Task 10's session does this for real) ----
 
@@ -296,7 +297,7 @@ describe("the probe", () => {
   withFake("probe_signed_in_by_other_means_defers", async () => {
     const { binary, observed: obs } = install({ signedInElsewhere: true });
     const r = await run(probeCodex(probeDeps(binary)));
-    expect(r).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", codexSandbox: WIN ? "notProbed" : "ok", models: [], initPending: true });
+    expect(r).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", sandbox: probeSandbox(sandboxDeps()).key, codexSandbox: WIN ? "notProbed" : "ok", models: [], initPending: true });
     const [p] = observed(obs);
     // Nothing after account/read: no model list, no thread, no turn.
     expect(methods(p!).at(-1)).toBe("account/read");
@@ -310,7 +311,7 @@ describe("the probe", () => {
     const done = await run(completeProbe(data(), key, facts, plan));
     expect(done.initPending).toBeUndefined();
     expect(done.models).toEqual([]);
-    expect((await readCodexProbeCache(data()))[0]!.result).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", codexSandbox: WIN ? "notProbed" : "ok", models: [] });
+    expect((await readCodexProbeCache(data()))[0]!.result).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", sandbox: probeSandbox(sandboxDeps()).key, codexSandbox: WIN ? "notProbed" : "ok", models: [] });
     // A failing instance does not complete it.
     rmSync(codexProbeCachePath(data()));
     await run(probeCodex(probeDeps(binary)));
@@ -349,6 +350,24 @@ describe("the probe", () => {
       await run(probeCodex(probeDeps(binary, { os: OS === "darwin" ? "linux" : "darwin" })));
       expect(observed(obs)).toHaveLength(base + 2);
     }
+    // An entry probed in the other sandbox mode is not this one's (#189: on macOS both reach a
+    // socket, but Codex's own Seatbelt cannot start under Finisher's launcher); one from before
+    // the mode was keyed invalidates the file.
+    const modes = JSON.parse(readFileSync(path, "utf8")) as { entries: { sandbox?: string }[] };
+    for (const e of modes.entries) e.sandbox = e.sandbox === "launcher" ? "direct" : "launcher";
+    writeFileSync(path, JSON.stringify(modes));
+    const flipped = observed(obs).length;
+    await run(probeCodex(probeDeps(binary)));
+    expect(observed(obs)).toHaveLength(flipped + 1);
+    const unkeyed = JSON.parse(readFileSync(path, "utf8")) as { entries: { sandbox?: string }[] };
+    for (const e of unkeyed.entries) delete e.sandbox;
+    writeFileSync(path, JSON.stringify(unkeyed));
+    expect(await readCodexProbeCache(data())).toEqual([]);
+    const unkeyedBefore = observed(obs).length;
+    await run(probeCodex(probeDeps(binary)));
+    expect(observed(obs)).toHaveLength(unkeyedBefore + 1);
+    // The result carries the mode it was probed in (adapter's completion key, review O3).
+    expect((await readCodexProbeCache(data()))[0]!.result.sandbox).toBe(probeSandbox(sandboxDeps()).key);
     // Another pinned version's entry is not this one's.
     const file = JSON.parse(readFileSync(path, "utf8")) as { entries: { version: string; flagsHash: string; os: string }[] };
     for (const e of file.entries) e.version = "0.166.0";

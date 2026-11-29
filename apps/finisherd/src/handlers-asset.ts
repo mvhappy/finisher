@@ -11,13 +11,15 @@
 // staged by the probe (its whole dotLottie) and loaded and drawn by `media.templateCheck` in the
 // same kind of throwaway worker: a refusal, crash or hang there is `TEMPLATE_INVALID`, a check
 // that cannot run `TEMPLATE_UNCHECKED` (the commit gate asks the same kept verdict). 7G Task 10:
-// the limits come first (`ASSET_TOO_LARGE`, `ASSET_TYPE_UNSUPPORTED`), and `place: true` places a
+// the limits come first (`ASSET_TOO_LARGE`, `ASSET_TYPE_UNSUPPORTED`; a placed copy's and a linked
+// file's apart, #869), and `place: true` places a
 // workspace file into `assets/` (`agent/workspace/place.ts`) instead of linking it. Arch D40: the
 // answer names the file's `location` (the root the server chose, `media/vetted.ts` `noteProbe`)
 // and echoes its canonical `path` for display; a file name no location can hold fails the probe
 // (`INVALID_REQUEST {field: "path"}`: rename the file).
 import { join } from "node:path";
 import type { AssetProbeAnswer, FinError, Principal, Probe } from "@finisher/contracts";
+import type { LimitUse } from "@finisher/contracts/limits";
 import { Effect } from "effect";
 import type { ChainProjects } from "./chain/resolve.ts";
 import { finError } from "./errors.ts";
@@ -98,8 +100,8 @@ export function assetProbe(
   // One stage for whichever kind the file turns out to be (the probe keeps an SVG's or a
   // template's bytes there, nothing for another kind); either checker's path will do.
   const stager = checks ?? templates;
-  const checked = (probed: Probe, stage: string | undefined, at: string): Effect.Effect<Probe, FinError> => {
-    const over = probeLimit(probed, at);
+  const checked = (probed: Probe, stage: string | undefined, at: string, use: LimitUse): Effect.Effect<Probe, FinError> => {
+    const over = probeLimit(probed, at, use);
     if (over !== undefined) return Effect.fail(over);
     if (probed.kind === "lottieTemplate") {
       if (templates === undefined || stage === undefined) return Effect.fail(templateUnchecked(probed.fingerprint, "workerUnavailable"));
@@ -120,13 +122,14 @@ export function assetProbe(
       return missing.length === 0 ? Effect.succeed(probed) : Effect.fail(svgFontsUnpinned(missing));
     });
   };
-  // The probe of `file` for `who`, with a stage of its own for the check workers.
-  const probedWithStage = (who: Principal | undefined, file: string): Effect.Effect<Probe, FinError> => {
+  // The probe of `file` for `who`, with a stage of its own for the check workers, within the
+  // limits of a placed copy or a linked file (`use`, #869).
+  const probedWithStage = (who: Principal | undefined, file: string, use: LimitUse): Effect.Effect<Probe, FinError> => {
     const stage = as === "matte" ? undefined : stager?.stagePath();
     // One deadline over the in-process probe (its wait for a parse permit) and a worker probe
     // after it (review S2): the wait `fin` reads `asset.probe` with.
     const worker = deps.mediaProbes === undefined ? undefined : { probes: deps.mediaProbes, deadline: deadlineIn(deps.mediaProbeWaitMs ?? MEDIA_PROBE_WAIT_MS) };
-    const run = Effect.flatMap(Effect.flatMap(probe(who, deps.projects, projectId, file, as, stage, worker), (p) => checked(p, stage, file)), pinned);
+    const run = Effect.flatMap(Effect.flatMap(probe(who, deps.projects, projectId, file, as, stage, worker), (p) => checked(p, stage, file, use)), pinned);
     return stage === undefined || stager === undefined ? run : Effect.ensuring(run, Effect.promise(() => stager.discard(stage)));
   };
   // The probe joins the ledger, and its answer names where the file is (arch D40).
@@ -143,11 +146,11 @@ export function assetProbe(
       }), (w): Effect.Effect<AssetProbeAnswer, FinError> => {
         if (w?.target !== undefined && deps.place !== undefined) {
           // The staged copy is the server's own file: probed as the server (no roots), never the workspace file.
-          const placing = placeWorkspaceFile(deps.place, projectId, w.dir, w.target, (staged) => probedWithStage(LOCAL, staged));
+          const placing = placeWorkspaceFile(deps.place, projectId, w.dir, w.target, (staged) => probedWithStage(LOCAL, staged, "placed"));
           return Effect.flatMap(placing, (a) => located(a, join(w.dir, a.placed!.path)));
         }
         // Suspended: no stage is made and nothing probes the file until the limits pass.
-        const linked = Effect.andThen(assetLimits(principal, deps.projects, projectId, p), Effect.suspend(() => probedWithStage(principal, p)));
+        const linked = Effect.andThen(assetLimits(principal, deps.projects, projectId, p), Effect.suspend(() => probedWithStage(principal, p, "linked")));
         return Effect.flatMap(linked, (probed) => located(probed, p));
       }),
     ),

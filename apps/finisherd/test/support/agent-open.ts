@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import type { AgentCore } from "../../src/agent/core.ts";
 import { type BranchRegistry, openSession, registryBranchOps, type SessionBranchOps } from "../../src/agent/credentials.ts";
 import type { RuntimeDeps } from "../../src/agent/runtime-deps.ts";
+import { BUNDLED_ROLES } from "../../src/agent/roles.ts";
 import type { AgentRuntimeParts } from "../../src/agent/wiring.ts";
 import { actorFor } from "../../src/diagnostics.ts";
 import { toFinError } from "../../src/errors.ts";
@@ -59,8 +60,9 @@ export interface OpenOptions {
   readonly harness?: "builtin" | "fake";
 }
 
-/** Opens a session on `projectId` as `local` (Decision 15 steps 2–5). */
+/** Opens a session on `projectId` as `local` (Decision 15 steps 2–5), recording its bundled role's id and hash as the planner would. */
 export async function open(core: AgentCore, starter: NdjsonClient, projectId: string, o: OpenOptions = {}) {
+  const role = BUNDLED_ROLES.get(o.role ?? "editor");
   return Effect.runPromise(
     openSession(
       { creds: core.credentials, store: core.store, ops: rpcBranchOps(starter, core), ids: core.ids },
@@ -70,6 +72,7 @@ export async function open(core: AgentCore, starter: NdjsonClient, projectId: st
           ? { harness: "fake" as const, provider: "local" as const, model: "fake", weights: "unknown" as const }
           : { harness: "builtin" as const, provider: "openrouter" as const, model: "anthropic/claude-sonnet-5.5", weights: "closed" as const }),
         role: o.role ?? "editor",
+        ...(role === undefined ? {} : { roleRecord: { id: role.id, sha256: role.sha256, critic: role.critic === true } }),
         mode: o.mode ?? "draft",
         budget: {},
         createdBy: { principal: { kind: "local", id: "local" } },

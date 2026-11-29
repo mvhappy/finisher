@@ -74,11 +74,14 @@
 (deny file-read* file-write* process-exec* (subpath (param "P53")))
 (deny file-read* file-write* process-exec* (subpath (param "P54")))
 (deny file-read* file-write* process-exec* (subpath (param "P55")))
-(allow file-read* file-write-data file-ioctl (literal (param "P56")))
-(allow file-read* file-write-data file-ioctl (literal (param "P57")))
-(allow file-read* (literal (param "P58")))
-(allow file-read* (literal (param "P59")))
+(deny file-read* file-write* process-exec* (subpath (param "P56")))
+(deny file-read* file-write* process-exec* (subpath (param "P57")))
+(deny file-read* file-write* process-exec* (subpath (param "P58")))
+(allow file-read* file-write-data file-ioctl (literal (param "P59")))
 (allow file-read* file-write-data file-ioctl (literal (param "P60")))
+(allow file-read* (literal (param "P61")))
+(allow file-read* (literal (param "P62")))
+(allow file-read* file-write-data file-ioctl (literal (param "P63")))
 (deny file-write-unlink file-write-create
     (literal (param "P46"))
     (literal (param "P47"))
@@ -88,41 +91,39 @@
     (literal (param "P32")))
 (deny file-read-data (literal (param "P6")))
 (allow file-read-metadata
-    (literal (param "P61"))
-    (literal (param "P62"))
-    (literal (param "P63"))
     (literal (param "P64"))
     (literal (param "P65"))
     (literal (param "P66"))
-    (literal (param "P7"))
     (literal (param "P67"))
     (literal (param "P68"))
     (literal (param "P69"))
+    (literal (param "P7"))
     (literal (param "P70"))
-    (literal (param "P6"))
     (literal (param "P71"))
-    (literal (param "P72")))
+    (literal (param "P72"))
+    (literal (param "P73"))
+    (literal (param "P6"))
+    (literal (param "P74"))
+    (literal (param "P75")))
 (allow process-fork)
 (allow signal (target same-sandbox))
 (allow network-outbound)
 (deny network-outbound
     (remote ip "localhost:*")
     (remote unix-socket))
-(allow network-outbound (remote unix-socket (path-literal (param "P73"))))
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote unix-socket (path-literal (param "P76"))))
 (allow mach-lookup
     (global-name "com.apple.cfprefsd.agent")
     (global-name "com.apple.cfprefsd.daemon")
     (global-name "com.apple.system.opendirectoryd.libinfo"))
 (allow sysctl-read)
-(allow network-outbound (remote unix-socket (path-literal (param "P74"))))
+(allow network-outbound (remote unix-socket (path-literal (param "P77"))))
 (allow system-socket)
 (allow ipc-posix-shm-read-data ipc-posix-shm-read-metadata
     (ipc-posix-name-prefix "apple.cfprefs.")
     (ipc-posix-name "apple.shm.notification_center"))
 (deny process-exec*
-    (literal (param "P75"))
-    (literal (param "P76"))
-    (literal (param "P77"))
     (literal (param "P78"))
     (literal (param "P79"))
     (literal (param "P80"))
@@ -133,7 +134,10 @@
     (literal (param "P85"))
     (literal (param "P86"))
     (literal (param "P87"))
-    (literal (param "P88")))
+    (literal (param "P88"))
+    (literal (param "P89"))
+    (literal (param "P90"))
+    (literal (param "P91")))
 ;; parameters
 ;; P0 = /
 ;; P1 = /bin
@@ -184,43 +188,46 @@
 ;; P46 = /u/data/agents/s1/provider
 ;; P47 = /u/data/agents/s1/tmp
 ;; P48 = /u/home/.config/git/credentials
-;; P49 = /u/home/Library/Application Support/1Password
-;; P50 = /u/home/Library/Application Support/Bitwarden
-;; P51 = /u/home/Library/Application Support/BraveSoftware
-;; P52 = /u/home/Library/Application Support/Chromium
-;; P53 = /u/home/Library/Application Support/Firefox
-;; P54 = /u/home/Library/Application Support/Microsoft Edge
-;; P55 = /u/home/Library/Application Support/Google/Chrome
-;; P56 = /dev/full
-;; P57 = /dev/null
-;; P58 = /dev/random
-;; P59 = /dev/urandom
-;; P60 = /dev/zero
-;; P61 = /System
-;; P62 = /dev
-;; P63 = /etc
-;; P64 = /private
-;; P65 = /tmp
-;; P66 = /u
-;; P67 = /u/data/agents
-;; P68 = /u/data/agents/s1
-;; P69 = /u/data/run
-;; P70 = /u/home
-;; P71 = /u/proj/workspace
-;; P72 = /var
-;; P73 = /u/data/run/fin.sock
-;; P74 = /private/var/run/mDNSResponder
-;; P75 = /usr/bin/open
-;; P76 = /usr/bin/osascript
-;; P77 = /usr/bin/osacompile
-;; P78 = /bin/launchctl
-;; P79 = /usr/bin/security
-;; P80 = /usr/bin/sudo
-;; P81 = /usr/bin/su
-;; P82 = /usr/bin/login
-;; P83 = /usr/bin/newgrp
-;; P84 = /usr/bin/at
-;; P85 = /usr/bin/batch
-;; P86 = /usr/bin/crontab
-;; P87 = /usr/libexec/authopen
-;; P88 = /usr/libexec/security_authtrampoline
+;; P49 = /u/home/.config/mise/age.txt
+;; P50 = /u/home/Library/Application Support/1Password
+;; P51 = /u/home/Library/Application Support/Bitwarden
+;; P52 = /u/home/Library/Application Support/BraveSoftware
+;; P53 = /u/home/Library/Application Support/Chromium
+;; P54 = /u/home/Library/Application Support/Firefox
+;; P55 = /u/home/Library/Application Support/Microsoft Edge
+;; P56 = /u/home/.config/sops/age/keys.txt
+;; P57 = /u/home/Library/Application Support/Google/Chrome
+;; P58 = /u/home/Library/Application Support/sops/age/keys.txt
+;; P59 = /dev/full
+;; P60 = /dev/null
+;; P61 = /dev/random
+;; P62 = /dev/urandom
+;; P63 = /dev/zero
+;; P64 = /System
+;; P65 = /dev
+;; P66 = /etc
+;; P67 = /private
+;; P68 = /tmp
+;; P69 = /u
+;; P70 = /u/data/agents
+;; P71 = /u/data/agents/s1
+;; P72 = /u/data/run
+;; P73 = /u/home
+;; P74 = /u/proj/workspace
+;; P75 = /var
+;; P76 = /u/data/run/fin.sock
+;; P77 = /private/var/run/mDNSResponder
+;; P78 = /usr/bin/open
+;; P79 = /usr/bin/osascript
+;; P80 = /usr/bin/osacompile
+;; P81 = /bin/launchctl
+;; P82 = /usr/bin/security
+;; P83 = /usr/bin/sudo
+;; P84 = /usr/bin/su
+;; P85 = /usr/bin/login
+;; P86 = /usr/bin/newgrp
+;; P87 = /usr/bin/at
+;; P88 = /usr/bin/batch
+;; P89 = /usr/bin/crontab
+;; P90 = /usr/libexec/authopen
+;; P91 = /usr/libexec/security_authtrampoline

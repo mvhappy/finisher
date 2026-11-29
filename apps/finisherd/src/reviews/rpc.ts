@@ -17,7 +17,7 @@ import type { ChainProjects } from "../chain/resolve.ts";
 import type { Audit } from "../control/audit.ts";
 import { actorFor } from "../diagnostics.ts";
 import { mergeReview } from "./merge.ts";
-import { policyHandler } from "./policy.ts";
+import { policyHandler, type PolicyRole } from "./policy.ts";
 import type { Reviews } from "./service.ts";
 import { type Caller, callerOf, type ReviewClose, type ReviewCommentReq, type ReviewDecide, type ReviewRequest } from "./workflow.ts";
 import { type HandlerCtx, handlersOf } from "../handler-ctx.ts";
@@ -40,8 +40,8 @@ export function reviewHandlers({
   readonly projects: Pick<ChainProjects, "resolveBranch">;
   readonly audit: Audit;
   readonly transport: string;
-  /** The loaded roles' names, for `review.policy`'s `autoMerge.roles` (7B Task 12). */
-  readonly roles?: () => ReadonlySet<string>;
+  /** The loaded roles, for `review.policy`'s `autoMerge.roles` and `critics` (7B Task 12, 8J Task 5). */
+  readonly roles?: () => ReadonlyArray<PolicyRole>;
   /** The agent session a principal is (`BranchReach.sessionOf`); absent: no caller is a session. */
   readonly sessionOf?: (p: Principal) => Session | undefined;
 }) {
@@ -86,7 +86,7 @@ export function reviewHandlers({
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const { registry, guard, withMeta, auditAs } = ctx;
   return {
-    ...reviewHandlers({ guard, reviews: ctx.reviews, projects: ctx.projects, audit: ctx.audit, transport: ctx.connections.transport, roles: () => new Set(ctx.agentRuntime.roles.keys()), sessionOf: (p) => ctx.reach.sessionOf(p) }),
+    ...reviewHandlers({ guard, reviews: ctx.reviews, projects: ctx.projects, audit: ctx.audit, transport: ctx.connections.transport, roles: () => [...ctx.agentRuntime.roles.values()], sessionOf: (p) => ctx.reach.sessionOf(p) }),
     ...handlersOf({
       // 5E: a rejection that outlives the review. Audited with a count only: no review text, no txIds.
       "history.drop": (payload, options) =>
