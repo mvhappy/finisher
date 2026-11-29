@@ -25,7 +25,7 @@ import { PluginTables } from "../../src/plugins/tables.ts";
 import { closeLiveRigs, type LiveRig, liveRig, liveRoots } from "../library/support/live.ts";
 import { registerTestStageKind, type Seen, type TestStageKnobs, testStage } from "../library/support/stages.ts";
 import { RUN_ANALYZER } from "./analysis-run-rig.ts";
-import { ANALYZER, GRANTS, ID, installProbe, MODEL as COLD_MODEL, TRANSCRIPT, VERSION, writes } from "./plugin-cold-rig.ts";
+import { ANALYZER, GRANTS, ID, installProbe, MODEL as COLD_MODEL, probeDir, TRANSCRIPT, VERSION, writes } from "./plugin-cold-rig.ts";
 
 export const ACTOR = { kind: "local", id: "test" } as const;
 export const WAIT = 60_000;
@@ -41,8 +41,12 @@ export const STAGE_ANALYZER = {
   stage: { library: true, default: true, dependsOn: ["pcm16m"] },
 };
 
-/** The analyzer's defaults that make each job sleep `ms` first (a job to catch while it runs). */
-export const sleeping = (ms: number) => ({ n: 1, probe: writes(TRANSCRIPT, { sleepMs: ms }) });
+/**
+ * The analyzer's defaults that make each job sleep `ms` first (a job to catch while it runs). With
+ * `release`, the sleep ends early once the test called `rig.release(release)`: the job it caught
+ * is over, and the next run need not wait.
+ */
+export const sleeping = (ms: number, release?: string) => ({ n: 1, probe: writes(TRANSCRIPT, { sleepMs: ms, ...(release === undefined ? {} : { release }) }) });
 
 /** A whole `ModelRef` (fin-node's model store refuses one without `purpose`). */
 export const MODEL = { ...COLD_MODEL, purpose: "model.vad" };
@@ -178,6 +182,8 @@ export interface StageRig {
   setEnabled(on: boolean): void;
   /** Closes the stages and starts new ones over the same deps (a server restart, as the stages see it). */
   restart(): Promise<AnalysisStages>;
+  /** Ends the sleep of every `sleeping(ms, name)` job, running or to come. */
+  release(name: string): void;
 }
 
 const roots: string[] = [];
@@ -317,6 +323,7 @@ export async function stageRig(o: StageRigOptions = {}): Promise<StageRig> {
       await rig.stages.start();
       return rig.stages;
     },
+    release: (name) => writeFileSync(join(probeDir(serverData), name), ""),
   };
   if (o.noLibrary !== true) {
     rig.root = join(liveRoots(), "lib");
