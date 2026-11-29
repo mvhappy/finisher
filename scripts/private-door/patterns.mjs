@@ -6,7 +6,8 @@
 // - P4 a publisher-scope read: `is_reserved(`, `is_dev(`, `RESERVED_PUBLISHERS`, `DEV_PUBLISHER`,
 //   `startsWith("@dev/")`, a `"@dev/"` literal, `.publisher()` compared with a literal;
 // - P5 a plugin-id literal: `"@<reserved>/<name>"` with no further `/`, not a workspace package
-//   name, and every bundled manifest's id in both spellings (`finisher/speech` too; an unscoped
+//   name, and every bundled manifest's id in both spellings, either one also as a qualified
+//   contribution id (`"@finisher/agents:editor"`) (`finisher/speech` too; an unscoped
 //   label such as `system/init` is not an id);
 // - P6 a `BUNDLED_PLUGINS` read;
 // - S1–S3, in plugin-row code only (`scope.mjs`, P0 Decided here 9): a `source` member read that decides (compared,
@@ -34,7 +35,7 @@ const SWITCH = new RegExp(String.raw`\bswitch\s*\(\s*[\w$?.\[\]"']*${SRC}\s*\)`)
 const CASE = new RegExp(String.raw`\bcase\s+${Q}(?:${LIT})${Q}\s*:`);
 const P3 = [/\??\.\s*bundled\b(?!\s*:)/, /\bbundled\s*\?\.\s*\(/];
 const P4 = [/\bis_reserved\s*\(/, /\bis_dev\s*\(/, /\bRESERVED_PUBLISHERS\b/, /\bDEV_PUBLISHER\b/, /startsWith\(\s*["'\x60]@?dev\//, /["'\x60]@dev\/["'\x60]/, /\.publisher\(\)\s*[!=]==?\s*["'\x60]/, /["'\x60][^"'\x60]*["'\x60]\s*[!=]==?\s*[\w$?.]*\.publisher\(\)/];
-const P5 = new RegExp(String.raw`(["'\x60])(@(?:${RESERVED.join("|")})\/[a-z0-9][a-z0-9._-]*)\1`, "g");
+const P5 = new RegExp(String.raw`(["'\x60])(@(?:${RESERVED.join("|")})\/[a-z0-9][a-z0-9._-]*)(?::[\w.-]+)?\1`, "g");
 const P6 = /\bBUNDLED_PLUGINS\b/;
 /** A `source` member read; S1 when it decides (the decision forms below). */
 const MEMBER = String.raw`(?:\??\.\s*source|\[\s*["']source["']\s*\])(?:\??\.kind)?(?![\w$])`;
@@ -67,7 +68,7 @@ export function lineRule(line, ctx) {
   if (P3.some((r) => r.test(line))) return "P3";
   if (P4.some((r) => r.test(line))) return "P4";
   for (const m of line.matchAll(P5)) if (!ctx.packages.has(m[2])) return "P5";
-  for (const id of ctx.bundledIds) if (line.includes(`"${id}"`) || line.includes(`'${id}'`)) return "P5";
+  for (const id of ctx.bundledIds) if (new RegExp(String.raw`["'\x60]${id.replace(/[.]/g, "\\.")}(?::[\w.-]+)?["'\x60]`).test(line)) return "P5";
   if (P6.test(line)) return "P6";
   if (ctx.pluginCode) {
     if (S1.some((r) => r.test(line))) return "S1";

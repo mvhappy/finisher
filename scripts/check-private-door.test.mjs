@@ -105,8 +105,8 @@ test("dev_prefix_check_refused", () => {
 });
 
 test("plugin_id_literal_refused", () => {
-  const out = run({ [ELSEWHERE]: ['const a = "@finisher/speech";', "const b = 'finisher/speech';", 'const c = "@official/thing";'].join("\n") });
-  assert.deepEqual(rules(out), ["1 P5", "2 P5", "3 P5"]);
+  const out = run({ [ELSEWHERE]: ['const a = "@finisher/speech";', "const b = 'finisher/speech';", 'const c = "@official/thing";', 'const d = "@finisher/agents:editor";', 'const e = "finisher/speech:speech";', 'const f = "@acme/agents:editor";'].join("\n") });
+  assert.deepEqual(rules(out), ["1 P5", "2 P5", "3 P5", "4 P5", "5 P5"]);
 });
 
 test("versioned_labels_are_not_ids", () => {
