@@ -7994,7 +7994,7 @@
       "oneOf": [
         {
           "const": "import",
-          "description": "A chosen file is placed in `in/`; the plugin returns a transaction, committed as a\ncommand's is. Needs `project:write`; lists `accepts`.",
+          "description": "A chosen file is placed in `in/`; the plugin returns a transaction, committed as a\ncommand's is. Needs `project:read` and `project:write`; lists `accepts`.",
           "type": "string"
         },
         {

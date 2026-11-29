@@ -1,8 +1,8 @@
 //! Message catalogues (arch §17.1): `messages` names a directory of `<locale>.json` files,
 //! each a flat JSON object of message key → ICU message. `locales` includes `en`, and every
-//! key the manifest references (a model's `purpose`, a caption style's `title`, a command's
-//! `title` and its argument `description`s, a file command's likewise, an analyzer's params' and artifact schema's
-//! `description`s) is in the `en` catalogue.
+//! key the manifest references (a model's `purpose`, a caption style's `title`, a command's or
+//! file command's `title` and its argument `description`s, an analyzer's params' and artifact
+//! schema's `description`s) is in the `en` catalogue.
 
 use std::collections::BTreeMap;
 

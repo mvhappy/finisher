@@ -22,7 +22,7 @@ pub const DEFAULT_FILE_COMMAND_TIMEOUT_S: u16 = 600;
 #[serde(rename_all = "camelCase")]
 pub enum FileDirection {
     /// A chosen file is placed in `in/`; the plugin returns a transaction, committed as a
-    /// command's is. Needs `project:write`; lists `accepts`.
+    /// command's is. Needs `project:read` and `project:write`; lists `accepts`.
     Import,
     /// The plugin reads a snapshot and writes files to `out/`, placed under the shared exports
     /// folder. Needs `project:read`; lists `produces`.

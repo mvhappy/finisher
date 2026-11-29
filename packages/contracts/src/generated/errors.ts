@@ -6037,7 +6037,7 @@ export interface PluginManifestInvalid {
   mediaType?: string | null;
   model?: string | null;
   /**
-   * A template, alias or command name.
+   * A template, alias, command or file command name.
    */
   name?: string | null;
   /**
@@ -6047,7 +6047,8 @@ export interface PluginManifestInvalid {
    */
   needs?: string | null;
   /**
-   * The pointer of the name an alias collides with.
+   * The pointer of the name an alias (`aliasCollision`) or a file command (`nameTaken`)
+   * collides with.
    */
   owner?: string | null;
   /**

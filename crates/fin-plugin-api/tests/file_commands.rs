@@ -320,6 +320,32 @@ fn import_without_project_write_refused() {
     assert_eq!(e.reason(), Some("permissionMissing"));
     assert_eq!(e.path(), Some(&*format!("{IMPORT}/direction")));
     assert_eq!(e.details["needs"], "project:write");
+    // Import reads the snapshot held for it too (Decision 5), so `project:write` alone is not
+    // enough either.
+    let only_import = |perms: Value| {
+        let v = set(plugin(), "/permissions", perms);
+        let fc = v["contributes"]["fileCommands"][0].clone();
+        set(v, "/contributes/fileCommands", json!([fc]))
+    };
+    assert_eq!(
+        only_import(json!([]))["contributes"]["fileCommands"][0]["direction"],
+        "import"
+    );
+    assert!(
+        run(&only_import(
+            json!([{ "perm": "project:read" }, { "perm": "project:write" }])
+        ))
+        .is_ok()
+    );
+    let e = one(&only_import(json!([{ "perm": "project:write" }])));
+    assert_eq!(e.reason(), Some("permissionMissing"));
+    assert_eq!(e.details["needs"], "project:read");
+    let missing: Vec<_> = run(&only_import(json!([])))
+        .unwrap_err()
+        .iter()
+        .map(|e| e.details["needs"].clone())
+        .collect();
+    assert_eq!(missing, [json!("project:read"), json!("project:write")]);
     // Export needs `project:read`, which `project:write` does not imply (a plugin's
     // `project.snapshot` needs `project:read`, `plugins/host/rights.ts`).
     let only_export = |perms: Value| {

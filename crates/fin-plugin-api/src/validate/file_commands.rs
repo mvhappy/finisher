@@ -9,9 +9,10 @@
 //!   the host's table (`mediaType {mediaType}`), each once (`duplicateMediaType {mediaType}`);
 //! - `timeoutS` 1 to [`MAX_FILE_COMMAND_TIMEOUT_S`] (`fileCommandTimeout`); `args` in the subset
 //!   (`argsSchema {at, problem}`, as a command's);
-//! - permissions (`permissionMissing {needs}` at the direction): `import` needs `project:write`,
-//!   `export` `project:read` (which `project:write` does not imply: the snapshot is read with
-//!   `project.snapshot`, a `project:read` method), `publish` `net`.
+//! - permissions (`permissionMissing {needs}` at the direction, one per missing permission):
+//!   `import` needs `project:read` and `project:write` (it reads the snapshot held for it,
+//!   Decision 5), `export` `project:read` (which `project:write` does not imply: the snapshot is
+//!   read with `project.snapshot`, a `project:read` method), `publish` `net`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -58,12 +59,15 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
                 .with("problem", e.problem),
             );
         }
-        let needs = match f.direction {
-            FileDirection::Import => "project:write",
-            FileDirection::Export => "project:read",
-            FileDirection::Publish => "net",
+        // Import commits a transaction and reads the snapshot held for it (Decision 5,
+        // `project.snapshot` needs `project:read`, `plugins/host/rights.ts`); export reads it;
+        // publish sends. `project:write` does not imply `project:read`.
+        let needs: &[&str] = match f.direction {
+            FileDirection::Import => &["project:read", "project:write"],
+            FileDirection::Export => &["project:read"],
+            FileDirection::Publish => &["net"],
         };
-        if !held.contains(needs) {
+        for &needs in needs.iter().filter(|n| !held.contains(**n)) {
             out.push(
                 Invalid::manifest(
                     &format!("{base}/direction"),

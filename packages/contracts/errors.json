@@ -15174,7 +15174,7 @@
           ]
         },
         "name": {
-          "description": "A template, alias or command name.",
+          "description": "A template, alias, command or file command name.",
           "type": [
             "string",
             "null"
@@ -15188,7 +15188,7 @@
           ]
         },
         "owner": {
-          "description": "The pointer of the name an alias collides with.",
+          "description": "The pointer of the name an alias (`aliasCollision`) or a file command (`nameTaken`)\ncollides with.",
           "type": [
             "string",
             "null"

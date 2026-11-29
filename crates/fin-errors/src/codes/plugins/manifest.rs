@@ -49,10 +49,11 @@ pub struct PluginManifestInvalid {
     pub max: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u64>,
-    /// A template, alias or command name.
+    /// A template, alias, command or file command name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The pointer of the name an alias collides with.
+    /// The pointer of the name an alias (`aliasCollision`) or a file command (`nameTaken`)
+    /// collides with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
