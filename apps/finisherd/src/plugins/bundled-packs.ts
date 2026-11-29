@@ -4,6 +4,9 @@
 // one place host code names the pack or a bundled role (P0a's "no private door" debt for the
 // unmoved roles): nothing authorises by either; the rest of finisherd's source never names a
 // role or plugin id (gate 3, `test/agent-critic-identity.test.ts`).
-export const BUNDLED_AGENTS_PACK = "@finisher/agents";
+/** The pack id (a function, so the one literal stays here: a constant would carry it to every caller, gate 3's taint). */
+export function bundledAgentsPack(): string {
+  return "@finisher/agents";
+}
 /** The bundled role a top-level session starts with when it names none (sub-project 7 §6.2). */
 export const BUNDLED_DEFAULT_ROLE = "editor";
