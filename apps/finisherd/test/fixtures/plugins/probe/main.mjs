@@ -110,6 +110,8 @@ async function cold(job, v) {
     fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
   }
   if (v.sleepMs) await held(v.sleepMs, v.release);
+  // An analyzer's own failure, as it answers it (8C Task 29: a model it was not given).
+  if (v.fail) return { [FAIL]: v.fail };
   for (const c of v.calls ?? []) {
     const r = await call(c.method, c.params ?? {});
     if (r.error !== undefined) return { [FAIL]: r.error };

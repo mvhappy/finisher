@@ -29,7 +29,7 @@ import type { Making } from "./making.ts";
 import { resolveAnalyzerParams } from "./params.ts";
 import type { ReachAsk } from "./reach.ts";
 import { ANALYSIS_FEED, analyzeRunOf, canonicalLanguage, feedOf, recipeOf, runtimeClassOf } from "./recipe.ts";
-import { type AnalysisRun, type AnalysisRunReply, jobError, needModels, type RunDeps, RUN_WAIT_MS } from "./run.ts";
+import { type AnalysisRun, type AnalysisRunReply, jobError, needModels, type RunDeps, RUN_WAIT_MS, selectionOf } from "./run.ts";
 
 /** How often a run polls for the library's `pcm16m` entry while its stage makes it. */
 export const FEED_POLL_MS = 250;
@@ -98,8 +98,9 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
       const located = yield* deps.libraries.locate({ fingerprint }, (l) => l === lib.id);
       const reached = yield* deps.reach({ principal, projectId: "", assets: [{ asset: "", record: null, fingerprint }], live: false, libraries: [lib.id] });
       if (located === undefined || located.library !== lib.id || !reached.has(fingerprint)) return yield* Effect.fail(outOfReach(fingerprint));
-      const language = req.language === undefined ? undefined : yield* canonicalLanguage(req.language);
-      const row = yield* chooseAnalyzer(req.kind, language, undefined, req.analyzer);
+      const requested = req.language === undefined ? undefined : yield* canonicalLanguage(req.language);
+      // The chosen models serving the language (8C Task 29), as `analysis.run` takes them.
+      const { row, language } = yield* selectionOf(deps, yield* chooseAnalyzer(req.kind, requested, undefined, req.analyzer), requested);
       const params = yield* resolveAnalyzerParams(row, req.params);
       const runtime = runtimeClassOf(row, deps.ort);
       if (!("ort" in runtime)) return yield* Effect.fail(runtime);

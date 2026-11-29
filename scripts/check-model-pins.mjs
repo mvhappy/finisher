@@ -290,6 +290,48 @@ export function checkLock(lock, { hasCard, packagedFile = () => null, manifest, 
     }
   }
   for (const ref of manifest?.models ?? []) out.push(...modelRefOk(ref, rows));
+  out.push(...languagesOk(manifest, rows));
+  return out;
+}
+
+/**
+ * Each manifest model's `languages` (8C Task 29) against its lock row's `neededFor`: `"all"` lists
+ * none (it serves every language), a list is the same list, and `{except}` lists no excepted
+ * language and, once the package names other languages, exactly those: the languages its other
+ * rows and models list and its analyzers offer, never the row's own (re-check O1). While nothing
+ * else names a language beyond the excepted ones (an analyzer offering none yet), an `except` row
+ * is checked only for not naming them.
+ */
+function languagesOk(manifest, rows) {
+  const out = [];
+  const refs = manifest?.models ?? [];
+  const offered = (manifest?.contributes?.analyzers ?? []).flatMap((a) => a.appliesTo?.languages ?? []);
+  const same = (a, b) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
+  for (const ref of refs) {
+    const r = rows.find((x) => x.id === ref?.id);
+    if (r === undefined || !validNeededFor(r.neededFor)) continue;
+    const has = Array.isArray(ref.languages) ? ref.languages : undefined;
+    let want;
+    let ok;
+    if (r.neededFor === "all") ok = has === undefined;
+    else if (Array.isArray(r.neededFor)) {
+      want = r.neededFor;
+      ok = has !== undefined && same(has, want);
+    } else {
+      const except = r.neededFor.except;
+      const named = new Set([
+        ...rows.filter((x) => x !== r).flatMap((x) => (Array.isArray(x.neededFor) ? x.neededFor : [])),
+        ...refs.filter((m) => m !== ref).flatMap((m) => (Array.isArray(m?.languages) ? m.languages : [])),
+        ...offered,
+      ]);
+      want = [...named].filter((l) => !except.includes(l)).sort();
+      ok = has !== undefined && has.length > 0 && !has.some((l) => except.includes(l)) && (want.length === 0 || same(has, want));
+    }
+    if (!ok) {
+      const wants = r.neededFor === "all" ? "every language (no languages key)" : want === undefined || want.length === 0 ? `any languages but ${r.neededFor.except.join(", ")}` : want.join(", ");
+      out.push(`MODEL_PIN_LANGUAGES: ${r.id}: the manifest lists ${has === undefined ? "every language" : has.join(", ")}, the lock's neededFor wants ${wants}`);
+    }
+  }
   return out;
 }
 

@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::PluginKeys;
-use super::fonts::FetchOutcome;
 use super::jobs::JobOutcome;
 use super::plugin::log2_bucket;
 use crate::CoreError;
@@ -114,6 +113,17 @@ approx_struct!(AnalysisRun {
     artifact
 });
 
+/// How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking
+/// its choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelFetchOutcome {
+    Ok,
+    Failed,
+    Cached,
+    Cancelled,
+}
+
 /// `model.fetch`: one model fetch (a download, or a request for a placed model).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -121,7 +131,7 @@ pub struct ModelFetch {
     pub model: AnalysisModelRef,
     /// The model's bytes as a log₂ bucket.
     pub bytes_log2: u8,
-    pub outcome: FetchOutcome,
+    pub outcome: ModelFetchOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Code")]
     pub code: Option<Code>,
@@ -223,10 +233,10 @@ pub fn analysis_payload(
     raw: Value,
     keys: Option<&PluginKeys>,
 ) -> Result<Option<AnyPayload>, CoreError> {
-    if !matches!((kind, kv), ("analysis.run", 1) | ("model.fetch", 1)) {
+    if !matches!((kind, kv), ("analysis.run", 1) | ("model.fetch", 2)) {
         return Err(invalid(
             kind,
-            format!("recordAnalysis takes analysis.run and model.fetch v1, not {kind} v{kv}"),
+            format!("recordAnalysis takes analysis.run v1 and model.fetch v2, not {kind} v{kv}"),
         ));
     }
     let spec = require_kind(kind, kv)?;

@@ -14,6 +14,7 @@ export const ERROR_CLASS = {
   ALREADY_EXISTS: "validation",
   ALREADY_LINKED: "validation",
   ANALYSIS_FAILED: "conflict",
+  ANALYSIS_LANGUAGE_NOT_CHOSEN: "unavailable",
   ANALYSIS_LANGUAGE_UNSUPPORTED: "validation",
   ANALYZER_NOT_FOUND: "validation",
   APPLY_INVALID: "validation",

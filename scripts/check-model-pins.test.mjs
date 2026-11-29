@@ -230,6 +230,47 @@ test("pending_conversion_refused_once_shipped: a language that needs it, or lang
   assert.match(at(check(lock(upstreamRow()), { manifest: manifest([], ["nope"]) })), /MODEL_PIN_UNKNOWN: nope/);
 });
 
+test("manifest_model_languages_match_needed_for (8C Task 29): all is absent, a list the same list, except the rest", () => {
+  const only = (out) => out.filter((m) => m.startsWith("MODEL_PIN_LANGUAGES"));
+  const l = lock({ ...upstreamRow(), id: "vad", neededFor: "all" }, { ...upstreamRow(), id: "asr-en", neededFor: ["en"] }, { ...upstreamRow(), id: "asr", neededFor: { except: ["en"] } });
+  const m = (vad, en, rest) => ({ models: [{ id: "vad", ...vad }, { id: "asr-en", ...en }, { id: "asr", ...rest }], contributes: { analyzers: [] } });
+  assert.deepEqual(only(check(l, { manifest: m({}, { languages: ["en"] }, { languages: ["uk", "de"] }) })), []);
+  // "all" lists none; a list is the same list; except is every other language the package names.
+  assert.match(at(only(check(l, { manifest: m({ languages: ["en"] }, { languages: ["en"] }, { languages: ["uk"] }) }))), /MODEL_PIN_LANGUAGES: vad/);
+  assert.match(at(only(check(l, { manifest: m({}, { languages: ["en", "de"] }, { languages: ["uk", "de"] }) }))), /MODEL_PIN_LANGUAGES: asr-en/);
+  assert.match(at(only(check(l, { manifest: m({}, {}, { languages: ["uk"] }) }))), /MODEL_PIN_LANGUAGES: asr-en/);
+  assert.match(at(only(check(l, { manifest: m({}, { languages: ["en"] }, { languages: ["en", "uk"] }) }))), /MODEL_PIN_LANGUAGES: asr/);
+  assert.match(at(only(check(l, { manifest: m({}, { languages: ["en"] }, {}) }))), /MODEL_PIN_LANGUAGES: asr/);
+  // A language an analyzer offers is in the package's languages too: the except row must list it.
+  const offered = { ...m({}, { languages: ["en"] }, { languages: ["uk"] }), contributes: { analyzers: [{ id: "s", models: [], appliesTo: { languages: ["en", "uk", "fr"], media: ["audio"] } }] } };
+  assert.match(at(only(check(l, { manifest: offered }))), /MODEL_PIN_LANGUAGES: asr.*fr/);
+});
+
+test("an except row is checked against the package's other models and analyzers (8C Task 29 re-check O1)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const dir = join(import.meta.dirname, "..", "resources", "plugins", "bundled", "speech");
+  const shippedLock = JSON.parse(readFileSync(join(dir, "models.lock.json"), "utf8"));
+  const shipped = JSON.parse(readFileSync(join(dir, "finisher-plugin.json"), "utf8"));
+  const only = (out) => out.filter((m) => m.startsWith("MODEL_PIN_LANGUAGES"));
+  const run = (manifest) => only(checkLock(shippedLock, { hasCard: () => true, manifest }));
+  // The shipped package passes as it is (its analyzer offers no language yet, so whisper's list
+  // is checked only for not naming the excepted en).
+  assert.deepEqual(run(shipped), []);
+  // Once its analyzer offers the six (as Task 25's pass will), whisper must list the other five.
+  const offering = (whisper) => ({
+    ...shipped,
+    contributes: { analyzers: shipped.contributes.analyzers.map((a) => ({ ...a, appliesTo: { ...a.appliesTo, languages: ["en", "uk", "de", "es", "fr", "pt"] } })) },
+    models: shipped.models.map((m) => (m.id === "whisper-large-v3-turbo" ? { ...m, languages: whisper } : m)),
+  });
+  assert.deepEqual(run(offering(["uk", "de", "es", "fr", "pt"])), []);
+  assert.match(at(run(offering(["uk"]))), /MODEL_PIN_LANGUAGES: whisper-large-v3-turbo/);
+  assert.match(at(run(offering(["uk", "de", "es", "fr", "pt", "it"]))), /MODEL_PIN_LANGUAGES: whisper-large-v3-turbo/);
+  // Naming the excepted language is refused even while nothing else names one.
+  const named = { ...shipped, models: shipped.models.map((m) => (m.id === "whisper-large-v3-turbo" ? { ...m, languages: ["en", "uk"] } : m)) };
+  assert.match(at(run(named)), /MODEL_PIN_LANGUAGES: whisper-large-v3-turbo/);
+});
+
 test("duplicate ids, a bad neededFor and an unknown source are refused", () => {
   assert.match(at(check(lock(upstreamRow(), upstreamRow()))), /MODEL_PIN_ID/);
   const n = upstreamRow();
@@ -460,7 +501,7 @@ const ref = (r) => ({ id: r.id, url: r.files[0].url, sha256: r.sha256, bytes: r.
 test("the manifest's ModelRefs equal their lock rows: url or file set, sha256, bytes and licence", () => {
   const up = upstreamRow();
   const pub = { ...publishedRow(), id: "parakeet-2" };
-  const setRef = { id: pub.id, files: pub.files.map(({ name, url, sha256, bytes }) => ({ name, url, sha256, bytes })), sha256: pub.sha256, bytes: pub.bytes, license: pub.license, attribution: pub.attribution, purpose: "p" };
+  const setRef = { id: pub.id, files: pub.files.map(({ name, url, sha256, bytes }) => ({ name, url, sha256, bytes })), sha256: pub.sha256, bytes: pub.bytes, license: pub.license, attribution: pub.attribution, purpose: "p", languages: pub.neededFor };
   const m = (models) => ({ ...manifest([], [up.id]), models });
   assert.deepEqual(check(lock(up, pub), { manifest: m([ref(up), setRef]) }), []);
   const cases = [

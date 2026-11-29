@@ -100,6 +100,7 @@ export function modelRpcs(w: ModelWiring, shared?: () => ModelManager | undefine
     "models.fetch": (req: { models: ReadonlyArray<string> }, o: object) => Effect.flatMap(with_(), (h) => h["models.fetch"](req, o)),
     "models.watch": (req: object, o: object) => Stream.unwrap(Effect.map(with_(), (h) => h["models.watch"](req, o))),
     "models.rm": (req: { models: ReadonlyArray<string> }, o: object) => Effect.flatMap(with_(), (h) => h["models.rm"](req, o)),
+    "models.choose": (req: { plugin: string; model: string; chosen: boolean }, o: object) => Effect.flatMap(with_(), (h) => h["models.choose"](req, o)),
   };
 }
 

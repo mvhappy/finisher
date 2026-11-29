@@ -51,6 +51,21 @@ pub struct ModelInfo {
     pub provenance: Option<String>,
     /// The enabled plugins whose manifests name it.
     pub plugins: Vec<String>,
+    /// The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:
+    /// every language its analyzers cover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub languages: Option<Vec<String>>,
+    /// A person chose it on this server for one of its plugins (`models.choose`, Task 29): only
+    /// chosen models are fetched and analyses run on them alone.
+    #[serde(default)]
+    pub chosen: bool,
+    /// The plugins it is chosen for (a choice is per plugin and model), sorted.
+    #[serde(default)]
+    pub chosen_by: Vec<String>,
+    /// The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when
+    /// none. `models.rm` deletes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_bytes: Option<u64>,
     /// Absent: never fetched on this server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ModelState>,
@@ -60,4 +75,15 @@ pub struct ModelInfo {
     /// When a job last used it (Unix ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<i64>,
+}
+
+/// A `models.watch` event for a choice made or taken back (`models.choose`, plan 8C Task 29),
+/// from any client: the model, the plugin it was chosen for, and whether it is chosen now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelChoiceEvent {
+    pub sha256: String,
+    pub id: String,
+    pub plugin: String,
+    pub chosen: bool,
 }

@@ -16,7 +16,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { ANALYZE_KIND } from "../src/jobs/kinds/analyze.ts";
 import { pcm16mEntryFor } from "../src/plugins/host/calls-analysis.ts";
 import { AGENT, analysisRig, LIBRARY, bigTranscript, CHUNK_FRAMES, closeAnalysisRigs, P1, P2, TEXT, tone, unavailable } from "./support/plugin-analysis-rig.ts";
-import { ID, PERSON, VERSION, writes } from "./support/plugin-cold-rig.ts";
+import { ANALYZER, ID, MODEL, PERSON, TRANSCRIPT, VERSION, writes } from "./support/plugin-cold-rig.ts";
 
 afterEach(closeAnalysisRigs);
 
@@ -602,6 +602,48 @@ describe("job.submit", () => {
     // The forced language is the recipe's too.
     const lang = await submit(r, job, { ...run, input: { ...run.input, language: "de" } });
     expect(lang.ok || lang.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
+    expect(r.cold.host.calls.submits.chains()).toBe(0);
+  });
+
+  test("job_submit_refuses_models_outside_the_chosen_subset before a dedupe joins a live job (8C Task 29 review optional 3)", async () => {
+    const ref = (id: string, c: string, languages?: string[]) => ({ ...MODEL, id, url: `https://models.example.org/${id}.onnx`, sha256: c.repeat(64), ...(languages === undefined ? {} : { languages }) });
+    const [vad, en, de] = [ref("vad", "a"), ref("asr-en", "b", ["en"]), ref("asr-de", "c", ["de"])];
+    const chosen = new Set([vad.sha256, en.sha256, de.sha256]);
+    const manifest = { models: [vad, en, de], contributes: { analyzers: [{ ...ANALYZER, appliesTo: { ...ANALYZER.appliesTo, languages: ["en", "de"] }, models: ["vad", "asr-en", "asr-de"] }] } };
+    const r = await analysisRig({ manifest, chosen: (_p, sha) => chosen.has(sha) });
+    r.world.assets[P1] = { main: { a6: { kind: "media", fingerprint: "fp1" } } };
+    r.world.vetted.set(`${P1}\u0000a6`, "fp1");
+    const caller = r.job({ branch: "main" });
+    const path = (m: { id: string; sha256: string }) => ({ id: m.id, sha256: m.sha256, files: [`${m.id}.onnx`] });
+    // A live job of en's subset, held running.
+    const live = r.cold.run(writes(TRANSCRIPT, { sleepMs: 4000 }), { models: [vad, en].map(path), language: "en" });
+    const first = await submit(r, caller, live);
+    if (!first.ok) throw new Error(JSON.stringify(first.error));
+    const jobs = () => r.cold.engine.list({ kind: ANALYZE_KIND, limit: 50 }).jobs.length;
+    const before = jobs();
+    // The same artifact and recipe naming a model outside en's subset: refused, never joined.
+    const wider = await submit(r, caller, { ...live, models: [vad, en, de].map(path) });
+    expect(wider.ok || wider.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "models" } });
+    // Unchosen since: refused too, the picker named.
+    chosen.delete(en.sha256);
+    const unchosen = await submit(r, caller, live);
+    expect(unchosen.ok || unchosen.error).toMatchObject({ code: "MODEL_MISSING", details: { models: ["asr-en"] } });
+    expect(jobs()).toBe(before);
+  });
+
+  test("job_submit of an analyzer offering no language yet is ANALYSIS_LANGUAGE_UNSUPPORTED (8C Task 29 re-check O4)", async () => {
+    const vad = { ...MODEL, purpose: "m" };
+    const manifest = { models: [vad], contributes: { analyzers: [{ ...ANALYZER, appliesTo: { ...ANALYZER.appliesTo, languages: [] }, models: ["vad"] }] } };
+    const r = await analysisRig({ manifest, chosen: () => true });
+    r.world.assets[P1] = { main: { a6: { kind: "media", fingerprint: "fp1" } } };
+    r.world.vetted.set(`${P1}\u0000a6`, "fp1");
+    const caller = r.job({ branch: "main" });
+    const run = r.cold.run(writes(), { models: [{ id: "vad", sha256: vad.sha256, files: ["vad.onnx"] }], language: "en" });
+    const got = await submit(r, caller, run);
+    expect(got.ok || got.error).toMatchObject({ code: "ANALYSIS_LANGUAGE_UNSUPPORTED", details: { language: "en", supported: [] } });
+    // The selection's own wording, as at the job's prepare (review of the re-check); a plugin
+    // call's error carries no fix.
+    expect(got.ok || got.error).toMatchObject({ message: "no language passes this analyzer's quality gate yet" });
     expect(r.cold.host.calls.submits.chains()).toBe(0);
   });
 
