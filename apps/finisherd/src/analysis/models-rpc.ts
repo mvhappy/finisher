@@ -1,7 +1,8 @@
 // The `models.*` RPCs (plan 8C Task 13; rules in `@finisher/contracts` `analysis-models.ts`):
 // `models.list` and `models.watch` read (`server.read`); `models.fetch` is anyone's who may run an
 // analysis (`jobs.submit`, owner question 5 (a)); `models.rm` is a person's (`plugin.admin`,
-// human-only, with the console's challenge), refused while a stage or a job uses the model.
+// human-only, with the console's challenge), refused while a stage or a job uses the model;
+// `models.choose` is a person's too (`plugin.admin`, 8C Task 29): only chosen models are fetched.
 // A principal holds at most `MODEL_WATCHES_MAX` open `models.watch` streams (`TOO_MANY_WATCHES`, #12).
 import { type FinError, MODEL_WATCHES_MAX, type ModelWatchEvent, WATCH_BUFFER } from "@finisher/contracts";
 import type { ModelInfo } from "@finisher/core-types";
@@ -55,6 +56,8 @@ export function modelHandlers({ manager, guard, slots = modelWatchSlots() }: Mod
     "models.watch": (_req: object, options: object) =>
       Stream.unwrap(Effect.as(slots.hold(chainOf(options)?.principal ?? ANONYMOUS), watchModels(manager))).pipe(Stream.catchDefect((d) => Stream.fail(toFinError(d)))),
     "models.rm": ({ models }: { models: ReadonlyArray<string> }, _options: object) => guard("models.rm", manager.remove(models)),
+    "models.choose": ({ plugin, model, chosen }: { plugin: string; model: string; chosen: boolean }, _options: object) =>
+      guard("models.choose", Effect.map(manager.choose(plugin, model, chosen), (row) => ({ model: row as ModelInfo }))),
   };
 }
 

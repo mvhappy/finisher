@@ -1,3 +1,4 @@
+// Loaded by Electron's main process (arch §24 (c)): only APIs present in Node 24.22 and 26.
 // A deliberately raw Effect-RPC client over `node:net` with NDJSON framing: the frames `fin`
 // writes. The console (`finisherd <command>`, plan 5A Task 8) talks to the server through it, and
 // the tests and the fixture capture use it too (`test/support/ndjson-client.ts`).

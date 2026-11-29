@@ -31,6 +31,7 @@ import { OPENROUTER_ID } from "./catalogue/prices.ts";
 import { accountChanged } from "./cli/account.ts";
 import { type ClaudeAccess, claudeModelOffered } from "./claude/models.ts";
 import { type CodexAccess, codexListDefault, codexModelListed, unsupportedAccount } from "./codex/models.ts";
+import { BUNDLED_DEFAULT_ROLE } from "../plugins/bundled-packs.ts";
 import { budgetFor, MODE_RANK, type Role, roleModel, roleUnknown } from "./roles.ts";
 import { harnessUnknown, pricingUnknown, type SessionPlan, type SessionPlanner, type StartRequest } from "./runtime-deps.ts";
 import type { LocalEndpoint } from "./settings.ts";
@@ -69,7 +70,7 @@ function modelUnknown(model: string | undefined, reason: string, fix: string): n
 export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
   return {
     async plan(req: StartRequest, _by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan> {
-      const roleName = req.role ?? (parent === undefined ? "editor" : "");
+      const roleName = req.role ?? (parent === undefined ? BUNDLED_DEFAULT_ROLE : "");
       if (parent !== undefined) childRole(deps.roles, parent, roleName);
       const role = deps.roles.get(roleName) ?? roleUnknown(roleName, deps.roles);
       const mode = req.mode ?? (parent === undefined ? role.defaultMode : lower(role.defaultMode, parent.mode));
@@ -87,7 +88,7 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
       if (parent !== undefined && options?.personPresent !== true) childReach(parent, harness, provider);
       if (!deps.harnesses().has(harness)) harnessUnknown(harness);
       const budget = budgetFor(role, req.budget);
-      const base = { harness, role: role.name, mode, budget, tools: role.tools.allow };
+      const base = { harness, role: role.name, mode, budget, tools: role.tools.allow, roleRecord: { id: role.id, sha256: role.sha256, critic: role.critic === true } };
       if (harness === "fake") {
         // Tests only: no model, no key, priced as local (nothing is charged).
         return { ...base, provider, model: req.model ?? "fake", weights: "unknown" };

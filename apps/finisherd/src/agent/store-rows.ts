@@ -42,6 +42,15 @@ export interface NewSession {
   readonly providerRef?: string;
   /** The role's tool allow-set (`SessionPlan.tools`), kept for resume (agent 0010, plan 7D Task 4). */
   readonly tools?: readonly string[];
+  /** The role's qualified id, content hash and critic flag as the session starts (agent 0022, 8J Task 5). */
+  readonly roleRecord?: RoleRecord;
+}
+
+/** What a session recorded of its role (agent 0022): never re-read from the role as loaded now. */
+export interface RoleRecord {
+  readonly id: string;
+  readonly sha256: string;
+  readonly critic: boolean;
 }
 
 export interface NewNode {
@@ -122,11 +131,15 @@ export interface SessionRow {
   baseHash: string | null;
   /** Agent 0014: an eval session's tag (JSON). */
   eval: string | null;
+  /** Agent 0022: the role's qualified id, content hash and critic flag; NULL on an older row. */
+  roleId: string | null;
+  roleSha256: string | null;
+  roleCritic: number | null;
 }
 
 export const SESSION_COLUMNS =
   "id, projectId, harness, provider, model, weights, role, mode, rootBranch, baseBranch, baseSeq, parent, status, " +
-  "statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval";
+  "statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval, roleId, roleSha256, roleCritic";
 
 export interface RunRow {
   id: string;
@@ -367,6 +380,7 @@ export function sessionInsertArgs(s: NewSession, status: string, now: number): A
     s.parent ?? null, status, s.id, s.providerRef ?? null, JSON.stringify(s.budget), JSON.stringify(ZERO_USAGE), JSON.stringify(s.createdBy),
     now, s.title ?? null, s.rootSession ?? null, s.depth ?? 0, s.trigger ?? null, s.tools === undefined ? null : JSON.stringify(s.tools),
     s.base.hash ?? null, s.eval === undefined ? null : JSON.stringify(s.eval),
+    s.roleRecord?.id ?? null, s.roleRecord?.sha256 ?? null, s.roleRecord === undefined ? null : s.roleRecord.critic ? 1 : 0,
   ];
 }
 
@@ -402,7 +416,7 @@ const HELD_BUDGET =
 
 /** Every statement `AgentStore` prepares, once, by name. */
 export const STORE_SQL: Readonly<Record<string, string>> = {
-  insertSession: `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+  insertSession: `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   session: `SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`,
   setState: "UPDATE sessions SET status = ?, statusReason = ?, runId = ?, approvals = ?, endedAt = COALESCE(endedAt, ?) WHERE id = ?",
   live: "SELECT id FROM sessions WHERE status IN ('starting', 'running', 'waitingApproval') ORDER BY id",

@@ -33,6 +33,7 @@ import { ANALYSIS_FEED } from "./recipe.ts";
 import { makeAnalysisRun } from "./run.ts";
 import { makeAnalysisRunLibrary } from "./run-library.ts";
 import type { AnalysisJournal } from "./journal.ts";
+import { shortName } from "../plugins/provenance.ts";
 
 /** Every enabled analyzer of this server (8C knows no per-project enablement: 8I narrows it in `analyzersFor`). */
 export function analyzerSourceOf(d: { readonly serverData: string; readonly tables: Pick<PluginTables, "installed" | "installedFull" | "grants"> }): AnalyzerSource {
@@ -47,7 +48,7 @@ export function analyzerSourceOf(d: { readonly serverData: string; readonly tabl
       const models = new Map((manifest?.models ?? []).map((m) => [m.id, m]));
       for (const a of analyzers) {
         const named = (a.models ?? []).map((id) => models.get(id)).filter((m): m is ModelRef => m !== undefined);
-        rows.push({ id: qualifiedAnalyzer(r.id, a.id), plugin: { id: r.id, version: r.version, source: r.source, bundled: r.source === "bundled" }, grants, contribution: a, models: named });
+        rows.push({ id: qualifiedAnalyzer(r.id, a.id), plugin: { id: r.id, version: r.version, source: r.source, bundled: shortName.flag(r) }, grants, contribution: a, models: named });
       }
     }
     return rows;
@@ -91,6 +92,9 @@ export function analysisRunsOf(s: RunSources): RunHandlers {
         if (rows[0] !== undefined) m.register(plugin, rows[0].plugin.source, [...refs.values()]);
         return m.need(plugin, ids, opts);
       }),
+    // The choice (8C Task 29): a person's, in control.db; nothing is chosen without a store.
+    chosen: (plugin: string, sha256: string) => s.models()?.isChosen(plugin, sha256) === true,
+    ready: (sha256: string) => s.models()?.isReady(sha256) === true,
   };
   // The session's mode as this server records it (owner, 2026-11-27: a plan session never downloads a model).
   const planSession = (p: Principal) => isAgentSession(p) && s.sessionOf(p)?.mode === "plan";

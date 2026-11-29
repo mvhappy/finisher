@@ -39,6 +39,7 @@ import { Registry } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attemptJson, finError } from "../errors.ts";
 import type { InstalledFull, PluginTables } from "./tables.ts";
+import { verifiedBy } from "./provenance.ts";
 
 /** A pack's font catalogs, as the font manager takes them. */
 export interface FontPack {
@@ -166,7 +167,7 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
         return yield* Effect.fail(finError("NOT_FOUND", `${req.id} is a code plugin and has no ${what}`, { kind: req.kind, id: req.id, name: req.name }, "Name a content pack."));
       }
       if (row.state === "revoked") {
-        const bundled = row.source === "bundled";
+        const bundled = verifiedBy.compiledHash(row);
         return yield* Effect.fail(
           finError(
             bundled ? "PLUGIN_BUNDLED_MISMATCH" : "PLUGIN_REVOKED",

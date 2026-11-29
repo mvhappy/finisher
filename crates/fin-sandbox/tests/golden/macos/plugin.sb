@@ -58,43 +58,43 @@
 (deny file-read* file-write* process-exec* (subpath (param "P49")))
 (deny file-read* file-write* process-exec* (subpath (param "P50")))
 (deny file-read* file-write* process-exec* (subpath (param "P51")))
-(allow file-read* (subpath (param "P52")))
-(allow process-exec* (subpath (param "P52")))
+(deny file-read* file-write* process-exec* (subpath (param "P52")))
 (allow file-read* (subpath (param "P53")))
 (allow process-exec* (subpath (param "P53")))
-(allow file-read* file-write* (subpath (param "P54")))
+(allow file-read* (subpath (param "P54")))
+(allow process-exec* (subpath (param "P54")))
 (allow file-read* file-write* (subpath (param "P55")))
-(deny file-read* file-write* process-exec* (subpath (param "P56")))
+(allow file-read* file-write* (subpath (param "P56")))
+(deny file-read* file-write* process-exec* (subpath (param "P57")))
+(deny file-read* file-write* process-exec* (subpath (param "P58")))
+(deny file-read* file-write* process-exec* (subpath (param "P59")))
 (deny file-write-unlink file-write-create
-    (literal (param "P54"))
     (literal (param "P55"))
+    (literal (param "P56"))
     (literal (param "P43")))
 (allow file-read-metadata
-    (literal (param "P57"))
-    (literal (param "P58"))
-    (literal (param "P59"))
     (literal (param "P60"))
     (literal (param "P61"))
-    (literal (param "P3"))
     (literal (param "P62"))
     (literal (param "P63"))
     (literal (param "P64"))
+    (literal (param "P3"))
     (literal (param "P65"))
-    (literal (param "P27"))
     (literal (param "P66"))
     (literal (param "P67"))
     (literal (param "P68"))
+    (literal (param "P27"))
     (literal (param "P69"))
     (literal (param "P70"))
-    (literal (param "P71")))
+    (literal (param "P71"))
+    (literal (param "P72"))
+    (literal (param "P73"))
+    (literal (param "P74")))
 (deny file-write-create (vnode-type FIFO))
 (allow process-fork)
 (allow signal (target same-sandbox))
 (allow sysctl-read)
 (deny process-exec*
-    (literal (param "P72"))
-    (literal (param "P73"))
-    (literal (param "P74"))
     (literal (param "P75"))
     (literal (param "P76"))
     (literal (param "P77"))
@@ -105,7 +105,10 @@
     (literal (param "P82"))
     (literal (param "P83"))
     (literal (param "P84"))
-    (literal (param "P85")))
+    (literal (param "P85"))
+    (literal (param "P86"))
+    (literal (param "P87"))
+    (literal (param "P88")))
 ;; parameters
 ;; P0 = /
 ;; P1 = /System/Library
@@ -152,44 +155,47 @@
 ;; P42 = /u/data/plugins/models/m.onnx
 ;; P43 = /u/proj/.finisher/plugin-data/acme.x
 ;; P44 = /u/home/.config/git/credentials
-;; P45 = /u/home/Library/Application Support/1Password
-;; P46 = /u/home/Library/Application Support/AddressBook
-;; P47 = /u/home/Library/Application Support/Bitwarden
-;; P48 = /u/home/Library/Application Support/BraveSoftware
-;; P49 = /u/home/Library/Application Support/Chromium
-;; P50 = /u/home/Library/Application Support/Firefox
-;; P51 = /u/home/Library/Application Support/Microsoft Edge
-;; P52 = /u/data/plugins/calls/c1/in
-;; P53 = /u/data/plugins/store/acme.x/1.0.0
-;; P54 = /u/data/plugins/calls/c1/out
-;; P55 = /u/data/plugins/calls/c1/tmp
-;; P56 = /u/home/Library/Application Support/Google/Chrome
-;; P57 = /System
-;; P58 = /etc
-;; P59 = /tmp
-;; P60 = /u
-;; P61 = /u/app
-;; P62 = /u/data/plugins
-;; P63 = /u/data/plugins/calls
-;; P64 = /u/data/plugins/calls/c1
-;; P65 = /u/data/plugins/models
-;; P66 = /u/data/plugins/store/acme.x
-;; P67 = /u/proj
-;; P68 = /u/proj/.finisher
-;; P69 = /u/proj/.finisher/plugin-data
-;; P70 = /usr
-;; P71 = /var
-;; P72 = /usr/bin/open
-;; P73 = /usr/bin/osascript
-;; P74 = /usr/bin/osacompile
-;; P75 = /bin/launchctl
-;; P76 = /usr/bin/security
-;; P77 = /usr/bin/sudo
-;; P78 = /usr/bin/su
-;; P79 = /usr/bin/login
-;; P80 = /usr/bin/newgrp
-;; P81 = /usr/bin/at
-;; P82 = /usr/bin/batch
-;; P83 = /usr/bin/crontab
-;; P84 = /usr/libexec/authopen
-;; P85 = /usr/libexec/security_authtrampoline
+;; P45 = /u/home/.config/mise/age.txt
+;; P46 = /u/home/Library/Application Support/1Password
+;; P47 = /u/home/Library/Application Support/AddressBook
+;; P48 = /u/home/Library/Application Support/Bitwarden
+;; P49 = /u/home/Library/Application Support/BraveSoftware
+;; P50 = /u/home/Library/Application Support/Chromium
+;; P51 = /u/home/Library/Application Support/Firefox
+;; P52 = /u/home/Library/Application Support/Microsoft Edge
+;; P53 = /u/data/plugins/calls/c1/in
+;; P54 = /u/data/plugins/store/acme.x/1.0.0
+;; P55 = /u/data/plugins/calls/c1/out
+;; P56 = /u/data/plugins/calls/c1/tmp
+;; P57 = /u/home/.config/sops/age/keys.txt
+;; P58 = /u/home/Library/Application Support/Google/Chrome
+;; P59 = /u/home/Library/Application Support/sops/age/keys.txt
+;; P60 = /System
+;; P61 = /etc
+;; P62 = /tmp
+;; P63 = /u
+;; P64 = /u/app
+;; P65 = /u/data/plugins
+;; P66 = /u/data/plugins/calls
+;; P67 = /u/data/plugins/calls/c1
+;; P68 = /u/data/plugins/models
+;; P69 = /u/data/plugins/store/acme.x
+;; P70 = /u/proj
+;; P71 = /u/proj/.finisher
+;; P72 = /u/proj/.finisher/plugin-data
+;; P73 = /usr
+;; P74 = /var
+;; P75 = /usr/bin/open
+;; P76 = /usr/bin/osascript
+;; P77 = /usr/bin/osacompile
+;; P78 = /bin/launchctl
+;; P79 = /usr/bin/security
+;; P80 = /usr/bin/sudo
+;; P81 = /usr/bin/su
+;; P82 = /usr/bin/login
+;; P83 = /usr/bin/newgrp
+;; P84 = /usr/bin/at
+;; P85 = /usr/bin/batch
+;; P86 = /usr/bin/crontab
+;; P87 = /usr/libexec/authopen
+;; P88 = /usr/libexec/security_authtrampoline
