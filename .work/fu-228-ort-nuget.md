@@ -17,3 +17,4 @@
 ## Last verification
 - 2026-11-29: `node --test scripts/{archive,fetch-onnxruntime,check-model-pins}.test.mjs` 69 passed.
 - 2026-11-29: live `fetch-onnxruntime.mjs --platform linux-x64` with no backup: GitHub 404, NuGet served, lib SHA-256 = pin's libSha256; `--platform darwin-arm64` refused.
+- 2026-11-29: `node scripts/gates.mjs` all 60 passed (after `git submodule update --init --depth 1`).
