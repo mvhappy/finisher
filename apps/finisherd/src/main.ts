@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Layer } from "effect";
 import {
   type CliArgs,
+  canonicalServerData,
   ensureServerData,
   parseArgs,
   cachedOrigins,
@@ -102,7 +103,7 @@ export { StderrLogger } from "./run-serve.ts";
  * engines and remove `finisherd.json`.
  */
 export const serve = ({
-  serverData,
+  serverData: givenServerData,
   onReady,
   onAgentCore,
   agents: agentOptions,
@@ -125,7 +126,10 @@ export const serve = ({
       // is read, so the restricted agent CLI tree cannot read the keys from its memory (#189 option
       // B; a no-op elsewhere). A failure fails the start.
       yield* Effect.try({ try: () => sandboxHardenProcess(), catch: startFailure });
-      yield* Effect.try({ try: () => ensureServerData(serverData), catch: startFailure });
+      yield* Effect.try({ try: () => ensureServerData(givenServerData), catch: startFailure });
+      // Every path below is built from server data as the disk spells it (#870: a worker's
+      // fin-shm compares final paths exactly); the pipe name keeps the given spelling.
+      const serverData = yield* Effect.try({ try: () => canonicalServerData(givenServerData), catch: startFailure });
       // Held until shutdown, before touching the socket: claim + listen is then race-free.
       yield* withServerLock(serverData);
       // The ACL broker (plan 7C Task 10; Windows, a no-op elsewhere) completes what a crash left
@@ -163,7 +167,7 @@ export const serve = ({
       // `auth/` stays out of Time Machine (review of Tasks 8–9, M3): a backup of
       // `credential.master` would outlive every rotation. Best effort: a warning if it fails.
       excludeFromBackups(authDir(serverData));
-      const socket = socketPath(serverData);
+      const socket = socketPath(givenServerData);
       yield* claimSocketPath(socket);
       const tickets = yield* makeTickets();
       // The journal opens under the settings already read, before any transport listens.
