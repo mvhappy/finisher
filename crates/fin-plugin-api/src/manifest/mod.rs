@@ -18,7 +18,10 @@ pub use contributes::{
     CaptionStyleContribution, CommandAlias, CommandAliasState, CommandContribution, Contributes,
     FontCatalogContribution, HookContribution, MAX_COMMAND_ALIASES,
 };
-pub use id::{DEV_PUBLISHER, IdError, PluginId, RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS};
+pub use id::{
+    DEV_PUBLISHER, IdError, LOCAL_PUBLISHER, LOCAL_SERVER_PACK, LOCAL_USER_PACK, PluginId,
+    RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS,
+};
 pub use runtime::{Platform, Runtime};
 
 use crate::features::FeatureId;
