@@ -718,6 +718,8 @@ fn local_admits_only_the_two_packs() {
     // Any other `@local/*` id is the reserved scope; any other publisher is not a local pack.
     let v = with_id(fixture("content-pack"), "@local/workspace");
     assert_eq!(check_from(&v, SourceClass::Local), ["reservedPublisher"]);
+    let errs = check_with(&v, &MemFiles::full(), &ctx(SourceClass::Local)).unwrap_err();
+    assert!(errs[0].message.contains("a person's own packs"), "{errs:?}");
     let v = fixture("content-pack");
     assert_eq!(check_from(&v, SourceClass::Local), ["localPackId"]);
     let v = with_id(fixture("content-pack"), "@finisher/pack");
@@ -735,6 +737,7 @@ fn local_refuses_code() {
 
 #[test]
 fn local_unknown_licence_accepted() {
+    // Unknown is not flagged; copyleft is not refused either (only bundled refuses it).
     for spdx in ["LicenseRef-acme", "GPL-3.0-only"] {
         let v = set(
             with_id(fixture("content-pack"), LOCAL_USER_PACK),

@@ -66,6 +66,11 @@ fn reserved_scope(m: &Manifest, source: SourceClass, out: &mut Vec<Invalid>) {
         )),
         SourceClass::Bundled => {}
         SourceClass::Local if local_pack => {}
+        _ if m.id.is_local() => out.push(Invalid::manifest(
+            "/id",
+            "reservedPublisher",
+            format!("publisher @local is reserved for a person's own packs, {LOCAL_USER_PACK} and {LOCAL_SERVER_PACK}"),
+        )),
         _ if m.id.is_reserved() => out.push(Invalid::manifest(
             "/id",
             "reservedPublisher",
