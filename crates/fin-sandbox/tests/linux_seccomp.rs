@@ -309,6 +309,7 @@ impl Tree {
             session_dir: self.p("data/agents/s1"),
             cli_home: vec![],
             secret_files: vec![],
+            cli_tmp: None,
             toolchains,
             server_data: self.p("data"),
             home: self.p("home"),
@@ -899,6 +900,7 @@ fn session_runs(
     roots: &[PathBuf],
     cli_home: &[PathBuf],
     secret_files: vec![],
+    cli_tmp: None,
     argv: &[&str],
     env: &[(&str, &str)],
 ) -> std::process::Output {

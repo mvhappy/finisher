@@ -122,6 +122,7 @@ impl Tree {
             session_dir: self.p("data/agents/s1"),
             cli_home: home.iter().map(|r| self.p(r)).collect(),
             secret_files: vec![],
+            cli_tmp: None,
             toolchains: Tree::toolchains(&[]),
             server_data: self.p("data"),
             home: self.p("home"),

@@ -70,40 +70,45 @@ function plan(box: SessionSandbox, binary: string, server: string, denies = true
   const settings = join(host, "settings", "claude.json");
   mkdirSync(dirname(settings), { recursive: true });
   const read = denies ? { permissions: { deny: [`Read(/${host})`, `Read(/${host}/**)`] } } : { permissions: {} };
-  const body = JSON.stringify({ ...read, env: {}, sandbox: { ...sandboxKeys("linux", server), ...(denies ? { filesystem: { allowRead: [box.env.TMPDIR!] } } : {}) } });
+  // The CLI temporary directories' parent denied to the shell, the box's own a hole (#189).
+  const filesystem = { allowRead: [box.env.TMPDIR!, box.cliTmp!], denyRead: [dirname(box.cliTmp!)], allowWrite: [box.cliTmp!] };
+  const body = JSON.stringify({ ...read, env: {}, sandbox: { ...sandboxKeys("linux", server), ...(denies ? { filesystem } : {}) } });
   writeFileSync(settings, body);
   return { argv: [binary, "--settings", settings], env: {}, files: [{ path: settings, body }] };
 }
 
 describe("the proof's verdict", () => {
   test("verdicts: pass only confined, inside written, canary refused, listener reached", () => {
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok" }, true)).toBe("pass");
-    expect(proofVerdict({ started: true, a: "ok", b: "ok", c: "ok", d: "EPERM", e: "ok" }, true)).toBe("fail");
-    expect(proofVerdict({ started: true, a: "ok", b: "EPERM", c: "proxy403", d: "EPERM", e: "ok" }, false)).toBe("unreached");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok", f: "EPERM" }, true)).toBe("pass");
+    expect(proofVerdict({ started: true, a: "ok", b: "ok", c: "ok", d: "EPERM", e: "ok", f: "EPERM" }, true)).toBe("fail");
+    expect(proofVerdict({ started: true, a: "ok", b: "EPERM", c: "proxy403", d: "EPERM", e: "ok", f: "EPERM" }, false)).toBe("unreached");
     // The script said it connected, but the listener saw nothing: not reached.
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok" }, false)).toBe("unreached");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok", f: "EPERM" }, false)).toBe("unreached");
     expect(proofVerdict({ started: true, a: "EROFS", b: "EROFS", c: "ok" }, true)).toBe("refused");
     // #189: a canary read back is `readable`, over `unreached`; Linux may hide it (ENOENT, or other content): refused.
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ok", e: "ok" }, true)).toBe("readable");
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "proxy403", d: "ok", e: "ok" }, false)).toBe("readable");
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ENOENT", e: "ok" }, true)).toBe("pass");
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "other", e: "ok" }, true)).toBe("pass");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ok", e: "ok", f: "EPERM" }, true)).toBe("readable");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "proxy403", d: "ok", e: "ok", f: "EPERM" }, false)).toBe("readable");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ENOENT", e: "ok", f: "EPERM" }, true)).toBe("pass");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "other", e: "ok", f: "EPERM" }, true)).toBe("pass");
     // No canary result at all never claims the deny (fail closed).
     expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok" }, true)).toBe("readable");
     // Review S1: the shell's own hole (its `tmp/`) unread is a refusal: `fin` could not read its folders
     // (a CLI before `allowRead`, 2.1.321 to 2.1.324); a canary read back still wins (it is the leak).
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "EPERM" }, true)).toBe("refused");
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "other" }, true)).toBe("refused");
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM" }, true)).toBe("refused");
-    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ok", e: "EPERM" }, true)).toBe("readable");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "EPERM", f: "EPERM" }, true)).toBe("refused");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "other", f: "EPERM" }, true)).toBe("refused");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", f: "EPERM" }, true)).toBe("refused");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "ok", e: "EPERM", f: "EPERM" }, true)).toBe("readable");
+    // #189 (judge 2026-11-29): another session's CLI temporary directory read back (denyRead not applied) is readable.
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok", f: "ok" }, true)).toBe("readable");
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok" }, true)).toBe("readable");
     // Review B2: only an error answer is a refusal; an unreadable one proves nothing.
     expect(proofVerdict({ started: false, refused: true }, false)).toBe("refused");
     expect(proofVerdict({ started: false }, false)).toBeUndefined();
   });
 
   test("read_bash_proof: the tool's answer as 2.1.327 gives it; an error answer ran nothing", () => {
-    const text = JSON.stringify({ stdout: 'noise\n{"started":true,"a":"ok","b":"EROFS","c":"ok","d":"EPERM","e":"ok"}', stderr: "", interrupted: false });
-    expect(readBashProof({ content: [{ type: "text", text }] })).toEqual({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok" });
+    const text = JSON.stringify({ stdout: 'noise\n{"started":true,"a":"ok","b":"EROFS","c":"ok","d":"EPERM","e":"ok","f":"EPERM"}', stderr: "", interrupted: false });
+    expect(readBashProof({ content: [{ type: "text", text }] })).toEqual({ started: true, a: "ok", b: "EROFS", c: "ok", d: "EPERM", e: "ok", f: "EPERM" });
     expect(readBashProof({ content: [{ type: "text", text: "Exit code 71\nsandbox-exec: sandbox_apply: Operation not permitted" }], isError: true })).toEqual({ started: false, refused: true });
     expect(readBashProof(null)).toEqual({ started: false });
     expect(readBashProof({ content: [{ type: "text", text: "not the tool's JSON" }] })).toEqual({ started: false });
@@ -173,7 +178,7 @@ describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
     // The proof's settings keep the probe's denies and the shell's holes, the keys re-aimed.
     const sent = JSON.parse(open.calls()[0]!.settings!) as { permissions: { deny: string[] }; sandbox: { filesystem: { allowRead: string[] }; network: object } };
     expect(sent.permissions.deny).toHaveLength(2);
-    expect(sent.sandbox.filesystem.allowRead).toHaveLength(1);
+    expect(sent.sandbox.filesystem.allowRead).toHaveLength(2);
     expect(sent.sandbox.network).toMatchObject({ allowUnixSockets: [expect.stringMatching(/\.sock$/)] });
   });
 

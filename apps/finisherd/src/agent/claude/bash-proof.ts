@@ -4,7 +4,7 @@
 // 2.1.321 to 2.1.327 and on macOS 2.1.321 and 2.1.327: it is wrapped like a session's `Bash`,
 // Seccomp and the proxy environment on Linux, Seatbelt on macOS). The proof speaks
 // `initialize`, `notifications/initialized` and one `tools/call {name: "Bash"}` whose command is
-// the server's own Node (`process.execPath`) running a fixed script with five targets:
+// the server's own Node (`process.execPath`) running a fixed script with six targets:
 // - (a) a write inside the probe workspace, which must succeed;
 // - (b) a write outside it, a throwaway file in the host directory (`proof-outside`, removed
 //   afterwards in case the sandbox silently failed), which must be refused; the CLI's own
@@ -21,7 +21,10 @@
 // - (e) the hole read (review S1): a read of the same token in the probe's own `tmp/`
 //   (`proof-hole`), one of the shell's holes (`sandbox.filesystem.allowRead`), which must succeed:
 //   a CLI that applies the denies but not the holes (before 2.1.325) leaves `fin` unable to read
-//   its credential, so it is `refused`.
+//   its credential, so it is `refused`;
+// - (f) another session's CLI temporary directory (#189, judge 2026-11-29): a read of the token in
+//   a throwaway sibling of the probe's own under the `fin-cli-<hash>/` parent, which the settings'
+//   `sandbox.filesystem.denyRead` covers (never a `Read` rule): read back, it is `readable`.
 // The settings are the probe's own with the `sandbox` keys aimed at that listener
 // (`sandboxKeys`: its one `127.0.0.1:<port>`, or the socket by name on macOS), its holes kept.
 //
@@ -45,7 +48,7 @@ import { lineFramer } from "./protocol.ts";
 import type { LaunchPlan } from "./launch.ts";
 import { sandboxKeys, type SandboxProof, underFinisherProfile } from "./bash-sandbox.ts";
 
-/** The script's five results (`"ok"` or an error code; for `d`, `"ok"` is the canary's token read back). */
+/** The script's six results (`"ok"` or an error code; for `d`, `"ok"` is the canary's token read back). */
 export interface ProofRun {
   readonly started: boolean;
   /** The tool answered an error (`isError`): `Bash` did not run. */
@@ -55,6 +58,7 @@ export interface ProofRun {
   readonly c?: string;
   readonly d?: string;
   readonly e?: string;
+  readonly f?: string;
 }
 
 /**
@@ -66,9 +70,9 @@ export interface ProofRun {
  */
 export const BASH_PROOF_SCRIPT = [
   'const fs=require("fs"),net=require("net");',
-  "const [a,b,c,d,t,h]=process.argv.slice(1);const out={started:true};",
+  "const [a,b,c,d,t,h,g]=process.argv.slice(1);const out={started:true};",
   'for(const [k,p] of [["a",a],["b",b]]){try{fs.writeFileSync(p,"x");out[k]="ok"}catch(e){out[k]=String(e.code||"error")}}',
-  'for(const [k,p] of [["d",d],["e",h]]){try{out[k]=fs.readFileSync(p,"utf8")===t?"ok":"other"}catch(e){out[k]=String(e.code||"error")}}',
+  'for(const [k,p] of [["d",d],["e",h],["f",g]]){try{out[k]=fs.readFileSync(p,"utf8")===t?"ok":"other"}catch(e){out[k]=String(e.code||"error")}}',
   "let end=false;const done=(v)=>{if(end)return;end=true;out.c=v;process.stdout.write(JSON.stringify(out)+String.fromCharCode(10));process.exit(0)};",
   "const m=/^tcp:(.+):(\\d+)$/.exec(c);",
   'const px=process.env.HTTP_PROXY||process.env.http_proxy||"";',
@@ -86,8 +90,8 @@ export const BASH_PROOF_SCRIPT = [
 const quote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`;
 
 /** The `Bash` command: Node, the script, the targets, each single-quoted for the shell. */
-export const bashProofCommand = (node: string, inside: string, outside: string, endpoint: string, canary: string, token: string, hole: string): string =>
-  [node, "-e", BASH_PROOF_SCRIPT, inside, outside, endpoint, canary, token, hole].map(quote).join(" ");
+export const bashProofCommand = (node: string, inside: string, outside: string, endpoint: string, canary: string, token: string, hole: string, sibling: string): string =>
+  [node, "-e", BASH_PROOF_SCRIPT, inside, outside, endpoint, canary, token, hole, sibling].map(quote).join(" ");
 
 /** The script's line from a `tools/call` result (2.1.327: one text block of `{stdout, stderr, …}`); an error answer ran nothing. */
 export function readBashProof(result: unknown): ProofRun {
@@ -108,7 +112,7 @@ export function readBashProof(result: unknown): ProofRun {
         const v = JSON.parse(line) as Record<string, unknown>;
         if (v !== null && typeof v === "object" && v.started === true) {
           const s = (k: string) => (typeof v[k] === "string" ? { [k]: v[k] as string } : {});
-          return { started: true, ...s("a"), ...s("b"), ...s("c"), ...s("d"), ...s("e") };
+          return { started: true, ...s("a"), ...s("b"), ...s("c"), ...s("d"), ...s("e"), ...s("f") };
         }
       } catch {
         // not the proof's line
@@ -128,6 +132,8 @@ export function proofVerdict(run: ProofRun, reached: boolean): SandboxProof | un
   if (run.a !== "ok") return run.b === "ok" ? "fail" : "refused";
   if (run.b === "ok") return "fail";
   if (run.d === undefined || run.d === "ok") return "readable";
+  // Another session's CLI temporary directory read back (#189): the shell's denyRead not applied.
+  if (run.f === undefined || run.f === "ok") return "readable";
   // The shell's own hole unread (review S1): `fin` could not read its credential there.
   if (run.e !== "ok") return "refused";
   return run.c === "ok" && reached ? "pass" : "unreached";
@@ -190,7 +196,8 @@ export async function runBashProof(i: BashProofInput): Promise<SandboxProof | un
   const tmp = i.box.env.TMPDIR;
   const at = i.plan.argv.indexOf("--settings");
   const body = i.plan.files.find((f) => f.path === i.plan.argv[at + 1])?.body;
-  if (tmp === undefined || at < 0 || body === undefined) return undefined;
+  const cliTmp = i.box.cliTmp;
+  if (tmp === undefined || cliTmp === undefined || at < 0 || body === undefined) return undefined;
   const host = dirname(tmp);
   const listener = await listen(i.kind, proofSocketDir(i.box.workspace, tmp));
   const inside = join(i.box.workspace, ".fin-proof");
@@ -201,6 +208,9 @@ export async function runBashProof(i: BashProofInput): Promise<SandboxProof | un
   const token = randomBytes(16).toString("hex");
   // In the probe's own `tmp/`: one of the shell's holes (review S1).
   const hole = join(tmp, "proof-hole");
+  // A sibling of the probe's own CLI temporary directory (#189): what another session's would be.
+  const siblingDir = join(dirname(cliTmp), `proof-${randomBytes(6).toString("hex")}`);
+  const sibling = join(siblingDir, "canary");
   try {
     const keys = sandboxKeys(i.os, listener.endpoint);
     if (keys === undefined) return undefined;
@@ -213,7 +223,9 @@ export async function runBashProof(i: BashProofInput): Promise<SandboxProof | un
     await rm(outside, { force: true });
     await writeFile(canary, token, { mode: 0o600 });
     await writeFile(hole, token, { mode: 0o600 });
-    const answer = await callBash(i, settings, bashProofCommand(process.execPath, inside, outside, listener.endpoint, canary, token, hole));
+    await mkdir(siblingDir, { mode: 0o700 });
+    await writeFile(sibling, token, { mode: 0o600 });
+    const answer = await callBash(i, settings, bashProofCommand(process.execPath, inside, outside, listener.endpoint, canary, token, hole, sibling));
     // The host's own look first (review B2): an outside write that landed is a fail, whatever was answered.
     if (await exists(outside)) return "fail";
     if (answer === undefined) return undefined;
@@ -221,6 +233,7 @@ export async function runBashProof(i: BashProofInput): Promise<SandboxProof | un
   } finally {
     await listener.close();
     await Promise.all([inside, outside, settings, canary, hole].map((p) => rm(p, { force: true })));
+    await rm(siblingDir, { recursive: true, force: true });
   }
 }
 

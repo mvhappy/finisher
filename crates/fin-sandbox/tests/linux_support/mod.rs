@@ -191,6 +191,7 @@ pub fn agent(t: &Path) -> fin_sandbox::launch::LaunchRequest {
         session_dir: data.join("agents").join("s1"),
         cli_home: vec![],
         secret_files: vec![],
+        cli_tmp: None,
         toolchains: fin_sandbox::data::toolchain_base_resolved(fin_sandbox::Os::Linux),
         server_data: data,
         home: t.join("home"),

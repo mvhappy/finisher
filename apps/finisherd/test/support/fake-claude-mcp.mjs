@@ -27,7 +27,9 @@ function readDenies(body) {
     const m = /^Read\(\/(\/.*?)(\/\*\*)?\)$/.exec(r);
     return m === null || m[1].includes("*") ? [] : [[m[1], m[2] !== undefined]];
   });
-  return { deny, allow: mode === "noholes" ? [] : (o.sandbox?.filesystem?.allowRead ?? []) };
+  // `sandbox.filesystem.denyRead` (#189): each a whole subtree, to the shell only.
+  const shell = (o.sandbox?.filesystem?.denyRead ?? []).map((d) => [d, true]);
+  return { deny: [...deny, ...shell], allow: mode === "noholes" ? [] : (o.sandbox?.filesystem?.allowRead ?? []) };
 }
 const here = dirname(fileURLToPath(import.meta.url));
 const preload = join(here, "deny-preload.mjs");

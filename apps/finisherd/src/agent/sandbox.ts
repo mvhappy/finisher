@@ -356,10 +356,11 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const mode: SandboxMode = unconfinable === "O10" ? "direct" : first;
       const cliDirect = unconfinable === "O5";
       const p = await b.prepare(mode, status.os);
-      const { workspace, input: base } = p;
+      const { workspace, input: prepared } = p;
       // Claude Code's CLI temporary directory, outside server data (#189, `cli-tmp.ts`): refused
-      // where it would lie in a folder the session is denied reading.
-      const cliTmp = b.harness === "claudeCode" ? await ensureCliTmp(deps.serverData, b.id, await denyRootsOf(base, status.os, platform, deps.agentDenyRead)) : undefined;
+      // where it would lie in a folder the session is denied reading; the profile grants it.
+      const cliTmp = b.harness === "claudeCode" ? await ensureCliTmp(deps.serverData, b.id, await denyRootsOf(prepared, status.os, platform, deps.agentDenyRead)) : undefined;
+      const base: AgentInput = cliTmp === undefined ? prepared : { ...prepared, cliTmp };
       const env = { ...p.env, [SCOPE_ENV]: marker };
       unlaunched.v = mode === "direct" || cliDirect;
       // Before any process: a crash then leaves the marker for the next start's sweep (issue #526).

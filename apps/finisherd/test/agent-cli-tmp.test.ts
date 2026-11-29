@@ -109,7 +109,7 @@ describe.skipIf(!POSIX)("made, checked, removed", () => {
   test("inside_a_deny_read_root_refuses", async () => {
     const e = await caught(ensureCliTmp(data, SID, [base], { base }));
     expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "cliTmpUnusable" } });
-    expect(e.message).toMatch(/deny/);
+    expect(e.message).toMatch(/denied reading/);
   });
 
   test("removed_with_the_session: removeSessionDir takes its CLI temporary directory too", async () => {
