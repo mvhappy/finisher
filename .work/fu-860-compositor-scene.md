@@ -8,7 +8,9 @@
 - Done: captions, GPU timing, scene row, spec; review round 1 fixed (blocker: the row
   fails when no composite is timed; captions set once and reported once, bounded font
   wait, all-slots-busy test, GpuTimes reset) and caption input caps (MEDIA_LIMIT
-  captionInput) with quad placement in the Node parity run.
+  captionInput) with quad placement in the Node parity run; re-check: caption font waits
+  bounded (5 s paused, 250 ms playing) and cancelled by a newer draw or close, font fetch
+  timeout, playback ticks in waiting/stalled draw as playing.
 - COMPOSITOR_BY_DEFAULT left false (owner's call).
 
 ## Next step

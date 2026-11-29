@@ -150,6 +150,9 @@ export class CompositorProvider implements FrameProvider {
   #queue: Promise<unknown> = Promise.resolve();
   #last: { seq: number; time: string | null; frame: number | null } = { seq: -1, time: null, frame: null };
   #closed = false;
+  /** The newest draw asked for, and the signal that ends the caption waits of the draws before it. */
+  #newest = -1;
+  #cancel = new AbortController();
 
   private constructor(ctx: ProviderContext, o: CompositorOptions, c: WasmCompositor, lottie: Pick<LottieHost, "draw" | "close"> | undefined) {
     this.#ctx = ctx;
@@ -169,7 +172,7 @@ export class CompositorProvider implements FrameProvider {
       },
       now: () => this.#now(),
     });
-    this.#captions = new CaptionFeed({ files: this.#fontFiles, fonts: () => new o.glue.FetchedFonts(), onNotice: ctx.onNotice, ...(ctx.onChanged === undefined ? {} : { onLanded: ctx.onChanged }), ...(o.fontWaitMs === undefined ? {} : { waitMs: o.fontWaitMs }) });
+    this.#captions = new CaptionFeed({ files: this.#fontFiles, fonts: () => new o.glue.FetchedFonts(), onNotice: ctx.onNotice, ...(ctx.onChanged === undefined ? {} : { onLanded: ctx.onChanged }), ...(o.fontWaitMs === undefined ? {} : { waitMs: o.fontWaitMs }), ...(o.fontPausedWaitMs === undefined ? {} : { pausedWaitMs: o.fontPausedWaitMs }) });
     this.#gpuTimes = o.gpuTiming === true ? new GpuTimes() : undefined;
     this.#time(c);
     this.#pool =
@@ -211,13 +214,20 @@ export class CompositorProvider implements FrameProvider {
   }
 
   draw(r: DrawRequest): Promise<Drawn> {
-    const run = this.#queue.then(() => this.#draw(r));
+    // A newer draw ends the caption waits of the older ones (they are drawn no more).
+    if (r.seq > this.#newest) {
+      this.#newest = r.seq;
+      this.#cancel.abort();
+      this.#cancel = new AbortController();
+    }
+    const signal = this.#cancel.signal;
+    const run = this.#queue.then(() => this.#draw(r, signal));
     this.#queue = run.catch(() => undefined);
     return run;
   }
 
-  async #draw(r: DrawRequest): Promise<Drawn> {
-    if (this.#closed) throw { code: "INTERNAL", message: "draw on a closed provider", details: { where: "compositorProvider" } };
+  async #draw(r: DrawRequest, signal: AbortSignal): Promise<Drawn> {
+    if (this.#closed) throw CLOSED;
     this.#gpu();
     // Never an older request after a newer one.
     if (r.seq < this.#last.seq) return { seq: r.seq, time: this.#last.time, frame: this.#last.frame, stale: true, skipped: [] };
@@ -238,7 +248,10 @@ export class CompositorProvider implements FrameProvider {
     for (const k of this.#held.keys()) if (!set.has(k)) this.#gpu().removePicture(k);
     for (const k of set.keys()) if (k.startsWith("!")) this.#gpu().removePicture(k.slice(1));
     this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
-    const refused = await this.#captions.before(this.#gpu(), r.captionsJson, r.playing);
+    const refused = await this.#captions.before(this.#gpu(), r.captionsJson, r.playing, signal);
+    if (this.#closed) throw CLOSED;
+    // A newer draw came while this one waited on a font: this one is not drawn.
+    if (signal.aborted) return { seq: r.seq, time: this.#last.time, frame: this.#last.frame, stale: true, skipped: [] };
     const drawn = await this.#gpu().renderToCanvas(r.planJson);
     if (this.#gpuTimes !== undefined) this.#gpuTimes.add(this.#gpu().takeGpuTimes?.() ?? []);
     // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.
@@ -541,6 +554,7 @@ export class CompositorProvider implements FrameProvider {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#cancel.abort();
     this.#pool.close();
     this.#lottie?.close();
     for (const u of this.#uploads.values()) u.texture.destroy();
@@ -552,6 +566,8 @@ export class CompositorProvider implements FrameProvider {
     });
   }
 }
+
+const CLOSED = { code: "INTERNAL", message: "draw on a closed provider", details: { where: "compositorProvider" } } as const;
 
 /** A compositor on `o.canvas`, warmed; `taken` is told once the canvas is its (review B1). A compositor that fails is freed. */
 async function openOn(o: CompositorOptions, taken: (() => void) | undefined): Promise<WasmCompositor> {

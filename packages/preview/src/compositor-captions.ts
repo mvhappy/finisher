@@ -12,12 +12,13 @@
  *   had is left out: the compositor's own `CAPTIONS_UNMEASURED {reason: fontMissing, keys}`
  *   (SHA-256s) is the layer's one skip.
  * - **Waiting on a fetch:** a draw that is not playing (a paused picture, a seek, a drag) waits
- *   for its faces' fetches, as long as they take, so the picture it leaves up has its captions.
- *   A playing draw waits at most [`FONT_WAIT_MS`] for a file's first fetch and not at all on
- *   later frames, so a hanging fetch never stalls playback: those frames draw without the face
- *   (its `fontMissing` skip). When such a late fetch lands, `onLanded` is told (the provider's
- *   `ProviderContext.onChanged`: the player draws a paused picture again), and the next draw
- *   sets the file.
+ *   for its faces' fetches at most [`FONT_PAUSED_WAIT_MS`], so the picture it leaves up has its
+ *   captions; a playing draw waits at most [`FONT_WAIT_MS`] for a file's first fetch and not at
+ *   all on later frames, so a hanging fetch never stalls playback. Either wait ends early when
+ *   the draw's `signal` aborts (the provider's: a newer draw, or its close). A draw that stopped
+ *   waiting draws without the face (its `fontMissing` skip); when that fetch lands, `onLanded` is
+ *   told (the provider's `ProviderContext.onChanged`: the player draws a paused picture again),
+ *   and the next draw sets the file. The fetch itself is bounded (`font-files.ts`).
  * - **Requests** are set only when they differ from the last set on that compositor (most
  *   frames of a caption carry the same).
  * - **Refused requests** (`setCaptions` throws `INVALID_FORMAT` or `MEDIA_LIMIT`, the requests'
@@ -30,8 +31,10 @@ import type { CaptionCompositorLike, CaptionFontsLike } from "./captions.ts";
 import type { FontFiles } from "./font-files.ts";
 import type { FinErrorLike } from "./session/rpc.ts";
 
-/** The longest a draw waits on a font file's first fetch. */
+/** The longest a playing draw waits on a font file's first fetch. */
 export const FONT_WAIT_MS = 250;
+/** The longest a draw that is not playing waits on a font file's fetch. */
+export const FONT_PAUSED_WAIT_MS = 5_000;
 
 export interface CaptionFeedOptions {
   readonly files: Pick<FontFiles, "get">;
@@ -40,6 +43,8 @@ export interface CaptionFeedOptions {
   readonly onNotice: (n: FinErrorLike) => void;
   /** Default [`FONT_WAIT_MS`] (tests). */
   readonly waitMs?: number;
+  /** Default [`FONT_PAUSED_WAIT_MS`] (tests). */
+  readonly pausedWaitMs?: number;
   /** A fetch a playing draw stopped waiting for has put its file in: the next draw sets it. */
   readonly onLanded?: () => void;
 }
@@ -88,12 +93,13 @@ export class CaptionFeed {
 
   /**
    * Before compositor `c` draws a plan: the files of the requests' faces set, then the requests;
-   * true when `c` refused them. `playing`: the draw waits on a fetch only briefly.
+   * true when `c` refused them. `playing`: the draw waits on a fetch only briefly; `signal`: its
+   * waits end when it aborts.
    */
-  async before(c: CaptionCompositorLike, requestsJson: string | undefined, playing = false): Promise<boolean> {
+  async before(c: CaptionCompositorLike, requestsJson: string | undefined, playing = false, signal?: AbortSignal): Promise<boolean> {
     const json = requestsJson ?? "{}";
     if (json !== this.#last.json) this.#last = { json, shas: faceShas(json) };
-    await Promise.all(this.#last.shas.map((sha) => this.#want(sha, playing)));
+    await Promise.all(this.#last.shas.map((sha) => this.#want(sha, playing, signal)));
     if (this.#fonts !== undefined && this.#fonts.size > 0 && (this.#added || this.#on !== c)) {
       c.setCaptionFonts(this.#fonts);
       this.#on = c;
@@ -119,10 +125,10 @@ export class CaptionFeed {
   }
 
   /**
-   * File `sha` fetched into the fonts. A draw not playing waits for its fetch, however long; a
-   * playing one waits for a first fetch at most `waitMs` and for a later one not at all.
+   * File `sha` fetched into the fonts. A draw not playing waits for its fetch at most
+   * `pausedWaitMs`; a playing one for a first fetch at most `waitMs`, for a later one not at all.
    */
-  async #want(sha: string, playing: boolean): Promise<void> {
+  async #want(sha: string, playing: boolean, signal: AbortSignal | undefined): Promise<void> {
     if (this.#fonts?.has(sha) === true) return;
     let pending = this.#fetching.get(sha);
     const first = pending === undefined;
@@ -136,16 +142,15 @@ export class CaptionFeed {
           },
           () => undefined,
         )
-        .finally(() => this.#fetching.delete(sha));
+        .finally(() => {
+          this.#fetching.delete(sha);
+          this.#late.delete(sha);
+        });
       this.#fetching.set(sha, pending);
       this.#late.set(sha, fetch);
     }
-    if (!playing) return pending;
-    if (!first) return void this.#markLate(sha);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const waited = await Promise.race([pending.then(() => true), new Promise<boolean>((r) => (timer = setTimeout(() => r(false), this.#o.waitMs ?? FONT_WAIT_MS)))]);
-    clearTimeout(timer);
-    if (!waited) this.#markLate(sha);
+    const ms = playing ? (first ? (this.#o.waitMs ?? FONT_WAIT_MS) : 0) : (this.#o.pausedWaitMs ?? FONT_PAUSED_WAIT_MS);
+    if (!(await landedWithin(pending, ms, signal))) this.#markLate(sha);
   }
 
   /** A playing draw went on without file `sha`: say so when it lands. */
@@ -156,7 +161,6 @@ export class CaptionFeed {
 
   /** True when the file went in. */
   #insert(sha: string, bytes: Uint8Array | undefined): boolean {
-    this.#late.delete(sha);
     if (bytes === undefined) return false;
     this.#fonts ??= this.#o.fonts();
     if (this.#fonts.has(sha)) return false;
@@ -168,5 +172,25 @@ export class CaptionFeed {
       // Not the file's bytes (`FetchedFonts` checks again): left out, the layer's fontMissing.
       return false;
     }
+  }
+}
+
+/** True when `p` settles within `ms` and before `signal` aborts. */
+async function landedWithin(p: Promise<void>, ms: number, signal: AbortSignal | undefined): Promise<boolean> {
+  if (ms <= 0 || signal?.aborted === true) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      p.then(() => true),
+      new Promise<boolean>((r) => {
+        timer = setTimeout(() => r(false), ms);
+        stop = () => r(false);
+        signal?.addEventListener("abort", stop, { once: true });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (stop !== undefined) signal?.removeEventListener("abort", stop);
   }
 }

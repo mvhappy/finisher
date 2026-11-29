@@ -47,6 +47,7 @@ interface SetupOptions {
   fetchBytes?: (url: string) => Promise<Uint8Array>;
   onChanged?: () => void;
   fontWaitMs?: number;
+  fontPausedWaitMs?: number;
 }
 
 function setup(o: SetupOptions = {}) {
@@ -95,6 +96,7 @@ function setup(o: SetupOptions = {}) {
     fetchBytes: o.fetchBytes ?? (async (url: string) => files[url.split("/").pop()!]!),
     ...(o.gpuTiming === undefined ? {} : { gpuTiming: o.gpuTiming }),
     ...(o.fontWaitMs === undefined ? {} : { fontWaitMs: o.fontWaitMs }),
+    ...(o.fontPausedWaitMs === undefined ? {} : { fontPausedWaitMs: o.fontPausedWaitMs }),
   };
   return { calls, fontsAsked, open: () => CompositorProvider.open(ctx, opts) };
 }
@@ -218,7 +220,31 @@ describe("compositor provider: captions", () => {
     }
   });
 
-  it("a_draw_not_playing_waits_for_the_fetch_however_long", async () => {
+  it("a_draw_not_playing_waits_for_a_fetch_landing_in_time_and_draws_with_the_face", async () => {
+    vi.useFakeTimers();
+    try {
+      let land!: (b: Uint8Array) => void;
+      const fonts = new FakeFonts();
+      const set: string[][] = [];
+      let landed = 0;
+      const c = { setCaptionFonts: (f: FakeFonts) => void set.push([...f.files.keys()]), setCaptions: () => undefined };
+      const feed = new CaptionFeed({ files: { get: () => new Promise<Uint8Array | undefined>((r) => (land = r)) }, fonts: () => fonts, onNotice: () => undefined, waitMs: 20, pausedWaitMs: 5_000, onLanded: () => void landed++ });
+      let done = false;
+      const paused = feed.before(c as never, requests(SHA_A), false).then(() => (done = true));
+      // Far past a playing draw's wait.
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(done).toBe(false);
+      land(FONT_A);
+      await paused;
+      // Drawn with the face; nothing to redraw, as no draw went on without it.
+      expect(set).toEqual([[SHA_A]]);
+      expect(landed).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a_draw_not_playing_is_let_go_at_the_cap_and_the_landing_is_said", async () => {
     vi.useFakeTimers();
     try {
       let land!: (b: Uint8Array) => void;
@@ -229,16 +255,61 @@ describe("compositor provider: captions", () => {
       const feed = new CaptionFeed({ files: { get: () => new Promise<Uint8Array | undefined>((r) => (land = r)) }, fonts: () => fonts, onNotice: () => undefined, waitMs: 20, onLanded: () => void landed++ });
       let done = false;
       const paused = feed.before(c as never, requests(SHA_A), false).then(() => (done = true));
-      await vi.advanceTimersByTimeAsync(5_000);
+      // The default cap, FONT_PAUSED_WAIT_MS.
+      await vi.advanceTimersByTimeAsync(4_999);
       expect(done).toBe(false);
-      land(FONT_A);
+      await vi.advanceTimersByTimeAsync(1);
       await paused;
-      // Drawn with the face; nothing to redraw, as no draw went on without it.
+      expect(set).toEqual([]);
+      // The fetch lands later: said, so the paused picture is drawn again, and that draw sets it.
+      land(FONT_A);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(landed).toBe(1);
+      await feed.before(c as never, requests(SHA_A), false);
       expect(set).toEqual([[SHA_A]]);
-      expect(landed).toBe(0);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("an_aborted_signal_ends_the_wait_at_once", async () => {
+    vi.useFakeTimers();
+    try {
+      const c = { setCaptionFonts: () => undefined, setCaptions: () => undefined };
+      const feed = new CaptionFeed({ files: { get: () => new Promise<Uint8Array | undefined>(() => undefined) }, fonts: () => new FakeFonts(), onNotice: () => undefined });
+      const ac = new AbortController();
+      let done = false;
+      const paused = feed.before(c as never, requests(SHA_A), false, ac.signal).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(done).toBe(false);
+      ac.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toBe(true);
+      await paused;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a_newer_draw_or_a_close_ends_an_older_draws_font_wait", async () => {
+    // A paused seek onto a caption whose face hangs: a newer draw (play, another seek) does not
+    // queue behind it. Real timers; the cap is far longer than the test.
+    const s = setup({ fetchBytes: () => new Promise<Uint8Array>(() => undefined), fontPausedWaitMs: 60_000 });
+    const p = await s.open();
+    const at = plan(caption("cap1", { lines: [] }));
+    const older = p.draw(req(1, at, requests(SHA_A)));
+    await vi.waitFor(() => expect(s.fontsAsked).toEqual([SHA_A]));
+    const newer = await p.draw(req(2, plan()));
+    expect(newer.stale).toBe(false);
+    // The older one is not drawn: one render, the newer's.
+    expect(await older).toMatchObject({ seq: 1, stale: true });
+    expect(s.calls.filter(([k]) => k === "render")).toHaveLength(1);
+    // A close ends a wait too: the draw fails as a closed provider's, nothing more is drawn.
+    const last = p.draw(req(3, at, requests(SHA_B)));
+    await vi.waitFor(() => expect(s.fontsAsked).toEqual([SHA_A, SHA_B]));
+    p.close();
+    await expect(last).rejects.toMatchObject({ code: "INTERNAL", details: { where: "compositorProvider" } });
+    expect(s.calls.filter(([k]) => k === "render")).toHaveLength(1);
   });
 
   it("a_paused_picture_left_without_a_late_face_is_drawn_again_with_it", async () => {
@@ -288,6 +359,27 @@ describe("compositor provider: captions", () => {
     await p.draw(req(2, plan(caption("cap1", { lines: [] })), requests(SHA_A)));
     // Not kept as refused: the same requests are set on the next frame.
     expect(s.calls.filter(([k]) => k === "captions").map(([, j]) => j)).toEqual([requests(SHA_A), "{}", requests(SHA_A)]);
+    p.close();
+  });
+
+  it("a_refusal_whose_empty_fallback_throws_too_still_draws_and_is_kept", async () => {
+    const notices: unknown[] = [];
+    const s = setup({
+      setCaptions: () => {
+        throw { code: "MEDIA_LIMIT", message: "too much", details: { limit: "captionInput" } };
+      },
+      onNotice: (n) => void notices.push(n),
+    });
+    const p = await s.open();
+    const d = await p.draw(req(1, plan(caption("cap1", { lines: [] })), requests(SHA_A)));
+    // The frame draws with what the compositor holds; one notice, for the requests.
+    expect(d.stale).toBe(false);
+    expect(notices).toMatchObject([{ code: "MEDIA_LIMIT" }]);
+    expect(s.calls.filter(([k]) => k !== "fonts")).toEqual([["captions", requests(SHA_A)], ["captions", "{}"], ["render"]]);
+    // A refusal is kept: the same requests are not offered again.
+    await p.draw(req(2, plan(caption("cap1", { lines: [] })), requests(SHA_A)));
+    expect(s.calls.filter(([k]) => k === "captions")).toHaveLength(2);
+    expect(notices).toHaveLength(1);
     p.close();
   });
 });

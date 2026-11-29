@@ -19,10 +19,10 @@ export function freeQuietly(c: Pick<Freeable, "free">): void {
   }
 }
 
-/** A capability URL's bytes, fetched against the worker's origin. */
-export async function fetchBytes(url: string): Promise<Uint8Array> {
+/** A capability URL's bytes, fetched against the worker's origin; `signal` aborts the fetch and its body. */
+export async function fetchBytes(url: string, signal?: AbortSignal): Promise<Uint8Array> {
   const origin = (globalThis as { location?: { origin: string } }).location?.origin ?? "http://localhost";
-  const res = await fetch(new URL(url, origin));
+  const res = await fetch(new URL(url, origin), signal === undefined ? {} : { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }

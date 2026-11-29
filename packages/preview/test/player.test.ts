@@ -253,6 +253,21 @@ describe("remount and fallback", () => {
     expect(gpu.made[0]!.draws).toHaveLength(2);
   });
 
+  it("a_provider_change_while_playing_asks_no_extra_draw", async () => {
+    let redraw!: () => void;
+    const gpu = factory("compositor");
+    const f = frames();
+    const p = await createPlayer({ projectId: "p1", branch: "main", timeline: "tl1", session: fakeSession(), engine: [gpu.make], serverFrames: factory("serverFrames").make, audio: fakeAudio(), video: () => fakeVideo(), ...f, display: displayConstantsFor({ os: "linux", browser: "chromium" }), displayIntervalMs: 1000 / 60, invalidate: (r) => (redraw = r) });
+    p.play();
+    await new Promise((r) => setTimeout(r, 0));
+    const before = gpu.made[0]!.draws.length;
+    // Playback draws the next frame anyway: no draw of its own.
+    redraw();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gpu.made[0]!.draws).toHaveLength(before);
+    await p.close();
+  });
+
   it("draws_carry_the_session_state", async () => {
     // Every new state the session announces bumps the number each later draw carries; errors do not.
     let emit!: (e: SessionEvent) => void;
@@ -512,6 +527,76 @@ describe("late frames", () => {
     expect(first!.at).toBeGreaterThan(first!.due!);
     expect(rest.every((e) => e.late === false && e.at <= e.due!)).toBe(true);
     expect(p.report().frames.late).toBe(1);
+    await p.close();
+  });
+});
+
+describe("draws of playback", () => {
+  /** A provider whose draws of a time are held until released, so a tick finds that frame not shown. */
+  class Held extends FakeProvider {
+    readonly gates: Array<() => void> = [];
+    hold = false;
+    override async draw(r: DrawRequest): Promise<Drawn> {
+      if (this.hold) await new Promise<void>((ok) => this.gates.push(ok));
+      return super.draw(r);
+    }
+  }
+
+  it("a_seek_while_playing_and_a_waiting_tick_draw_as_playback", async () => {
+    // After a seek during playback the scheduler waits for the audio (its clock is before the
+    // start): those draws are playback, never a paused picture's long font wait.
+    const made: Held[] = [];
+    const audio = fakeAudio();
+    const { p, f } = await core({ engine: [async () => (made.push(new Held("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio });
+    p.play();
+    await new Promise((r) => setTimeout(r, 0));
+    const g = made[0]!;
+    const from = g.draws.length;
+    g.hold = true;
+    const seek = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    f.step();
+    // Its audio clock is before the start: the scheduler waits.
+    expect(p.report().state).toBe("waiting");
+    g.hold = false;
+    for (const ok of g.gates.splice(0)) ok();
+    await seek;
+    await new Promise((r) => setTimeout(r, 0));
+    const after = g.draws.slice(from);
+    expect(after.map((d) => d.time)).toEqual(["1", "1"]);
+    expect(after.every((d) => d.playing)).toBe(true);
+    await p.close();
+  });
+
+  it("a_stalled_tick_draws_as_playback", async () => {
+    const made: Held[] = [];
+    let stall!: (n: { code: string; message: string }) => void;
+    const audio = { ...fakeAudio(), onStall: (fn: typeof stall) => ((stall = fn), () => undefined) };
+    const { p, f } = await core({ engine: [async () => (made.push(new Held("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: audio as unknown as AudioOut });
+    p.play();
+    await new Promise((r) => setTimeout(r, 0));
+    const g = made[0]!;
+    const tick = async () => {
+      audio.ts.contextTime = 1 + f.now() / 1000;
+      audio.ts.performanceTime = f.now();
+      f.step();
+      await Promise.resolve();
+    };
+    // One playing draw held; the ticks after it move the scheduler past the frame it draws.
+    g.hold = true;
+    for (let i = 0; i < 6; i++) await tick();
+    g.hold = false;
+    stall({ code: "AUDIO_STALLED", message: "stalled" });
+    for (const ok of g.gates.splice(0)) ok();
+    await new Promise((r) => setTimeout(r, 0));
+    const from = g.draws.length;
+    // The stalled tick shows the last frame it reached, not shown yet: drawn as playback.
+    await tick();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(p.report().state).toBe("stalled");
+    const after = g.draws.slice(from);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every((d) => d.playing)).toBe(true);
     await p.close();
   });
 });

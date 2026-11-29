@@ -297,7 +297,7 @@ class Core implements Player {
       void this.#startPlayback();
       if (this.#mode === "fallback") return;
     }
-    await this.#draw(t, this.#frameOf(t), opts.dragging === true, false);
+    await this.#draw(t, this.#frameOf(t), opts.dragging === true, this.#state === "playing");
   }
 
   #frameOf(t: string): number {
@@ -345,7 +345,8 @@ class Core implements Player {
     if (frame === this.#shown || this.#inFlight) return;
     const time = frame === k.frame ? k.time : frameTime(frame, this.#info.rate);
     this.#inFlight = true;
-    void this.#draw(time, frame, false, k.state === "playing", k.displayAtMs).finally(() => (this.#inFlight = false));
+    // The player's state, not the tick's: a `waiting` or `stalled` tick is still playback (never a paused draw's long wait).
+    void this.#draw(time, frame, false, true, k.displayAtMs).finally(() => (this.#inFlight = false));
   }
 
   #end(at: string): void {

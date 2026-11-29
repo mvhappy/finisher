@@ -90,11 +90,13 @@ export interface CompositorOptions {
   /** The decoder pool to read clips from (tests); default one on the context. */
   readonly pool?: Pick<DecoderPool, "seek" | "close"> & Partial<Pick<DecoderPool, "report">>;
   /** Reads a capability URL's bytes (default `fetch` against the worker's origin). */
-  readonly fetchBytes?: (url: string) => Promise<Uint8Array>;
+  readonly fetchBytes?: (url: string, signal?: AbortSignal) => Promise<Uint8Array>;
   /** The clock the back-offs are measured on (ms; default `Date.now`). */
   readonly now?: () => number;
   /** Time each composite on the GPU (the harness's budget rows, #860); default off. */
   readonly gpuTiming?: boolean;
   /** How long a playing draw waits on a font file's first fetch (tests; default `FONT_WAIT_MS`). */
   readonly fontWaitMs?: number;
+  /** How long a draw that is not playing waits on a font file's fetch (tests; default `FONT_PAUSED_WAIT_MS`). */
+  readonly fontPausedWaitMs?: number;
 }
